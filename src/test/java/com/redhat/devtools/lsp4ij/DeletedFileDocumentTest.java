@@ -7,6 +7,7 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij;
 
+import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.application.WriteAction;
 import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.vfs.VfsUtil;
@@ -20,6 +21,8 @@ import com.redhat.devtools.lsp4ij.mock.MockTextDocumentService.OpenCloseNotifica
 import org.eclipse.lsp4j.DidOpenTextDocumentParams;
 
 import java.net.URI;
+import java.util.Collections;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
@@ -102,6 +105,32 @@ public class DeletedFileDocumentTest extends LSPCodeInsightFixtureTestCase {
         // stops it at once in tests
         PlatformTestUtil.waitWithEventsDispatching("the language server without a document must stop",
                 () -> !wrapper.isActive(), 10);
+    }
+
+    public void testAConnectionThatWaitsForTheLanguageServerAsItsFileIsDeletedLeavesTheFileDisconnected() throws Exception {
+        var wrapper = connect(myFixture.addFileToProject("first.ts", "const first=1;"));
+        var stopped = wrapper.stop();
+        PlatformTestUtil.waitWithEventsDispatching("the language server must stop", stopped::isDone, 10);
+        PsiFile file = myFixture.addFileToProject("deletedAsItConnects.ts", "const value=1;");
+        URI uri = wrapper.toUri(file.getVirtualFile());
+        var notifications = MockLanguageServer.INSTANCE.getNotifications();
+        int initializes = Collections.frequency(notifications, "initialize");
+
+        var initialize = MockLanguageServer.INSTANCE.holdInitialize();
+        CompletableFuture<List<LanguageServerItem>> servers;
+        try {
+            servers = ReadAction.compute(() -> LanguageServiceAccessor.getInstance(myFixture.getProject())
+                    .getLanguageServers(file, null, null));
+            // The connection waits for the initialize of the language server that it started
+            PlatformTestUtil.waitWithEventsDispatching("the connection must start the language server",
+                    () -> Collections.frequency(notifications, "initialize") > initializes, 10);
+            delete(file.getVirtualFile());
+        } finally {
+            initialize.complete(null);
+        }
+
+        servers.get(10, TimeUnit.SECONDS);
+        assertNull("the deleted file must not be connected", wrapper.getOpenedDocument(uri));
     }
 
     /**
