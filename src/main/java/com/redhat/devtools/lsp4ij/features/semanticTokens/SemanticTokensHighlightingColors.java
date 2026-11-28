@@ -72,6 +72,9 @@ public class SemanticTokensHighlightingColors {
     public static final TextAttributesKey FUNCTION_DECLARATION = TextAttributesKey.createTextAttributesKey("LSP_FUNCTION_DECLARATION", DefaultLanguageHighlighterColors.FUNCTION_DECLARATION);
     public static final TextAttributesKey DEFAULT_LIBRARY_FUNCTION = TextAttributesKey.createTextAttributesKey("LSP_DEFAULT_LIBRARY_FUNCTION", DefaultLanguageHighlighterColors.STATIC_METHOD);
 
+    // A variable, property, type or namespace of the default library, as IntelliJ colors built-in names
+    public static final TextAttributesKey DEFAULT_LIBRARY_SYMBOL = TextAttributesKey.createTextAttributesKey("LSP_DEFAULT_LIBRARY_SYMBOL", DefaultLanguageHighlighterColors.PREDEFINED_SYMBOL);
+
     // method
     public static final TextAttributesKey METHOD = TextAttributesKey.createTextAttributesKey("LSP_METHOD", DefaultLanguageHighlighterColors.FUNCTION_CALL);
     public static final TextAttributesKey METHOD_DECLARATION = TextAttributesKey.createTextAttributesKey("LSP_METHOD_DECLARATION", DefaultLanguageHighlighterColors.FUNCTION_DECLARATION);
