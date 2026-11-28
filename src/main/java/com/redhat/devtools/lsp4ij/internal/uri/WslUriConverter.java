@@ -55,21 +55,43 @@ class WslUriConverter implements UriConverter {
     public @Nullable VirtualFile findResourceFor(@NotNull String uri) {
         // Handle WSL UNC paths ('\\wsl$\...' or '\\wsl.localhost\...') on Windows
         // Corresponding URIs have the format: 'file://wsl$/...' or 'file://wsl.localhost/...'
-        if (SystemInfo.isWindows && (uri.startsWith("file://wsl$/") || uri.startsWith("file://wsl.localhost/"))) {
-            try {
-                URI parsedUri = new URI(uri);
-                String authority = parsedUri.getAuthority();
-                String path = parsedUri.getPath();
-                if (authority != null && path != null && authority.startsWith("wsl")) {
-                    String uncPath = "\\\\" + authority + path.replace('/', '\\');
-                    return LocalFileSystem.getInstance().findFileByPath(uncPath);
-                }
-            } catch (URISyntaxException e) {
-                LOGGER.warn("Failed to parse WSL URI: " + uri, e);
-                // Delegate to a more generic converter
+        if (SystemInfo.isWindows) {
+            String uncPath = toUncPath(uri);
+            if (uncPath != null) {
+                return LocalFileSystem.getInstance().findFileByPath(uncPath);
             }
         }
         return null;
+    }
+
+    /**
+     * Returns the UNC path of a WSL URI, and {@code null} for any other URI.
+     *
+     * <p>
+     * Example conversion:
+     * <pre>
+     * file://wsl$/Ubuntu/home/user/file.txt
+     * →
+     * \\wsl$\Ubuntu\home\\user\file.txt
+     * </pre>
+     *
+     * <p>
+     * {@link UriConverterManager#findResourceFor(String)} decodes a URI that contains '%' before it asks the converters,
+     * so the path can contain characters, such as spaces, that {@link URI} rejects. The URI is therefore split by hand.
+     * </p>
+     *
+     * @param uri the URI string, decoded when it contained percent-encoded characters
+     * @return the UNC path, or {@code null} if the URI is not a WSL URI
+     */
+    static @Nullable String toUncPath(@NotNull String uri) {
+        if (!uri.startsWith("file://wsl$/") && !uri.startsWith("file://wsl.localhost/")) {
+            return null;
+        }
+        String authorityAndPath = uri.substring("file://".length());
+        int pathStart = authorityAndPath.indexOf('/');
+        String authority = authorityAndPath.substring(0, pathStart);
+        String path = authorityAndPath.substring(pathStart);
+        return "\\\\" + authority + path.replace('/', '\\');
     }
 
     /**
