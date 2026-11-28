@@ -33,6 +33,7 @@ import org.eclipse.lsp4j.jsonrpc.ResponseErrorException;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.VisibleForTesting;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -271,7 +272,7 @@ public class LSPSemanticTokensSupport extends AbstractLSPDocumentFeatureSupport<
     /**
      * How a language server answered a semantic tokens request.
      */
-    private enum AnswerStatus {
+    enum AnswerStatus {
         /**
          * The language server answered, with semantic tokens or with null.
          */
@@ -294,7 +295,7 @@ public class LSPSemanticTokensSupport extends AbstractLSPDocumentFeatureSupport<
      *               answer.
      * @param status how the language server answered.
      */
-    private record ServerAnswer(@Nullable SemanticTokensData data, @NotNull AnswerStatus status) {
+    record ServerAnswer(@Nullable SemanticTokensData data, @NotNull AnswerStatus status) {
 
         private static final ServerAnswer ERROR = new ServerAnswer(null, AnswerStatus.ERROR);
         private static final ServerAnswer NO_ANSWER = new ServerAnswer(null, AnswerStatus.NO_ANSWER);
@@ -307,7 +308,7 @@ public class LSPSemanticTokensSupport extends AbstractLSPDocumentFeatureSupport<
      * @param send   sends the request.
      * @param method the method of the request.
      */
-    private record ServerRequest(@NotNull Supplier<CompletableFuture<SemanticTokens>> send, @NotNull String method) {
+    record ServerRequest(@NotNull Supplier<CompletableFuture<SemanticTokens>> send, @NotNull String method) {
     }
 
     private static CompletableFuture<ServerAnswer> getSemanticTokensFor(@NotNull SemanticTokensParams params,
@@ -344,10 +345,11 @@ public class LSPSemanticTokensSupport extends AbstractLSPDocumentFeatureSupport<
      * (ServerCancelled), as the client declares <code>serverCancelSupport</code>, or because its content was modified
      * (ContentModified): the LSP specification asks the client to send such a request again.
      */
-    private static CompletableFuture<ServerAnswer> getSemanticTokensFor(@NotNull ServerRequest serverRequest,
-                                                                        @NotNull LanguageServerItem languageServer,
-                                                                        @NotNull CancellationSupport cancellationSupport,
-                                                                        int retries) {
+    @VisibleForTesting
+    static CompletableFuture<ServerAnswer> getSemanticTokensFor(@NotNull ServerRequest serverRequest,
+                                                                @NotNull LanguageServerItem languageServer,
+                                                                @NotNull CancellationSupport cancellationSupport,
+                                                                int retries) {
         CompletableFuture<SemanticTokens> request;
         CompletableFuture<SemanticTokens> answer;
         try {
@@ -357,17 +359,25 @@ public class LSPSemanticTokensSupport extends AbstractLSPDocumentFeatureSupport<
             // The request has been cancelled before it was sent (a ProcessCanceledException is one)
             return CompletableFuture.completedFuture(ServerAnswer.NO_ANSWER);
         } catch (RuntimeException e) {
-            // The request could not be sent, as when the language server stopped meanwhile: the next pass asks again
-            LOGGER.debug("Could not send a semantic tokens request to the language server '{}'",
-                    languageServer.getServerDefinition().getDisplayName(), e);
-            return CompletableFuture.completedFuture(ServerAnswer.NO_ANSWER);
+            // The request could not be sent: it fails, which the highlighting logs, and the next pass asks again
+            return CompletableFuture.failedFuture(e);
         }
         return answer.handleAsync((semanticTokens, error) -> {
+            if (error != null && !isCancellation(error)) {
+                // A failure without an answer of the language server, as of a request that can't be written to a
+                // language server that stopped, which CancellationSupport doesn't report: the request fails, which the
+                // highlighting logs, and the next pass asks again
+                return CompletableFuture.<ServerAnswer>failedFuture(error);
+            }
             if (error != null || !isDoneNormally(request)) {
-                // The language server hasn't answered: CancellationSupport has reported its error, if any,
-                // and completed with null instead
-                if (retries < MAX_RETRIES && isToBeSentAgain(request) && !cancellationSupport.isCanceled()) {
-                    return sendAgain(serverRequest, languageServer, cancellationSupport, retries);
+                // The language server hasn't answered with tokens: the request was cancelled, or the language server
+                // answered with an error, which CancellationSupport has reported, and completed with null instead
+                if (isToBeSentAgain(request) && !cancellationSupport.isCanceled()) {
+                    if (retries < MAX_RETRIES) {
+                        return sendAgain(serverRequest, languageServer, cancellationSupport, retries);
+                    }
+                    LOGGER.debug("The language server '{}' cancelled {}, or found its content modified, {} times: it is not sent again",
+                            languageServer.getServerDefinition().getDisplayName(), serverRequest.method(), MAX_RETRIES + 1);
                 }
                 return CompletableFuture.completedFuture(isAnsweredWithError(request) ? ServerAnswer.ERROR : ServerAnswer.NO_ANSWER);
             }
@@ -392,14 +402,33 @@ public class LSPSemanticTokensSupport extends AbstractLSPDocumentFeatureSupport<
                                                              int retries) {
         var answer = new CompletableFuture<ServerAnswer>();
         AppExecutorUtil.getAppScheduledExecutorService().schedule(() -> {
-            if (cancellationSupport.isCanceled()) {
-                answer.complete(ServerAnswer.NO_ANSWER);
-                return;
+            try {
+                if (cancellationSupport.isCanceled()) {
+                    answer.complete(ServerAnswer.NO_ANSWER);
+                    return;
+                }
+                getSemanticTokensFor(serverRequest, languageServer, cancellationSupport, retries + 1)
+                        .whenComplete((serverAnswer, error) -> {
+                            if (error != null) {
+                                answer.completeExceptionally(error);
+                            } else {
+                                answer.complete(serverAnswer);
+                            }
+                        });
+            } catch (Throwable e) {
+                // The answer would never complete, and the highlighting would wait for it until the file changes
+                answer.completeExceptionally(e);
             }
-            getSemanticTokensFor(serverRequest, languageServer, cancellationSupport, retries + 1)
-                    .whenComplete((serverAnswer, error) -> answer.complete(error == null ? serverAnswer : ServerAnswer.NO_ANSWER));
         }, RETRY_DELAY_MILLIS << retries, TimeUnit.MILLISECONDS);
         return answer;
+    }
+
+    /**
+     * Returns true if the given failure is a cancellation of the request, by the client, and false otherwise.
+     */
+    private static boolean isCancellation(@NotNull Throwable error) {
+        // A ProcessCanceledException is a CancellationException
+        return ExceptionUtil.causedBy(error, CancellationException.class);
     }
 
     /**
