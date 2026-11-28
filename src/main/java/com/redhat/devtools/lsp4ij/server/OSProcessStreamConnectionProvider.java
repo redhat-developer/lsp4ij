@@ -83,7 +83,7 @@ public class OSProcessStreamConnectionProvider implements StreamConnectionProvid
     @Override
     public @Nullable Long getPid() {
         final Process p = processHandler != null ? processHandler.getProcess() : null;
-        return p == null ? null : p.pid();
+        return ProcessDataProvider.pidOf(p);
     }
 
     @Override

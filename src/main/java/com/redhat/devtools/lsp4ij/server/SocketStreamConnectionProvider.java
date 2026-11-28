@@ -704,7 +704,7 @@ public class SocketStreamConnectionProvider implements StreamConnectionProvider,
     public @Nullable Long getPid() {
         var handler = processHandler;
         var process = handler != null ? handler.getProcess() : null;
-        return process != null ? process.pid() : null;
+        return ProcessDataProvider.pidOf(process);
     }
 
     @Override
