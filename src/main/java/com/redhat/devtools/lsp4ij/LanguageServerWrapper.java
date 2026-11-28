@@ -1727,6 +1727,23 @@ public class LanguageServerWrapper implements Disposable {
     }
 
     /**
+     * Disconnects each document whose file is no longer valid, as the files that a delete removed, and returns whether
+     * it disconnected any.
+     *
+     * @return true if a document was disconnected and false otherwise.
+     */
+    boolean disconnectDeletedDocuments() {
+        synchronized (documentsLock) {
+            var deleted = openedDocuments.entrySet().stream()
+                    .filter(entry -> !entry.getValue().getFile().isValid())
+                    .map(Map.Entry::getKey)
+                    .toList();
+            deleted.forEach(uri -> disconnect(uri, false));
+            return !deleted.isEmpty();
+        }
+    }
+
+    /**
      * Stops this language server if it has no document left and nothing keeps it alive, once the time that its
      * definition gives after the last document has passed, or at once. The caller must not hold documentsLock: the stop
      * takes this wrapper's monitor before it.
