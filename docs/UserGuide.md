@@ -203,9 +203,11 @@ What is not supported yet:
 whole file is asked for each time.
  * Asking for the visible range only ([#2240](https://github.com/redhat-developer/lsp4ij/issues/2240)), and partial results
 ([#2244](https://github.com/redhat-developer/lsp4ij/issues/2244)).
- * Custom token types and modifiers of a language server: only `label`, TypeScript's `member` and SourceKit's `identifier`
-are colored. A plugin can color others with its own [colors provider](./DeveloperGuide.md#semantic-tokens-colors-provider);
-a user-defined language server can't yet ([#871](https://github.com/redhat-developer/lsp4ij/issues/871)).
+ * Most custom token types and modifiers of a language server. LSP4IJ colors `label`, TypeScript's `member`, SourceKit's
+`identifier`, and the custom types that the VS Code extensions of rust-analyzer and jdtls declare as specializations of a
+standard type, as that type, jdtls's `annotation` as a decorator (see [the mappings](./LSPSupport.md#DefaultSemanticTokensColorsProvider)). A plugin can color
+others with its own [colors provider](./DeveloperGuide.md#semantic-tokens-colors-provider); a user-defined language server
+can't yet ([#871](https://github.com/redhat-developer/lsp4ij/issues/871)).
  * Merging the tokens of several language servers of a file.
  * A setting to turn off the semantic tokens of a user-defined language server.
 
