@@ -552,8 +552,9 @@ public class LSPFileSupport extends UserDataHolderBase implements Disposable {
     }
 
     /**
-     * Restarts the highlighting of the file after the given delay at the latest, with the restart that is pending
-     * already when it runs no later, so that a request never postpones the restart that an earlier one asked for.
+     * Restarts the highlighting of the file after the given delay at the latest: unless a restart that is already
+     * pending runs no later, which then runs for this request too. So a request never postpones the restart that an
+     * earlier one asked for.
      *
      * @param cancelChecker the cancel checker of the request.
      * @param delayMillis   how long the restart waits at most, in milliseconds.
@@ -583,8 +584,8 @@ public class LSPFileSupport extends UserDataHolderBase implements Disposable {
     private void restartDaemonCodeAnalyzerNow() {
         List<CancelChecker> cancelCheckers;
         synchronized (this) {
-            // The restart takes its requests: a later one asks for a restart of its own, which the Alarm, which counts
-            // this one until it returns, wouldn't say
+            // The restart takes its requests, so that a request made from now on schedules a restart of its own: the
+            // Alarm counts this restart as pending until it returns, so it can't tell
             restartPending = false;
             cancelCheckers = List.copyOf(pendingRestartCancelCheckers);
             pendingRestartCancelCheckers.clear();

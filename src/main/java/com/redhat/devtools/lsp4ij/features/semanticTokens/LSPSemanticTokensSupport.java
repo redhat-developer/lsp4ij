@@ -158,8 +158,8 @@ public class LSPSemanticTokensSupport extends AbstractLSPDocumentFeatureSupport<
                         return CompletableFuture.completedFuture(null);
                     }
 
-                    // Ask each language server, in the order of their definitions, which doesn't depend on the
-                    // order in which they started
+                    // Ask each language server, in the order of the mappings of their definitions, which doesn't
+                    // depend on the order in which they started
                     List<CompletableFuture<ServerAnswer>> answers = languageServers
                             .stream()
                             .sorted(languageServerOrder())
@@ -302,8 +302,8 @@ public class LSPSemanticTokensSupport extends AbstractLSPDocumentFeatureSupport<
     }
 
     /**
-     * A semantic tokens request to a language server, which can be sent again: each time, it asks the language server
-     * for its text document service, which a restart of the language server replaces.
+     * A semantic tokens request to a language server, which can be sent again, to the same language server: a restart
+     * of the language server disposes the support of the file, which cancels the requests that are to be sent again.
      *
      * @param send   sends the request.
      * @param method the method of the request.
@@ -342,8 +342,9 @@ public class LSPSemanticTokensSupport extends AbstractLSPDocumentFeatureSupport<
     /**
      * Sends the given semantic tokens request to the given language server, and sends it again, after a delay which
      * doubles each time, at most {@value #MAX_RETRIES} times, while the language server cancels it itself
-     * (ServerCancelled), as the client declares <code>serverCancelSupport</code>, or because its content was modified
-     * (ContentModified): the LSP specification asks the client to send such a request again.
+     * (ServerCancelled), as the client declares <code>serverCancelSupport</code>, whose request the LSP specification
+     * asks the client to send again, or because its content was modified (ContentModified), which the specification
+     * lets the client send again.
      */
     @VisibleForTesting
     static CompletableFuture<ServerAnswer> getSemanticTokensFor(@NotNull ServerRequest serverRequest,

@@ -64,12 +64,13 @@ import static com.redhat.devtools.lsp4ij.internal.CompletableFutures.awaitWithCh
  * <b>Stale token protection — two layers:</b>
  * <ol>
  *   <li><b>Stamp check (primary):</b> {@link #getSemanticTokens} captures the file's
- *       modification stamp before awaiting the LSP future and returns {@code null} if
- *       the stamp changed while waiting. The stamp is then threaded through to
+ *       modification stamp before awaiting the LSP future. If the stamp changed while
+ *       waiting, it drops the answer and returns the tokens shown last, whose tokens of
+ *       an earlier text are applied only where that text is unchanged (see
+ *       {@link UnchangedText}). The stamp is then threaded through to
  *       {@link #highlightSemanticTokens}, which re-checks it immediately before
  *       applying any highlights. If the document changed in the narrow window between
- *       those two points the entire highlighting pass is cancelled — no stale token
- *       is ever applied.</li>
+ *       those two points, no token is applied in that pass.</li>
  *   <li><b>Defensive guards (safety net):</b> {@link SemanticTokensData#highlight} and
  *       {@link LazyHighlightInfo#resolve} both validate that computed offsets are
  *       within the current document bounds before creating a
@@ -236,8 +237,8 @@ public class LSPSemanticTokensHighlightVisitor implements HighlightVisitor {
         }
 
         // Primary staleness check: if the file was modified while we were waiting,
-        // the tokens no longer match the document. Discard them and let the next
-        // highlighting pass request fresh ones.
+        // the answer no longer matches the document. Discard this answer, keep the
+        // tokens shown last, and let the next highlighting pass request fresh ones.
         if (file.getModificationStamp() != modificationStampBefore) {
             semanticTokensSupport.cancel();
             return getShownSemanticTokens(semanticTokensSupport, file.getModificationStamp());
@@ -279,8 +280,8 @@ public class LSPSemanticTokensHighlightVisitor implements HighlightVisitor {
      * <p>The modification stamp carried by {@code result} is re-checked immediately
      * before any highlight is created. If the file was edited in the narrow window
      * between {@link #getSemanticTokens} returning and this method being called, the
-     * tokens are already stale and the entire pass is cancelled — no partial or
-     * incorrect highlights are applied. The defensive guards in
+     * tokens are already stale and none of them is applied in this pass, which
+     * returns no highlights. The defensive guards in
      * {@link SemanticTokensData#highlight} and {@link LazyHighlightInfo#resolve} cover
      * the even narrower race where a write action arrives mid-highlight.</p>
      *
@@ -296,7 +297,7 @@ public class LSPSemanticTokensHighlightVisitor implements HighlightVisitor {
                                                                          @NotNull SemanticTokensResult result,
                                                                          @Nullable HighlightInfoHolder holder) {
 
-        // Secondary staleness check: cancel the entire pass if the document changed
+        // Secondary staleness check: apply no token if the document changed
         // between getSemanticTokens() and now. Applying tokens from a previous document
         // version would produce inverted or out-of-bounds offsets and cause
         // IllegalArgumentException inside HighlightInfo (see issue #1440).

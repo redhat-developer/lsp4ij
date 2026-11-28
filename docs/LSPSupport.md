@@ -792,13 +792,14 @@ for the range of the whole file, with a language server that has semantic tokens
  * sends a request that the language server cancels itself (`ServerCancelled`), or answers with `ContentModified`, again,
 after 100, 200 and 400 ms: at most three times.
  * keeps the colors that a file shows when a request fails, is cancelled, or isn't answered yet: an error of the language
-server, or a cancellation, doesn't remove them. The next highlighting pass asks again for a cancelled request; a request
-that the language server answered with an error is kept until the file changes, so that its error isn't reported again
-at each restart of the highlighting. If the file has changed since the colors were computed, a token keeps its color
+server, or a cancellation, doesn't remove them. The next highlighting pass asks again for a cancelled request, or one
+that failed without an answer of the language server, whose failure is logged; a request that the language server
+answered with an error is kept until the file changes, or the language server sends `workspace/semanticTokens/refresh`,
+so that its error isn't reported again at each restart of the highlighting. If the file has changed since the colors were computed, a token keeps its color
 only if its text hasn't changed and doesn't touch a change: typing next to an identifier changes the identifier.
  * applies a [workspace/semanticTokens/refresh](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#semanticTokens_refreshRequest)
-within 300 ms: the highlighting of the files of the language server restarts then, and the refreshes of other features
-don't postpone it.
+by restarting, within 300 ms, the highlighting of the files of the language server open in an editor, which the
+refreshes of other features don't postpone.
  * shows, for a file with several language servers that have semantic tokens, the tokens of the first one, in the order
 of the mappings of their definitions, which answers with semantic tokens (as VS Code shows those of one provider): an
 answer with no tokens, null or an empty list, lets the next one's be used. When a language server before it gives no

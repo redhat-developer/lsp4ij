@@ -190,8 +190,10 @@ on top of the colors of the file's own highlighting (TextMate, or the highlighti
 
  * The colors stay while the language server computes new ones, and when it answers with an error or cancels the request:
 a file doesn't lose its colors because its language server is busy or can't parse it for a moment. A cancelled request
-is asked again by the next highlighting, and one answered with an error by the next edit of the file.
- * A `workspace/semanticTokens/refresh` of the language server shows its new colors within 300 ms, without an edit.
+is asked again by the next highlighting, and one answered with an error by the next edit of the file, or the next
+`workspace/semanticTokens/refresh` of the language server.
+ * A `workspace/semanticTokens/refresh` of the language server restarts the highlighting of its files open in an editor
+within 300 ms, without an edit, so that their new colors show.
  * A language server that has semantic tokens for a range only, and not for the whole file, gets a range request for the
 whole file.
  * With several language servers that have semantic tokens for a file, the file shows the colors of one of them: the
