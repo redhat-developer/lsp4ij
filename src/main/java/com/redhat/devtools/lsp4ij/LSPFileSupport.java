@@ -12,6 +12,7 @@ package com.redhat.devtools.lsp4ij;
 
 import com.intellij.codeInsight.daemon.DaemonCodeAnalyzer;
 import com.intellij.openapi.Disposable;
+import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.project.DumbService;
 import com.intellij.openapi.util.Disposer;
@@ -112,6 +113,8 @@ public class LSPFileSupport extends UserDataHolderBase implements Disposable {
     private volatile Alarm refreshPsiFileAlarm = null;
     // How long a restart of the highlighting of the file waits for more requests, which only a test changes
     private volatile long restartDebounceMillis = RESTART_DEBOUNCE_MILLIS;
+    // Runs where the highlighting of the file restarts, which only a test sets
+    private volatile @Nullable Runnable restartHook;
     private boolean disposed;
 
     private LSPFileSupport(@NotNull PsiFile file) {
@@ -521,13 +524,21 @@ public class LSPFileSupport extends UserDataHolderBase implements Disposable {
             var project = file.getProject();
             var coalesceBy = new CoalesceByKey("psiFile/refresh", file.getVirtualFile().getUrl());
             var executeInSmartMode = DumbService.getInstance(project).isDumb();
-            var action = ReadAction.nonBlocking((Callable<Void>) () -> {
-                        if (!cancelChecker.isCanceled()) {
+            var action = ReadAction.nonBlocking((Callable<Boolean>) () -> !cancelChecker.isCanceled())
+                    .expireWith(this)
+                    .coalesceBy(coalesceBy)
+                    // On the EDT, where the daemon applies a pass once it has checked that the pass isn't cancelled. A
+                    // restart from another thread can come in between: the pass it cancels is then applied, and when
+                    // it had nothing to do, it marks the file as highlighted again, which loses the restart (#2356)
+                    .finishOnUiThread(ModalityState.any(), restart -> {
+                        if (restart && file.isValid()) {
                             DaemonCodeAnalyzer.getInstance(project).restart(file);
+                            var hook = restartHook;
+                            if (hook != null) {
+                                hook.run();
+                            }
                         }
-                        return null;
-                    }).expireWith(this)
-                    .coalesceBy(coalesceBy);
+                    });
             if (executeInSmartMode) {
                 action.inSmartMode(project);
             }
@@ -545,6 +556,17 @@ public class LSPFileSupport extends UserDataHolderBase implements Disposable {
     @TestOnly
     public void setRestartDebounce(@NotNull Duration debounce) {
         this.restartDebounceMillis = debounce.toMillis();
+    }
+
+    /**
+     * Sets a hook that runs where the highlighting of this file restarts, right after the restart, so that a test can see
+     * on which thread it restarts.
+     *
+     * @param hook the hook, or {@code null} for none.
+     */
+    @TestOnly
+    public void setRestartHook(@Nullable Runnable hook) {
+        this.restartHook = hook;
     }
 
     private Alarm getRefreshPsiFileAlarm() {
