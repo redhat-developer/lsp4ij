@@ -207,6 +207,11 @@ whole file is asked for each time.
 are colored. A plugin can color others with its own [colors provider](./DeveloperGuide.md#semantic-tokens-colors-provider);
 a user-defined language server can't yet ([#871](https://github.com/redhat-developer/lsp4ij/issues/871)).
  * Merging the tokens of several language servers of a file.
+ * A setting to turn off the semantic tokens of a user-defined language server.
+
+To turn off the semantic tokens of a language server that a plugin contributes, the plugin overrides `isEnabled` of its
+`LSPSemanticTokensFeature` to return `false` (see [Disable a given LSP Feature](./LSPApi.md#disable-a-given-lsp-feature)).
+The file then shows only the colors of its own highlighting.
 
 ### Language Server coloration
 
