@@ -12,7 +12,8 @@ import org.jetbrains.annotations.NotNull;
 
 /**
  * The decoding of the semantic tokens of a language server into the ranges of a file, for answers that a language
- * server can get wrong (gap 8 of #2334).
+ * server can get wrong: characters outside the BMP, tokens of length 0, tokens outside the file or past the end of their
+ * line, and types and modifiers outside the legend.
  */
 public class SemanticTokensDecodingTest extends LSPSemanticTokensFixtureTestCase {
 
@@ -86,6 +87,13 @@ public class SemanticTokensDecodingTest extends LSPSemanticTokensFixtureTestCase
         // The first line has 5 characters: a token at character 7 is not on the next line
         assertDecoded("x = 1\nfoo = 2",
                 tokens(0, 7, 2, 0, 0),
+                "x = 1\nfoo = 2");
+    }
+
+    public void testATokenThatStartsAtTheEndOfItsLineIsSkipped() {
+        // The first line has 5 characters: a token at character 5 starts with the line break
+        assertDecoded("x = 1\nfoo = 2",
+                tokens(0, 5, 2, 0, 0),
                 "x = 1\nfoo = 2");
     }
 

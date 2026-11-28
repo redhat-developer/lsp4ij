@@ -30,6 +30,8 @@ import org.eclipse.lsp4j.SemanticTokensLegend;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.BitSet;
@@ -40,6 +42,8 @@ import java.util.List;
  * Semantic data.
  */
 public class SemanticTokensData {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(SemanticTokensData.class);
 
     private final @NotNull SemanticTokens semanticTokens;
     private final @NotNull SemanticTokensLegend semanticTokensLegend;
@@ -156,6 +160,8 @@ public class SemanticTokensData {
             int length = 0;
             String tokenType = null;
             int cancelCounter = 0;
+            // The tokens that the language server placed outside the lines of the text they were computed for
+            int misplaced = 0;
             for (Integer data : dataStream) {
                 // Cancel LSP semantic tokens support as soon as possible.
                 cancelCounter++;
@@ -186,9 +192,13 @@ public class SemanticTokensData {
                             lineStart = inDocument ? tokensDocument.getLineStartOffset(line) : -1;
                             lineLength = inDocument ? tokensDocument.getLineEndOffset(line) - lineStart : 0;
                         }
-                        // A token on a line past the end of the document, or which starts past the end of its line, is
-                        // skipped: placed at the end of its line, or past it, it would color the text of the next lines
-                        int start = lineStart >= 0 && character >= 0 && character <= lineLength ? lineStart + character : -1;
+                        // A token on a line past the end of the document, or which starts at the end of its line or
+                        // past it, is skipped: it would start with the line break, or on a next line, and color the
+                        // text of the next lines
+                        int start = lineStart >= 0 && character >= 0 && character < lineLength ? lineStart + character : -1;
+                        if (start < 0) {
+                            misplaced++;
+                        }
                         int end = start + length;
                         if (unchangedText != null) {
                             // A token of an earlier version of the document: at its offset in the document, if its
@@ -234,6 +244,11 @@ public class SemanticTokensData {
                         break;
                 }
                 idx++;
+            }
+            if (misplaced > 0) {
+                // Of use to the developers of a language server only: a user can do nothing about it
+                LOGGER.debug("Skipped {} of the {} semantic tokens of '{}', which start outside the lines of the text",
+                        misplaced, dataStream.size() / 5, file.getName());
             }
         } finally {
             if (notifyInspector) {
