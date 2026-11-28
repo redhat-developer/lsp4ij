@@ -30,7 +30,6 @@ import org.eclipse.lsp4j.SemanticTokensParams;
 import org.eclipse.lsp4j.SemanticTokensRangeParams;
 import org.eclipse.lsp4j.TextDocumentIdentifier;
 import org.eclipse.lsp4j.jsonrpc.ResponseErrorException;
-import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.VisibleForTesting;
@@ -94,10 +93,10 @@ public class LSPSemanticTokensSupport extends AbstractLSPDocumentFeatureSupport<
      * The semantic tokens that the highlighting of the file shows, with the text of the file they were decoded for.
      *
      * @param data the semantic tokens.
-     * @param text the text of the file that the semantic tokens were decoded for.
+     * @param text the text of the file that the semantic tokens were decoded for: an immutable snapshot, as
+     *             {@link Document#getImmutableCharSequence()} gives.
      */
-    @ApiStatus.Internal
-    public record ShownSemanticTokens(@NotNull SemanticTokensData data, @NotNull CharSequence text) {
+    record ShownSemanticTokens(@NotNull SemanticTokensData data, @NotNull CharSequence text) {
     }
 
     // The semantic tokens that the highlighting of the file shows, which it shows again when a request has no answer
@@ -116,8 +115,7 @@ public class LSPSemanticTokensSupport extends AbstractLSPDocumentFeatureSupport<
      *
      * @return the semantic tokens that the highlighting of the file shows, and null when it shows none.
      */
-    @ApiStatus.Internal
-    public @Nullable ShownSemanticTokens getShownTokens() {
+    @Nullable ShownSemanticTokens getShownTokens() {
         return shownTokens;
     }
 
@@ -127,8 +125,7 @@ public class LSPSemanticTokensSupport extends AbstractLSPDocumentFeatureSupport<
      *
      * @param shownTokens the semantic tokens that the highlighting of the file shows, or null.
      */
-    @ApiStatus.Internal
-    public void setShownTokens(@Nullable ShownSemanticTokens shownTokens) {
+    void setShownTokens(@Nullable ShownSemanticTokens shownTokens) {
         this.shownTokens = shownTokens;
     }
 
