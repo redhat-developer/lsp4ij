@@ -23,8 +23,8 @@
       "workingDir": "${workingDir}",
       "ignoreStderr": true,
       "command": {
-        "windows": "npm.cmd install typescript-language-server typescript --force",
-        "default": "npm install typescript-language-server typescript --force"
+        "windows": "npm.cmd install typescript-language-server typescript@6 --force",
+        "default": "npm install typescript-language-server typescript@6 --force"
       },
       "onSuccess": {
         "configureServer": {
