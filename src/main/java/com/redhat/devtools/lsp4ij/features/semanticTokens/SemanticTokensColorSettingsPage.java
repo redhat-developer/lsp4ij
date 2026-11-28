@@ -86,6 +86,7 @@ public class SemanticTokensColorSettingsPage implements ColorSettingsPage, Displ
             new AttributesDescriptor(LanguageServerBundle.message("options.lsp.attribute.descriptor.function.call"), SemanticTokensHighlightingColors.FUNCTION),
             new AttributesDescriptor(LanguageServerBundle.message("options.lsp.attribute.descriptor.function.declaration"), SemanticTokensHighlightingColors.FUNCTION_DECLARATION),
             new AttributesDescriptor(LanguageServerBundle.message("options.lsp.attribute.descriptor.function.defaultLibrary"), SemanticTokensHighlightingColors.DEFAULT_LIBRARY_FUNCTION),
+            new AttributesDescriptor(LanguageServerBundle.message("options.lsp.attribute.descriptor.symbol.defaultLibrary"), SemanticTokensHighlightingColors.DEFAULT_LIBRARY_SYMBOL),
 
             // method
             new AttributesDescriptor(LanguageServerBundle.message("options.lsp.attribute.descriptor.method.call"), SemanticTokensHighlightingColors.METHOD),
@@ -168,6 +169,7 @@ public class SemanticTokensColorSettingsPage implements ColorSettingsPage, Displ
                 <LSP_COMMENT>// Here is a TypeScript sample</LSP_COMMENT>
                 <LSP_KEYWORD>function</LSP_KEYWORD> <LSP_FUNCTION_DECLARATION>foo</LSP_FUNCTION_DECLARATION>() {
                     <LSP_DEFAULT_LIBRARY_FUNCTION>print</LSP_DEFAULT_LIBRARY_FUNCTION>(<LSP_STRING>"bar"</LSP_STRING>)
+                    <LSP_DEFAULT_LIBRARY_SYMBOL>console</LSP_DEFAULT_LIBRARY_SYMBOL>.<LSP_DEFAULT_LIBRARY_FUNCTION>log</LSP_DEFAULT_LIBRARY_FUNCTION>(<LSP_DEFAULT_LIBRARY_SYMBOL>Math</LSP_DEFAULT_LIBRARY_SYMBOL>.<LSP_DEFAULT_LIBRARY_FUNCTION>max</LSP_DEFAULT_LIBRARY_FUNCTION>(<LSP_NUMBER>1</LSP_NUMBER>, <LSP_NUMBER>2</LSP_NUMBER>))
                 }
                 
                 <LSP_COMMENT>// Here is a Go sample</LSP_COMMENT>

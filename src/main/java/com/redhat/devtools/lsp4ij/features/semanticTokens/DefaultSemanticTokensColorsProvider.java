@@ -41,6 +41,20 @@ public class DefaultSemanticTokensColorsProvider implements SemanticTokensColors
             }
         }
 
+        if (hasTokenModifiers(tokenModifiers, SemanticTokenModifiers.DefaultLibrary)) {
+            // A symbol of the default library, whatever its other modifiers, as IntelliJ colors built-in names
+            switch (tokenType) {
+                case SemanticTokenTypes.Function, SemanticTokenTypes.Method:
+                    return SemanticTokensHighlightingColors.DEFAULT_LIBRARY_FUNCTION;
+                case SemanticTokenTypes.Namespace, SemanticTokenTypes.Class, SemanticTokenTypes.Enum,
+                     SemanticTokenTypes.Interface, SemanticTokenTypes.Struct, SemanticTokenTypes.Type,
+                     SemanticTokenTypes.Variable, SemanticTokenTypes.Property:
+                    return SemanticTokensHighlightingColors.DEFAULT_LIBRARY_SYMBOL;
+                default:
+                    break;
+            }
+        }
+
         switch (tokenType) {
 
             // namespace: for identifiers that declare or reference a namespace, module, or package.
@@ -137,11 +151,6 @@ public class DefaultSemanticTokensColorsProvider implements SemanticTokensColors
 
             // function: for identifiers that declare a function.
             case SemanticTokenTypes.Function:
-                if (hasTokenModifiers(tokenModifiers,
-                        SemanticTokenModifiers.DefaultLibrary)) {
-                    // with defaultLibrary modifiers
-                    return SemanticTokensHighlightingColors.DEFAULT_LIBRARY_FUNCTION;
-                }
                 if (hasTokenModifiers(tokenModifiers,
                         SemanticTokenModifiers.Declaration,
                         SemanticTokenModifiers.Definition)) {

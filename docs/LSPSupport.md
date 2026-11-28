@@ -853,6 +853,7 @@ The following table lists the currently predefined mappings:
 | function             | definition              | FUNCTION_DECLARATION             | FUNCTION_DECLARATION                              |
 | function             | declaration             | FUNCTION_DECLARATION             | FUNCTION_DECLARATION                              |
 | function             |                         | FUNCTION                         | FUNCTION_CALL                                     |
+| method               | defaultLibrary          | DEFAULT_LIBRARY_FUNCTION         | STATIC_METHOD                                     |
 | method               | definition              | METHOD_DECLARATION               | FUNCTION_DECLARATION                              |
 | method               | declaration             | METHOD_DECLARATION               | FUNCTION_DECLARATION                              |
 | method               | static                  | STATIC_METHOD                    | STATIC_METHOD                                     |
@@ -868,7 +869,10 @@ The following table lists the currently predefined mappings:
 | operator             |                         | OPERATOR                         | OPERATION_SIGN                                    |
 
 Of the token modifiers, `declaration`, `definition`, `static`, `readonly` and `defaultLibrary` change the color as the table
-shows, and `deprecated` strikes the token through; the others don't change it.
+shows, and `deprecated` strikes the token through; the others don't change it. `defaultLibrary`, a symbol of the default
+library, decides the color whatever the other modifiers: `DEFAULT_LIBRARY_FUNCTION` for a function or a method, and
+`DEFAULT_LIBRARY_SYMBOL`, which inherits `PREDEFINED_SYMBOL`, as IntelliJ colors built-in names, for a namespace, class,
+enum, interface, struct, type, variable or property, such as `console` and `Math` in TypeScript, or `int` in Go.
 
 A custom token type is colored as the standard type that it specializes, with the colors that the table gives for its
 modifiers, when LSP4IJ knows it: the custom types below. Those of rust-analyzer and jdtls, and their standard types, come
