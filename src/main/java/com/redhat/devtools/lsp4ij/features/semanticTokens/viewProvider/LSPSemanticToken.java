@@ -53,6 +53,7 @@ class LSPSemanticToken {
                     SemanticTokenTypes.Function,
                     SemanticTokenTypes.Method,
                     SemanticTokenTypes.Macro,
+                    SemanticTokenTypes.Keyword,
                     SemanticTokenTypes.Modifier,
                     SemanticTokenTypes.Comment,
                     SemanticTokenTypes.String,
