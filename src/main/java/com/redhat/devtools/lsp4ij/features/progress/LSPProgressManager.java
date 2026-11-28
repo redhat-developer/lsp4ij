@@ -15,6 +15,7 @@ import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.progress.Task;
+import com.intellij.util.concurrency.AppExecutorUtil;
 import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
 import org.eclipse.lsp4j.*;
 import org.eclipse.lsp4j.jsonrpc.messages.Either;
@@ -83,7 +84,7 @@ public class LSPProgressManager implements Disposable {
         String title = languageServerWrapper.getClientFeatures().getProgressFeature()
                 .getProgressTaskTitle(progressInfo.getTitle());
         boolean cancellable = progressInfo.isCancellable();
-        ProgressManager.getInstance().run(new Task.Backgroundable(languageServerWrapper.getProject(), title, cancellable) {
+        var task = new Task.Backgroundable(languageServerWrapper.getProject(), title, cancellable) {
             @Override
             public void run(@NotNull ProgressIndicator indicator) {
                 try {
@@ -130,7 +131,11 @@ public class LSPProgressManager implements Disposable {
                     progressMap.remove(token);
                 }
             }
-        });
+        };
+        // Not in the calling thread, which reads the messages of the language server: in a headless application, as in
+        // tests, the platform runs a background task in the thread that starts it, which would then read no message,
+        // the end of the progress included, until the progress ends
+        AppExecutorUtil.getAppExecutorService().execute(() -> ProgressManager.getInstance().run(task));
     }
 
     private boolean isProgressAlive(LSPProgressInfo progressInfo) {
