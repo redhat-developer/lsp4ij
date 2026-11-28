@@ -316,6 +316,17 @@ public class TransportFieldsTest extends LightPlatformTestCase {
         }
     }
 
+    public void testEditingTheHostNotifiesChangeListeners() {
+        radio("language.server.transport.socket").doClick();
+        radio("language.server.socket.attach").doClick();
+        var changes = new AtomicInteger();
+        fields.addChangeListener(changes::incrementAndGet);
+
+        host().setText("127.0.0.1");
+
+        assertTrue(changes.get() > 0);
+    }
+
     public void testATemplateLeavesASocketModeChosenAlready() {
         var running = new UserDefinedTransport(UserDefinedTransport.Mode.ATTACH, "127.0.0.1", 6005);
         fields.setTransport(running);

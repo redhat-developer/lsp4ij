@@ -175,6 +175,22 @@ public class WorkspaceFoldersPanel extends JPanel implements Disposable {
         updateWorkspaceFoldersDisplay();
     }
 
+    /**
+     * Adds a listener which runs when the workspace folder JSON configuration changes.
+     *
+     * @param listener the listener.
+     */
+    public void addConfigurationListener(@NotNull Runnable listener) {
+        if (jsonEditor != null) {
+            jsonEditor.addDocumentListener(new DocumentListener() {
+                @Override
+                public void documentChanged(@NotNull DocumentEvent event) {
+                    listener.run();
+                }
+            });
+        }
+    }
+
     private JPanel createLeftPanel(JPanel jsonEditorPanel) {
         JPanel panel = new JPanel(new BorderLayout());
 
