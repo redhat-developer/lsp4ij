@@ -1448,6 +1448,12 @@ public class LanguageServerWrapper implements Disposable {
                 if (hook != null) {
                     hook.run();
                 }
+                if (!file.isValid()) {
+                    // The file was deleted since the connection was asked for, as while it waited for the language
+                    // server to start. The delete disconnected the documents of the files it removed, under this lock,
+                    // so a document registered now would stay connected
+                    return CompletableFuture.completedFuture(null);
+                }
                 if (claim == null) {
                     promoteConnection(fileUri);
                 }
@@ -1728,7 +1734,9 @@ public class LanguageServerWrapper implements Disposable {
 
     /**
      * Disconnects each document whose file is no longer valid, as the files that a delete removed, and returns whether
-     * it disconnected any.
+     * it disconnected any. The documents are taken under documentsLock, after the delete, and a connection checks under
+     * it that its file is valid before it registers the document: so a connection either registered the document
+     * before, which this finds, or sees that its file is deleted.
      *
      * @return true if a document was disconnected and false otherwise.
      */
