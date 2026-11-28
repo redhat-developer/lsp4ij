@@ -126,9 +126,10 @@ jobs:
       NO_FS_ROOTS_ACCESS_CHECK: true
       # How many times each changed test class runs at most, and how long the runs may take in all. On pull requests, the
       # Test jobs take 6 to 10 minutes on Linux and Windows, and 17 to 19 on macOS (8 runs, 2026-11-28). This job, with
-      # up to 1.5 minutes of setup, 1.5 of compiling and 5 of runs, takes about 8 at most, so that it ends before the
+      # up to 1.5 minutes of setup, 2 of compiling and 5 of runs, takes about 9 at most, so that it ends before the
       # slowest Test job and doesn't make a pull request's CI longer: a pull request whose classes take longer gets fewer
-      # runs. On 2026-11-28, a class of two tests took 12 to 17 s a run, and the whole job 4 minutes.
+      # runs. On 2026-11-28, a class of two tests took 13 s a run on Linux and 20 s on Windows, and the whole job 4.2 and
+      # 5 minutes.
       REPEATS: 5
       BUDGET_SECONDS: 300
     steps:
