@@ -11,12 +11,14 @@
 package com.redhat.devtools.lsp4ij.features.semanticTokens;
 
 import com.intellij.openapi.editor.colors.CodeInsightColors;
+import com.redhat.devtools.lsp4ij.LSPFileSupport;
 import com.redhat.devtools.lsp4ij.fixtures.LSPCodeInsightFixtureTestCase;
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServer;
 import org.eclipse.lsp4j.SemanticTokens;
 import org.eclipse.lsp4j.SemanticTokensLegend;
 import org.eclipse.lsp4j.SemanticTokensWithRegistrationOptions;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -50,6 +52,23 @@ public class SemanticTokensDeprecatedTest extends LSPCodeInsightFixtureTestCase 
         myFixture.configureByText("test.xml", "<foo bar=\"x\"/>\n");
 
         assertEquals(List.of("1-4:" + DEPRECATED, "1-4:LSP_FUNCTION", "5-8:LSP_FUNCTION"), semanticHighlights());
+    }
+
+    public void testAConsumerThatAcceptsColorsOnlyKeepsTheColorOfADeprecatedToken() {
+        // "foo" is a deprecated function
+        startServer(new SemanticTokens(List.of(0, 0, 3, 0, 1)));
+        var file = myFixture.configureByText("test.luax", "foo\n");
+        semanticHighlights();
+        var shown = LSPFileSupport.getSupport(file).getSemanticTokensSupport().getShownTokens();
+        assertNotNull(shown);
+
+        // A consumer of SemanticTokensData.highlight written before the strikethrough, which keeps one highlight per
+        // start offset, as LSP4IJ's own consumer of PSI elements did
+        var highlights = new ArrayList<String>();
+        shown.data().highlight(file, myFixture.getEditor().getDocument(),
+                (start, end, colorKey) -> highlights.add(start + "-" + end + ":" + colorKey.getExternalName()));
+
+        assertEquals(List.of("0-3:LSP_FUNCTION"), highlights);
     }
 
     private static void startServer(SemanticTokens tokens) {

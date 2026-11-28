@@ -24,7 +24,8 @@ import static com.intellij.codeHighlighting.RainbowHighlighter.RAINBOW_ELEMENT;
  *
  * @param end      the end offset (exclusive)
  * @param colorKey the text attributes key to apply
- * @param next     the next highlight of the same range, such as the strikethrough of a deprecated token, or null
+ * @param next     another highlight from the same start offset, which this one is shown on top of, such as the color of a
+ *                 deprecated token under its strikethrough, or null
  */
 public record LazyHighlightInfo(int end, TextAttributesKey colorKey, @Nullable LazyHighlightInfo next) {
 
@@ -37,13 +38,14 @@ public record LazyHighlightInfo(int end, TextAttributesKey colorKey, @Nullable L
         void accept(int start, int end, TextAttributesKey colorKey);
 
         /**
-         * Accepts the strikethrough of a deprecated token, after its color, if any.
+         * Accepts the strikethrough of a deprecated token, after its color, if any. It does nothing by default, so that
+         * a consumer which keeps one highlight per start offset keeps the color of a deprecated token: a consumer which
+         * shows the strikethrough, as with {@link CodeInsightColors#DEPRECATED_ATTRIBUTES}, overrides it.
          *
          * @param start the start offset (inclusive)
          * @param end   the end offset (exclusive)
          */
         default void acceptDeprecated(int start, int end) {
-            accept(start, end, CodeInsightColors.DEPRECATED_ATTRIBUTES);
         }
     }
 

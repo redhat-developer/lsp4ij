@@ -308,10 +308,16 @@ public class LSPSemanticTokensHighlightVisitor implements HighlightVisitor {
             // Direct highlight path (TextMate / PlainText files).
             // LazyHighlightInfo.resolve() returns null for invalid ranges (defensive
             // guard for the rare race described in the class Javadoc); skip those.
-            result.data().highlight(file, document, result.tokensText(), (start, end, colorKey) -> {
-                var info = LazyHighlightInfo.resolve(start, end, colorKey);
-                if (info != null) {
-                    holder.add(info);
+            result.data().highlight(file, document, result.tokensText(), new LazyHighlightInfo.Consumer() {
+                @Override
+                public void accept(int start, int end, TextAttributesKey colorKey) {
+                    add(holder, start, end, colorKey);
+                }
+
+                @Override
+                public void acceptDeprecated(int start, int end) {
+                    // The strikethrough of a deprecated token, on top of its color
+                    add(holder, start, end, CodeInsightColors.DEPRECATED_ATTRIBUTES);
                 }
             });
             return null;
@@ -344,6 +350,13 @@ public class LSPSemanticTokensHighlightVisitor implements HighlightVisitor {
                 }
             });
             return infos;
+        }
+    }
+
+    private static void add(@NotNull HighlightInfoHolder holder, int start, int end, @NotNull TextAttributesKey colorKey) {
+        var info = LazyHighlightInfo.resolve(start, end, colorKey);
+        if (info != null) {
+            holder.add(info);
         }
     }
 
