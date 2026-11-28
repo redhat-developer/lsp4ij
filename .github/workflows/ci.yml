@@ -106,3 +106,97 @@ jobs:
           use_oidc: true
           slug: redhat-developer/lsp4ij
           files: ${{ github.workspace }}/build/reports/kover/report.xml
+
+  # Run the test classes that a pull request adds or changes several times, on Linux and Windows (#2352). A test that
+  # depends on timing can pass once in the Test jobs, and fail later on main, as on 2026-11-27, when a month-old test lost
+  # its race on Windows twice in a row. macOS is left out: its runners are scarce, and shared by the organization.
+  repeat-changed-tests:
+    name: Repeat changed tests (${{ matrix.os }})
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.docs_only != 'true'
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      pull-requests: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-latest, windows-latest ]
+    env:
+      NO_FS_ROOTS_ACCESS_CHECK: true
+      # How many times each changed test class runs
+      REPEATS: 5
+    steps:
+      - name: Fetch Sources
+        uses: actions/checkout@v7
+
+      # The changed test classes: the files under src/test/java that end in Test.java and that the pull request adds or
+      # changes, but not those that the test task leaves out, the *JavaScriptPluginTest classes (javaScriptPluginTests in
+      # build.gradle.kts), nor abstract classes, which have no tests of their own
+      - name: List the changed test classes
+        id: classes
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          classes=""
+          for file in $(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" \
+              --jq '.[] | select(.status != "removed") | .filename' | grep -E '^src/test/java/.+Test\.java$' | sort -u); do
+            if [[ "$file" == *JavaScriptPluginTest.java ]] || grep -q 'abstract class' "$file"; then
+              continue
+            fi
+            classes+="$(sed -E 's#^src/test/java/##; s#\.java$##; s#/#.#g' <<< "$file") "
+          done
+          echo "classes=$classes" >> "$GITHUB_OUTPUT"
+          if [ -z "$classes" ]; then
+            echo "The pull request adds or changes no test class." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Runs $REPEATS times: $classes" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Setup Java
+        if: steps.classes.outputs.classes != ''
+        uses: actions/setup-java@v6
+        with:
+          distribution: 'temurin'
+          java-version: 21
+
+      # As in the Test jobs
+      - name: Setup Gradle
+        if: steps.classes.outputs.classes != ''
+        uses: gradle/actions/setup-gradle@v5
+        with:
+          gradle-home-cache-excludes: |
+            caches/transforms-4
+            caches/*/transforms
+
+      # --rerun runs the test task again although its inputs haven't changed. A run that fails fails the job at once,
+      # and the log says which run it was
+      - name: Run the changed test classes
+        if: steps.classes.outputs.classes != ''
+        timeout-minutes: 45
+        shell: bash
+        env:
+          CLASSES: ${{ steps.classes.outputs.classes }}
+        run: |
+          args=()
+          for class in $CLASSES; do
+            args+=(--tests "$class")
+          done
+          for run in $(seq 1 "$REPEATS"); do
+            echo "::group::Run $run of $REPEATS"
+            if ! ./gradlew test --rerun "${args[@]}" -PbuildSearchableOptions=false -PtestForks=3; then
+              echo "::endgroup::"
+              echo "::error::Run $run of $REPEATS of the changed test classes failed"
+              exit 1
+            fi
+            echo "::endgroup::"
+          done
+
+      - name: Collect Tests Result
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: repeated-tests-result-${{ runner.os }}
+          path: ${{ github.workspace }}/build/reports/tests
