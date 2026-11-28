@@ -714,7 +714,7 @@ public class LanguageServerWrapper implements Disposable {
                         // when server is stopped, we store them here.
                         // to display them in the Language server explorer even if process is killed.
                         if (provider instanceof ProcessDataProvider data) {
-                            this.currentProcessId = data.getPid();
+                            this.currentProcessId = ProcessDataProvider.pidOf(data);
                             this.currentProcessCommandLines = data.getCommands();
                         }
                         this.connectionDescription = provider.getConnectionDescription();

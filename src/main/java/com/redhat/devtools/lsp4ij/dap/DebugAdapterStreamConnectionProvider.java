@@ -302,7 +302,7 @@ public class DebugAdapterStreamConnectionProvider implements StreamConnectionPro
     @Override
     public @Nullable Long getPid() {
         var handler = processHandler;
-        return handler != null ? handler.getProcess().pid() : null;
+        return handler != null ? ProcessDataProvider.pidOf(handler.getProcess()) : null;
     }
 
     @Override
