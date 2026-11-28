@@ -146,14 +146,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
+          # An assignment of its own, so that the step fails when the request fails, instead of finding no class
+          files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" \
+              --jq '.[] | select(.status != "removed") | .filename')
           classes=""
-          for file in $(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" \
-              --jq '.[] | select(.status != "removed") | .filename' | grep -E '^src/test/java/.+Test\.java$' | sort -u); do
+          while read -r file; do
             if [[ "$file" == *JavaScriptPluginTest.java ]] || grep -q 'abstract class' "$file"; then
               continue
             fi
             classes+="$(sed -E 's#^src/test/java/##; s#\.java$##; s#/#.#g' <<< "$file") "
-          done
+          done < <(grep -E '^src/test/java/.+Test\.java$' <<< "$files" | sort -u)
           echo "classes=$classes" >> "$GITHUB_OUTPUT"
           if [ -z "$classes" ]; then
             echo "The pull request adds or changes no test class." >> "$GITHUB_STEP_SUMMARY"
