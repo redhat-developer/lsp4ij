@@ -82,6 +82,22 @@ public class SemanticTokensDecodingTest extends LSPSemanticTokensFixtureTestCase
                 "<LSP_COMMENT>--[[ a\nb ]]</LSP_COMMENT> <LSP_VARIABLE>x</LSP_VARIABLE> = 1");
     }
 
+    public void testATokenThatStartsPastTheEndOfItsLineIsSkipped() {
+        // The first line has 5 characters: a token at character 7 is not on the next line
+        assertDecoded("x = 1\nfoo = 2",
+                tokens(0, 7, 2, 0, 0),
+                "x = 1\nfoo = 2");
+    }
+
+    public void testATokenAfterAnotherOnItsLineThatStartsPastTheEndOfTheLineIsSkipped() {
+        // On the second line, which has 7 characters, a token at character 0 and one at 0 + 9
+        assertDecoded("x = 1\nfoo = 2\nbar = 3",
+                tokens(1, 0, 3, 0, 0,
+                        0, 9, 1, 0, 0,
+                        1, 0, 3, 1, 0),
+                "x = 1\n<LSP_VARIABLE>foo</LSP_VARIABLE> = 2\n<LSP_FUNCTION>bar</LSP_FUNCTION> = 3");
+    }
+
     private void assertDecoded(@NotNull String text, @NotNull String tokens, @NotNull String expected) {
         assertSemanticTokens("test.luax", text, LEGEND, tokens, expected);
     }

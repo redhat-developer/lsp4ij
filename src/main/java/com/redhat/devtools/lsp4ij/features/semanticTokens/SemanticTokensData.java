@@ -19,7 +19,6 @@ import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.util.TextRange;
 import com.intellij.psi.PsiElement;
 import com.intellij.psi.PsiFile;
-import com.redhat.devtools.lsp4ij.LSPIJUtils;
 import com.redhat.devtools.lsp4ij.client.features.LSPSemanticTokensFeature;
 import com.redhat.devtools.lsp4ij.features.semanticTokens.inspector.SemanticTokensHighlightInfo;
 import com.redhat.devtools.lsp4ij.features.semanticTokens.inspector.SemanticTokensInspectorData;
@@ -143,11 +142,17 @@ public class SemanticTokensData {
             // prevents any single token from causing an out-of-bounds HighlightInfo.
             int docLength = document.getTextLength();
             int tokensDocLength = tokensDocument.getTextLength();
+            int tokensDocLineCount = tokensDocument.getLineCount();
 
             int idx = 0;
             int prevLine = 0;
             int line = 0;
-            int offset = 0;
+            // The position of a token is its line and its character on that line, the character relative to the one of
+            // the previous token on the same line
+            int character = 0;
+            int lineStart = -1;
+            int lineLength = 0;
+            int lineOfStart = -1;
             int length = 0;
             String tokenType = null;
             int cancelCounter = 0;
@@ -163,12 +168,8 @@ public class SemanticTokensData {
                     case 0: // line
                         line += data;
                         break;
-                    case 1: // offset
-                        if (line == prevLine) {
-                            offset += data;
-                        } else {
-                            offset = LSPIJUtils.toOffset(line, data, tokensDocument);
-                        }
+                    case 1: // character
+                        character = line == prevLine ? character + data : data;
                         break;
                     case 2: // length
                         length = data;
@@ -179,12 +180,20 @@ public class SemanticTokensData {
                     case 4: // token modifier
                         prevLine = line;
                         List<String> tokenModifiers = tokenModifiers(data, semanticTokensLegend.getTokenModifiers());
-                        int start = offset;
-                        int end = offset + length;
+                        if (line != lineOfStart) {
+                            lineOfStart = line;
+                            boolean inDocument = line >= 0 && line < tokensDocLineCount;
+                            lineStart = inDocument ? tokensDocument.getLineStartOffset(line) : -1;
+                            lineLength = inDocument ? tokensDocument.getLineEndOffset(line) - lineStart : 0;
+                        }
+                        // A token on a line past the end of the document, or which starts past the end of its line, is
+                        // skipped: placed at the end of its line, or past it, it would color the text of the next lines
+                        int start = lineStart >= 0 && character >= 0 && character <= lineLength ? lineStart + character : -1;
+                        int end = start + length;
                         if (unchangedText != null) {
                             // A token of an earlier version of the document: at its offset in the document, if its
                             // text hasn't changed, and skipped otherwise
-                            start = start < end && end <= tokensDocLength ? unchangedText.map(start, end) : -1;
+                            start = start >= 0 && start < end && end <= tokensDocLength ? unchangedText.map(start, end) : -1;
                             end = start + length;
                         }
 
