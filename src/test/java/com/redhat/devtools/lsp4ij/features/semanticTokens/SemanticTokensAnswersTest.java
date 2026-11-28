@@ -29,6 +29,7 @@ import org.jetbrains.annotations.NotNull;
 
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 
 /**
@@ -138,7 +139,80 @@ public class SemanticTokensAnswersTest extends LSPCodeInsightFixtureTestCase {
         assertEquals(3, requests().size());
     }
 
-    public void testACancelledRequestKeepsTheColors() {
+    public void testAnErrorAfterAnEditThatAddsALineKeepsTheColorsOfTheNextLines() {
+        // "foo" is a function on the first line, and "bar" a keyword on the second
+        var tokens = new SemanticTokens(List.of(
+                0, 0, 3, 0, 0,
+                1, 0, 3, 1, 0));
+        startServer(request -> request.number() == 1
+                ? CompletableFuture.completedFuture(tokens)
+                : CompletableFuture.failedFuture(error(ResponseErrorCode.InternalError)));
+        myFixture.configureByText(FILE_NAME, "foo  \nbar\n");
+        assertEquals(List.of("0-3:LSP_FUNCTION", "6-9:LSP_KEYWORD"), semanticHighlights());
+
+        // A line break between the two spaces: the tokens of the next lines are placed in the lines of the text they
+        // were computed for, and move with their text
+        insert(4, "\n");
+
+        assertEquals(List.of("0-3:LSP_FUNCTION", "7-10:LSP_KEYWORD"), semanticHighlights());
+    }
+
+    public void testAnAnswerWithoutTokensIsNotShownAgainAfterAnError() {
+        startServer(request -> switch (request.number()) {
+            case 1 -> CompletableFuture.completedFuture(TOKENS);
+            case 2 -> CompletableFuture.completedFuture(null);
+            default -> CompletableFuture.failedFuture(error(ResponseErrorCode.InternalError));
+        });
+        myFixture.configureByText(FILE_NAME, TEXT);
+        assertEquals(List.of("0-3:LSP_FUNCTION", "4-7:LSP_KEYWORD"), semanticHighlights());
+        insert(TEXT.length(), " ");
+        assertEquals("The language server answered that the file has no semantic tokens", List.of(), semanticHighlights());
+
+        insert(TEXT.length(), " ");
+
+        assertEquals("The error keeps the colors of the last answer, which had none", List.of(), semanticHighlights());
+    }
+
+    public void testARequestThatTheClientSideCancelledIsAskedAgainByTheNextPass() {
+        // RequestCancelled from the language server, which is not sent again, and has no answer
+        startServer(request -> switch (request.number()) {
+            case 1 -> CompletableFuture.completedFuture(TOKENS);
+            case 2 -> CompletableFuture.failedFuture(error(ResponseErrorCode.RequestCancelled));
+            default -> CompletableFuture.completedFuture(OTHER_TOKENS);
+        });
+        myFixture.configureByText(FILE_NAME, TEXT);
+        assertEquals(List.of("0-3:LSP_FUNCTION", "4-7:LSP_KEYWORD"), semanticHighlights());
+        insert(TEXT.length(), " ");
+        assertEquals(List.of("0-3:LSP_FUNCTION", "4-7:LSP_KEYWORD"), semanticHighlights());
+        assertEquals(2, requests().size());
+
+        assertEquals("Not kept as an error: the next pass asks again, without an edit",
+                List.of("4-7:LSP_FUNCTION"), rehighlight());
+        assertEquals(3, requests().size());
+    }
+
+    public void testARequestWhoseContentWasModifiedEachTimeIsAskedAgainByTheNextPass() {
+        // ContentModified for the request and its three retries
+        startServer(request -> {
+            if (request.number() == 1) {
+                return CompletableFuture.completedFuture(TOKENS);
+            }
+            return request.number() <= 5
+                    ? CompletableFuture.failedFuture(error(ResponseErrorCode.ContentModified))
+                    : CompletableFuture.completedFuture(OTHER_TOKENS);
+        });
+        myFixture.configureByText(FILE_NAME, TEXT);
+        assertEquals(List.of("0-3:LSP_FUNCTION", "4-7:LSP_KEYWORD"), semanticHighlights());
+        insert(TEXT.length(), " ");
+        assertEquals(List.of("0-3:LSP_FUNCTION", "4-7:LSP_KEYWORD"), semanticHighlights());
+        assertEquals(5, requests().size());
+
+        assertEquals("Not kept as an error: the next pass asks again, without an edit",
+                List.of("4-7:LSP_FUNCTION"), rehighlight());
+        assertEquals(6, requests().size());
+    }
+
+    public void testACancelledRequestKeepsTheColors() throws Exception {
         var held = new CompletableFuture<SemanticTokens>();
         var cancelled = new CompletableFuture<Void>();
         PsiFile[] file = new PsiFile[1];
@@ -162,7 +236,8 @@ public class SemanticTokensAnswersTest extends LSPCodeInsightFixtureTestCase {
 
         assertEquals("The cancelled request keeps the colors",
                 List.of("0-3:LSP_FUNCTION", "4-7:LSP_KEYWORD"), rehighlight());
-        assertTrue("The request was cancelled while the highlighting waited for it", cancelled.isDone());
+        // The cancellation runs on another thread, which can finish the request before it says it's done
+        cancelled.get(IN_MEMORY_TIMEOUT_SECONDS, TimeUnit.SECONDS);
         assertEquals(2, requests().size());
         // The next highlighting pass asks again
         assertEquals(List.of("4-7:LSP_FUNCTION"), rehighlight());

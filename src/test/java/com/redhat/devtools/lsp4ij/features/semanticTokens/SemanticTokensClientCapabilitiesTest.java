@@ -15,8 +15,6 @@ import com.redhat.devtools.lsp4ij.mock.MockLanguageServer;
 import org.eclipse.lsp4j.SemanticTokenModifiers;
 import org.eclipse.lsp4j.SemanticTokensCapabilities;
 
-import java.util.List;
-
 /**
  * The semantic tokens capabilities that the client declares to the language server.
  */
@@ -27,18 +25,18 @@ public class SemanticTokensClientCapabilitiesTest extends LSPCodeInsightFixtureT
     }
 
     public void testTheClientDeclaresTheStandardTokenModifiers() {
-        assertEquals(List.of(
-                        SemanticTokenModifiers.Declaration,
-                        SemanticTokenModifiers.Definition,
-                        SemanticTokenModifiers.Readonly,
-                        SemanticTokenModifiers.Static,
-                        SemanticTokenModifiers.Deprecated,
-                        SemanticTokenModifiers.Abstract,
-                        SemanticTokenModifiers.Async,
-                        SemanticTokenModifiers.Modification,
-                        SemanticTokenModifiers.Documentation,
-                        SemanticTokenModifiers.DefaultLibrary),
-                semanticTokensCapabilities().getTokenModifiers());
+        // In any order: a language server finds a modifier by its name
+        assertSameElements(semanticTokensCapabilities().getTokenModifiers(),
+                SemanticTokenModifiers.Declaration,
+                SemanticTokenModifiers.Definition,
+                SemanticTokenModifiers.Readonly,
+                SemanticTokenModifiers.Static,
+                SemanticTokenModifiers.Deprecated,
+                SemanticTokenModifiers.Abstract,
+                SemanticTokenModifiers.Async,
+                SemanticTokenModifiers.Modification,
+                SemanticTokenModifiers.Documentation,
+                SemanticTokenModifiers.DefaultLibrary);
     }
 
     public void testTheClientDeclaresFullAndRangeRequests() {

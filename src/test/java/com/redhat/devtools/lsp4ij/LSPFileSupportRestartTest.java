@@ -29,17 +29,21 @@ public class LSPFileSupportRestartTest extends LightPlatformTestCase {
             // The checker of the second request: the request asks it once, and its restart once more when it runs
             var asked = new AtomicInteger();
             CancelChecker second = asked::incrementAndGet;
+            // The restarts that have taken their requests
+            var restarts = new AtomicInteger();
             support.setRestartTakenHook(() -> {
-                support.setRestartTakenHook(null);
-                // The restart that runs for the first request has taken it, and still runs
-                support.restartDaemonCodeAnalyzerWithDebounce(second);
+                if (restarts.incrementAndGet() == 1) {
+                    // The restart that runs for the first request has taken it, and still runs
+                    support.restartDaemonCodeAnalyzerWithDebounce(second);
+                }
             });
 
             support.restartDaemonCodeAnalyzerWithDebounce(LSPFileSupport.NO_CANCELLABLE_CHECKER);
 
             PlatformTestUtil.waitWithEventsDispatching("a restart must run for the request that came while one ran",
-                    () -> asked.get() >= 2, 10);
+                    () -> restarts.get() >= 2 && asked.get() >= 2, 10);
         } finally {
+            support.setRestartTakenHook(null);
             // The light project outlives the test: disposing the support cancels its pending restarts
             Disposer.dispose(support);
         }

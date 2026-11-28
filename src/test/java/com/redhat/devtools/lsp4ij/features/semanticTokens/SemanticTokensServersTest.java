@@ -10,6 +10,7 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.features.semanticTokens;
 
+import com.intellij.codeInsight.daemon.DaemonCodeAnalyzer;
 import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.command.WriteCommandAction;
 import com.intellij.psi.PsiDocumentManager;
@@ -148,6 +149,40 @@ public class SemanticTokensServersTest extends LSPCodeInsightFixtureTestCase {
 
         assertEquals("The file keeps the colors of the first language server, rather than taking those of the second",
                 List.of("0-3:LSP_FUNCTION"), semanticHighlights());
+    }
+
+    public void testAFirstServerWithoutAnAnswerKeepsItsColorsAndIsAskedAgain() {
+        // After its first answer, the first language server cancels the request (RequestCancelled), which is not sent
+        // again, and has no answer
+        var firstService = MockLanguageServer.INSTANCE.getTextDocumentService();
+        firstService.setSemanticTokensProcessor(request -> request.number() == 2
+                ? CompletableFuture.failedFuture(new ResponseErrorException(
+                new ResponseError(ResponseErrorCode.RequestCancelled, "cancelled", null)))
+                : CompletableFuture.completedFuture(FIRST_TOKENS));
+        myFixture.configureByText(FILE_NAME, TEXT);
+        assertEquals(List.of("0-3:LSP_FUNCTION"), semanticHighlights());
+
+        appendSpace();
+
+        assertEquals("The file keeps the colors of the first language server, rather than taking those of the second",
+                List.of("0-3:LSP_FUNCTION"), semanticHighlights());
+        // The next pass asks the first language server again, without an edit
+        DaemonCodeAnalyzer.getInstance(myFixture.getProject()).restart(myFixture.getFile());
+        assertEquals(List.of("0-3:LSP_FUNCTION"), semanticHighlights());
+        assertEquals(3, firstService.getSemanticTokensRequests().size());
+    }
+
+    public void testTheFirstServerWithTokensDoesNotWaitForTheNext() throws Exception {
+        var held = new CompletableFuture<SemanticTokens>();
+        second.getServer().getTextDocumentService().setSemanticTokensProcessor(request -> held);
+        try {
+            PsiFile file = myFixture.configureByText(FILE_NAME, TEXT);
+
+            assertEquals(FIRST_TOKENS, askSemanticTokens(file).get(SERVER_START_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                    .getSemanticTokens());
+        } finally {
+            held.complete(null);
+        }
     }
 
     public void testTheNextServerWinsWhenTheFirstHasAnEmptyAnswer() {
