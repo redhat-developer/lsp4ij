@@ -869,6 +869,31 @@ The following table lists the currently predefined mappings:
 Of the token modifiers, `declaration`, `definition`, `static`, `readonly` and `defaultLibrary` change the color as the table
 shows, and `deprecated` strikes the token through; the others don't change it.
 
+A custom token type is colored as the standard type that it specializes, with the colors that the table gives for its
+modifiers, when LSP4IJ knows it: the custom types below. Those of rust-analyzer and jdtls, and their standard types, come
+from the VS Code extensions of these language servers (`contributes.semanticTokenTypes`, whose super types VS Code's
+themes fall back to); `member` and `identifier` are what typescript-language-server and SourceKit-LSP send. The semantic
+tokens file view provider classifies them as their standard types too.
+
+| Custom token type                                | Language server | Colored as                                                                                            |
+|--------------------------------------------------|-----------------|-------------------------------------------------------------------------------------------------------|
+| `builtinType`, `typeAlias`, `union`              | rust-analyzer   | type                                                                                                  |
+| `const`, `static`                                | rust-analyzer   | variable                                                                                              |
+| `procMacro`                                      | rust-analyzer   | macro                                                                                                 |
+| `toolModule`                                     | rust-analyzer   | decorator                                                                                             |
+| `boolean`, `selfKeyword`, `selfTypeKeyword`      | rust-analyzer   | keyword                                                                                               |
+| `character`                                      | rust-analyzer   | string                                                                                                |
+| `arithmetic`, `bitwise`, `comparison`, `logical` | rust-analyzer   | operator                                                                                              |
+| `record`                                         | jdtls           | class                                                                                                 |
+| `recordComponent`                                | jdtls           | parameter                                                                                             |
+| `annotationMember`                               | jdtls           | method                                                                                                |
+| `annotation`                                     | jdtls           | decorator: vscode-java declares the super type `type`, but colors annotations as decorators, as IntelliJ does |
+| `member`                                         | TypeScript      | method                                                                                                |
+| `identifier`                                     | SourceKit       | variable                                                                                              |
+
+`label` has a color of its own. Other custom types, such as the attributes, the punctuation and the format specifiers of
+rust-analyzer, aren't colored.
+
 If you need other mapping:
 
  * if you think it is a generic mapping, please create a contribution to define a new `SemanticTokensHighlightingColors` constants
