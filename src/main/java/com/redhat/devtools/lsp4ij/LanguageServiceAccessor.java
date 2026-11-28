@@ -38,6 +38,7 @@ import com.intellij.util.concurrency.AppExecutorUtil;
 import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures;
 import com.redhat.devtools.lsp4ij.console.explorer.actions.EditServerAction;
 import com.redhat.devtools.lsp4ij.internal.PsiFileCancelChecker;
+import com.redhat.devtools.lsp4ij.internal.VirtualFileCancelChecker;
 import com.redhat.devtools.lsp4ij.internal.editor.EditorFeatureManager;
 import com.redhat.devtools.lsp4ij.internal.editor.EditorFeatureType;
 import com.redhat.devtools.lsp4ij.server.LanguageServerException;
@@ -137,6 +138,19 @@ public class LanguageServiceAccessor implements Disposable {
             incrementModificationCount();
             // A changed configuration can leave an open file without an instance again
             definitionsWithoutInstanceHint.remove(event.serverDefinition);
+
+            if (event.clientConfigurationContentChanged) {
+                // The client configuration can turn the semantic tokens of the language server off, or on again: the
+                // open files ask for them again, as when the language server stops, rather than keep the colors they
+                // show until they change
+                for (var languageServer : languageServerWrappers) {
+                    for (var document : languageServer.getOpenedDocuments()) {
+                        var file = document.getFile();
+                        EditorFeatureManager.getInstance(project).refreshEditorFeature(file,
+                                EditorFeatureType.SEMANTIC_TOKENS, true, new VirtualFileCancelChecker(file));
+                    }
+                }
+            }
 
             // Restart all servers where command, working dir or mappings has changed
             // if changes doesn't come from installer.

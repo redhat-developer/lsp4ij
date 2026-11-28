@@ -211,11 +211,21 @@ standard type, as that type, jdtls's `annotation` as a decorator (see [the mappi
 others with its own [colors provider](./DeveloperGuide.md#semantic-tokens-colors-provider); a user-defined language server
 can't yet ([#871](https://github.com/redhat-developer/lsp4ij/issues/871)).
  * Merging the tokens of several language servers of a file.
- * A setting to turn off the semantic tokens of a user-defined language server.
 
-To turn off the semantic tokens of a language server that a plugin contributes, the plugin overrides `isEnabled` of its
-`LSPSemanticTokensFeature` to return `false` (see [Disable a given LSP Feature](./LSPApi.md#disable-a-given-lsp-feature)).
-The file then shows only the colors of its own highlighting.
+To turn off the semantic tokens of a user-defined language server, set `semanticTokens.enabled` to `false` in its client
+configuration:
+
+```json
+{
+  "semanticTokens": {
+    "enabled": false
+  }
+}
+```
+
+A plugin turns off the semantic tokens of its language server by overriding `isEnabled` of its `LSPSemanticTokensFeature`
+to return `false` (see [Disable a given LSP Feature](./LSPApi.md#disable-a-given-lsp-feature)). Either way, the files then
+show only the colors of their own highlighting.
 
 ### Language Server coloration
 
