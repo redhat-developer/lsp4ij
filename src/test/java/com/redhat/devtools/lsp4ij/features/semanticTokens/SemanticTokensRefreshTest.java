@@ -15,7 +15,9 @@ import com.intellij.codeInsight.daemon.impl.DaemonCodeAnalyzerImpl;
 import com.intellij.codeInsight.daemon.impl.EditorTracker;
 import com.intellij.codeInsight.daemon.impl.HighlightInfo;
 import com.intellij.openapi.application.WriteAction;
+import com.intellij.openapi.command.WriteCommandAction;
 import com.intellij.openapi.editor.Editor;
+import com.intellij.psi.PsiDocumentManager;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.util.concurrency.AppExecutorUtil;
 import com.redhat.devtools.lsp4ij.LSPFileSupport;
@@ -24,6 +26,9 @@ import com.redhat.devtools.lsp4ij.mock.MockLanguageServer;
 import org.eclipse.lsp4j.SemanticTokens;
 import org.eclipse.lsp4j.SemanticTokensLegend;
 import org.eclipse.lsp4j.SemanticTokensWithRegistrationOptions;
+import org.eclipse.lsp4j.jsonrpc.ResponseErrorException;
+import org.eclipse.lsp4j.jsonrpc.messages.ResponseError;
+import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode;
 import org.eclipse.lsp4j.services.LanguageClient;
 
 import java.lang.reflect.Method;
@@ -71,6 +76,32 @@ public class SemanticTokensRefreshTest extends LSPCodeInsightFixtureTestCase {
         // The language server changes its tokens after the first request
         MockLanguageServer.INSTANCE.getTextDocumentService().setSemanticTokensProcessor(request ->
                 CompletableFuture.completedFuture(request.number() == 1 ? TOKENS : NEW_TOKENS));
+    }
+
+    public void testARefreshAsksAgainForARequestAnsweredWithAnError() throws Exception {
+        MockLanguageServer.INSTANCE.getTextDocumentService().setSemanticTokensProcessor(request -> switch (request.number()) {
+            case 1 -> CompletableFuture.completedFuture(TOKENS);
+            case 2 -> CompletableFuture.failedFuture(new ResponseErrorException(
+                    new ResponseError(ResponseErrorCode.InternalError, "semantic tokens error", null)));
+            default -> CompletableFuture.completedFuture(NEW_TOKENS);
+        });
+        myFixture.configureByText(FILE_NAME, TEXT);
+        assertEquals(List.of("0-3:LSP_FUNCTION", "4-7:LSP_KEYWORD"), semanticHighlights(myFixture.doHighlighting()));
+        var document = myFixture.getEditor().getDocument();
+        WriteCommandAction.runWriteCommandAction(myFixture.getProject(),
+                () -> document.insertString(document.getTextLength(), " "));
+        PsiDocumentManager.getInstance(myFixture.getProject()).commitAllDocuments();
+        // The error answer is kept until the file changes: a restart of the highlighting doesn't ask again
+        assertEquals(List.of("0-3:LSP_FUNCTION", "4-7:LSP_KEYWORD"), semanticHighlights(myFixture.doHighlighting()));
+        DaemonCodeAnalyzer.getInstance(myFixture.getProject()).restart(myFixture.getFile());
+        assertEquals(List.of("0-3:LSP_FUNCTION", "4-7:LSP_KEYWORD"), semanticHighlights(myFixture.doHighlighting()));
+        assertEquals(2, MockLanguageServer.INSTANCE.getTextDocumentService().getSemanticTokensRequests().size());
+
+        // Or until the language server refreshes its semantic tokens
+        whileTheDaemonRuns(() -> {
+            client().refreshSemanticTokens();
+            waitForTheNewTokens();
+        });
     }
 
     public void testARefreshDoesNotWaitForTheDebounceOfOtherRestarts() throws Exception {
