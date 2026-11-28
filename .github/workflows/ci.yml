@@ -124,8 +124,13 @@ jobs:
         os: [ ubuntu-latest, windows-latest ]
     env:
       NO_FS_ROOTS_ACCESS_CHECK: true
-      # How many times each changed test class runs
+      # How many times each changed test class runs at most, and how long the runs may take in all. On pull requests, the
+      # Test jobs take 6 to 10 minutes on Linux and Windows, and 17 to 19 on macOS (8 runs, 2026-11-28). This job, with
+      # up to 1.5 minutes of setup, 1.5 of compiling and 5 of runs, takes about 8 at most, so that it ends before the
+      # slowest Test job and doesn't make a pull request's CI longer: a pull request whose classes take longer gets fewer
+      # runs. On 2026-11-28, a class of two tests took 12 to 17 s a run, and the whole job 4 minutes.
       REPEATS: 5
+      BUDGET_SECONDS: 300
     steps:
       - name: Fetch Sources
         uses: actions/checkout@v7
@@ -171,8 +176,15 @@ jobs:
             caches/transforms-4
             caches/*/transforms
 
+      # Before the runs, so that their budget counts only the runs
+      - name: Compile the tests
+        if: steps.classes.outputs.classes != ''
+        shell: bash
+        run: ./gradlew testClasses -PbuildSearchableOptions=false
+
       # --rerun runs the test task again although its inputs haven't changed. A run that fails fails the job at once,
-      # and the log says which run it was
+      # and the log says which run it was. A next run starts only if, taking as long as the run before, it ends within
+      # the budget: the first run always runs
       - name: Run the changed test classes
         if: steps.classes.outputs.classes != ''
         timeout-minutes: 45
@@ -184,15 +196,25 @@ jobs:
           for class in $CLASSES; do
             args+=(--tests "$class")
           done
+          start=$SECONDS
+          last=0
+          runs=0
           for run in $(seq 1 "$REPEATS"); do
+            if [ "$run" -gt 1 ] && [ $((SECONDS - start + last)) -gt "$BUDGET_SECONDS" ]; then
+              break
+            fi
             echo "::group::Run $run of $REPEATS"
+            began=$SECONDS
             if ! ./gradlew test --rerun "${args[@]}" -PbuildSearchableOptions=false -PtestForks=3; then
               echo "::endgroup::"
               echo "::error::Run $run of $REPEATS of the changed test classes failed"
               exit 1
             fi
             echo "::endgroup::"
+            last=$((SECONDS - began))
+            runs=$run
           done
+          echo "Ran the changed test classes $runs of $REPEATS times, in $((SECONDS - start)) s (budget: $BUDGET_SECONDS s)." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Collect Tests Result
         if: ${{ failure() }}
