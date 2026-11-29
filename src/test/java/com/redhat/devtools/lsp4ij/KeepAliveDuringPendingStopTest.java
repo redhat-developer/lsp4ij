@@ -557,13 +557,16 @@ public class KeepAliveDuringPendingStopTest extends UsefulTestCase {
             initialize.complete(null);
         }
 
-        assertNotNull(restarted.get(10, TimeUnit.SECONDS));
         awaitTheEndOfTheReconnection(wrapper);
         PlatformTestUtil.waitWithEventsDispatching("the restarted server must stop once reconnection completes",
-                () -> definition.statusChanges.contains(ServerStatus.stopped), 10);
+                () -> definition.statusChanges.contains(ServerStatus.stopped)
+                        && wrapper.getServerStatus() == ServerStatus.stopped, 10);
         int started = definition.statusChanges.indexOf(ServerStatus.started);
+        int stopping = definition.statusChanges.indexOf(ServerStatus.stopping);
+        int stopped = definition.statusChanges.indexOf(ServerStatus.stopped);
         assertTrue("the restarted server must start before the deferred idle stop runs: " + definition.statusChanges,
-                started >= 0 && started < definition.statusChanges.indexOf(ServerStatus.stopping));
+                started >= 0 && stopping > started && stopped > stopping);
+        assertEquals(ServerStatus.stopped, wrapper.getServerStatus());
         assertFalse(idleStopAskedWhileReconnecting(wrapper));
     }
 
