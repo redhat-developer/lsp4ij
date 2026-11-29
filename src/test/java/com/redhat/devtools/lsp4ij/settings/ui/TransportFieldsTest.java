@@ -316,7 +316,7 @@ public class TransportFieldsTest extends LightPlatformTestCase {
         }
     }
 
-    public void testEditingTheHostNotifiesChangeListeners() {
+    public void testEditingTheHostDoesNotNotifyChangeListeners() {
         radio("language.server.transport.socket").doClick();
         radio("language.server.socket.attach").doClick();
         var changes = new AtomicInteger();
@@ -324,7 +324,7 @@ public class TransportFieldsTest extends LightPlatformTestCase {
 
         host().setText("127.0.0.1");
 
-        assertTrue(changes.get() > 0);
+        assertEquals(0, changes.get());
     }
 
     public void testATemplateLeavesASocketModeChosenAlready() {

@@ -533,6 +533,7 @@ public class LanguageServerPanel implements Disposable {
         transportFields.addTo(builder);
         transportFields.addChangeListener(this::updateCommandFields);
         transportFields.addChangeListener(this::notifyValidationListeners);
+        transportFields.getHostField().getDocument().addDocumentListener(createValidationDocumentListener());
     }
 
     /**

@@ -23,7 +23,9 @@ import com.intellij.ui.components.JBTextField;
 import com.intellij.util.ui.UIUtil;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
+import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateManager;
+import com.redhat.devtools.lsp4ij.server.definition.launching.TransportSupport;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
 import com.redhat.devtools.lsp4ij.settings.ui.CommandLineWidget;
@@ -219,6 +221,66 @@ public class LanguageServerViewValidationTest extends BasePlatformTestCase {
         assertNoValidation(command);
     }
 
+    public void testTypingInHostDoesNotRewriteCommandLineWhileUpdatingLiveValidation() {
+        String templates = PathManager.getResourceRoot(LanguageServerTemplateManager.class, "/templates/lsp");
+        assertNotNull(templates);
+        VfsRootAccess.allowRootAccess(getTestRootDisposable(), templates);
+        var templateManager = LanguageServerTemplateManager.getInstance();
+
+        String templateId = "host-validation-regression-test-server";
+        var template = new LanguageServerTemplate();
+        template.setId(templateId);
+        template.setName("Host validation regression server");
+        template.setSupportedTransports(List.of(
+                new TransportSupport(UserDefinedTransport.Mode.STDIO, "--stdio"),
+                new TransportSupport(UserDefinedTransport.Mode.START_AND_ACCEPT, "--socket=${port}")));
+        var bundled = templateManager.getTemplates();
+        bundled.add(template);
+        Disposer.register(getTestRootDisposable(), () -> bundled.remove(template));
+
+        var fromTemplate = new UserDefinedLanguageServerDefinition(UUID.randomUUID().toString(), templateId,
+                "Host regression server", null, null, "node my-server.js --stdio", null, Map.of(), false, null, false,
+                null, null, null, null, null, null);
+        LanguageServersRegistry.getInstance().addServerDefinition(getProject(), fromTemplate, List.of());
+        var page = new LanguageServerView(fromTemplate, null, false, getProject());
+        try {
+            page.reset();
+
+            radio(page, "language.server.transport.socket").doClick();
+            var command = UIUtil.findComponentOfType(page.getComponent(), CommandLineWidget.class);
+            assertEquals("node my-server.js --socket=${port}", command.getText());
+
+            // Manually set the command back to --stdio while Socket is selected
+            command.setText("node my-server.js --stdio");
+            assertError(command, LanguageServerBundle.message("language.server.validation.socket.port.macro",
+                    UserDefinedTransport.PORT_MACRO));
+
+            // Typing in Host must not invoke updateCommandFields() / swapTransportArgument()
+            var host = hostField(page);
+            host.setText("127.0.0.1");
+            assertEquals("node my-server.js --stdio", command.getText());
+
+            // Switch to Attach and verify live validation updates on Host edits without rewriting command line
+            radio(page, "language.server.socket.attach").doClick();
+            assertNoValidation(command);
+            var port = UIUtil.findComponentOfType(page.getComponent(), PortField.class);
+            assertError(port, LanguageServerBundle.message("language.server.validation.socket.port"));
+
+            host.setText("http://localhost");
+            assertEquals("node my-server.js --stdio", command.getText());
+            assertNoValidation(port);
+            assertError(host, LanguageServerBundle.message("language.server.validation.socket.host"));
+
+            host.setText("localhost");
+            assertEquals("node my-server.js --stdio", command.getText());
+            assertNoValidation(host);
+            assertError(port, LanguageServerBundle.message("language.server.validation.socket.port"));
+        } finally {
+            Disposer.dispose(page);
+            LanguageServersRegistry.getInstance().removeServerDefinition(getProject(), fromTemplate);
+        }
+    }
+
     private static void assertError(@NotNull JComponent component, @NotNull String expectedMessage) {
         ValidationInfo info = validationInfo(component);
         assertNotNull("Expected validation error on " + component, info);
@@ -264,7 +326,11 @@ public class LanguageServerViewValidationTest extends BasePlatformTestCase {
     }
 
     private @NotNull JBTextField hostField() {
-        return UIUtil.findComponentsOfType(view.getComponent(), JBTextField.class).stream()
+        return hostField(view);
+    }
+
+    private static @NotNull JBTextField hostField(@NotNull LanguageServerView page) {
+        return UIUtil.findComponentsOfType(page.getComponent(), JBTextField.class).stream()
                 .filter(field -> field.getClass() == JBTextField.class)
                 .findFirst()
                 .orElseThrow(() -> new AssertionError("No host field"));

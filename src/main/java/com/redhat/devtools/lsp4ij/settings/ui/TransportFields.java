@@ -12,7 +12,6 @@ package com.redhat.devtools.lsp4ij.settings.ui;
 
 import com.google.common.net.InetAddresses;
 import com.intellij.openapi.ui.ValidationInfo;
-import com.intellij.ui.DocumentAdapter;
 import com.intellij.ui.PortField;
 import com.intellij.ui.components.JBLabel;
 import com.intellij.ui.components.JBRadioButton;
@@ -25,7 +24,6 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import javax.swing.*;
-import javax.swing.event.DocumentEvent;
 import javax.swing.text.DefaultFormatterFactory;
 import javax.swing.text.NumberFormatter;
 import java.awt.event.ItemEvent;
@@ -107,12 +105,13 @@ final class TransportFields {
             });
         }
         port.addChangeListener(event -> update());
-        host.getDocument().addDocumentListener(new DocumentAdapter() {
-            @Override
-            protected void textChanged(@NotNull DocumentEvent e) {
-                changeListeners.forEach(Runnable::run);
-            }
-        });
+    }
+
+    /**
+     * Returns the host field of a language server which runs already.
+     */
+    @NotNull JBTextField getHostField() {
+        return host;
     }
 
     /**
