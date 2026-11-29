@@ -63,4 +63,12 @@ public interface LanguageServerLifecycleListener extends Disposable {
     default void handleDisposed(@NotNull LanguageServerWrapper languageServer) {
     }
 
+    /**
+     * Callback called when the pending idle stop state of the given language server changed.
+     *
+     * @param languageServer the language server.
+     */
+    default void handlePendingStopChanged(@NotNull LanguageServerWrapper languageServer) {
+    }
+
 }

@@ -26,6 +26,9 @@ import org.jetbrains.annotations.Nullable;
 
 import javax.swing.*;
 import javax.swing.tree.DefaultMutableTreeNode;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
 
 /**
  * Language server node.
@@ -213,6 +216,22 @@ public class LanguageServerTreeNode extends DefaultMutableTreeNode {
         return getStatusBadge(null);
     }
 
+    /**
+     * Returns the pending idle stop text to show on this server node, or {@code null} when no idle stop is pending
+     * or when multiple instances of this definition would make a single pending stop display misleading.
+     */
+    public @Nullable String getPendingStopText(@Nullable Project project) {
+        PendingStopSummary summary = collectPendingStopSummary(project);
+        if (summary != null && summary.unambiguous()) {
+            return summary.pendingChildren().get(0).info().formatTreeText();
+        }
+        return null;
+    }
+
+    public @Nullable String getPendingStopText() {
+        return getPendingStopText(null);
+    }
+
     public @Nullable String getToolTipText(@Nullable Project project) {
         StringBuilder sb = new StringBuilder("<html>");
         sb.append("<b>Language Server:</b> ").append(escapeHtml(getDisplayName()));
@@ -230,6 +249,22 @@ public class LanguageServerTreeNode extends DefaultMutableTreeNode {
             String badge = getStatusBadge(project);
             if (badge != null) {
                 sb.append(" ").append(escapeHtml(badge));
+            }
+        }
+        PendingStopSummary pendingStopSummary = enabled ? collectPendingStopSummary(project) : null;
+        if (pendingStopSummary != null && !pendingStopSummary.pendingChildren().isEmpty()) {
+            if (pendingStopSummary.unambiguous()) {
+                sb.append("<br/><b>Pending Stop:</b> ")
+                        .append(pendingStopSummary.pendingChildren().get(0).info().formatTooltipText());
+            } else {
+                for (PendingChild entry : pendingStopSummary.pendingChildren()) {
+                    String instanceLabel = entry.node().getLanguageServer().getInstanceLabel();
+                    sb.append("<br/><b>Pending Stop");
+                    if (instanceLabel != null) {
+                        sb.append(" (").append(escapeHtml(instanceLabel)).append(")");
+                    }
+                    sb.append(":</b> ").append(entry.info().formatTooltipText());
+                }
             }
         }
         Throwable error = findFirstError();
@@ -260,6 +295,70 @@ public class LanguageServerTreeNode extends DefaultMutableTreeNode {
 
     private static @NotNull String escapeHtml(@Nullable String text) {
         return text != null ? StringUtil.escapeXmlEntities(text) : "";
+    }
+
+    private @Nullable PendingStopSummary collectPendingStopSummary(@Nullable Project project) {
+        if (!isEnabled(project)) {
+            return null;
+        }
+        int total = getChildCount();
+        if (total == 0) {
+            return null;
+        }
+        int startedCount = 0;
+        boolean hasTransitional = false;
+        boolean hasActiveStarted = false;
+        List<PendingChild> pendingChildren = new ArrayList<>();
+
+        for (int i = 0; i < total; i++) {
+            if (getChildAt(i) instanceof LanguageServerProcessTreeNode child) {
+                if (!child.getLanguageServer().isEnabled()) {
+                    continue;
+                }
+                ServerStatus status = child.getServerStatus();
+                if (isTransitional(status)) {
+                    hasTransitional = true;
+                } else if (status == ServerStatus.started) {
+                    startedCount++;
+                    var info = child.getPendingStopInfo();
+                    if (info == null) {
+                        hasActiveStarted = true;
+                    } else {
+                        pendingChildren.add(new PendingChild(child, info));
+                    }
+                }
+            }
+        }
+
+        if (pendingChildren.isEmpty()) {
+            return null;
+        }
+        boolean unambiguous = !hasTransitional && !hasActiveStarted && startedCount > 0 && hasUniformStopDisplay(pendingChildren);
+        return new PendingStopSummary(unambiguous, pendingChildren);
+    }
+
+    private static boolean hasUniformStopDisplay(@NotNull List<PendingChild> pendingChildren) {
+        if (pendingChildren.size() <= 1) {
+            return true;
+        }
+        var first = pendingChildren.get(0).info();
+        String firstTime = first.formatTime();
+        for (int i = 1; i < pendingChildren.size(); i++) {
+            var current = pendingChildren.get(i).info();
+            if (current.timeoutSeconds() != first.timeoutSeconds()
+                    || !Objects.equals(current.stopAt(), first.stopAt())
+                    || !Objects.equals(current.formatTime(), firstTime)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private record PendingChild(@NotNull LanguageServerProcessTreeNode node,
+                                @NotNull LanguageServerProcessTreeNode.PendingStopInfo info) {
+    }
+
+    private record PendingStopSummary(boolean unambiguous, @NotNull List<PendingChild> pendingChildren) {
     }
 
     private static boolean isTransitional(ServerStatus status) {

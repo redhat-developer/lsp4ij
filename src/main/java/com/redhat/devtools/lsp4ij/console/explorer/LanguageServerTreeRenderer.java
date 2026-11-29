@@ -15,6 +15,8 @@ package com.redhat.devtools.lsp4ij.console.explorer;
 
 import com.intellij.ide.ui.UISettings;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.util.text.Formats;
+import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.ui.ColoredTreeCellRenderer;
 import com.intellij.ui.RelativeFont;
 import com.intellij.ui.SimpleTextAttributes;
@@ -27,6 +29,10 @@ import org.jetbrains.annotations.Nullable;
 
 import javax.swing.*;
 import java.awt.*;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 
 /**
  * Language Server tree nodes renderer.
@@ -37,6 +43,7 @@ public class LanguageServerTreeRenderer extends ColoredTreeCellRenderer {
 
     @NonNls
     private static final String SPACE_STRING = " ";
+    private static final DateTimeFormatter PENDING_STOP_TIME_FORMATTER = DateTimeFormatter.ofPattern("HH:mm");
     private final @Nullable Project project;
     private String myDurationText;
     private Color myDurationColor;
@@ -74,6 +81,10 @@ public class LanguageServerTreeRenderer extends ColoredTreeCellRenderer {
             if (badge != null) {
                 append(" " + badge, SimpleTextAttributes.GRAYED_ATTRIBUTES);
             }
+            String pendingStopText = languageServerTreeNode.getPendingStopText(p);
+            if (pendingStopText != null) {
+                append(" " + pendingStopText, SimpleTextAttributes.GRAYED_ATTRIBUTES);
+            }
             setToolTipText(languageServerTreeNode.getToolTipText(p));
             return;
         }
@@ -85,6 +96,10 @@ public class LanguageServerTreeRenderer extends ColoredTreeCellRenderer {
             String secondaryText = languageProcessTreeNode.getSecondaryText();
             if (secondaryText != null) {
                 append(" [" + secondaryText + "]", SimpleTextAttributes.GRAYED_ATTRIBUTES);
+            }
+            String pendingStopText = languageProcessTreeNode.getPendingStopText();
+            if (pendingStopText != null) {
+                append(" " + pendingStopText, SimpleTextAttributes.GRAYED_ATTRIBUTES);
             }
             setToolTipText(languageProcessTreeNode.getToolTipText());
 
@@ -170,6 +185,23 @@ public class LanguageServerTreeRenderer extends ColoredTreeCellRenderer {
             return version.trim();
         }
         return null;
+    }
+
+    static @NotNull String formatPendingStopTime(@NotNull Instant stopAt, @NotNull ZoneId zoneId) {
+        return PENDING_STOP_TIME_FORMATTER.format(stopAt.atZone(zoneId));
+    }
+
+    static @NotNull String formatPendingStopText(@NotNull Instant stopAt, int timeoutSeconds, @NotNull ZoneId zoneId) {
+        String duration = Formats.formatDuration(Duration.ofSeconds(timeoutSeconds));
+        String time = formatPendingStopTime(stopAt, zoneId);
+        return "idle, stops after " + duration + " at " + time;
+    }
+
+    static @NotNull String formatPendingStopTooltip(@NotNull Instant stopAt, int timeoutSeconds, @NotNull ZoneId zoneId) {
+        String duration = Formats.formatDuration(Duration.ofSeconds(timeoutSeconds));
+        String time = formatPendingStopTime(stopAt, zoneId);
+        return "Stops at " + StringUtil.escapeXmlEntities(time) + ", " + StringUtil.escapeXmlEntities(duration)
+                + " after the last document disconnected (<code>lastDocumentDisconnectedTimeout</code>)";
     }
 }
 

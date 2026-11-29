@@ -13,13 +13,19 @@
  *******************************************************************************/
 package com.redhat.devtools.lsp4ij.console.explorer;
 
+import com.intellij.openapi.util.Disposer;
 import com.intellij.testFramework.LightPlatformTestCase;
 import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
 import com.redhat.devtools.lsp4ij.ServerStatus;
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.CannotStartProcessException;
+import org.eclipse.lsp4j.WorkspaceFolder;
 
+import javax.swing.JTree;
 import javax.swing.tree.DefaultTreeModel;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
 
 public class LanguageServerProcessTreeNodeTest extends LightPlatformTestCase {
 
@@ -107,5 +113,178 @@ public class LanguageServerProcessTreeNodeTest extends LightPlatformTestCase {
         String tooltipSocket = nodeSocket.getToolTipText();
         assertNotNull(tooltipSocket);
         assertTrue(tooltipSocket.contains("<b>Connection:</b> connect to 127.0.0.1:8080"));
+    }
+
+    public void testPendingStopDisplayAndTooltipForSingleInstance() throws Exception {
+        var definition = new MockLanguageServerDefinition("liberty", false) {
+            @Override
+            public String getDisplayName() {
+                return "Liberty";
+            }
+
+            @Override
+            public int getLastDocumentDisconnectedTimeout() {
+                return 36_000;
+            }
+        };
+        var wrapper = new LanguageServerWrapper(getProject(), definition);
+        Disposer.register(getTestRootDisposable(), wrapper);
+        wrapper.setClock(Clock.fixed(Instant.parse("2026-11-29T10:15:00Z"), ZoneOffset.UTC));
+
+        var parent = new LanguageServerTreeNode(definition, getProject());
+        var treeModel = new DefaultTreeModel(parent);
+        var processNode = new LanguageServerProcessTreeNode(wrapper, treeModel);
+        parent.add(processNode);
+
+        processNode.setServerStatus(ServerStatus.started);
+        assertNull(parent.getPendingStopText(getProject()));
+        assertNull(processNode.getPendingStopText());
+
+        invokeStopTimerMethod(wrapper, "startStopTimer");
+        try {
+            assertEquals("idle, stops after 10 h at 20:15", parent.getPendingStopText(getProject()));
+            assertEquals("idle, stops after 10 h at 20:15", processNode.getPendingStopText());
+
+            var renderer = new LanguageServerTreeRenderer(getProject());
+            renderer.getTreeCellRendererComponent(new JTree(), parent, false, false, false, 0, false);
+            assertEquals("Liberty [started] idle, stops after 10 h at 20:15", renderer.getCharSequence(false).toString());
+
+            String parentTooltip = parent.getToolTipText(getProject());
+            assertNotNull(parentTooltip);
+            assertTrue(parentTooltip, parentTooltip.contains("<b>Pending Stop:</b> Stops at 20:15, 10 h after the last document disconnected (<code>lastDocumentDisconnectedTimeout</code>)"));
+
+            String processTooltip = processNode.getToolTipText();
+            assertNotNull(processTooltip);
+            assertTrue(processTooltip, processTooltip.contains("<b>Pending Stop:</b> Stops at 20:15, 10 h after the last document disconnected (<code>lastDocumentDisconnectedTimeout</code>)"));
+
+            // Stopping clears pending stop display even before alarm clears
+            processNode.setServerStatus(ServerStatus.stopping);
+            assertNull(parent.getPendingStopText(getProject()));
+            assertNull(processNode.getPendingStopText());
+
+            // Back to started, then cancel timer clears pending stop
+            processNode.setServerStatus(ServerStatus.started);
+            invokeStopTimerMethod(wrapper, "removeStopTimer");
+            assertNull(parent.getPendingStopText(getProject()));
+            assertNull(processNode.getPendingStopText());
+        } finally {
+            invokeStopTimerMethod(wrapper, "removeStopTimer");
+        }
+    }
+
+    public void testMultipleInstancesDoNotDisplayMisleadingPendingStopInformation() throws Exception {
+        var definition = new MockLanguageServerDefinition("multi", false) {
+            @Override
+            public int getLastDocumentDisconnectedTimeout() {
+                return 36_000;
+            }
+        };
+        var wrapperA = LanguageServerWrapper.forInstanceRoot(getProject(), definition, new WorkspaceFolder("file:///a", "a"));
+        var wrapperB = LanguageServerWrapper.forInstanceRoot(getProject(), definition, new WorkspaceFolder("file:///b", "b"));
+        Disposer.register(getTestRootDisposable(), wrapperA);
+        Disposer.register(getTestRootDisposable(), wrapperB);
+
+        Instant tenFifteen = Instant.parse("2026-11-29T10:15:00Z");
+        Instant tenTen = Instant.parse("2026-11-29T10:10:00Z");
+        wrapperA.setClock(Clock.fixed(tenFifteen, ZoneOffset.UTC));
+        wrapperB.setClock(Clock.fixed(tenFifteen, ZoneOffset.UTC));
+
+        var parent = new LanguageServerTreeNode(definition, getProject());
+        var treeModel = new DefaultTreeModel(parent);
+        var nodeA = new LanguageServerProcessTreeNode(wrapperA, treeModel);
+        var nodeB = new LanguageServerProcessTreeNode(wrapperB, treeModel);
+        parent.add(nodeA);
+        parent.add(nodeB);
+
+        try {
+            // 1. One active (no pending stop) and one idle -> parent must NOT show pending stop
+            nodeA.setServerStatus(ServerStatus.started);
+            nodeB.setServerStatus(ServerStatus.started);
+            invokeStopTimerMethod(wrapperB, "startStopTimer");
+
+            assertNull(parent.getPendingStopText(getProject()));
+            assertNull(nodeA.getPendingStopText());
+            assertEquals("idle, stops after 10 h at 20:15", nodeB.getPendingStopText());
+            String mixedTooltip = parent.getToolTipText(getProject());
+            assertNotNull(mixedTooltip);
+            assertTrue(mixedTooltip, mixedTooltip.contains("<b>Pending Stop (b):</b>"));
+            assertFalse(mixedTooltip, mixedTooltip.contains("<b>Pending Stop (a):</b>"));
+
+            // 2. Both idle with DIFFERENT stop times -> parent must NOT show a single misleading stop time
+            wrapperA.setClock(Clock.fixed(tenTen, ZoneOffset.UTC));
+            invokeStopTimerMethod(wrapperA, "startStopTimer");
+
+            assertNull(parent.getPendingStopText(getProject()));
+            assertEquals("idle, stops after 10 h at 20:10", nodeA.getPendingStopText());
+            assertEquals("idle, stops after 10 h at 20:15", nodeB.getPendingStopText());
+            String diffTimesTooltip = parent.getToolTipText(getProject());
+            assertNotNull(diffTimesTooltip);
+            assertTrue(diffTimesTooltip, diffTimesTooltip.contains("<b>Pending Stop (a):</b> Stops at 20:10"));
+            assertTrue(diffTimesTooltip, diffTimesTooltip.contains("<b>Pending Stop (b):</b> Stops at 20:15"));
+
+            // 3. Both idle with the SAME stop time -> parent shows unambiguous pending stop
+            wrapperA.setClock(Clock.fixed(tenFifteen, ZoneOffset.UTC));
+            invokeStopTimerMethod(wrapperA, "startStopTimer");
+            assertEquals("idle, stops after 10 h at 20:15", parent.getPendingStopText(getProject()));
+
+            // 4. One starting and one idle -> parent must NOT claim idle
+            nodeA.setServerStatus(ServerStatus.starting);
+            assertNull(parent.getPendingStopText(getProject()));
+        } finally {
+            invokeStopTimerMethod(wrapperA, "removeStopTimer");
+            invokeStopTimerMethod(wrapperB, "removeStopTimer");
+        }
+    }
+
+    public void testMultipleInstancesWithSameFormattedTimeButDifferentStopInstantsDoNotAggregate() throws Exception {
+        var definition = new MockLanguageServerDefinition("multi-date", false) {
+            @Override
+            public int getLastDocumentDisconnectedTimeout() {
+                return 36_000;
+            }
+        };
+        var wrapperA = LanguageServerWrapper.forInstanceRoot(getProject(), definition, new WorkspaceFolder("file:///a", "a"));
+        var wrapperB = LanguageServerWrapper.forInstanceRoot(getProject(), definition, new WorkspaceFolder("file:///b", "b"));
+        Disposer.register(getTestRootDisposable(), wrapperA);
+        Disposer.register(getTestRootDisposable(), wrapperB);
+
+        // Same configured timeout (10 h) and same formatted HH:mm ("20:15"), but one day apart
+        wrapperA.setClock(Clock.fixed(Instant.parse("2026-11-29T10:15:00Z"), ZoneOffset.UTC));
+        wrapperB.setClock(Clock.fixed(Instant.parse("2026-11-30T10:15:00Z"), ZoneOffset.UTC));
+
+        var parent = new LanguageServerTreeNode(definition, getProject());
+        var treeModel = new DefaultTreeModel(parent);
+        var nodeA = new LanguageServerProcessTreeNode(wrapperA, treeModel);
+        var nodeB = new LanguageServerProcessTreeNode(wrapperB, treeModel);
+        parent.add(nodeA);
+        parent.add(nodeB);
+
+        try {
+            nodeA.setServerStatus(ServerStatus.started);
+            nodeB.setServerStatus(ServerStatus.started);
+            invokeStopTimerMethod(wrapperA, "startStopTimer");
+            invokeStopTimerMethod(wrapperB, "startStopTimer");
+
+            assertNull("Different stopAt instants must suppress shared parent pending-stop text",
+                    parent.getPendingStopText(getProject()));
+            assertEquals("idle, stops after 10 h at 20:15", nodeA.getPendingStopText());
+            assertEquals("idle, stops after 10 h at 20:15", nodeB.getPendingStopText());
+
+            String parentTooltip = parent.getToolTipText(getProject());
+            assertNotNull(parentTooltip);
+            assertTrue(parentTooltip, parentTooltip.contains(
+                    "<b>Pending Stop (a):</b> Stops at 20:15, 10 h after the last document disconnected (<code>lastDocumentDisconnectedTimeout</code>)"));
+            assertTrue(parentTooltip, parentTooltip.contains(
+                    "<b>Pending Stop (b):</b> Stops at 20:15, 10 h after the last document disconnected (<code>lastDocumentDisconnectedTimeout</code>)"));
+        } finally {
+            invokeStopTimerMethod(wrapperA, "removeStopTimer");
+            invokeStopTimerMethod(wrapperB, "removeStopTimer");
+        }
+    }
+
+    private static void invokeStopTimerMethod(LanguageServerWrapper wrapper, String methodName) throws ReflectiveOperationException {
+        var method = LanguageServerWrapper.class.getDeclaredMethod(methodName);
+        method.setAccessible(true);
+        method.invoke(wrapper);
     }
 }

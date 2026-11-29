@@ -53,6 +53,26 @@ public class LanguageServerExplorerLifecycleListener implements LanguageServerLi
     }
 
     @Override
+    public void handlePendingStopChanged(@NotNull LanguageServerWrapper languageServer) {
+        if (explorer.isDisposed()) {
+            return;
+        }
+        invokeLaterIfNeeded(() -> {
+            if (explorer.isDisposed()) {
+                return;
+            }
+            var serverNode = explorer.findNodeForServer(languageServer.getServerDefinition());
+            if (serverNode == null) {
+                return;
+            }
+            var processTreeNode = serverNode.findProcessTreeNode(languageServer);
+            if (processTreeNode != null && processTreeNode.getLanguageServer() == languageServer) {
+                processTreeNode.refresh();
+            }
+        });
+    }
+
+    @Override
     public void handleLSPMessage(@NotNull Message message,
                                  @NotNull MessageConsumer messageConsumer,
                                  @NotNull LanguageServerWrapper languageServer) {

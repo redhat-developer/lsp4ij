@@ -19,6 +19,10 @@ import org.eclipse.lsp4j.ServerInfo;
 import org.junit.jupiter.api.Test;
 
 import javax.swing.JTree;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.ZoneId;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -96,5 +100,77 @@ public class LanguageServerTreeRendererTest {
         // Render non-LSP node: tooltip must be reset to null (no leak)
         renderer.customizeCellRenderer(tree, "other", false, false, true, 2, false);
         assertNull(renderer.getToolTipText(), "Tooltip must not leak to subsequent rows");
+    }
+
+    @Test
+    public void testFormatPendingStopTextAndTooltipInLocalTime() {
+        ZoneId localZone = ZoneId.systemDefault();
+        Instant stopAt = LocalDate.now(localZone).atTime(LocalTime.of(20, 15)).atZone(localZone).toInstant();
+
+        assertEquals("20:15", LanguageServerTreeRenderer.formatPendingStopTime(stopAt, localZone));
+        assertEquals("idle, stops after 10 h at 20:15",
+                LanguageServerTreeRenderer.formatPendingStopText(stopAt, 36_000, localZone));
+        assertEquals("idle, stops after 5 s at 20:15",
+                LanguageServerTreeRenderer.formatPendingStopText(stopAt, 5, localZone));
+        assertEquals("Stops at 20:15, 10 h after the last document disconnected (<code>lastDocumentDisconnectedTimeout</code>)",
+                LanguageServerTreeRenderer.formatPendingStopTooltip(stopAt, 36_000, localZone));
+    }
+
+    @Test
+    public void testCustomizeCellRendererRendersCollapsedPendingStopAndResetsBetweenRows() {
+        LanguageServerTreeRenderer renderer = new LanguageServerTreeRenderer();
+        JTree tree = new JTree();
+
+        LanguageServerDefinition libertyDef = new MockLanguageServerDefinition("liberty", false) {
+            @Override
+            public String getDisplayName() {
+                return "Liberty";
+            }
+        };
+        LanguageServerDefinition rustDef = new MockLanguageServerDefinition("rust", false) {
+            @Override
+            public String getDisplayName() {
+                return "Rust";
+            }
+        };
+
+        LanguageServerTreeNode pendingNode = new LanguageServerTreeNode(libertyDef) {
+            @Override
+            public String getStatusBadge(com.intellij.openapi.project.Project project) {
+                return "[started]";
+            }
+
+            @Override
+            public String getPendingStopText(com.intellij.openapi.project.Project project) {
+                return "idle, stops after 10 h at 20:15";
+            }
+
+            @Override
+            public String getToolTipText(com.intellij.openapi.project.Project project) {
+                return "<html><b>Pending Stop:</b> Stops at 20:15, 10 h after the last document disconnected (<code>lastDocumentDisconnectedTimeout</code>)</html>";
+            }
+        };
+
+        LanguageServerTreeNode activeNode = new LanguageServerTreeNode(rustDef) {
+            @Override
+            public String getStatusBadge(com.intellij.openapi.project.Project project) {
+                return "[started]";
+            }
+
+            @Override
+            public String getPendingStopText(com.intellij.openapi.project.Project project) {
+                return null;
+            }
+        };
+
+        renderer.clear();
+        renderer.customizeCellRenderer(tree, pendingNode, false, false, false, 0, false);
+        assertEquals("Liberty [started] idle, stops after 10 h at 20:15", renderer.getCharSequence(false).toString());
+        assertTrue(renderer.getToolTipText().contains("lastDocumentDisconnectedTimeout"));
+
+        renderer.clear();
+        renderer.customizeCellRenderer(tree, activeNode, false, false, false, 1, false);
+        assertEquals("Rust [started]", renderer.getCharSequence(false).toString());
+        assertFalse(renderer.getToolTipText().contains("lastDocumentDisconnectedTimeout"));
     }
 }

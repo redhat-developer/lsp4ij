@@ -116,6 +116,19 @@ public class LanguageServerLifecycleManager {
         }
     }
 
+    public void onPendingStopChanged(LanguageServerWrapper languageServer) {
+        if (isDisposed()) {
+            return;
+        }
+        for (LanguageServerLifecycleListener listener : this.listeners) {
+            try {
+                listener.handlePendingStopChanged(languageServer);
+            } catch (Exception e) {
+                LOGGER.error("Error while handling pending stop change of the language server '{}'", languageServer.getServerDefinition().getId(), e);
+            }
+        }
+    }
+
     public void onError(LanguageServerWrapper languageServer, Throwable exception) {
         if (isDisposed()) {
             return;

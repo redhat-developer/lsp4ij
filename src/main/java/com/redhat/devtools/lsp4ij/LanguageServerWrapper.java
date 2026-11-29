@@ -79,8 +79,10 @@ import org.slf4j.LoggerFactory;
 
 import java.io.File;
 import java.net.URI;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneId;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -107,6 +109,9 @@ public class LanguageServerWrapper implements Disposable {
 
     // How long a stop waits for the notifications that the dispatcher holds, and then for the message writer, each
     private static final Duration STOP_WAIT_TIMEOUT = Duration.ofSeconds(1);
+
+    // IntelliJ Alarm.addRequest accepts an int millisecond delay; longer pending stops are scheduled in chunks
+    private static final long MAX_STOP_ALARM_DELAY_MS = Integer.MAX_VALUE;
 
     /**
      * The most LSP traces that wait for the LSP console to show them.
@@ -210,6 +215,10 @@ public class LanguageServerWrapper implements Disposable {
     private ServerCapabilities serverCapabilities;
     private volatile @Nullable ServerInfo serverInfo;
     private volatile @Nullable Alarm stopAlarm = null;
+    private final Object stopTimerLock = new Object();
+    private long stopTimerGeneration;
+    private volatile @Nullable Instant pendingStopAt;
+    private volatile @NotNull Clock clock = Clock.systemDefaultZone();
     // The LSP requests sent to the language server that it hasn't answered yet, which its stop cancels
     private final Set<CompletableFuture<?>> pendingRequests = ConcurrentHashMap.newKeySet();
     private ServerStatus serverStatus;
@@ -1128,10 +1137,19 @@ public class LanguageServerWrapper implements Disposable {
      * Cancels the stop scheduled after the last document disconnected, if any. The status is left as it is: a pending
      * stop doesn't change it.
      */
-    private void removeStopTimer() {
-        Alarm stopAlarm = this.stopAlarm;
-        if (stopAlarm != null) {
-            stopAlarm.cancelAllRequests();
+    void removeStopTimer() {
+        boolean changed;
+        synchronized (stopTimerLock) {
+            stopTimerGeneration++;
+            Alarm stopAlarm = this.stopAlarm;
+            if (stopAlarm != null) {
+                stopAlarm.cancelAllRequests();
+            }
+            changed = this.pendingStopAt != null;
+            this.pendingStopAt = null;
+        }
+        if (changed) {
+            notifyPendingStopChanged();
         }
     }
 
@@ -1159,9 +1177,74 @@ public class LanguageServerWrapper implements Disposable {
      * the stop runs: the server is still running and usable while the stop is pending, and a document that connects or
      * a lease cancels it.
      */
-    private void startStopTimer() {
-        int delayMs = (int) TimeUnit.SECONDS.toMillis(serverDefinition.getLastDocumentDisconnectedTimeout());
-        getStopAlarm().addRequest(this::stopIfNotKeptAlive, delayMs);
+    void startStopTimer() {
+        int timeoutSeconds = serverDefinition.getLastDocumentDisconnectedTimeout();
+        boolean changed;
+        synchronized (stopTimerLock) {
+            if (isDisposed()) {
+                return;
+            }
+            long generation = ++stopTimerGeneration;
+            Alarm alarm = getStopAlarm();
+            alarm.cancelAllRequests();
+            if (timeoutSeconds > 0) {
+                Instant now = clock.instant();
+                Instant newStopAt = now.plusSeconds(timeoutSeconds);
+                changed = !Objects.equals(this.pendingStopAt, newStopAt);
+                this.pendingStopAt = newStopAt;
+                scheduleStopChunk(alarm, generation, now, newStopAt);
+            } else {
+                changed = this.pendingStopAt != null;
+                this.pendingStopAt = null;
+                alarm.addRequest(() -> onStopTimerFired(generation), 0);
+            }
+        }
+        if (changed) {
+            notifyPendingStopChanged();
+        }
+    }
+
+    private void scheduleStopChunk(@NotNull Alarm alarm,
+                                   long generation,
+                                   @NotNull Instant now,
+                                   @NotNull Instant targetStopAt) {
+        long remainingMs = ceilingMillis(Duration.between(now, targetStopAt));
+        int delayMs = (int) Math.min(MAX_STOP_ALARM_DELAY_MS, remainingMs);
+        alarm.addRequest(() -> onStopTimerFired(generation), delayMs);
+    }
+
+    static long ceilingMillis(@NotNull Duration duration) {
+        if (duration.isZero() || duration.isNegative()) {
+            return 0L;
+        }
+        long millis = duration.toMillis();
+        if (duration.getNano() % 1_000_000 != 0 && millis < Long.MAX_VALUE) {
+            millis++;
+        }
+        return millis;
+    }
+
+    private void onStopTimerFired(long generation) {
+        boolean changed;
+        synchronized (stopTimerLock) {
+            if (stopTimerGeneration != generation || isDisposed()) {
+                return;
+            }
+            Instant targetStopAt = this.pendingStopAt;
+            if (targetStopAt != null) {
+                Instant now = clock.instant();
+                if (now.isBefore(targetStopAt)) {
+                    scheduleStopChunk(getStopAlarm(), generation, now, targetStopAt);
+                    return;
+                }
+            }
+            changed = targetStopAt != null;
+            this.pendingStopAt = null;
+        }
+        if (changed) {
+            notifyPendingStopChanged();
+        }
+        performStopIfNotKeptAlive();
     }
 
     /**
@@ -1171,6 +1254,22 @@ public class LanguageServerWrapper implements Disposable {
      * goes next.
      */
     void stopIfNotKeptAlive() {
+        clearPendingStop();
+        performStopIfNotKeptAlive();
+    }
+
+    private void clearPendingStop() {
+        boolean changed;
+        synchronized (stopTimerLock) {
+            changed = this.pendingStopAt != null;
+            this.pendingStopAt = null;
+        }
+        if (changed) {
+            notifyPendingStopChanged();
+        }
+    }
+
+    private void performStopIfNotKeptAlive() {
         boolean keptAlive;
         try {
             keptAlive = keepAlive();
@@ -1192,15 +1291,17 @@ public class LanguageServerWrapper implements Disposable {
         }
     }
 
+    private void notifyPendingStopChanged() {
+        getLanguageServerLifecycleManager().onPendingStopChanged(this);
+    }
+
     private @NotNull Alarm getStopAlarm() {
-        if (stopAlarm == null) {
-            synchronized (this) {
-                if (stopAlarm == null) {
-                    stopAlarm = new Alarm(Alarm.ThreadToUse.POOLED_THREAD, this);
-                }
+        synchronized (stopTimerLock) {
+            if (stopAlarm == null) {
+                stopAlarm = new Alarm(Alarm.ThreadToUse.POOLED_THREAD, this);
             }
+            return stopAlarm;
         }
-        return stopAlarm;
     }
 
     /**
@@ -1741,8 +1842,7 @@ public class LanguageServerWrapper implements Disposable {
             if (deferIdleStopWhileReconnecting()) {
                 return;
             }
-            if (this.serverDefinition.getLastDocumentDisconnectedTimeout() != 0 && !ApplicationManager.getApplication().isUnitTestMode()) {
-                removeStopTimer();
+            if (this.serverDefinition.getLastDocumentDisconnectedTimeout() > 0 && !ApplicationManager.getApplication().isUnitTestMode()) {
                 startStopTimer();
             } else {
                 stop();
@@ -2479,6 +2579,26 @@ public class LanguageServerWrapper implements Disposable {
      */
     public ServerStatus getServerStatus() {
         return serverStatus;
+    }
+
+    /**
+     * Returns the instant at which a pending idle stop is scheduled to run, or {@code null} if no stop is pending.
+     *
+     * @return the scheduled stop instant, or {@code null}
+     */
+    @ApiStatus.Internal
+    public @Nullable Instant getPendingStopAt() {
+        return pendingStopAt;
+    }
+
+    @ApiStatus.Internal
+    public @NotNull ZoneId getClockZone() {
+        return clock.getZone();
+    }
+
+    @TestOnly
+    public void setClock(@NotNull Clock clock) {
+        this.clock = clock;
     }
 
 // ------------------ Current Process information.
@@ -3363,6 +3483,7 @@ public class LanguageServerWrapper implements Disposable {
         }
         this.disposed = true;
         try {
+            removeStopTimer();
             fileListener.disposeFileSystemWatchers();
             try {
                 // A language server that never started has nothing to stop, and no status to report
