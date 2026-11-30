@@ -426,9 +426,32 @@ public class InstallerTaskRegistryFileExistsTest {
 
     @Test
     public void testCamelLspServerGetsFromItsCheckTheCommandThatItsDownloadGivesIt() throws Exception {
-        // A jar named after its version, next to an earlier one, which comes after it in the order of the characters
+        // The download saves the jar of a version as camel-lsp-server.jar, which the check prefers to a jar named after
+        // its version, as an LSP4IJ before 0.30.3 saved it (#1959)
         assertTheCheckGivesTheCommandThatTheDownloadGives("lsp/camel-lsp-server", "camel-lsp-server-1.31.0.jar",
-                List.of(), List.of("camel-lsp-server-1.9.0.jar"), "1.31.0", "1.9.0");
+                List.of(), List.of("camel-lsp-server-1.9.0.jar"), null, null);
+    }
+
+    @Test
+    public void testCamelLspServerGetsFromItsCheckTheJarThatAnEarlierLSP4IJSavedWithItsVersion() throws Exception {
+        Path serverDist = Files.createTempDirectory("lsp4ij-server-dist");
+        try {
+            Files.writeString(serverDist.resolve("camel-lsp-server-1.31.0.jar"), "jar");
+            JsonObject json = JsonParser.parseString(
+                    Files.readString(Paths.get("src/main/resources/templates/lsp/camel-lsp-server/installer.json")))
+                    .getAsJsonObject();
+            String dist = serverDist.toString().replace('\\', '/');
+            json.getAsJsonObject("properties").addProperty("serverDist", dist);
+            ServerInstallerDescriptor descriptor = createRegistry().loadInstaller(json.toString());
+
+            List<String> commands = new ArrayList<>(List.of(templateCommand("lsp/camel-lsp-server")));
+            assertTrue(execute(descriptor, descriptor.getCheck(), commands), "The check should find the earlier jar");
+
+            assertEquals("java -jar \"" + dist + "/camel-lsp-server-1.31.0.jar\"", commands.get(commands.size() - 1),
+                    "The check should give the server the jar of the earlier install: " + commands);
+        } finally {
+            FileUtil.delete(serverDist);
+        }
     }
 
     @Test

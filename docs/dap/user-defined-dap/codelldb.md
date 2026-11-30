@@ -62,9 +62,9 @@ This will generate an executable in the `target/debug` folder.
 
 ![Select New server](../images/codelldb/select_new_server.png)
 
-The command of the template is `<<insert base directory>>/extension/adapter/codelldb` (`codelldb.exe` on Windows):
-the installer of the template sets it when it installs CodeLLDB (see [Debugging](#debugging)). To use a CodeLLDB that
-you installed yourself, replace `<<insert base directory>>` with the folder where you extracted the `.vsix` file of a
+The command of the template is `"$USER_HOME$/.lsp4ij/dap/codelldb/extension/adapter/codelldb"` (`codelldb.exe` on
+Windows), where the installer of the template puts CodeLLDB (see [Debugging](#debugging)). To use a CodeLLDB that you
+installed yourself, replace `$USER_HOME$/.lsp4ij/dap/codelldb` with the folder where you extracted the `.vsix` file of a
 [CodeLLDB release](https://github.com/vadimcn/codelldb/releases), and empty the `Installer` tab, so that LSP4IJ doesn't
 install CodeLLDB.
 
