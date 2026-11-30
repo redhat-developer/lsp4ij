@@ -163,7 +163,7 @@ public class BundledTemplateCommandsTest {
     void aTemplateStartsItsLanguageServerWhereItsInstallerPutsIt() throws IOException, URISyntaxException {
         var files = bundledFiles();
         List<String> problems = new ArrayList<>();
-        for (String server : List.of("clojure-lsp", "erlang-ls", "harper-ls", "jdtls", "lemminx", "luau-lsp",
+        for (String server : List.of("clojure-lsp", "erlang-ls", "harper-ls", "jdt-ls", "lemminx", "luau-lsp",
                 "omnisharp-roslyn", "perl-lsp", "vscode-css-language-server", "vscode-eslint-language-server")) {
             var template = files.get("lsp/" + server + "/template.json");
             var installer = files.get("lsp/" + server + "/installer.json");
@@ -276,10 +276,10 @@ public class BundledTemplateCommandsTest {
      * folder of its own, named after its template, as {@code ~/.lsp4ij/dap/perl-dap} for the debug adapter
      * {@code perl-dap}, and the files of the template, as its command or its initialization options, take it from
      * there: so two templates that download the same archive, as {@code perl-lsp} and {@code perl-dap}, don't share a
-     * folder, and the folder of a server is found from its template (#1960). The name is the id of the template, or its
-     * directory, as {@code jdt-ls} for the template in {@code jdtls}. clangd unpacks its archive, a folder named after
-     * the version of clangd, into {@code ~/.lsp4ij/lsp/clangd}. The CSS and ESLint language servers share the folder of
-     * the npm package which has both, {@code vscode-langservers-extracted} (#1960).
+     * folder, and the folder of a server is found from its template (#1960). The name is the id of the template, which
+     * names its directory too, as {@code jdt-ls}. clangd unpacks its archive, a folder named after the version of clangd,
+     * into {@code ~/.lsp4ij/lsp/clangd}. The CSS and ESLint language servers share the folder of the npm package which
+     * has both, {@code vscode-langservers-extracted} (#1960).
      */
     @Test
     void anInstallerPutsItsServerInTheFolderOfItsTemplate() throws IOException, URISyntaxException {
@@ -577,7 +577,7 @@ public class BundledTemplateCommandsTest {
 
     /**
      * Returns the templates and installers of the bundled language servers and debug adapters, by their path, as
-     * {@code lsp/jdtls/installer.json}.
+     * {@code lsp/jdt-ls/installer.json}.
      */
     private static @NotNull Map<String, JsonObject> bundledFiles() throws IOException, URISyntaxException {
         Map<String, JsonObject> files = new LinkedHashMap<>();
@@ -588,7 +588,7 @@ public class BundledTemplateCommandsTest {
 
     /**
      * Returns the text of the files of the bundled language servers and debug adapters whose name matches the given
-     * regular expression, by their path, as {@code lsp/jdtls/installer.json}.
+     * regular expression, by their path, as {@code lsp/jdt-ls/installer.json}.
      */
     private static @NotNull Map<String, String> bundledTexts(@NotNull String fileNames)
             throws IOException, URISyntaxException {
