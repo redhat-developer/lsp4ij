@@ -181,9 +181,18 @@ public class ClientCapabilitiesFactory {
         completionItemCapabilities.setLabelDetailsSupport(Boolean.TRUE);
         completionItemCapabilities.setPreselectSupport(Boolean.TRUE);
         completionItemCapabilities.setInsertReplaceSupport(Boolean.TRUE);
+        // A deprecated item is struck out, see LSPCompletionFeature
+        completionItemCapabilities.setTagSupport(new CompletionItemTagSupportCapabilities(List.of(CompletionItemTag.Deprecated)));
         CompletionCapabilities completionCapabilities = new CompletionCapabilities(completionItemCapabilities);
         completionCapabilities.setInsertTextMode(InsertTextMode.AdjustIndentation);
-        completionCapabilities.setCompletionList(new CompletionListCapabilities(List.of("editRange")));
+        // Each kind has an icon, see IconMapper
+        completionCapabilities.setCompletionItemKind(new CompletionItemKindCapabilities(Arrays.asList(CompletionItemKind.values())));
+        // A CompletionContext is sent with each request, see LSPCompletionSupport
+        completionCapabilities.setContextSupport(Boolean.TRUE);
+        // The defaults of a completion list that LSPCompletionContributor applies to its items; not commitCharacters,
+        // which LSP4IJ doesn't support yet (#2235)
+        completionCapabilities.setCompletionList(new CompletionListCapabilities(
+                List.of("editRange", "insertTextFormat", "insertTextMode", "data")));
         completionCapabilities.setDynamicRegistration(Boolean.TRUE);
         textDocumentClientCapabilities.setCompletion(completionCapabilities);
 

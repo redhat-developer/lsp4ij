@@ -54,4 +54,15 @@ class ClientCapabilitiesFactoryTest {
     void theVersionOfPublishedDiagnosticsIsAnnounced() {
         assertTrue(CAPABILITIES.getTextDocument().getPublishDiagnostics().getVersionSupport());
     }
+
+    @Test
+    void theCompletionFeaturesThatLSP4IJHandlesAreAnnounced() {
+        var completion = CAPABILITIES.getTextDocument().getCompletion();
+        assertEquals(List.of(CompletionItemTag.Deprecated), completion.getCompletionItem().getTagSupport().getValueSet());
+        assertEquals(Arrays.asList(CompletionItemKind.values()), completion.getCompletionItemKind().getValueSet());
+        assertEquals(25, completion.getCompletionItemKind().getValueSet().size());
+        assertTrue(completion.getContextSupport());
+        assertEquals(List.of("editRange", "insertTextFormat", "insertTextMode", "data"),
+                completion.getCompletionList().getItemDefaults());
+    }
 }
