@@ -130,6 +130,8 @@ public class ClientCapabilitiesFactory {
         publishDiagnosticsCapabilities.setRelatedInformation(Boolean.TRUE);
         DiagnosticsTagSupport tagSupport = new DiagnosticsTagSupport(List.of(DiagnosticTag.Unnecessary, DiagnosticTag.Deprecated));
         publishDiagnosticsCapabilities.setTagSupport(tagSupport);
+        // A report for an older version of a document than the one LSP4IJ has is dropped, see OpenedDocument
+        publishDiagnosticsCapabilities.setVersionSupport(Boolean.TRUE);
         textDocumentClientCapabilities.setPublishDiagnostics(publishDiagnosticsCapabilities);
 
         // Support for 'textDocument/diagnostic'

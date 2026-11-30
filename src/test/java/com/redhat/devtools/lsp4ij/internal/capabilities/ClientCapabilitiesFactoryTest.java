@@ -49,4 +49,9 @@ class ClientCapabilitiesFactoryTest {
         assertTrue(fileOperations.getWillCreate());
         assertTrue(fileOperations.getWillDelete());
     }
+
+    @Test
+    void theVersionOfPublishedDiagnosticsIsAnnounced() {
+        assertTrue(CAPABILITIES.getTextDocument().getPublishDiagnostics().getVersionSupport());
+    }
 }
