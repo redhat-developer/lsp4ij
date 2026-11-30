@@ -164,7 +164,8 @@ public class BundledTemplateCommandsTest {
         var files = bundledFiles();
         List<String> problems = new ArrayList<>();
         for (String server : List.of("clojure-lsp", "erlang-ls", "harper-ls", "jdt-ls", "lemminx", "luau-lsp",
-                "omnisharp-roslyn", "perl-lsp", "vscode-css-language-server", "vscode-eslint-language-server")) {
+                "omnisharp-roslyn", "perl-lsp", "sdl-lsp", "vscode-css-language-server",
+                "vscode-eslint-language-server")) {
             var template = files.get("lsp/" + server + "/template.json");
             var installer = files.get("lsp/" + server + "/installer.json");
             assertNotNull(template, server);
