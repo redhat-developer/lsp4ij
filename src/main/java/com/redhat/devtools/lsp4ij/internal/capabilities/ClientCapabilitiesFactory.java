@@ -209,6 +209,8 @@ public class ClientCapabilitiesFactory {
         signatureInformationCapabilities.setParameterInformation(parameterInformationCapabilities);
         signatureInformationCapabilities.setActiveParameterSupport(Boolean.TRUE);
         signatureHelpCapabilities.setSignatureInformation(signatureInformationCapabilities);
+        // A SignatureHelpContext is sent with each request, see LSPParameterInfoHandler
+        signatureHelpCapabilities.setContextSupport(Boolean.TRUE);
         textDocumentClientCapabilities.setSignatureHelp(signatureHelpCapabilities);
 
         // Declaration support
