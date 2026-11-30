@@ -22,6 +22,9 @@ import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.List;
+import java.util.Set;
+
 /**
  * LSP codeAction feature.
  */
@@ -72,6 +75,27 @@ public class LSPCodeActionFeature extends AbstractLSPDocumentFeature {
      */
     public boolean isIntentionActionsEnabled(@NotNull PsiFile file) {
         return isEnabled(file);
+    }
+
+    /**
+     * Returns the kinds of code actions that the request for the intention actions at the caret asks the language
+     * server for ({@code CodeActionContext.only}): the kinds that the server says it may return, other than
+     * {@code quickfix}. The intention actions leave out the quick fixes, which LSP4IJ asks for with the diagnostics, in
+     * requests of their own, so that the server needn't compute them again.
+     *
+     * @param file the file.
+     * @return the kinds of code actions that the request for the intention actions asks for, an empty list to send no
+     * request, as for a server which has only quick fixes, or null to ask for every kind, as for a server which doesn't
+     * list its kinds.
+     */
+    public @Nullable List<String> getIntentionCodeActionKinds(@NotNull PsiFile file) {
+        Set<String> kinds = getCodeActionCapabilityRegistry().getCodeActionKinds();
+        if (kinds == null) {
+            return null;
+        }
+        return kinds.stream()
+                .filter(kind -> !CodeActionKind.QuickFix.equals(kind))
+                .toList();
     }
 
     /**
