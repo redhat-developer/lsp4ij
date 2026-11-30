@@ -1,6 +1,6 @@
 {
-  "id": "debugpy",
-  "name": "Install and verify debugpy DAP Server",
+  "id": "python-debugpy",
+  "name": "debugpy",
   "check": {
     "exec": {
       "name": "Check if debugpy is installed",
