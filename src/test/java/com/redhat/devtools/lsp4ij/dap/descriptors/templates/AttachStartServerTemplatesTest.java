@@ -48,6 +48,16 @@ public class AttachStartServerTemplatesTest extends BasePlatformTestCase {
         assertEquals("${workspaceFolder}", config.get("cwd").getAsString());
     }
 
+    public void testThePerlDapTemplateStartsPerlDapToAttachByPidOrTcp() {
+        DAPTemplate template = template("perl-dap");
+        assertTrue("an attach starts perl-dap", template.isAttachStartServer());
+
+        var tcp = attaches(template).stream().filter(attach -> attach.getName().equals("Attach by TCP")).findFirst()
+                .orElseThrow();
+        // perl-dap 0.17.0 refuses a host name: "invalid socket address syntax"
+        assertEquals("127.0.0.1", JsonParser.parseString(tcp.getContent()).getAsJsonObject().get("host").getAsString());
+    }
+
     public void testTheTemplatesOfDebugAdaptersThatAnAttachConnectsToDoNotStartThem() {
         List.of("go-delve", "python-debugpy", "vscode-js-debug").forEach(id ->
                 assertFalse(id + ": an attach connects to the debug adapter", template(id).isAttachStartServer()));

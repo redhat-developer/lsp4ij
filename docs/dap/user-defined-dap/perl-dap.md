@@ -27,6 +27,19 @@ To install `perl-dap` yourself, extract that archive into a folder of your choic
 `$USER_HOME$/.lsp4ij/dap/perl-dap` with that folder in the command, and empty the `Installer` tab, so that LSP4IJ
 doesn't install the DAP server.
 
+## Attach to a Perl process
+
+Both attach configurations start perl-dap, as a launch does, and send it the attach request: the template checks
+`Start the debug adapter, and send it the attach request` in the `Attach` tab (see [Attach](../UserGuide.md#attach)).
+You don't start `perl-dap --socket` yourself.
+
+- `Attach by PID`: set `processId` to the id of the running Perl process. perl-dap controls it with signals.
+- `Attach by TCP`: perl-dap connects to a Perl debugger which listens at `host` and `port`, an IP address such as
+  `127.0.0.1`, which perl-dap 0.17.0 requires instead of a host name.
+
+To connect to a `perl-dap --socket --port 13603` that you started yourself instead, uncheck
+`Start the debug adapter, and send it the attach request`, and set the `Port` of the `Attach` tab to `13603`.
+
 ## Language Support
 
 If you need language support for Perl (completion, validation, etc.), you can

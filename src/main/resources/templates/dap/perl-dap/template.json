@@ -5,6 +5,9 @@
     "windows": "\"$USER_HOME$/.lsp4ij/dap/perl-dap/perl-dap.exe\"",
     "default": "\"$USER_HOME$/.lsp4ij/dap/perl-dap/perl-dap\""
   },
+  "attach": {
+    "startServer": true
+  },
   "fileTypeMappings": [
     {
       "fileType": {
