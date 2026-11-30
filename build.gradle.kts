@@ -94,6 +94,11 @@ dependencies {
             bundledModule("intellij.platform.debugger.impl.ui")
             bundledPlugin(if (ideaVersionInt >= 263) "com.intellij.structureView" else "intellij.structureView.plugin")
         }
+        if (ideaVersionInt >= 263) {
+            // Since 2026.3, the Problems view, whose Project Errors lists the errors of language servers, is a plugin of
+            // its own
+            bundledPlugin("com.intellij.problemsView")
+        }
 
         pluginVerifier()
         zipSigner()
