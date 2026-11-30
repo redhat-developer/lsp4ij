@@ -213,6 +213,9 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
                            @NotNull ExecutionResult executionResult,
                            boolean isDebug) {
         super(session);
+        // IntelliJ offers Pause only for a debug process that says it can pause, and every debug adapter must answer
+        // the pause request, for which DAP has no capability (#2365). A run without debugging (noDebug) can't pause.
+        session.setPauseActionSupported(isDebug);
         this.sessionId = System.currentTimeMillis();
         this.dapState = dapState;
         var project = getSession().getProject();
