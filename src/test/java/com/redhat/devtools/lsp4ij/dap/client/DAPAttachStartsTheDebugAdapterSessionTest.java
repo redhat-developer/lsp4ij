@@ -78,7 +78,7 @@ public class DAPAttachStartsTheDebugAdapterSessionTest extends HeavyPlatformTest
         PlatformTestUtil.waitWithEventsDispatching("the debug adapter gets the request that starts its session", () -> {
             var sessions = XDebuggerManager.getInstance(getProject()).getDebugSessions();
             session = sessions.length == 1 ? sessions[0] : null;
-            return session != null && Files.exists(record);
+            return session != null && holdsALine(record);
         }, BOUND_SECONDS);
 
         String requests = Files.readString(record);
@@ -91,6 +91,18 @@ public class DAPAttachStartsTheDebugAdapterSessionTest extends HeavyPlatformTest
         session.stop();
         PlatformTestUtil.waitWithEventsDispatching("the debug adapter ends with its session",
                 process::isProcessTerminated, BOUND_SECONDS);
+    }
+
+    /**
+     * Returns true when the given record of the debug adapter holds a whole line: the debug adapter creates the file
+     * before it writes the line into it, so the file can exist and still be empty.
+     */
+    private static boolean holdsALine(@NotNull Path record) {
+        try {
+            return Files.exists(record) && Files.readString(record).endsWith("\n");
+        } catch (IOException e) {
+            return false;
+        }
     }
 
     /**
