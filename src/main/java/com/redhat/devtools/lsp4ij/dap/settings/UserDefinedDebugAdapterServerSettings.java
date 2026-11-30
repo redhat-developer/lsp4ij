@@ -134,16 +134,6 @@ public class UserDefinedDebugAdapterServerSettings implements PersistentStateCom
         }
     }
 
-    public Object updateSettings(@NotNull String debugAdapterServerId,
-                                 @NotNull UserDefinedDebugAdapterServerSettings.ItemSettings settings,
-                                 boolean notify) {
-
-        return null;
-    }
-
-    public void handleChanged(Object settingsChangedEvent) {
-    }
-
     public static class ItemSettings {
 
         private String debugAdapterServerId;

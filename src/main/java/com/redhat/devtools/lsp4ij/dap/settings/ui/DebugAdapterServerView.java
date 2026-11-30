@@ -193,14 +193,8 @@ public class DebugAdapterServerView implements Disposable {
      * Update the proper debug adapter server from the UI fields.
      */
     public void apply() {
-        String debugAdapterServerId = debugAdapterServer.getId();
-        UserDefinedDebugAdapterServerSettings.ItemSettings settings = UserDefinedDebugAdapterServerSettings.getInstance().getSettings(debugAdapterServerId);
         if (debugAdapterServer instanceof UserDefinedDebugAdapterServerDefinition userDefinedServer) {
-            // Register settings and server definition without firing events
-            var settingsChangedEvent = UserDefinedDebugAdapterServerSettings
-                    .getInstance()
-                    .updateSettings(debugAdapterServerId, settings, false);
-            // Update user-defined language server settings
+            // Update the server definition, and its settings, without firing events
             var serverChangedEvent = DebugAdapterManager.getInstance()
                     .updateServerDefinition(
                             new DebugAdapterManager.UpdateDebugAdapterServerRequest(
@@ -219,12 +213,6 @@ public class DebugAdapterServerView implements Disposable {
                                     getAttachPort(),
                                     getInstallerConfiguration()),
                             false);
-            if (settingsChangedEvent != null) {
-                // Settings has changed, fire the event
-                UserDefinedDebugAdapterServerSettings
-                        .getInstance()
-                        .handleChanged(settingsChangedEvent);
-            }
             if (serverChangedEvent != null) {
                 // Server definition has changed, fire the event
                 DebugAdapterManager.getInstance().handleChangeEvent(serverChangedEvent);
