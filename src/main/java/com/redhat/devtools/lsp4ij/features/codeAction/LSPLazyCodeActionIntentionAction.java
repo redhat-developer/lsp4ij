@@ -67,6 +67,9 @@ public class LSPLazyCodeActionIntentionAction implements IntentionAction, Priori
 
     public void setLazyCodeActions(LSPLazyCodeActionProvider lazyCodeActions) {
         action = null;
+        // The slot is reused: the code action or the command which it held must not apply to the next one
+        codeAction = null;
+        command = null;
         this.lazyCodeActions = lazyCodeActions;
     }
 
@@ -113,13 +116,15 @@ public class LSPLazyCodeActionIntentionAction implements IntentionAction, Priori
                 // edit is applied only to the text it was made for, in a command of its own that Undo reverts.
                 // The resolved code action's command is executed after its edit.
                 var snapshot = WorkspaceEditSnapshot.capture(languageServer);
+                // This slot can be given another code action before the reply: keep the invoked one
+                var invoked = codeAction;
                 if (ApplicationManager.getApplication().isUnitTestMode()) {
                     // In Test mode, collect the resolve code actions synchronously, otherwise tests will fail
                     try {
-                        var resolved = languageServer.getServer().getTextDocumentService().resolveCodeAction(codeAction)
+                        var resolved = languageServer.getServer().getTextDocumentService().resolveCodeAction(invoked)
                                 .get(10000, TimeUnit.MILLISECONDS);
                         ApplicationManager.getApplication().invokeLater(() ->
-                                applyResolved(resolved != null ? resolved : codeAction, snapshot, project, file, editor, languageServer));
+                                applyResolved(resolved != null ? resolved : invoked, snapshot, project, file, editor, languageServer));
                     } catch (InterruptedException e) {
                         Thread.currentThread().interrupt();
                     } catch (Exception e) {
@@ -131,10 +136,10 @@ public class LSPLazyCodeActionIntentionAction implements IntentionAction, Priori
                             .getInitializedServer()
                             .thenApply(ls ->
                                     // A language server that cannot start, as one that is disposed, resolves nothing
-                                    ls == null ? null : ls.getTextDocumentService().resolveCodeAction(codeAction)
+                                    ls == null ? null : ls.getTextDocumentService().resolveCodeAction(invoked)
                                             .thenAccept(resolved -> {
                                                 ApplicationManager.getApplication().invokeLater(() ->
-                                                        applyResolved(resolved != null ? resolved : codeAction, snapshot, project, file, editor, languageServer));
+                                                        applyResolved(resolved != null ? resolved : invoked, snapshot, project, file, editor, languageServer));
                                             })
                             );
                 }

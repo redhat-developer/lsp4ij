@@ -10,6 +10,8 @@ package com.redhat.devtools.lsp4ij.features.codeAction;
 import com.intellij.codeInsight.daemon.impl.ShowIntentionsPass;
 import com.intellij.codeInsight.hint.EditorHintListener;
 import com.intellij.codeInsight.hint.HintUtil;
+import com.intellij.codeInsight.intention.IntentionActionDelegate;
+import com.intellij.codeInsight.intention.PriorityAction;
 import com.intellij.codeInsight.intention.impl.CachedIntentions;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.command.WriteCommandAction;
@@ -23,10 +25,12 @@ import com.redhat.devtools.lsp4ij.LSPIJUtils;
 import com.redhat.devtools.lsp4ij.fixtures.LSPCodeActionFixtureTestCase;
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServer;
 import org.eclipse.lsp4j.CodeAction;
+import org.eclipse.lsp4j.Command;
 import org.eclipse.lsp4j.Position;
 import org.eclipse.lsp4j.Range;
 import org.eclipse.lsp4j.TextEdit;
 import org.eclipse.lsp4j.WorkspaceEdit;
+import org.eclipse.lsp4j.jsonrpc.messages.Either;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.List;
@@ -50,6 +54,7 @@ public class PreferredAndDisabledCodeActionTest extends LSPCodeActionFixtureTest
 
     private static final String DISABLED = "Extract function";
     private static final String DISABLED_REASON = "Cannot extract this selection";
+    private static final String COMMAND = "Run command";
 
     /** The texts of the hints shown in the editors since the test started, such as why a code action is disabled. */
     private final List<String> hints = new CopyOnWriteArrayList<>();
@@ -130,6 +135,36 @@ public class PreferredAndDisabledCodeActionTest extends LSPCodeActionFixtureTest
 
         assertEquals(List.of(DISABLED_REASON), hints);
         assertEquals("world", myFixture.getEditor().getDocument().getText());
+    }
+
+    public void testACommandDoesNotKeepTheStateOfTheCodeActionWhoseSlotItReuses() {
+        var actions = assertCodeActions("test.preferred", IntentionActionKind.INTENTION_ONLY, "wor<caret>ld",
+                // language=JSON
+                """
+                        [
+                          {
+                            "title": "%s",
+                            "kind": "refactor.extract",
+                            "isPreferred": true,
+                            "disabled": { "reason": "%s" }
+                          }
+                        ]""".formatted(DISABLED, DISABLED_REASON),
+                DISABLED);
+        var slot = assertFindIntentionByText(DISABLED, actions);
+
+        // Another caret position makes another request, whose command takes the same slot
+        MockLanguageServer.INSTANCE.setCodeActions(List.of(Either.forLeft(new Command(COMMAND, "unused"))));
+        myFixture.getEditor().getCaretModel().moveToOffset(0);
+        var reused = assertFindIntentionByText(COMMAND, myFixture.getAvailableIntentions());
+        var action = IntentionActionDelegate.unwrap(reused);
+        assertSame(IntentionActionDelegate.unwrap(slot), action);
+
+        WriteCommandAction.runWriteCommandAction(myFixture.getProject(), COMMAND, null,
+                () -> reused.invoke(myFixture.getProject(), myFixture.getEditor(), myFixture.getFile()));
+        UIUtil.dispatchAllInvocationEvents();
+
+        assertEquals("the disabled reason of the previous code action must not be shown", List.of(), hints);
+        assertEquals(PriorityAction.Priority.NORMAL, ((PriorityAction) action).getPriority());
     }
 
     /**
