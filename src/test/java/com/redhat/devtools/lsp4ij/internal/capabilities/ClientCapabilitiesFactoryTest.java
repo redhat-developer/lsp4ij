@@ -70,4 +70,10 @@ class ClientCapabilitiesFactoryTest {
     void theContextOfSignatureHelpIsAnnounced() {
         assertTrue(CAPABILITIES.getTextDocument().getSignatureHelp().getContextSupport());
     }
+
+    @Test
+    void theDefaultBehaviorOfPrepareRenameIsAnnounced() {
+        assertEquals(PrepareSupportDefaultBehavior.Identifier,
+                CAPABILITIES.getTextDocument().getRename().getPrepareSupportDefaultBehavior());
+    }
 }
