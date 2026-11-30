@@ -324,9 +324,8 @@ public class ClientCapabilitiesFactory {
         // Type Hierarchy support
         textDocumentClientCapabilities.setTypeHierarchy(new TypeHierarchyCapabilities(Boolean.TRUE));
 
-        // TODO
-        // SelectionRangeCapabilities selectionRange = new SelectionRangeCapabilities();
-        // textDocumentClientCapabilities.setSelectionRange(selectionRange);
+        // textDocument/selectionRange, which a server can also register dynamically
+        textDocumentClientCapabilities.setSelectionRange(new SelectionRangeCapabilities(Boolean.TRUE));
         return textDocumentClientCapabilities;
     }
 
