@@ -14,7 +14,8 @@ on that port instead.
 
 3. Select the `netcoredbg (.NET)` template, and click on `OK`. This fills:
 
-   * the command, `<<insert base directory>>/netcoredbg --interpreter=vscode`, which the installer sets;
+   * the command, `"$USER_HOME$/.lsp4ij/dap/netcoredbg/netcoredbg" --interpreter=vscode` (`netcoredbg.exe` on
+     Windows), where the installer puts netcoredbg;
    * the file mappings, for `*.cs`, `*.fs`, `*.fsi`, `*.fsx` and `*.vb`;
    * the launch configuration `Launch .NET program`, which runs the `File` of the `Configuration` tab: set it to the
      `.dll` of the program, as `bin/Debug/net10.0/MyApp.dll`. netcoredbg starts it with the `dotnet` on your PATH.

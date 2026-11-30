@@ -29,7 +29,8 @@ adapter connects to.
 
 2. Select the `EmmyLua Debug Adapter (Lua)` template, and click on `OK`. This fills:
 
-   * the command, `<<insert base directory>>/emmylua_dap`, which the installer sets;
+   * the command, `"$USER_HOME$/.lsp4ij/dap/emmylua-dap/emmylua_dap"` (`emmylua_dap.exe` on Windows), where the
+     installer puts the debug adapter;
    * the file mappings, for `*.lua`;
    * the launch configuration `Debug a Lua program that loads emmy_core`, which connects to the `host` and `port` of
      `tcpListen` in the program, and finds the files of the program in its `sourcePaths`, the working directory of

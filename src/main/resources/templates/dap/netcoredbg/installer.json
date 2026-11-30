@@ -15,8 +15,8 @@
         "replaceTemplateCommand": {
           "name": "Configure netcoredbg command",
           "templateCommand": {
-            "windows": "<<insert base directory>>/netcoredbg.exe --interpreter=vscode",
-            "default": "<<insert base directory>>/netcoredbg --interpreter=vscode"
+            "windows": "\"$USER_HOME$/.lsp4ij/dap/netcoredbg/netcoredbg.exe\" --interpreter=vscode",
+            "default": "\"$USER_HOME$/.lsp4ij/dap/netcoredbg/netcoredbg\" --interpreter=vscode"
           },
           "command": "\"${check.file}\" --interpreter=vscode"
         }
