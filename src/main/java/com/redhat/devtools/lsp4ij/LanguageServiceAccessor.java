@@ -1337,29 +1337,13 @@ public class LanguageServiceAccessor implements Disposable {
         Set<LanguageServerFileAssociation> asyncMatchedDefinitions = null;
         Set<LanguageServerFileAssociation> unmatchedMappings = null;
 
-        // look for running language servers via content-type
-        Queue<Object> languages = new LinkedList<>();
-        Set<Object> processedContentTypes = new HashSet<>();
+        // The mappings of the file's language, and then those of its file type
         Language language = LSPIJUtils.getFileLanguage(psiFile);
-        languages.add(language);
         FileType fileType = psiFile.getFileType();
-        languages.add(fileType);
-
-        while (!languages.isEmpty()) {
-            Object contentType = languages.poll();
-            if (processedContentTypes.contains(contentType)) {
-                continue;
-            }
-            Language currentLanguage = null;
-            FileType currentFileType = null;
-            if (contentType instanceof FileType) {
-                currentFileType = (FileType) contentType;
-            } else {
-                currentLanguage = (Language) contentType;
-            }
-            // Loop for server/language mapping
-            for (LanguageServerFileAssociation mapping : LanguageServersRegistry.getInstance()
-                    .findLanguageServerDefinitionFor(currentLanguage, currentFileType, psiFile.getName())) {
+        var registry = LanguageServersRegistry.getInstance();
+        for (var mappings : List.of(registry.findLanguageServerDefinitionFor(language, null, psiFile.getName()),
+                registry.findLanguageServerDefinitionFor(null, fileType, psiFile.getName()))) {
+            for (LanguageServerFileAssociation mapping : mappings) {
                 if (mapping == null || !mapping.isEnabled(project)
                         || (onlyDefinition != null && !onlyDefinition.equals(mapping.getServerDefinition()))
                         || (syncMatchedDefinitions != null && syncMatchedDefinitions.contains(mapping.getServerDefinition()))) {
