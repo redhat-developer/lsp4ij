@@ -57,6 +57,7 @@ import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.TestOnly;
+import org.jetbrains.concurrency.CancellablePromise;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -115,6 +116,8 @@ public class LSPFileSupport extends UserDataHolderBase implements Disposable {
     private volatile long restartDebounceMillis = RESTART_DEBOUNCE_MILLIS;
     // Runs where the highlighting of the file restarts, which only a test sets
     private volatile @Nullable Runnable restartHook;
+    // The last restart of the highlighting of the file that the debounce submitted, which only a test reads
+    private volatile @Nullable CancellablePromise<Boolean> lastRestart;
     private boolean disposed;
 
     private LSPFileSupport(@NotNull PsiFile file) {
@@ -540,9 +543,10 @@ public class LSPFileSupport extends UserDataHolderBase implements Disposable {
                         }
                     });
             if (executeInSmartMode) {
-                action.inSmartMode(project);
+                // inSmartMode returns a new action, as each method of NonBlockingReadAction does (#2363)
+                action = action.inSmartMode(project);
             }
-            action.submit(AppExecutorUtil.getAppExecutorService());
+            lastRestart = action.submit(AppExecutorUtil.getAppExecutorService());
         }, restartDebounceMillis);
     }
 
@@ -567,6 +571,17 @@ public class LSPFileSupport extends UserDataHolderBase implements Disposable {
     @TestOnly
     public void setRestartHook(@Nullable Runnable hook) {
         this.restartHook = hook;
+    }
+
+    /**
+     * Returns the last restart of the highlighting of this file that the debounce submitted, done once it has run, or
+     * {@code null} before the first one.
+     *
+     * @return the last restart that the debounce submitted, or {@code null}.
+     */
+    @TestOnly
+    public @Nullable CancellablePromise<Boolean> getLastRestart() {
+        return lastRestart;
     }
 
     private Alarm getRefreshPsiFileAlarm() {
