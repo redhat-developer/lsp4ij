@@ -80,6 +80,21 @@ public class SemanticTokensCapabilityRegistry extends TextDocumentServerCapabili
     }
 
     /**
+     * Returns true if the language server has semantic tokens for the whole file and for a range of the given file:
+     * <code>textDocument/semanticTokens/full</code> and <code>textDocument/semanticTokens/range</code>, and false
+     * otherwise.
+     *
+     * @param file the Psi file.
+     * @return true if the language server has semantic tokens for the whole file and for a range of the given file,
+     * and false otherwise.
+     */
+    public boolean isSemanticTokensFullAndRangeSupported(@NotNull PsiFile file) {
+        return super.isSupported(file,
+                sc -> hasFull(sc.getSemanticTokensProvider()) && hasRange(sc.getSemanticTokensProvider()),
+                options -> hasFull(options) && hasRange(options));
+    }
+
+    /**
      * Returns true if the language server answers <code>textDocument/semanticTokens/full/delta</code> for the given
      * file, with the edits of its semantic tokens since an earlier answer, and false otherwise.
      *

@@ -204,13 +204,16 @@ within 300 ms, without an edit, so that their new colors show.
 whole file.
  * A language server that has `textDocument/semanticTokens/full/delta`, as rust-analyzer and clangd do, is asked after an
 edit for the changes of its tokens since its last answer, instead of all the tokens of the file.
+ * When a file opens, and the colors of the whole file take more than 100 ms, a language server that also has semantic
+tokens for a range, as rust-analyzer, gopls and the TypeScript Language Server do, is asked for the visible part of the
+file too, whose colors show first. The colors of the whole file replace them when they come.
  * With several language servers that have semantic tokens for a file, the file shows the colors of one of them: the
 first in the order of their mappings which has some. If a language server before it fails, the file keeps its colors.
 
 What is not supported yet:
 
- * Asking for the visible range only ([#2240](https://github.com/redhat-developer/lsp4ij/issues/2240)), and partial results
-([#2244](https://github.com/redhat-developer/lsp4ij/issues/2244)).
+ * Asking for the visible range again when the editor scrolls before the colors of the whole file come, and partial
+results ([#2244](https://github.com/redhat-developer/lsp4ij/issues/2244)).
  * Most custom token types and modifiers of a language server. LSP4IJ colors `label`, TypeScript's `member`, SourceKit's
 `identifier`, and the custom types that the VS Code extensions of rust-analyzer and jdtls declare as specializations of a
 standard type, as that type, jdtls's `annotation` as a decorator (see [the mappings](./LSPSupport.md#DefaultSemanticTokensColorsProvider)). A plugin can color
