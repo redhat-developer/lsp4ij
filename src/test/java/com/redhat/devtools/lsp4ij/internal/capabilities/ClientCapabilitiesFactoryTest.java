@@ -42,4 +42,11 @@ class ClientCapabilitiesFactoryTest {
     void onTypeFormattingIsAnnounced() {
         assertNotNull(CAPABILITIES.getTextDocument().getOnTypeFormatting());
     }
+
+    @Test
+    void willCreateFilesAndWillDeleteFilesAreAnnounced() {
+        var fileOperations = CAPABILITIES.getWorkspace().getFileOperations();
+        assertTrue(fileOperations.getWillCreate());
+        assertTrue(fileOperations.getWillDelete());
+    }
 }
