@@ -1,5 +1,5 @@
 {
-  "id": "clangd-installer",
+  "id": "clangd",
   "name": "clangd",
   "executeOnStartServer": false,
   "properties": {

@@ -1,5 +1,5 @@
 {
-  "id": "perl-dap-installer",
+  "id": "perl-dap",
   "name": "perl-dap",
   "properties": {
     "serverDist": "$USER_HOME$/.lsp4ij/dap/perl-dap"

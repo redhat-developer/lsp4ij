@@ -1,6 +1,6 @@
 {
   "id": "sysml-lsp",
-  "name": "Install and verify SysML v2 Language Server",
+  "name": "SysML v2 Language Server",
   "executeOnStartServer": false,
   "check": {
     "exec": {
