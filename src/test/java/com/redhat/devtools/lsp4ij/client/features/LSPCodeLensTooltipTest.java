@@ -53,4 +53,29 @@ public class LSPCodeLensTooltipTest extends LSPCodeInsightFixtureTestCase {
         assertEquals("Run demo", entry.getTooltip());
     }
 
+    public void testCodeLensWithoutCommand() {
+        var file = myFixture.configureByText("test.ts", "hello world");
+        var languageServer = awaitLanguageServers(file).get(0);
+        var context = new LSPCodeLensFeature.LSPCodeLensContext(file, languageServer);
+
+        var feature = new LSPCodeLensFeature() {
+            @Override
+            public String getText(CodeLens codeLens) {
+                return "Test Tooltip";
+            }
+
+            @Override
+            public boolean isClickable(CodeLens codeLens) {
+                return false;
+            }
+        };
+
+        // A code lens with a range only, without a command
+        var codeLens = new CodeLens(new Range(new Position(0, 0), new Position(0, 5)));
+
+        var entry = feature.createCodeVisionEntry(codeLens, "1", context);
+
+        assertEquals("Test Tooltip", entry.getTooltip());
+    }
+
 }
