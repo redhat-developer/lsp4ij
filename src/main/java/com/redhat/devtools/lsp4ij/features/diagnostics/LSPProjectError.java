@@ -13,6 +13,7 @@ package com.redhat.devtools.lsp4ij.features.diagnostics;
 import com.intellij.analysis.problemsView.FileProblem;
 import com.intellij.analysis.problemsView.ProblemsProvider;
 import com.intellij.openapi.vfs.VirtualFile;
+import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
 import org.eclipse.lsp4j.Diagnostic;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -21,13 +22,13 @@ import java.util.Objects;
 
 /**
  * An error that a language server reported for a file, in the Problems window's Project Errors, at its line and column,
- * the first line of its message as its text. It is a value of its language server: equal errors of one language server
- * for a file are one problem, and the same error of two language servers two.
+ * the first line of its message as its text. It is a value of its language server, which it compares by identity:
+ * equal errors of one language server for a file are one problem, and the same error of two language servers two.
  */
 final class LSPProjectError implements FileProblem {
 
     private final @NotNull ProblemsProvider provider;
-    private final @NotNull Object languageServer;
+    private final @NotNull LanguageServerWrapper languageServer;
     private final @NotNull VirtualFile file;
     private final int line;
     private final int column;
@@ -36,7 +37,7 @@ final class LSPProjectError implements FileProblem {
     private final @NotNull String serverName;
 
     LSPProjectError(@NotNull ProblemsProvider provider,
-                    @NotNull Object languageServer,
+                    @NotNull LanguageServerWrapper languageServer,
                     @NotNull VirtualFile file,
                     @NotNull Diagnostic diagnostic,
                     @NotNull String message,
@@ -96,7 +97,7 @@ final class LSPProjectError implements FileProblem {
 
     @Override
     public int hashCode() {
-        return Objects.hash(System.identityHashCode(languageServer), file, line, column, message, code);
+        return Objects.hash(languageServer, file, line, column, message, code);
     }
 
     @Override
