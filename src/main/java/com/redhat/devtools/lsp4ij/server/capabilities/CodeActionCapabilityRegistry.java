@@ -93,24 +93,29 @@ public class CodeActionCapabilityRegistry extends TextDocumentServerCapabilityRe
     /**
      * Returns the kinds of code actions that the language server says it may return, in its capabilities and in all its
      * code action registrations, whatever their document selectors, or null if one of them doesn't list its kinds, or
-     * lists the empty kind, of the code actions without a kind.
+     * lists the empty kind, of the code actions without a kind, or if the server has neither, as when an adopter's
+     * {@code LSPCodeActionFeature.isSupported} says that it has code actions.
      *
      * @return the kinds of code actions that the language server may return, or null if it may return any kind.
      */
     public @Nullable Set<String> getCodeActionKinds() {
         Set<String> kinds = new LinkedHashSet<>();
+        boolean listed = false;
         var serverCapabilities = getServerCapabilities();
         var codeActionProvider = serverCapabilities != null ? serverCapabilities.getCodeActionProvider() : null;
-        if (hasCapability(codeActionProvider)
-                && !addKinds(codeActionProvider.isRight() ? codeActionProvider.getRight().getCodeActionKinds() : null, kinds)) {
-            return null;
+        if (hasCapability(codeActionProvider)) {
+            if (!addKinds(codeActionProvider.isRight() ? codeActionProvider.getRight().getCodeActionKinds() : null, kinds)) {
+                return null;
+            }
+            listed = true;
         }
         for (var options : getOptions()) {
             if (!addKinds(options.getCodeActionKinds(), kinds)) {
                 return null;
             }
+            listed = true;
         }
-        return kinds;
+        return listed ? kinds : null;
     }
 
     /**

@@ -100,6 +100,9 @@ public class IntentionCodeActionKindsTest extends LSPCodeInsightFixtureTestCase 
         MockLanguageServer.INSTANCE.setCodeActions(List.of(Either.forRight(refactoring()), Either.forRight(quickFix())));
         PsiFile file = myFixture.configureByText("test.ts", "const foo = 1;");
         LSPCodeActionFeature feature = codeActionFeature(file);
+        // Neither capability nor registration: a request, which an adopter's isSupported may allow, asks for every kind
+        assertNull("without capability nor registration, the request must ask for every kind",
+                feature.getIntentionCodeActionKinds(file));
 
         // The registration of another file's kinds too: the request asks for more kinds than the file has, never fewer
         register("refactorings", "**/test.ts", CodeActionKind.RefactorInline);
