@@ -107,9 +107,10 @@ public class LSPCodeLensFeature extends AbstractLSPDocumentFeature {
             return null;
         }
         Command command = codeLens.getCommand();
+        String tooltip = StringUtils.isBlank(command.getTooltip()) ? text : command.getTooltip();
         if (!isClickable(codeLens)) {
             // Create a simple text code vision.
-            return new TextCodeVisionEntry(text, providerId, null, text, text, Collections.emptyList());
+            return new TextCodeVisionEntry(text, providerId, null, text, tooltip, Collections.emptyList());
         }
         // Code lens defines a command, create a clickable code vsion to execute the command.
         return new ClickableTextCodeVisionEntry(text, providerId, (e, editor) -> {
@@ -117,7 +118,7 @@ public class LSPCodeLensFeature extends AbstractLSPDocumentFeature {
                     .setInputEvent(e);
             UIUtil.invokeLaterIfNeeded(() -> CommandExecutor.executeCommand(context));
             return null;
-        }, null, text, text, Collections.emptyList());
+        }, null, text, tooltip, Collections.emptyList());
     }
 
     /**
