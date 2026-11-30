@@ -225,6 +225,11 @@ is highlighted as an error`:
 
 ![Problem in Project View](./images/LSPProblemInProjectView.png)
 
+Since LSP4IJ 0.30.3, the `Project Errors` tab of the `Problems` window lists these errors too, with their line, for the
+open files and for the closed files that the language server reports diagnostics for. An error leaves the tab when the
+language server reports the file without it, when the file closes, and when the language server stops. A client that
+overrides `LSPDiagnosticFeature#canReportProblem` to return `false` for a file keeps its errors out of both.
+
 ## Inspections
 
 You can click on `Inspect Code...` hyperlink available on the `Project Errors` from the `Problems` view to
