@@ -37,4 +37,9 @@ class ClientCapabilitiesFactoryTest {
         assertNotNull(selectionRange);
         assertTrue(selectionRange.getDynamicRegistration());
     }
+
+    @Test
+    void onTypeFormattingIsAnnounced() {
+        assertNotNull(CAPABILITIES.getTextDocument().getOnTypeFormatting());
+    }
 }

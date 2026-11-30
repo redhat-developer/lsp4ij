@@ -262,6 +262,9 @@ public class ClientCapabilitiesFactory {
         rangeFormattingCapabilities.setRangesSupport(Boolean.TRUE);
         textDocumentClientCapabilities.setRangeFormatting(rangeFormattingCapabilities);
 
+        // textDocument/onTypeFormatting, from the server capabilities only: no dynamic registration is handled
+        textDocumentClientCapabilities.setOnTypeFormatting(new OnTypeFormattingCapabilities());
+
         // textDocument/rename support
         final var renameCapabilities = new RenameCapabilities(Boolean.TRUE);
         renameCapabilities.setPrepareSupport(true);
