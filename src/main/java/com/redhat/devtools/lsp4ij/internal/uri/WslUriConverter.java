@@ -70,7 +70,7 @@ class WslUriConverter implements UriConverter {
      * <p>
      * Example conversion:
      * <pre>
-     * file://wsl$/Ubuntu/home/user/file.txt
+     * file://wsl$/Ubuntu/home/dev/file.txt
      * →
      * \\wsl$\Ubuntu\home\dev\file.txt
      * </pre>
@@ -102,7 +102,7 @@ class WslUriConverter implements UriConverter {
      * <pre>
      * \\wsl$\Ubuntu\home\dev\file.txt
      * →
-     * file://wsl$/Ubuntu/home/user/file.txt
+     * file://wsl$/Ubuntu/home/dev/file.txt
      * </pre>
      *
      * <p>
