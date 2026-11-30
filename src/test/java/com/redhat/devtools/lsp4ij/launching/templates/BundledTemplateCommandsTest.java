@@ -277,9 +277,9 @@ public class BundledTemplateCommandsTest {
      * {@code perl-dap}, and the files of the template, as its command or its initialization options, take it from
      * there: so two templates that download the same archive, as {@code perl-lsp} and {@code perl-dap}, don't share a
      * folder, and the folder of a server is found from its template (#1960). The name is the id of the template, or its
-     * directory, as {@code jdt-ls} for the template in {@code jdtls}. Not clangd, which unpacks its archive, a folder
-     * named after the version of clangd, into {@code ~/.lsp4ij/lsp} itself (#2011). The CSS and ESLint language servers
-     * share the folder of the npm package which has both, {@code vscode-langservers-extracted} (#1960).
+     * directory, as {@code jdt-ls} for the template in {@code jdtls}. clangd unpacks its archive, a folder named after
+     * the version of clangd, into {@code ~/.lsp4ij/lsp/clangd}. The CSS and ESLint language servers share the folder of
+     * the npm package which has both, {@code vscode-langservers-extracted} (#1960).
      */
     @Test
     void anInstallerPutsItsServerInTheFolderOfItsTemplate() throws IOException, URISyntaxException {
@@ -301,9 +301,6 @@ public class BundledTemplateCommandsTest {
             Matcher matcher = INSTALL_FOLDER.matcher(text);
             while (matcher.find()) {
                 folders.add(file + ": " + matcher.group());
-                if (template.equals("lsp/clangd")) {
-                    continue;
-                }
                 if (!kind.equals(matcher.group(1)) || matcher.group(2) == null || !names.contains(matcher.group(2))) {
                     problems.add(file + ": " + matcher.group());
                 }
