@@ -86,4 +86,10 @@ class ClientCapabilitiesFactoryTest {
     void relativePatternsOfFileWatchersAreAnnounced() {
         assertTrue(CAPABILITIES.getWorkspace().getDidChangeWatchedFiles().getRelativePatternSupport());
     }
+
+    @Test
+    void theResolveOfTheCommandOfACodeLensIsAnnounced() {
+        assertEquals(List.of("command"),
+                CAPABILITIES.getTextDocument().getCodeLens().getResolveSupport().getProperties());
+    }
 }

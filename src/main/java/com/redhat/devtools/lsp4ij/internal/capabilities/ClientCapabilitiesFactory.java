@@ -159,7 +159,10 @@ public class ClientCapabilitiesFactory {
         textDocumentClientCapabilities.setCodeAction(codeAction);
 
         // Code Lens support
-        textDocumentClientCapabilities.setCodeLens(new CodeLensCapabilities(Boolean.TRUE));
+        var codeLensCapabilities = new CodeLensCapabilities(Boolean.TRUE);
+        // A code lens without a command is resolved with codeLens/resolve (LSP 3.18), see LSPCodeLensSupport
+        codeLensCapabilities.setResolveSupport(new CodeLensResolveSupportCapabilities(List.of("command")));
+        textDocumentClientCapabilities.setCodeLens(codeLensCapabilities);
 
         // Inlay Hint support
         textDocumentClientCapabilities.setInlayHint(new InlayHintCapabilities(Boolean.TRUE));
