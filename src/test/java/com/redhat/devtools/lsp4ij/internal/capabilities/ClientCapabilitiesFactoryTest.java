@@ -76,4 +76,9 @@ class ClientCapabilitiesFactoryTest {
         assertEquals(PrepareSupportDefaultBehavior.Identifier,
                 CAPABILITIES.getTextDocument().getRename().getPrepareSupportDefaultBehavior());
     }
+
+    @Test
+    void theCollapsedTextOfAFoldingRangeIsAnnounced() {
+        assertTrue(CAPABILITIES.getTextDocument().getFoldingRange().getFoldingRange().getCollapsedText());
+    }
 }
