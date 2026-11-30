@@ -1,5 +1,5 @@
 {
-  "id": "vscode-js-debug-installer",
+  "id": "vscode-js-debug",
   "name": "vscode-js-debug",
   "properties": {
     "serverDist": "$USER_HOME$/.lsp4ij/dap/vscode-js-debug"
