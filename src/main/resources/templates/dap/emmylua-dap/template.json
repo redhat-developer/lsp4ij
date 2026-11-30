@@ -2,8 +2,8 @@
   "id": "emmylua-dap",
   "name": "EmmyLua Debug Adapter (Lua)",
   "launch": {
-    "windows": "<<insert base directory>>/emmylua_dap.exe",
-    "default": "<<insert base directory>>/emmylua_dap"
+    "windows": "\"$USER_HOME$/.lsp4ij/dap/emmylua-dap/emmylua_dap.exe\"",
+    "default": "\"$USER_HOME$/.lsp4ij/dap/emmylua-dap/emmylua_dap\""
   },
   "fileTypeMappings": [
     {

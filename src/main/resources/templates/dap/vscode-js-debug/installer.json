@@ -11,7 +11,7 @@
       "onSuccess": {
         "replaceTemplateCommand": {
           "name": "Configure VSCode JS Debug server command",
-          "templateCommand": "node <<insert base directory>>/js-debug/src/dapDebugServer.js ${port} 127.0.0.1",
+          "templateCommand": "node \"$USER_HOME$/.lsp4ij/dap/vscode-js-debug/js-debug/src/dapDebugServer.js\" ${port} 127.0.0.1",
           "command": "node \"${check.file}\" ${port} 127.0.0.1"
         }
       }

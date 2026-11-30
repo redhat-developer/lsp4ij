@@ -2,8 +2,8 @@
   "id": "netcoredbg",
   "name": "netcoredbg (.NET)",
   "launch": {
-    "windows": "<<insert base directory>>/netcoredbg.exe --interpreter=vscode",
-    "default": "<<insert base directory>>/netcoredbg --interpreter=vscode"
+    "windows": "\"$USER_HOME$/.lsp4ij/dap/netcoredbg/netcoredbg.exe\" --interpreter=vscode",
+    "default": "\"$USER_HOME$/.lsp4ij/dap/netcoredbg/netcoredbg\" --interpreter=vscode"
   },
   "attach": {
     "port": "$port"

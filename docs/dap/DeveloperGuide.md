@@ -99,8 +99,8 @@ Path dapServerPath = ((PluginAwareClassLoader) TypeScriptDebugAdapterDescriptor.
 
 Configuring manually [VSCode JS Debug DAP server](./user-defined-dap/vscode-js-debug.md) can be boring:
 
- * you need to download `js-debug-dap-v*.tar.gz`, unzip it, and update the `<<insert base directory>>`
-to use the proper path of the DAP server.
+ * you need to download `js-debug-dap-v*.tar.gz` and unzip it, unless the installer of the template does it, and
+   update the path of the DAP server in the command if you put it elsewhere than `$USER_HOME$/.lsp4ij/dap/vscode-js-debug`.
  * the UI configuration is little complex.
 
 ![DAP generic interface server](./images/developer-guide/DAP_generic_interface_server.png)
