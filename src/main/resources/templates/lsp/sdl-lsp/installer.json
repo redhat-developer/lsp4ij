@@ -19,7 +19,7 @@
       "name": "Download sdl-lsp",
       "url": "https://github.com/smart-data-lake/sdl-lsp/releases/latest/download/sdl-lsp.jar",
       "output": {
-        "dir": "$PROJECT_DIR$/.sdlb"
+        "dir": "$USER_HOME$/.lsp4ij/lsp/sdl-lsp"
       },
       "onSuccess": {
         "configureServer": {

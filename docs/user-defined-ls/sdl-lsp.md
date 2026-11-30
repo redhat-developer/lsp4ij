@@ -22,16 +22,15 @@ these steps.
 
 The first time the server starts, the installer of the template runs the command, and since the command of the
 template doesn't start a server, it downloads the `sdl-lsp.jar` asset of the latest
-[sdl-lsp release](https://github.com/smart-data-lake/sdl-lsp/releases) into the `.sdlb` folder of the project, and
-sets the command to:
+[sdl-lsp release](https://github.com/smart-data-lake/sdl-lsp/releases) into `$USER_HOME$/.lsp4ij/lsp/sdl-lsp`, as
+the installers of the other templates do, and sets the command to:
 
 ```
-java -jar "$PROJECT_DIR$/.sdlb/sdl-lsp.jar"
+java -jar "$USER_HOME$/.lsp4ij/lsp/sdl-lsp/sdl-lsp.jar"
 ```
 
-The command takes the jar from the `.sdlb` folder of the project in which the language server starts, and the installer
-runs at its first start only: in another project, click **Install if Needed** in the context menu of the language
-server in the LSP console, which downloads the jar into the `.sdlb` folder of that project.
+Every project uses that jar. LSP4IJ before 0.30.3 downloaded it into the `.sdlb` folder of the project: a server created
+then keeps its command, which takes the jar from the `.sdlb` folder of the project in which the language server starts.
 
 To install `sdl-lsp` yourself, download a `sdl-lsp*.jar` from the
 [sdl-lsp releases](https://github.com/smart-data-lake/sdl-lsp/releases), set its path in the command, as
