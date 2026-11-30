@@ -53,7 +53,11 @@ public class DAPCommandLineState extends CommandLineState implements CommandLine
         var config = getServerReadyConfig(debugMode);
         // a launch starts the Debug Adapter server; an attach connects to one that runs, unless the descriptor starts it
         ProcessHandler processHandler = serverDescriptor.startServer(debugMode);
-        new DAPServerReadyTracker(config, debugMode, processHandler);
+        // An attach that starts the Debug Adapter server waits for it as a launch does, before it connects
+        var readiness = debugMode == DebugMode.ATTACH && serverDescriptor.isServerStartedForAttach()
+                ? DebugMode.LAUNCH
+                : debugMode;
+        new DAPServerReadyTracker(config, readiness, processHandler);
         return processHandler;
     }
 

@@ -94,6 +94,7 @@ public class DebugAdapterServerView implements Disposable {
                     && isEquals(this.getDebugServerReadyPattern(), settings.getDebugServerReadyPattern())
                     && isEquals(this.getAttachAddress(), settings.getAttachAddress())
                     && isEquals(this.getAttachPort(), settings.getAttachPort())
+                    && this.isAttachStartServer() == settings.isAttachStartServer()
                     && Objects.equals(this.getMappings(), settings.getMappings())
                     && isEquals(this.getInstallerConfiguration(), settings.getInstallerConfiguration()));
         }
@@ -126,6 +127,7 @@ public class DebugAdapterServerView implements Disposable {
                         .update(null, settings.getConnectTimeout(), settings.getDebugServerReadyPattern());
                 this.setAttachAddress(settings.getAttachAddress());
                 this.setAttachPort(settings.getAttachPort());
+                this.setAttachStartServer(settings.isAttachStartServer());
                 
                 List<ServerMappingSettings> languageMappings = settings.getMappings()
                         .stream()
@@ -211,6 +213,7 @@ public class DebugAdapterServerView implements Disposable {
                                     getLaunchConfigurations(),
                                     getAttachAddress(),
                                     getAttachPort(),
+                                    isAttachStartServer(),
                                     getInstallerConfiguration()),
                             false);
             if (serverChangedEvent != null) {
@@ -290,6 +293,14 @@ public class DebugAdapterServerView implements Disposable {
 
     public void setAttachPort(String attachPort) {
         debugAdapterServerPanel.setAttachPort(attachPort);
+    }
+
+    public boolean isAttachStartServer() {
+        return debugAdapterServerPanel.isAttachStartServer();
+    }
+
+    public void setAttachStartServer(boolean attachStartServer) {
+        debugAdapterServerPanel.setAttachStartServer(attachStartServer);
     }
     
     public ServerTrace getServerTrace() {

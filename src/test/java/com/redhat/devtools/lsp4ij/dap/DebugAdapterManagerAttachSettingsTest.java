@@ -64,13 +64,29 @@ public class DebugAdapterManagerAttachSettingsTest extends LightPlatformTestCase
         assertEquals("5678", settings().getAttachPort());
     }
 
+    public void testAChangedStartServerSettingIsKept() {
+        var event = DebugAdapterManager.getInstance().updateServerDefinition(request("localhost", "5678", true), false);
+
+        assertNotNull("a change of the start server setting is a change of the server", event);
+        assertTrue(server.isAttachStartServer());
+        assertTrue(settings().isAttachStartServer());
+        assertEquals("5678", settings().getAttachPort());
+    }
+
     public void testAnUnchangedServerReportsNoChange() {
         // the attach port isn't compared with the attach address
         assertNull(update("localhost", "5678"));
     }
 
     private DebugAdapterServerListener.ChangedEvent update(@NotNull String attachAddress, @NotNull String attachPort) {
-        var request = new DebugAdapterManager.UpdateDebugAdapterServerRequest(server,
+        return DebugAdapterManager.getInstance().updateServerDefinition(
+                request(attachAddress, attachPort, server.isAttachStartServer()), false);
+    }
+
+    private @NotNull DebugAdapterManager.UpdateDebugAdapterServerRequest request(@NotNull String attachAddress,
+                                                                                  @NotNull String attachPort,
+                                                                                  boolean attachStartServer) {
+        return new DebugAdapterManager.UpdateDebugAdapterServerRequest(server,
                 server.getDisplayName(),
                 server.getUrl(),
                 server.getUserEnvironmentVariables(),
@@ -83,8 +99,8 @@ public class DebugAdapterManagerAttachSettingsTest extends LightPlatformTestCase
                 server.getLaunchConfigurations(),
                 attachAddress,
                 attachPort,
+                attachStartServer,
                 server.getInstallerConfiguration());
-        return DebugAdapterManager.getInstance().updateServerDefinition(request, false);
     }
 
     private @NotNull UserDefinedDebugAdapterServerSettings.ItemSettings settings() {

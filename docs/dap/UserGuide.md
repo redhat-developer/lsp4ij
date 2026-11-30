@@ -32,7 +32,8 @@ The `Server` tab to specify the DAP server:
 
 The client connects to the DAP server with a socket when it knows a port: the port of `${port}` in the command, the one
 which the log pattern finds in the output of the DAP server, or, to attach, the `Port` of the `Attach` tab of the
-`Configuration` tab. Otherwise it talks to the DAP server over the standard input and output of its process.
+`Configuration` tab. Otherwise it talks to the DAP server over the standard input and output of its process. An attach
+that starts the DAP server (see [Attach](#attach)) connects to it as a launch does.
 
 ### Mappings tab
 
@@ -84,6 +85,20 @@ version of `node`, are the ones that run.
 > - **Windows**: with a working directory, a debug adapter's command without its extension, such as `node` or `npx`, is looked up with the extensions in `PATHEXT`, as Windows does, so that the directory's `node.exe` or `npx.cmd` starts.
 > - **Tools not bundled**: LSP4IJ doesn't bundle mise or direnv. Install the tool and its IntelliJ plugin. The mise plugin customizes the processes of other plugins only with its `useMiseInAllCommandLines` setting, which is off by default.
 > - **IntelliJ 2024.x** has no such extension point, so the environment is as before. The command is looked up as described above, also with the extensions in `PATHEXT` on Windows.
+
+#### Attach
+
+In the `Attach` debug mode, the client sends the `DAP parameters (JSON)` of the `Attach` tab as an `attach` request.
+By default, it starts no process: it connects to a DAP server which already runs, at the `Address` and the `Port` of the
+`Attach` tab, as one that `dlv dap --listen` starts, or the debuggee of debugpy.
+
+Some debug adapters attach to the program themselves, and talk DAP only over their standard input and output, as edb
+and perl-dap do. For these, check `Start the debug adapter, and send it the attach request` in the `Attach` tab: the
+attach then starts the `Command` of the `Server` tab, connects to it as a launch does, and sends it the attach request,
+with what the debug adapter attaches to, such as a process id or a node. The `Address` and the `Port` don't apply then.
+Stopping the session ends the debug adapter's process. LSP4IJ disconnects from it without asking it to terminate the
+program it attached to. The templates of these debug adapters check it, with `"attach": {"startServer": true}` (see
+[Template descriptor](#template-descriptor)).
 
 ### Installer tab
 
@@ -733,6 +748,6 @@ has these fields in its `template.json`:
 | `env`                     | the environment variables, read only with a `launch`: `variables`, an object of names and values, and `includeSystemEnvironmentVariables`, `true` to pass the IDE's environment variables too               | `includeSystemEnvironmentVariables` is `false` when `env` doesn't set it               |
 | `connectTimeout`          | the `Timeout(ms) before readiness`: above 0, the client waits this many milliseconds before it connects                                                                                                     | 0                                                                                      |
 | `debugServerReadyPattern` | the `Log pattern before proceeding`, used when `connectTimeout` isn't above 0. It can take `${address}` and `${port}`, see [LSP4IJ placeholders](#lsp4ij-placeholders)                                    | none                                                                                   |
-| `attach`                  | the `address` and the `port` to which an attach connects: a value, or `$` and the path of a value in the attach configuration, as `$port`, or `$connect.host` in the Python Debugpy template               | none                                                                                   |
+| `attach`                  | the `address` and the `port` to which an attach connects: a value, or `$` and the path of a value in the attach configuration, as `$port`, or `$connect.host` in the Python Debugpy template. Or `startServer`: `true` to start the `launch` command for an attach too, as for a launch, and send it the attach request, for a debug adapter that attaches to the program itself (see [Attach](#attach)) | none; `startServer` is `false`                                                         |
 | `fileTypeMappings`        | the files of the DAP server, as in a [language server template](../UserDefinedLanguageServerTemplate.md#fields)                                                                                            | none                                                                                   |
 | `languageMappings`        | the files of the DAP server by IntelliJ language, as in a language server template                                                                                                                          | none                                                                                   |

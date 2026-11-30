@@ -66,6 +66,14 @@ public class DAPRunConfigurationCheckTest extends LightPlatformTestCase {
         assertError(DAPBundle.message("dap.settings.editor.configuration.attach.port.missing"), configuration);
     }
 
+    public void testAnAttachThatStartsTheDebugAdapterNeedsNoPort() throws RuntimeConfigurationException {
+        var configuration = attach(create(), "", ATTACH_WITHOUT_PORT);
+        configuration.setAttachStartServer(true);
+
+        // It talks to the debug adapter that it starts, as a launch does, not to one at the attach port
+        configuration.checkConfiguration();
+    }
+
     public void testAnAttachWhosePortIsNotANumberIsAnError() {
         var configuration = attach(create(), "port", ATTACH_WITHOUT_PORT);
 

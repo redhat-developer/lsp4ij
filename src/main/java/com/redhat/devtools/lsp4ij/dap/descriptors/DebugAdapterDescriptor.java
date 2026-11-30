@@ -93,17 +93,29 @@ public abstract class DebugAdapterDescriptor implements DebuggableFile {
 
     /**
      * Start the process of a debug session in the given debug mode. A launch starts the Debug Adapter server
-     * ({@link #startServer()}). An attach starts no process by default: the client connects to a Debug Adapter that
-     * already runs, at the address and port of {@link #getServerReadyConfig(DebugMode)}. A descriptor whose Debug
-     * Adapter is reached through its process, as one that carries the session over another connection is, overrides
-     * this to start that process for an attach too.
+     * ({@link #startServer()}). An attach starts it too when the configuration asks for it
+     * ({@link #isServerStartedForAttach()}), for a Debug Adapter that attaches to the program itself. Otherwise an
+     * attach starts no process: the client connects to a Debug Adapter that already runs, at the address and port of
+     * {@link #getServerReadyConfig(DebugMode)}. A descriptor whose Debug Adapter is reached through its process, as one
+     * that carries the session over another connection is, overrides this to start that process for an attach too.
      *
      * @param debugMode the debug mode of the session.
      * @return the process of the session.
      * @throws ExecutionException
      */
     public ProcessHandler startServer(@NotNull DebugMode debugMode) throws ExecutionException {
-        return debugMode == DebugMode.ATTACH ? new NopProcessHandler() : startServer();
+        return debugMode == DebugMode.ATTACH && !isServerStartedForAttach() ? new NopProcessHandler() : startServer();
+    }
+
+    /**
+     * Returns true if an attach starts the Debug Adapter server, as a launch does, and connects to it in the same way,
+     * before it sends the attach request: the configuration's "Start the debug adapter" setting
+     * ({@link AttachConfigurable#isAttachStartServer()}).
+     *
+     * @return true if an attach starts the Debug Adapter server.
+     */
+    public boolean isServerStartedForAttach() {
+        return options instanceof AttachConfigurable attachOptions && attachOptions.isAttachStartServer();
     }
 
     /**
@@ -315,7 +327,7 @@ public abstract class DebugAdapterDescriptor implements DebuggableFile {
      */
     @NotNull
     public ServerReadyConfig getServerReadyConfig(@NotNull DebugMode debugMode) {
-        if (options instanceof AttachConfigurable dapOptions) {
+        if (options instanceof AttachConfigurable dapOptions && !dapOptions.isAttachStartServer()) {
             if (debugMode == DebugMode.ATTACH) {
                 String address = LaunchUtils.resolveAttachAddress(dapOptions.getAttachAddress(), getDapParameters());
                 int port = LaunchUtils.resolveAttachPort(dapOptions.getAttachPort(), getDapParameters());

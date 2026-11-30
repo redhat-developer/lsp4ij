@@ -98,6 +98,9 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
     private final StoredProperty<String> attachPort = string("")
             .provideDelegate(this, "attachPort");
 
+    private final StoredProperty<Boolean> attachStartServer = property(false)
+            .provideDelegate(this, "attachStartServer");
+
     // Installer settings
     private final StoredProperty<String> installerConfiguration = string("")
             .provideDelegate(this, "installerConfiguration");
@@ -390,6 +393,16 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
     @Override
     public void setAttachPort(@Nullable String attachPort) {
         this.attachPort.setValue(this, attachPort);
+    }
+
+    @Override
+    public boolean isAttachStartServer() {
+        return attachStartServer.getValue(this);
+    }
+
+    @Override
+    public void setAttachStartServer(boolean attachStartServer) {
+        this.attachStartServer.setValue(this, attachStartServer);
     }
 
     // Installer settings
