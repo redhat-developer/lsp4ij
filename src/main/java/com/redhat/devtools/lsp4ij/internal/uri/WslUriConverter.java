@@ -28,7 +28,7 @@ import java.net.URISyntaxException;
  * <p>
  * WSL file systems are typically accessible on Windows using UNC paths such as:
  * <pre>
- * \\wsl$\Ubuntu\home\\user\project\file.txt
+ * \\wsl$\Ubuntu\home\dev\project\file.txt
  * </pre>
  *
  * <p>
@@ -72,7 +72,7 @@ class WslUriConverter implements UriConverter {
      * <pre>
      * file://wsl$/Ubuntu/home/user/file.txt
      * →
-     * \\wsl$\Ubuntu\home\\user\file.txt
+     * \\wsl$\Ubuntu\home\dev\file.txt
      * </pre>
      *
      * <p>
@@ -100,7 +100,7 @@ class WslUriConverter implements UriConverter {
      * <p>
      * Example conversion:
      * <pre>
-     * \\wsl$\Ubuntu\home\\user\file.txt
+     * \\wsl$\Ubuntu\home\dev\file.txt
      * →
      * file://wsl$/Ubuntu/home/user/file.txt
      * </pre>
