@@ -342,7 +342,7 @@ public class InstallerTaskRegistryFileExistsTest {
 
     @Test
     public void testJdtlsInstallerJson() throws IOException {
-        assertTemplateInstaller("lsp/jdtls", FileExistsTask.class, DownloadTask.class);
+        assertTemplateInstaller("lsp/jdt-ls", FileExistsTask.class, DownloadTask.class);
     }
 
     @Test
