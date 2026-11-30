@@ -1,5 +1,5 @@
 {
-  "id": "erlang-elp-installer",
+  "id": "erlang-elp",
   "name": "ELP",
   "executeOnStartServer": false,
   "properties": {

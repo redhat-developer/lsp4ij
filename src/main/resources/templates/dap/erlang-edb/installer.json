@@ -1,5 +1,5 @@
 {
-  "id": "erlang-edb-installer",
+  "id": "erlang-edb",
   "name": "edb",
   "executeOnStartServer": false,
   "properties": {
