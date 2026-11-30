@@ -2,7 +2,7 @@
   "type": "perl",
   "request": "attach",
   "name": "Attach by TCP",
-  "host": "localhost",
+  "host": "127.0.0.1",
   "port": 13603,
   "timeout": 5000
 }
