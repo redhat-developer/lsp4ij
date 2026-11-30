@@ -196,13 +196,13 @@ is asked again by the next highlighting, and one answered with an error by the n
 within 300 ms, without an edit, so that their new colors show.
  * A language server that has semantic tokens for a range only, and not for the whole file, gets a range request for the
 whole file.
+ * A language server that has `textDocument/semanticTokens/full/delta`, as rust-analyzer and clangd do, is asked after an
+edit for the changes of its tokens since its last answer, instead of all the tokens of the file.
  * With several language servers that have semantic tokens for a file, the file shows the colors of one of them: the
 first in the order of their mappings which has some. If a language server before it fails, the file keeps its colors.
 
 What is not supported yet:
 
- * `textDocument/semanticTokens/full/delta` ([#2239](https://github.com/redhat-developer/lsp4ij/issues/2239)): the
-whole file is asked for each time.
  * Asking for the visible range only ([#2240](https://github.com/redhat-developer/lsp4ij/issues/2240)), and partial results
 ([#2244](https://github.com/redhat-developer/lsp4ij/issues/2244)).
  * Most custom token types and modifiers of a language server. LSP4IJ colors `label`, TypeScript's `member`, SourceKit's

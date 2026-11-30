@@ -61,7 +61,7 @@ public class SemanticTokensFailuresTest extends LSPCodeInsightFixtureTestCase {
     }
 
     private void assertFailsWith(Throwable failure, Supplier<CompletableFuture<SemanticTokens>> send) throws Exception {
-        var request = new ServerRequest(send, LSPRequestConstants.TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL);
+        var request = ServerRequest.of(send, LSPRequestConstants.TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL);
         var answer = LSPSemanticTokensSupport.getSemanticTokensFor(request, languageServer(), new CancellationSupport(), 0);
         try {
             var result = answer.get(IN_MEMORY_TIMEOUT_SECONDS, TimeUnit.SECONDS);

@@ -79,6 +79,23 @@ public class SemanticTokensCapabilityRegistry extends TextDocumentServerCapabili
         return super.isSupported(file, sc -> hasRange(sc.getSemanticTokensProvider()), SemanticTokensCapabilityRegistry::hasRange);
     }
 
+    /**
+     * Returns true if the language server answers <code>textDocument/semanticTokens/full/delta</code> for the given
+     * file, with the edits of its semantic tokens since an earlier answer, and false otherwise.
+     *
+     * @param file the Psi file.
+     * @return true if the language server answers <code>textDocument/semanticTokens/full/delta</code> for the given
+     * file, and false otherwise.
+     */
+    public boolean isSemanticTokensFullDeltaSupported(@NotNull PsiFile file) {
+        return super.isSupported(file, sc -> hasFullDelta(sc.getSemanticTokensProvider()), SemanticTokensCapabilityRegistry::hasFullDelta);
+    }
+
+    private static boolean hasFullDelta(@Nullable SemanticTokensWithRegistrationOptions options) {
+        var full = options != null ? options.getFull() : null;
+        return full != null && full.isRight() && full.getRight() != null && Boolean.TRUE.equals(full.getRight().getDelta());
+    }
+
     private static boolean hasFull(@Nullable SemanticTokensWithRegistrationOptions options) {
         return options != null && hasCapability(options.getFull());
     }

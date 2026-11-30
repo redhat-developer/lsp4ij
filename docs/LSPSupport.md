@@ -790,6 +790,13 @@ The semantic tokens support:
  * uses the [textDocument/semanticTokens/full](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#semanticTokens_fullRequest) LSP request,
 and [textDocument/semanticTokens/range](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#semanticTokens_rangeRequest),
 for the range of the whole file, with a language server that has semantic tokens for a range only.
+ * uses the [textDocument/semanticTokens/full/delta](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#semanticTokens_deltaRequest)
+LSP request with a language server that has it (`full: { delta: true }`), once it has answered with a `resultId`: it
+sends that `resultId` as `previousResultId`, and applies the edits of the answer to the tokens of that answer. As in
+VS Code, the `start` of each edit is an index in those tokens, and the edits apply in the order of their starts. Edits
+that don't fit those tokens are a bug of the language server: LSP4IJ logs a warning, and asks for the full tokens
+instead. An answer without a `resultId`, an error, and a restart of the language server make the next request a full
+one. The client capabilities declare `requests.full.delta`.
  * declares the standard token types (and `label`), the ten standard token modifiers, `multilineTokenSupport`,
 `serverCancelSupport` and the `relative` format in the client capabilities.
  * sends a request that the language server cancels itself (`ServerCancelled`), or answers with `ContentModified`, again,
