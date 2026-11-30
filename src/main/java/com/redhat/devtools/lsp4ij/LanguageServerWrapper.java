@@ -2701,7 +2701,7 @@ public class LanguageServerWrapper implements Disposable {
         if (openedOrClosedDocument == null) {
             return;
         }
-        updateDiagnostics(file, openedOrClosedDocument, identifier, diagnostics, version);
+        updateDiagnostics(file, fileUri, openedOrClosedDocument, identifier, diagnostics, version);
     }
 
     /**
@@ -2716,13 +2716,14 @@ public class LanguageServerWrapper implements Disposable {
     public void clearDocumentDiagnostics(@Nullable String identifier) {
         clearClosedDocumentDiagnostics(identifier);
         String cacheIdentifier = identifier != null ? identifier : LSPDocumentBase.PULL_DIAGNOSTIC_IDENTIFIER;
-        for (var document : getOpenedDocuments()) {
+        for (var entry : Map.copyOf(openedDocuments).entrySet()) {
+            var document = entry.getValue();
             var synchronizer = document.getSynchronizer();
             if (synchronizer != null && synchronizer.isPullDiagnosticsSupported()
                     && Objects.equals(identifier, getClientFeatures().getDiagnosticFeature().getDiagnosticIdentifier())) {
                 continue;
             }
-            updateDiagnostics(document.getFile(), document, cacheIdentifier, List.of(), null);
+            updateDiagnostics(document.getFile(), entry.getKey(), document, cacheIdentifier, List.of(), null);
         }
     }
 
@@ -2766,13 +2767,14 @@ public class LanguageServerWrapper implements Disposable {
         String uri = FileUriSupport.toString(fileUri, features);
         VirtualFile file = uri != null ? FileUriSupport.findFileByUri(uri, features) : null;
         if (file != null && file.isValid() && !getProject().isDisposed()) {
-            updateDiagnostics(file, document, cacheIdentifier, List.of(), null);
+            updateDiagnostics(file, fileUri, document, cacheIdentifier, List.of(), null);
         } else {
             document.updateDiagnostics(cacheIdentifier, List.of(), null);
         }
     }
 
-    private void updateDiagnostics(@NotNull VirtualFile file, @NotNull LSPDocumentBase openedOrClosedDocument,
+    private void updateDiagnostics(@NotNull VirtualFile file, @NotNull URI fileUri,
+                                   @NotNull LSPDocumentBase openedOrClosedDocument,
                                    @NotNull String identifier, @NotNull List<Diagnostic> diagnostics,
                                    @Nullable Integer version) {
         var clientFeatures = getClientFeatures();
@@ -2790,14 +2792,43 @@ public class LanguageServerWrapper implements Disposable {
             } catch (Exception e) {
                 LOGGER.warn("Failed to notify diagnostic update for {}", file, e);
             }
-            // The file's errors in the Problems window's Project Errors, in cache-update order too (#443)
-            LSPProjectErrors.update(this, file, reportsProblems ? updated : List.of());
         }
+        listProjectErrors(file, fileUri, openedOrClosedDocument, reportsProblems);
 
         if ((hasErrors != openedOrClosedDocument.hasErrors()) && reportsProblems) {
             // Report problem in the Project View if the opened/closed document
             // has at least one diagnosis with a severity of error
             LSPDiagnosticUtils.reportProblem(file, openedOrClosedDocument, getProject());
+        }
+    }
+
+    /**
+     * Lists the errors of the given document of the given file in the Problems window's Project Errors, as its
+     * diagnostics are now (#443). It holds documentsLock, under which a close, a connection that drops the document and
+     * a stop take the document and its errors out: a report that selected the document before then lists nothing. The
+     * diagnostics are read under that lock too, so that of two concurrent updates of the document, the one that lists
+     * last lists what the document holds after both.
+     *
+     * @param file            the file.
+     * @param fileUri         the URI of the file, under which this language server holds the document.
+     * @param document        the opened or closed document of the file.
+     * @param reportsProblems whether the client reports the problems of the file.
+     */
+    private void listProjectErrors(@NotNull VirtualFile file, @NotNull URI fileUri,
+                                   @NotNull LSPDocumentBase document, boolean reportsProblems) {
+        if (!LSPProjectErrors.isAvailable()) {
+            return;
+        }
+        // documentsLock comes before the lock of the document's cache, as for a pulled report
+        synchronized (documentsLock) {
+            if (openedDocuments.get(fileUri) != document && closedDocuments.get(fileUri) != document) {
+                return;
+            }
+            List<Diagnostic> diagnostics;
+            synchronized (document) {
+                diagnostics = reportsProblems ? List.copyOf(document.getDiagnostics()) : List.of();
+            }
+            LSPProjectErrors.update(this, file, diagnostics);
         }
     }
 
@@ -3157,8 +3188,11 @@ public class LanguageServerWrapper implements Disposable {
                     closedDocuments.clear();
                     clearProblem(fileUris, getClientFeatures(), getProject());
                 }
-                // The errors of all the documents that it held leave Project Errors
-                LSPProjectErrors.clear(this);
+                // The errors of all the documents that it held leave Project Errors, under the lock under which a
+                // report lists the errors of a document that this language server still holds
+                synchronized (documentsLock) {
+                    LSPProjectErrors.clear(this);
+                }
                 this.languageServer = null;
                 this.languageClient = null;
 
