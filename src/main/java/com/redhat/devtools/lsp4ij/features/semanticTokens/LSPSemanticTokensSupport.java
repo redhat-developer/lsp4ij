@@ -162,17 +162,16 @@ public class LSPSemanticTokensSupport extends AbstractLSPDocumentFeatureSupport<
                 .filter(Objects::nonNull)
                 .sorted(Comparator.comparingInt(SemanticTokensEdit::getStart))
                 .toList();
-        int newSize = data.size() + sortedEdits.stream()
-                .mapToInt(edit -> (edit.getData() != null ? edit.getData().size() : 0) - edit.getDeleteCount())
-                .sum();
-        var edited = new ArrayList<Integer>(Math.max(newSize, 0));
+        var edited = new ArrayList<Integer>(data.size());
         int copied = 0;
         for (SemanticTokensEdit edit : sortedEdits) {
             int start = edit.getStart();
-            int end = start + edit.getDeleteCount();
-            if (start < copied || edit.getDeleteCount() < 0 || end > data.size()) {
+            int deleteCount = edit.getDeleteCount();
+            // Checked before start + deleteCount, which a huge delete count would overflow
+            if (start < copied || start > data.size() || deleteCount < 0 || deleteCount > data.size() - start) {
                 return null;
             }
+            int end = start + deleteCount;
             edited.addAll(data.subList(copied, start));
             if (edit.getData() != null) {
                 edited.addAll(edit.getData());

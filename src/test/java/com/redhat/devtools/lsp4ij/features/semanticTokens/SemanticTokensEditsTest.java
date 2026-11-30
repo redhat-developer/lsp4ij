@@ -89,6 +89,13 @@ public class SemanticTokensEditsTest {
     }
 
     @Test
+    public void aDeleteCountThatOverflowsDoesNotFit() {
+        // 1 + Integer.MAX_VALUE overflows to a negative end
+        assertNull(applyEdits(DATA, List.of(new SemanticTokensEdit(1, Integer.MAX_VALUE, null))));
+        assertNull(applyEdits(DATA, List.of(new SemanticTokensEdit(0, -1, null))));
+    }
+
+    @Test
     public void overlappingEditsDoNotFit() {
         assertNull(applyEdits(DATA, List.of(
                 new SemanticTokensEdit(0, 5, null),
