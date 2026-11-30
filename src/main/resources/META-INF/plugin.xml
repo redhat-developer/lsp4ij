@@ -432,6 +432,8 @@
     </extensions>
 
     <extensions defaultExtensionNs="com.intellij">
+        <!-- $ProjectLocationHash$, for a folder of each project outside it, as the data of the JDT Language Server -->
+        <macro implementation="com.redhat.devtools.lsp4ij.server.definition.launching.ProjectLocationHashMacro"/>
         <applicationService
                 serviceImplementation="com.redhat.devtools.lsp4ij.installation.download.GitHubAssetFetcherManager"/>
         <applicationService

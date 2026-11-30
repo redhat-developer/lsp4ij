@@ -105,6 +105,13 @@ Here are some useful standard [built-in macros](https://www.jetbrains.com/help/i
  * `$PROJECT_DIR$`: The root of the project where run.json is located. A project is typically a collection of files for developing and building an application such as a Maven or Node.js project.
  * `$USER_HOME$`: User home directory.
 
+LSP4IJ adds a macro of its own, since 0.30.3:
+
+ * `$ProjectLocationHash$`: the name of the project followed by a hash of its location, which IntelliJ gives each
+   project, as `lsp4ij5e3f2a1b`. Unlike `$ProjectName$`, it differs for two projects of the same name, as two checkouts
+   of a repository, so a language server can keep the data of each project in a folder of its own outside the project,
+   as the JDT Language Server template does with `-data "$USER_HOME$/.lsp4ij/lsp/jdt-ls/data/$ProjectLocationHash$"`.
+
 LSP4IJ adds placeholders of its own:
 
  * `${instanceRoot}`, in the command and the working directory: the root of the language server. With
