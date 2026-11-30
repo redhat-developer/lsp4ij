@@ -6,7 +6,8 @@
     "default": "\"$USER_HOME$/.lsp4ij/dap/netcoredbg/netcoredbg\" --interpreter=vscode"
   },
   "attach": {
-    "port": "$port"
+    "port": "$port",
+    "startServer": true
   },
   "fileTypeMappings": [
     {

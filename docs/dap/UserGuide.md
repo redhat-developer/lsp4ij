@@ -92,8 +92,8 @@ In the `Attach` debug mode, the client sends the `DAP parameters (JSON)` of the 
 By default, it starts no process: it connects to a DAP server which already runs, at the `Address` and the `Port` of the
 `Attach` tab, as one that `dlv dap --listen` starts, or the debuggee of debugpy.
 
-Some debug adapters attach to the program themselves, and talk DAP only over their standard input and output, as edb
-and perl-dap do. For these, check `Start the debug adapter, and send it the attach request` in the `Attach` tab: the
+Some debug adapters attach to the program themselves, and talk DAP only over their standard input and output, as GDB,
+edb, netcoredbg and perl-dap do. For these, check `Start the debug adapter, and send it the attach request` in the `Attach` tab: the
 attach then starts the `Command` of the `Server` tab, connects to it as a launch does, and sends it the attach request,
 with what the debug adapter attaches to, such as a process id or a node. The `Address` and the `Port` don't apply then.
 Stopping the session ends the debug adapter's process. LSP4IJ disconnects from it without asking it to terminate the

@@ -34,9 +34,17 @@ The installer doesn't install GDB: it checks that `gdb -i dap` starts, and other
 
 ## Attach to a running process
 
-GDB attaches to a process, or to a `gdbserver`, with an `attach` request, which it gets from the debug adapter that the
-IDE started over its standard input and output. LSP4IJ's `Attach` debug mode instead connects to a debug adapter which
-already listens at an address and a port, and starts none, so the template has no attach configuration.
+The template's two attach configurations start GDB's debug adapter, as a launch does, and send it the `attach` request:
+the template checks `Start the debug adapter, and send it the attach request` in the `Attach` tab (see
+[Attach](../UserGuide.md#attach)). Unlike `launch`, `attach` works with GDB 15 too.
+
+- `Attach to a process`: set `pid` to the id of the process, which `ps` gives. On Linux, attaching to a process which
+  GDB didn't start needs the right to trace it: most distributions allow it only to root, unless
+  `kernel.yama.ptrace_scope` is 0.
+- `Attach to a gdbserver`: set `target` to the address of a `gdbserver`, as `localhost:1234` for
+  `gdbserver :1234 ./program`, and the `File` of the `Configuration` tab to the program, whose symbols GDB reads.
+
+Stopping the session detaches GDB, and the program keeps running.
 
 ## Language Support
 
