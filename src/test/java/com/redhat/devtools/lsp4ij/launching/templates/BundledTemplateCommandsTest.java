@@ -311,6 +311,42 @@ public class BundledTemplateCommandsTest {
     }
 
     /**
+     * No download of an installer goes into the project, as {@code $PROJECT_DIR$/.sdlb} did for sdl-lsp: a server is
+     * installed once, in {@code ~/.lsp4ij}, for every project, and no file of it shows up in a project (#1960).
+     */
+    @Test
+    void noDownloadGoesIntoTheProject() throws IOException, URISyntaxException {
+        List<String> dirs = new ArrayList<>();
+        bundledFiles().forEach((file, json) -> {
+            if (file.endsWith("/installer.json")) {
+                collectDownloadDirs(json, file, dirs);
+            }
+        });
+        assertTrue(dirs.size() > 20, "the output dirs of the downloads: " + dirs);
+        assertEquals(List.of(), dirs.stream().filter(dir -> dir.contains("$PROJECT_DIR$")).toList(),
+                "download a server into ~/.lsp4ij, not into the project");
+    }
+
+    /**
+     * Adds the {@code output.dir} of each download in the given part of an installer, as {@code file: dir}.
+     */
+    private static void collectDownloadDirs(@NotNull JsonElement json, @NotNull String file, @NotNull List<String> dirs) {
+        if (json.isJsonArray()) {
+            json.getAsJsonArray().forEach(element -> collectDownloadDirs(element, file, dirs));
+        } else if (json.isJsonObject()) {
+            json.getAsJsonObject().entrySet().forEach(entry -> {
+                if (entry.getKey().equals("download") && entry.getValue().isJsonObject()) {
+                    var output = entry.getValue().getAsJsonObject().getAsJsonObject("output");
+                    if (output != null && output.has("dir")) {
+                        dirs.add(file + ": " + output.get("dir").getAsString());
+                    }
+                }
+                collectDownloadDirs(entry.getValue(), file, dirs);
+            });
+        }
+    }
+
+    /**
      * An {@code npm install} of an installer runs in the {@code node_modules} folder of its server, as
      * {@code ~/.lsp4ij/lsp/typescript-language-server/node_modules}. npm installs into the first folder, from its
      * working directory up, that has a {@code package.json} or a {@code node_modules} folder: from a
