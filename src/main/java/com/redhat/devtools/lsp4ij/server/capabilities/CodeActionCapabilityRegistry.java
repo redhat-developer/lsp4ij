@@ -14,6 +14,7 @@ import com.google.gson.JsonObject;
 import com.intellij.psi.PsiFile;
 import com.redhat.devtools.lsp4ij.JSONUtils;
 import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures;
+import org.eclipse.lsp4j.CodeActionKind;
 import org.eclipse.lsp4j.CodeActionOptions;
 import org.eclipse.lsp4j.CodeActionRegistrationOptions;
 import org.eclipse.lsp4j.ServerCapabilities;
@@ -21,7 +22,9 @@ import org.eclipse.lsp4j.jsonrpc.messages.Either;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Predicate;
 
 /**
@@ -85,6 +88,41 @@ public class CodeActionCapabilityRegistry extends TextDocumentServerCapabilityRe
      */
     public boolean isResolveCodeActionSupported(@NotNull PsiFile file) {
         return super.isSupported(file, RESOLVE_SERVER_CAPABILITIES_PREDICATE, RESOLVE_REGISTRATION_OPTIONS_PREDICATE);
+    }
+
+    /**
+     * Returns the kinds of code actions that the language server says it may return, in its capabilities and in all its
+     * code action registrations, whatever their document selectors, or null if one of them doesn't list its kinds, or
+     * lists the empty kind, of the code actions without a kind.
+     *
+     * @return the kinds of code actions that the language server may return, or null if it may return any kind.
+     */
+    public @Nullable Set<String> getCodeActionKinds() {
+        Set<String> kinds = new LinkedHashSet<>();
+        var serverCapabilities = getServerCapabilities();
+        var codeActionProvider = serverCapabilities != null ? serverCapabilities.getCodeActionProvider() : null;
+        if (hasCapability(codeActionProvider)
+                && !addKinds(codeActionProvider.isRight() ? codeActionProvider.getRight().getCodeActionKinds() : null, kinds)) {
+            return null;
+        }
+        for (var options : getOptions()) {
+            if (!addKinds(options.getCodeActionKinds(), kinds)) {
+                return null;
+            }
+        }
+        return kinds;
+    }
+
+    /**
+     * Adds the given kinds, which a language server lists, to the given ones, and returns false if it lists none, or
+     * the empty kind.
+     */
+    private static boolean addKinds(@Nullable List<String> listed, @NotNull Set<String> kinds) {
+        if (listed == null || listed.isEmpty() || listed.contains(CodeActionKind.Empty)) {
+            return false;
+        }
+        kinds.addAll(listed);
+        return true;
     }
 
 }
