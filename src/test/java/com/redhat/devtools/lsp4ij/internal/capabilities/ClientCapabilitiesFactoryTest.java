@@ -65,4 +65,9 @@ class ClientCapabilitiesFactoryTest {
         assertEquals(List.of("editRange", "insertTextFormat", "insertTextMode", "data"),
                 completion.getCompletionList().getItemDefaults());
     }
+
+    @Test
+    void theContextOfSignatureHelpIsAnnounced() {
+        assertTrue(CAPABILITIES.getTextDocument().getSignatureHelp().getContextSupport());
+    }
 }
