@@ -14,16 +14,16 @@ these steps.
    [New Language Server Dialog documentation](../UserDefinedLanguageServer.md#new-language-server-dialog).
 
 3. **Select Smart Data Lake Language Server as the template** from the available options. This will populate the
-   command field with `java -jar XXX-jar-with-dependencies.jar`, which the installer replaces, and the mappings, which
-   map `*.conf` files to the `hocon` language id.
+   command field with `java -jar "$USER_HOME$/.lsp4ij/lsp/sdl-lsp/sdl-lsp.jar"`, where the installer puts sdl-lsp, and
+   the mappings, which map `*.conf` files to the `hocon` language id.
 
 4. **Click OK** to apply the changes, and you should see the language server in the
    [LSP console](../UserGuide.md#lsp-console).
 
-The first time the server starts, the installer of the template runs the command, and since the command of the
-template doesn't start a server, it downloads the `sdl-lsp.jar` asset of the latest
+The first time the server starts, the installer of the template runs the command, and as long as the jar isn't there,
+it downloads the `sdl-lsp.jar` asset of the latest
 [sdl-lsp release](https://github.com/smart-data-lake/sdl-lsp/releases) into `$USER_HOME$/.lsp4ij/lsp/sdl-lsp`, as
-the installers of the other templates do, and sets the command to:
+the installers of the other templates do, where the command of the template starts it:
 
 ```
 java -jar "$USER_HOME$/.lsp4ij/lsp/sdl-lsp/sdl-lsp.jar"
