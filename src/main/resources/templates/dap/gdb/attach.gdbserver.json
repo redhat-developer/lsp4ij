@@ -1,0 +1,7 @@
+{
+  "type": "gdb",
+  "request": "attach",
+  "name": "Attach to a gdbserver",
+  "target": "localhost:1234",
+  "program": "${file}"
+}

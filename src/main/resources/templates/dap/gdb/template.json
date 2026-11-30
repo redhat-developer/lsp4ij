@@ -4,6 +4,9 @@
   "launch": {
     "default": "gdb -i dap"
   },
+  "attach": {
+    "startServer": true
+  },
   "fileTypeMappings": [
     {
       "fileType": {

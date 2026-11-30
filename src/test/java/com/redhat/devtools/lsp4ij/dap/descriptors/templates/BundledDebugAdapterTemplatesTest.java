@@ -44,24 +44,27 @@ public class BundledDebugAdapterTemplatesTest extends BasePlatformTestCase {
     }
 
     /**
-     * GDB's debug adapter talks over the standard input and output of {@code gdb -i dap} only, and LSP4IJ's attach
-     * connects to a debug adapter which already listens on a port, so the template only launches.
+     * GDB's debug adapter talks over the standard input and output of {@code gdb -i dap} only, and attaches itself, to a
+     * process or to a gdbserver: an attach starts it, as a launch does (#2337).
      */
-    public void testGdbDebugsAdaFortranCAndCppAndOnlyLaunches() {
+    public void testGdbDebugsAdaFortranCAndCppAndLaunchesOrAttaches() {
         var template = template("gdb");
         assertEquals("gdb -i dap", template.getOSProgramArgs());
         assertContainsElements(patterns(template), "*.adb", "*.ads", "*.f90", "*.c", "*.cpp", "*.h");
         assertEquals(List.of("Launch program"), names(template, DebugMode.LAUNCH));
-        assertEmpty(names(template, DebugMode.ATTACH));
+        assertTrue("an attach starts gdb -i dap", template.isAttachStartServer());
+        assertSameElements(names(template, DebugMode.ATTACH), "Attach to a process", "Attach to a gdbserver");
     }
 
     /**
-     * netcoredbg launches over the standard input and output of its process, and attaches from the port on which a
-     * netcoredbg started with {@code --server} listens.
+     * netcoredbg launches and attaches over the standard input and output of its process: an attach starts it, as a
+     * launch does (#2337). Once that is unchecked, an attach connects to the port of a netcoredbg started with
+     * {@code --server}.
      */
-    public void testNetcoredbgDebugsDotNetAndLaunchesOrAttachesThroughItsServerPort() {
+    public void testNetcoredbgDebugsDotNetAndLaunchesOrAttaches() {
         var template = template("netcoredbg");
         assertTrue(template.getOSProgramArgs(), template.getOSProgramArgs().endsWith(" --interpreter=vscode"));
+        assertTrue("an attach starts netcoredbg", template.isAttachStartServer());
         assertEquals("$port", template.getAttachPort());
         assertContainsElements(patterns(template), "*.cs", "*.fs", "*.vb");
         assertEquals(List.of("Launch .NET program"), names(template, DebugMode.LAUNCH));

@@ -35,17 +35,14 @@ DAP server.
 
 ## Attach to a running process
 
-LSP4IJ's `Attach` debug mode connects to a debug adapter which already listens at an address and a port. To attach to a
-running .NET process:
+The template's `Attach to a .NET process` configuration starts netcoredbg, as a launch does, and sends it the `attach`
+request: the template checks `Start the debug adapter, and send it the attach request` in the `Attach` tab (see
+[Attach](../UserGuide.md#attach)). Set its `processId` to the id of the process, which `ps` gives. Stopping the session
+detaches netcoredbg, and the process keeps running.
 
-1. Start netcoredbg on a port, in a terminal:
-
-   ```
-   netcoredbg --interpreter=vscode --server=4711
-   ```
-
-2. In the `Configuration` tab, select `Attach`, and the `Attach to a .NET process` configuration, whose `port`, 4711,
-   is the one LSP4IJ connects to. Set its `processId` to the id of the process, which `ps` gives.
+To connect to a netcoredbg that you started yourself instead, as `netcoredbg --interpreter=vscode --server=4711`,
+uncheck `Start the debug adapter, and send it the attach request`: the `Port` of the `Attach` tab, `$port`, takes the
+`port` of the configuration, 4711.
 
 ## Language Support
 
