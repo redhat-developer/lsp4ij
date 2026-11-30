@@ -66,7 +66,8 @@ import static com.redhat.devtools.lsp4ij.internal.CompletableFutures.isDoneNorma
  *     <li>LSP 'textDocument/semanticTokens/full/delta' requests, for the edits of the semantic tokens since the last
  *     answer of a language server which has them, see {@link PreviousResult}</li>
  *     <li>LSP 'textDocument/semanticTokens/range' requests, for the whole file, to a language server which has
- *     semantic tokens for a range only</li>
+ *     semantic tokens for a range only, and for the visible range of the file at its first highlighting, see
+ *     {@link #getSemanticTokens(Range)}</li>
  * </ul>
  *
  * <p>
@@ -142,6 +143,9 @@ public class LSPSemanticTokensSupport extends AbstractLSPDocumentFeatureSupport<
     // The last semantic tokens that each language server of the file answered with a result id
     private final Map<LanguageServerWrapper, PreviousResult> previousResults = new ConcurrentHashMap<>();
 
+    // The request of the semantic tokens of the visible range of the file, see getSemanticTokens(Range)
+    private @Nullable CancellationSupport visibleRangeCancellationSupport;
+
     /**
      * Returns the semantic tokens that the given edits make of the given ones, and null when the edits don't fit them.
      * As in VS Code, the start of each edit is an index in the given semantic tokens, not in those that the edits
@@ -188,6 +192,62 @@ public class LSPSemanticTokensSupport extends AbstractLSPDocumentFeatureSupport<
 
     public CompletableFuture<SemanticTokensData> getSemanticTokens(SemanticTokensParams params) {
         return super.getFeatureData(params);
+    }
+
+    /**
+     * Returns the semantic tokens of the given range of the file, which its first highlighting shows while the language
+     * servers compute those of the whole file, as VS Code does: the first answer for a large file can take a while.
+     * <p>
+     * The future completes with null when a language server with semantic tokens for the file has no
+     * <code>textDocument/semanticTokens/range</code>, or has nothing but it (it gets the range of the whole file
+     * anyway): the highlighting waits for the semantic tokens of the whole file then. The request is not kept: an edit
+     * cancels it, as {@link #cancel()} does, and so does the next one.
+     *
+     * @param range the range of the file, the visible one.
+     * @return the semantic tokens of the given range of the file, or null.
+     */
+    @NotNull CompletableFuture<SemanticTokensData> getSemanticTokens(@NotNull Range range) {
+        PsiFile file = super.getFile();
+        var cancellationSupport = new CancellationSupport();
+        synchronized (this) {
+            if (visibleRangeCancellationSupport != null) {
+                visibleRangeCancellationSupport.cancel();
+            }
+            visibleRangeCancellationSupport = cancellationSupport;
+        }
+        return getLanguageServers(file,
+                f -> f.getSemanticTokensFeature().isEnabled(file),
+                f -> f.getSemanticTokensFeature().isSupported(file))
+                .thenComposeAsync(languageServers -> {
+                    if (languageServers.isEmpty() || !languageServers.stream().allMatch(languageServer -> languageServer.getClientFeatures()
+                            .getSemanticTokensFeature().getSemanticTokensCapabilityRegistry().isSemanticTokensFullAndRangeSupported(file))) {
+                        return CompletableFuture.completedFuture(null);
+                    }
+                    // The same language server as for the whole file: the first, in the order of the mappings of their
+                    // definitions, which answers with semantic tokens
+                    List<CompletableFuture<ServerAnswer>> answers = languageServers
+                            .stream()
+                            .sorted(languageServerOrder())
+                            .map(languageServer -> {
+                                var textDocument = new TextDocumentIdentifier();
+                                updateTextDocumentUri(textDocument, file, languageServer);
+                                var rangeParams = new SemanticTokensRangeParams(textDocument, range);
+                                var request = ServerRequest.of(() -> languageServer.getTextDocumentService().semanticTokensRange(rangeParams),
+                                        LSPRequestConstants.TEXT_DOCUMENT_SEMANTIC_TOKENS_RANGE);
+                                return getSemanticTokensFor(request, languageServer, cancellationSupport, 0);
+                            })
+                            .toList();
+                    return firstSemanticTokens(answers, 0, null);
+                });
+    }
+
+    @Override
+    public synchronized void cancel() {
+        super.cancel();
+        if (visibleRangeCancellationSupport != null) {
+            visibleRangeCancellationSupport.cancel();
+            visibleRangeCancellationSupport = null;
+        }
     }
 
     /**
@@ -297,7 +357,7 @@ public class LSPSemanticTokensSupport extends AbstractLSPDocumentFeatureSupport<
     /**
      * Returns true if the given answer of a language server has semantic tokens, and false when it is null or has none.
      */
-    private static boolean hasTokens(@Nullable SemanticTokensData data) {
+    static boolean hasTokens(@Nullable SemanticTokensData data) {
         if (data == null) {
             return false;
         }

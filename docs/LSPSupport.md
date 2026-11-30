@@ -803,6 +803,12 @@ VS Code, the `start` of each edit is an index in those tokens, and the edits app
 that don't fit those tokens are a bug of the language server: LSP4IJ logs a warning, and asks for the full tokens
 instead. An answer without a `resultId`, an error, and a restart of the language server make the next request a full
 one. The client capabilities declare `requests.full.delta`.
+ * asks, at the first highlighting of a file that is not visible whole, for the semantic tokens of the visible range,
+when those of the whole file haven't come after 100 ms, as VS Code does, from language servers that have both
+`textDocument/semanticTokens/full` and `textDocument/semanticTokens/range`. If they come first, the file shows them, and
+its highlighting restarts once the semantic tokens of the whole file come, which replace them. The visible range is the
+priority range of IntelliJ's highlighting. Later highlightings show the colors shown last while they wait, and don't ask
+for the visible range.
  * declares the standard token types (and `label`), the ten standard token modifiers, `multilineTokenSupport`,
 `serverCancelSupport` and the `relative` format in the client capabilities.
  * sends a request that the language server cancels itself (`ServerCancelled`), or answers with `ContentModified`, again,

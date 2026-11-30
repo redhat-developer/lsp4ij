@@ -17,6 +17,7 @@ import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.editor.colors.CodeInsightColors;
 import com.intellij.openapi.editor.colors.TextAttributesKey;
 import com.intellij.openapi.progress.ProcessCanceledException;
+import com.intellij.openapi.util.TextRange;
 import com.intellij.psi.PsiElement;
 import com.intellij.psi.PsiFile;
 import com.redhat.devtools.lsp4ij.LSPFileSupport;
@@ -34,6 +35,7 @@ import org.slf4j.LoggerFactory;
 
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 import static com.redhat.devtools.lsp4ij.internal.CompletableFutures.isDoneNormally;
 import static com.redhat.devtools.lsp4ij.internal.CompletableFutures.awaitWithCheckCanceled;
@@ -89,6 +91,10 @@ public class LSPSemanticTokensHighlightVisitor implements HighlightVisitor {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(LSPSemanticTokensHighlightVisitor.class);
 
+    // How long the first highlighting of a file waits for the semantic tokens of the whole file before it asks for those
+    // of its visible range too, as VS Code does: a language server that answers quickly is asked once
+    private static final long VISIBLE_RANGE_DELAY_MILLIS = 100;
+
     private @Nullable SemanticTokensData semanticTokens;
 
     @Override
@@ -113,7 +119,9 @@ public class LSPSemanticTokensHighlightVisitor implements HighlightVisitor {
             this.semanticTokens = null;
 
             var document = LSPIJUtils.getDocument(file.getVirtualFile());
-            SemanticTokensResult result = document != null ? getSemanticTokens(file, document) : null;
+            SemanticTokensResult result = document != null
+                    ? getSemanticTokens(file, document, holder.getAnnotationSession().getPriorityRange())
+                    : null;
             if (result != null) {
                 this.semanticTokens = result.data();
                 if (!result.data().shouldVisitPsiElement(file)) {
@@ -199,8 +207,14 @@ public class LSPSemanticTokensHighlightVisitor implements HighlightVisitor {
      * returned, so that the pass keeps the semantic colors of the file instead of removing them.
      * </p>
      *
-     * @param file     the PSI file for which semantic tokens are requested
-     * @param document the document of the file
+     * <p>
+     * The first highlighting of a file shows the semantic tokens of its visible range when they come first, see
+     * {@link #getVisibleRangeSemanticTokens}.
+     * </p>
+     *
+     * @param file         the PSI file for which semantic tokens are requested
+     * @param document     the document of the file
+     * @param visibleRange the range of the file that the highlighting does first: the visible one
      * @return the semantic tokens data paired with the modification stamp at fetch
      *         time, or {@code null} if the file has none
      * @throws ProcessCanceledException if the progress indicator is cancelled
@@ -208,7 +222,9 @@ public class LSPSemanticTokensHighlightVisitor implements HighlightVisitor {
      *                                  (IntelliJ's highlighting framework) handles
      *                                  the reschedule automatically
      */
-    private static @Nullable SemanticTokensResult getSemanticTokens(@NotNull PsiFile file, @NotNull Document document) {
+    private static @Nullable SemanticTokensResult getSemanticTokens(@NotNull PsiFile file,
+                                                                    @NotNull Document document,
+                                                                    @NotNull TextRange visibleRange) {
         LSPSemanticTokensSupport semanticTokensSupport = LSPFileSupport.getSupport(file).getSemanticTokensSupport();
         var params = new SemanticTokensParams(new TextDocumentIdentifier());
         CompletableFuture<SemanticTokensData> semanticTokensFuture = semanticTokensSupport.getSemanticTokens(params);
@@ -216,6 +232,12 @@ public class LSPSemanticTokensHighlightVisitor implements HighlightVisitor {
         // Capture the modification stamp before waiting so we can detect file edits
         // that occurred while the LSP server was responding.
         final long modificationStampBefore = file.getModificationStamp();
+
+        SemanticTokensResult visibleRangeTokens = getVisibleRangeSemanticTokens(file, document, visibleRange,
+                semanticTokensSupport, semanticTokensFuture, modificationStampBefore);
+        if (visibleRangeTokens != null) {
+            return visibleRangeTokens;
+        }
 
         try {
             // Wait for the LSP future while cooperating with IntelliJ's lock model.
@@ -262,6 +284,84 @@ public class LSPSemanticTokensHighlightVisitor implements HighlightVisitor {
         // Return the data together with the stamp so highlightSemanticTokens()
         // can perform its own staleness check before applying any highlights.
         return new SemanticTokensResult(data, modificationStampBefore, text);
+    }
+
+    /**
+     * Returns the semantic tokens of the visible range of the file, at its first highlighting, when they come before
+     * those of the whole file, and null otherwise.
+     * <p>
+     * The first answer for a large file can take a while, and until then the file has no semantic colors. So, as VS
+     * Code does, the first highlighting of a file that is not visible whole, when the semantic tokens of the whole file
+     * haven't come after {@value #VISIBLE_RANGE_DELAY_MILLIS} ms, also asks for the semantic tokens of its visible
+     * range, from language servers that have both requests. If they come first, it shows them, and restarts once the
+     * semantic tokens of the whole file come, which then replace them. Later highlightings show the colors shown last
+     * while they wait.
+     * </p>
+     *
+     * @param file                  the PSI file
+     * @param document              the document of the file
+     * @param visibleRange          the range of the file that the highlighting does first: the visible one
+     * @param semanticTokensSupport the semantic tokens support of the file
+     * @param semanticTokensFuture  the semantic tokens of the whole file
+     * @param modificationStamp     the modification stamp of the file when they were asked for
+     * @return the semantic tokens of the visible range of the file, or null
+     */
+    private static @Nullable SemanticTokensResult getVisibleRangeSemanticTokens(@NotNull PsiFile file,
+                                                                                @NotNull Document document,
+                                                                                @NotNull TextRange visibleRange,
+                                                                                @NotNull LSPSemanticTokensSupport semanticTokensSupport,
+                                                                                @NotNull CompletableFuture<SemanticTokensData> semanticTokensFuture,
+                                                                                long modificationStamp) {
+        if (semanticTokensFuture.isDone()
+                || semanticTokensSupport.getShownTokens() != null
+                || visibleRange.isEmpty()
+                || visibleRange.getStartOffset() <= 0 && visibleRange.getEndOffset() >= document.getTextLength()) {
+            // The semantic tokens of the whole file are there, or the colors shown last show while they come, or the
+            // whole file is visible
+            return null;
+        }
+        // The failures are not reported here: the semantic tokens of the whole file are waited for again, as usual,
+        // and those of the visible range just don't show
+        var wholeFileDone = semanticTokensFuture.handle((tokens, error) -> null);
+        if (!awaitFirstDone(wholeFileDone, new CompletableFuture<>().completeOnTimeout(null, VISIBLE_RANGE_DELAY_MILLIS, TimeUnit.MILLISECONDS))
+                || semanticTokensFuture.isDone()) {
+            return null;
+        }
+        CompletableFuture<SemanticTokensData> visibleRangeFuture = semanticTokensSupport.getSemanticTokens(LSPIJUtils.toRange(visibleRange, document));
+        if (!awaitFirstDone(wholeFileDone, visibleRangeFuture.handle((tokens, error) -> null))
+                || semanticTokensFuture.isDone()
+                || !isDoneNormally(visibleRangeFuture)) {
+            // The semantic tokens of the whole file came first, or those of the visible range have no answer
+            return null;
+        }
+        SemanticTokensData data = visibleRangeFuture.getNow(null);
+        if (!LSPSemanticTokensSupport.hasTokens(data) || file.getModificationStamp() != modificationStamp) {
+            return null;
+        }
+        CharSequence text = document.getImmutableCharSequence();
+        semanticTokensSupport.setShownTokens(new LSPSemanticTokensSupport.ShownSemanticTokens(data, text));
+        // Show the semantic tokens of the whole file once they come
+        var fileSupport = LSPFileSupport.getSupport(file);
+        semanticTokensFuture.whenComplete((tokens, error) ->
+                fileSupport.restartDaemonCodeAnalyzerForSemanticTokensRefresh(LSPFileSupport.NO_CANCELLABLE_CHECKER));
+        return new SemanticTokensResult(data, modificationStamp, text);
+    }
+
+    /**
+     * Waits for the first of the given futures to be done, which never fail, while cooperating with IntelliJ's lock
+     * model as {@link #getSemanticTokens} does, and returns true; or returns false when a future was cancelled.
+     *
+     * @throws ProcessCanceledException if the progress indicator is cancelled
+     */
+    private static boolean awaitFirstDone(@NotNull CompletableFuture<?> first, @NotNull CompletableFuture<?> second) {
+        try {
+            awaitWithCheckCanceled(CompletableFuture.anyOf(first, second));
+            return true;
+        } catch (ProcessCanceledException e) {
+            throw e;
+        } catch (CancellationException e) {
+            return false;
+        }
     }
 
     /**
