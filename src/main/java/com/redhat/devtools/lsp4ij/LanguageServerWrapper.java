@@ -1072,7 +1072,7 @@ public class LanguageServerWrapper implements Disposable {
         initParams.setCapabilities(ClientCapabilitiesFactory
                 .create(provider.getExperimentalFeaturesPOJO()));
         initParams.setClientInfo(getClientInfo());
-        initParams.setTrace(provider.getTrace(rootURI));
+        initParams.setTrace(getInitialTrace(provider.getTrace(rootURI)));
 
         var folders = getClientFeatures()
             .getWorkspaceFolderFeature()
@@ -3028,6 +3028,19 @@ public class LanguageServerWrapper implements Disposable {
     }
 
     // ------------- LSP Traces
+
+    /**
+     * Returns the trace that the initialize request asks the language server for: the one that its connection provider
+     * asks for, when it asks for more than <code>off</code>, and otherwise the Trace setting of the language server,
+     * which <code>$/setTrace</code> sends again when it changes, as VS Code does with its <code>trace.server</code>
+     * setting.
+     *
+     * @param providerTrace the trace that the connection provider asks for.
+     * @return the trace that the initialize request asks the language server for.
+     */
+    private @NotNull String getInitialTrace(@Nullable String providerTrace) {
+        return providerTrace != null && !TraceValue.Off.equals(providerTrace) ? providerTrace : getServerTrace().name();
+    }
 
     /**
      * Returns the configured server trace.

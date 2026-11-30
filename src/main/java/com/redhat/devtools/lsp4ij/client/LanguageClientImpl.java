@@ -282,6 +282,11 @@ public class LanguageClientImpl implements LanguageClient, Disposable {
     }
 
     @Override
+    public void logTrace(LogTraceParams params) {
+        CompletableFuture.runAsync(() -> ServerMessageHandler.logTrace(wrapper, params));
+    }
+
+    @Override
     public CompletableFuture<ApplyWorkspaceEditResponse> applyEdit(ApplyWorkspaceEditParams params) {
         // Capture before queuing the write, and refuse the edit if this client retires meanwhile.
         // For an unversioned server-initiated edit, receipt is the earliest state we can capture.
@@ -498,6 +503,24 @@ public class LanguageClientImpl implements LanguageClient, Disposable {
         }
         didChangeConfigurationListener = this::triggerChangeConfiguration;
         return didChangeConfigurationListener;
+    }
+
+    /**
+     * Sends the Trace setting of the language server to it with <code>$/setTrace</code>, after it changed, as VS Code
+     * does when its <code>trace.server</code> setting changes. The language server then reports its own trace with
+     * <code>$/logTrace</code>, see {@link #logTrace(LogTraceParams)}.
+     */
+    public void sendServerTrace() {
+        if (getLanguageServer() == null) {
+            return;
+        }
+        var params = new SetTraceParams(wrapper.getServerTrace().name());
+        // Through the wrapper's notifications: they wait for the end of initialization, before which the client must
+        // send the server no notification
+        wrapper.sendNotification(ls -> {
+            ls.setTrace(params);
+            return ls;
+        });
     }
 
     public void triggerChangeConfiguration() {

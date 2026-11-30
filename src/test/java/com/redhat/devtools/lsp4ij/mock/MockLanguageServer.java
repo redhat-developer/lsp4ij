@@ -162,6 +162,11 @@ public final class MockLanguageServer implements LanguageServer {
 		notifications.add("initialized");
 	}
 
+	@Override
+	public void setTrace(SetTraceParams params) {
+		notifications.add("$/setTrace " + params.getValue());
+	}
+
 	/**
 	 * @return the params of the last initialize request this server received, and null before the first
 	 */

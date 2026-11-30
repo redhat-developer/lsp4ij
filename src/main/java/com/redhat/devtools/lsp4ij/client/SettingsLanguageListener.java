@@ -39,6 +39,11 @@ public class SettingsLanguageListener implements LanguageServerSettingsListener 
     @Override
     public void handleChanged(@NotNull LanguageServerSettingsChangedEvent event) {
         if (Objects.equals(event.languageServerId(), client.getServerDefinition().getId())) {
+            if (event.serverTraceChanged()) {
+                // The trace of the language server follows its Trace setting, which the initialize request sends at
+                // its start
+                client.sendServerTrace();
+            }
             if (event.initializationOptionsContentChanged() || event.experimentalContentChanged()) {
                 // initializationOption has changed:
                 // Try to get the user defined initializationOption and
