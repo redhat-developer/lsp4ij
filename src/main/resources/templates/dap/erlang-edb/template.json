@@ -4,6 +4,9 @@
   "launch": {
     "default": "edb dap"
   },
+  "attach": {
+    "startServer": true
+  },
   "fileTypeMappings": [
     {
       "fileType": {
