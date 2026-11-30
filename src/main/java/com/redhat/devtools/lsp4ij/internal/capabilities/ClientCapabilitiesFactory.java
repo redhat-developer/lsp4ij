@@ -342,9 +342,11 @@ public class ClientCapabilitiesFactory {
         ));
         semanticTokensCapabilities.setMultilineTokenSupport(Boolean.TRUE);
         semanticTokensCapabilities.setServerCancelSupport(Boolean.TRUE);
-        // textDocument/semanticTokens/full, and textDocument/semanticTokens/range, for the whole file, to a language
-        // server which has semantic tokens for a range only
-        var semanticTokensClientCapabilitiesRequests = new SemanticTokensClientCapabilitiesRequests(Boolean.TRUE, Boolean.TRUE);
+        // textDocument/semanticTokens/full, textDocument/semanticTokens/full/delta once a language server has answered
+        // with a result id, and textDocument/semanticTokens/range, for the whole file, to a language server which has
+        // semantic tokens for a range only
+        var semanticTokensClientCapabilitiesRequests = new SemanticTokensClientCapabilitiesRequests(
+                new SemanticTokensClientCapabilitiesRequestsFull(Boolean.TRUE), Boolean.TRUE);
         semanticTokensCapabilities.setFormats(List.of(TokenFormat.Relative));
         semanticTokensCapabilities.setRequests(semanticTokensClientCapabilitiesRequests);
         textDocumentClientCapabilities.setSemanticTokens(semanticTokensCapabilities);

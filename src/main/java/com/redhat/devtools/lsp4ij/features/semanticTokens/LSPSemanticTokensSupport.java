@@ -17,6 +17,7 @@ import com.intellij.util.concurrency.AppExecutorUtil;
 import com.redhat.devtools.lsp4ij.LSPIJUtils;
 import com.redhat.devtools.lsp4ij.LSPRequestConstants;
 import com.redhat.devtools.lsp4ij.LanguageServerItem;
+import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.features.AbstractLSPDocumentFeatureSupport;
 import com.redhat.devtools.lsp4ij.internal.CancellationSupport;
@@ -25,24 +26,32 @@ import com.redhat.devtools.lsp4ij.internal.CompletableFutures;
 import org.eclipse.lsp4j.Position;
 import org.eclipse.lsp4j.Range;
 import org.eclipse.lsp4j.SemanticTokens;
+import org.eclipse.lsp4j.SemanticTokensDelta;
+import org.eclipse.lsp4j.SemanticTokensDeltaParams;
+import org.eclipse.lsp4j.SemanticTokensEdit;
 import org.eclipse.lsp4j.SemanticTokensLegend;
 import org.eclipse.lsp4j.SemanticTokensParams;
 import org.eclipse.lsp4j.SemanticTokensRangeParams;
 import org.eclipse.lsp4j.TextDocumentIdentifier;
 import org.eclipse.lsp4j.jsonrpc.ResponseErrorException;
+import org.eclipse.lsp4j.jsonrpc.messages.Either;
+import org.eclipse.lsp4j.services.LanguageServer;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.VisibleForTesting;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -54,6 +63,8 @@ import static com.redhat.devtools.lsp4ij.internal.CompletableFutures.isDoneNorma
  *
  * <ul>
  *     <li>LSP 'textDocument/semanticTokens/full' requests</li>
+ *     <li>LSP 'textDocument/semanticTokens/full/delta' requests, for the edits of the semantic tokens since the last
+ *     answer of a language server which has them, see {@link PreviousResult}</li>
  *     <li>LSP 'textDocument/semanticTokens/range' requests, for the whole file, to a language server which has
  *     semantic tokens for a range only</li>
  * </ul>
@@ -102,6 +113,75 @@ public class LSPSemanticTokensSupport extends AbstractLSPDocumentFeatureSupport<
     // The semantic tokens that the highlighting of the file shows, which it shows again when a request has no answer
     private volatile @Nullable ShownSemanticTokens shownTokens;
 
+    /**
+     * The last semantic tokens that a language server answered for the file with a result id, which a
+     * <code>textDocument/semanticTokens/full/delta</code> request asks for the edits since.
+     *
+     * @param server   the language server which answered: a restart of the language server starts another one, which
+     *                 doesn't know the result id, and gets a <code>textDocument/semanticTokens/full</code> request.
+     * @param resultId the result id of the semantic tokens.
+     * @param data     the semantic tokens, which are not modified.
+     */
+    record PreviousResult(@NotNull LanguageServer server, @NotNull String resultId, @NotNull List<Integer> data) {
+
+        /**
+         * Returns the semantic tokens of the given answer to a <code>textDocument/semanticTokens/full/delta</code>
+         * request for this result: the semantic tokens of a full answer, or this result with the edits of a delta
+         * answer applied; and null when the edits don't fit this result.
+         */
+        @Nullable SemanticTokens apply(@NotNull Either<SemanticTokens, SemanticTokensDelta> answer) {
+            if (answer.isLeft()) {
+                return answer.getLeft();
+            }
+            SemanticTokensDelta delta = answer.getRight();
+            List<Integer> edited = applyEdits(data, delta.getEdits());
+            return edited != null ? new SemanticTokens(delta.getResultId(), edited) : null;
+        }
+    }
+
+    // The last semantic tokens that each language server of the file answered with a result id
+    private final Map<LanguageServerWrapper, PreviousResult> previousResults = new ConcurrentHashMap<>();
+
+    /**
+     * Returns the semantic tokens that the given edits make of the given ones, and null when the edits don't fit them.
+     * As in VS Code, the start of each edit is an index in the given semantic tokens, not in those that the edits
+     * before it make, and the edits don't overlap; they are applied in the order of their starts.
+     *
+     * @param data  the semantic tokens.
+     * @param edits the edits of a <code>textDocument/semanticTokens/full/delta</code> answer.
+     * @return the semantic tokens that the given edits make of the given ones, and null when an edit starts before the
+     * end of the edit before it, or ends after the end of the semantic tokens, or when the semantic tokens that they
+     * make are not groups of 5 integers.
+     */
+    @VisibleForTesting
+    static @Nullable List<Integer> applyEdits(@NotNull List<Integer> data, @Nullable List<SemanticTokensEdit> edits) {
+        if (edits == null || edits.isEmpty()) {
+            return data;
+        }
+        List<SemanticTokensEdit> sortedEdits = edits.stream()
+                .filter(Objects::nonNull)
+                .sorted(Comparator.comparingInt(SemanticTokensEdit::getStart))
+                .toList();
+        var edited = new ArrayList<Integer>(data.size());
+        int copied = 0;
+        for (SemanticTokensEdit edit : sortedEdits) {
+            int start = edit.getStart();
+            int deleteCount = edit.getDeleteCount();
+            // Checked before start + deleteCount, which a huge delete count would overflow
+            if (start < copied || start > data.size() || deleteCount < 0 || deleteCount > data.size() - start) {
+                return null;
+            }
+            int end = start + deleteCount;
+            edited.addAll(data.subList(copied, start));
+            if (edit.getData() != null) {
+                edited.addAll(edit.getData());
+            }
+            copied = end;
+        }
+        edited.addAll(data.subList(copied, data.size()));
+        return edited.size() % 5 == 0 ? edited : null;
+    }
+
     public LSPSemanticTokensSupport(@NotNull PsiFile file) {
         super(file);
     }
@@ -137,12 +217,13 @@ public class LSPSemanticTokensSupport extends AbstractLSPDocumentFeatureSupport<
         Range wholeFile = document != null
                 ? new Range(new Position(0, 0), LSPIJUtils.toPosition(document.getTextLength(), document))
                 : null;
-        return getSemanticTokens(file, params, wholeFile, cancellationSupport);
+        return getSemanticTokens(file, params, wholeFile, previousResults, cancellationSupport);
     }
 
     private static @NotNull CompletableFuture<SemanticTokensData> getSemanticTokens(@NotNull PsiFile file,
                                                                                     @NotNull SemanticTokensParams params,
                                                                                     @Nullable Range wholeFile,
+                                                                                    @NotNull Map<LanguageServerWrapper, PreviousResult> previousResults,
                                                                                     @NotNull CancellationSupport cancellationSupport) {
 
         return getLanguageServers(file,
@@ -160,7 +241,7 @@ public class LSPSemanticTokensSupport extends AbstractLSPDocumentFeatureSupport<
                     List<CompletableFuture<ServerAnswer>> answers = languageServers
                             .stream()
                             .sorted(languageServerOrder())
-                            .map(languageServer -> getSemanticTokensFor(params, wholeFile, file, languageServer, cancellationSupport))
+                            .map(languageServer -> getSemanticTokensFor(params, wholeFile, file, languageServer, previousResults, cancellationSupport))
                             .toList();
                     return firstSemanticTokens(answers, 0, null);
                 });
@@ -302,38 +383,103 @@ public class LSPSemanticTokensSupport extends AbstractLSPDocumentFeatureSupport<
      * A semantic tokens request to a language server, which can be sent again, to the same language server: a restart
      * of the language server disposes the support of the file, which cancels the requests that are to be sent again.
      *
-     * @param send   sends the request.
-     * @param method the method of the request.
+     * @param send             sends the request.
+     * @param method           the method of the request.
+     * @param toSemanticTokens gives the semantic tokens of an answer of the language server other than null, or null
+     *                         when the answer doesn't fit the request, as edits that don't fit the semantic tokens they
+     *                         are the edits of.
+     * @param fallback         the request sent instead, when an answer doesn't fit the request, or null.
+     * @param <T>              the type of the answers of the language server.
      */
-    record ServerRequest(@NotNull Supplier<CompletableFuture<SemanticTokens>> send, @NotNull String method) {
+    record ServerRequest<T>(@NotNull Supplier<CompletableFuture<T>> send,
+                            @NotNull String method,
+                            @NotNull Function<T, @Nullable SemanticTokens> toSemanticTokens,
+                            @Nullable ServerRequest<SemanticTokens> fallback) {
+
+        /**
+         * Returns a request whose answer is the semantic tokens.
+         *
+         * @param send   sends the request.
+         * @param method the method of the request.
+         * @return a request whose answer is the semantic tokens.
+         */
+        static @NotNull ServerRequest<SemanticTokens> of(@NotNull Supplier<CompletableFuture<SemanticTokens>> send,
+                                                         @NotNull String method) {
+            return new ServerRequest<>(send, method, Function.identity(), null);
+        }
     }
 
     private static CompletableFuture<ServerAnswer> getSemanticTokensFor(@NotNull SemanticTokensParams params,
                                                                         @Nullable Range wholeFile,
                                                                         @NotNull PsiFile file,
                                                                         @NotNull LanguageServerItem languageServer,
+                                                                        @NotNull Map<LanguageServerWrapper, PreviousResult> previousResults,
                                                                         @NotNull CancellationSupport cancellationSupport) {
         // The parameters of this language server, with the Uri of the file it knows, which its retries reuse
         var textDocument = new TextDocumentIdentifier();
         // Update textDocument Uri with custom file Uri if needed
         updateTextDocumentUri(textDocument, file, languageServer);
-        ServerRequest request;
-        if (wholeFile != null && languageServer.getClientFeatures().getSemanticTokensFeature()
-                .getSemanticTokensCapabilityRegistry().isSemanticTokensRangeOnly(file)) {
+        var registry = languageServer.getClientFeatures().getSemanticTokensFeature().getSemanticTokensCapabilityRegistry();
+        if (wholeFile != null && registry.isSemanticTokensRangeOnly(file)) {
             // A language server which has semantic tokens for a range only gets the range of the whole file
             var rangeParams = new SemanticTokensRangeParams(textDocument, wholeFile);
             rangeParams.setWorkDoneToken(params.getWorkDoneToken());
             rangeParams.setPartialResultToken(params.getPartialResultToken());
-            request = new ServerRequest(() -> languageServer.getTextDocumentService().semanticTokensRange(rangeParams),
+            var request = ServerRequest.of(() -> languageServer.getTextDocumentService().semanticTokensRange(rangeParams),
                     LSPRequestConstants.TEXT_DOCUMENT_SEMANTIC_TOKENS_RANGE);
-        } else {
-            var fullParams = new SemanticTokensParams(textDocument);
-            fullParams.setWorkDoneToken(params.getWorkDoneToken());
-            fullParams.setPartialResultToken(params.getPartialResultToken());
-            request = new ServerRequest(() -> languageServer.getTextDocumentService().semanticTokensFull(fullParams),
-                    LSPRequestConstants.TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL);
+            return getSemanticTokensFor(request, languageServer, cancellationSupport, 0);
         }
-        return getSemanticTokensFor(request, languageServer, cancellationSupport, 0);
+
+        var fullParams = new SemanticTokensParams(textDocument);
+        fullParams.setWorkDoneToken(params.getWorkDoneToken());
+        fullParams.setPartialResultToken(params.getPartialResultToken());
+        var fullRequest = ServerRequest.of(() -> languageServer.getTextDocumentService().semanticTokensFull(fullParams),
+                LSPRequestConstants.TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL);
+        var serverWrapper = languageServer.getServerWrapper();
+        PreviousResult previous = previousResults.get(serverWrapper);
+        CompletableFuture<ServerAnswer> answer;
+        if (previous != null && previous.server() == languageServer.getServer() && registry.isSemanticTokensFullDeltaSupported(file)) {
+            // The edits since the last answer, applied to that answer; edits that don't fit it ask for full tokens
+            var deltaParams = new SemanticTokensDeltaParams(textDocument, previous.resultId());
+            deltaParams.setWorkDoneToken(params.getWorkDoneToken());
+            deltaParams.setPartialResultToken(params.getPartialResultToken());
+            var deltaRequest = new ServerRequest<>(() -> languageServer.getTextDocumentService().semanticTokensFullDelta(deltaParams),
+                    LSPRequestConstants.TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL_DELTA, previous::apply, fullRequest);
+            answer = getSemanticTokensFor(deltaRequest, languageServer, cancellationSupport, 0);
+        } else {
+            answer = getSemanticTokensFor(fullRequest, languageServer, cancellationSupport, 0);
+        }
+        return answer.thenApply(serverAnswer -> {
+            keepPreviousResult(serverAnswer, languageServer, previousResults);
+            return serverAnswer;
+        });
+    }
+
+    /**
+     * Keeps the semantic tokens of the given answer of the given language server, when they have a result id, for its
+     * next <code>textDocument/semanticTokens/full/delta</code> request. An answer without a result id, or with an error,
+     * forgets the previous result, so that the next request is a <code>textDocument/semanticTokens/full</code> one. A
+     * request that has no answer, as a cancelled one, keeps it.
+     */
+    private static void keepPreviousResult(@NotNull ServerAnswer answer,
+                                           @NotNull LanguageServerItem languageServer,
+                                           @NotNull Map<LanguageServerWrapper, PreviousResult> previousResults) {
+        var serverWrapper = languageServer.getServerWrapper();
+        switch (answer.status()) {
+            case ANSWERED -> {
+                SemanticTokens semanticTokens = answer.data() != null ? answer.data().getSemanticTokens() : null;
+                LanguageServer server = languageServer.getServer();
+                if (semanticTokens != null && semanticTokens.getResultId() != null && semanticTokens.getData() != null && server != null) {
+                    previousResults.put(serverWrapper, new PreviousResult(server, semanticTokens.getResultId(), semanticTokens.getData()));
+                } else {
+                    previousResults.remove(serverWrapper);
+                }
+            }
+            case ERROR -> previousResults.remove(serverWrapper);
+            case NO_ANSWER -> {
+                // The language server didn't answer: the result it knows is still the previous one
+            }
+        }
     }
 
     /**
@@ -344,12 +490,12 @@ public class LSPSemanticTokensSupport extends AbstractLSPDocumentFeatureSupport<
      * lets the client send again.
      */
     @VisibleForTesting
-    static CompletableFuture<ServerAnswer> getSemanticTokensFor(@NotNull ServerRequest serverRequest,
-                                                                @NotNull LanguageServerItem languageServer,
-                                                                @NotNull CancellationSupport cancellationSupport,
-                                                                int retries) {
-        CompletableFuture<SemanticTokens> request;
-        CompletableFuture<SemanticTokens> answer;
+    static <T> CompletableFuture<ServerAnswer> getSemanticTokensFor(@NotNull ServerRequest<T> serverRequest,
+                                                                    @NotNull LanguageServerItem languageServer,
+                                                                    @NotNull CancellationSupport cancellationSupport,
+                                                                    int retries) {
+        CompletableFuture<T> request;
+        CompletableFuture<T> answer;
         try {
             request = serverRequest.send().get();
             answer = cancellationSupport.execute(request, languageServer, serverRequest.method());
@@ -360,7 +506,7 @@ public class LSPSemanticTokensSupport extends AbstractLSPDocumentFeatureSupport<
             // The request could not be sent: it fails, which the highlighting logs, and the next pass asks again
             return CompletableFuture.failedFuture(e);
         }
-        return answer.handleAsync((semanticTokens, error) -> {
+        return answer.handleAsync((serverAnswer, error) -> {
             if (error != null && !isCancellation(error)) {
                 // A failure without an answer of the language server, as of a request that can't be written to a
                 // language server that stopped, which CancellationSupport doesn't report: the request fails, which the
@@ -379,9 +525,19 @@ public class LSPSemanticTokensSupport extends AbstractLSPDocumentFeatureSupport<
                 }
                 return CompletableFuture.completedFuture(isAnsweredWithError(request) ? ServerAnswer.ERROR : ServerAnswer.NO_ANSWER);
             }
-            if (semanticTokens == null) {
-                // textDocument/semanticTokens/full and range may return null
+            if (serverAnswer == null) {
+                // textDocument/semanticTokens/full, full/delta and range may return null
                 return CompletableFuture.completedFuture(new ServerAnswer(null, AnswerStatus.ANSWERED));
+            }
+            SemanticTokens semanticTokens = serverRequest.toSemanticTokens().apply(serverAnswer);
+            if (semanticTokens == null) {
+                // The edits of a textDocument/semanticTokens/full/delta answer don't fit the semantic tokens they are the
+                // edits of: a bug of the language server, whose full semantic tokens are asked for instead
+                LOGGER.warn("The language server '{}' answered {} with edits that don't fit its previous semantic tokens: its full semantic tokens are asked for instead",
+                        languageServer.getServerDefinition().getDisplayName(), serverRequest.method());
+                return serverRequest.fallback() != null
+                        ? getSemanticTokensFor(serverRequest.fallback(), languageServer, cancellationSupport, 0)
+                        : CompletableFuture.completedFuture(new ServerAnswer(null, AnswerStatus.ANSWERED));
             }
             return CompletableFuture.completedFuture(new ServerAnswer(new SemanticTokensData(semanticTokens,
                     getLegend(languageServer),
@@ -394,7 +550,7 @@ public class LSPSemanticTokensSupport extends AbstractLSPDocumentFeatureSupport<
      * Sends the given semantic tokens request again, once the delay of the given retry is over, unless the client has
      * cancelled it meanwhile, as an edit or a refresh does, whose highlighting asks again itself.
      */
-    private static CompletableFuture<ServerAnswer> sendAgain(@NotNull ServerRequest serverRequest,
+    private static <T> CompletableFuture<ServerAnswer> sendAgain(@NotNull ServerRequest<T> serverRequest,
                                                              @NotNull LanguageServerItem languageServer,
                                                              @NotNull CancellationSupport cancellationSupport,
                                                              int retries) {

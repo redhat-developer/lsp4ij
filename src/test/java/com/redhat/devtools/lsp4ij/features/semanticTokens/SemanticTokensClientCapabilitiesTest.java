@@ -39,9 +39,10 @@ public class SemanticTokensClientCapabilitiesTest extends LSPCodeInsightFixtureT
                 SemanticTokenModifiers.DefaultLibrary);
     }
 
-    public void testTheClientDeclaresFullAndRangeRequests() {
+    public void testTheClientDeclaresFullDeltaAndRangeRequests() {
         var requests = semanticTokensCapabilities().getRequests();
-        assertEquals(Boolean.TRUE, requests.getFull().getLeft());
+        // full: { delta: true }, which declares textDocument/semanticTokens/full too
+        assertEquals(Boolean.TRUE, requests.getFull().getRight().getDelta());
         assertEquals(Boolean.TRUE, requests.getRange().getLeft());
     }
 
