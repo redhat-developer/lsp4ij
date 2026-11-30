@@ -6,6 +6,37 @@
 
     <change-notes><![CDATA[
 
+    <h3>0.30.2</h3>
+    <ul>
+      <li><strong>Debugging (DAP)</strong>: <a href="https://github.com/redhat-developer/lsp4ij/blob/main/docs/dap/UserGuide.md#step-back-and-reverse-continue">Step Back and Reverse Continue</a>; the Threads tab shows which threads are running, stopped or exited, with <a href="https://github.com/redhat-developer/lsp4ij/blob/main/docs/dap/UserGuide.md#terminate-a-thread">Terminate Thread</a>; Jump to Source opens a variable's declaration, and Jump to Value Source the source of its value; Set Value on an Evaluate result</li>
+      <li>Pause is available in a running debug session, so that a program in an endless loop can be paused, not only stopped</li>
+      <li>The <a href="https://github.com/redhat-developer/lsp4ij/blob/main/docs/dap/UserGuide.md#debug-console">debug console</a> shows the ANSI colours of the debug adapter's output, indents the output of a group, links an output to its source location, and shows the debugged process with its PID</li>
+      <li>Fixed debug sessions that showed the program running, without frames or variables, after a stop that came during Reset Frame, Reverse Continue, Step Back, a refused Resume or step, or a <code>continued</code> event</li>
+      <li>A DAP configuration created from a file starts in the file's directory, and the Working directory and File of a DAP run configuration take <code>~</code> and relative paths</li>
+      <li><strong>Snippet edits</strong> (<code>SnippetTextEdit</code>, LSP 3.18): a workspace edit or code action can insert snippets, and the first one starts as a live template. Snippets link the placeholders that share an index, and no longer insert a stray <code>}</code> for a nested placeholder</li>
+      <li><strong>Completion</strong>: the item that the language server preselects is selected, and with the <code>InsertReplaceEdit</code> items that servers such as typescript-language-server send, Tab replaces the whole word and Enter inserts at the caret. Completion works after a <code>:</code> in a comment, and accepting an item inside a word no longer leaves part of the old word</li>
+      <li>A warning in the editor when IntelliJ 2026.3's own LSP client also serves a file that LSP4IJ serves, which shows every diagnostic, completion and hover twice</li>
+      <li>Fixed a save right after another, which skipped <code>textDocument/willSaveWaitUntil</code>, so the server's edits on save were missing from the saved file: on IntelliJ 2025.3 and later after typing, and on any version for a second save that was queued</li>
+      <li>Fixed diagnostics: 32 diagnostics or more whose ranges are nested, equal or separate no longer fail with "Comparison method violates its general contract!", which showed none of them, and a diagnostic without a range is ignored instead of failing its whole list</li>
+      <li>Find Usages lists a reference once when both the language plugin and the language server find it, and no longer lists the declaration again as a reference</li>
+      <li>Fixed freezes: a diagnostics refresh no longer deadlocks with a write action of the UI thread, the stop of a language server no longer waits for one, and Search Everywhere stops waiting for a language server's <code>workspace/symbol</code> answer after 10 seconds</li>
+      <li>A language server that fails to start, or a document matcher that fails, no longer takes away the features of the file's other language servers, and a language server added while several projects are open starts only for each project's own files</li>
+      <li>Call hierarchy, type hierarchy and file operations work with a language server that registers them dynamically</li>
+      <li>A user-defined language server without a working directory starts in the project's directory, with that directory's environment</li>
+      <li><strong>GitHub downloads</strong>: installers send a <a href="https://github.com/redhat-developer/lsp4ij/blob/main/docs/Installer.md#github-token">GitHub token</a>, from <code>GITHUB_TOKEN</code> or <code>GH_TOKEN</code> or from a new field of the LSP4IJ settings stored in the Password Safe, which raises the GitHub API's rate limit from 60 to 5,000 requests an hour, and a failed installation says why</li>
+      <li>Installers count a server as installed only once it answers <code>initialize</code>, give the language server the command of the file that they found, and log their commands to idea.log. The installer of a debug adapter runs in the project's directory, as a language server's does, so that it finds the tools that mise or asdf select</li>
+      <li>The TypeScript Language Server template installs TypeScript 6, as TypeScript 7 has no tsserver. A server installed from the template before keeps its own installer: run <code>npm install typescript@6 --force</code> in its folder, or create it again</li>
+      <li>Added the Erlang Language Platform (ELP), edb, C# (OmniSharp), Zig (ZLS) and Lua (LuaLS) templates, and the CodeLLDB template debugs Zig programs</li>
+      <li>LSP4IJ uses no internal IntelliJ API, and no API scheduled for removal, on IntelliJ 2024.2 to 2026.3</li>
+      <li>For plugin developers: <code>LSPDocumentSymbolFeature.matchesPsiElement</code> is deprecated for removal, <code>LSPCompletionFeature.isPreselect(CompletionItem)</code> decides whether the lookup selects an item that the language server preselects, and <code>DAPClient</code> has public methods for <code>stepBack</code>, <code>reverseContinue</code>, <code>locations</code>, <code>setExpression</code> and <code>terminateThreads</code> (see the <a href="https://github.com/redhat-developer/lsp4ij/blob/main/docs/dap/DeveloperGuide.md">DAP developer guide</a>)</li>
+    </ul>
+	See the full list of changes in the <a href="https://github.com/redhat-developer/lsp4ij/milestone/33?closed=1">changelog</a>.
+
+    <h3>0.30.1</h3>
+    <ul>
+      <li>The same plugin as 0.30.0, released again under a new version number because the creation of the 0.30.0 GitHub release failed. It has no other change</li>
+    </ul>
+
     <h3>0.30.0</h3>
     <ul>
       <li><strong>Debugging (DAP)</strong>: added pause, function and data breakpoints, hit conditions, logpoints, Reset Frame, Step Only the Current Thread, a Debug console, inline values from the language server, lazy, paged and hexadecimal variables, and Loaded Sources and Modules tabs, and a debug adapter's <code>capabilities</code> event applies, as one that enables Set Value after launch (see the <a href="https://github.com/redhat-developer/lsp4ij/blob/main/docs/dap/UserGuide.md">DAP user guide</a>)</li>
