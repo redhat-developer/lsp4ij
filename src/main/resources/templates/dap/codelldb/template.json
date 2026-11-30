@@ -2,8 +2,8 @@
   "id": "codelldb",
   "name": "CodeLLDB",
   "launch": {
-    "windows": "<<insert base directory>>/extension/adapter/codelldb.exe",
-    "default": "<<insert base directory>>/extension/adapter/codelldb"
+    "windows": "\"$USER_HOME$/.lsp4ij/dap/codelldb/extension/adapter/codelldb.exe\"",
+    "default": "\"$USER_HOME$/.lsp4ij/dap/codelldb/extension/adapter/codelldb\""
   },
   "fileTypeMappings": [
     {

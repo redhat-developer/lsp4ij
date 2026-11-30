@@ -2,8 +2,8 @@
   "id": "perl-dap",
   "name": "Perl Debugging",
   "launch": {
-    "windows": "<<insert base directory>>/perl-dap.exe",
-    "default": "<<insert base directory>>/perl-dap"
+    "windows": "\"$USER_HOME$/.lsp4ij/dap/perl-dap/perl-dap.exe\"",
+    "default": "\"$USER_HOME$/.lsp4ij/dap/perl-dap/perl-dap\""
   },
   "fileTypeMappings": [
     {
