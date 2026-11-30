@@ -252,6 +252,10 @@ public class ClientCapabilitiesFactory {
         // FoldingRange support
         var foldingRangeCapabilities = new FoldingRangeCapabilities();
         foldingRangeCapabilities.setDynamicRegistration(Boolean.TRUE);
+        // The collapsedText of a folding range is its placeholder, see LSPFoldingRangeBuilder
+        var foldingRangeSupportCapabilities = new FoldingRangeSupportCapabilities();
+        foldingRangeSupportCapabilities.setCollapsedText(Boolean.TRUE);
+        foldingRangeCapabilities.setFoldingRange(foldingRangeSupportCapabilities);
         textDocumentClientCapabilities.setFoldingRange(foldingRangeCapabilities);
 
         // Hover support
