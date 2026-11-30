@@ -38,6 +38,9 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import javax.swing.*;
+import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
+import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 
 public class ServerMessageHandler {
@@ -47,6 +50,9 @@ public class ServerMessageHandler {
 
     private static final ShowDocumentResult SHOW_DOCUMENT_RESULT_WITH_SUCCESS = new ShowDocumentResult(true);
     private static final ShowDocumentResult SHOW_DOCUMENT_RESULT_WITH_FAILURE = new ShowDocumentResult(false);
+
+    // The time of a trace, as the Traces tab of the LSP console shows it
+    private static final DateTimeFormatter TRACE_TIME_FORMATTER = DateTimeFormatter.ofPattern("HH:mm:ss");
 
     private ServerMessageHandler() {
         // this class shouldn't be instantiated
@@ -75,6 +81,28 @@ public class ServerMessageHandler {
     public static void logMessage(@NotNull LanguageServerWrapper languageServer,
                                   @NotNull MessageParams params) {
         LSPConsoleToolWindowPanel.showLog(languageServer, params);
+    }
+
+    /**
+     * Implements the LSP <a href="https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#logTrace">$/logTrace</a>
+     * specification for one language server: its trace shows in the Log tab of its LSP console, as
+     * <code>[Trace - HH:mm:ss] message</code>, with the verbose details on the lines below.
+     *
+     * @param languageServer the language server.
+     * @param params         the trace parameters.
+     */
+    public static void logTrace(@NotNull LanguageServerWrapper languageServer,
+                                @NotNull LogTraceParams params) {
+        LSPConsoleToolWindowPanel.showLog(languageServer, new MessageParams(MessageType.Log, toLogText(params, LocalTime.now())));
+    }
+
+    /**
+     * Returns the text that the Log tab shows for the given trace of a language server, at the given time.
+     */
+    static @NotNull String toLogText(@NotNull LogTraceParams params, @NotNull LocalTime time) {
+        String text = "[Trace - " + TRACE_TIME_FORMATTER.format(time) + "] " + Objects.requireNonNullElse(params.getMessage(), "");
+        String verbose = params.getVerbose();
+        return verbose == null || verbose.isEmpty() ? text : text + "\n" + verbose;
     }
 
     private static Icon messageTypeToIcon(MessageType type) {

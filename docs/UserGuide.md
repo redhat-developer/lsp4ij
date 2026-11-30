@@ -34,6 +34,12 @@ A message of the language server that LSP4J can't parse, such as a notification 
 LSP gives them, is shown in the traces too, as `Received notification '...' that could not be parsed.`, followed by
 the error, such as `Issue: Message could not be parsed. java.lang.NumberFormatException: Expected an int but was ...`.
 
+The trace level is sent to the language server too, when it starts and when the level changes (with `$/setTrace`), as
+VS Code does with its `trace.server` setting: a language server that reports its own trace, with
+[$/logTrace](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#logTrace),
+starts or stops doing so. Its trace shows in the `Logs` tab, as
+`[Trace - HH:mm:ss] message`.
+
 If the language server logs messages via [window/logMessage](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#window_logMessage), you can see them in the `Logs` tab:
 
 ![LSP console Logs](./images/LSPConsole_Logs.png) 
