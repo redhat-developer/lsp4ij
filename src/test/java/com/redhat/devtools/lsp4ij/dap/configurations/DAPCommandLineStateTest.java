@@ -39,12 +39,12 @@ public class DAPCommandLineStateTest extends HeavyPlatformTestCase {
     public void testALaunchStartsTheDebugAdapter() throws Exception {
         var adapter = new NopProcessHandler();
 
-        assertSame(adapter, startProcess(new Descriptor(DebugMode.LAUNCH, adapter, false)));
+        assertSame(adapter, startProcess(new Descriptor(DebugMode.LAUNCH, adapter, false, false)));
     }
 
     public void testAnAttachStartsNothingByDefault() throws Exception {
         // the descriptor's startServer() fails the test if it is called
-        ProcessHandler process = startProcess(new Descriptor(DebugMode.ATTACH, null, false));
+        ProcessHandler process = startProcess(new Descriptor(DebugMode.ATTACH, null, false, false));
 
         assertInstanceOf(process, NopProcessHandler.class);
     }
@@ -52,7 +52,13 @@ public class DAPCommandLineStateTest extends HeavyPlatformTestCase {
     public void testAnAttachStartsTheProcessOfADescriptorWhoseDebugAdapterIsReachedThroughIt() throws Exception {
         var adapter = new NopProcessHandler();
 
-        assertSame(adapter, startProcess(new Descriptor(DebugMode.ATTACH, adapter, true)));
+        assertSame(adapter, startProcess(new Descriptor(DebugMode.ATTACH, adapter, true, false)));
+    }
+
+    public void testAnAttachWhoseConfigurationStartsTheDebugAdapterStartsIt() throws Exception {
+        var adapter = new NopProcessHandler();
+
+        assertSame(adapter, startProcess(new Descriptor(DebugMode.ATTACH, adapter, false, true)));
     }
 
     private ProcessHandler startProcess(Descriptor descriptor) throws Exception {
@@ -65,12 +71,16 @@ public class DAPCommandLineStateTest extends HeavyPlatformTestCase {
 
     /**
      * A descriptor in the given debug mode, whose Debug Adapter's process is [adapter]; with [attachesThroughProcess],
-     * an attach reaches the Debug Adapter through that process.
+     * an attach reaches the Debug Adapter through that process, and with [attachStartServer], its configuration asks an
+     * attach to start the Debug Adapter.
      */
-    private record Descriptor(DebugMode mode, ProcessHandler adapter, boolean attachesThroughProcess) {
+    private record Descriptor(DebugMode mode, ProcessHandler adapter, boolean attachesThroughProcess,
+                              boolean attachStartServer) {
 
         DebugAdapterDescriptor withEnvironment(ExecutionEnvironment environment) {
-            return new DebugAdapterDescriptor(new DAPRunConfigurationOptions(), environment, null) {
+            var options = new DAPRunConfigurationOptions();
+            options.setAttachStartServer(attachStartServer);
+            return new DebugAdapterDescriptor(options, environment, null) {
                 @Override
                 public ProcessHandler startServer() {
                     assertNotNull("startServer() is not called", adapter);

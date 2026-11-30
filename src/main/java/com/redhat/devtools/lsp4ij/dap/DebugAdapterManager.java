@@ -132,6 +132,7 @@ public class DebugAdapterManager implements DebuggableFile {
             settings.setLaunchConfigurations(definitionFromSettings.getLaunchConfigurations());
             settings.setAttachAddress(definitionFromSettings.getAttachAddress());
             settings.setAttachPort(definitionFromSettings.getAttachPort());
+            settings.setAttachStartServer(definitionFromSettings.isAttachStartServer());
             settings.setInstallerConfiguration(definitionFromSettings.getInstallerConfiguration());
             UserDefinedDebugAdapterServerSettings.getInstance().setSettings(debugAdapterServerId, settings);
         }
@@ -192,7 +193,30 @@ public class DebugAdapterManager implements DebuggableFile {
             @Nullable List<LaunchConfiguration> launchConfigurations,
             @Nullable String attachAddress,
             @Nullable String attachPort,
+            boolean attachStartServer,
             @Nullable String installerConfiguration) {
+
+        /**
+         * A request whose attach connects to a Debug Adapter server which runs, at the attach address and port.
+         */
+        public UpdateDebugAdapterServerRequest(@NotNull UserDefinedDebugAdapterServerDefinition serverDefinition,
+                                               @Nullable String name,
+                                               @Nullable String url,
+                                               @Nullable Map<String, String> userEnvironmentVariables,
+                                               boolean includeSystemEnvironmentVariables,
+                                               @Nullable String commandLine,
+                                               int connectTimeout,
+                                               @Nullable String debugServerReadyPattern,
+                                               @NotNull List<ServerMappingSettings> languageMappings,
+                                               @NotNull List<ServerMappingSettings> fileTypeMappings,
+                                               @Nullable List<LaunchConfiguration> launchConfigurations,
+                                               @Nullable String attachAddress,
+                                               @Nullable String attachPort,
+                                               @Nullable String installerConfiguration) {
+            this(serverDefinition, name, url, userEnvironmentVariables, includeSystemEnvironmentVariables, commandLine,
+                    connectTimeout, debugServerReadyPattern, languageMappings, fileTypeMappings, launchConfigurations,
+                    attachAddress, attachPort, false, installerConfiguration);
+        }
     }
 
     /**
@@ -221,6 +245,7 @@ public class DebugAdapterManager implements DebuggableFile {
         serverDefinition.setLaunchConfigurations(request.launchConfigurations());
         serverDefinition.setAttachAddress(request.attachAddress());
         serverDefinition.setAttachPort(request.attachPort());
+        serverDefinition.setAttachStartServer(request.attachStartServer());
         serverDefinition.setInstallerConfiguration(request.installerConfiguration());
 
         List<ServerMappingSettings> mappings = Stream.concat(request.languageMappings().stream(), request.fileTypeMappings().stream()).toList();
@@ -235,6 +260,7 @@ public class DebugAdapterManager implements DebuggableFile {
         boolean launchConfigurationChanged = !Objects.equals(settings.getLaunchConfigurations(), request.launchConfigurations());
         boolean attachAddressChanged = !Objects.equals(settings.getAttachAddress(), request.attachAddress());
         boolean attachPortChanged = !Objects.equals(settings.getAttachPort(), request.attachPort());
+        boolean attachStartServerChanged = settings.isAttachStartServer() != request.attachStartServer();
         boolean installerConfigurationChanged = !Objects.equals(settings.getInstallerConfiguration(), request.installerConfiguration());
 
         // Not checking whether client config changed because that shouldn't result in a LanguageServerChangedEvent
@@ -250,12 +276,13 @@ public class DebugAdapterManager implements DebuggableFile {
         settings.setLaunchConfigurations(request.launchConfigurations());
         settings.setAttachAddress(request.attachAddress());
         settings.setAttachPort(request.attachPort());
+        settings.setAttachStartServer(request.attachStartServer());
         settings.setInstallerConfiguration(request.installerConfiguration());
 
         if (nameChanged || userEnvironmentVariablesChanged || includeSystemEnvironmentVariablesChanged ||
                 commandChanged || connectTimeoutChanged || debugServerReadyPatternChanged ||
                 mappingsChanged || launchConfigurationChanged ||
-        attachAddressChanged || attachPortChanged || installerConfigurationChanged) {
+        attachAddressChanged || attachPortChanged || attachStartServerChanged || installerConfigurationChanged) {
             // Notifications
             DebugAdapterServerListener.ChangedEvent event = new DebugAdapterServerListener.ChangedEvent(
                     serverDefinition,
@@ -269,6 +296,7 @@ public class DebugAdapterManager implements DebuggableFile {
                     launchConfigurationChanged,
                     attachAddressChanged,
                     attachPortChanged,
+                    attachStartServerChanged,
                     installerConfigurationChanged);
             if (notify) {
                 handleChangeEvent(event);
@@ -497,6 +525,7 @@ public class DebugAdapterManager implements DebuggableFile {
                 serverDefinition.setLaunchConfigurations(setting.getLaunchConfigurations());
                 serverDefinition.setAttachAddress(setting.getAttachAddress());
                 serverDefinition.setAttachPort(setting.getAttachPort());
+                serverDefinition.setAttachStartServer(setting.isAttachStartServer());
                 serverDefinition.setInstallerConfiguration(setting.getInstallerConfiguration());
                 addDebugAdapterServerWithoutNotification(serverDefinition);
             }

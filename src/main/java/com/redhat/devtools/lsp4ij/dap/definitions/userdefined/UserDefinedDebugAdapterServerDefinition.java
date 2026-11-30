@@ -74,6 +74,7 @@ public class UserDefinedDebugAdapterServerDefinition extends DebugAdapterServerD
     private List<ServerMapping> serverMappings;
     private String attachAddress;
     private String attachPort;
+    private boolean attachStartServer;
 
     // Installer
     private @Nullable String installerConfiguration;
@@ -320,6 +321,20 @@ public class UserDefinedDebugAdapterServerDefinition extends DebugAdapterServerD
 
     public void setAttachPort(String attachPort) {
         this.attachPort = attachPort;
+    }
+
+    /**
+     * Returns true if an attach starts the command of this Debug Adapter server, as a launch does, instead of connecting
+     * to one which runs at the attach address and port.
+     *
+     * @return true if an attach starts the command of this Debug Adapter server.
+     */
+    public boolean isAttachStartServer() {
+        return attachStartServer;
+    }
+
+    public void setAttachStartServer(boolean attachStartServer) {
+        this.attachStartServer = attachStartServer;
     }
 
     public @Nullable String getInstallerConfiguration() {

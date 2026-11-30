@@ -24,6 +24,7 @@ import com.intellij.openapi.util.NlsSafe;
 import com.intellij.ui.DocumentAdapter;
 import com.intellij.ui.HyperlinkLabel;
 import com.intellij.ui.SimpleListCellRenderer;
+import com.intellij.ui.components.JBCheckBox;
 import com.intellij.ui.components.JBScrollPane;
 import com.intellij.ui.components.JBTabbedPane;
 import com.intellij.ui.components.JBTextField;
@@ -32,6 +33,7 @@ import com.intellij.ui.scale.JBUIScale;
 import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.UIUtil;
 import com.intellij.util.ui.components.BorderLayoutPanel;
+import com.redhat.devtools.lsp4ij.settings.ui.DescriptionPanel;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.dap.*;
 import com.redhat.devtools.lsp4ij.dap.client.LaunchUtils;
@@ -100,6 +102,7 @@ public class DebugAdapterServerPanel implements Disposable {
     private ComboBox<LaunchConfiguration> launchCombo;
     private SchemaBackedJsonTextField launchConfigurationField;
     // for attach
+    private JBCheckBox attachStartServerCheckBox;
     private JBTextField attachAddressField;
     private JBTextField attachPortField;
     private ComboBox<LaunchConfiguration> attachCombo;
@@ -400,6 +403,13 @@ public class DebugAdapterServerPanel implements Disposable {
     private void createAttachTab(@NotNull JBTabbedPane tabbedPane) {
         FormBuilder attachTab = addTab(tabbedPane, DAPBundle.message("dap.settings.editor.configuration.parameters.attach.tab"));
 
+        // An attach starts the Debug Adapter server, as a launch does, or connects to one which runs at the address and
+        // port: these fields apply only then
+        attachStartServerCheckBox = new JBCheckBox(DAPBundle.message("dap.settings.editor.configuration.attach.startServer.field"));
+        attachStartServerCheckBox.addItemListener(e -> updateAttachFields());
+        attachTab.addComponent(attachStartServerCheckBox);
+        attachTab.addComponent(DescriptionPanel.create(DAPBundle.message("dap.settings.editor.configuration.attach.startServer.comment")));
+
         attachAddressField = new JBTextField();
         attachAddressPreview = new AttachFieldAndPreviewLabel(attachAddressField, field -> {
             String address = LaunchUtils.resolveAttachAddress(field.getText(),
@@ -532,6 +542,7 @@ public class DebugAdapterServerPanel implements Disposable {
         refreshLaunchConfigurations(launchConfigurations);
         setAttachAddress(serverDefinition.getAttachAddress());
         setAttachPort(serverDefinition.getAttachPort());
+        setAttachStartServer(serverDefinition.isAttachStartServer());
 
         // Update installer configuration
         setInstallerConfiguration(serverDefinition.getInstallerConfiguration());
@@ -721,6 +732,30 @@ public class DebugAdapterServerPanel implements Disposable {
 
     public void setAttachPort(String attachPort) {
         this.attachPortField.setText(getText(attachPort));
+    }
+
+    /**
+     * Returns true if an attach starts the command of the Debug Adapter server, as a launch does, instead of connecting
+     * to one which runs at the attach address and port.
+     *
+     * @return true if an attach starts the command of the Debug Adapter server.
+     */
+    public boolean isAttachStartServer() {
+        return attachStartServerCheckBox.isSelected();
+    }
+
+    public void setAttachStartServer(boolean attachStartServer) {
+        attachStartServerCheckBox.setSelected(attachStartServer);
+        updateAttachFields();
+    }
+
+    /**
+     * Enables the attach address and port only for an attach that connects to a Debug Adapter server which runs.
+     */
+    private void updateAttachFields() {
+        boolean connects = !attachStartServerCheckBox.isSelected();
+        attachAddressField.setEnabled(connects);
+        attachPortField.setEnabled(connects);
     }
 
     @NotNull

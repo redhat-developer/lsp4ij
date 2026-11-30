@@ -154,6 +154,7 @@ public class UserDefinedDebugAdapterServerSettings implements PersistentStateCom
         private List<LaunchConfiguration> launchConfigurations;
         private String attachAddress;
         private String attachPort;
+        private boolean attachStartServer;
 
         private String installerConfiguration;
 
@@ -272,6 +273,14 @@ public class UserDefinedDebugAdapterServerSettings implements PersistentStateCom
 
         public void setAttachPort(String attachPort) {
             this.attachPort = attachPort;
+        }
+
+        public boolean isAttachStartServer() {
+            return attachStartServer;
+        }
+
+        public void setAttachStartServer(boolean attachStartServer) {
+            this.attachStartServer = attachStartServer;
         }
 
         public String getInstallerConfiguration() {
