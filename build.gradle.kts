@@ -339,9 +339,15 @@ abstract class MachineTestForks : ValueSource<Int, ValueSourceParameters.None> {
  * next, and nothing refreshes the JAR when the tests start, so after a template changes, a test reads the folders of the
  * old one: it lists a file that the JAR no longer has, or misses one that it has. The IntelliJ Platform Gradle Plugin
  * keeps the sandboxes outside the build directory, so clean doesn't delete them; it deletes the marker file of this
- * task, which runs after it. The directory of a sandbox slot whose lock a test JVM holds (TestForkSandbox) is left.
+ * task, which runs after it. The directory of a sandbox slot whose lock a test JVM holds (TestForkSandbox) is left,
+ * and the task runs again before the next test task.
  */
 abstract class DeleteTestSystemDirectories : DefaultTask() {
+
+    init {
+        // A run that left a directory, whose slot a test JVM held, deletes its marker file, so that the next one runs
+        outputs.upToDateWhen { (it as DeleteTestSystemDirectories).marker.get().asFile.exists() }
+    }
 
     /** When they change, the next test run starts with an empty VFS. */
     @get:InputFiles
@@ -371,23 +377,24 @@ abstract class DeleteTestSystemDirectories : DefaultTask() {
         } else {
             emptyList()
         }
-        val deleted = systems.filter { system ->
+        val (deleted, left) = systems.partition { system ->
             val (base, slot) = systemDirectory.matchEntire(system.fileName.toString())!!.destructured
             deleteUnlessHeld(system, system.resolveSibling("$base-slot${slot.ifEmpty { "1" }}.lock"))
         }
-        marker.get().asFile.writeText(deleted.joinToString("") { "${container.relativize(it)}\n" })
+        val markerFile = marker.get().asFile
+        if (left.isEmpty()) {
+            markerFile.writeText(deleted.joinToString("") { "${container.relativize(it)}\n" })
+        } else {
+            markerFile.delete()
+        }
     }
 
     /**
      * Deletes the system directory under the lock of its slot, so that no test JVM takes the slot meanwhile, or
-     * returns false if a test JVM holds it.
+     * returns false if a test JVM holds it. The lock file is created if no test JVM has taken the slot yet.
      */
     private fun deleteUnlessHeld(system: Path, slotLock: Path): Boolean {
-        if (!Files.exists(slotLock)) {
-            fileSystem.delete { delete(system) }
-            return true
-        }
-        FileChannel.open(slotLock, StandardOpenOption.WRITE).use { channel ->
+        FileChannel.open(slotLock, StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { channel ->
             val lock = channel.tryLock()
             if (lock == null) {
                 logger.lifecycle("$path leaves $system, whose sandbox slot a test JVM holds: its VFS may be stale")
