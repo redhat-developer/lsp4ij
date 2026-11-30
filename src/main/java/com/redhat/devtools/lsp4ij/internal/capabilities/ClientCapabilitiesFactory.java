@@ -281,6 +281,9 @@ public class ClientCapabilitiesFactory {
         // textDocument/rename support
         final var renameCapabilities = new RenameCapabilities(Boolean.TRUE);
         renameCapabilities.setPrepareSupport(true);
+        // A prepareRename answered with { "defaultBehavior": true } renames the identifier at the caret, see
+        // LSPPrepareRenameSupport
+        renameCapabilities.setPrepareSupportDefaultBehavior(PrepareSupportDefaultBehavior.Identifier);
         textDocumentClientCapabilities.setRename(renameCapabilities);
 
         // textDocument/semanticTokens
