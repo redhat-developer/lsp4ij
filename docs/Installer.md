@@ -419,8 +419,8 @@ clangd, as `clangd_19.1.2/`:
   `clangd*`, and `**` for any number of folders.
 * The file found is `${check.file}`, since LSP4IJ 0.30.2, for the tasks that run after the check, as its `onSuccess`:
   the path as written in `file`, with the properties resolved, the macros kept and the globs replaced by the names
-  found, as `$USER_HOME$/.lsp4ij/lsp/clangd_19.1.2/bin/clangd`, in the form of the `${output.dir}` of a download. Of
-  several files that the globs match, it is the last in natural order, which compares the numbers in a name by their
+  found, as `$USER_HOME$/.lsp4ij/lsp/clangd/clangd_19.1.2/bin/clangd`, in the form of the `${output.dir}` of a download.
+  Of several files that the globs match, it is the last in natural order, which compares the numbers in a name by their
   value, from the first segment on: `clangd_19.1.10/bin/clangd` after `clangd_19.1.2/bin/clangd`. A `fileExists` which
   finds no file removes `${check.file}`.
 

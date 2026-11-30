@@ -3,7 +3,7 @@
   "name": "clangd",
   "executeOnStartServer": false,
   "properties": {
-    "serverDist": "$USER_HOME$/.lsp4ij/lsp"
+    "serverDist": "$USER_HOME$/.lsp4ij/lsp/clangd"
   },
   "check": {
     "fileExists": {
