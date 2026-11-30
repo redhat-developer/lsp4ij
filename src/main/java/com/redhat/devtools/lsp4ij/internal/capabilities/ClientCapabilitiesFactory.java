@@ -81,7 +81,10 @@ public class ClientCapabilitiesFactory {
         workspaceClientCapabilities.setWorkspaceEdit(editCapabilities);
 
         // See https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#didChangeWatchedFilesClientCapabilities
-        workspaceClientCapabilities.setDidChangeWatchedFiles(new DidChangeWatchedFilesCapabilities(Boolean.TRUE));
+        var didChangeWatchedFilesCapabilities = new DidChangeWatchedFilesCapabilities(Boolean.TRUE);
+        // A watcher with a RelativePattern, see FileSystemWatcherManager
+        didChangeWatchedFilesCapabilities.setRelativePatternSupport(Boolean.TRUE);
+        workspaceClientCapabilities.setDidChangeWatchedFiles(didChangeWatchedFilesCapabilities);
 
         // File operations support
         FileOperationsWorkspaceCapabilities fileOperationsWorkspaceCapabilities = new FileOperationsWorkspaceCapabilities();

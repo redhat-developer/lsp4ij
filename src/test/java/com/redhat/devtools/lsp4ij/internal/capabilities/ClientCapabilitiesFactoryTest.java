@@ -81,4 +81,9 @@ class ClientCapabilitiesFactoryTest {
     void theCollapsedTextOfAFoldingRangeIsAnnounced() {
         assertTrue(CAPABILITIES.getTextDocument().getFoldingRange().getFoldingRange().getCollapsedText());
     }
+
+    @Test
+    void relativePatternsOfFileWatchersAreAnnounced() {
+        assertTrue(CAPABILITIES.getWorkspace().getDidChangeWatchedFiles().getRelativePatternSupport());
+    }
 }
