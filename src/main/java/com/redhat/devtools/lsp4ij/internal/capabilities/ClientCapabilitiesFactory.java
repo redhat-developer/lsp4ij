@@ -214,6 +214,8 @@ public class ClientCapabilitiesFactory {
         parameterInformationCapabilities.setLabelOffsetSupport(Boolean.TRUE);
         signatureInformationCapabilities.setParameterInformation(parameterInformationCapabilities);
         signatureInformationCapabilities.setActiveParameterSupport(Boolean.TRUE);
+        // The documentation of the current signature and parameter shows under the signature, see LSPParameterInfoHandler
+        signatureInformationCapabilities.setDocumentationFormat(List.of(MarkupKind.MARKDOWN, MarkupKind.PLAINTEXT));
         signatureHelpCapabilities.setSignatureInformation(signatureInformationCapabilities);
         // A SignatureHelpContext is sent with each request, see LSPParameterInfoHandler
         signatureHelpCapabilities.setContextSupport(Boolean.TRUE);

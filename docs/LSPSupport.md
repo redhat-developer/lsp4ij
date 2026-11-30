@@ -471,6 +471,9 @@ describes them:
    or else the `activeParameter` of the signature help, or else the first parameter. A value outside the signature's
    parameters highlights the first one too.
  * A signature without `parameters` shows its label, with no parameter highlighted.
+ * Under the current signature, the popup shows the first paragraph of the current parameter's `documentation`, then
+   the first paragraph of the signature's, in Markdown or plain text (LSP4IJ declares both in `documentationFormat`).
+   The other signatures show no documentation.
  * A reply with other signatures replaces those of the popup, and a reply without signatures closes it.
 
 Here is an example with the [TypeScript Language Server](./user-defined-ls/typescript-language-server.md) showing signature help:

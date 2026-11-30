@@ -18,6 +18,8 @@ import com.intellij.openapi.util.TextRange;
 import com.intellij.psi.PsiElement;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.redhat.devtools.lsp4ij.internal.capabilities.ClientCapabilitiesFactory;
+import org.eclipse.lsp4j.MarkupContent;
+import org.eclipse.lsp4j.MarkupKind;
 import org.eclipse.lsp4j.ParameterInformation;
 import org.eclipse.lsp4j.SignatureHelp;
 import org.eclipse.lsp4j.SignatureInformation;
@@ -123,6 +125,75 @@ public class LSPParameterInfoHandlerTest extends BasePlatformTestCase {
         var ui = render(signature(), 1, false, owner(new SignatureHelp(List.of(other), 0, 0)));
         assertEquals(" first,  second", ui.text);
         assertEquals(" second", ui.highlight());
+    }
+
+    public void testTheClientAnnouncesMarkdownAndPlainTextDocumentation() {
+        assertEquals(List.of(MarkupKind.MARKDOWN, MarkupKind.PLAINTEXT), ClientCapabilitiesFactory.create(null)
+                .getTextDocument().getSignatureHelp().getSignatureInformation().getDocumentationFormat());
+    }
+
+    public void testTheDocumentationOfTheParameterAndOfTheSignatureShowsUnderTheParameters() {
+        var signature = signature();
+        signature.getParameters().get(0).setDocumentation(markdown("The `first` value."));
+        signature.setDocumentation(markdown("Reads two values.\n\nThe second paragraph."));
+        var ui = render(signature, 0, false, owner(new SignatureHelp(List.of(signature), 0, 0)));
+        assertEquals("<b> first</b>,  second"
+                + "<div style=\"margin-top: 4pt\">The <code>first</code> value.</div>"
+                + "<div style=\"margin-top: 4pt\">Reads two values.</div>", ui.text);
+    }
+
+    public void testASingleParameterShowsItsDocumentation() {
+        var signature = signature();
+        signature.getParameters().get(1).setDocumentation(Either.forLeft("The second value."));
+        var ui = render(signature, 1, true, owner(new SignatureHelp(List.of(signature), 0, 1)));
+        assertEquals("<b>second</b><div style=\"margin-top: 4pt\">The second value.</div>", ui.text);
+    }
+
+    public void testPlainTextDocumentationIsEscapedAndShowsItsFirstParagraph() {
+        var signature = signature();
+        signature.setDocumentation(Either.forRight(new MarkupContent(MarkupKind.PLAINTEXT, "\nReturns <T> & more.\n  \nDetails.")));
+        var ui = render(signature, 0, false, owner(new SignatureHelp(List.of(signature), 0, 0)));
+        assertTrue(ui.text, ui.text.endsWith("<div style=\"margin-top: 4pt\">Returns &lt;T&gt; &amp; more.</div>"));
+    }
+
+    public void testMarkdownDocumentationSkipsTheCodeBeforeItsFirstParagraph() {
+        var signature = signature();
+        signature.setDocumentation(markdown("```ts\nread(first, second)\n```\n\nReads two values."));
+        var ui = render(signature, 0, false, owner(new SignatureHelp(List.of(signature), 0, 0)));
+        assertTrue(ui.text, ui.text.endsWith("<div style=\"margin-top: 4pt\">Reads two values.</div>"));
+    }
+
+    public void testOnlyTheActiveSignatureShowsItsDocumentation() {
+        var first = signature();
+        first.setDocumentation(Either.forLeft("Reads two values."));
+        var second = otherSignature();
+        second.setDocumentation(Either.forLeft("Writes a value."));
+        var owner = owner(new SignatureHelp(List.of(first, second), 1, 0));
+
+        var inactive = render(first, 0, false, owner);
+        assertEquals(" first,  second", inactive.text);
+        assertEquals(" first", inactive.highlight());
+        assertTrue(render(second, 0, false, owner).text.endsWith("<div style=\"margin-top: 4pt\">Writes a value.</div>"));
+    }
+
+    public void testAnActiveSignatureOutsideTheSignaturesShowsTheDocumentationOfTheFirst() {
+        var first = signature();
+        first.setDocumentation(Either.forLeft("Reads two values."));
+        var second = otherSignature();
+        second.setDocumentation(Either.forLeft("Writes a value."));
+        var owner = owner(new SignatureHelp(List.of(first, second), 7, 0));
+        assertTrue(render(first, 0, false, owner).text.endsWith("Reads two values.</div>"));
+        assertFalse(render(second, 0, false, owner).text.contains("Writes a value."));
+    }
+
+    public void testLongDocumentationWrapsInsteadOfWideningThePopup() {
+        var signature = signature();
+        signature.setDocumentation(Either.forLeft("Reads two values. ".repeat(40)));
+        var ui = render(signature, 0, false, owner(new SignatureHelp(List.of(signature), 0, 0)));
+        assertTrue(ui.text, ui.text.contains("<div style=\"width: "));
+
+        signature.setDocumentation(Either.forLeft("Reads two values."));
+        assertFalse(render(signature, 0, false, owner(new SignatureHelp(List.of(signature), 0, 0))).text.contains("width: "));
     }
 
     public void testGrowingOverloadsReplaceTheControllerWithoutWritingPastItsRows() {
@@ -329,6 +400,10 @@ public class LSPParameterInfoHandlerTest extends BasePlatformTestCase {
         var owner = new LSPSignatureHelperPsiElement(myFixture.configureByText("call.txt", ""), new TextRange(0, 0));
         owner.setActiveSignatureHelp(signatureHelp);
         return owner;
+    }
+
+    private static Either<String, MarkupContent> markdown(String value) {
+        return Either.forRight(new MarkupContent(MarkupKind.MARKDOWN, value));
     }
 
     private static SignatureInformation signature() {
