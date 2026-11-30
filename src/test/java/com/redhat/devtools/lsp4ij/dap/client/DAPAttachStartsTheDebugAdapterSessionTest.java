@@ -91,6 +91,20 @@ public class DAPAttachStartsTheDebugAdapterSessionTest extends HeavyPlatformTest
         session.stop();
         PlatformTestUtil.waitWithEventsDispatching("the debug adapter ends with its session",
                 process::isProcessTerminated, BOUND_SECONDS);
+        PlatformTestUtil.waitWithEventsDispatching("the connection to the debug adapter closes",
+                DAPAttachStartsTheDebugAdapterSessionTest::isConnectionClosed, BOUND_SECONDS);
+    }
+
+    /**
+     * Returns true once the connection of the session to the debug adapter has closed. The client reads the output of
+     * the debug adapter until its pipe closes, which on Windows comes a moment after the process has ended; the threads
+     * that read it would otherwise outlive the test, which fails it with a leaked thread.
+     */
+    private static boolean isConnectionClosed() {
+        return Thread.getAllStackTraces().values().stream()
+                .flatMap(Arrays::stream)
+                .noneMatch(frame -> frame.getClassName().equals(DAPClient.class.getName())
+                        && frame.getMethodName().contains("endWhenTheConnectionCloses"));
     }
 
     /**
