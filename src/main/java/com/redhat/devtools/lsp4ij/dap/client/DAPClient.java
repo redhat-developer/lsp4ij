@@ -1357,6 +1357,8 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
         // A debug adapter may run a session per target, as vscode-js-debug does with 'startDebugging': when an iframe or
         // a worker goes away only its session terminates, and the debug process must go on for the others
         terminatedReceived = true;
+        // Its progresses end with it: a child session which ends while others go on is disposed only with its root
+        progressManager.dispose();
         DAPClient root = this;
         while (root.parentClient != null) {
             root = root.parentClient;
