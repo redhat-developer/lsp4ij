@@ -47,7 +47,9 @@ The first time the server starts, the installer of the template:
    dotnet tool install roslyn-language-server --tool-path "$USER_HOME$/.lsp4ij/lsp/roslyn-language-server" --prerelease
    ```
 
-   `roslyn-language-server` is the launcher of the tool, which starts the server.
+   The package selects the build of the server for your OS and CPU, as `roslyn-language-server.osx-arm64`, which the
+   install downloads: about 280 MB once installed. `roslyn-language-server` is the launcher of the tool, which starts
+   the server.
 
 To update the server, run:
 
@@ -76,3 +78,14 @@ before you click **OK**, so that LSP4IJ doesn't install the server.
 
 The server has [more options](https://github.com/dotnet/roslyn/tree/main/src/LanguageServer/roslyn-language-server#command-line-options),
 as `--logLevel` for its log.
+
+## The project
+
+When the server loads a project, it restores it, as `dotnet restore` does, which downloads its NuGet packages, and it
+reports the loading and the restore as progress. It then gives the diagnostics of the open files, from the compiler and
+from the analyzers of the .NET SDK.
+
+## Options
+
+The server asks for its options with `workspace/configuration`, by sections such as
+`csharp|inlay_hints.dotnet_enable_inlay_hints_for_parameters`. The template gives it none: it uses its defaults.

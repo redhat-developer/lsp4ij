@@ -13,8 +13,9 @@ C# files (`*.cs`).
 3. **Click OK**. The first time the server starts, the installer of the template checks that the .NET SDK 10 or later
    is installed, and installs the
    [roslyn-language-server](https://www.nuget.org/packages/roslyn-language-server) .NET tool, whose versions are all
-   prereleases, with `dotnet tool install roslyn-language-server --tool-path "$USER_HOME$/.lsp4ij/lsp/roslyn-language-server" --prerelease`.
-   Without the .NET SDK 10 or later, it says so and installs nothing.
+   prereleases, with `dotnet tool install roslyn-language-server --tool-path "$USER_HOME$/.lsp4ij/lsp/roslyn-language-server" --prerelease`,
+   which downloads the build of the server for your OS and CPU, about 280 MB once installed. Without the .NET SDK 10 or
+   later, it says so and installs nothing.
 
 With `--autoLoadProjects`, the server finds and loads the projects of the folders of the IntelliJ project itself: the
 solution that a `.vscode/settings.json` names with `dotnet.defaultSolution`, or else the one `.sln` or `.slnx` file at
