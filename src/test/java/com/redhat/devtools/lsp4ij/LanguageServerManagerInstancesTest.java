@@ -855,6 +855,25 @@ public class LanguageServerManagerInstancesTest extends LSPCodeInsightFixtureTes
     }
 
     /**
+     * The diagnostics that the handler keeps under the URI of a file which moved since it took it, as when the move
+     * comes right after, go to no document: neither a closed document of the earlier place, which Project Errors would
+     * list for the moved file, nor one of the new place.
+     */
+    public void testDiagnosticsKeptForAFileWhichMovedSinceTheirUriWasTakenGoToNoDocument() throws Exception {
+        var a = openAndConnect(file("a/open.instances").getVirtualFile());
+        var closed = file("a/closed.instances").getVirtualFile();
+        var earlierUri = a.toUri(closed);
+        move(closed, myFixture.getTempDirFixture().findOrCreateDir("b"));
+
+        a.updateDiagnostics(closed, earlierUri, LSPDocumentBase.PUBLISH_DIAGNOSTIC_IDENTIFIER, List.of(
+                new Diagnostic(new Range(new Position(0, 0), new Position(0, 4)), "from a")), null);
+
+        assertNull("no closed document of the earlier place", a.getClosedDocument(earlierUri, false));
+        assertNull("no closed document of the new place", a.getClosedDocument(a.toUri(closed), false));
+        assertNull("no opened document of the new place", a.getOpenedDocument(a.toUri(closed)));
+    }
+
+    /**
      * Waits on the current thread, which isn't the EDT, until the given move is done, or waits for a write action
      * until the current thread lets it run, as a read action of the current thread does.
      */
