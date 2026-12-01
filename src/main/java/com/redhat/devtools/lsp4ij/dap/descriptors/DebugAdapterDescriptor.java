@@ -261,6 +261,8 @@ public abstract class DebugAdapterDescriptor implements DebuggableFile {
         args.setSupportsInvalidatedEvent(true);
         // The debug console decodes the ANSI escape sequences of the output (DAPOutputDecoder)
         args.setSupportsANSIStyling(true);
+        // The progress events of the DAP server show as background tasks (DAPProgressManager)
+        args.setSupportsProgressReporting(true);
         return args;
     }
 
