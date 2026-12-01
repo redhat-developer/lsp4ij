@@ -166,7 +166,7 @@ public class GitHubAssetFetcher implements AssetFetcher {
     /**
      * Where to set a GitHub token in the IDE, which the message of the rate limit names.
      */
-    static final String TOKEN_SETTING = "Settings | Languages & Frameworks | Language Servers (LSP4IJ)";
+    static final String TOKEN_SETTING = "Settings | Languages & Frameworks | Language Servers (LSP4IJ) | General";
 
     private static final DateTimeFormatter TIME_FORMATTER = DateTimeFormatter.ofPattern("HH:mm:ss");
 
