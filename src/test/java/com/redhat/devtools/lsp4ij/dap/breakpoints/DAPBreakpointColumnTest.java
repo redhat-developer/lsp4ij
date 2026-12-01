@@ -46,6 +46,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 
 /**
@@ -95,10 +96,13 @@ public class DAPBreakpointColumnTest extends HeavyPlatformTestCase {
             var server = server(new ArrayList<>());
             handler.initialize(server, new Capabilities()).join();
 
-            assertSame(baz, handler.findBreakpoint(server, frame(path, 1, 23)));
-            assertSame(bar, handler.findBreakpoint(server, frame(path, 1, 11)));
+            // The path of the file as the DAP server gives it: on Windows, not the short name that the temporary
+            // directory may have
+            var file = Objects.requireNonNull(bar.getSourcePosition()).getFile().toNioPath();
+            assertSame(baz, handler.findBreakpoint(server, frame(file, 1, 23)));
+            assertSame(bar, handler.findBreakpoint(server, frame(file, 1, 11)));
             assertNotNull("a stop at another column of the line is at one of its breakpoints",
-                    handler.findBreakpoint(server, frame(path, 1, 1)));
+                    handler.findBreakpoint(server, frame(file, 1, 1)));
         } finally {
             handler.dispose();
             FileUtil.delete(dir.toFile());
