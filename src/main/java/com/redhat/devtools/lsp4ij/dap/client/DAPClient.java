@@ -158,6 +158,8 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
     final List<DAPClient> childrenClient;
     // Child sessions which sent 'terminated': out of childrenClient so they get no more requests, kept to be disposed
     private final List<DAPClient> terminatedChildren = new CopyOnWriteArrayList<>();
+    // The progress that the DAP server reports, which it sends since the client declares supportsProgressReporting
+    private final @NotNull DAPProgressManager progressManager;
     private volatile boolean terminatedReceived;
     // Set once the client ends the session, with terminate() or dispose(): the end of its connection is expected then
     private volatile boolean ending;
@@ -214,6 +216,8 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
         this.parentClient = parentClient;
         this.sessionChanges = parentClient != null ? parentClient.sessionChanges : new DAPSessionChanges();
         this.childrenClient = new CopyOnWriteArrayList<>();
+        this.progressManager = new DAPProgressManager(getProject(),
+                Objects.requireNonNullElseGet(getChildSessionName(), this::getConfigName), this::cancelProgress);
     }
 
     @NotNull
@@ -579,6 +583,38 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
                 sendWhatTheCapabilitiesChanged();
             }
         }
+    }
+
+    @Override
+    public void progressStart(ProgressStartEventArguments args) {
+        progressManager.start(args);
+    }
+
+    @Override
+    public void progressUpdate(ProgressUpdateEventArguments args) {
+        progressManager.update(args);
+    }
+
+    @Override
+    public void progressEnd(ProgressEndEventArguments args) {
+        progressManager.end(args);
+    }
+
+    /**
+     * Sends the DAP server the {@code cancel} request for the progress of the given id, which the user cancelled. No
+     * one waits for its answer, which some DAP servers never send.
+     */
+    private void cancelProgress(@NotNull String progressId) {
+        var server = getDebugProtocolServer();
+        if (server == null) {
+            return;
+        }
+        var args = new CancelArguments();
+        args.setProgressId(progressId);
+        server.cancel(args).exceptionally(error -> {
+            LOGGER.debug("The DAP server failed to cancel the progress '{}'", progressId, error);
+            return null;
+        });
     }
 
     @Override
@@ -1430,6 +1466,7 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
             transportStreams.close();
         }
         RunInTerminalManager.getInstance(getProject()).releaseClientTerminals(this);
+        progressManager.dispose();
         threadPool.shutdown();
         for (DAPClient child : childrenClient) {
             child.dispose();
