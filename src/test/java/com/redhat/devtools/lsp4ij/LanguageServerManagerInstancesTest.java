@@ -15,6 +15,7 @@ import com.intellij.notification.Notification;
 import com.intellij.notification.NotificationType;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
+import com.intellij.openapi.application.ex.ApplicationEx;
 import com.intellij.openapi.application.impl.NonBlockingReadActionImpl;
 import com.intellij.openapi.command.WriteCommandAction;
 import com.intellij.openapi.editor.EditorFactory;
@@ -31,6 +32,7 @@ import com.intellij.util.concurrency.AppExecutorUtil;
 import com.redhat.devtools.lsp4ij.client.features.FileUriSupport;
 import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures;
 import com.redhat.devtools.lsp4ij.client.features.LSPWorkspaceFolderFeature;
+import com.redhat.devtools.lsp4ij.features.diagnostics.LSPDiagnosticHandler;
 import com.redhat.devtools.lsp4ij.features.diagnostics.LSPDiagnosticsPassFactory;
 import com.redhat.devtools.lsp4ij.features.workspaceFolder.WorkspaceFolderStrategy;
 import com.redhat.devtools.lsp4ij.fixtures.LSPCodeInsightFixtureTestCase;
@@ -51,6 +53,7 @@ import com.redhat.devtools.lsp4ij.settings.actions.EnableAndStartLanguageServerA
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import org.eclipse.lsp4j.Diagnostic;
 import org.eclipse.lsp4j.Position;
+import org.eclipse.lsp4j.PublishDiagnosticsParams;
 import org.eclipse.lsp4j.Range;
 import org.eclipse.lsp4j.WorkspaceFolder;
 import org.eclipse.lsp4j.jsonrpc.MessageConsumer;
@@ -67,8 +70,10 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.LockSupport;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -804,6 +809,66 @@ public class LanguageServerManagerInstancesTest extends LSPCodeInsightFixtureTes
         assertEquals(List.of("from b"), shownDiagnostics(file));
     }
 
+    /**
+     * The diagnostics that an instance published for the earlier place of a file which moves as they're kept go to no
+     * document at its new place: the move comes after the file of their URI is found, before the URI that they're kept
+     * under is taken, which would then be the one of its new place. A document there would show them on the moved
+     * file, which the instance doesn't have, and would keep the instance running.
+     */
+    public void testDiagnosticsPublishedForTheEarlierPlaceOfAFileThatMovesMeanwhileStayOffItsNewPlace() throws Exception {
+        new LSPDiagnosticsPassFactory().registerHighlightingPassFactory(
+                TextEditorHighlightingPassRegistrar.getInstance(myFixture.getProject()), myFixture.getProject());
+        var file = file("a/moved.instances").getVirtualFile();
+        var a = openAndConnect(file);
+        var server = definition.servers.get(definition.servers.size() - 1);
+        var earlierUri = a.toUriString(a.toUri(file));
+        PlatformTestUtil.waitWithEventsDispatching("The diagnostics of instance a must be shown",
+                () -> List.of("from a").equals(shownDiagnostics(file)), TIMEOUT);
+        var b = myFixture.getTempDirFixture().findOrCreateDir("b");
+        var moved = new CompletableFuture<Void>();
+        definition.diagnosticsFileFound = found -> {
+            // Once, as the file of the URI of the diagnostics is found: the move comes then, unless something keeps it
+            // waiting until the diagnostics have their URI
+            definition.diagnosticsFileFound = null;
+            ApplicationManager.getApplication().invokeLater(() -> {
+                try {
+                    move(found, b);
+                    moved.complete(null);
+                } catch (Throwable e) {
+                    moved.completeExceptionally(e);
+                }
+            });
+            awaitTheMoveOrItsWait(moved);
+        };
+
+        server.getTextDocumentService().publishDiagnostics(new PublishDiagnosticsParams(earlierUri, List.of(
+                new Diagnostic(new Range(new Position(0, 0), new Position(0, 4)), "again from a"))));
+
+        waitFor(moved);
+        assertEquals("b", waitForTheInstanceConnectedTo(file).getInstanceRoot().getName());
+        PlatformTestUtil.waitWithEventsDispatching("The diagnostics of instance b must be shown",
+                () -> shownDiagnostics(file).contains("from b"), TIMEOUT);
+        dispatchAll();
+        assertEquals(List.of("from b"), shownDiagnostics(file));
+        // As when the last editor of its last document closes
+        waitForStatus(a, ServerStatus.stopped);
+    }
+
+    /**
+     * Waits on the current thread, which isn't the EDT, until the given move is done, or waits for a write action
+     * until the current thread lets it run, as a read action of the current thread does.
+     */
+    private static void awaitTheMoveOrItsWait(@NotNull CompletableFuture<Void> moved) {
+        var application = (ApplicationEx) ApplicationManager.getApplication();
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(TIMEOUT);
+        while (!moved.isDone() && !application.isWriteActionPending()) {
+            if (System.nanoTime() > deadline) {
+                throw new AssertionError("The move must be done, or wait for a write action");
+            }
+            LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1));
+        }
+    }
+
     public void testAFileMovedWithinItsRootStaysWithItsInstance() throws Exception {
         var file = file("a/moved.instances").getVirtualFile();
         var a = openAndConnect(file);
@@ -1131,6 +1196,14 @@ public class LanguageServerManagerInstancesTest extends LSPCodeInsightFixtureTes
         }
     }
 
+    /**
+     * Returns whether the current thread keeps the diagnostics that a language server published.
+     */
+    private static boolean isHandlingPublishedDiagnostics() {
+        return StackWalker.getInstance().walk(frames -> frames.anyMatch(
+                frame -> frame.getClassName().equals(LSPDiagnosticHandler.class.getName())));
+    }
+
     private static final class InstancesDefinition extends MockLanguageServerDefinition {
 
         final List<MockLanguageServer> servers = new CopyOnWriteArrayList<>();
@@ -1149,6 +1222,9 @@ public class LanguageServerManagerInstancesTest extends LSPCodeInsightFixtureTes
         volatile @Nullable String disabledRoot;
         // The name of the root whose client features are cancelled as they are asked whether they take a file
         volatile @Nullable String cancelledRoot;
+        // Is given the file that the client features find for the URI of diagnostics that a language server published,
+        // before the diagnostics are kept
+        volatile @Nullable Consumer<VirtualFile> diagnosticsFileFound;
         // The names of the roots of the instances whose client features were disposed
         final List<String> disposedRoots = new CopyOnWriteArrayList<>();
 
@@ -1183,6 +1259,19 @@ public class LanguageServerManagerInstancesTest extends LSPCodeInsightFixtureTes
                         throw new ProcessCanceledException();
                     }
                     return !Objects.equals(root, disabledRoot) && super.isEnabled(file);
+                }
+
+                @Override
+                public @Nullable VirtualFile findFileByUri(@NotNull String fileUri) {
+                    var file = super.findFileByUri(fileUri);
+                    var found = diagnosticsFileFound;
+                    if (found != null && isHandlingPublishedDiagnostics()) {
+                        var foundFile = file != null ? file : FileUriSupport.DEFAULT.findFileByUri(fileUri);
+                        if (foundFile != null) {
+                            found.accept(foundFile);
+                        }
+                    }
+                    return file;
                 }
 
                 @Override
