@@ -419,8 +419,8 @@ clangd, as `clangd_19.1.2/`:
   `clangd*`, and `**` for any number of folders.
 * The file found is `${check.file}`, since LSP4IJ 0.30.2, for the tasks that run after the check, as its `onSuccess`:
   the path as written in `file`, with the properties resolved, the macros kept and the globs replaced by the names
-  found, as `$USER_HOME$/.lsp4ij/lsp/clangd_19.1.2/bin/clangd`, in the form of the `${output.dir}` of a download. Of
-  several files that the globs match, it is the last in natural order, which compares the numbers in a name by their
+  found, as `$USER_HOME$/.lsp4ij/lsp/clangd/clangd_19.1.2/bin/clangd`, in the form of the `${output.dir}` of a download.
+  Of several files that the globs match, it is the last in natural order, which compares the numbers in a name by their
   value, from the first segment on: `clangd_19.1.10/bin/clangd` after `clangd_19.1.2/bin/clangd`. A `fileExists` which
   finds no file removes `${check.file}`.
 
@@ -650,7 +650,7 @@ LSP4IJ takes the first of these that has a token, at each request to the GitHub 
    for the commands of `exec` tasks: set in the shell that starts the IDE, or, for an IDE started from the Dock on macOS,
    in the profile of the login shell, as `~/.zprofile` or `~/.zshrc`, which the IDE reads when it starts. After setting
    it, restart the IDE.
-2. **The GitHub token of the LSP4IJ settings**, in *Settings | Languages & Frameworks | Language Servers (LSP4IJ)*. It
+2. **The GitHub token of the LSP4IJ settings**, in *Settings | Languages & Frameworks | Language Servers (LSP4IJ)*, tab *Configuration*. It
    is kept in the IDE's Password Safe, for all the projects, never in a settings file, and the field doesn't show it.
    Emptying the field removes it.
 
@@ -687,7 +687,7 @@ too, as the console does. At the rate limit, for example:
 > Installation of `rust-analyzer` failed.
 >
 > GitHub API rate limit reached: 60 requests an hour (HTTP 403). It resets at 15:35:07 (local time). A GitHub token in
-> Settings | Languages & Frameworks | Language Servers (LSP4IJ), or in the environment variable GITHUB_TOKEN of the
+> Settings | Languages & Frameworks | Language Servers (LSP4IJ), tab Configuration, or in the environment variable GITHUB_TOKEN of the
 > IDE, raises the limit to 5,000 requests an hour.
 
 ![The notification of an installation which the rate limit of the GitHub API stopped](./images/user-defined-ls/GitHubRateLimitNotification.png)

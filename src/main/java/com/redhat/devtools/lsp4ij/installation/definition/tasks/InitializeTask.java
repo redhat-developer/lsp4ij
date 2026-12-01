@@ -317,7 +317,7 @@ public class InitializeTask extends InstallerTask {
     private static void destroy(@NotNull StreamConnectionProvider provider,
                                 @Nullable Handshake handshake,
                                 @NotNull ExecutorService executor) {
-        Long pid = provider instanceof ProcessDataProvider processData ? processData.getPid() : null;
+        Long pid = provider instanceof ProcessDataProvider processData ? ProcessDataProvider.pidOf(processData) : null;
         try {
             provider.stop();
         } catch (RuntimeException e) {

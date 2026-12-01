@@ -1,5 +1,5 @@
 {
-  "id": "rust-analyzer-installer",
+  "id": "rust-analyzer",
   "name": "rust-analyzer",
   "executeOnStartServer": false,
   "properties": {

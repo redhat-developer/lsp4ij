@@ -1,6 +1,6 @@
 {
   "id": "gopls",
-  "name": "Install and verify Go Language Server",
+  "name": "Go Language Server",
   "executeOnStartServer": false,
   "check": {
     "exec": {

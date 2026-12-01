@@ -73,6 +73,7 @@ public class UserDefinedDebugAdapterDescriptorFactory extends DebugAdapterDescri
                 dapConfiguration.setDebugServerWaitStrategy(debugServerWaitStrategy);
                 dapConfiguration.setAttachAddress(serverDefinition.getAttachAddress());
                 dapConfiguration.setAttachPort(serverDefinition.getAttachPort());
+                dapConfiguration.setAttachStartServer(serverDefinition.isAttachStartServer());
             }
             return true;
         }

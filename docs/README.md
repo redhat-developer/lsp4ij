@@ -66,6 +66,7 @@ it up. Most templates install their language server the first time it starts.
 | [JQ Language Server](./user-defined-ls/jq-lsp.md)                                              | jq                                                         |
 | [Julia Language Server](./user-defined-ls/julia.md)                                            | Julia                                                      |
 | [LSP Server for EOLANG](./user-defined-ls/eo-lsp-server.md)                                    | EO                                                         |
+| [Lua Language Server (LuaLS)](./user-defined-ls/lua-language-server.md)                        | Lua                                                        |
 | [Luau Language Server](./user-defined-ls/luau-lsp.md)                                          | Luau                                                       |
 | [Perl Language Server](./user-defined-ls/perl-lsp.md)                                          | Perl                                                       |
 | [Ruby LSP](./user-defined-ls/ruby-lsp.md)                                                      | Ruby                                                       |
@@ -80,6 +81,7 @@ it up. Most templates install their language server the first time it starts.
 | [TypeScript Language Server](./user-defined-ls/typescript-language-server.md)                  | TypeScript and JavaScript                                  |
 | [Vue.js Language Server](./user-defined-ls/vue-js-language-server.md)                          | Vue.js                                                     |
 | [WGSL Analyzer](./user-defined-ls/wgsl-analyzer.md)                                            | WGSL, the WebGPU shading language                          |
+| [Zig Language Server (ZLS)](./user-defined-ls/zls.md)                                          | Zig                                                        |
 
 ### Debug adapters
 
@@ -96,16 +98,19 @@ its debug adapter.
 
 | Template                                                                     | For                         |
 |------------------------------------------------------------------------------|-----------------------------|
-| [CodeLLDB](./dap/user-defined-dap/codelldb.md)                               | Rust, C and C++             |
+| [CodeLLDB](./dap/user-defined-dap/codelldb.md)                               | Rust, C, C++ and Zig        |
 | [Docker: Dockerfile Build Debugging](./dap/user-defined-dap/buildx-dockerfile.md) | the build of a Dockerfile |
+| [EmmyLua Debug Adapter](./dap/user-defined-dap/emmylua-dap.md)               | Lua                         |
 | [Erlang edb DAP server](./dap/user-defined-dap/erlang-edb.md)                | Erlang                      |
+| [GDB](./dap/user-defined-dap/gdb.md)                                         | Ada, C, C++ and Fortran     |
 | [Go Delve DAP server](./dap/user-defined-dap/go-delve.md)                    | Go                          |
 | [Julia DAP server](./dap/user-defined-dap/julia.md)                          | Julia                       |
+| [netcoredbg](./dap/user-defined-dap/netcoredbg.md)                           | C#, F# and Visual Basic     |
 | [Perl DAP server](./dap/user-defined-dap/perl-dap.md)                        | Perl                        |
 | [Python Debugpy DAP server](./dap/user-defined-dap/python-debugpy.md)        | Python                      |
 | [Ruby rdbg DAP server](./dap/user-defined-dap/ruby-rdbg.md)                  | Ruby                        |
 | [Swift DAP Server](./dap/user-defined-dap/swift-lldb.md)                     | Swift                       |
-| [VSCode JS Debug DAP Server](./dap/user-defined-dap/vscode-js-debug.md)      | JavaScript and TypeScript   |
+| [VSCode JS Debug DAP Server](./dap/user-defined-dap/vscode-js-debug.md)      | JavaScript and TypeScript, in Node.js and Chrome |
 
 ## Writing templates and installers
 

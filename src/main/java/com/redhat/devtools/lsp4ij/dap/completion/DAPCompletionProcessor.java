@@ -15,7 +15,6 @@ import com.intellij.codeInsight.lookup.LookupElement;
 import com.intellij.codeInsight.lookup.LookupElementBuilder;
 import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.editor.Editor;
-import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.util.text.StringUtilRt;
 import com.intellij.psi.PsiFile;
@@ -74,9 +73,11 @@ public class DAPCompletionProcessor extends CompletionContributor {
 
             try {
                 awaitWithCheckCanceled(future);
-            } catch (ProcessCanceledException ignore) {
-                return;
             } catch (CancellationException ignore) {
+                // A ProcessCanceledException is a CancellationException too
+                // The lookup no longer wants the completions: cancelling the request sends the DAP 'cancel' request
+                // to a DAP server which supports it, which then stops computing them
+                future.cancel(true);
                 return;
             }
 

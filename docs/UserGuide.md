@@ -34,6 +34,12 @@ A message of the language server that LSP4J can't parse, such as a notification 
 LSP gives them, is shown in the traces too, as `Received notification '...' that could not be parsed.`, followed by
 the error, such as `Issue: Message could not be parsed. java.lang.NumberFormatException: Expected an int but was ...`.
 
+The trace level is sent to the language server too, when it starts and when the level changes (with `$/setTrace`), as
+VS Code does with its `trace.server` setting: a language server that reports its own trace, with
+[$/logTrace](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#logTrace),
+starts or stops doing so. Its trace shows in the `Logs` tab, as
+`[Trace - HH:mm:ss] message`.
+
 If the language server logs messages via [window/logMessage](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#window_logMessage), you can see them in the `Logs` tab:
 
 ![LSP console Logs](./images/LSPConsole_Logs.png) 
@@ -184,7 +190,51 @@ declaration renames all three to `subtotal`, and one undo reverts them together.
 
 ## Semantic Tokens support
 
-LSP4IJ provides **experimental**  support for [LSP Semantic Tokens](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_semanticTokens).
+LSP4IJ supports [LSP Semantic Tokens](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_semanticTokens):
+the colors that a language server gives to the tokens of a file, such as a function, a parameter or a deprecated symbol,
+on top of the colors of the file's own highlighting (TextMate, or the highlighting of a plugin's language).
+
+ * The colors stay while the language server computes new ones, and when it answers with an error or cancels the request:
+a file doesn't lose its colors because its language server is busy or can't parse it for a moment. A cancelled request
+is asked again by the next highlighting, and one answered with an error by the next edit of the file, or the next
+`workspace/semanticTokens/refresh` of the language server.
+ * A `workspace/semanticTokens/refresh` of the language server restarts the highlighting of its files open in an editor
+within 300 ms, without an edit, so that their new colors show.
+ * A language server that has semantic tokens for a range only, and not for the whole file, gets a range request for the
+whole file.
+ * A language server that has `textDocument/semanticTokens/full/delta`, as rust-analyzer and clangd do, is asked after an
+edit for the changes of its tokens since its last answer, instead of all the tokens of the file.
+ * When a file opens, and the colors of the whole file take more than 100 ms, a language server that also has semantic
+tokens for a range, as rust-analyzer, gopls and the TypeScript Language Server do, is asked for the visible part of the
+file too, whose colors show first. The colors of the whole file replace them when they come.
+ * With several language servers that have semantic tokens for a file, the file shows the colors of one of them: the
+first in the order of their mappings which has some. If a language server before it fails, the file keeps its colors.
+
+What is not supported yet:
+
+ * Asking for the visible range again when the editor scrolls before the colors of the whole file come, and partial
+results ([#2244](https://github.com/redhat-developer/lsp4ij/issues/2244)).
+ * Most custom token types and modifiers of a language server. LSP4IJ colors `label`, TypeScript's `member`, SourceKit's
+`identifier`, and the custom types that the VS Code extensions of rust-analyzer and jdtls declare as specializations of a
+standard type, as that type, jdtls's `annotation` as a decorator (see [the mappings](./LSPSupport.md#DefaultSemanticTokensColorsProvider)). A plugin can color
+others with its own [colors provider](./DeveloperGuide.md#semantic-tokens-colors-provider); a user-defined language server
+can't yet ([#871](https://github.com/redhat-developer/lsp4ij/issues/871)).
+ * Merging the tokens of several language servers of a file.
+
+To turn off the semantic tokens of a user-defined language server, set `semanticTokens.enabled` to `false` in its client
+configuration:
+
+```json
+{
+  "semanticTokens": {
+    "enabled": false
+  }
+}
+```
+
+A plugin turns off the semantic tokens of its language server by overriding `isEnabled` of its `LSPSemanticTokensFeature`
+to return `false` (see [Disable a given LSP Feature](./LSPApi.md#disable-a-given-lsp-feature)). Either way, the files then
+show only the colors of their own highlighting.
 
 ### Language Server coloration
 
@@ -214,7 +264,7 @@ that you can select in the left panel via the checkboxes:
 If the `Semantic Tokens` doesn't show the expected result, please check that:
 
  * show in the [LSP console](#lsp-console) that your language server reports 
-LSP request `textDocument/semanticTokens/full`
+LSP request `textDocument/semanticTokens/full` (or `textDocument/semanticTokens/range`)
  * uses the [Semantic Tokens Inspector](#semantic-tokens-inspector) to understand more how the 
 file content is tokenized. Problem could come if LSP4IJ doesn't support some token types / modifiers.
 
@@ -224,6 +274,11 @@ When language server reports some diagnostics for a given file with `error sever
 is highlighted as an error`:
 
 ![Problem in Project View](./images/LSPProblemInProjectView.png)
+
+Since LSP4IJ 0.30.3, the `Project Errors` tab of the `Problems` window lists these errors too, with their line, for the
+open files and for the closed files that the language server reports diagnostics for. An error leaves the tab when the
+language server reports the file without it, when the file closes, and when the language server stops. A client that
+overrides `LSPDiagnosticFeature#canReportProblem` to return `false` for a file keeps its errors out of both.
 
 ## Inspections
 

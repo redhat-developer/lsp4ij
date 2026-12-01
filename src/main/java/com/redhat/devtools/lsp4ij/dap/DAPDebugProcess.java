@@ -12,7 +12,12 @@ package com.redhat.devtools.lsp4ij.dap;
 
 import com.intellij.execution.ExecutionResult;
 import com.intellij.execution.filters.HyperlinkInfo;
+import com.intellij.execution.process.ProcessEvent;
 import com.intellij.execution.process.ProcessHandler;
+import com.intellij.execution.process.ProcessListener;
+import com.intellij.execution.runners.ExecutionEnvironment;
+import com.intellij.execution.runners.ExecutionEnvironmentBuilder;
+import com.intellij.execution.runners.ExecutionUtil;
 import com.intellij.execution.ui.ConsoleView;
 import com.intellij.execution.ui.ConsoleViewContentType;
 import com.intellij.execution.ui.ExecutionConsole;
@@ -29,6 +34,7 @@ import com.intellij.openapi.actionSystem.Anchor;
 import com.intellij.openapi.actionSystem.Constraints;
 import com.intellij.openapi.actionSystem.DefaultActionGroup;
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.fileEditor.OpenFileDescriptor;
 import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.progress.ProgressIndicator;
@@ -116,6 +122,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
@@ -129,6 +136,9 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
      * process ends, and a custom one can read it.
      */
     public static final Key<Integer> PROGRAM_EXIT_CODE = Key.create("lsp4ij.dap.programExitCode");
+    // The 'restart' of the 'terminated' event which asked to run the configuration again, on the run configuration,
+    // which the next run of it sends as '__restart' in 'launch' or 'attach'
+    private static final Key<Object> RESTART_DATA = Key.create("lsp4ij.dap.restartData");
 
     /**
      * The ID of IntelliJ's "Step Out" action, which Step Back and Reverse Continue follow in the toolbar of the debug
@@ -207,12 +217,18 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
     private DAPClient parentClient;
     private final @NotNull DAPValueFormat valueFormat = new DAPValueFormat();
     private volatile boolean stepOnlyCurrentThread;
+    // Whether this session debugs, and not only runs, the program
+    private final boolean isDebug;
 
     public DAPDebugProcess(@NotNull DAPCommandLineState dapState,
                            @NotNull XDebugSession session,
                            @NotNull ExecutionResult executionResult,
                            boolean isDebug) {
         super(session);
+        this.isDebug = isDebug;
+        // IntelliJ offers Pause only for a debug process that says it can pause, and every debug adapter must answer
+        // the pause request, for which DAP has no capability (#2365). A run without debugging (noDebug) can't pause.
+        session.setPauseActionSupported(isDebug);
         this.sessionId = System.currentTimeMillis();
         this.dapState = dapState;
         var project = getSession().getProject();
@@ -245,6 +261,8 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
             resolvedParams = new HashMap<>();
         }
         var dapParameters = resolvedParams;
+        // Taken once, by the run that a 'terminated' event with 'restart' started
+        Object restartData = takeRestartData(dapState.getEnvironment());
 
         ProgressManager.getInstance().run(new Task.Backgroundable(project, taskTitle, true) {
 
@@ -280,9 +298,10 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
                         // 2. Connect DAP client to the DAP server by using Socket port or simple streams.
                         DebugMode debugMode = dapState.getDebugMode();
                         ServerTrace serverTrace = dapState.getServerTrace();
-                        var parameters = new HashMap<>(dapParameters);
-                        if (debugMode == DebugMode.LAUNCH) {
-                            parameters.put("noDebug", !isDebug); // standard DAP parameter
+                        var parameters = launchOrAttachArguments(dapParameters, debugMode, isDebug);
+                        if (restartData != null) {
+                            // DAP: "the value of the restart attribute of the terminated event"
+                            parameters.put("__restart", restartData);
                         }
                         parentClient = serverDescriptor.createClient(DAPDebugProcess.this, parameters, isDebug, debugMode, serverTrace, null);
                         connectToServerFuture = parentClient.connectToServer(indicator);
@@ -690,27 +709,116 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
     public void printOutput(@NotNull List<DAPOutputDecoder.Chunk> chunks,
                             @NotNull String linkText,
                             @NotNull HyperlinkInfo link) {
-        if (chunks.stream().allMatch(chunk -> chunk.text().isBlank())) {
+        printOutput(chunks, List.of(new OutputLink(linkText, link)));
+    }
+
+    /**
+     * A link after the output of a DAP server.
+     *
+     * @param text        the text of the link.
+     * @param info        what the link does when it is clicked.
+     * @param withoutText true if the link is printed after output without text too, as the value of structured output,
+     *                    which shows something of its own, and false if not, as a source location.
+     */
+    public record OutputLink(@NotNull String text, @NotNull HyperlinkInfo info, boolean withoutText) {
+
+        /**
+         * A link which output without text doesn't get, as a source location.
+         *
+         * @param text the text of the link.
+         * @param info what the link does when it is clicked.
+         */
+        public OutputLink(@NotNull String text, @NotNull HyperlinkInfo info) {
+            this(text, info, false);
+        }
+    }
+
+    /**
+     * Prints the given output of the DAP server, with the given links after it, on its last line: a source location, or
+     * the value of structured output (#2168). Output without text, such as a line end alone, gets only the links which
+     * show something of their own, as the value of structured output, and output with no text at all ends their line.
+     *
+     * @param chunks the chunks of the output.
+     * @param links  the links, in the order they are printed.
+     */
+    public void printOutput(@NotNull List<DAPOutputDecoder.Chunk> chunks, @NotNull List<OutputLink> links) {
+        boolean withoutText = chunks.stream().allMatch(chunk -> chunk.text().isBlank());
+        var printed = withoutText ? links.stream().filter(OutputLink::withoutText).toList() : links;
+        if (printed.isEmpty()) {
             printOutput(chunks);
             return;
         }
-        var last = chunks.get(chunks.size() - 1);
+        // Output with no text at all, as a line end alone, ends the line of its links
+        var text = chunks.isEmpty()
+                ? List.of(new DAPOutputDecoder.Chunk("\n", ConsoleViewContentType.NORMAL_OUTPUT))
+                : chunks;
+        var last = text.get(text.size() - 1);
         String lastText = last.text();
         String lineEnd = lastText.endsWith("\r\n") ? "\r\n" : lastText.endsWith("\n") ? "\n" : "";
         synchronized (consoleLock) {
-            chunks.subList(0, chunks.size() - 1).forEach(chunk -> printOutput(chunk.text(), chunk.contentType()));
+            text.subList(0, text.size() - 1).forEach(chunk -> printOutput(chunk.text(), chunk.contentType()));
             printOutput(lastText.substring(0, lastText.length() - lineEnd.length()), last.contentType());
-            if (!consoleLineEnded) {
-                printOutput(" ", last.contentType());
+            for (var link : printed) {
+                if (!consoleLineEnded) {
+                    printOutput(" ", last.contentType());
+                }
+                consoleLineEnded = false;
+                AppUIUtil.invokeOnEdt(() -> {
+                    var consoleView = getSession().getConsoleView();
+                    if (consoleView != null) {
+                        consoleView.printHyperlink(link.text(), link.info());
+                    }
+                });
             }
-            consoleLineEnded = false;
+            printOutput(lineEnd, last.contentType());
+        }
+    }
+
+    /**
+     * Starts a group of the output of the given DAP session in the debug console, after the output printed so far,
+     * whose last line is the header of the group: the lines which the session prints until the end of the group fold
+     * under it.
+     *
+     * @param session   the DAP session.
+     * @param collapsed true if the group starts collapsed ({@code startCollapsed}), and false otherwise.
+     */
+    public void startOutputGroup(@NotNull Object session, boolean collapsed) {
+        runOnDAPConsole(console -> console.startOutputGroup(session, collapsed));
+    }
+
+    /**
+     * Ends the innermost group of the output of the given DAP session in the debug console, after the output printed
+     * so far.
+     *
+     * @param session the DAP session.
+     */
+    public void endOutputGroup(@NotNull Object session) {
+        runOnDAPConsole(console -> console.endOutputGroup(session));
+    }
+
+    /**
+     * Runs the given prints of the output of a DAP session, and the starts and ends of its output groups among them,
+     * as one step in the order of the prints: the output of another session comes before or after them, so that a
+     * group starts after its own header.
+     *
+     * @param prints the prints and the starts and ends of output groups.
+     */
+    public void printTogether(@NotNull Runnable prints) {
+        synchronized (consoleLock) {
+            prints.run();
+        }
+    }
+
+    /**
+     * Runs the given action on the DAP console of the debug session, on the EDT, in the order of the prints.
+     */
+    private void runOnDAPConsole(@NotNull Consumer<DAPConsoleView> action) {
+        synchronized (consoleLock) {
             AppUIUtil.invokeOnEdt(() -> {
-                var consoleView = getSession().getConsoleView();
-                if (consoleView != null) {
-                    consoleView.printHyperlink(linkText, link);
+                if (getSession().getConsoleView() instanceof DAPConsoleView console) {
+                    action.accept(console);
                 }
             });
-            printOutput(lineEnd, last.contentType());
         }
     }
 
@@ -1317,6 +1425,111 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
         return parentClient != null && parentClient.isSupportsSingleThreadExecutionRequestsInSessions();
     }
 
+    /**
+     * Returns true if the session can restart its program in place: it hasn't stopped, and the DAP server of its root
+     * session supports the 'restart' request.
+     *
+     * @return true if the session can restart its program in place and false otherwise.
+     */
+    public boolean isSupportsRestartRequest() {
+        var client = parentClient;
+        return client != null && !getSession().isStopped() && client.isSupportsRestartRequest();
+    }
+
+    /**
+     * Restarts the program in the same debug session, with the 'restart' request of the DAP server of the root
+     * session, which ends or restarts the child sessions it started (#2108). The configuration is resolved again, as
+     * a new run resolves it.
+     *
+     * @return the future, completed once the DAP server has answered.
+     */
+    public @NotNull CompletableFuture<@Nullable Void> restart() {
+        var client = parentClient;
+        if (client == null) {
+            return CompletableFuture.completedFuture(null);
+        }
+        Map<String, Object> configuration;
+        try {
+            configuration = launchOrAttachArguments(dapState.getDAPParameters(), dapState.getDebugMode(), isDebug);
+        } catch (Exception e) {
+            print(DAPBundle.message("dap.session.restart.failed", e.getMessage()), ConsoleViewContentType.ERROR_OUTPUT);
+            return CompletableFuture.completedFuture(null);
+        }
+        return client.restart(configuration);
+    }
+
+    /**
+     * Runs the configuration of this debug session again, as the DAP server asks with the 'restart' attribute of its
+     * 'terminated' event (#2108): the new 'launch' or 'attach' request sends the given value as '__restart'.
+     *
+     * @param restartData the value of the 'restart' attribute of the 'terminated' event.
+     */
+    public void runAgain(@NotNull Object restartData) {
+        var environment = dapState.getEnvironment();
+        // Once the process of this run has ended, which the end of the session ends, in the tab of this run. Write-safe,
+        // as the Rerun action is: a run saves the documents first
+        var ran = new AtomicBoolean();
+        Runnable runAgain = () -> {
+            if (ran.compareAndSet(false, true)) {
+                ApplicationManager.getApplication().invokeLater(() -> {
+                    if (environment.getProject().isDisposed()) {
+                        return;
+                    }
+                    try {
+                        // The value goes with this run, not with the run configuration, which another run of it, as
+                        // the configuration allows parallel runs, could take
+                        var restarted = new ExecutionEnvironmentBuilder(environment).build();
+                        restarted.putUserData(RESTART_DATA, restartData);
+                        restarted.getRunner().execute(restarted);
+                    } catch (com.intellij.execution.ExecutionException e) {
+                        // The simple name is java.util.concurrent's in this class
+                        ExecutionUtil.handleExecutionError(environment, e);
+                    }
+                }, ModalityState.nonModal());
+            }
+        };
+        var processHandler = getProcessHandler();
+        processHandler.addProcessListener(new ProcessListener() {
+            @Override
+            public void processTerminated(@NotNull ProcessEvent event) {
+                runAgain.run();
+            }
+        });
+        // Unless it has ended before the listener was added
+        if (processHandler.isProcessTerminated()) {
+            runAgain.run();
+        }
+    }
+
+    /**
+     * Returns the value of the 'restart' attribute of the 'terminated' event which asked for the given run, and forgets
+     * it, so that a run made from this one, as Rerun makes it, doesn't send it, or null.
+     */
+    private static @Nullable Object takeRestartData(@NotNull ExecutionEnvironment environment) {
+        var restartData = environment.getUserData(RESTART_DATA);
+        environment.putUserData(RESTART_DATA, null);
+        return restartData;
+    }
+
+    /**
+     * Returns the arguments of the 'launch' or 'attach' request, which the 'restart' request sends too: the given
+     * configuration, with {@code noDebug} for a launch.
+     *
+     * @param parameters the launch or attach configuration.
+     * @param debugMode  launch or attach.
+     * @param isDebug    true if the session debugs the program, and false if it only runs it.
+     * @return the arguments of the 'launch' or 'attach' request.
+     */
+    static @NotNull Map<String, Object> launchOrAttachArguments(@NotNull Map<String, Object> parameters,
+                                                             @NotNull DebugMode debugMode,
+                                                             boolean isDebug) {
+        var configuration = new HashMap<>(parameters);
+        if (debugMode == DebugMode.LAUNCH) {
+            configuration.put("noDebug", !isDebug); // standard DAP parameter
+        }
+        return configuration;
+    }
+
     @Override
     public void registerAdditionalActions(@NotNull DefaultActionGroup leftToolbar,
                                           @NotNull DefaultActionGroup topToolbar,
@@ -1326,6 +1539,11 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
         var stepOnlyCurrentThreadAction = actionManager.getAction(DAPStepOnlyCurrentThreadAction.ID);
         if (stepOnlyCurrentThreadAction != null) {
             settings.add(stepOnlyCurrentThreadAction);
+        }
+        // Added before the capabilities are known: it shows only when the DAP server supports 'restart'
+        var restartAction = actionManager.getAction(DAPRestartSessionAction.ID);
+        if (restartAction != null) {
+            leftToolbar.add(restartAction);
         }
         // Step Back and Reverse Continue follow the steps, and are shown when the DAP server supports them
         var stepBackAction = actionManager.getAction(DAPStepBackAction.ID);

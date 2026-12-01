@@ -1,6 +1,11 @@
 import com.adarshr.gradle.testlogger.theme.ThemeType
 import com.sun.management.OperatingSystemMXBean
 import java.lang.management.ManagementFactory
+import java.nio.channels.FileChannel
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardOpenOption
+import javax.inject.Inject
 import org.jetbrains.changelog.markdownToHTML
 import org.jetbrains.intellij.platform.gradle.IntelliJPlatformType
 import org.jetbrains.intellij.platform.gradle.tasks.VerifyPluginTask.FailureLevel.*
@@ -83,6 +88,11 @@ dependencies {
             bundledModule("intellij.platform.debugger.impl.shared")
             bundledModule("intellij.platform.debugger.impl.ui")
             bundledPlugin(if (ideaVersionInt >= 263) "com.intellij.structureView" else "intellij.structureView.plugin")
+        }
+        if (ideaVersionInt >= 263) {
+            // Since 2026.3, the Problems view, whose Project Errors lists the errors of language servers, is a plugin of
+            // its own
+            bundledPlugin("com.intellij.problemsView")
         }
 
         pluginVerifier()
@@ -318,6 +328,86 @@ abstract class MachineTestForks : ValueSource<Int, ValueSourceParameters.None> {
     }
 }
 
+/**
+ * Deletes the system directories of the test sandboxes, which hold the VFS of the test IDEs, when the plugin's resources
+ * have changed since it last ran (#2362). The VFS keeps what it has read of the plugin JAR from one test run to the
+ * next, and nothing refreshes the JAR when the tests start, so after a template changes, a test reads the folders of the
+ * old one: it lists a file that the JAR no longer has, or misses one that it has. The IntelliJ Platform Gradle Plugin
+ * keeps the sandboxes outside the build directory, so clean doesn't delete them; it deletes the marker file of this
+ * task, which runs after it. The directory of a sandbox slot whose lock a test JVM holds (TestForkSandbox) is left,
+ * and the task runs again before the next test task.
+ */
+abstract class DeleteTestSystemDirectories : DefaultTask() {
+
+    init {
+        // A run that left a directory, whose slot a test JVM held, deletes its marker file, so that the next one runs
+        outputs.upToDateWhen { (it as DeleteTestSystemDirectories).marker.get().asFile.exists() }
+    }
+
+    /** When they change, the next test run starts with an empty VFS. */
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val resources: ConfigurableFileCollection
+
+    /** A sandbox for each IDE the tests have run on, each with the system directories of its slots. */
+    @get:Internal
+    abstract val sandboxContainer: DirectoryProperty
+
+    /** Lists the directories that the task deleted when it last ran. */
+    @get:OutputFile
+    abstract val marker: RegularFileProperty
+
+    @get:Inject
+    abstract val fileSystem: FileSystemOperations
+
+    @TaskAction
+    fun deleteSystemDirectories() {
+        // system-test for slot 1, and system-test-<k> for slot k
+        val systemDirectory = Regex("(system-test)(?:-(\\d+))?")
+        val container = sandboxContainer.get().asFile.toPath()
+        val systems = if (Files.isDirectory(container)) {
+            Files.walk(container, 3).use { paths ->
+                paths.filter { Files.isDirectory(it) && systemDirectory.matches(it.fileName.toString()) }.toList()
+            }
+        } else {
+            emptyList()
+        }
+        val (deleted, left) = systems.partition { system ->
+            val (base, slot) = systemDirectory.matchEntire(system.fileName.toString())!!.destructured
+            deleteUnlessHeld(system, system.resolveSibling("$base-slot${slot.ifEmpty { "1" }}.lock"))
+        }
+        val markerFile = marker.get().asFile
+        if (left.isEmpty()) {
+            markerFile.writeText(deleted.joinToString("") { "${container.relativize(it)}\n" })
+        } else {
+            markerFile.delete()
+        }
+    }
+
+    /**
+     * Deletes the system directory under the lock of its slot, so that no test JVM takes the slot meanwhile, or
+     * returns false if a test JVM holds it. The lock file is created if no test JVM has taken the slot yet.
+     */
+    private fun deleteUnlessHeld(system: Path, slotLock: Path): Boolean {
+        FileChannel.open(slotLock, StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { channel ->
+            val lock = channel.tryLock()
+            if (lock == null) {
+                logger.lifecycle("$path leaves $system, whose sandbox slot a test JVM holds: its VFS may be stale")
+                return false
+            }
+            lock.use { fileSystem.delete { delete(system) } }
+        }
+        return true
+    }
+}
+
+val deleteTestSystemDirectories = tasks.register<DeleteTestSystemDirectories>("deleteTestSystemDirectories") {
+    description = "Deletes the system directories of the test sandboxes, with their VFS, when the plugin's resources change."
+    resources.from(sourceSets.main.map { it.resources })
+    sandboxContainer = intellijPlatform.sandboxContainer
+    marker = layout.buildDirectory.file("tmp/$name/deleted.txt")
+}
+
 // With more than one fork, TestForkSandbox gives each test JVM a sandbox of its own
 val testForks = properties("testForks")
     .map { it.toIntOrNull()?.takeIf { forks -> forks >= 1 } ?: throw GradleException("-PtestForks=$it is no number of test JVMs, 1 or more") }
@@ -325,6 +415,7 @@ val testForks = properties("testForks")
     .get()
 
 tasks.withType<Test>().configureEach {
+    dependsOn(deleteTestSystemDirectories)
     useJUnitPlatform()
     environment("GRADLE_RELEASE_REPOSITORY","https://services.gradle.org/distributions")
     systemProperty("idea.log.leaked.projects.in.tests", "false")
@@ -366,6 +457,11 @@ tasks {
         // A download of the distribution that fails, as on a CI runner, is tried again after 1, 2 and 4 seconds
         retries = 3
         retryBackOffMs = 1_000
+    }
+
+    clean {
+        // Once it deleted the marker file of deleteTestSystemDirectories
+        finalizedBy(deleteTestSystemDirectories)
     }
 
     prepareTestSandbox {

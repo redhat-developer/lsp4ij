@@ -94,6 +94,7 @@ public class DebugAdapterServerView implements Disposable {
                     && isEquals(this.getDebugServerReadyPattern(), settings.getDebugServerReadyPattern())
                     && isEquals(this.getAttachAddress(), settings.getAttachAddress())
                     && isEquals(this.getAttachPort(), settings.getAttachPort())
+                    && this.isAttachStartServer() == settings.isAttachStartServer()
                     && Objects.equals(this.getMappings(), settings.getMappings())
                     && isEquals(this.getInstallerConfiguration(), settings.getInstallerConfiguration()));
         }
@@ -126,6 +127,7 @@ public class DebugAdapterServerView implements Disposable {
                         .update(null, settings.getConnectTimeout(), settings.getDebugServerReadyPattern());
                 this.setAttachAddress(settings.getAttachAddress());
                 this.setAttachPort(settings.getAttachPort());
+                this.setAttachStartServer(settings.isAttachStartServer());
                 
                 List<ServerMappingSettings> languageMappings = settings.getMappings()
                         .stream()
@@ -193,14 +195,8 @@ public class DebugAdapterServerView implements Disposable {
      * Update the proper debug adapter server from the UI fields.
      */
     public void apply() {
-        String debugAdapterServerId = debugAdapterServer.getId();
-        UserDefinedDebugAdapterServerSettings.ItemSettings settings = UserDefinedDebugAdapterServerSettings.getInstance().getSettings(debugAdapterServerId);
         if (debugAdapterServer instanceof UserDefinedDebugAdapterServerDefinition userDefinedServer) {
-            // Register settings and server definition without firing events
-            var settingsChangedEvent = UserDefinedDebugAdapterServerSettings
-                    .getInstance()
-                    .updateSettings(debugAdapterServerId, settings, false);
-            // Update user-defined language server settings
+            // Update the server definition, and its settings, without firing events
             var serverChangedEvent = DebugAdapterManager.getInstance()
                     .updateServerDefinition(
                             new DebugAdapterManager.UpdateDebugAdapterServerRequest(
@@ -217,14 +213,9 @@ public class DebugAdapterServerView implements Disposable {
                                     getLaunchConfigurations(),
                                     getAttachAddress(),
                                     getAttachPort(),
+                                    isAttachStartServer(),
                                     getInstallerConfiguration()),
                             false);
-            if (settingsChangedEvent != null) {
-                // Settings has changed, fire the event
-                UserDefinedDebugAdapterServerSettings
-                        .getInstance()
-                        .handleChanged(settingsChangedEvent);
-            }
             if (serverChangedEvent != null) {
                 // Server definition has changed, fire the event
                 DebugAdapterManager.getInstance().handleChangeEvent(serverChangedEvent);
@@ -302,6 +293,14 @@ public class DebugAdapterServerView implements Disposable {
 
     public void setAttachPort(String attachPort) {
         debugAdapterServerPanel.setAttachPort(attachPort);
+    }
+
+    public boolean isAttachStartServer() {
+        return debugAdapterServerPanel.isAttachStartServer();
+    }
+
+    public void setAttachStartServer(boolean attachStartServer) {
+        debugAdapterServerPanel.setAttachStartServer(attachStartServer);
     }
     
     public ServerTrace getServerTrace() {

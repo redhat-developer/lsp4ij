@@ -24,6 +24,7 @@ import org.eclipse.lsp4j.DocumentSymbol;
 import org.eclipse.lsp4j.Position;
 import org.eclipse.lsp4j.Range;
 import org.eclipse.lsp4j.ServerCapabilities;
+import org.eclipse.lsp4j.SymbolTag;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -97,6 +98,22 @@ public class LSPDocumentSymbolFeature extends AbstractLSPDocumentFeature {
     public @Nullable String getPresentableText(@NotNull DocumentSymbol documentSymbol,
                                                @NotNull PsiFile psiFile) {
         return documentSymbol.getName();
+    }
+
+    /**
+     * Returns true if the given document symbol is deprecated, which the Structure view strikes out: it has the tag
+     * {@link SymbolTag#Deprecated}, or the boolean {@code deprecated}, which servers still send to a client that
+     * declares no {@code tagSupport}.
+     *
+     * @param documentSymbol the symbol
+     * @param psiFile the associated PSI file
+     * @return true if the given document symbol is deprecated and false otherwise.
+     */
+    public boolean isDeprecated(@NotNull DocumentSymbol documentSymbol,
+                                @NotNull PsiFile psiFile) {
+        var tags = documentSymbol.getTags();
+        // The boolean is deprecated since LSP 3.16, in favour of the tags, which LSP4J 1.0 has
+        return tags != null && tags.contains(SymbolTag.Deprecated) || Boolean.TRUE.equals(documentSymbol.getDeprecated());
     }
 
     /**

@@ -166,6 +166,38 @@ public class FileSystemWatcherManagerTest {
     }
 
     @Test
+    public void rust_analyzer() {
+        // The watchers that rust-analyzer (2026-11-29) registers for a Cargo project once LSP4IJ announces
+        // relativePatternSupport (#2242): relative patterns, whose base URI has no trailing slash, one of them with
+        // braces, instead of absolute globs
+        String externalBaseDir = SystemInfo.isWindows ? getExternalDir().toLowerCase() : getExternalDir();
+        String baseUri = externalBaseDir.substring(0, externalBaseDir.length() - 1);
+        registerWatchers( // language=json
+                """
+                        {"watchers": [
+                            { "globPattern": { "baseUri": "%1$s", "pattern": "**/*.rs" } },
+                            { "globPattern": { "baseUri": "%1$s", "pattern": "**/Cargo.{lock,toml}" } },
+                            { "globPattern": { "baseUri": "%1$s", "pattern": "**/rust-analyzer.toml" } },
+                            { "globPattern": { "baseUri": "%1$s", "pattern": "**/*.md" } }
+                        ]}
+                        """.formatted(baseUri));
+
+        assertMatchFile(getExternalDir() + "src/main.rs");
+        assertMatchFile(getExternalDir() + "crates/core/src/lib.rs");
+        assertMatchFile(getExternalDir() + "Cargo.toml");
+        assertMatchFile(getExternalDir() + "Cargo.lock");
+        assertMatchFile(getExternalDir() + "crates/core/Cargo.toml");
+        assertMatchFile(getExternalDir() + "rust-analyzer.toml");
+        assertMatchFile(getExternalDir() + "README.md");
+
+        assertNoMatchFile(getExternalDir() + "src/main.txt");
+        assertNoMatchFile(getExternalDir() + "Cargo.json");
+        // Outside the base URI: in the current project, and in a sibling folder whose name starts with the base's
+        assertNoMatchFile(getBaseUri() + "src/main.rs");
+        assertNoMatchFile(getExternalDir().substring(0, getExternalDir().length() - 1) + "-other/src/main.rs");
+    }
+
+    @Test
     public void jdt_ls() {
         registerWatchers(// language=json
                 """

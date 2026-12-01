@@ -2,7 +2,7 @@
   "id": "camel-lsp-server",
   "name": "Camel Language Server",
   "programArgs": {
-    "default": "java -jar camel-lsp-server-XXX.jar"
+    "default": "java -jar \"$USER_HOME$/.lsp4ij/lsp/camel-lsp-server/camel-lsp-server.jar\""
   },
   "languageMappings": [
     {

@@ -104,6 +104,13 @@ Here are some useful standard [built-in macros](https://www.jetbrains.com/help/i
  * `$PROJECT_DIR$`: The root of the project where run.json is located. A project is typically a collection of files for developing and building an application such as a Maven or Node.js project.
  * `$USER_HOME$`: User home directory.
 
+LSP4IJ adds a macro of its own, since 0.30.3:
+
+ * `$ProjectLocationHash$`: the name of the project followed by a hash of its location, which IntelliJ gives each
+   project, as `lsp4ij5e3f2a1b`. Unlike `$ProjectName$`, it differs for two projects of the same name, as two checkouts
+   of a repository, so a language server can keep the data of each project in a folder of its own outside the project,
+   as the JDT Language Server template does with `-data "$USER_HOME$/.lsp4ij/lsp/jdt-ls/data/$ProjectLocationHash$"`.
+
 LSP4IJ adds placeholders of its own:
 
  * `${instanceRoot}`, in the command and the working directory: the root of the language server. With
@@ -462,6 +469,7 @@ and potential configuration.
 * [JQ Language Server](./user-defined-ls/jq-lsp.md)
 * [Julia Language Server](./user-defined-ls/julia.md)
 * [LSP Server for EOLANG](./user-defined-ls/eo-lsp-server.md) 
+* [Lua Language Server (LuaLS)](./user-defined-ls/lua-language-server.md)
 * [Luau Language Server](./user-defined-ls/luau-lsp.md)
 * [Perl Language Server](./user-defined-ls/perl-lsp.md)
 * [Ruby LSP](./user-defined-ls/ruby-lsp.md)
@@ -476,6 +484,7 @@ and potential configuration.
 * [TypeScript Language Server](./user-defined-ls/typescript-language-server.md)
 * [Vue.js Language Server](./user-defined-ls/vue-js-language-server.md)
 * [WGSL Analyzer](./user-defined-ls/wgsl-analyzer.md)
+* [Zig Language Server (ZLS)](./user-defined-ls/zls.md)
 
 If the template directory contains a `README.md` file, you can open the instructions by pressing the help icon: the
 dialog shows that button only for a template with a `README.md`. The `Server` tab also links the page of the template,

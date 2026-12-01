@@ -2,7 +2,7 @@
   "id": "sdl-lsp",
   "name": "Smart Data Lake Language Server",
   "programArgs": {
-    "default": "java -jar XXX-jar-with-dependencies.jar"
+    "default": "java -jar \"$USER_HOME$/.lsp4ij/lsp/sdl-lsp/sdl-lsp.jar\""
   },
   "fileTypeMappings": [
     {

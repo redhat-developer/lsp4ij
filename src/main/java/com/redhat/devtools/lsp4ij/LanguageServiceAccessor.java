@@ -38,6 +38,7 @@ import com.intellij.util.concurrency.AppExecutorUtil;
 import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures;
 import com.redhat.devtools.lsp4ij.console.explorer.actions.EditServerAction;
 import com.redhat.devtools.lsp4ij.internal.PsiFileCancelChecker;
+import com.redhat.devtools.lsp4ij.internal.VirtualFileCancelChecker;
 import com.redhat.devtools.lsp4ij.internal.editor.EditorFeatureManager;
 import com.redhat.devtools.lsp4ij.internal.editor.EditorFeatureType;
 import com.redhat.devtools.lsp4ij.server.LanguageServerException;
@@ -137,6 +138,19 @@ public class LanguageServiceAccessor implements Disposable {
             incrementModificationCount();
             // A changed configuration can leave an open file without an instance again
             definitionsWithoutInstanceHint.remove(event.serverDefinition);
+
+            if (event.clientConfigurationContentChanged) {
+                // The client configuration can turn the semantic tokens of the language server off, or on again: the
+                // open files ask for them again, as when the language server stops, rather than keep the colors they
+                // show until they change
+                for (var languageServer : languageServerWrappers) {
+                    for (var document : languageServer.getOpenedDocuments()) {
+                        var file = document.getFile();
+                        EditorFeatureManager.getInstance(project).refreshEditorFeature(file,
+                                EditorFeatureType.SEMANTIC_TOKENS, true, new VirtualFileCancelChecker(file));
+                    }
+                }
+            }
 
             // Restart all servers where command, working dir or mappings has changed
             // if changes doesn't come from installer.
@@ -1337,29 +1351,13 @@ public class LanguageServiceAccessor implements Disposable {
         Set<LanguageServerFileAssociation> asyncMatchedDefinitions = null;
         Set<LanguageServerFileAssociation> unmatchedMappings = null;
 
-        // look for running language servers via content-type
-        Queue<Object> languages = new LinkedList<>();
-        Set<Object> processedContentTypes = new HashSet<>();
+        // The mappings of the file's language, and then those of its file type
         Language language = LSPIJUtils.getFileLanguage(psiFile);
-        languages.add(language);
         FileType fileType = psiFile.getFileType();
-        languages.add(fileType);
-
-        while (!languages.isEmpty()) {
-            Object contentType = languages.poll();
-            if (processedContentTypes.contains(contentType)) {
-                continue;
-            }
-            Language currentLanguage = null;
-            FileType currentFileType = null;
-            if (contentType instanceof FileType) {
-                currentFileType = (FileType) contentType;
-            } else {
-                currentLanguage = (Language) contentType;
-            }
-            // Loop for server/language mapping
-            for (LanguageServerFileAssociation mapping : LanguageServersRegistry.getInstance()
-                    .findLanguageServerDefinitionFor(currentLanguage, currentFileType, psiFile.getName())) {
+        var registry = LanguageServersRegistry.getInstance();
+        for (var mappings : List.of(registry.findLanguageServerDefinitionFor(language, null, psiFile.getName()),
+                registry.findLanguageServerDefinitionFor(null, fileType, psiFile.getName()))) {
+            for (LanguageServerFileAssociation mapping : mappings) {
                 if (mapping == null || !mapping.isEnabled(project)
                         || (onlyDefinition != null && !onlyDefinition.equals(mapping.getServerDefinition()))
                         || (syncMatchedDefinitions != null && syncMatchedDefinitions.contains(mapping.getServerDefinition()))) {

@@ -20,10 +20,11 @@ if __name__ == "__main__":
 1. [install Python](https://www.python.org/downloads/). After that open a terminal and type `python`:
    ![Python command](../images/python-debugpy/python_command.png)
 
-2. Use `pip install debugpy` to install the required `debugpy package`, before you start your program with debugpy as
-   [below](#configure-the-python-file-to-rundebug-with-attach). The installer of the template runs this command too
-   when debugpy is missing, but only when a debug session starts, which is after you started your program with debugpy.
-   It needs `pip` on the PATH of your IDE.
+2. Use `python3 -m pip install debugpy` (`python -m pip install debugpy` on Windows) to install the required
+   `debugpy package` for the Python that the template's check and launch command use, before you start your program
+   with debugpy as [below](#configure-the-python-file-to-rundebug-with-attach). The installer of the template runs this
+   command too when debugpy is missing, but only when a debug session starts, which is after you started your program
+   with debugpy. It needs `python3` (`python` on Windows) on the PATH of your IDE.
 
 3. Create a test file named `test.py` with a simple Python script that includes a `main()` function printing `"hello world"`
 
@@ -51,8 +52,9 @@ if __name__ == "__main__":
 
  ![Select New server](../images/python-debugpy/select_new_server.png)
 
-As [Debugpy](https://github.com/microsoft/debugpy) DAP server is consumed with [attach request](#configure-the-python-file-to-rundebug-with-attach),
-the command is empty.
+The command, `python3 -m debugpy.adapter` (`python -m debugpy.adapter` on Windows), starts the DAP server of Debugpy for
+the [launch configuration](#launch-the-python-file). The [attach configuration](#configure-the-python-file-to-rundebug-with-attach)
+doesn't use it: it connects to a program which Debugpy already runs.
 
 8. Enable DAP server traces
 
@@ -70,6 +72,27 @@ To allows settings breakpoints to Python files, you need configure mappings in t
 As you have selected `Python - Debugpy` server, it will automatically populate the file mappings like this:
 
 ![File mappings](../images/python-debugpy/file_mappings.png)
+
+## Launch the Python file
+
+To start the Python file from the debug session, select `Launch` in the `Configuration` tab, and the `Launch Python file`
+configuration:
+
+```json
+{
+  "name": "Launch Python file",
+  "type": "python",
+  "request": "launch",
+  "program": "${file}",
+  "cwd": "${workspaceFolder}",
+  "console": "internalConsole",
+  "justMyCode": true
+}
+```
+
+The DAP server, started with the command, runs the `File` of the `Configuration` tab with the Python that runs Debugpy,
+and its output goes to the console of the debug session. To run it with another Python, as the one of a virtual
+environment, set its path as the `python` of the configuration, or start the command with it.
 
 ## Configure the Python file to run/debug with attach
 

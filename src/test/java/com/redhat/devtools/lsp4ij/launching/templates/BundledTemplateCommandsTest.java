@@ -163,8 +163,9 @@ public class BundledTemplateCommandsTest {
     void aTemplateStartsItsLanguageServerWhereItsInstallerPutsIt() throws IOException, URISyntaxException {
         var files = bundledFiles();
         List<String> problems = new ArrayList<>();
-        for (String server : List.of("clojure-lsp", "erlang-ls", "harper-ls", "jdtls", "lemminx", "luau-lsp",
-                "omnisharp-roslyn", "perl-lsp", "vscode-css-language-server", "vscode-eslint-language-server")) {
+        for (String server : List.of("camel-lsp-server", "clojure-lsp", "erlang-ls", "harper-ls", "jdt-ls", "lemminx",
+                "luau-lsp", "omnisharp-roslyn", "perl-lsp", "sdl-lsp", "vscode-css-language-server",
+                "vscode-eslint-language-server")) {
             var template = files.get("lsp/" + server + "/template.json");
             var installer = files.get("lsp/" + server + "/installer.json");
             assertNotNull(template, server);
@@ -276,10 +277,10 @@ public class BundledTemplateCommandsTest {
      * folder of its own, named after its template, as {@code ~/.lsp4ij/dap/perl-dap} for the debug adapter
      * {@code perl-dap}, and the files of the template, as its command or its initialization options, take it from
      * there: so two templates that download the same archive, as {@code perl-lsp} and {@code perl-dap}, don't share a
-     * folder, and the folder of a server is found from its template (#1960). The name is the id of the template, or its
-     * directory, as {@code jdt-ls} for the template in {@code jdtls}. Not clangd, which unpacks its archive, a folder
-     * named after the version of clangd, into {@code ~/.lsp4ij/lsp} itself (#2011). The CSS and ESLint language servers
-     * share the folder of the npm package which has both, {@code vscode-langservers-extracted} (#1960).
+     * folder, and the folder of a server is found from its template (#1960). The name is the id of the template, which
+     * names its directory too, as {@code jdt-ls}. clangd unpacks its archive, a folder named after the version of clangd,
+     * into {@code ~/.lsp4ij/lsp/clangd}. The CSS and ESLint language servers share the folder of the npm package which
+     * has both, {@code vscode-langservers-extracted} (#1960).
      */
     @Test
     void anInstallerPutsItsServerInTheFolderOfItsTemplate() throws IOException, URISyntaxException {
@@ -301,9 +302,6 @@ public class BundledTemplateCommandsTest {
             Matcher matcher = INSTALL_FOLDER.matcher(text);
             while (matcher.find()) {
                 folders.add(file + ": " + matcher.group());
-                if (template.equals("lsp/clangd")) {
-                    continue;
-                }
                 if (!kind.equals(matcher.group(1)) || matcher.group(2) == null || !names.contains(matcher.group(2))) {
                     problems.add(file + ": " + matcher.group());
                 }
@@ -311,6 +309,42 @@ public class BundledTemplateCommandsTest {
         });
         assertTrue(folders.size() > 30, "the folders of the installers and of the templates: " + folders);
         assertEquals(List.of(), problems, "install a server in ~/.lsp4ij/lsp or ~/.lsp4ij/dap, in the folder of its template");
+    }
+
+    /**
+     * No download of an installer goes into the project, as {@code $PROJECT_DIR$/.sdlb} did for sdl-lsp: a server is
+     * installed once, in {@code ~/.lsp4ij}, for every project, and no file of it shows up in a project (#1960).
+     */
+    @Test
+    void noDownloadGoesIntoTheProject() throws IOException, URISyntaxException {
+        List<String> dirs = new ArrayList<>();
+        bundledFiles().forEach((file, json) -> {
+            if (file.endsWith("/installer.json")) {
+                collectDownloadDirs(json, file, dirs);
+            }
+        });
+        assertTrue(dirs.size() > 20, "the output dirs of the downloads: " + dirs);
+        assertEquals(List.of(), dirs.stream().filter(dir -> dir.contains("$PROJECT_DIR$")).toList(),
+                "download a server into ~/.lsp4ij, not into the project");
+    }
+
+    /**
+     * Adds the {@code output.dir} of each download in the given part of an installer, as {@code file: dir}.
+     */
+    private static void collectDownloadDirs(@NotNull JsonElement json, @NotNull String file, @NotNull List<String> dirs) {
+        if (json.isJsonArray()) {
+            json.getAsJsonArray().forEach(element -> collectDownloadDirs(element, file, dirs));
+        } else if (json.isJsonObject()) {
+            json.getAsJsonObject().entrySet().forEach(entry -> {
+                if (entry.getKey().equals("download") && entry.getValue().isJsonObject()) {
+                    var output = entry.getValue().getAsJsonObject().getAsJsonObject("output");
+                    if (output != null && output.has("dir")) {
+                        dirs.add(file + ": " + output.get("dir").getAsString());
+                    }
+                }
+                collectDownloadDirs(entry.getValue(), file, dirs);
+            });
+        }
     }
 
     /**
@@ -544,7 +578,7 @@ public class BundledTemplateCommandsTest {
 
     /**
      * Returns the templates and installers of the bundled language servers and debug adapters, by their path, as
-     * {@code lsp/jdtls/installer.json}.
+     * {@code lsp/jdt-ls/installer.json}.
      */
     private static @NotNull Map<String, JsonObject> bundledFiles() throws IOException, URISyntaxException {
         Map<String, JsonObject> files = new LinkedHashMap<>();
@@ -555,7 +589,7 @@ public class BundledTemplateCommandsTest {
 
     /**
      * Returns the text of the files of the bundled language servers and debug adapters whose name matches the given
-     * regular expression, by their path, as {@code lsp/jdtls/installer.json}.
+     * regular expression, by their path, as {@code lsp/jdt-ls/installer.json}.
      */
     private static @NotNull Map<String, String> bundledTexts(@NotNull String fileNames)
             throws IOException, URISyntaxException {

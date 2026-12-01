@@ -32,7 +32,8 @@ The `Server` tab to specify the DAP server:
 
 The client connects to the DAP server with a socket when it knows a port: the port of `${port}` in the command, the one
 which the log pattern finds in the output of the DAP server, or, to attach, the `Port` of the `Attach` tab of the
-`Configuration` tab. Otherwise it talks to the DAP server over the standard input and output of its process.
+`Configuration` tab. Otherwise it talks to the DAP server over the standard input and output of its process. An attach
+that starts the DAP server (see [Attach](#attach)) connects to it as a launch does.
 
 ### Mappings tab
 
@@ -83,6 +84,20 @@ version of `node`, are the ones that run.
 > - **Precedence**: the directory's environment is applied when the process starts, after the environment variables of the run configuration, so it wins over a variable that both set.
 > - **Windows**: with a working directory, a debug adapter's command without its extension, such as `node` or `npx`, is looked up with the extensions in `PATHEXT`, as Windows does, so that the directory's `node.exe` or `npx.cmd` starts.
 > - **Tools not bundled**: LSP4IJ doesn't bundle mise or direnv. Install the tool and its IntelliJ plugin. The mise plugin customizes the processes of other plugins only with its `useMiseInAllCommandLines` setting, which is off by default.
+
+#### Attach
+
+In the `Attach` debug mode, the client sends the `DAP parameters (JSON)` of the `Attach` tab as an `attach` request.
+By default, it starts no process: it connects to a DAP server which already runs, at the `Address` and the `Port` of the
+`Attach` tab, as one that `dlv dap --listen` starts, or the debuggee of debugpy.
+
+Some debug adapters attach to the program themselves, and talk DAP only over their standard input and output, as GDB,
+edb, netcoredbg and perl-dap do. For these, check `Start the debug adapter, and send it the attach request` in the `Attach` tab: the
+attach then starts the `Command` of the `Server` tab, connects to it as a launch does, and sends it the attach request,
+with what the debug adapter attaches to, such as a process id or a node. The `Address` and the `Port` don't apply then.
+Stopping the session ends the debug adapter's process. LSP4IJ disconnects from it without asking it to terminate the
+program it attached to. The templates of these debug adapters check it, with `"attach": {"startServer": true}` (see
+[Template descriptor](#template-descriptor)).
 
 ### Installer tab
 
@@ -378,6 +393,21 @@ is suspended continues alone (`allThreadsContinued: false`), the session stays s
 selected, the selection moves to the top frame of the thread where the session is suspended, which the `Variables`
 view, the execution point, `Step` and `Resume` then follow.
 
+## Restart Debug Session
+
+When the DAP server supports the
+[Restart](https://microsoft.github.io/debug-adapter-protocol//specification.html#Requests_Restart) request
+(`supportsRestartRequest`), the toolbar of the debug session shows **Restart Debug Session**. It restarts the program in
+the same session: the DAP server ends the program and starts it again, with the configuration resolved again, and the
+session, its tab and its console stay, without a new start of the DAP server. When the DAP server can't restart the
+program, the console shows why, and the session stays as it was. The **Rerun** button still runs the configuration again
+in a new session.
+
+When the DAP server ends a session with a
+[terminated](https://microsoft.github.io/debug-adapter-protocol//specification.html#Events_Terminated) event that asks
+to restart it (`restart`), the configuration runs again, as **Rerun** does, and its `launch` or `attach` request sends
+the value of `restart` as `__restart`.
+
 ## Reset Frame
 
 When the DAP server supports the
@@ -538,14 +568,20 @@ program's standard output and error:
   colours and bold of the output, as a run console does, instead of their escape sequences. Text without a style keeps
   the colour of its category, such as red for the standard error.
 * **Groups**: the output of a group, as `console.group()` gives in JavaScript, is indented by 2 spaces per level below
-  the header of the group. A group can't be folded yet, so a group which starts collapsed (`startCollapsed`) is shown
-  expanded.
+  the header of the group, and folds under it: `...` at the end of the header line expands or collapses it. A group
+  which starts collapsed (`startCollapsed`), as `console.groupCollapsed()` gives, is folded, and stays folded while its
+  output comes, until you expand it.
 * **Telemetry**: the output of the category `telemetry`, which DAP sends to telemetry instead of the client, isn't
   shown.
 * **Source links**: when the DAP server gives the source of an output, a link after it, such as `app.js:12`, opens the
   source at that line. When the DAP server gives only a location reference (`locationReference`), the link is
   `Jump to Value Source`, which asks the DAP server where the source is when it is clicked, as long as the program
   hasn't stopped or resumed since the output.
+* **Structured output**: when the output is a value, as an object that the program logs with `console.log()` gives
+  with vscode-js-debug (`variablesReference`), a link `Show Value` after it shows the tree of the value in a popup,
+  whose children the DAP server gives as you expand them, as long as the program hasn't stopped or resumed since the
+  output: DAP keeps the value's references only until then, so the tree then says that the program has run, without
+  asking the DAP server. Structured output without text, such as a line end alone, still gets the link.
 
 ## Debugged process
 
@@ -677,14 +713,17 @@ LSP4IJ provides DAP templates that allow to initialize a given DAP server very q
   languages that LLDB debugs.
 - [Docker: Dockerfile Build Debugging](./user-defined-dap/buildx-dockerfile.md) which allows you to debug the build of a
   `Dockerfile`.
+- [EmmyLua Debug Adapter](./user-defined-dap/emmylua-dap.md) which allows you to debug `Lua` files.
 - [Erlang edb DAP server](./user-defined-dap/erlang-edb.md) which allows you to debug `Erlang` files.
+- [GDB](./user-defined-dap/gdb.md) which allows you to debug `Ada`, `C`, `C++` and `Fortran` files.
 - [Go Delve DAP server](./user-defined-dap/go-delve.md) which allows you to debug `Go` files.
 - [Julia DAP server](./user-defined-dap/julia.md) which allows you to debug `Julia` files.
+- [netcoredbg](./user-defined-dap/netcoredbg.md) which allows you to debug `C#`, `F#` and `Visual Basic` files.
 - [Perl DAP server](./user-defined-dap/perl-dap.md) which allows you to debug `Perl` files. 
 - [Python Debugpy DAP server](./user-defined-dap/python-debugpy.md) which allows you to debug `Python` files.
 - [Ruby rdbg DAP server](./user-defined-dap/ruby-rdbg.md) which allows you to debug `Ruby` files.
 - [Swift DAP Server](./user-defined-dap/swift-lldb.md) which allows you to debug `Swift` files.
-- [VSCode JS Debug DAP Server](./user-defined-dap/vscode-js-debug.md) which allows you to debug `JavaScript/TypeScript` files.
+- [VSCode JS Debug DAP Server](./user-defined-dap/vscode-js-debug.md) which allows you to debug `JavaScript/TypeScript` files, in Node.js and in Chrome.
 
 To create a DAP server from a template, click `Choose template...` in the `New Debug Adapter Server` dialog, which the
 `+` of the [DAP settings](#dap-settings) and the `create a new server.` link of the [Server tab](#server-tab) open.
@@ -729,6 +768,6 @@ has these fields in its `template.json`:
 | `env`                     | the environment variables, read only with a `launch`: `variables`, an object of names and values, and `includeSystemEnvironmentVariables`, `true` to pass the IDE's environment variables too               | `includeSystemEnvironmentVariables` is `false` when `env` doesn't set it               |
 | `connectTimeout`          | the `Timeout(ms) before readiness`: above 0, the client waits this many milliseconds before it connects                                                                                                     | 0                                                                                      |
 | `debugServerReadyPattern` | the `Log pattern before proceeding`, used when `connectTimeout` isn't above 0. It can take `${address}` and `${port}`, see [LSP4IJ placeholders](#lsp4ij-placeholders)                                    | none                                                                                   |
-| `attach`                  | the `address` and the `port` to which an attach connects: a value, or `$` and the path of a value in the attach configuration, as `$port`, or `$connect.host` in the Python Debugpy template               | none                                                                                   |
+| `attach`                  | the `address` and the `port` to which an attach connects: a value, or `$` and the path of a value in the attach configuration, as `$port`, or `$connect.host` in the Python Debugpy template. Or `startServer`: `true` to start the `launch` command for an attach too, as for a launch, and send it the attach request, for a debug adapter that attaches to the program itself (see [Attach](#attach)) | none; `startServer` is `false`                                                         |
 | `fileTypeMappings`        | the files of the DAP server, as in a [language server template](../UserDefinedLanguageServerTemplate.md#fields)                                                                                            | none                                                                                   |
 | `languageMappings`        | the files of the DAP server by IntelliJ language, as in a language server template                                                                                                                          | none                                                                                   |

@@ -1,5 +1,5 @@
 {
-  "id": "harper-ls-installer",
+  "id": "harper-ls",
   "name": "harper-ls",
   "executeOnStartServer": false,
   "properties": {

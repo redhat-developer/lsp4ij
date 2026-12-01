@@ -42,6 +42,7 @@ import com.redhat.devtools.lsp4ij.console.explorer.LanguageServerTreeNode;
 import com.redhat.devtools.lsp4ij.features.workspaceFolder.WorkspaceFolderStrategy;
 import com.redhat.devtools.lsp4ij.fixtures.LSPCodeInsightFixtureTestCase;
 import com.redhat.devtools.lsp4ij.internal.CancellationSupport;
+import com.redhat.devtools.lsp4ij.lifecycle.LanguageServerLifecycleListener;
 import com.redhat.devtools.lsp4ij.lifecycle.LanguageServerLifecycleManager;
 import com.redhat.devtools.lsp4ij.mock.MockConnectionProvider;
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServer;
@@ -57,8 +58,10 @@ import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import org.eclipse.lsp4j.MessageParams;
 import org.eclipse.lsp4j.MessageType;
 import org.eclipse.lsp4j.WorkspaceFolder;
+import org.eclipse.lsp4j.jsonrpc.MessageConsumer;
 import org.eclipse.lsp4j.jsonrpc.json.MessageJsonHandler;
 import org.eclipse.lsp4j.jsonrpc.json.StreamMessageConsumer;
+import org.eclipse.lsp4j.jsonrpc.messages.Message;
 import org.eclipse.lsp4j.jsonrpc.messages.NotificationMessage;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -72,6 +75,10 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 
 import static com.redhat.devtools.lsp4ij.console.LSPConsoleToolWindowPanel.LANGUAGE_SERVERS_TOOL_WINDOW_ID;
 
@@ -188,6 +195,50 @@ public class LanguageServerProcessNodesTest extends LSPCodeInsightFixtureTestCas
 
         assertEquals(1, rowsOf(processNode(first)));
         assertEquals(1, rowsOf(processNode(second)));
+    }
+
+    public void testAChangeBeforeTheTreeHearsOfANewProcessNodeFailsNothing() throws Exception {
+        // The tree shows the node of the first instance
+        ApplicationManager.getApplication().executeOnPooledThread(() -> first.updateStatus(ServerStatus.starting)).get();
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        assertEquals(1, rowsOf(processNode(first)));
+
+        // The node of the second instance goes after it in the model, and the tree hears of it later, on the EDT
+        ApplicationManager.getApplication().executeOnPooledThread(() -> second.updateStatus(ServerStatus.starting)).get();
+        // Meanwhile the first instance changes on the EDT, which refreshes the process nodes, as its disposal does: the
+        // tree knows only one of them, and a change of the second one failed with an IndexOutOfBoundsException, which
+        // the lifecycle manager logs as an error (#2381)
+        var errors = new CopyOnWriteArrayList<LogRecord>();
+        var handler = new Handler() {
+            @Override
+            public void publish(LogRecord logRecord) {
+                if (logRecord.getLevel() == Level.SEVERE) {
+                    errors.add(logRecord);
+                }
+            }
+
+            @Override
+            public void flush() {
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        var logger = Logger.getLogger(LanguageServerLifecycleManager.class.getName());
+        logger.addHandler(handler);
+        try {
+            first.updateStatus(ServerStatus.started);
+            PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        } finally {
+            logger.removeHandler(handler);
+        }
+        assertEquals("The errors of the refresh: " + errors.stream().map(LogRecord::getThrown).toList(), List.of(), errors);
+
+        assertEquals(1, rowsOf(processNode(first)));
+        assertEquals(1, rowsOf(processNode(second)));
+        assertEquals(ServerStatus.started, processNode(first).getServerStatus());
+        assertEquals(ServerStatus.starting, processNode(second).getServerStatus());
     }
 
     public void testAProcessNodeShowsTheFolderOfItsInstance() {
@@ -584,17 +635,49 @@ public class LanguageServerProcessNodesTest extends LSPCodeInsightFixtureTestCas
                 notifications.add(notification);
             }
         });
-        definition.cannotStart = true;
-        var failing = instance("c");
-        failing.restart();
-        PlatformTestUtil.waitWithEventsDispatching("The start must fail with a notification",
-                () -> ContainerUtil.exists(notifications, n -> "Cannot start server".equals(n.getSubtitle())), TIMEOUT);
-        var notification = ContainerUtil.find(notifications, n -> "Cannot start server".equals(n.getSubtitle()));
-        assertFalse(notification.isExpired());
+        // The failed start shows its notification, keeps it, and then reports its error. A dispose before it keeps the
+        // notification is the case of testACannotStartNotificationShownWhileItsLanguageServerIsDisposedExpires
+        List<LanguageServerWrapper> failed = new CopyOnWriteArrayList<>();
+        var lifecycleManager = LanguageServerLifecycleManager.getInstance(project);
+        var listener = new LanguageServerLifecycleListener() {
+            @Override
+            public void handleStatusChanged(@NotNull LanguageServerWrapper languageServer) {
+            }
 
-        Disposer.dispose(failing);
+            @Override
+            public void handleLSPMessage(@NotNull Message message,
+                                         @NotNull MessageConsumer messageConsumer,
+                                         @NotNull LanguageServerWrapper languageServer) {
+            }
 
-        assertTrue(notification.isExpired());
+            @Override
+            public void handleError(@NotNull LanguageServerWrapper languageServer, @NotNull Throwable exception) {
+                failed.add(languageServer);
+            }
+
+            @Override
+            public void dispose() {
+            }
+        };
+        lifecycleManager.addLanguageServerLifecycleListener(listener);
+        try {
+            definition.cannotStart = true;
+            var failing = instance("c");
+            failing.restart();
+            PlatformTestUtil.waitWithEventsDispatching(
+                    "The start must fail with a notification, which its language server keeps",
+                    () -> failed.contains(failing)
+                            && ContainerUtil.exists(notifications, n -> "Cannot start server".equals(n.getSubtitle())),
+                    TIMEOUT);
+            var notification = ContainerUtil.find(notifications, n -> "Cannot start server".equals(n.getSubtitle()));
+            assertFalse(notification.isExpired());
+
+            Disposer.dispose(failing);
+
+            assertTrue("The dispose must expire the notification", notification.isExpired());
+        } finally {
+            lifecycleManager.removeLanguageServerLifecycleListener(listener);
+        }
     }
 
     public void testACannotStartNotificationShownWhileItsLanguageServerIsDisposedExpires() {

@@ -1,5 +1,5 @@
 {
-  "id": "erlang-ls-installer",
+  "id": "erlang-ls",
   "name": "erlang-ls",
   "executeOnStartServer": false,
   "properties": {

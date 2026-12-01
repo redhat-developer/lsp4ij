@@ -1,5 +1,5 @@
 {
-  "id": "wgsl-analyzer-installer",
+  "id": "wgsl-analyzer",
   "name": "wgsl-analyzer",
   "executeOnStartServer": false,
   "properties": {

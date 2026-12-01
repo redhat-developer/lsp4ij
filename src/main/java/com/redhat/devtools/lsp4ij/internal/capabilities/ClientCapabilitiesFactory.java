@@ -59,6 +59,8 @@ public class ClientCapabilitiesFactory {
         // Support for 'workspace/symbol', and 'workspaceSymbol/resolve' for a symbol whose location has no range
         var symbolCapabilities = new SymbolCapabilities();
         symbolCapabilities.setResolveSupport(new WorkspaceSymbolResolveSupportCapabilities(List.of("location.range")));
+        // A deprecated workspace symbol is struck out in Go to Symbol, see LSPWorkspaceSymbolFeature#isDeprecated
+        symbolCapabilities.setTagSupport(new SymbolTagSupportCapabilities(List.of(SymbolTag.Deprecated)));
         workspaceClientCapabilities.setSymbol(symbolCapabilities);
 
         // See https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#executeCommandClientCapabilities
@@ -78,17 +80,23 @@ public class ClientCapabilitiesFactory {
                 ResourceOperationKind.Delete,
                 ResourceOperationKind.Rename));
         // editCapabilities.setFailureHandling(FailureHandlingKind.Undo);
+        // Change annotations (LSP 3.16): the changes whose annotation needs confirmation are applied once the user
+        // confirms the changes of their label, see ChangeAnnotations
+        editCapabilities.setChangeAnnotationSupport(new WorkspaceEditChangeAnnotationSupportCapabilities(Boolean.TRUE));
         workspaceClientCapabilities.setWorkspaceEdit(editCapabilities);
 
         // See https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#didChangeWatchedFilesClientCapabilities
-        workspaceClientCapabilities.setDidChangeWatchedFiles(new DidChangeWatchedFilesCapabilities(Boolean.TRUE));
+        var didChangeWatchedFilesCapabilities = new DidChangeWatchedFilesCapabilities(Boolean.TRUE);
+        // A watcher with a RelativePattern, see FileSystemWatcherManager
+        didChangeWatchedFilesCapabilities.setRelativePatternSupport(Boolean.TRUE);
+        workspaceClientCapabilities.setDidChangeWatchedFiles(didChangeWatchedFilesCapabilities);
 
         // File operations support
         FileOperationsWorkspaceCapabilities fileOperationsWorkspaceCapabilities = new FileOperationsWorkspaceCapabilities();
         fileOperationsWorkspaceCapabilities.setDynamicRegistration(Boolean.TRUE);
-        //fileOperationsWorkspaceCapabilities.setWillCreate(Boolean.TRUE); // See https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#workspace_willCreateFiles
+        fileOperationsWorkspaceCapabilities.setWillCreate(Boolean.TRUE); // See https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#workspace_willCreateFiles
         fileOperationsWorkspaceCapabilities.setDidCreate(Boolean.TRUE); // See https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#workspace_didCreateFiles
-        //fileOperationsWorkspaceCapabilities.setWillDelete(Boolean.TRUE); // See https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#workspace_willDeleteFiles
+        fileOperationsWorkspaceCapabilities.setWillDelete(Boolean.TRUE); // See https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#workspace_willDeleteFiles
         fileOperationsWorkspaceCapabilities.setDidDelete(Boolean.TRUE); // See https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#workspace_didDeleteFiles
         fileOperationsWorkspaceCapabilities.setWillRename(Boolean.TRUE); // See https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#workspace_willRenameFiles
         fileOperationsWorkspaceCapabilities.setDidRename(Boolean.TRUE); // See https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#workspace_didRenameFiles
@@ -130,6 +138,8 @@ public class ClientCapabilitiesFactory {
         publishDiagnosticsCapabilities.setRelatedInformation(Boolean.TRUE);
         DiagnosticsTagSupport tagSupport = new DiagnosticsTagSupport(List.of(DiagnosticTag.Unnecessary, DiagnosticTag.Deprecated));
         publishDiagnosticsCapabilities.setTagSupport(tagSupport);
+        // A report for an older version of a document than the one LSP4IJ has is dropped, see OpenedDocument
+        publishDiagnosticsCapabilities.setVersionSupport(Boolean.TRUE);
         textDocumentClientCapabilities.setPublishDiagnostics(publishDiagnosticsCapabilities);
 
         // Support for 'textDocument/diagnostic'
@@ -151,10 +161,14 @@ public class ClientCapabilitiesFactory {
                 Boolean.TRUE);
         codeAction.setDataSupport(Boolean.TRUE);
         codeAction.setResolveSupport(new CodeActionResolveSupportCapabilities(List.of("edit")));
+        codeAction.setHonorsChangeAnnotations(Boolean.TRUE);
         textDocumentClientCapabilities.setCodeAction(codeAction);
 
         // Code Lens support
-        textDocumentClientCapabilities.setCodeLens(new CodeLensCapabilities(Boolean.TRUE));
+        var codeLensCapabilities = new CodeLensCapabilities(Boolean.TRUE);
+        // A code lens without a command is resolved with codeLens/resolve (LSP 3.18), see LSPCodeLensSupport
+        codeLensCapabilities.setResolveSupport(new CodeLensResolveSupportCapabilities(List.of("command")));
+        textDocumentClientCapabilities.setCodeLens(codeLensCapabilities);
 
         // Inlay Hint support
         textDocumentClientCapabilities.setInlayHint(new InlayHintCapabilities(Boolean.TRUE));
@@ -179,9 +193,18 @@ public class ClientCapabilitiesFactory {
         completionItemCapabilities.setLabelDetailsSupport(Boolean.TRUE);
         completionItemCapabilities.setPreselectSupport(Boolean.TRUE);
         completionItemCapabilities.setInsertReplaceSupport(Boolean.TRUE);
+        // A deprecated item is struck out, see LSPCompletionFeature
+        completionItemCapabilities.setTagSupport(new CompletionItemTagSupportCapabilities(List.of(CompletionItemTag.Deprecated)));
         CompletionCapabilities completionCapabilities = new CompletionCapabilities(completionItemCapabilities);
         completionCapabilities.setInsertTextMode(InsertTextMode.AdjustIndentation);
-        completionCapabilities.setCompletionList(new CompletionListCapabilities(List.of("editRange")));
+        // Each kind has an icon, see IconMapper
+        completionCapabilities.setCompletionItemKind(new CompletionItemKindCapabilities(Arrays.asList(CompletionItemKind.values())));
+        // A CompletionContext is sent with each request, see LSPCompletionSupport
+        completionCapabilities.setContextSupport(Boolean.TRUE);
+        // The defaults of a completion list that LSPCompletionContributor applies to its items; not commitCharacters,
+        // which LSP4IJ doesn't support yet (#2235)
+        completionCapabilities.setCompletionList(new CompletionListCapabilities(
+                List.of("editRange", "insertTextFormat", "insertTextMode", "data")));
         completionCapabilities.setDynamicRegistration(Boolean.TRUE);
         textDocumentClientCapabilities.setCompletion(completionCapabilities);
 
@@ -197,7 +220,11 @@ public class ClientCapabilitiesFactory {
         parameterInformationCapabilities.setLabelOffsetSupport(Boolean.TRUE);
         signatureInformationCapabilities.setParameterInformation(parameterInformationCapabilities);
         signatureInformationCapabilities.setActiveParameterSupport(Boolean.TRUE);
+        // The documentation of the current signature and parameter shows under the signature, see LSPParameterInfoHandler
+        signatureInformationCapabilities.setDocumentationFormat(List.of(MarkupKind.MARKDOWN, MarkupKind.PLAINTEXT));
         signatureHelpCapabilities.setSignatureInformation(signatureInformationCapabilities);
+        // A SignatureHelpContext is sent with each request, see LSPParameterInfoHandler
+        signatureHelpCapabilities.setContextSupport(Boolean.TRUE);
         textDocumentClientCapabilities.setSignatureHelp(signatureHelpCapabilities);
 
         // Declaration support
@@ -234,11 +261,17 @@ public class ClientCapabilitiesFactory {
                 SymbolKind.Namespace, SymbolKind.Null, SymbolKind.Number, SymbolKind.Object,
                 SymbolKind.Operator, SymbolKind.Package, SymbolKind.Property, SymbolKind.String,
                 SymbolKind.Struct, SymbolKind.TypeParameter, SymbolKind.Variable)));
+        // A deprecated document symbol is struck out in the Structure view, see LSPDocumentSymbolFeature#isDeprecated
+        documentSymbol.setTagSupport(new SymbolTagSupportCapabilities(List.of(SymbolTag.Deprecated)));
         textDocumentClientCapabilities.setDocumentSymbol(documentSymbol);
 
         // FoldingRange support
         var foldingRangeCapabilities = new FoldingRangeCapabilities();
         foldingRangeCapabilities.setDynamicRegistration(Boolean.TRUE);
+        // The collapsedText of a folding range is its placeholder, see LSPFoldingRangeBuilder
+        var foldingRangeSupportCapabilities = new FoldingRangeSupportCapabilities();
+        foldingRangeSupportCapabilities.setCollapsedText(Boolean.TRUE);
+        foldingRangeCapabilities.setFoldingRange(foldingRangeSupportCapabilities);
         textDocumentClientCapabilities.setFoldingRange(foldingRangeCapabilities);
 
         // Hover support
@@ -262,9 +295,16 @@ public class ClientCapabilitiesFactory {
         rangeFormattingCapabilities.setRangesSupport(Boolean.TRUE);
         textDocumentClientCapabilities.setRangeFormatting(rangeFormattingCapabilities);
 
+        // textDocument/onTypeFormatting, from the server capabilities only: no dynamic registration is handled
+        textDocumentClientCapabilities.setOnTypeFormatting(new OnTypeFormattingCapabilities());
+
         // textDocument/rename support
         final var renameCapabilities = new RenameCapabilities(Boolean.TRUE);
         renameCapabilities.setPrepareSupport(true);
+        // A prepareRename answered with { "defaultBehavior": true } renames the identifier at the caret, see
+        // LSPPrepareRenameSupport
+        renameCapabilities.setPrepareSupportDefaultBehavior(PrepareSupportDefaultBehavior.Identifier);
+        renameCapabilities.setHonorsChangeAnnotations(Boolean.TRUE);
         textDocumentClientCapabilities.setRename(renameCapabilities);
 
         // textDocument/semanticTokens
@@ -295,21 +335,27 @@ public class ClientCapabilitiesFactory {
                 SemanticTokenTypes.Decorator,
                 "label"
         ));
+        // The standard token modifiers: the colors use declaration, definition, readonly, static and defaultLibrary,
+        // and deprecated strikes the token through
         semanticTokensCapabilities.setTokenModifiers(List.of(
                 SemanticTokenModifiers.Declaration,
                 SemanticTokenModifiers.Definition,
                 SemanticTokenModifiers.Readonly,
-                SemanticTokenModifiers.Static
-                /*"deprecated",
-                "abstract",
-                "async",
-                "modification",
-                "documentation",
-                "defaultLibrary"*/
+                SemanticTokenModifiers.Static,
+                SemanticTokenModifiers.Deprecated,
+                SemanticTokenModifiers.Abstract,
+                SemanticTokenModifiers.Async,
+                SemanticTokenModifiers.Modification,
+                SemanticTokenModifiers.Documentation,
+                SemanticTokenModifiers.DefaultLibrary
         ));
         semanticTokensCapabilities.setMultilineTokenSupport(Boolean.TRUE);
         semanticTokensCapabilities.setServerCancelSupport(Boolean.TRUE);
-        var semanticTokensClientCapabilitiesRequests = new SemanticTokensClientCapabilitiesRequests(Boolean.TRUE, Boolean.FALSE);
+        // textDocument/semanticTokens/full, textDocument/semanticTokens/full/delta once a language server has answered
+        // with a result id, and textDocument/semanticTokens/range, for the whole file, to a language server which has
+        // semantic tokens for a range only
+        var semanticTokensClientCapabilitiesRequests = new SemanticTokensClientCapabilitiesRequests(
+                new SemanticTokensClientCapabilitiesRequestsFull(Boolean.TRUE), Boolean.TRUE);
         semanticTokensCapabilities.setFormats(List.of(TokenFormat.Relative));
         semanticTokensCapabilities.setRequests(semanticTokensClientCapabilitiesRequests);
         textDocumentClientCapabilities.setSemanticTokens(semanticTokensCapabilities);
@@ -324,9 +370,8 @@ public class ClientCapabilitiesFactory {
         // Type Hierarchy support
         textDocumentClientCapabilities.setTypeHierarchy(new TypeHierarchyCapabilities(Boolean.TRUE));
 
-        // TODO
-        // SelectionRangeCapabilities selectionRange = new SelectionRangeCapabilities();
-        // textDocumentClientCapabilities.setSelectionRange(selectionRange);
+        // textDocument/selectionRange, which a server can also register dynamically
+        textDocumentClientCapabilities.setSelectionRange(new SelectionRangeCapabilities(Boolean.TRUE));
         return textDocumentClientCapabilities;
     }
 

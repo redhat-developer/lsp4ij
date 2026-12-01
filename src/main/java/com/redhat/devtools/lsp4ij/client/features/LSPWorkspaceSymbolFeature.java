@@ -12,8 +12,14 @@ package com.redhat.devtools.lsp4ij.client.features;
 
 import com.redhat.devtools.lsp4ij.ServerStatus;
 import org.eclipse.lsp4j.ServerCapabilities;
+import org.eclipse.lsp4j.SymbolInformation;
+import org.eclipse.lsp4j.SymbolTag;
+import org.eclipse.lsp4j.WorkspaceSymbol;
 import org.jetbrains.annotations.ApiStatus;
+import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+
+import java.util.List;
 
 import static com.redhat.devtools.lsp4ij.server.capabilities.TextDocumentServerCapabilityRegistry.hasCapability;
 
@@ -34,6 +40,34 @@ public class LSPWorkspaceSymbolFeature extends AbstractLSPWorkspaceFeature {
         var serverCapabilities = getClientFeatures().getServerWrapper().getServerCapabilitiesSync();
         return serverCapabilities != null &&
                 hasCapability(serverCapabilities.getWorkspaceSymbolProvider());
+    }
+
+    /**
+     * Returns true if the given symbol of a 'workspace/symbol' answer is deprecated, which Go to Symbol strikes out: it
+     * has the tag {@link SymbolTag#Deprecated}, or the boolean {@code deprecated}, which servers still send to a client
+     * that declares no {@code tagSupport}.
+     *
+     * @param symbol the symbol.
+     * @return true if the given symbol is deprecated and false otherwise.
+     */
+    public boolean isDeprecated(@NotNull SymbolInformation symbol) {
+        // The boolean is deprecated since LSP 3.16, in favour of the tags, which LSP4J 1.0 has
+        return hasDeprecatedTag(symbol.getTags()) || Boolean.TRUE.equals(symbol.getDeprecated());
+    }
+
+    /**
+     * Returns true if the given symbol of a 'workspace/symbol' answer is deprecated, which Go to Symbol strikes out: it
+     * has the tag {@link SymbolTag#Deprecated}.
+     *
+     * @param symbol the symbol.
+     * @return true if the given symbol is deprecated and false otherwise.
+     */
+    public boolean isDeprecated(@NotNull WorkspaceSymbol symbol) {
+        return hasDeprecatedTag(symbol.getTags());
+    }
+
+    private static boolean hasDeprecatedTag(@Nullable List<SymbolTag> tags) {
+        return tags != null && tags.contains(SymbolTag.Deprecated);
     }
 
     /**

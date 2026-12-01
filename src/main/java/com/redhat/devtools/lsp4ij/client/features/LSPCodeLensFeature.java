@@ -28,6 +28,7 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Collections;
+import java.util.Objects;
 
 /**
  * LSP codeLens feature.
@@ -107,9 +108,10 @@ public class LSPCodeLensFeature extends AbstractLSPDocumentFeature {
             return null;
         }
         Command command = codeLens.getCommand();
+        String tooltip = Objects.requireNonNullElse(getTooltip(codeLens), text);
         if (!isClickable(codeLens)) {
             // Create a simple text code vision.
-            return new TextCodeVisionEntry(text, providerId, null, text, text, Collections.emptyList());
+            return new TextCodeVisionEntry(text, providerId, null, text, tooltip, Collections.emptyList());
         }
         // Code lens defines a command, create a clickable code vsion to execute the command.
         return new ClickableTextCodeVisionEntry(text, providerId, (e, editor) -> {
@@ -117,7 +119,7 @@ public class LSPCodeLensFeature extends AbstractLSPDocumentFeature {
                     .setInputEvent(e);
             UIUtil.invokeLaterIfNeeded(() -> CommandExecutor.executeCommand(context));
             return null;
-        }, null, text, text, Collections.emptyList());
+        }, null, text, tooltip, Collections.emptyList());
     }
 
     /**
@@ -145,6 +147,23 @@ public class LSPCodeLensFeature extends AbstractLSPDocumentFeature {
             return null;
         }
         return command.getTitle();
+    }
+
+    /**
+     * Returns the code vision entry tooltip from the LSP CodeLens: the tooltip of its command, or the text returned by
+     * {@link #getText(CodeLens)} when there is no command or its tooltip is missing or blank. When null is returned,
+     * the code vision entry uses its text as tooltip.
+     *
+     * @param codeLens the LSP CodeLens
+     * @return the code vision entry tooltip from the LSP CodeLens, which may be null.
+     */
+    @Nullable
+    public String getTooltip(@NotNull CodeLens codeLens) {
+        Command command = codeLens.getCommand();
+        if (command != null && StringUtils.isNotBlank(command.getTooltip())) {
+            return command.getTooltip();
+        }
+        return getText(codeLens);
     }
 
     public CodeLensCapabilityRegistry getCodeLensCapabilityRegistry() {

@@ -15,6 +15,7 @@ package com.redhat.devtools.lsp4ij;
 
 import com.google.gson.*;
 import com.intellij.ide.plugins.cl.PluginAwareClassLoader;
+import com.redhat.devtools.lsp4ij.internal.adapters.AnnotatedTextEditTypeAdapterFactory;
 import com.redhat.devtools.lsp4ij.internal.adapters.CodeLensOptionsAdapter;
 import com.redhat.devtools.lsp4ij.internal.adapters.ConfigurationTypeAdapterFactory;
 import com.redhat.devtools.lsp4ij.internal.adapters.JsonSettingsTypeAdapterFactory;
@@ -56,6 +57,10 @@ public class JSONUtils {
      * @param builder the GsonBuilder to configure
      */
     public static void configureCompatibilityAdapters(@NotNull GsonBuilder builder) {
+
+        // Read a text edit with an annotation ID as an AnnotatedTextEdit, whose change annotation can ask to confirm it.
+        // First, so that the TextDocumentEdit adapter below, which reads its text edits with this builder's Gson, has it.
+        builder.registerTypeAdapterFactory(new AnnotatedTextEditTypeAdapterFactory());
 
         // Get the original TextDocumentEdit adapter from lsp4j 1.0.0 (defined by @JsonAdapter annotation)
         // before we register our custom factory. We'll delegate to it for deserialization.

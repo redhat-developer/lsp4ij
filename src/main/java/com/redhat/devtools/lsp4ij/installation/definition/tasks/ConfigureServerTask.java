@@ -23,7 +23,7 @@ import java.util.logging.Level;
  * <pre>
  " "configureServer": {
  *   "name": "Configure jdt-ls server command",
- *   "command": "\"${output.dir}/${output.file.name}\" -configuration \"USER_HOME$/.cache/jdtls\" -data \"$PROJECT_DIR$/jdtls-data\"",
+ *   "command": "\"${output.dir}/${output.file.name}\" -configuration \"$USER_HOME$/.cache/jdtls\" -data \"$USER_HOME$/.lsp4ij/lsp/jdt-ls/data/$ProjectLocationHash$\"",
  *   "update": true
  * }
  * </pre>

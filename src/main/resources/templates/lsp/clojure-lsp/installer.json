@@ -1,5 +1,5 @@
 {
-  "id": "clojure-lsp-installer",
+  "id": "clojure-lsp",
   "name": "clojure-lsp",
   "executeOnStartServer": false,
   "properties": {

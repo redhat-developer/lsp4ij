@@ -23,6 +23,7 @@ import com.redhat.devtools.lsp4ij.internal.CompletableFutures;
 import com.redhat.devtools.lsp4ij.internal.PsiFileCancelChecker;
 import com.redhat.devtools.lsp4ij.internal.editor.EditorFeatureManager;
 import com.redhat.devtools.lsp4ij.internal.editor.EditorFeatureType;
+import org.eclipse.lsp4j.CodeActionContext;
 import org.eclipse.lsp4j.CodeActionKind;
 import org.eclipse.lsp4j.CodeActionParams;
 import org.eclipse.lsp4j.jsonrpc.messages.Either;
@@ -128,9 +129,16 @@ public class LSPIntentionCodeActionSupport extends AbstractLSPDocumentFeatureSup
                                                                              @NotNull CancellationSupport cancellationSupport) {
         // Update textDocument Uri with custom file Uri if needed
         updateTextDocumentUri(params.getTextDocument(), file, languageServer);
+        // Only the kinds of the intentions, which leave out the quick fixes, so that the server doesn't compute them
+        // again: LSP4IJ asks for them with the diagnostics, in requests of their own (#2306)
+        List<String> kinds = languageServer.getClientFeatures().getCodeActionFeature().getIntentionCodeActionKinds(file);
+        if (kinds != null && kinds.isEmpty()) {
+            return CompletableFuture.completedFuture(Collections.emptyList());
+        }
+        CodeActionParams request = kinds != null ? withKinds(params, kinds) : params;
         return cancellationSupport.execute(languageServer
                         .getTextDocumentService()
-                        .codeAction(params), languageServer, LSPRequestConstants.TEXT_DOCUMENT_CODE_ACTION)
+                        .codeAction(request), languageServer, LSPRequestConstants.TEXT_DOCUMENT_CODE_ACTION)
                 .thenApplyAsync(codeActions -> {
                     if (codeActions == null) {
                         // textDocument/codeAction may return null
@@ -141,6 +149,16 @@ public class LSPIntentionCodeActionSupport extends AbstractLSPDocumentFeatureSup
                             .map(codeAction -> new CodeActionData(codeAction, languageServer))
                             .toList();
                 });
+    }
+
+    /**
+     * Returns a copy of the given parameters which asks only for the given kinds of code actions. The given ones stay
+     * as they are: they are those of the file's previous request, for all its language servers.
+     */
+    private static @NotNull CodeActionParams withKinds(@NotNull CodeActionParams params, @NotNull List<String> kinds) {
+        var context = new CodeActionContext(params.getContext().getDiagnostics(), kinds);
+        context.setTriggerKind(params.getContext().getTriggerKind());
+        return new CodeActionParams(params.getTextDocument(), params.getRange(), context);
     }
 
     /**

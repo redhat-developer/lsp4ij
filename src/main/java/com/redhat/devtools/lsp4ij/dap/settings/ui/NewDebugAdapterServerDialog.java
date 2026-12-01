@@ -125,6 +125,7 @@ public class NewDebugAdapterServerDialog extends DialogWrapper {
         // Attach (JSON path (ex:$port))
         debugAdapterServerPanel.setAttachAddress(StringUtils.isNotBlank(template.getAttachAddress()) ? template.getAttachAddress() : "");
         debugAdapterServerPanel.setAttachPort(StringUtils.isNotBlank(template.getAttachPort()) ? template.getAttachPort() : "");
+        debugAdapterServerPanel.setAttachStartServer(template.isAttachStartServer());
 
         // Update installer
         debugAdapterServerPanel.setInstallerConfiguration(template.getInstallerConfiguration());
@@ -182,6 +183,7 @@ public class NewDebugAdapterServerDialog extends DialogWrapper {
         var mappingsPanel = debugAdapterServerPanel.getMappingsPanel();
         String attachAddress = debugAdapterServerPanel.getAttachAddress();
         String attachPort = debugAdapterServerPanel.getAttachPort();
+        boolean attachStartServer = debugAdapterServerPanel.isAttachStartServer();
         String installerConfiguration = debugAdapterServerPanel.getInstallerConfiguration();
         createdServer = new UserDefinedDebugAdapterServerDefinition(serverId,
                 serverName,
@@ -198,6 +200,7 @@ public class NewDebugAdapterServerDialog extends DialogWrapper {
         createdServer.setLaunchConfigurations(launchConfigurations);
         createdServer.setAttachAddress(attachAddress);
         createdServer.setAttachPort(attachPort);
+        createdServer.setAttachStartServer(attachStartServer);
         createdServer.setInstallerConfiguration(installerConfiguration);
         DebugAdapterManager.getInstance().addDebugAdapterServer(createdServer);
     }
