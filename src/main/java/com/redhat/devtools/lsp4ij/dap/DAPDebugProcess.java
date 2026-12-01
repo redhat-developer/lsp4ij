@@ -741,6 +741,19 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
     }
 
     /**
+     * Runs the given prints of the output of a DAP session, and the starts and ends of its output groups among them,
+     * as one step in the order of the prints: the output of another session comes before or after them, so that a
+     * group starts after its own header.
+     *
+     * @param prints the prints and the starts and ends of output groups.
+     */
+    public void printTogether(@NotNull Runnable prints) {
+        synchronized (consoleLock) {
+            prints.run();
+        }
+    }
+
+    /**
      * Runs the given action on the DAP console of the debug session, on the EDT, in the order of the prints.
      */
     private void runOnDAPConsole(@NotNull Consumer<DAPConsoleView> action) {

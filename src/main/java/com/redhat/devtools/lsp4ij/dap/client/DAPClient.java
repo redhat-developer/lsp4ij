@@ -711,23 +711,27 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
             return;
         }
         var group = args.getGroup();
-        if (group == OutputEventArgumentsGroup.END) {
-            // The group folds up to its last line, before the output of its end, at the outer level
-            debugProcess.endOutputGroup(this);
-        }
         // The groups indent the lines, whose ANSI escape sequences are then decoded
         var chunks = outputDecoder.decode(outputGroups.indent(args), args.getCategory());
         // The source location which the DAP server gives the output, if any, is a link after it, as in VS Code
         var location = DAPOutputLocation.of(this, args, epoch);
-        if (location != null) {
-            debugProcess.printOutput(chunks, location.getText(), location);
-        } else {
-            debugProcess.printOutput(chunks);
-        }
-        if (group == OutputEventArgumentsGroup.START || group == OutputEventArgumentsGroup.START_COLLAPSED) {
-            // The output is the header of the group, whose lines fold under it
-            debugProcess.startOutputGroup(this, group == OutputEventArgumentsGroup.START_COLLAPSED);
-        }
+        // In one step, which the output of another session of the tree doesn't come into: a group starts after its
+        // own header
+        debugProcess.printTogether(() -> {
+            if (group == OutputEventArgumentsGroup.END) {
+                // The group folds up to its last line, before the output of its end, at the outer level
+                debugProcess.endOutputGroup(this);
+            }
+            if (location != null) {
+                debugProcess.printOutput(chunks, location.getText(), location);
+            } else {
+                debugProcess.printOutput(chunks);
+            }
+            if (group == OutputEventArgumentsGroup.START || group == OutputEventArgumentsGroup.START_COLLAPSED) {
+                // The output is the header of the group, whose lines fold under it
+                debugProcess.startOutputGroup(this, group == OutputEventArgumentsGroup.START_COLLAPSED);
+            }
+        });
     }
 
     /**

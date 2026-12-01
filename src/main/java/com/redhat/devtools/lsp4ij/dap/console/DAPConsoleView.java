@@ -21,6 +21,7 @@ import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.editor.actions.ScrollToTheEndToolbarAction;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.util.Disposer;
 import com.intellij.psi.search.GlobalSearchScope;
 import com.redhat.devtools.lsp4ij.console.actions.AutoFoldingAction;
 import com.redhat.devtools.lsp4ij.console.actions.LSPClearConsoleAction;
@@ -333,9 +334,13 @@ public class DAPConsoleView extends ConsoleViewImpl {
 
     /**
      * Returns the editor of the console once the output printed so far is in its document, and null when the console
-     * has no editor, as before it is shown.
+     * has none, as once it is disposed. A console that isn't shown yet has no editor, which its component creates: a
+     * group then has its lines, and one that starts collapsed is folded once the console is shown.
      */
     private @Nullable Editor getEditorWithOutput() {
+        if (getEditor() == null && !Disposer.isDisposed(this)) {
+            getComponent();
+        }
         flushDeferredText();
         return getEditor();
     }
