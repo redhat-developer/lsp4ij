@@ -2,7 +2,9 @@
 
 To enable C# language support in your IDE, you can integrate [OmniSharp](https://github.com/OmniSharp/omnisharp-roslyn),
 the C# language server based on [Roslyn](https://github.com/dotnet/roslyn), by following these steps. It serves C#
-files (`*.cs`) and C# scripts (`*.csx`).
+files (`*.cs`) and C# scripts (`*.csx`). The template that LSP4IJ suggests for C# files is
+[C# Language Server (Roslyn)](./roslyn-language-server.md), the language server of Roslyn itself, which the C#
+extension of VS Code uses.
 
 ## Install the language server
 

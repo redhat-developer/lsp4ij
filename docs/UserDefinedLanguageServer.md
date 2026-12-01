@@ -454,6 +454,7 @@ and potential configuration.
 * [Ada Language Server](./user-defined-ls/ada-language-server.md)
 * [Astro Language Server](./user-defined-ls/astro-ls.md)
 * [C# Language Server (OmniSharp)](./user-defined-ls/omnisharp-roslyn.md)
+* [C# Language Server (Roslyn)](./user-defined-ls/roslyn-language-server.md)
 * [CSS Language Server](./user-defined-ls/vscode-css-language-server.md)
 * [Camel Language Server](./user-defined-ls/camel-lsp-server.md)
 * [Candor Language Server](./user-defined-ls/candor-lsp.md)

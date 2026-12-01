@@ -50,6 +50,7 @@ it up. Most templates install their language server the first time it starts.
 | [Ada Language Server](./user-defined-ls/ada-language-server.md)                                | Ada                                                        |
 | [Astro Language Server](./user-defined-ls/astro-ls.md)                                         | Astro                                                      |
 | [C# Language Server (OmniSharp)](./user-defined-ls/omnisharp-roslyn.md)                        | C#                                                         |
+| [C# Language Server (Roslyn)](./user-defined-ls/roslyn-language-server.md)                     | C#                                                         |
 | [CSS Language Server](./user-defined-ls/vscode-css-language-server.md)                         | CSS, SCSS and Less                                         |
 | [Camel Language Server](./user-defined-ls/camel-lsp-server.md)                                 | Apache Camel                                               |
 | [Candor Language Server](./user-defined-ls/candor-lsp.md)                                      | the side effects of each function                          |

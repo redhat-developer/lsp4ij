@@ -1,5 +1,7 @@
 You can use [OmniSharp](https://github.com/OmniSharp/omnisharp-roslyn), the C# language server based on
-[Roslyn](https://github.com/dotnet/roslyn), to edit C# files (`*.cs`) and C# scripts (`*.csx`).
+[Roslyn](https://github.com/dotnet/roslyn), to edit C# files (`*.cs`) and C# scripts (`*.csx`). The template that LSP4IJ
+suggests for C# files is C# Language Server (Roslyn), the language server of Roslyn itself, which the C# extension of
+VS Code uses.
 
 1. [Install the .NET SDK](https://dotnet.microsoft.com/download) 10 or later, and make sure that `dotnet` is on your
    PATH: the command starts OmniSharp with `dotnet`, and OmniSharp loads the projects with the MSBuild of the SDK.
