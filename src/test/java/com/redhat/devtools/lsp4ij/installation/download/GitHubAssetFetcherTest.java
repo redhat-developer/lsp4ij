@@ -48,7 +48,7 @@ public class GitHubAssetFetcherTest {
 
     // What the console says of a token of the LSP4IJ settings which GitHub refuses, after "(HTTP 401)"
     static final String SETTINGS_RENEWAL = ": the token is invalid or has expired. Set a valid token in Settings | "
-            + "Languages & Frameworks | Language Servers (LSP4IJ) | General, or remove it.";
+            + "Languages & Frameworks | Language Servers (LSP4IJ), tab Configuration, or remove it.";
 
     static final String RELEASES_PATH = "/repos/owner/repo/releases";
 
@@ -60,7 +60,7 @@ public class GitHubAssetFetcherTest {
 
     // What the message of the rate limit without a token says of a token, before what it raises the limit to
     static final String RAISE_LIMIT = " A GitHub token in Settings | Languages & Frameworks | Language Servers "
-            + "(LSP4IJ) | General, or in the environment variable GITHUB_TOKEN of the IDE, raises the";
+            + "(LSP4IJ), tab Configuration, or in the environment variable GITHUB_TOKEN of the IDE, raises the";
 
     // As in GitHub's documentation: the authorization request has the id of the token, not the token
     static final String SSO_URL = "https://github.com/orgs/owner/sso?authorization_request="

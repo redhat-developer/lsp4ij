@@ -17,12 +17,14 @@ import com.intellij.openapi.actionSystem.ActionUpdateThread;
 import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.options.ConfigurationException;
 import com.intellij.openapi.options.SearchableConfigurable;
 import com.intellij.openapi.project.DumbAwareAction;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.MasterDetailsComponent;
 import com.intellij.openapi.util.NlsContexts;
 import com.intellij.ui.TreeUIHelper;
+import com.intellij.ui.components.JBTabbedPane;
 import com.intellij.ui.speedSearch.SpeedSearchSupply;
 import com.intellij.util.IconUtil;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
@@ -76,6 +78,7 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
     };
 
     private boolean isTreeInitialized;
+    private final LanguageServersConfigurationTab configurationTab = new LanguageServersConfigurationTab();
 
     public LanguageServerListConfigurable(@NotNull Project project) {
         this.project = project;
@@ -89,8 +92,11 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
             initTree();
             isTreeInitialized = true;
         }
-        // The settings for all the language servers are on the child page General (LanguageServersGeneralConfigurable)
-        return super.createComponent();
+        // Two tabs: the list of language servers, and the settings for all of them (#2383)
+        var tabs = new JBTabbedPane();
+        tabs.addTab(LanguageServerBundle.message("language.servers.tab.servers"), super.createComponent());
+        tabs.addTab(LanguageServerBundle.message("language.servers.tab.configuration"), configurationTab.createComponent());
+        return tabs;
     }
 
     @Override
@@ -194,14 +200,27 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
     }
 
     @Override
+    public boolean isModified() {
+        return configurationTab.isModified() || super.isModified();
+    }
+
+    @Override
+    public void apply() throws ConfigurationException {
+        configurationTab.apply();
+        super.apply();
+    }
+
+    @Override
     public void reset() {
         reloadTree();
+        configurationTab.reset();
         super.reset();
     }
 
     @Override
     public void disposeUIResources() {
         super.disposeUIResources();
+        configurationTab.dispose();
         LanguageServersRegistry.getInstance().removeLanguageServerDefinitionListener(listener);
     }
 

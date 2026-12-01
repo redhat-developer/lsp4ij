@@ -1107,12 +1107,6 @@
                 key="language.servers"
                 instance="com.redhat.devtools.lsp4ij.settings.LanguageServerListConfigurable"/>
         <!-- The settings for all the language servers, below the page of their list (#2383) -->
-        <applicationConfigurable
-                parentId="LanguageServers"
-                id="LanguageServers.general"
-                bundle="messages.LanguageServerBundle"
-                key="language.servers.general"
-                instance="com.redhat.devtools.lsp4ij.settings.LanguageServersGeneralConfigurable"/>
         <projectService
                 id="com.redhat.devtools.lsp4ij.settings.ProjectLanguageServerSettings"
                 serviceImplementation="com.redhat.devtools.lsp4ij.settings.ProjectLanguageServerSettings"/>

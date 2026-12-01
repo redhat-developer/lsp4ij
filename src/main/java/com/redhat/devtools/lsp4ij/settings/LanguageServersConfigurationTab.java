@@ -10,13 +10,10 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.settings;
 
-import com.intellij.openapi.options.SearchableConfigurable;
 import com.intellij.openapi.util.Disposer;
-import com.intellij.openapi.util.NlsContexts;
 import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.JBUI;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
-import org.jetbrains.annotations.NonNls;
 import org.jetbrains.annotations.NotNull;
 
 import javax.swing.JComponent;
@@ -28,31 +25,15 @@ import java.awt.BorderLayout;
 import java.awt.FlowLayout;
 
 /**
- * The settings of LSP4IJ for all its language servers, in <i>Languages &amp; Frameworks | Language Servers (LSP4IJ) |
- * General</i>: the timeout of the file operations, and the GitHub token of the installers. They were at the top of the
- * page of the language servers, above their list (#2383).
+ * The tab Configuration of the page Language Servers (LSP4IJ), next to the tab Servers with the list of language
+ * servers: the settings for all of them, the file operations timeout and the GitHub token of the installers (#2383).
  */
-public class LanguageServersGeneralConfigurable implements SearchableConfigurable {
-
-    @NonNls
-    private static final String ID = "LanguageServers.general";
+final class LanguageServersConfigurationTab {
 
     private JSpinner fileOperationsTimeoutSpinner;
     private GitHubTokenField gitHubTokenField;
 
-    @Override
-    public @NotNull @NonNls String getId() {
-        return ID;
-    }
-
-    @Override
-    public @NlsContexts.ConfigurableName String getDisplayName() {
-        return LanguageServerBundle.message("language.servers.general");
-    }
-
-    @Override
-    public @NotNull JComponent createComponent() {
-        fileOperationsTimeoutSpinner = new JSpinner(
+    @NotNull JComponent createComponent() {        fileOperationsTimeoutSpinner = new JSpinner(
                 new SpinnerNumberModel(
                         LanguageServerSettings.DEFAULT_FILE_OPERATIONS_TIMEOUT,
                         0, 60000, 500));
@@ -69,15 +50,14 @@ public class LanguageServersGeneralConfigurable implements SearchableConfigurabl
                 .getPanel();
         settingsPanel.setBorder(JBUI.Borders.empty(5));
 
-        // At the top of the page
-        JPanel page = new JPanel(new BorderLayout());
-        page.add(settingsPanel, BorderLayout.NORTH);
+        // At the top of the tab
+        JPanel tab = new JPanel(new BorderLayout());
+        tab.add(settingsPanel, BorderLayout.NORTH);
         reset();
-        return page;
+        return tab;
     }
 
-    @Override
-    public boolean isModified() {
+    boolean isModified() {
         if (fileOperationsTimeoutSpinner != null
                 && (int) fileOperationsTimeoutSpinner.getValue() != GlobalLanguageServerSettings.getInstance().getFileOperationsTimeout()) {
             return true;
@@ -85,8 +65,7 @@ public class LanguageServersGeneralConfigurable implements SearchableConfigurabl
         return gitHubTokenField != null && gitHubTokenField.isModified();
     }
 
-    @Override
-    public void apply() {
+    void apply() {
         if (fileOperationsTimeoutSpinner != null) {
             GlobalLanguageServerSettings.getInstance()
                     .setFileOperationsTimeout((int) fileOperationsTimeoutSpinner.getValue());
@@ -97,8 +76,7 @@ public class LanguageServersGeneralConfigurable implements SearchableConfigurabl
         }
     }
 
-    @Override
-    public void reset() {
+    void reset() {
         if (fileOperationsTimeoutSpinner != null) {
             fileOperationsTimeoutSpinner.setValue(
                     GlobalLanguageServerSettings.getInstance().getFileOperationsTimeout());
@@ -108,8 +86,7 @@ public class LanguageServersGeneralConfigurable implements SearchableConfigurabl
         }
     }
 
-    @Override
-    public void disposeUIResources() {
+    void dispose() {
         if (gitHubTokenField != null) {
             Disposer.dispose(gitHubTokenField);
             gitHubTokenField = null;
