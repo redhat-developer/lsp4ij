@@ -998,8 +998,10 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
         var installerPanel = new InstallerPanel(builder, true, project);
         installerPanel.setCommandLineUpdater(commandLineUpdater);
         if (installerConfiguration != null) {
+            // Not once the project is closed, which the session's tab can be created just before
             ApplicationManager.getApplication()
-                    .invokeLater(() -> installerPanel.getInstallerConfigurationWidget().setText(installerConfiguration));
+                    .invokeLater(() -> installerPanel.getInstallerConfigurationWidget().setText(installerConfiguration),
+                            project.getDisposed());
         }
         if (installerOutput != null) {
             installerOutput.printTo(installerPanel);
