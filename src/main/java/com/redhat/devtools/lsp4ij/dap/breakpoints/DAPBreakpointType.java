@@ -11,6 +11,7 @@
 package com.redhat.devtools.lsp4ij.dap.breakpoints;
 
 import com.intellij.openapi.application.ReadAction;
+import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.fileEditor.FileDocumentManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.TextRange;
@@ -87,6 +88,12 @@ public class DAPBreakpointType extends DAPBreakpointTypeBase<DAPBreakpointProper
                                                                                          @NotNull XSourcePosition position) {
         VirtualFile file = position.getFile();
         int line = position.getLine();
+        // The text that the DAP server gives the locations for: an answer for an earlier one has other columns
+        var document = ReadAction.compute(() -> FileDocumentManager.getInstance().getDocument(file));
+        if (document == null) {
+            return Promises.resolvedPromise(List.of());
+        }
+        long documentStamp = document.getModificationStamp();
         var promise = new AsyncPromise<List<? extends XLineBreakpointVariant>>();
         getBreakpointLocations(project, file, line).whenComplete((answer, error) -> {
             if (error != null || answer == null) {
@@ -95,7 +102,7 @@ public class DAPBreakpointType extends DAPBreakpointTypeBase<DAPBreakpointProper
             }
             // The document is read off the thread of the answer
             ReadAction.nonBlocking(() -> {
-                        var ranges = toRanges(file, line, answer.locations());
+                        var ranges = toRanges(document, documentStamp, line, answer.locations());
                         if (ranges != null) {
                             remember(answer.session(), new LineKey(file.getUrl(), line),
                                     new Locations(ranges.documentStamp(), ranges.ranges()));
@@ -219,11 +226,12 @@ public class DAPBreakpointType extends DAPBreakpointTypeBase<DAPBreakpointProper
     }
 
     /**
-     * Returns the location ranges of the given line of the file's document, or null when it has no document or line.
+     * Returns the location ranges of the given line of the document, or null when it no longer has the line, or has
+     * changed since the locations were asked for: their columns are then those of an earlier text.
      */
-    private static @Nullable Ranges toRanges(@NotNull VirtualFile file, int line, BreakpointLocation @NotNull [] locations) {
-        var document = FileDocumentManager.getInstance().getDocument(file);
-        if (document == null || line >= document.getLineCount()) {
+    private static @Nullable Ranges toRanges(@NotNull Document document, long documentStamp, int line,
+                                             BreakpointLocation @NotNull [] locations) {
+        if (document.getModificationStamp() != documentStamp || line >= document.getLineCount()) {
             return null;
         }
         int lineStart = document.getLineStartOffset(line);

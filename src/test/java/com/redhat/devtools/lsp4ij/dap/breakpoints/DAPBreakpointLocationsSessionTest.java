@@ -11,11 +11,15 @@ import com.intellij.execution.RunManager;
 import com.intellij.execution.configurations.ConfigurationType;
 import com.intellij.execution.executors.DefaultDebugExecutor;
 import com.intellij.execution.runners.ExecutionEnvironmentBuilder;
+import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.application.WriteAction;
+import com.intellij.openapi.command.WriteCommandAction;
+import com.intellij.openapi.fileEditor.FileDocumentManager;
 import com.intellij.openapi.util.TextRange;
 import com.intellij.openapi.util.io.FileUtil;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
+import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess;
 import com.intellij.testFramework.HeavyPlatformTestCase;
 import com.intellij.testFramework.LeakHunter;
 import com.intellij.testFramework.PlatformTestUtil;
@@ -162,6 +166,35 @@ public class DAPBreakpointLocationsSessionTest extends HeavyPlatformTestCase {
         LeakHunter.checkLeak(type, DAPDebugProcess.class);
     }
 
+    public void testAnAnswerForAnEarlierTextGivesNoVariants() throws Exception {
+        debug(true);
+        var type = type();
+        var answer = new CompletableFuture<Void>();
+        server.answer = answer;
+        var document = ReadAction.compute(() -> FileDocumentManager.getInstance().getDocument(file));
+        assertNotNull(document);
+        // The file of the test is in a temporary directory, outside the project, which the edit reaches by its path and
+        // by its canonical path, which on macOS is under /private/var
+        VfsRootAccess.allowRootAccess(getTestRootDisposable(), dir.toString(), dir.toRealPath().toString());
+
+        Promise<List<? extends XLineBreakpointType<DAPBreakpointProperties>.XLineBreakpointVariant>> variants =
+                type.computeVariantsAsync(getProject(), XDebuggerUtil.getInstance().createPosition(file, 0));
+        PlatformTestUtil.waitWithEventsDispatching("the DAP server is asked for the locations",
+                () -> !server.locationRequests.isEmpty(), BOUND_SECONDS);
+        // The line changes while the answer comes: its columns are those of the earlier text
+        WriteCommandAction.runWriteCommandAction(getProject(), () -> {
+            document.insertString(0, "  ");
+            FileDocumentManager.getInstance().saveDocument(document);
+        });
+        answer.complete(null);
+        PlatformTestUtil.waitWithEventsDispatching("the variants are computed",
+                () -> variants.getState() != Promise.State.PENDING, BOUND_SECONDS);
+
+        assertEmpty(Objects.requireNonNull(variants.blockingGet(1, TimeUnit.SECONDS)));
+        assertEmpty("nor are its locations kept", type.computeVariants(getProject(),
+                XDebuggerUtil.getInstance().createPosition(file, 0)));
+    }
+
     public void testADAPServerWithoutTheRequestGivesNoVariants() throws Exception {
         debug(false);
 
@@ -216,6 +249,8 @@ public class DAPBreakpointLocationsSessionTest extends HeavyPlatformTestCase {
         private final CompletableFuture<Void> configured = new CompletableFuture<>();
         private final List<Integer> locationRequests = new CopyOnWriteArrayList<>();
         private final List<SetBreakpointsArguments> setBreakpoints = new CopyOnWriteArrayList<>();
+        // Completes when the DAP server answers the 'breakpointLocations' request
+        private volatile CompletableFuture<Void> answer = CompletableFuture.completedFuture(null);
         private volatile IDebugProtocolClient client;
 
         LocationsServer(boolean supportsBreakpointLocations) throws IOException {
@@ -266,7 +301,7 @@ public class DAPBreakpointLocationsSessionTest extends HeavyPlatformTestCase {
             response.setBreakpoints(args.getLine() == 1
                     ? new BreakpointLocation[]{location(1, 1, null), location(1, 11, 16), location(1, 23, 29)}
                     : new BreakpointLocation[]{location(args.getLine(), 1, null)});
-            return CompletableFuture.completedFuture(response);
+            return answer.thenApply(answered -> response);
         }
 
         private static @NotNull BreakpointLocation location(int line, int column, Integer endColumn) {
