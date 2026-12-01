@@ -79,8 +79,7 @@ import static com.redhat.devtools.lsp4ij.internal.CompletableFutures.awaitWithCh
  *       {@link com.intellij.codeInsight.daemon.impl.HighlightInfo}.
  *       This covers the rare race where a write action lands in the narrow window
  *       between the two stamp checks (e.g. between the document-length snapshot in
- *       {@code SemanticTokensData} and the array allocation in
- *       {@code highlightSemanticTokens}).</li>
+ *       {@code SemanticTokensData} and the one in {@code highlightSemanticTokens}).</li>
  * </ol>
  * In both cases IntelliJ will reschedule the highlighting pass and the next pass
  * will produce correct results.
@@ -103,7 +102,7 @@ public class LSPSemanticTokensHighlightVisitor implements HighlightVisitor {
     }
 
     private HighlightInfoHolder holder;
-    private LazyHighlightInfo[] lazyInfos;
+    private PsiSemanticHighlights psiHighlights;
 
     @Override
     public boolean analyze(@NotNull PsiFile file,
@@ -114,7 +113,7 @@ public class LSPSemanticTokensHighlightVisitor implements HighlightVisitor {
             return true;
         }
         try {
-            this.lazyInfos = null;
+            this.psiHighlights = null;
             this.holder = null;
             this.semanticTokens = null;
 
@@ -128,26 +127,26 @@ public class LSPSemanticTokensHighlightVisitor implements HighlightVisitor {
                     // The PsiFile must highlight without using HighlightVisitor#visit(PsiElement)
                     // e.g. TextMate or PlainText files.
                     highlightSemanticTokens(file, document, result, holder);
-                    this.lazyInfos = null;
+                    this.psiHighlights = null;
                     this.holder = null;
                 } else {
                     // The PsiFile is a custom PsiFile with proper tokenization of PsiElements;
                     // highlighting is driven by HighlightVisitor#visit(PsiElement).
-                    this.lazyInfos = highlightSemanticTokens(file, document, result, null);
+                    this.psiHighlights = highlightSemanticTokens(file, document, result, null);
                     this.holder = holder;
                 }
             }
             action.run();
         } finally {
             this.holder = null;
-            this.lazyInfos = null;
+            this.psiHighlights = null;
         }
         return true;
     }
 
     @Override
     public void visit(@NotNull PsiElement element) {
-        if (semanticTokens == null || lazyInfos == null || !semanticTokens.isEligibleForSemanticHighlighting(element)) {
+        if (semanticTokens == null || psiHighlights == null || !semanticTokens.isEligibleForSemanticHighlighting(element)) {
             // The current PsiElement must not be highlighted with semantic tokens.
             return;
         }
@@ -155,19 +154,9 @@ public class LSPSemanticTokensHighlightVisitor implements HighlightVisitor {
         if (start < 0) {
             return;
         }
-        int end = start + element.getTextLength();
-        for (int i = start; i < end && i < lazyInfos.length; i++) {
-            // The highlights of the token at this offset: its color, and the strikethrough of a deprecated token
-            for (var info = lazyInfos[i]; info != null; info = info.next()) {
-                // resolve() returns null when the stored end offset is invalid (defensive
-                // guard for the rare race described in the class Javadoc). Skip silently.
-                var highlight = info.resolve(i);
-                if (highlight != null) {
-                    holder.add(highlight);
-                }
-            }
-            lazyInfos[i] = null;
-        }
+        // The highlights of the tokens which start in the element: their colors, and the strikethrough of the
+        // deprecated ones
+        psiHighlights.addTo(holder, start, start + element.getTextLength());
     }
 
     /**
@@ -389,10 +378,10 @@ public class LSPSemanticTokensHighlightVisitor implements HighlightVisitor {
      * @param document the document of the file
      * @param result   the tokens + stamp returned by {@link #getSemanticTokens}
      * @param holder   the highlight holder, or {@code null} for the lazy (PSI-driven) path
-     * @return a {@link LazyHighlightInfo} array indexed by start offset (lazy path),
-     *         or {@code null} (direct path or stale tokens)
+     * @return the highlights of the tokens, which the visit of the PSI elements adds (lazy path), or {@code null}
+     *         (direct path or stale tokens)
      */
-    private static @Nullable LazyHighlightInfo[] highlightSemanticTokens(@NotNull PsiFile file,
+    private static @Nullable PsiSemanticHighlights highlightSemanticTokens(@NotNull PsiFile file,
                                                                          @NotNull Document document,
                                                                          @NotNull SemanticTokensResult result,
                                                                          @Nullable HighlightInfoHolder holder) {
@@ -423,34 +412,17 @@ public class LSPSemanticTokensHighlightVisitor implements HighlightVisitor {
             });
             return null;
         } else {
-            // Lazy highlight path (custom PSI files): one LazyHighlightInfo per start
-            // offset; visit() resolves them per PsiElement.
+            // Lazy highlight path (custom PSI files): the highlights of all the tokens, in the order of their start
+            // offsets; visit() adds those which start in each PsiElement.
             //
-            // The array size is snapshotted here. A write action arriving after this
+            // The document length is snapshotted here. A write action arriving after this
             // line could shrink the document; the guard in SemanticTokensData.highlight()
-            // rejects out-of-bounds tokens, and the bounds check below covers the
-            // remaining window between that snapshot and the array allocation.
-            var infos = new LazyHighlightInfo[document.getTextLength()];
-            result.data().highlight(file, document, result.tokensText(), new LazyHighlightInfo.Consumer() {
-                @Override
-                public void accept(int start, int end, TextAttributesKey colorKey) {
-                    // SemanticTokensData validated start/end against its own docLength
-                    // snapshot. This guard covers the window between that snapshot and the
-                    // infos[] allocation above.
-                    if (start < infos.length && end <= infos.length) {
-                        infos[start] = new LazyHighlightInfo(end, colorKey);
-                    }
-                }
-
-                @Override
-                public void acceptDeprecated(int start, int end) {
-                    if (start < infos.length && end <= infos.length) {
-                        // The strikethrough of the token of this offset, which keeps its color
-                        infos[start] = new LazyHighlightInfo(end, CodeInsightColors.DEPRECATED_ATTRIBUTES, infos[start]);
-                    }
-                }
-            });
-            return infos;
+            // rejects out-of-bounds tokens, and PsiSemanticHighlights covers the remaining
+            // window between that snapshot and this one.
+            var highlights = new PsiSemanticHighlights(document.getTextLength());
+            result.data().highlight(file, document, result.tokensText(), highlights);
+            highlights.sortByStart();
+            return highlights;
         }
     }
 
