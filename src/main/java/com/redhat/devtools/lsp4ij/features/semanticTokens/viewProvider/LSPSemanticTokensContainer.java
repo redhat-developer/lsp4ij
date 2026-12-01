@@ -14,6 +14,7 @@ package com.redhat.devtools.lsp4ij.features.semanticTokens.viewProvider;
 import com.intellij.openapi.util.TextRange;
 import com.intellij.psi.PsiElement;
 import com.intellij.util.ThreeState;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -153,6 +154,35 @@ interface LSPSemanticTokensContainer {
     void addSemanticToken(@NotNull TextRange textRange,
                           @Nullable String tokenType,
                           @Nullable List<String> tokenModifiers);
+
+    /**
+     * Adds the semantic tokens of an answer, as {@link #addSemanticToken} does.
+     */
+    @ApiStatus.Internal
+    @FunctionalInterface
+    interface SemanticTokenAdder {
+
+        void add(@NotNull TextRange textRange, @Nullable String tokenType, @Nullable List<String> tokenModifiers);
+
+        /**
+         * Called once all the semantic tokens of the answer are added: an adding that is cancelled before is done
+         * again by the next highlighting pass.
+         */
+        default void addedAll() {
+        }
+    }
+
+    /**
+     * Returns what adds the semantic tokens of the given answer, or null when they were added since the file last
+     * changed: a highlighting pass which shows the same answer again adds nothing (#2347).
+     *
+     * @param answer the answer, as the semantic tokens that it has, decoded.
+     * @return what adds the semantic tokens of the given answer, or null when they were added already.
+     */
+    @ApiStatus.Internal
+    default @Nullable SemanticTokenAdder semanticTokenAdder(@NotNull Object answer) {
+        return this::addSemanticToken;
+    }
 
     /**
      * Returns the effective offset for the provided element.
