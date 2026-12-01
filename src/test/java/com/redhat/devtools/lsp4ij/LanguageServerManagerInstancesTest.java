@@ -850,8 +850,9 @@ public class LanguageServerManagerInstancesTest extends LSPCodeInsightFixtureTes
                 () -> shownDiagnostics(file).contains("from b"), TIMEOUT);
         dispatchAll();
         assertEquals(List.of("from b"), shownDiagnostics(file));
-        // As when the last editor of its last document closes
-        waitForStatus(a, ServerStatus.stopped);
+        // The document that showed them, and kept a running: that a stops without it is the test of
+        // testTheInstanceThatAMovedFileLeavesStopsOnceItHasNoDocumentLeft
+        assertNull("a has no document of the file at its new place", a.getOpenedDocument(a.toUri(file)));
     }
 
     /**
