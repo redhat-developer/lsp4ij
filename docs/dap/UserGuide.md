@@ -563,6 +563,10 @@ program's standard output and error:
   source at that line. When the DAP server gives only a location reference (`locationReference`), the link is
   `Jump to Value Source`, which asks the DAP server where the source is when it is clicked, as long as the program
   hasn't stopped or resumed since the output.
+* **Structured output**: when the output is a value, as an object that the program logs with `console.log()` gives
+  with vscode-js-debug (`variablesReference`), a link `Show Value` after it shows the tree of the value in a popup,
+  whose children the DAP server gives as you expand them. When the DAP server no longer has the value, as some do once
+  the program has run, the tree shows its error.
 
 ## Debugged process
 

@@ -694,7 +694,27 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
     public void printOutput(@NotNull List<DAPOutputDecoder.Chunk> chunks,
                             @NotNull String linkText,
                             @NotNull HyperlinkInfo link) {
-        if (chunks.stream().allMatch(chunk -> chunk.text().isBlank())) {
+        printOutput(chunks, List.of(new OutputLink(linkText, link)));
+    }
+
+    /**
+     * A link after the output of a DAP server.
+     *
+     * @param text the text of the link.
+     * @param info what the link does when it is clicked.
+     */
+    public record OutputLink(@NotNull String text, @NotNull HyperlinkInfo info) {
+    }
+
+    /**
+     * Prints the given output of the DAP server, with the given links after it, on its last line: a source location, or
+     * the value of structured output (#2168).
+     *
+     * @param chunks the chunks of the output.
+     * @param links  the links, in the order they are printed.
+     */
+    public void printOutput(@NotNull List<DAPOutputDecoder.Chunk> chunks, @NotNull List<OutputLink> links) {
+        if (links.isEmpty() || chunks.stream().allMatch(chunk -> chunk.text().isBlank())) {
             printOutput(chunks);
             return;
         }
@@ -704,16 +724,18 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
         synchronized (consoleLock) {
             chunks.subList(0, chunks.size() - 1).forEach(chunk -> printOutput(chunk.text(), chunk.contentType()));
             printOutput(lastText.substring(0, lastText.length() - lineEnd.length()), last.contentType());
-            if (!consoleLineEnded) {
-                printOutput(" ", last.contentType());
-            }
-            consoleLineEnded = false;
-            AppUIUtil.invokeOnEdt(() -> {
-                var consoleView = getSession().getConsoleView();
-                if (consoleView != null) {
-                    consoleView.printHyperlink(linkText, link);
+            for (var link : links) {
+                if (!consoleLineEnded) {
+                    printOutput(" ", last.contentType());
                 }
-            });
+                consoleLineEnded = false;
+                AppUIUtil.invokeOnEdt(() -> {
+                    var consoleView = getSession().getConsoleView();
+                    if (consoleView != null) {
+                        consoleView.printHyperlink(link.text(), link.info());
+                    }
+                });
+            }
             printOutput(lineEnd, last.contentType());
         }
     }
