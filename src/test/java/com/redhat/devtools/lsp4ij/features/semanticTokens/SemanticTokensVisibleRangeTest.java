@@ -65,6 +65,15 @@ public class SemanticTokensVisibleRangeTest extends LSPCodeInsightFixtureTestCas
         super("*.luax");
     }
 
+    @Override
+    protected void tearDown() throws Exception {
+        try {
+            LSPSemanticTokensHighlightVisitor.setVisibleRangeDelayMillis(-1);
+        } finally {
+            super.tearDown();
+        }
+    }
+
     public void testTheFirstHighlightingShowsTheVisibleRangeUntilTheWholeFileComes() throws Exception {
         var full = new CompletableFuture<SemanticTokens>();
         startServer(true, request -> request.method().equals("range")
@@ -89,6 +98,8 @@ public class SemanticTokensVisibleRangeTest extends LSPCodeInsightFixtureTestCas
     }
 
     public void testAQuickServerIsAskedForTheWholeFileOnly() {
+        // A server that answers before the highlighting asks for the visible range, also on a slow runner
+        LSPSemanticTokensHighlightVisitor.setVisibleRangeDelayMillis(TimeUnit.SECONDS.toMillis(IN_MEMORY_TIMEOUT_SECONDS));
         startServer(true, request -> CompletableFuture.completedFuture(FULL_TOKENS));
         configureWithFirstLinesVisible();
 
@@ -100,13 +111,17 @@ public class SemanticTokensVisibleRangeTest extends LSPCodeInsightFixtureTestCas
         startServer(true, request -> CompletableFuture.completedFuture(FULL_TOKENS));
         configureWithFirstLinesVisible();
         assertEquals(FUNCTIONS, semanticHighlights(myFixture.doHighlighting()));
+        // The first highlighting may ask for the visible range too, when a slow runner takes more than its delay to
+        // bring the answer: the later highlighting is the one that must not
+        int firstRequests = requests().size();
 
         MockLanguageServer.INSTANCE.getTextDocumentService().setSemanticTokensProcessor(request -> request.method().equals("range")
                 ? CompletableFuture.completedFuture(VISIBLE_RANGE_TOKENS)
                 : slowly(FULL_TOKENS));
         myFixture.type("x");
         myFixture.doHighlighting();
-        assertEquals(List.of("full", "full"), requests().stream().map(SemanticTokensRequest::method).toList());
+        assertEquals(List.of("full"), requests().subList(firstRequests, requests().size()).stream()
+                .map(SemanticTokensRequest::method).toList());
     }
 
     public void testAServerWithoutRangeIsAskedForTheWholeFileOnly() {

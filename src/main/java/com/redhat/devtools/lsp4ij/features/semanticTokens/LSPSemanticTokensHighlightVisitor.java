@@ -30,6 +30,7 @@ import org.eclipse.lsp4j.TextDocumentIdentifier;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.TestOnly;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -93,6 +94,9 @@ public class LSPSemanticTokensHighlightVisitor implements HighlightVisitor {
     // How long the first highlighting of a file waits for the semantic tokens of the whole file before it asks for those
     // of its visible range too, as VS Code does: a language server that answers quickly is asked once
     private static final long VISIBLE_RANGE_DELAY_MILLIS = 100;
+    // The delay that the highlighting waits: a test of a server which answers at once makes it long, as a slow runner
+    // can take more than the default to bring the answer
+    private static volatile long visibleRangeDelayMillis = VISIBLE_RANGE_DELAY_MILLIS;
 
     private @Nullable SemanticTokensData semanticTokens;
 
@@ -312,7 +316,7 @@ public class LSPSemanticTokensHighlightVisitor implements HighlightVisitor {
         // The failures are not reported here: the semantic tokens of the whole file are waited for again, as usual,
         // and those of the visible range just don't show
         var wholeFileDone = semanticTokensFuture.handle((tokens, error) -> null);
-        if (!awaitFirstDone(wholeFileDone, new CompletableFuture<>().completeOnTimeout(null, VISIBLE_RANGE_DELAY_MILLIS, TimeUnit.MILLISECONDS))
+        if (!awaitFirstDone(wholeFileDone, new CompletableFuture<>().completeOnTimeout(null, visibleRangeDelayMillis, TimeUnit.MILLISECONDS))
                 || semanticTokensFuture.isDone()) {
             return null;
         }
@@ -334,6 +338,17 @@ public class LSPSemanticTokensHighlightVisitor implements HighlightVisitor {
         semanticTokensFuture.whenComplete((tokens, error) ->
                 fileSupport.restartDaemonCodeAnalyzerForSemanticTokensRefresh(LSPFileSupport.NO_CANCELLABLE_CHECKER));
         return new SemanticTokensResult(data, modificationStamp, text);
+    }
+
+    /**
+     * Sets how long the first highlighting of a file waits for the semantic tokens of the whole file before it asks
+     * for those of its visible range, or the default with a negative value.
+     *
+     * @param millis the delay in milliseconds, or a negative value for the default.
+     */
+    @TestOnly
+    static void setVisibleRangeDelayMillis(long millis) {
+        visibleRangeDelayMillis = millis >= 0 ? millis : VISIBLE_RANGE_DELAY_MILLIS;
     }
 
     /**
