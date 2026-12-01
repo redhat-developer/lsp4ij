@@ -700,31 +700,50 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
     /**
      * A link after the output of a DAP server.
      *
-     * @param text the text of the link.
-     * @param info what the link does when it is clicked.
+     * @param text        the text of the link.
+     * @param info        what the link does when it is clicked.
+     * @param withoutText true if the link is printed after output without text too, as the value of structured output,
+     *                    which shows something of its own, and false if not, as a source location.
      */
-    public record OutputLink(@NotNull String text, @NotNull HyperlinkInfo info) {
+    public record OutputLink(@NotNull String text, @NotNull HyperlinkInfo info, boolean withoutText) {
+
+        /**
+         * A link which output without text doesn't get, as a source location.
+         *
+         * @param text the text of the link.
+         * @param info what the link does when it is clicked.
+         */
+        public OutputLink(@NotNull String text, @NotNull HyperlinkInfo info) {
+            this(text, info, false);
+        }
     }
 
     /**
      * Prints the given output of the DAP server, with the given links after it, on its last line: a source location, or
-     * the value of structured output (#2168).
+     * the value of structured output (#2168). Output without text, such as a line end alone, gets only the links which
+     * show something of their own, as the value of structured output, and output with no text at all ends their line.
      *
      * @param chunks the chunks of the output.
      * @param links  the links, in the order they are printed.
      */
     public void printOutput(@NotNull List<DAPOutputDecoder.Chunk> chunks, @NotNull List<OutputLink> links) {
-        if (links.isEmpty() || chunks.stream().allMatch(chunk -> chunk.text().isBlank())) {
+        boolean withoutText = chunks.stream().allMatch(chunk -> chunk.text().isBlank());
+        var printed = withoutText ? links.stream().filter(OutputLink::withoutText).toList() : links;
+        if (printed.isEmpty()) {
             printOutput(chunks);
             return;
         }
-        var last = chunks.get(chunks.size() - 1);
+        // Output with no text at all, as a line end alone, ends the line of its links
+        var text = chunks.isEmpty()
+                ? List.of(new DAPOutputDecoder.Chunk("\n", ConsoleViewContentType.NORMAL_OUTPUT))
+                : chunks;
+        var last = text.get(text.size() - 1);
         String lastText = last.text();
         String lineEnd = lastText.endsWith("\r\n") ? "\r\n" : lastText.endsWith("\n") ? "\n" : "";
         synchronized (consoleLock) {
-            chunks.subList(0, chunks.size() - 1).forEach(chunk -> printOutput(chunk.text(), chunk.contentType()));
+            text.subList(0, text.size() - 1).forEach(chunk -> printOutput(chunk.text(), chunk.contentType()));
             printOutput(lastText.substring(0, lastText.length() - lineEnd.length()), last.contentType());
-            for (var link : links) {
+            for (var link : printed) {
                 if (!consoleLineEnded) {
                     printOutput(" ", last.contentType());
                 }

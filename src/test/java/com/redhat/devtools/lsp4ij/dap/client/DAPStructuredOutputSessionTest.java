@@ -123,6 +123,47 @@ public class DAPStructuredOutputSessionTest extends HeavyPlatformTestCase {
         waitForConsoleLine("Object Show Value app.js:3");
     }
 
+    public void testStructuredOutputWhoseTextIsALineEndHasItsValueLink() throws Exception {
+        debug();
+
+        server.output("\n", OBJECT, null);
+        server.output("after\n", null, null);
+
+        waitForConsoleLine("after");
+        assertTrue("the value link is on the line of the output",
+                getConsoleText().lines().anyMatch("Show Value"::equals));
+        assertInstanceOf(linkAt("Show Value"), DAPOutputValueLink.class);
+    }
+
+    public void testStructuredOutputWithoutTextHasItsValueLinkOnALineOfItsOwn() throws Exception {
+        debug();
+
+        server.output("before\n", null, null);
+        server.output("", OBJECT, null);
+        server.output("after\n", null, null);
+
+        waitForConsoleLine("after");
+        var lines = getConsoleText().lines().toList();
+        int before = lines.indexOf("before");
+        assertTrue("the console shows the output before, not:\n" + getConsoleText(), before >= 0);
+        assertEquals(List.of("Show Value", "after"), lines.subList(before + 1, before + 3));
+        assertInstanceOf(linkAt("Show Value"), DAPOutputValueLink.class);
+    }
+
+    public void testStructuredOutputWhoseTextIsALineEndHasNoSourceLink() throws Exception {
+        debug();
+        var source = new Source();
+        source.setName("app.js");
+        source.setPath("/tmp/app.js");
+
+        server.output("\n", OBJECT, source);
+        server.output("after\n", null, null);
+
+        waitForConsoleLine("after");
+        assertTrue("only the value link, as output without text has no source link",
+                getConsoleText().lines().anyMatch("Show Value"::equals));
+    }
+
     /**
      * Returns the link of the console whose text is the given one.
      */
