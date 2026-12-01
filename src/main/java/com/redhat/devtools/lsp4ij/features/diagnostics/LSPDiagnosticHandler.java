@@ -13,6 +13,7 @@
  *******************************************************************************/
 package com.redhat.devtools.lsp4ij.features.diagnostics;
 
+import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.redhat.devtools.lsp4ij.LSPDocumentBase;
@@ -21,6 +22,7 @@ import com.redhat.devtools.lsp4ij.client.features.FileUriSupport;
 import org.eclipse.lsp4j.PublishDiagnosticsParams;
 import org.jetbrains.annotations.NotNull;
 
+import java.net.URI;
 import java.util.function.Consumer;
 
 /**
@@ -50,16 +52,29 @@ public class LSPDiagnosticHandler implements Consumer<PublishDiagnosticsParams> 
         if (project.isDisposed()) {
             return;
         }
-        VirtualFile file = FileUriSupport.findFileByUri(params.getUri(), languageServerWrapper.getClientFeatures());
-        if (file == null) {
+        var clientFeatures = languageServerWrapper.getClientFeatures();
+        // The file of the URI and its URI in one read action, which the move of a file, a write action, can't come
+        // into: the URI is then the one that the diagnostics were published for. A move between the two would give the
+        // URI of the file's new place, and the diagnostics that the language server published for its earlier place
+        // would go to a document there, as of a language server which may not have the file at its new place
+        FileOfUri fileOfUri = ReadAction.compute(() -> {
+            VirtualFile file = FileUriSupport.findFileByUri(params.getUri(), clientFeatures);
+            URI fileUri = file != null ? FileUriSupport.getFileUri(file, clientFeatures) : null;
+            return fileUri != null ? new FileOfUri(file, fileUri) : null;
+        });
+        if (fileOfUri == null) {
             return;
         }
 
         // Update LSP diagnostic reported by the language server id
-        languageServerWrapper.updateDiagnostics(file,
+        languageServerWrapper.updateDiagnostics(fileOfUri.file(),
+                fileOfUri.uri(),
                 LSPDocumentBase.PUBLISH_DIAGNOSTIC_IDENTIFIER,
                 params.getDiagnostics(),
                 params.getVersion());
+    }
+
+    private record FileOfUri(@NotNull VirtualFile file, @NotNull URI uri) {
     }
 
 }
