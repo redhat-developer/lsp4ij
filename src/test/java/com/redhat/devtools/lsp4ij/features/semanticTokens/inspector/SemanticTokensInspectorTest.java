@@ -10,7 +10,10 @@ package com.redhat.devtools.lsp4ij.features.semanticTokens.inspector;
 import com.intellij.openapi.application.ApplicationListener;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.command.WriteCommandAction;
+import com.intellij.openapi.util.Disposer;
+import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
+import org.eclipse.lsp4j.SemanticTokensLegend;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.ArrayList;
@@ -69,6 +72,35 @@ public class SemanticTokensInspectorTest extends BasePlatformTestCase {
 
         assertEquals("0 0 3 0 1\n1 4 2 1 0\n0 3 1 0 0\n", SemanticTokensInspectorDetail.formatData(data, 10));
         assertEquals("0 0 3 0 1\n1 4 2 1 0\n\u2026 1 more tokens", SemanticTokensInspectorDetail.formatData(data, 2));
+    }
+
+    /**
+     * A new answer whose tokens give the same text, as with one more token outside the document, which has no tag, is
+     * the one whose data the inspector shows, and keeps for its file.
+     */
+    public void testANewAnswerWithTheSameTextShowsItsData() {
+        var file = myFixture.configureByText("main.txt", "abc def");
+        var document = myFixture.getEditor().getDocument();
+        var panel = new SemanticTokensInspectorToolWindowPanel(getProject());
+        Disposer.register(getTestRootDisposable(), panel);
+        var legend = new SemanticTokensLegend(List.of("keyword", "variable"), List.of());
+        var first = new SemanticTokensInspectorData(document, file,
+                tokens(new SemanticTokensHighlightInfo("keyword", List.of(), 0, 3, null)),
+                document.getText(), "server", legend, List.of(0, 0, 3, 0, 0));
+        var second = new SemanticTokensInspectorData(document, file, tokens(
+                new SemanticTokensHighlightInfo("keyword", List.of(), 0, 3, null),
+                new SemanticTokensHighlightInfo("variable", List.of(), 4, 99999, null)),
+                document.getText(), "server", legend, List.of(0, 0, 3, 0, 0, 0, 4, 99995, 1, 0));
+        var manager = SemanticTokensInspectorManager.getInstance(getProject());
+
+        manager.notify(first);
+        PlatformTestUtil.waitWithEventsDispatching("the inspector shows the first answer",
+                () -> panel.getSelectedData() == first, 10);
+        manager.notify(second);
+
+        PlatformTestUtil.waitWithEventsDispatching("the inspector shows the second answer, not:\n" + panel.getShownData(),
+                () -> panel.getSelectedData() == second
+                        && panel.getShownData().equals(SemanticTokensInspectorDetail.formatData(second.data(), SemanticTokensInspectorDetail.MAX_DATA_TOKENS)), 10);
     }
 
     public void testARefreshOfTheTextDoesNotMoveTheCaretToItsEnd() {

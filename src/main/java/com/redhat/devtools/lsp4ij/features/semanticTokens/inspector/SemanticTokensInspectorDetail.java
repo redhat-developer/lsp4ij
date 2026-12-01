@@ -21,6 +21,7 @@ import com.intellij.util.ui.JBFont;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.TestOnly;
 
 import javax.swing.*;
 import java.awt.*;
@@ -97,6 +98,14 @@ public class SemanticTokensInspectorDetail extends SimpleToolWindowPanel impleme
             dataArea.setText(text);
             dataArea.setCaretPosition(0);
         }
+    }
+
+    /**
+     * Returns the data of the answer that is shown, as text.
+     */
+    @TestOnly
+    @NotNull String getShownData() {
+        return dataArea.getText();
     }
 
     /**
