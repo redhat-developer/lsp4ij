@@ -108,8 +108,8 @@ jobs:
           fi
 
           # The newest build of each IntelliJ IDEA (IU) release that LSP4IJ supports, from pluginSinceBuild on, and that
-          # neither ci.yml, of any type, nor the job newest-release tests, such as 2025.2, 2026.1 and 2026.2. A release
-          # is its branch: 252 for 2025.2 and its patch releases. The job supported-releases tests them.
+          # neither ci.yml, of any type, nor the job newest-release tests, such as 2026.1 and 2026.2. A release is its
+          # branch: 261 for 2026.1 and its patch releases. The job supported-releases tests them.
           SINCE_BUILD=$(yq -p=props -o=yaml '.pluginSinceBuild' gradle.properties)
           CI_VERSIONS=$(DEFAULT_VERSION="$DEFAULT_VERSION" yq '
             .jobs[].strategy.matrix
@@ -225,7 +225,7 @@ jobs:
             ${{ github.workspace }}/build/jacoco/
 
   # Tests the newest build of each IntelliJ IDEA release that LSP4IJ supports and that neither ci.yml nor the job
-  # newest-release tests, such as 2025.2, 2026.1 and 2026.2. ci.yml tests the oldest supported release, 2025.3 and the
+  # newest-release tests, such as 2026.1 and 2026.2. ci.yml tests the oldest supported release, 2025.3, and the
   # newest release, which together run every version-dependent path of LSP4IJ. But the platform behaves differently in
   # the releases between them (#1300, #1636, #1648), whose users keep them after a newer release is out, when no other
   # job tests them any more.

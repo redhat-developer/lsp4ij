@@ -319,7 +319,7 @@ Here are some projects that use LSP4IJ, grouped by the protocol they use it for.
 
 ## Requirements
 
-* IntelliJ IDEA 2025.1 or more recent (LSP4IJ supports the IntelliJ releases of the last two years)
+* IntelliJ IDEA 2025.3 or more recent (LSP4IJ supports the IntelliJ releases of the last year)
 * Java JDK (or JRE) 21 or more recent
 
 ## Contributing

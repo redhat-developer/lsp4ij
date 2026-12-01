@@ -75,10 +75,8 @@ dependencies {
         // Plugin Dependencies. Uses `platformPlugins` property from the gradle.properties file for plugin from JetBrains Marketplace.
         plugins(properties("platformPlugins").map { it.split(',') })
 
-        if (ideaVersionInt >= 252) {
-            // Since 2025.2, JetBrains moved spellchecker in a new "intellij.spellchecker" module
-            bundledModule("intellij.spellchecker")
-        }
+        // Since 2025.2, JetBrains moved spellchecker in a new "intellij.spellchecker" module
+        bundledModule("intellij.spellchecker")
         if (ideaVersionInt >= 262) {
             // Since 2026.2, the debugger API is in modules of its own, and the structure view in a plugin of its own,
             // whose ID is intellij.structureView.plugin in 2026.2, and com.intellij.structureView, with the former as an
@@ -135,7 +133,7 @@ kotlin {
     }
 }
 
-// Java 21, the version of the JetBrains Runtime of IntelliJ 2025.1, the oldest supported platform, so that the built
+// Java 21, the version of the JetBrains Runtime of IntelliJ 2025.3, the oldest supported platform, so that the built
 // plugin runs there even though the toolchain uses Java 25 for the 263 platform.
 tasks.withType<JavaCompile>().configureEach {
     options.release.set(21)
@@ -146,13 +144,13 @@ tasks.withType<JavaCompile>().configureEach {
 }
 
 // Set Kotlin JVM language level to match Java compatibility. The API and language versions must not exceed the Kotlin
-// standard library that the oldest supported platform bundles (kotlin.stdlib.default.dependency=false), 2.1.10 in
-// IntelliJ 2025.1.
+// standard library that the oldest supported platform bundles (kotlin.stdlib.default.dependency=false), 2.2.20 in
+// IntelliJ 2025.3.
 tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
     compilerOptions {
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
-        apiVersion.set(org.jetbrains.kotlin.gradle.dsl.KotlinVersion.KOTLIN_2_1)
-        languageVersion.set(org.jetbrains.kotlin.gradle.dsl.KotlinVersion.KOTLIN_2_1)
+        apiVersion.set(org.jetbrains.kotlin.gradle.dsl.KotlinVersion.KOTLIN_2_2)
+        languageVersion.set(org.jetbrains.kotlin.gradle.dsl.KotlinVersion.KOTLIN_2_2)
     }
 }
 
