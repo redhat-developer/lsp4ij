@@ -7,12 +7,15 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.features.semanticTokens.inspector;
 
+import com.intellij.openapi.application.ApplicationListener;
+import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.command.WriteCommandAction;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * The semantic tokens inspector shows the tokens in the text that they were computed for, also once the document has
@@ -41,6 +44,24 @@ public class SemanticTokensInspectorTest extends BasePlatformTestCase {
                 new SemanticTokensHighlightInfo("variable", List.of(), 4, 99999, null)));
 
         assertEquals("<keyword>abc</keyword> def", format(data));
+    }
+
+    public void testTheTokensAreFormattedWithoutAWriteAction() {
+        var file = myFixture.configureByText("main.txt", "abc def");
+        var document = myFixture.getEditor().getDocument();
+        var data = new SemanticTokensInspectorData(document, file, tokens(
+                new SemanticTokensHighlightInfo("keyword", List.of(), 0, 3, null),
+                new SemanticTokensHighlightInfo("variable", List.of(), 4, 7, null)));
+        var writeActions = new AtomicInteger();
+        ApplicationManager.getApplication().addApplicationListener(new ApplicationListener() {
+            @Override
+            public void writeActionStarted(@NotNull Object action) {
+                writeActions.incrementAndGet();
+            }
+        }, getTestRootDisposable());
+
+        assertEquals("<keyword>abc</keyword> <variable>def</variable>", format(data));
+        assertEquals("a write action would cancel the highlighting passes that run", 0, writeActions.get());
     }
 
     public void testARefreshOfTheTextDoesNotMoveTheCaretToItsEnd() {

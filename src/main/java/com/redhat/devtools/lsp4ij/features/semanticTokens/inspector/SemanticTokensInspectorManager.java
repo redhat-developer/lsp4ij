@@ -10,13 +10,7 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.features.semanticTokens.inspector;
 
-import com.intellij.openapi.application.ApplicationManager;
-import com.intellij.openapi.command.WriteCommandAction;
-import com.intellij.openapi.editor.Document;
-import com.intellij.openapi.editor.impl.DocumentImpl;
 import com.intellij.openapi.project.Project;
-import com.intellij.openapi.util.Computable;
-import com.redhat.devtools.lsp4ij.LSPIJUtils;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -71,12 +65,8 @@ public class SemanticTokensInspectorManager {
             return text;
         }
         infos.sort(HIGHLIGHT_INFO_SORTER());
-        if (ApplicationManager.getApplication().isWriteAccessAllowed()) {
-            return doFormat(infos, text, showTextAttributes, showTokenType, showTokenModifiers);
-        }
-        return WriteCommandAction.runWriteCommandAction(project, (Computable<String>) () -> {
-            return doFormat(infos, text, showTextAttributes, showTokenType, showTokenModifiers);
-        });
+        // In a StringBuilder, without a write action, which would cancel the highlighting passes that run (#2349)
+        return doFormat(infos, text, showTextAttributes, showTokenType, showTokenModifiers);
     }
 
     private static @NotNull String doFormat(List<SemanticTokensHighlightInfo> infos,
@@ -84,23 +74,19 @@ public class SemanticTokensInspectorManager {
                                             boolean showTextAttributes,
                                             boolean showTokenType,
                                             boolean showTokenModifiers) {
-        Document newDocument = new DocumentImpl(text);
+        // The tags are inserted from the last token to the first, at the offsets of the text, as they were in a
+        // document
+        var formatted = new StringBuilder(text);
         for (var info : infos) {
             if (info.start() < 0 || info.start() > info.end() || info.end() > text.length()) {
                 // A token outside the text, as one with a large value from a server: nothing to show it at
                 continue;
             }
             String infoToShow = format(info, showTextAttributes, showTokenType, showTokenModifiers);
-
-            int end = info.end();
-            String endContent = "</" + infoToShow + ">";
-            LSPIJUtils.applyEdit(end, end, endContent, newDocument, -1);
-
-            int start = info.start();
-            String startContent = "<" + infoToShow + ">";
-            LSPIJUtils.applyEdit(start, start, startContent, newDocument, -1);
+            formatted.insert(info.end(), "</" + infoToShow + ">");
+            formatted.insert(info.start(), "<" + infoToShow + ">");
         }
-        return newDocument.getText();
+        return formatted.toString();
     }
 
     @Nullable
