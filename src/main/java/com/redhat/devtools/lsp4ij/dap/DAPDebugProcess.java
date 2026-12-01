@@ -208,12 +208,15 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
     private DAPClient parentClient;
     private final @NotNull DAPValueFormat valueFormat = new DAPValueFormat();
     private volatile boolean stepOnlyCurrentThread;
+    // Whether this session debugs, and not only runs, the program
+    private final boolean isDebug;
 
     public DAPDebugProcess(@NotNull DAPCommandLineState dapState,
                            @NotNull XDebugSession session,
                            @NotNull ExecutionResult executionResult,
                            boolean isDebug) {
         super(session);
+        this.isDebug = isDebug;
         // IntelliJ offers Pause only for a debug process that says it can pause, and every debug adapter must answer
         // the pause request, for which DAP has no capability (#2365). A run without debugging (noDebug) can't pause.
         session.setPauseActionSupported(isDebug);
@@ -284,10 +287,7 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
                         // 2. Connect DAP client to the DAP server by using Socket port or simple streams.
                         DebugMode debugMode = dapState.getDebugMode();
                         ServerTrace serverTrace = dapState.getServerTrace();
-                        var parameters = new HashMap<>(dapParameters);
-                        if (debugMode == DebugMode.LAUNCH) {
-                            parameters.put("noDebug", !isDebug); // standard DAP parameter
-                        }
+                        var parameters = launchOrAttachArguments(dapParameters, debugMode, isDebug);
                         parentClient = serverDescriptor.createClient(DAPDebugProcess.this, parameters, isDebug, debugMode, serverTrace, null);
                         connectToServerFuture = parentClient.connectToServer(indicator);
 
@@ -1369,6 +1369,58 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
         return parentClient != null && parentClient.isSupportsSingleThreadExecutionRequestsInSessions();
     }
 
+    /**
+     * Returns true if the session can restart its program in place: it hasn't stopped, and the DAP server of its root
+     * session supports the 'restart' request.
+     *
+     * @return true if the session can restart its program in place and false otherwise.
+     */
+    public boolean isSupportsRestartRequest() {
+        var client = parentClient;
+        return client != null && !getSession().isStopped() && client.isSupportsRestartRequest();
+    }
+
+    /**
+     * Restarts the program in the same debug session, with the 'restart' request of the DAP server of the root
+     * session, which ends or restarts the child sessions it started (#2108). The configuration is resolved again, as
+     * a new run resolves it.
+     *
+     * @return the future, completed once the DAP server has answered.
+     */
+    public @NotNull CompletableFuture<@Nullable Void> restart() {
+        var client = parentClient;
+        if (client == null) {
+            return CompletableFuture.completedFuture(null);
+        }
+        Map<String, Object> configuration;
+        try {
+            configuration = launchOrAttachArguments(dapState.getDAPParameters(), dapState.getDebugMode(), isDebug);
+        } catch (Exception e) {
+            print(DAPBundle.message("dap.session.restart.failed", e.getMessage()), ConsoleViewContentType.ERROR_OUTPUT);
+            return CompletableFuture.completedFuture(null);
+        }
+        return client.restart(configuration);
+    }
+
+    /**
+     * Returns the arguments of the 'launch' or 'attach' request, which the 'restart' request sends too: the given
+     * configuration, with {@code noDebug} for a launch.
+     *
+     * @param parameters the launch or attach configuration.
+     * @param debugMode  launch or attach.
+     * @param isDebug    true if the session debugs the program, and false if it only runs it.
+     * @return the arguments of the 'launch' or 'attach' request.
+     */
+    static @NotNull Map<String, Object> launchOrAttachArguments(@NotNull Map<String, Object> parameters,
+                                                             @NotNull DebugMode debugMode,
+                                                             boolean isDebug) {
+        var configuration = new HashMap<>(parameters);
+        if (debugMode == DebugMode.LAUNCH) {
+            configuration.put("noDebug", !isDebug); // standard DAP parameter
+        }
+        return configuration;
+    }
+
     @Override
     public void registerAdditionalActions(@NotNull DefaultActionGroup leftToolbar,
                                           @NotNull DefaultActionGroup topToolbar,
@@ -1378,6 +1430,11 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
         var stepOnlyCurrentThreadAction = actionManager.getAction(DAPStepOnlyCurrentThreadAction.ID);
         if (stepOnlyCurrentThreadAction != null) {
             settings.add(stepOnlyCurrentThreadAction);
+        }
+        // Added before the capabilities are known: it shows only when the DAP server supports 'restart'
+        var restartAction = actionManager.getAction(DAPRestartSessionAction.ID);
+        if (restartAction != null) {
+            leftToolbar.add(restartAction);
         }
         // Step Back and Reverse Continue follow the steps, and are shown when the DAP server supports them
         var stepBackAction = actionManager.getAction(DAPStepBackAction.ID);

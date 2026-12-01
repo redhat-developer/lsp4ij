@@ -51,6 +51,7 @@ import org.eclipse.lsp4j.debug.services.IDebugProtocolClient;
 import org.eclipse.lsp4j.debug.services.IDebugProtocolServer;
 import org.eclipse.lsp4j.jsonrpc.Launcher;
 import org.eclipse.lsp4j.jsonrpc.MessageConsumer;
+import org.eclipse.lsp4j.jsonrpc.RemoteEndpoint;
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseError;
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseMessage;
 
@@ -154,6 +155,8 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
     private final @NotNull ServerTrace serverTrace;
     private Future<Void> debugProtocolFuture;
     private IDebugProtocolServer debugProtocolServer;
+    // Sends the requests which LSP4J's typed arguments can't carry, as 'restart' with the configuration
+    private volatile @Nullable RemoteEndpoint remoteEndpoint;
     private @NotNull
     final List<DAPClient> childrenClient;
     // Child sessions which sent 'terminated': out of childrenClient so they get no more requests, kept to be disposed
@@ -253,6 +256,7 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
         debugProtocolFuture = debugProtocolLauncher.startListening();
         endWhenTheConnectionCloses(debugProtocolFuture);
         debugProtocolServer = debugProtocolLauncher.getRemoteProxy();
+        remoteEndpoint = debugProtocolLauncher.getRemoteEndpoint();
 
         return initialize(dapParameters, indicator);
     }
@@ -2604,6 +2608,52 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
      */
     public boolean isSupportsTerminateRequest() {
         return Boolean.TRUE.equals(getCapabilities().getSupportsTerminateRequest());
+    }
+
+    /**
+     * Returns true if the DAP server supports the 'restart' request, as its capabilities say now: a 'capabilities'
+     * event can announce it after 'initialize', as lldb-dap does.
+     *
+     * @return true if the DAP server supports the 'restart' request and false otherwise.
+     */
+    public boolean isSupportsRestartRequest() {
+        return Boolean.TRUE.equals(getCapabilities().getSupportsRestartRequest());
+    }
+
+    /**
+     * Restarts the program of this session with the 'restart' request, in the same session, with the given launch or
+     * attach configuration (#2108). The DAP server ends the program and starts it again, which the session sees as it
+     * resumes: a later 'stopped' event suspends it again. When the DAP server refuses, the session stays as it is,
+     * and the console shows why.
+     * <p>
+     * The request is sent untyped: the 'arguments' of LSP4J's {@code RestartArguments} would keep only {@code noDebug}
+     * and {@code __restart} of the configuration.
+     *
+     * @param configuration the launch or attach configuration, as 'launch' or 'attach' sends it.
+     * @return the future, completed once the DAP server has answered, and the session resumed if it must be.
+     */
+    public CompletableFuture<@Nullable Void> restart(@NotNull Map<String, Object> configuration) {
+        var endpoint = remoteEndpoint;
+        if (endpoint == null) {
+            return CompletableFuture.completedFuture(null);
+        }
+        var session = debugProcess.getSession();
+        var context = session.getSuspendContext();
+        // The values of the frames of this stop can't be set once the program restarts
+        int ended = endExecutionEpochBeforeResuming();
+        debugProcess.print(DAPBundle.message("dap.session.restarting"), ConsoleViewContentType.SYSTEM_OUTPUT);
+        var request = endpoint.request("restart", Map.of("arguments", configuration));
+        return resumeWhenAnswered(request, session, sessionChanges, context, () -> stoppedOrContinuedSince(ended),
+                error -> {
+                    resumeRefused(ended);
+                    debugProcess.print(DAPBundle.message("dap.session.restart.failed", error.getMessage()),
+                            ConsoleViewContentType.ERROR_OUTPUT);
+                }).thenRun(() -> {
+            if (!request.isCompletedExceptionally()) {
+                // A run to the cursor ends with the program it ran
+                debugProcess.getRunToCursorBreakpoint().ended();
+            }
+        });
     }
 
     /**
