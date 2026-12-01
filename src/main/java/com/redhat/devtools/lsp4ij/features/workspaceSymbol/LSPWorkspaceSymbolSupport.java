@@ -124,8 +124,9 @@ public class LSPWorkspaceSymbolSupport extends AbstractLSPWorkspaceFeatureSuppor
                         List<? extends SymbolInformation> s = symbols.getLeft();
                         for (var si : s) {
                             if (params.accept(si)) {
-                                items.add(new WorkspaceSymbolData(
-                                        si.getName(), si.getKind(), si.getLocation(), languageServer.getClientFeatures(), project));
+                                items.add(new WorkspaceSymbolData(si.getName(), si.getKind(), si.getLocation(),
+                                        languageServer.getClientFeatures().getWorkspaceSymbolFeature().isDeprecated(si),
+                                        languageServer.getClientFeatures(), project));
                             }
                         }
                     } else if (symbols.isRight()) {
@@ -173,8 +174,9 @@ public class LSPWorkspaceSymbolSupport extends AbstractLSPWorkspaceFeatureSuppor
         String name = si.getName();
         SymbolKind symbolKind = si.getKind();
         if (si.getLocation().isLeft()) {
-            return new WorkspaceSymbolData(
-                    name, symbolKind, si.getLocation().getLeft(), languageServer.getClientFeatures(), project);
+            return new WorkspaceSymbolData(name, symbolKind, si.getLocation().getLeft(),
+                    languageServer.getClientFeatures().getWorkspaceSymbolFeature().isDeprecated(si),
+                    languageServer.getClientFeatures(), project);
         }
         // The location has no range: the symbol is resolved when it is opened
         return new WorkspaceSymbolData(si, languageServer, project);

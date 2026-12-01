@@ -51,6 +51,16 @@ public class MockWorkspaceService implements WorkspaceService {
     private Function<WorkspaceDiagnosticParams, CompletableFuture<WorkspaceDiagnosticReport>> diagnosticHandler;
     private Function<WorkspaceSymbol, CompletableFuture<WorkspaceSymbol>> workspaceSymbolResolveProcessor;
     private final List<WorkspaceSymbol> workspaceSymbolResolveRequests = new CopyOnWriteArrayList<>();
+    private volatile Either<List<? extends SymbolInformation>, List<? extends WorkspaceSymbol>> workspaceSymbols;
+
+    /**
+     * Sets the answer of this server to workspace/symbol, for any query.
+     *
+     * @param symbols the symbols of the answer.
+     */
+    public void setWorkspaceSymbols(Either<List<? extends SymbolInformation>, List<? extends WorkspaceSymbol>> symbols) {
+        this.workspaceSymbols = symbols;
+    }
 
     public void setWorkspaceSymbolResolveProcessor(Function<WorkspaceSymbol, CompletableFuture<WorkspaceSymbol>> processor) {
         this.workspaceSymbolResolveProcessor = processor;
@@ -228,8 +238,9 @@ public class MockWorkspaceService implements WorkspaceService {
 	@Override
 	public CompletableFuture<Either<List<? extends SymbolInformation>, List<? extends WorkspaceSymbol>>> symbol(
 			WorkspaceSymbolParams params) {
-		// No-op
-		return null;
+		var symbols = workspaceSymbols;
+		// No-op unless the test sets the symbols
+		return symbols != null ? CompletableFuture.completedFuture(symbols) : null;
 	}
 
 	@Override

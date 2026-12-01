@@ -965,6 +965,9 @@ You can also open the `Structure` view using the `View / Tool Windows / Structur
 
 ![textDocument/documentSymbol](./images/lsp-support/textDocument_documentSymbol.gif)
 
+A deprecated symbol, with the tag `Deprecated` or the older `deprecated: true`, is struck out in the `Structure` view,
+as a deprecated Java member is. The client declares the tag with `textDocument.documentSymbol.tagSupport`.
+
 #### Breadcrumbs and Sticky Lines
 
 The IDE's `breadcrumbsInfoProvider` extension point is also implemented using [textDocument/documentSymbol](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_documentSymbol). LSP4IJ registers the extension point for all file types and languages but filters at runtime for those associated with configured language server definitions.
@@ -1057,6 +1060,10 @@ The watchers of a language server are dropped when it stops, and a restarted lan
 Here is an example with the [MicroProfile language server](https://github.com/eclipse/lsp4mp/tree/master/microprofile.ls) collecting JAX-RS endpoints:
 
 ![workspace/symbol](./images/lsp-support/workspace_symbol.gif)
+
+A deprecated symbol, with the tag `Deprecated` or, for a `SymbolInformation`, the older `deprecated: true`, is struck
+out in `Go to Symbol`, `Go to Class` and `Search Everywhere`. The client declares the tag with
+`workspace.symbol.tagSupport`.
 
 A language server which supports [workspaceSymbol/resolve](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#workspace_symbolResolve) (`resolveProvider`) can return a symbol whose location has a URI but no range, since the client declares that it resolves `location.range`. The range is then resolved when the symbol is opened.
 
