@@ -149,7 +149,10 @@ public final class ChangeAnnotations {
         for (var edit : edits) {
             var toConfirm = annotationsToConfirm(edit);
             changes(edit).forEach(change -> {
-                var annotation = toConfirm.get(change.annotationId());
+                // A change without an annotation, as of an edit without any, as another language server of a rename
+                // gives: the map of an edit without annotations takes no null key
+                var annotationId = change.annotationId();
+                var annotation = annotationId != null ? toConfirm.get(annotationId) : null;
                 if (annotation != null) {
                     var group = byLabel.computeIfAbsent(annotation.getLabel(),
                             label -> new Builder(label, new ArrayList<>(), new ArrayList<>()));

@@ -115,6 +115,16 @@ public class ChangeAnnotationsTest extends BasePlatformTestCase {
                 groups);
     }
 
+    public void testTheEditOfALanguageServerWithoutChangeAnnotationsIsGroupedWithTheOthers() {
+        // As in a rename by two language servers, one of which annotates its changes
+        var annotated = edit(Map.of("1", annotation(OUTSIDE, true)), textDocumentEdit("file:///lib/a.rs", annotated("1")));
+        var plain = new WorkspaceEdit(new ArrayList<>(List.of(textDocumentEdit("file:///src/b.rs", plain()))));
+
+        var groups = ChangeAnnotations.getGroups(List.of(annotated, plain));
+
+        assertEquals(List.of(new ChangeAnnotations.Group(OUTSIDE, null, 1, List.of("a.rs"))), groups);
+    }
+
     public void testTheChangesOfALabelThatTheUserDoesntCheckAreLeftOut() {
         var edit = edit(Map.of("1", annotation(OUTSIDE, true), "2", annotation(OUTSIDE, true),
                         "3", annotation("Generated", true), "4", annotation("Imports", false)),
