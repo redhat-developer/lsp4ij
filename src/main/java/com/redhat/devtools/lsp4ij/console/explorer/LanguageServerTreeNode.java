@@ -26,6 +26,7 @@ import org.jetbrains.annotations.Nullable;
 
 import javax.swing.*;
 import javax.swing.tree.DefaultMutableTreeNode;
+import javax.swing.tree.DefaultTreeModel;
 
 /**
  * Language server node.
@@ -34,6 +35,8 @@ public class LanguageServerTreeNode extends DefaultMutableTreeNode {
 
     private final @NotNull LanguageServerDefinition serverDefinition;
     private final @Nullable Project project;
+    // Whether a process node was inserted under this node, which the tree hasn't been told of yet. Guarded by this.
+    private boolean insertionPending;
 
     public LanguageServerTreeNode(@NotNull LanguageServerDefinition serverDefinition, @Nullable Project project) {
         this.serverDefinition = serverDefinition;
@@ -103,6 +106,41 @@ public class LanguageServerTreeNode extends DefaultMutableTreeNode {
             }
         }
         return null;
+    }
+
+    /**
+     * Inserts the given process node at its place among the process nodes, as a language server instance starts, on
+     * any thread. The tree hears of it once {@link #showInsertions(DefaultTreeModel)} runs on the EDT; until then,
+     * {@link #isInsertionPending()} is true.
+     *
+     * @param processTreeNode the process node.
+     */
+    synchronized void insertProcessNode(@NotNull LanguageServerProcessTreeNode processTreeNode) {
+        insertionPending = true;
+        insert(processTreeNode, getInsertionIndex(processTreeNode));
+    }
+
+    /**
+     * Tells the tree of the process nodes inserted so far, on the EDT. The tree reads the children again, so that a node
+     * which another thread inserted meanwhile isn't shown twice, as two insert events would show it. Under the lock,
+     * so that no node is inserted between the read and the end of {@link #isInsertionPending()}.
+     *
+     * @param treeModel the model of the tree.
+     */
+    synchronized void showInsertions(@NotNull DefaultTreeModel treeModel) {
+        treeModel.nodeStructureChanged(this);
+        insertionPending = false;
+    }
+
+    /**
+     * Returns true while a process node inserted under this node isn't in the tree yet. Until then, the tree doesn't
+     * know the children of this node as the model has them, and a change of one of them, which the tree finds by its
+     * index, must not be notified: the tree would look for a child that it doesn't have.
+     *
+     * @return true while a process node inserted under this node isn't in the tree yet.
+     */
+    synchronized boolean isInsertionPending() {
+        return insertionPending;
     }
 
     /**
