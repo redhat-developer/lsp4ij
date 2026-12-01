@@ -113,6 +113,10 @@ public class LSPSemanticTokensHighlightVisitor implements HighlightVisitor {
                            boolean updateWholeFile,
                            @NotNull HighlightInfoHolder holder,
                            @NotNull Runnable action) {
+        // The highlighting of the file has run since its restarts so far, which tells a restart that IntelliJ lost
+        if (LSPFileSupport.hasSupport(file)) {
+            LSPFileSupport.getSupport(file).highlightingStarts();
+        }
         if (ProjectIndexingManager.canExecuteLSPFeature(file) != ExecuteLSPFeatureStatus.NOW) {
             return true;
         }
