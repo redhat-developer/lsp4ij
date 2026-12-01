@@ -1333,6 +1333,12 @@
                 class="com.redhat.devtools.lsp4ij.dap.stepping.DAPStepOnlyCurrentThreadAction"
                 text="Step Only the Current Thread"
                 description="Resume only the thread that steps, while the other threads stay stopped"/>
+        <!-- Added to the toolbar of a DAP debug session by DAPDebugProcess.registerAdditionalActions -->
+        <action id="DAP.RestartSession"
+                class="com.redhat.devtools.lsp4ij.dap.DAPRestartSessionAction"
+                text="Restart Debug Session"
+                description="Restart the program in this debug session, with the DAP server's restart request"
+                icon="AllIcons.Actions.RestartDebugger"/>
     </actions>
 
     <actions resource-bundle="messages.DAPBundle">
