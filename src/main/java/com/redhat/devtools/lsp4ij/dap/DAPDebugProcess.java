@@ -15,6 +15,7 @@ import com.intellij.execution.filters.HyperlinkInfo;
 import com.intellij.execution.process.ProcessEvent;
 import com.intellij.execution.process.ProcessHandler;
 import com.intellij.execution.process.ProcessListener;
+import com.intellij.execution.runners.ExecutionEnvironment;
 import com.intellij.execution.runners.ExecutionEnvironmentBuilder;
 import com.intellij.execution.runners.ExecutionUtil;
 import com.intellij.execution.ui.ConsoleView;
@@ -43,7 +44,6 @@ import com.intellij.openapi.progress.util.ProgressIndicatorUtils;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Key;
 import com.intellij.openapi.util.NlsContexts;
-import com.intellij.openapi.util.UserDataHolder;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.ui.AppUIUtil;
@@ -262,7 +262,7 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
         }
         var dapParameters = resolvedParams;
         // Taken once, by the run that a 'terminated' event with 'restart' started
-        Object restartData = takeRestartData(dapState.getEnvironment().getRunProfile());
+        Object restartData = takeRestartData(dapState.getEnvironment());
 
         ProgressManager.getInstance().run(new Task.Backgroundable(project, taskTitle, true) {
 
@@ -1425,9 +1425,6 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
      */
     public void runAgain(@NotNull Object restartData) {
         var environment = dapState.getEnvironment();
-        if (environment.getRunProfile() instanceof UserDataHolder configuration) {
-            configuration.putUserData(RESTART_DATA, restartData);
-        }
         // Once the process of this run has ended, which the end of the session ends, in the tab of this run. Write-safe,
         // as the Rerun action is: a run saves the documents first
         var ran = new AtomicBoolean();
@@ -1438,7 +1435,11 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
                         return;
                     }
                     try {
-                        new ExecutionEnvironmentBuilder(environment).buildAndExecute();
+                        // The value goes with this run, not with the run configuration, which another run of it, as
+                        // the configuration allows parallel runs, could take
+                        var restarted = new ExecutionEnvironmentBuilder(environment).build();
+                        restarted.putUserData(RESTART_DATA, restartData);
+                        restarted.getRunner().execute(restarted);
                     } catch (com.intellij.execution.ExecutionException e) {
                         // The simple name is java.util.concurrent's in this class
                         ExecutionUtil.handleExecutionError(environment, e);
@@ -1460,16 +1461,13 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
     }
 
     /**
-     * Returns the value of the 'restart' attribute of the 'terminated' event which asked to run the given run
-     * configuration again, and forgets it, or null.
+     * Returns the value of the 'restart' attribute of the 'terminated' event which asked for the given run, and forgets
+     * it, so that a run made from this one, as Rerun makes it, doesn't send it, or null.
      */
-    private static @Nullable Object takeRestartData(@Nullable Object runProfile) {
-        if (runProfile instanceof UserDataHolder configuration) {
-            var restartData = configuration.getUserData(RESTART_DATA);
-            configuration.putUserData(RESTART_DATA, null);
-            return restartData;
-        }
-        return null;
+    private static @Nullable Object takeRestartData(@NotNull ExecutionEnvironment environment) {
+        var restartData = environment.getUserData(RESTART_DATA);
+        environment.putUserData(RESTART_DATA, null);
+        return restartData;
     }
 
     /**

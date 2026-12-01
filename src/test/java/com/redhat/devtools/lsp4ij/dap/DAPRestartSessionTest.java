@@ -79,6 +79,7 @@ public class DAPRestartSessionTest extends HeavyPlatformTestCase {
 
     private RestartServer server;
     private XDebugSession session;
+    private DAPRunConfiguration configuration;
 
     @Override
     protected void tearDown() throws Exception {
@@ -159,6 +160,27 @@ public class DAPRestartSessionTest extends HeavyPlatformTestCase {
                 JsonParser.parseString("{\"x\": 1}"), attaches.get(1).getAsJsonObject("arguments").get("__restart"));
     }
 
+    public void testTheValueOfATerminatedEventGoesOnlyToTheRunThatItAskedFor() throws Exception {
+        debug(false);
+        var first = session;
+        // As a 'terminated' event with 'restart' asks: its run starts once the first run has ended
+        ((DAPDebugProcess) first.getDebugProcess()).runAgain(Map.of("x", 1));
+
+        // Another run of the configuration starts meanwhile, as when the configuration allows parallel runs
+        ExecutionEnvironmentBuilder.create(getProject(), DefaultDebugExecutor.getDebugExecutorInstance(), configuration)
+                .buildAndExecute();
+        PlatformTestUtil.waitWithEventsDispatching("the other run attaches",
+                () -> server.requestsRead("attach").size() == 2, BOUND_SECONDS);
+        assertFalse("the other run has no __restart",
+                server.requestsRead("attach").get(1).getAsJsonObject("arguments").has("__restart"));
+
+        first.stop();
+        PlatformTestUtil.waitWithEventsDispatching("the run that the terminated event asked for attaches once the first has ended",
+                () -> server.requestsRead("attach").size() == 3, BOUND_SECONDS);
+        assertEquals(JsonParser.parseString("{\"x\": 1}"),
+                server.requestsRead("attach").get(2).getAsJsonObject("arguments").get("__restart"));
+    }
+
     public void testTheArgumentsOfALaunchSayWhetherItDebugs() {
         Map<String, Object> configuration = Map.of("program", "app.js");
 
@@ -217,7 +239,7 @@ public class DAPRestartSessionTest extends HeavyPlatformTestCase {
         var type = Arrays.stream(ConfigurationType.CONFIGURATION_TYPE_EP.getExtensions())
                 .filter(t -> t.getId().equals("DAPConfiguration")).findFirst().orElseThrow();
         var settings = RunManager.getInstance(getProject()).createConfiguration("restart", type.getConfigurationFactories()[0]);
-        var configuration = (DAPRunConfiguration) settings.getConfiguration();
+        configuration = (DAPRunConfiguration) settings.getConfiguration();
         configuration.setDebugMode(DebugMode.ATTACH);
         configuration.setAttachAddress(InetAddress.getLoopbackAddress().getHostAddress());
         configuration.setAttachPort(String.valueOf(server.getPort()));
