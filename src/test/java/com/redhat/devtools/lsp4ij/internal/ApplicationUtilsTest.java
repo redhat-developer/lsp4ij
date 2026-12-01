@@ -126,7 +126,7 @@ public class ApplicationUtilsTest extends BasePlatformTestCase {
      * Runs the action on the EDT without the write-intent lock, and so without read access, as an event that IntelliJ
      * dispatches without the lock. Called off the EDT: the EDT can't give the lock away while it runs a test, as
      * {@code ApplicationEx.runUnlockingIntendedWrite} doesn't once the lock is stored in the thread's context, as by
-     * default in IntelliJ 2025.1.
+     * default since IntelliJ 2025.1.
      */
     private static void runWithoutTheWriteIntentLock(@NotNull Runnable action) {
         assertFalse("The test must run off the EDT", ApplicationManager.getApplication().isDispatchThread());

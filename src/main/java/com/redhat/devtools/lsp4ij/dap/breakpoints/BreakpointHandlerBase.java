@@ -668,9 +668,8 @@ public abstract class BreakpointHandlerBase<B extends XBreakpoint<?>> extends XB
      * state again without notifying the breakpoint listeners, so the breakpoint is not registered again in
      * the session.
      * <p>
-     * The method is called by reflection because it doesn't exist in IntelliJ 2025.1, the version LSP4IJ is
-     * compiled against. Nothing needs to be refreshed there: the tooltip reads the error message of the
-     * breakpoint each time it is shown.
+     * The method is called by reflection, as the other methods of {@code XBreakpointBase}, an implementation class
+     * of IntelliJ, which {@link BreakpointInternalSupport} calls.
      * <p>
      * Remove this workaround once the minimum IntelliJ version supported by LSP4IJ contains the fix for
      * <a href="https://youtrack.jetbrains.com/issue/IJPL-259978">IJPL-259978</a>, where IntelliJ emits the state
