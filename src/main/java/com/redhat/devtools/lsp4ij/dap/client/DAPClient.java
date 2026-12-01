@@ -721,6 +721,18 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
         var chunks = outputDecoder.decode(outputGroups.indent(args), args.getCategory());
         // The source location which the DAP server gives the output, if any, is a link after it, as in VS Code
         var location = DAPOutputLocation.of(this, args, epoch);
+        var links = new ArrayList<DAPDebugProcess.OutputLink>();
+        Integer variablesReference = args.getVariablesReference();
+        if (variablesReference != null && variablesReference > 0) {
+            // DAP: the output is structured, as an object that the program logged, and its value's children are asked
+            // for with the 'variables' request: a link shows its tree (#2168)
+            links.add(new DAPDebugProcess.OutputLink(DAPBundle.message("dap.output.value.link"),
+                    new DAPOutputValueLink(this, args.getOutput() != null ? args.getOutput() : "", variablesReference,
+                            epoch), true));
+        }
+        if (location != null) {
+            links.add(new DAPDebugProcess.OutputLink(location.getText(), location));
+        }
         // In one step, which the output of another session of the tree doesn't come into: a group starts after its
         // own header
         debugProcess.printTogether(() -> {
@@ -728,16 +740,19 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
                 // The group folds up to its last line, before the output of its end, at the outer level
                 debugProcess.endOutputGroup(this);
             }
-            if (location != null) {
-                debugProcess.printOutput(chunks, location.getText(), location);
-            } else {
-                debugProcess.printOutput(chunks);
-            }
+            debugProcess.printOutput(chunks, links);
             if (group == OutputEventArgumentsGroup.START || group == OutputEventArgumentsGroup.START_COLLAPSED) {
                 // The output is the header of the group, whose lines fold under it
                 debugProcess.startOutputGroup(this, group == OutputEventArgumentsGroup.START_COLLAPSED);
             }
         });
+    }
+
+    /**
+     * Returns the debug process of this DAP session.
+     */
+    @NotNull DAPDebugProcess getDebugProcess() {
+        return debugProcess;
     }
 
     /**
