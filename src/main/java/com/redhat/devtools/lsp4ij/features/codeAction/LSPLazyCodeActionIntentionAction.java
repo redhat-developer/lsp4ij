@@ -24,6 +24,7 @@ import com.intellij.openapi.project.DumbAware;
 import com.intellij.openapi.project.Project;
 import com.intellij.psi.PsiFile;
 import com.intellij.util.IncorrectOperationException;
+import com.redhat.devtools.lsp4ij.ChangeAnnotations;
 import com.redhat.devtools.lsp4ij.LSPIJUtils;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServerItem;
@@ -34,6 +35,7 @@ import com.redhat.devtools.lsp4ij.commands.CommandExecutor;
 import com.redhat.devtools.lsp4ij.commands.LSPCommandContext;
 import org.eclipse.lsp4j.CodeAction;
 import org.eclipse.lsp4j.Command;
+import org.eclipse.lsp4j.WorkspaceEdit;
 import org.eclipse.lsp4j.jsonrpc.messages.Either;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -132,6 +134,13 @@ public class LSPLazyCodeActionIntentionAction implements IntentionAction, DumbAw
                                             })
                             );
                 }
+            } else if (codeAction.getEdit() != null && ChangeAnnotations.needsConfirmation(codeAction.getEdit())) {
+                // The user confirms the changes whose change annotation needs confirmation in a dialog, which doesn't
+                // open in this intention's write action: the edit is applied later, in a command of its own, and only
+                // to the text it was made for
+                var snapshot = WorkspaceEditSnapshot.capture(languageServer);
+                ApplicationManager.getApplication().invokeLater(() ->
+                        applyResolved(codeAction, snapshot, project, file, editor, languageServer), project.getDisposed());
             } else {
                 apply(codeAction, file, editor, languageServer);
             }
@@ -155,16 +164,31 @@ public class LSPLazyCodeActionIntentionAction implements IntentionAction, DumbAw
         if (project.isDisposed()) {
             return;
         }
+        CodeAction toApply = resolved;
+        if (resolved.getEdit() != null) {
+            // The changes whose change annotation needs confirmation are applied if the user confirms them
+            WorkspaceEdit edit = ChangeAnnotations.confirm(project, resolved.getTitle(), resolved.getEdit());
+            if (edit == null) {
+                // Cancel applies nothing, and doesn't execute the command either
+                return;
+            }
+            if (edit != resolved.getEdit()) {
+                toApply = new CodeAction(resolved.getTitle());
+                toApply.setEdit(edit);
+                toApply.setCommand(resolved.getCommand());
+            }
+        }
+        CodeAction codeActionToApply = toApply;
         WriteCommandAction.runWriteCommandAction(project, resolved.getTitle(), null, () -> {
             // Validate every target before applying any part of the edit, without releasing write access
-            String reason = resolved.getEdit() != null ? snapshot.validate(resolved.getEdit()) : null;
+            String reason = codeActionToApply.getEdit() != null ? snapshot.validate(codeActionToApply.getEdit()) : null;
             if (reason != null) {
                 if (!editor.isDisposed()) {
                     HintManager.getInstance().showErrorHint(editor, reason);
                 }
                 return;
             }
-            apply(resolved, file, editor, languageServer);
+            apply(codeActionToApply, file, editor, languageServer);
         });
     }
 

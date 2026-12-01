@@ -88,7 +88,7 @@ Current state of [Workspace Features]( https://microsoft.github.io/language-serv
 
  * ✅ [workspace/didChangeWatchedFiles](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#workspace_didChangeWatchedFiles) (see [implementation details](#did-change-watched-files)).
  * ✅ [workspace/executeCommand](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#workspace_executeCommand): the traces of the LSP console name the command of the request and of its response, as `Sending request 'workspace/executeCommand [gopls.reset_go_mod_diagnostics] - (62)'`.
- * ✅ [workspace/applyEdit](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#workspace_applyEdit). The snippet edits of a workspace edit (`SnippetTextEdit`, LSP 3.18), as a code action can give, are applied with the text of their snippet, with the default value of each placeholder. The first snippet edit in the document of the selected editor then starts as a live template, so that you go through its placeholders.
+ * ✅ [workspace/applyEdit](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#workspace_applyEdit). The snippet edits of a workspace edit (`SnippetTextEdit`, LSP 3.18), as a code action can give, are applied with the text of their snippet, with the default value of each placeholder. The first snippet edit in the document of the selected editor then starts as a live template, so that you go through its placeholders. See [Change annotations](#change-annotations) for the changes that a workspace edit asks you to confirm.
  * ✅ [workspace/symbol](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#workspace_symbol) (see [implementation details](#workspace-symbol))
  * ✅ [workspace/symbolResolve](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#workspace_symbolResolve) (see [implementation details](#workspace-symbol)).
  * ✅ [workspace/configuration](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#workspace_configuration) (see [implementation details](./DeveloperGuide.md#workspace-configuration))
@@ -623,6 +623,15 @@ declared with the `renameHandler` extension point.
 Here is an example with the [TypeScript Language Server](./user-defined-ls/typescript-language-server.md) showing rename of function name:
 
 ![textDocument/rename](./images/lsp-support/textDocument_rename.gif)
+
+### Change annotations
+
+A workspace edit can annotate its changes ([ChangeAnnotation](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#changeAnnotation), LSP 3.16), and ask you to confirm some of them before they are applied (`needsConfirmation`), as [rust-analyzer](https://rust-analyzer.github.io/) does for a change outside the workspace, such as in the sources of a dependency. LSP4IJ announces `changeAnnotationSupport` (with `groupsOnLabel`), and `honorsChangeAnnotations` for rename and code actions:
+
+* When a rename, a code action or `workspace/applyEdit` has changes to confirm, a dialog shows them by label, each label checked, with the number of its changes and their files, and the annotation's description as tooltip.
+* **Apply** applies the checked labels and the changes that don't need confirmation; the changes of an unchecked label are left out.
+* **Cancel** applies nothing: the rename doesn't happen, the code action's command isn't executed, and `workspace/applyEdit` answers `applied: false`. A `workspace/applyEdit` whose labels you uncheck still answers `applied: true`, as VS Code does.
+* The edit of `workspace/willCreateFiles`, `willRenameFiles` and `willDeleteFiles` is applied while IntelliJ changes the files, when no dialog can open: its changes to confirm are left out, and a warning is logged.
 
 ### Linked Editing Range
 

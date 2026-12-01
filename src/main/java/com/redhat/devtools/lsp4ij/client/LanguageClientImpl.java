@@ -298,13 +298,20 @@ public class LanguageClientImpl implements LanguageClient, Disposable {
                 return;
             }
             try {
+                // The changes whose change annotation needs confirmation are applied if the user confirms them. Those
+                // the user doesn't check count as applied, as in VS Code, and Cancel applies nothing.
+                WorkspaceEdit edit = ChangeAnnotations.confirm(getProject(), params.getLabel(), params.getEdit());
+                if (edit == null) {
+                    future.complete(refused(LanguageServerBundle.message("lsp.change.annotations.cancelled")));
+                    return;
+                }
                 WriteCommandAction.runWriteCommandAction(getProject(), () -> {
                     // Validate every target before applying any part of the edit, without releasing write access.
-                    String reason = snapshot.validate(params.getEdit());
+                    String reason = snapshot.validate(edit);
                     if (reason != null) {
                         future.complete(refused(reason));
                     } else {
-                        String failure = LSPIJUtils.applyWorkspaceEdit(params.getEdit(), null, true, new LinkedHashSet<>());
+                        String failure = LSPIJUtils.applyWorkspaceEdit(edit, null, true, new LinkedHashSet<>());
                         future.complete(failure == null ? new ApplyWorkspaceEditResponse(true) : refused(failure));
                     }
                 });
@@ -313,7 +320,9 @@ public class LanguageClientImpl implements LanguageClient, Disposable {
             }
         };
         var application = ApplicationManager.getApplication();
-        if (application.isDispatchThread()) {
+        // The dialog which asks to confirm changes doesn't open in a write action
+        if (application.isDispatchThread()
+                && !(application.isWriteAccessAllowed() && ChangeAnnotations.needsConfirmation(params.getEdit()))) {
             apply.run();
         } else {
             // Don't wait for the EDT on LSP4J's message thread: a write action can be waiting there for a
