@@ -118,8 +118,21 @@ public class SemanticTokensData {
             highlight(file, document, tokens, unchangedText, addInfo, highlightInfos);
         } finally {
             if (notifyInspector) {
-                inspector.notify(new SemanticTokensInspectorData(document, file, highlightInfos));
+                inspector.notify(new SemanticTokensInspectorData(document, file, highlightInfos, document.getText(),
+                        getLanguageServerName(), semanticTokensLegend, semanticTokens.getData()));
             }
+        }
+    }
+
+    /**
+     * Returns the name of the language server that the semantic tokens come from, which the Semantic Tokens Inspector
+     * shows (#2349), or null when the feature has no client features, as in some tests.
+     */
+    private @Nullable String getLanguageServerName() {
+        try {
+            return semanticTokensFeature.getClientFeatures().getServerDefinition().getDisplayName();
+        } catch (RuntimeException e) {
+            return null;
         }
     }
 

@@ -64,6 +64,13 @@ public class SemanticTokensInspectorTest extends BasePlatformTestCase {
         assertEquals("a write action would cancel the highlighting passes that run", 0, writeActions.get());
     }
 
+    public void testTheDataOfAnAnswerShowsALinePerTokenUpToTheLimit() {
+        var data = List.of(0, 0, 3, 0, 1, 1, 4, 2, 1, 0, 0, 3, 1, 0, 0);
+
+        assertEquals("0 0 3 0 1\n1 4 2 1 0\n0 3 1 0 0\n", SemanticTokensInspectorDetail.formatData(data, 10));
+        assertEquals("0 0 3 0 1\n1 4 2 1 0\n\u2026 1 more tokens", SemanticTokensInspectorDetail.formatData(data, 2));
+    }
+
     public void testARefreshOfTheTextDoesNotMoveTheCaretToItsEnd() {
         var editor = SemanticTokensInspectorToolWindowPanel.createEditor();
         editor.setText("line\n".repeat(100));

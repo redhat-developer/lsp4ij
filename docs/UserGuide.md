@@ -259,6 +259,11 @@ that you can select in the left panel via the checkboxes:
 
 ![LSP Semantic Tokens Inspector](./images/LSPSemanticTokensInspector.png)
 
+Below the checkboxes, the left panel shows the answer that the tokens of the selected file come from: the name of the
+language server, its legend (the token types and modifiers that the indexes of the answer refer to), and the data of
+the answer, a line per token of its five integers (line, character, length, type and modifiers, the line and character
+relative to the previous token), for the first 1000 tokens.
+
 ### Troubleshooting
 
 If the `Semantic Tokens` doesn't show the expected result, please check that:

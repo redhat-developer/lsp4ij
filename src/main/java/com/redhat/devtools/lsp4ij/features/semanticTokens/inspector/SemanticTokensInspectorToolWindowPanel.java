@@ -23,6 +23,7 @@ import com.intellij.ui.components.JBTabbedPane;
 import com.intellij.ui.components.JBTextArea;
 import com.intellij.util.ui.JBFont;
 import com.intellij.util.ui.JBUI;
+import org.jetbrains.annotations.Nullable;
 
 import javax.swing.*;
 import javax.swing.text.DefaultCaret;
@@ -67,6 +68,8 @@ public class SemanticTokensInspectorToolWindowPanel extends SimpleToolWindowPane
         // On the right show tabs for each file which support semantic tokens
         // and show the editor content with semantic tokens information.
         semanticTokenTabbedPane = new JBTabbedPane();
+        // The answer of the selected file shows on the left
+        semanticTokenTabbedPane.addChangeListener(e -> semanticTokensInspectorDetail.showAnswer(getSelectedData()));
         var splitPane = createSplitPanel(scrollPane, new JBScrollPane(semanticTokenTabbedPane));
         super.setContent(splitPane);
         super.revalidate();
@@ -107,6 +110,7 @@ public class SemanticTokensInspectorToolWindowPanel extends SimpleToolWindowPane
             JPanel tab = (JPanel) semanticTokenTabbedPane.getTabComponentAt(tabIndex);
             tab.putClientProperty(CURRENT_DATA_KEY, data);
             semanticTokenTabbedPane.setSelectedIndex(tabIndex);
+            semanticTokensInspectorDetail.showAnswer(data);
         });
     }
 
@@ -180,6 +184,16 @@ public class SemanticTokensInspectorToolWindowPanel extends SimpleToolWindowPane
 
     public Project getProject() {
         return project;
+    }
+
+    /**
+     * Returns the tokens of the selected file, or null when none is selected or has tokens yet.
+     */
+    private @Nullable SemanticTokensInspectorData getSelectedData() {
+        int selected = semanticTokenTabbedPane.getSelectedIndex();
+        return selected >= 0 && semanticTokenTabbedPane.getTabComponentAt(selected) instanceof JPanel tab
+                ? (SemanticTokensInspectorData) tab.getClientProperty(CURRENT_DATA_KEY)
+                : null;
     }
 
     public void refresh() {
