@@ -38,6 +38,7 @@ import org.eclipse.lsp4j.debug.StackTraceArguments;
 import org.eclipse.lsp4j.debug.StackTraceResponse;
 import org.eclipse.lsp4j.debug.StoppedEventArguments;
 import org.eclipse.lsp4j.debug.StoppedEventArgumentsReason;
+import org.eclipse.lsp4j.debug.TerminatedEventArguments;
 import org.eclipse.lsp4j.debug.Thread;
 import org.eclipse.lsp4j.debug.ThreadsResponse;
 import org.eclipse.lsp4j.debug.launch.DSPLauncher;
@@ -61,6 +62,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -81,8 +83,11 @@ public class DAPRestartSessionTest extends HeavyPlatformTestCase {
     @Override
     protected void tearDown() throws Exception {
         try {
-            if (session != null && !session.isStopped()) {
-                session.stop();
+            // The sessions of the runs which restarted too
+            for (var debugSession : XDebuggerManager.getInstance(getProject()).getDebugSessions()) {
+                if (!debugSession.isStopped()) {
+                    debugSession.stop();
+                }
             }
             if (server != null) {
                 server.close();
@@ -138,6 +143,20 @@ public class DAPRestartSessionTest extends HeavyPlatformTestCase {
 
         PlatformTestUtil.waitWithEventsDispatching("the action shows once the capability comes", () -> isShown(action),
                 BOUND_SECONDS);
+    }
+
+    public void testATerminatedEventWhichAsksToRestartRunsTheConfigurationAgainWithItsValue() throws Exception {
+        debug(false);
+
+        // As debugpy does when the configuration asks for "restart": true
+        server.terminate(Map.of("x", 1));
+
+        PlatformTestUtil.waitWithEventsDispatching("the configuration runs again, which attaches again",
+                () -> server.requestsRead("attach").size() == 2, BOUND_SECONDS);
+        var attaches = server.requestsRead("attach");
+        assertFalse("the first run has no __restart", attaches.get(0).getAsJsonObject("arguments").has("__restart"));
+        assertEquals("the run that the terminated event asked for sends its restart as __restart",
+                JsonParser.parseString("{\"x\": 1}"), attaches.get(1).getAsJsonObject("arguments").get("__restart"));
     }
 
     public void testTheArgumentsOfALaunchSayWhetherItDebugs() {
@@ -224,7 +243,8 @@ public class DAPRestartSessionTest extends HeavyPlatformTestCase {
         private final ServerSocket serverSocket;
         private final boolean supportsRestart;
         private final CompletableFuture<Void> configured = new CompletableFuture<>();
-        private final ByteArrayOutputStream read = new ByteArrayOutputStream();
+        // What this server read, a buffer per connection, as a run of the configuration connects
+        private final List<ByteArrayOutputStream> connections = new CopyOnWriteArrayList<>();
         private final AtomicInteger stops = new AtomicInteger();
         private volatile String frame = "run";
         private volatile boolean refusesRestart;
@@ -235,18 +255,22 @@ public class DAPRestartSessionTest extends HeavyPlatformTestCase {
             this.serverSocket = new ServerSocket(0, 1, InetAddress.getLoopbackAddress());
             CompletableFuture.runAsync(() -> {
                 try {
-                    var socket = serverSocket.accept();
-                    var launcher = DSPLauncher.createServerLauncher(this, keepingWhatIsRead(socket.getInputStream()),
-                            socket.getOutputStream());
-                    client = launcher.getRemoteProxy();
-                    launcher.startListening();
+                    while (true) {
+                        var socket = serverSocket.accept();
+                        var read = new ByteArrayOutputStream();
+                        connections.add(read);
+                        var launcher = DSPLauncher.createServerLauncher(this, keepingWhatIsRead(socket.getInputStream(), read),
+                                socket.getOutputStream());
+                        client = launcher.getRemoteProxy();
+                        launcher.startListening();
+                    }
                 } catch (IOException e) {
                     // closed by the test
                 }
             });
         }
 
-        private @NotNull InputStream keepingWhatIsRead(@NotNull InputStream in) {
+        private static @NotNull InputStream keepingWhatIsRead(@NotNull InputStream in, @NotNull ByteArrayOutputStream read) {
             return new FilterInputStream(in) {
                 @Override
                 public int read() throws IOException {
@@ -304,36 +328,53 @@ public class DAPRestartSessionTest extends HeavyPlatformTestCase {
          * Returns the arguments of the 'arguments' of the 'restart' request that this server read, or null.
          */
         @Nullable JsonObject restartArguments() {
-            for (var message : messagesRead()) {
-                if ("restart".equals(message.has("command") ? message.get("command").getAsString() : null)) {
-                    return message.getAsJsonObject("arguments").getAsJsonObject("arguments");
-                }
-            }
-            return null;
+            var restarts = requestsRead("restart");
+            return restarts.isEmpty() ? null : restarts.get(0).getAsJsonObject("arguments").getAsJsonObject("arguments");
+        }
+
+        /**
+         * Ends the session, asking the client to restart it with the given value.
+         */
+        void terminate(@NotNull Object restart) {
+            var terminated = new TerminatedEventArguments();
+            terminated.setRestart(restart);
+            client.terminated(terminated);
+        }
+
+        /**
+         * Returns the requests of the given command that this server read, in the order of the connections.
+         */
+        @NotNull List<JsonObject> requestsRead(@NotNull String command) {
+            return messagesRead().stream()
+                    .filter(message -> message.has("command") && command.equals(message.get("command").getAsString()))
+                    .toList();
         }
 
         private @NotNull List<JsonObject> messagesRead() {
-            byte[] bytes;
-            synchronized (read) {
-                bytes = read.toByteArray();
-            }
             var messages = new ArrayList<JsonObject>();
-            var text = new String(bytes, StandardCharsets.ISO_8859_1);
-            int at = 0;
-            while (true) {
-                int header = text.indexOf("Content-Length:", at);
-                int body = header >= 0 ? text.indexOf("\r\n\r\n", header) : -1;
-                if (body < 0) {
-                    return messages;
+            for (var read : connections) {
+                byte[] bytes;
+                synchronized (read) {
+                    bytes = read.toByteArray();
                 }
-                int length = Integer.parseInt(text.substring(header + "Content-Length:".length(), body).trim());
-                int start = body + 4;
-                if (start + length > bytes.length) {
-                    return messages;
+                var text = new String(bytes, StandardCharsets.ISO_8859_1);
+                int at = 0;
+                while (true) {
+                    int header = text.indexOf("Content-Length:", at);
+                    int body = header >= 0 ? text.indexOf("\r\n\r\n", header) : -1;
+                    if (body < 0) {
+                        break;
+                    }
+                    int length = Integer.parseInt(text.substring(header + "Content-Length:".length(), body).trim());
+                    int start = body + 4;
+                    if (start + length > bytes.length) {
+                        break;
+                    }
+                    messages.add(JsonParser.parseString(new String(bytes, start, length, StandardCharsets.UTF_8)).getAsJsonObject());
+                    at = start + length;
                 }
-                messages.add(JsonParser.parseString(new String(bytes, start, length, StandardCharsets.UTF_8)).getAsJsonObject());
-                at = start + length;
             }
+            return messages;
         }
 
         @Override

@@ -12,7 +12,11 @@ package com.redhat.devtools.lsp4ij.dap;
 
 import com.intellij.execution.ExecutionResult;
 import com.intellij.execution.filters.HyperlinkInfo;
+import com.intellij.execution.process.ProcessEvent;
 import com.intellij.execution.process.ProcessHandler;
+import com.intellij.execution.process.ProcessListener;
+import com.intellij.execution.runners.ExecutionEnvironmentBuilder;
+import com.intellij.execution.runners.ExecutionUtil;
 import com.intellij.execution.ui.ConsoleView;
 import com.intellij.execution.ui.ConsoleViewContentType;
 import com.intellij.execution.ui.ExecutionConsole;
@@ -29,6 +33,7 @@ import com.intellij.openapi.actionSystem.Anchor;
 import com.intellij.openapi.actionSystem.Constraints;
 import com.intellij.openapi.actionSystem.DefaultActionGroup;
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.fileEditor.OpenFileDescriptor;
 import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.progress.ProgressIndicator;
@@ -38,6 +43,7 @@ import com.intellij.openapi.progress.util.ProgressIndicatorUtils;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Key;
 import com.intellij.openapi.util.NlsContexts;
+import com.intellij.openapi.util.UserDataHolder;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.ui.AppUIUtil;
@@ -130,6 +136,9 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
      * process ends, and a custom one can read it.
      */
     public static final Key<Integer> PROGRAM_EXIT_CODE = Key.create("lsp4ij.dap.programExitCode");
+    // The 'restart' of the 'terminated' event which asked to run the configuration again, on the run configuration,
+    // which the next run of it sends as '__restart' in 'launch' or 'attach'
+    private static final Key<Object> RESTART_DATA = Key.create("lsp4ij.dap.restartData");
 
     /**
      * The ID of IntelliJ's "Step Out" action, which Step Back and Reverse Continue follow in the toolbar of the debug
@@ -252,6 +261,8 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
             resolvedParams = new HashMap<>();
         }
         var dapParameters = resolvedParams;
+        // Taken once, by the run that a 'terminated' event with 'restart' started
+        Object restartData = takeRestartData(dapState.getEnvironment().getRunProfile());
 
         ProgressManager.getInstance().run(new Task.Backgroundable(project, taskTitle, true) {
 
@@ -288,6 +299,10 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
                         DebugMode debugMode = dapState.getDebugMode();
                         ServerTrace serverTrace = dapState.getServerTrace();
                         var parameters = launchOrAttachArguments(dapParameters, debugMode, isDebug);
+                        if (restartData != null) {
+                            // DAP: "the value of the restart attribute of the terminated event"
+                            parameters.put("__restart", restartData);
+                        }
                         parentClient = serverDescriptor.createClient(DAPDebugProcess.this, parameters, isDebug, debugMode, serverTrace, null);
                         connectToServerFuture = parentClient.connectToServer(indicator);
 
@@ -1400,6 +1415,61 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
             return CompletableFuture.completedFuture(null);
         }
         return client.restart(configuration);
+    }
+
+    /**
+     * Runs the configuration of this debug session again, as the DAP server asks with the 'restart' attribute of its
+     * 'terminated' event (#2108): the new 'launch' or 'attach' request sends the given value as '__restart'.
+     *
+     * @param restartData the value of the 'restart' attribute of the 'terminated' event.
+     */
+    public void runAgain(@NotNull Object restartData) {
+        var environment = dapState.getEnvironment();
+        if (environment.getRunProfile() instanceof UserDataHolder configuration) {
+            configuration.putUserData(RESTART_DATA, restartData);
+        }
+        // Once the process of this run has ended, which the end of the session ends, in the tab of this run. Write-safe,
+        // as the Rerun action is: a run saves the documents first
+        var ran = new AtomicBoolean();
+        Runnable runAgain = () -> {
+            if (ran.compareAndSet(false, true)) {
+                ApplicationManager.getApplication().invokeLater(() -> {
+                    if (environment.getProject().isDisposed()) {
+                        return;
+                    }
+                    try {
+                        new ExecutionEnvironmentBuilder(environment).buildAndExecute();
+                    } catch (com.intellij.execution.ExecutionException e) {
+                        // The simple name is java.util.concurrent's in this class
+                        ExecutionUtil.handleExecutionError(environment, e);
+                    }
+                }, ModalityState.nonModal());
+            }
+        };
+        var processHandler = getProcessHandler();
+        processHandler.addProcessListener(new ProcessListener() {
+            @Override
+            public void processTerminated(@NotNull ProcessEvent event) {
+                runAgain.run();
+            }
+        });
+        // Unless it has ended before the listener was added
+        if (processHandler.isProcessTerminated()) {
+            runAgain.run();
+        }
+    }
+
+    /**
+     * Returns the value of the 'restart' attribute of the 'terminated' event which asked to run the given run
+     * configuration again, and forgets it, or null.
+     */
+    private static @Nullable Object takeRestartData(@Nullable Object runProfile) {
+        if (runProfile instanceof UserDataHolder configuration) {
+            var restartData = configuration.getUserData(RESTART_DATA);
+            configuration.putUserData(RESTART_DATA, null);
+            return restartData;
+        }
+        return null;
     }
 
     /**

@@ -22,7 +22,7 @@ Current state of [Events](https://microsoft.github.io/debug-adapter-protocol//sp
 * ✅ [ProgressStart](https://microsoft.github.io/debug-adapter-protocol//specification.html#Events_ProgressStart): with the `supportsProgressReporting` client capability, a progress of the debug adapter, such as lldb-dap's, shows as a background task, titled with the name of the debug session and the title of the progress, as `app: Loading symbols`, once it has gone on for 500 ms, as in VS Code. A task shows the message of the progress and its percentage, or an indeterminate bar without one. The task of a `cancellable` progress has a cancel button, which sends the `cancel` request with its `progressId`, as VS Code does, whether the debug adapter declares `supportsCancelRequest` or not: vscode-js-debug accepts it for its wait for the browser's approval without declaring it. The progress then goes on until its `progressEnd`, and its updates are ignored. Each session started with `startDebugging` has its own progresses, and the end of a session ends them.
 * ✅ [ProgressUpdate](https://microsoft.github.io/debug-adapter-protocol//specification.html#Events_ProgressUpdate): an update without a `message` keeps the message, and one without a `percentage` shows none.
 * ✅ [Stopped](https://microsoft.github.io/debug-adapter-protocol//specification.html#Events_Stopped): the `Threads` tab shows the thread which stopped as stopped, or all threads with `allThreadsStopped`.
-* ✅ [Terminated](https://microsoft.github.io/debug-adapter-protocol//specification.html#Events_Terminated).
+* ✅ [Terminated](https://microsoft.github.io/debug-adapter-protocol//specification.html#Events_Terminated). With `restart`, the configuration runs again, in the same tab, and its `launch` or `attach` request sends the value of `restart` as `__restart`.
 * ✅ [Thread](https://microsoft.github.io/debug-adapter-protocol//specification.html#Events_Thread): the `Threads` tab shows a thread which exited as `exited`, and a thread which started as running.
  
 ## Requests
@@ -50,7 +50,7 @@ Current state of [Requests](https://microsoft.github.io/debug-adapter-protocol//
 * ✅ [Next](https://microsoft.github.io/debug-adapter-protocol//specification.html#Requests_Next).
 * ✅ [Pause](https://microsoft.github.io/debug-adapter-protocol//specification.html#Requests_Pause).
 * ❌ [ReadMemory](https://microsoft.github.io/debug-adapter-protocol//specification.html#Requests_ReadMemory).
-* ❌ [Restart](https://microsoft.github.io/debug-adapter-protocol//specification.html#Requests_Restart).
+* ✅ [Restart](https://microsoft.github.io/debug-adapter-protocol//specification.html#Requests_Restart), with the `supportsRestartRequest` capability, also when a `capabilities` event announces it: **Restart Debug Session** restarts the program in the same session, with the configuration resolved again (see [user guide](./UserGuide.md#restart-debug-session)).
 * ✅ [RestartFrame](https://microsoft.github.io/debug-adapter-protocol//specification.html#Requests_RestartFrame), with the `supportsRestartFrame` capability and the `canRestart` property of a stack frame (see [user guide](./UserGuide.md#reset-frame)).
 * ✅ [ReverseContinue](https://microsoft.github.io/debug-adapter-protocol//specification.html#Requests_ReverseContinue), with the `supportsStepBack` capability (see [user guide](./UserGuide.md#step-back-and-reverse-continue)).
 * ✅ [Scopes](https://microsoft.github.io/debug-adapter-protocol//specification.html#Requests_Scopes).

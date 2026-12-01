@@ -10,6 +10,8 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.dap.client;
 
+import com.google.gson.JsonNull;
+import com.google.gson.JsonPrimitive;
 import com.intellij.codeInsight.hint.HintManager;
 import com.intellij.codeInsight.hint.HintManagerImpl;
 import com.intellij.codeInsight.hint.HintUtil;
@@ -1356,8 +1358,27 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
 
     @Override
     public void terminated(TerminatedEventArguments args) {
-        // TODO : manage args.getRestart()
         endSession();
+        Object restart = args != null ? args.getRestart() : null;
+        if (parentClient == null && isRestart(restart)) {
+            // DAP: the debug adapter asks to restart the session, with this value as '__restart' of 'launch' or
+            // 'attach' (#2108)
+            debugProcess.runAgain(restart);
+        }
+    }
+
+    /**
+     * Returns true if the given 'restart' attribute of a 'terminated' event asks to restart the session: present, and
+     * not false.
+     */
+    static boolean isRestart(@Nullable Object restart) {
+        if (restart == null || restart instanceof JsonNull) {
+            return false;
+        }
+        if (restart instanceof Boolean value) {
+            return value;
+        }
+        return !(restart instanceof JsonPrimitive primitive && primitive.isBoolean() && !primitive.getAsBoolean());
     }
 
     /**
