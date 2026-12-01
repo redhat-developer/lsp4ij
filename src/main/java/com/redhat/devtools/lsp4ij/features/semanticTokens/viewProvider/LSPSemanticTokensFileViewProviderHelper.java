@@ -25,10 +25,13 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.ConcurrentNavigableMap;
 import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Stream;
 
 /**
  * Helper class for {@link LSPSemanticTokensFileViewProvider} implementations to help fulfill its interface.
@@ -145,21 +148,29 @@ public class LSPSemanticTokensFileViewProviderHelper implements LSPSemanticToken
 
     /**
      * The semantic tokens of the file, one entry per token by its start offset (#2347): a token is found for an offset
-     * by the greatest start at or before it. A token added at the start of another one replaces it.
+     * by the greatest start at or before it. A token added at the start of another one takes the offsets it covers, and
+     * a longer earlier one keeps the rest, as when each offset had its token.
      *
      * @param byStart   the tokens by their start offsets.
+     * @param longer    the longer tokens that a later token at their start replaced, by start, in the order they were
+     *                  added, which only overlapping tokens have.
      * @param maxLength the length of the longest token: an earlier token can cover the offset only if it starts less
      *                  than that before it, when tokens overlap.
      * @param answer    the answer whose semantic tokens were added last.
      */
     private record SemanticTokens(@NotNull ConcurrentNavigableMap<Integer, LSPSemanticToken> byStart,
+                                  @NotNull ConcurrentMap<Integer, List<LSPSemanticToken>> longer,
                                   @NotNull AtomicInteger maxLength,
                                   @NotNull AtomicReference<Object> answer) {
 
         void add(@NotNull LSPSemanticToken semanticToken) {
             var textRange = semanticToken.getTextRange();
             maxLength.accumulateAndGet(textRange.getLength(), Math::max);
-            byStart.put(textRange.getStartOffset(), semanticToken);
+            var replaced = byStart.put(textRange.getStartOffset(), semanticToken);
+            if (replaced != null && replaced.getTextRange().getEndOffset() > textRange.getEndOffset()) {
+                longer.merge(textRange.getStartOffset(), List.of(replaced),
+                        (earlier, added) -> Stream.concat(earlier.stream(), added.stream()).toList());
+            }
         }
 
         @Nullable LSPSemanticToken at(int offset) {
@@ -169,6 +180,15 @@ public class LSPSemanticTokensFileViewProviderHelper implements LSPSemanticToken
                 if (offset < entry.getValue().getTextRange().getEndOffset()) {
                     // The token that starts last at or before the offset and covers it
                     return entry.getValue();
+                }
+                var replaced = longer.isEmpty() ? null : longer.get(entry.getKey());
+                if (replaced != null) {
+                    // A longer token at that start which was added before it, the last one first
+                    for (int i = replaced.size() - 1; i >= 0; i--) {
+                        if (offset < replaced.get(i).getTextRange().getEndOffset()) {
+                            return replaced.get(i);
+                        }
+                    }
                 }
             }
             return null;
@@ -189,8 +209,8 @@ public class LSPSemanticTokensFileViewProviderHelper implements LSPSemanticToken
             @Override
             @NotNull
             public Result<SemanticTokens> compute() {
-                var semanticTokens = new SemanticTokens(new ConcurrentSkipListMap<>(), new AtomicInteger(),
-                        new AtomicReference<>());
+                var semanticTokens = new SemanticTokens(new ConcurrentSkipListMap<>(), new ConcurrentHashMap<>(),
+                        new AtomicInteger(), new AtomicReference<>());
                 return Result.create(semanticTokens, file);
             }
         });

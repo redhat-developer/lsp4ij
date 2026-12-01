@@ -23,15 +23,17 @@ import java.util.List;
  */
 public class SemanticTokensOverlappingTest extends LSPCodeInsightFixtureTestCase {
 
-    // "foo" is a function, "fo" a variable which starts where it does, and "oo" a variable inside it; "bar" a function
+    // "foo" is a function, "fo" a variable which starts where it does, and "oo" a variable inside it; "bar" a function,
+    // and "ba" a variable which starts where it does, and which no other token follows
     private static final SemanticTokens OVERLAPPING = new SemanticTokens(List.of(
             0, 1, 3, 0, 0,
             0, 0, 2, 1, 0,
             0, 1, 2, 1, 0,
-            0, 3, 3, 0, 0));
+            0, 3, 3, 0, 0,
+            0, 0, 2, 1, 0));
 
     private static final List<String> HIGHLIGHTS = List.of(
-            "1-3:LSP_VARIABLE", "1-4:LSP_FUNCTION", "2-4:LSP_VARIABLE", "5-8:LSP_FUNCTION");
+            "1-3:LSP_VARIABLE", "1-4:LSP_FUNCTION", "2-4:LSP_VARIABLE", "5-7:LSP_VARIABLE", "5-8:LSP_FUNCTION");
 
     public SemanticTokensOverlappingTest() {
         super("*.luax", "*.xml");
@@ -50,14 +52,15 @@ public class SemanticTokensOverlappingTest extends LSPCodeInsightFixtureTestCase
 
         assertEquals(HIGHLIGHTS, semanticHighlights());
         // The file view provider gives an offset the token which starts last at or before it and covers it, as a later
-        // token takes the characters that it shares with an earlier one
+        // token takes the characters that it shares with an earlier one, and the earlier one keeps the others
         var viewProvider = LSPSemanticTokensFileViewProvider.getInstance(file);
         assertNotNull(viewProvider);
         assertEquals(new TextRange(1, 3), viewProvider.getSemanticTokenTextRange(1));
         assertEquals(new TextRange(2, 4), viewProvider.getSemanticTokenTextRange(2));
         assertEquals(new TextRange(2, 4), viewProvider.getSemanticTokenTextRange(3));
         assertNull(viewProvider.getSemanticTokenTextRange(4));
-        assertEquals(new TextRange(5, 8), viewProvider.getSemanticTokenTextRange(7));
+        assertEquals(new TextRange(5, 7), viewProvider.getSemanticTokenTextRange(5));
+        assertEquals("the end of bar, which ba doesn't cover", new TextRange(5, 8), viewProvider.getSemanticTokenTextRange(7));
     }
 
     private static void startServer() {
