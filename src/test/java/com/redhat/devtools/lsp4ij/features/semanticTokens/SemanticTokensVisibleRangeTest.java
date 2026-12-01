@@ -83,8 +83,10 @@ public class SemanticTokensVisibleRangeTest extends LSPCodeInsightFixtureTestCas
 
         assertEquals(List.of("0-3:LSP_KEYWORD", "4-7:LSP_KEYWORD", "8-11:LSP_KEYWORD"), semanticHighlights(myFixture.doHighlighting()));
         var requests = requests();
-        assertEquals(List.of("full", "range"), requests.stream().map(SemanticTokensRequest::method).toList());
-        var range = requests.get(1).range();
+        // The highlighting asks for the whole file, then for the visible range, but each request is sent once the
+        // language servers of the file are known, which a slow runner can delay, so they can come the other way round
+        assertSameElements(requests.stream().map(SemanticTokensRequest::method).toList(), "full", "range");
+        var range = requests.stream().filter(request -> request.method().equals("range")).findFirst().orElseThrow().range();
         assertEquals(0, range.getStart().getLine());
         assertTrue("The range is the visible one, not the whole file: " + range, range.getEnd().getLine() < LINES - 1);
 
@@ -148,7 +150,8 @@ public class SemanticTokensVisibleRangeTest extends LSPCodeInsightFixtureTestCas
         configureWithFirstLinesVisible();
 
         assertEquals(FUNCTIONS, semanticHighlights(myFixture.doHighlighting()));
-        assertEquals(List.of("full", "range"), requests().stream().map(SemanticTokensRequest::method).toList());
+        // In either order, as in testTheFirstHighlightingShowsTheVisibleRangeUntilTheWholeFileComes
+        assertSameElements(requests().stream().map(SemanticTokensRequest::method).toList(), "full", "range");
     }
 
     private void configureWithFirstLinesVisible() {
