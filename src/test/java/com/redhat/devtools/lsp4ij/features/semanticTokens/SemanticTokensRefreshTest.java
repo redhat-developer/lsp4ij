@@ -10,7 +10,9 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.features.semanticTokens;
 
+import com.intellij.codeHighlighting.Pass;
 import com.intellij.codeInsight.daemon.DaemonCodeAnalyzer;
+import com.intellij.codeInsight.daemon.impl.DaemonCodeAnalyzerEx;
 import com.intellij.codeInsight.daemon.impl.DaemonCodeAnalyzerImpl;
 import com.intellij.codeInsight.daemon.impl.EditorTracker;
 import com.intellij.codeInsight.daemon.impl.HighlightInfo;
@@ -36,13 +38,14 @@ import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * A language server's <code>workspace/semanticTokens/refresh</code> shows its new semantic tokens without an edit,
  * promptly: it doesn't wait for the debounce of the restarts of the highlighting that other features ask for, and the
  * refreshes of other features can't postpone it. While its answer is pending, the file keeps its colors, and a write
  * action runs. The daemon of the test highlights the editor as the IDE does, by its timer, and the test waits for the
- * new tokens to show.
+ * new tokens to show. They show too when IntelliJ loses the restart of the highlighting that the refresh asks for.
  */
 public class SemanticTokensRefreshTest extends LSPCodeInsightFixtureTestCase {
 
@@ -133,6 +136,38 @@ public class SemanticTokensRefreshTest extends LSPCodeInsightFixtureTestCase {
                 codeLensRefreshes.cancel(false);
             }
         });
+    }
+
+    /**
+     * IntelliJ creates the passes of an update of the daemon in the background, and marks those that it doesn't create,
+     * as the file has nothing to highlight for them, as up to date. A restart that marks the file as to highlight in
+     * between is lost: the file keeps its colors until the next edit. The test marks the file as highlighted right
+     * after the restart that the refresh asks for, as the daemon then does, which made the refresh fail on IntelliJ
+     * 2025.3.
+     */
+    public void testARefreshShowsTheNewTokensWhenIntelliJLosesTheRestartOfTheHighlighting() throws Exception {
+        myFixture.configureByText(FILE_NAME, TEXT);
+        assertEquals(List.of("0-3:LSP_FUNCTION", "4-7:LSP_KEYWORD"), semanticHighlights(myFixture.doHighlighting()));
+        var document = myFixture.getEditor().getDocument();
+        var support = LSPFileSupport.getSupport(myFixture.getFile());
+        var lost = new AtomicBoolean();
+        support.setRestartHook(() -> {
+            if (lost.compareAndSet(false, true)) {
+                // The highlighting pass, which shows the semantic tokens. markFileUpToDate(Document, int) is deprecated
+                // in recent IntelliJ versions, and its replacement, with a CodeInsightContext, isn't in 2024.2
+                DaemonCodeAnalyzerEx.getInstanceEx(myFixture.getProject()).getFileStatusMap()
+                        .markFileUpToDate(document, Pass.UPDATE_ALL);
+            }
+        });
+        try {
+            whileTheDaemonRuns(() -> {
+                client().refreshSemanticTokens();
+                waitForTheNewTokens();
+            });
+        } finally {
+            support.setRestartHook(null);
+        }
+        assertTrue("IntelliJ must have lost the restart", lost.get());
     }
 
     public void testAPendingAnswerKeepsTheColorsAndLetsAWriteActionRun() throws Exception {

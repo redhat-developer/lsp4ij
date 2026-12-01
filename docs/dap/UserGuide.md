@@ -406,6 +406,21 @@ is suspended continues alone (`allThreadsContinued: false`), the session stays s
 selected, the selection moves to the top frame of the thread where the session is suspended, which the `Variables`
 view, the execution point, `Step` and `Resume` then follow.
 
+## Restart Debug Session
+
+When the DAP server supports the
+[Restart](https://microsoft.github.io/debug-adapter-protocol//specification.html#Requests_Restart) request
+(`supportsRestartRequest`), the toolbar of the debug session shows **Restart Debug Session**. It restarts the program in
+the same session: the DAP server ends the program and starts it again, with the configuration resolved again, and the
+session, its tab and its console stay, without a new start of the DAP server. When the DAP server can't restart the
+program, the console shows why, and the session stays as it was. The **Rerun** button still runs the configuration again
+in a new session.
+
+When the DAP server ends a session with a
+[terminated](https://microsoft.github.io/debug-adapter-protocol//specification.html#Events_Terminated) event that asks
+to restart it (`restart`), the configuration runs again, as **Rerun** does, and its `launch` or `attach` request sends
+the value of `restart` as `__restart`.
+
 ## Reset Frame
 
 When the DAP server supports the
@@ -575,6 +590,11 @@ program's standard output and error:
   source at that line. When the DAP server gives only a location reference (`locationReference`), the link is
   `Jump to Value Source`, which asks the DAP server where the source is when it is clicked, as long as the program
   hasn't stopped or resumed since the output.
+* **Structured output**: when the output is a value, as an object that the program logs with `console.log()` gives
+  with vscode-js-debug (`variablesReference`), a link `Show Value` after it shows the tree of the value in a popup,
+  whose children the DAP server gives as you expand them, as long as the program hasn't stopped or resumed since the
+  output: DAP keeps the value's references only until then, so the tree then says that the program has run, without
+  asking the DAP server. Structured output without text, such as a line end alone, still gets the link.
 
 ## Debugged process
 

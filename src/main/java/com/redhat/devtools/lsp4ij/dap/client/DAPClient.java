@@ -10,6 +10,8 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.dap.client;
 
+import com.google.gson.JsonNull;
+import com.google.gson.JsonPrimitive;
 import com.intellij.codeInsight.hint.HintManager;
 import com.intellij.codeInsight.hint.HintManagerImpl;
 import com.intellij.codeInsight.hint.HintUtil;
@@ -51,6 +53,7 @@ import org.eclipse.lsp4j.debug.services.IDebugProtocolClient;
 import org.eclipse.lsp4j.debug.services.IDebugProtocolServer;
 import org.eclipse.lsp4j.jsonrpc.Launcher;
 import org.eclipse.lsp4j.jsonrpc.MessageConsumer;
+import org.eclipse.lsp4j.jsonrpc.RemoteEndpoint;
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseError;
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseMessage;
 
@@ -154,6 +157,8 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
     private final @NotNull ServerTrace serverTrace;
     private Future<Void> debugProtocolFuture;
     private IDebugProtocolServer debugProtocolServer;
+    // Sends the requests which LSP4J's typed arguments can't carry, as 'restart' with the configuration
+    private volatile @Nullable RemoteEndpoint remoteEndpoint;
     private @NotNull
     final List<DAPClient> childrenClient;
     // Child sessions which sent 'terminated': out of childrenClient so they get no more requests, kept to be disposed
@@ -253,6 +258,7 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
         debugProtocolFuture = debugProtocolLauncher.startListening();
         endWhenTheConnectionCloses(debugProtocolFuture);
         debugProtocolServer = debugProtocolLauncher.getRemoteProxy();
+        remoteEndpoint = debugProtocolLauncher.getRemoteEndpoint();
 
         return initialize(dapParameters, indicator);
     }
@@ -715,6 +721,18 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
         var chunks = outputDecoder.decode(outputGroups.indent(args), args.getCategory());
         // The source location which the DAP server gives the output, if any, is a link after it, as in VS Code
         var location = DAPOutputLocation.of(this, args, epoch);
+        var links = new ArrayList<DAPDebugProcess.OutputLink>();
+        Integer variablesReference = args.getVariablesReference();
+        if (variablesReference != null && variablesReference > 0) {
+            // DAP: the output is structured, as an object that the program logged, and its value's children are asked
+            // for with the 'variables' request: a link shows its tree (#2168)
+            links.add(new DAPDebugProcess.OutputLink(DAPBundle.message("dap.output.value.link"),
+                    new DAPOutputValueLink(this, args.getOutput() != null ? args.getOutput() : "", variablesReference,
+                            epoch), true));
+        }
+        if (location != null) {
+            links.add(new DAPDebugProcess.OutputLink(location.getText(), location));
+        }
         // In one step, which the output of another session of the tree doesn't come into: a group starts after its
         // own header
         debugProcess.printTogether(() -> {
@@ -722,16 +740,19 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
                 // The group folds up to its last line, before the output of its end, at the outer level
                 debugProcess.endOutputGroup(this);
             }
-            if (location != null) {
-                debugProcess.printOutput(chunks, location.getText(), location);
-            } else {
-                debugProcess.printOutput(chunks);
-            }
+            debugProcess.printOutput(chunks, links);
             if (group == OutputEventArgumentsGroup.START || group == OutputEventArgumentsGroup.START_COLLAPSED) {
                 // The output is the header of the group, whose lines fold under it
                 debugProcess.startOutputGroup(this, group == OutputEventArgumentsGroup.START_COLLAPSED);
             }
         });
+    }
+
+    /**
+     * Returns the debug process of this DAP session.
+     */
+    @NotNull DAPDebugProcess getDebugProcess() {
+        return debugProcess;
     }
 
     /**
@@ -1352,8 +1373,27 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
 
     @Override
     public void terminated(TerminatedEventArguments args) {
-        // TODO : manage args.getRestart()
         endSession();
+        Object restart = args != null ? args.getRestart() : null;
+        if (parentClient == null && isRestart(restart)) {
+            // DAP: the debug adapter asks to restart the session, with this value as '__restart' of 'launch' or
+            // 'attach' (#2108)
+            debugProcess.runAgain(restart);
+        }
+    }
+
+    /**
+     * Returns true if the given 'restart' attribute of a 'terminated' event asks to restart the session: present, and
+     * not false.
+     */
+    static boolean isRestart(@Nullable Object restart) {
+        if (restart == null || restart instanceof JsonNull) {
+            return false;
+        }
+        if (restart instanceof Boolean value) {
+            return value;
+        }
+        return !(restart instanceof JsonPrimitive primitive && primitive.isBoolean() && !primitive.getAsBoolean());
     }
 
     /**
@@ -2632,6 +2672,57 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
         args.setSource(source);
         args.setLine(line);
         return server.breakpointLocations(args).thenApply(response -> response != null ? response.getBreakpoints() : null);
+    }
+
+    /**
+     * Returns true if the DAP server supports the 'restart' request, as its capabilities say now: a 'capabilities'
+     * event can announce it after 'initialize', as lldb-dap does.
+     *
+     * @return true if the DAP server supports the 'restart' request and false otherwise.
+     */
+    public boolean isSupportsRestartRequest() {
+        return Boolean.TRUE.equals(getCapabilities().getSupportsRestartRequest());
+    }
+
+    /**
+     * Restarts the program of this session with the 'restart' request, in the same session, with the given launch or
+     * attach configuration (#2108). The DAP server ends the program and starts it again, which the session sees as it
+     * resumes: a later 'stopped' event suspends it again. When the DAP server refuses, the session stays as it is,
+     * and the console shows why.
+     * <p>
+     * The request is sent untyped: the 'arguments' of LSP4J's {@code RestartArguments} would keep only {@code noDebug}
+     * and {@code __restart} of the configuration.
+     *
+     * @param configuration the launch or attach configuration, as 'launch' or 'attach' sends it.
+     * @return the future, completed once the DAP server has answered, and the session resumed if it must be.
+     */
+    public CompletableFuture<@Nullable Void> restart(@NotNull Map<String, Object> configuration) {
+        var endpoint = remoteEndpoint;
+        if (endpoint == null) {
+            return CompletableFuture.completedFuture(null);
+        }
+        var session = debugProcess.getSession();
+        var context = session.getSuspendContext();
+        // The values of the frames of this stop can't be set once the program restarts
+        int ended = endExecutionEpochBeforeResuming();
+        // The restarted program runs forward, so that a breakpoint which doesn't suspend resumes it forward, even after
+        // Step Back or Reverse Continue. A refused restart leaves the session as it was, with its direction
+        boolean reverse = reverseResumed;
+        reverseResumed = false;
+        debugProcess.print(DAPBundle.message("dap.session.restarting"), ConsoleViewContentType.SYSTEM_OUTPUT);
+        var request = endpoint.request("restart", Map.of("arguments", configuration));
+        return resumeWhenAnswered(request, session, sessionChanges, context, () -> stoppedOrContinuedSince(ended),
+                error -> {
+                    reverseResumed = reverse;
+                    resumeRefused(ended);
+                    debugProcess.print(DAPBundle.message("dap.session.restart.failed", error.getMessage()),
+                            ConsoleViewContentType.ERROR_OUTPUT);
+                }).thenRun(() -> {
+            if (!request.isCompletedExceptionally()) {
+                // A run to the cursor ends with the program it ran
+                debugProcess.getRunToCursorBreakpoint().ended();
+            }
+        });
     }
 
     /**

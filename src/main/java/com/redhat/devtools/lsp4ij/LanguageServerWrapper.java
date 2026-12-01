@@ -2720,6 +2720,33 @@ public class LanguageServerWrapper implements Disposable {
         if (fileUri == null) {
             return;
         }
+        updateDiagnostics(file, fileUri, identifier, diagnostics, version);
+    }
+
+    /**
+     * Updates a file's cached diagnostics for one provider, under the given URI of the file, which the language server
+     * published them for. The file may have moved since: the diagnostics of its earlier place are then dropped, so that
+     * they go to no document at its new place, where this language server may not have it, nor to Project Errors.
+     *
+     * @param file        the file whose diagnostic cache is updated
+     * @param fileUri     the URI of the file that the diagnostics are for
+     * @param identifier  the diagnostic provider's cache identifier
+     * @param diagnostics the replacement diagnostics; an empty list clears this
+     *                    provider's diagnostics
+     * @param version     the report's document version, or {@code null} if
+     *                    absent
+     */
+    @ApiStatus.Internal
+    public void updateDiagnostics(@NotNull VirtualFile file,
+                                  @NotNull URI fileUri,
+                                  @NotNull String identifier,
+                                  @NotNull List<Diagnostic> diagnostics,
+                                  @Nullable Integer version) {
+        if (!fileUri.equals(FileUriSupport.getFileUri(file, getClientFeatures()))) {
+            // The file moved since the URI was taken: the diagnostics of its earlier place go to no document, nor to
+            // Project Errors or the problems of the file at its new place
+            return;
+        }
         boolean isOpen = getOpenedDocument(fileUri, false) != null
                 || FileEditorManager.getInstance(getProject()).isFileOpen(file);
         final LSPDocumentBase openedOrClosedDocument = isOpen ? getOpenedDocument(fileUri, true) : getClosedDocument(fileUri, true);

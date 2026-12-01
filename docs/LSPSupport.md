@@ -828,6 +828,12 @@ answer with no tokens, null or an empty list, lets the next one's be used. When 
 answer, or answers with an error, the file keeps the colors it shows, as VS Code does, instead of taking those of a later
 language server. The tokens of several language servers are not merged.
  * strikes through a token with the modifier `deprecated`, on top of its color.
+ * highlights all the tokens of overlapping ones, which a language server may send although LSP4IJ doesn't declare
+`overlappingTokenSupport`: in a file with its own PSI as in one without.
+ * decodes an answer once, for all the highlighting passes that show it, and finds the tokens of a PSI element, or of an
+offset in a file without its own PSI, by a binary search: nothing is kept per character of the file.
+ * highlights a file with several PSI roots, as a template language's file has, once, and an injected fragment shows no
+semantic tokens of its own: the semantic tokens are those of the whole document.
  * waits for the answer of the language server in the highlighting pass, which a write action interrupts, as for other
 features: the pass runs again once the write action is done (see [#2017](https://github.com/redhat-developer/lsp4ij/issues/2017)).
  * uses the [IntelliJ Semantic Highlighting support](https://plugins.jetbrains.com/docs/intellij/syntax-highlighting-and-error-highlighting.html#semantic-highlighting) 

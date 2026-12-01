@@ -23,6 +23,7 @@ import com.intellij.util.xmlb.annotations.XCollection;
 import com.redhat.devtools.lsp4ij.dap.LaunchConfiguration;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import org.eclipse.lsp4j.debug.ExceptionBreakpointsFilter;
+import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -52,6 +53,10 @@ public class UserDefinedDebugAdapterServerSettings implements PersistentStateCom
 
     @Override
     public void loadState(@NotNull MyState state) {
+        // The storage of the application expanded the path macros of the settings, as the $USER_HOME$ of a command
+        // which an installer gave: the command shows, and exports, as stored (#2384)
+        state.myState.values().forEach(settings ->
+                settings.setCommandLine(CommandUtils.collapsePathMacros(settings.getCommandLine())));
         myState = state;
     }
 

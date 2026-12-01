@@ -34,7 +34,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
-import java.util.BitSet;
 import java.util.Collections;
 import java.util.List;
 
@@ -45,10 +44,15 @@ public class SemanticTokensData {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(SemanticTokensData.class);
 
+    // How many tokens are highlighted between two checks of the cancellation
+    private static final int TOKENS_BETWEEN_CHECKS = 64;
+
     private final @NotNull SemanticTokens semanticTokens;
     private final @NotNull SemanticTokensLegend semanticTokensLegend;
     private final @NotNull SemanticTokensColorsProvider semanticTokensColorsProvider;
     private final @NotNull LSPSemanticTokensFeature semanticTokensFeature;
+    // The tokens of the answer, decoded once for the text that they were computed for
+    private volatile @Nullable DecodedSemanticTokens decodedTokens;
 
     public SemanticTokensData(@NotNull SemanticTokens semanticTokens,
                               @NotNull SemanticTokensLegend semanticTokensLegend,
@@ -74,7 +78,7 @@ public class SemanticTokensData {
     public void highlight(@NotNull PsiFile file,
                           @NotNull Document document,
                           @NotNull LazyHighlightInfo.Consumer addInfo) {
-        highlight(file, document, document, null, addInfo);
+        highlight(file, document, document.getImmutableCharSequence(), addInfo);
     }
 
     /**
@@ -93,163 +97,25 @@ public class SemanticTokensData {
                           @NotNull Document document,
                           @NotNull CharSequence tokensText,
                           @NotNull LazyHighlightInfo.Consumer addInfo) {
-        CharSequence text = document.getImmutableCharSequence();
-        if (tokensText == text) {
-            highlight(file, document, document, null, addInfo);
-            return;
-        }
-        UnchangedText unchangedText = UnchangedText.between(tokensText, text);
-        if (unchangedText.prefixLength() == tokensText.length() && tokensText.length() == text.length()) {
-            // The same text
-            highlight(file, document, document, null, addInfo);
-            return;
-        }
-        highlight(file, document, EditorFactory.getInstance().createDocument(tokensText), unchangedText, addInfo);
-    }
-
-    /**
-     * Highlight the given document with the current semanticTokens, which the language server computed for the given
-     * tokens document.
-     *
-     * @param file           the file.
-     * @param document       the document.
-     * @param tokensDocument the document that the semantic tokens were computed for: the given document, or an
-     *                       earlier version of it.
-     * @param unchangedText  the text that the tokens document and the document have in common, or null when they are
-     *                       the same.
-     * @param addInfo        callback to collect {@link HighlightInfo} created from the semantic-tokens data.
-     */
-    private void highlight(@NotNull PsiFile file,
-                           @NotNull Document document,
-                           @NotNull Document tokensDocument,
-                           @Nullable UnchangedText unchangedText,
-                           @NotNull LazyHighlightInfo.Consumer addInfo) {
-        LSPSemanticTokensFileViewProvider semanticTokensFileViewProvider = LSPSemanticTokensFileViewProvider.getInstance(file);
-
         var inspector = SemanticTokensInspectorManager.getInstance(file.getProject());
         boolean notifyInspector = inspector.hasSemanticTokensInspectorListener();
         List<SemanticTokensHighlightInfo> highlightInfos = notifyInspector ? new ArrayList<>() : null;
-
         try {
-            var dataStream = semanticTokens.getData();
-            if (dataStream == null || dataStream.isEmpty()) {
+            var data = semanticTokens.getData();
+            if (data == null || data.isEmpty()) {
                 return;
             }
-
-            // Snapshot the document length once at the start of the highlight pass.
-            //
-            // Semantic tokens were computed against the document as it was when the LSP
-            // request was sent. Even though LSPSemanticTokensHighlightVisitor performs a
-            // stamp check before calling this method, a write action can still arrive in
-            // the narrow window between that check and this point. Using a single snapshot
-            // here ensures all token ranges are validated against a consistent length and
-            // prevents any single token from causing an out-of-bounds HighlightInfo.
-            int docLength = document.getTextLength();
-            int tokensDocLength = tokensDocument.getTextLength();
-            int tokensDocLineCount = tokensDocument.getLineCount();
-
-            int idx = 0;
-            int prevLine = 0;
-            int line = 0;
-            // The position of a token is its line and its character on that line, the character relative to the one of
-            // the previous token on the same line
-            int character = 0;
-            int lineStart = -1;
-            int lineLength = 0;
-            int lineOfStart = -1;
-            int length = 0;
-            String tokenType = null;
-            int cancelCounter = 0;
-            // The tokens that the language server placed outside the lines of the text they were computed for
-            int misplaced = 0;
-            for (Integer data : dataStream) {
-                // Cancel LSP semantic tokens support as soon as possible.
-                cancelCounter++;
-                if (cancelCounter >= 100) {
-                    cancelCounter = 0;
-                    ProgressManager.checkCanceled();
+            CharSequence text = document.getImmutableCharSequence();
+            DecodedSemanticTokens tokens = getDecodedTokens(file, data, document, text, tokensText);
+            UnchangedText unchangedText = null;
+            if (tokensText != text) {
+                unchangedText = tokens.unchangedText(text);
+                if (unchangedText.prefixLength() == tokensText.length() && tokensText.length() == text.length()) {
+                    // The same text
+                    unchangedText = null;
                 }
-
-                switch (idx % 5) {
-                    case 0: // line
-                        line += data;
-                        break;
-                    case 1: // character
-                        character = line == prevLine ? character + data : data;
-                        break;
-                    case 2: // length
-                        length = data;
-                        break;
-                    case 3: // token type
-                        tokenType = tokenType(data, semanticTokensLegend.getTokenTypes());
-                        break;
-                    case 4: // token modifier
-                        prevLine = line;
-                        List<String> tokenModifiers = tokenModifiers(data, semanticTokensLegend.getTokenModifiers());
-                        if (line != lineOfStart) {
-                            lineOfStart = line;
-                            boolean inDocument = line >= 0 && line < tokensDocLineCount;
-                            lineStart = inDocument ? tokensDocument.getLineStartOffset(line) : -1;
-                            lineLength = inDocument ? tokensDocument.getLineEndOffset(line) - lineStart : 0;
-                        }
-                        // A token on a line past the end of the document, or which starts at the end of its line or
-                        // past it, is skipped: it would start with the line break, or on a next line, and color the
-                        // text of the next lines
-                        int start = lineStart >= 0 && character >= 0 && character < lineLength ? lineStart + character : -1;
-                        if (start < 0) {
-                            misplaced++;
-                        }
-                        int end = start + length;
-                        if (unchangedText != null) {
-                            // A token of an earlier version of the document: at its offset in the document, if its
-                            // text hasn't changed, and skipped otherwise
-                            start = start >= 0 && start < end && end <= tokensDocLength ? unchangedText.map(start, end) : -1;
-                            end = start + length;
-                        }
-
-                        // Guard: skip tokens whose computed range is invalid or extends
-                        // beyond the current document length.
-                        //
-                        // - start >= end  : should never happen per the LSP spec, but
-                        //                   defended against for robustness.
-                        // - end > docLength: the token extends beyond the document, which
-                        //                   would cause HighlightInfo to throw
-                        //                   IllegalArgumentException. This can happen when
-                        //                   a write action arrives between the stamp check
-                        //                   in LSPSemanticTokensHighlightVisitor and this
-                        //                   method being called.
-                        // In both cases, skip the token silently. The next highlighting
-                        // pass will fetch fresh tokens for the updated document content.
-                        if (start < 0 || start >= end || end > docLength) {
-                            break;
-                        }
-
-                        TextAttributesKey colorKey = tokenType != null ? semanticTokensColorsProvider.getTextAttributesKey(tokenType, tokenModifiers, file) : null;
-                        if (colorKey != null) {
-                            addInfo.accept(start, end, colorKey);
-                        }
-                        if (tokenModifiers.contains(SemanticTokenModifiers.Deprecated)) {
-                            // A deprecated token is struck through, as IntelliJ shows a deprecated symbol, whatever
-                            // its color
-                            addInfo.acceptDeprecated(start, end);
-                        }
-
-                        if (semanticTokensFileViewProvider != null) {
-                            semanticTokensFileViewProvider.addSemanticToken(TextRange.create(start, end), tokenType, tokenModifiers);
-                        }
-
-                        if (notifyInspector) {
-                            highlightInfos.add(new SemanticTokensHighlightInfo(tokenType, tokenModifiers, start, end, colorKey));
-                        }
-                        break;
-                }
-                idx++;
             }
-            if (misplaced > 0) {
-                // Of use to the developers of a language server only: a user can do nothing about it
-                LOGGER.debug("Skipped {} of the {} semantic tokens of '{}', which start outside the lines of the text",
-                        misplaced, dataStream.size() / 5, file.getName());
-            }
+            highlight(file, document, tokens, unchangedText, addInfo, highlightInfos);
         } finally {
             if (notifyInspector) {
                 inspector.notify(new SemanticTokensInspectorData(document, file, highlightInfos));
@@ -257,24 +123,205 @@ public class SemanticTokensData {
         }
     }
 
-    private List<String> tokenModifiers(Integer data, List<String> legend) {
+    /**
+     * Returns the tokens of the answer, decoded for the given text that they were computed for: once, for all the
+     * highlighting passes which show them (#2347).
+     *
+     * @param file       the file.
+     * @param data       the data of the answer.
+     * @param document   the document.
+     * @param text       the text of the document.
+     * @param tokensText the text of the document that the semantic tokens were computed for.
+     * @return the decoded tokens.
+     */
+    private @NotNull DecodedSemanticTokens getDecodedTokens(@NotNull PsiFile file,
+                                                            @NotNull List<Integer> data,
+                                                            @NotNull Document document,
+                                                            @NotNull CharSequence text,
+                                                            @NotNull CharSequence tokensText) {
+        var tokens = decodedTokens;
+        if (tokens != null && tokens.text() == tokensText) {
+            return tokens;
+        }
+        Document tokensDocument = tokensText == text ? document : EditorFactory.getInstance().createDocument(tokensText);
+        tokens = DecodedSemanticTokens.decode(data, tokensDocument, tokensText);
+        decodedTokens = tokens;
+        if (tokens.misplaced() > 0) {
+            // Of use to the developers of a language server only: a user can do nothing about it
+            LOGGER.debug("Skipped {} of the {} semantic tokens of '{}', which start outside the lines of the text",
+                    tokens.misplaced(), data.size() / 5, file.getName());
+        }
+        return tokens;
+    }
+
+    /**
+     * Returns the tokens of the answer as they were last decoded, or null if they weren't yet.
+     */
+    @Nullable DecodedSemanticTokens getDecodedTokens() {
+        return decodedTokens;
+    }
+
+    /**
+     * Highlights the given document with the given decoded tokens.
+     *
+     * @param file           the file.
+     * @param document       the document.
+     * @param tokens         the tokens, decoded for the text that they were computed for.
+     * @param unchangedText  the text that the text of the tokens and the document have in common, or null when they are
+     *                       the same.
+     * @param addInfo        callback to collect {@link HighlightInfo} created from the semantic-tokens data.
+     * @param highlightInfos the list which collects the highlights for the Semantic Tokens Inspector, or null.
+     */
+    private void highlight(@NotNull PsiFile file,
+                           @NotNull Document document,
+                           @NotNull DecodedSemanticTokens tokens,
+                           @Nullable UnchangedText unchangedText,
+                           @NotNull LazyHighlightInfo.Consumer addInfo,
+                           @Nullable List<SemanticTokensHighlightInfo> highlightInfos) {
+        LSPSemanticTokensFileViewProvider semanticTokensFileViewProvider = LSPSemanticTokensFileViewProvider.getInstance(file);
+        // Null when the file view provider has the tokens of this answer for this version of the file already
+        var semanticTokenAdder = semanticTokensFileViewProvider != null
+                ? semanticTokensFileViewProvider.semanticTokenAdder(tokens)
+                : null;
+
+        // Snapshot the document length once at the start of the highlight pass.
+        //
+        // Semantic tokens were computed against the document as it was when the LSP
+        // request was sent. Even though LSPSemanticTokensHighlightVisitor performs a
+        // stamp check before calling this method, a write action can still arrive in
+        // the narrow window between that check and this point. Using a single snapshot
+        // here ensures all token ranges are validated against a consistent length and
+        // prevents any single token from causing an out-of-bounds HighlightInfo.
+        int docLength = document.getTextLength();
+        // The color and modifiers of each combination of a type and modifiers, which most tokens share
+        var kinds = new TokenKinds();
+        for (int token = 0; token < tokens.count(); token++) {
+            // Cancel LSP semantic tokens support as soon as possible.
+            if (token % TOKENS_BETWEEN_CHECKS == 0) {
+                ProgressManager.checkCanceled();
+            }
+            int start = tokens.start(token);
+            int end = tokens.end(token);
+            if (unchangedText != null) {
+                // A token of an earlier version of the document: at its offset in the document, if its text hasn't
+                // changed, and skipped otherwise
+                int length = end - start;
+                start = unchangedText.map(start, end);
+                end = start + length;
+            }
+
+            // Guard: skip tokens whose range is invalid or extends beyond the current document length: the token
+            // extends beyond the document, which would cause HighlightInfo to throw IllegalArgumentException. This can
+            // happen when a write action arrives between the stamp check in LSPSemanticTokensHighlightVisitor and this
+            // method being called. The next highlighting pass will fetch fresh tokens for the updated document content.
+            if (start < 0 || start >= end || end > docLength) {
+                continue;
+            }
+
+            TokenKind kind = kinds.get(tokens.type(token), tokens.modifiers(token), file);
+            if (kind.colorKey() != null) {
+                addInfo.accept(start, end, kind.colorKey());
+            }
+            if (kind.deprecated()) {
+                // A deprecated token is struck through, as IntelliJ shows a deprecated symbol, whatever its color
+                addInfo.acceptDeprecated(start, end);
+            }
+
+            if (semanticTokenAdder != null) {
+                semanticTokenAdder.add(TextRange.create(start, end), kind.type(), kind.modifiers());
+            }
+
+            if (highlightInfos != null) {
+                highlightInfos.add(new SemanticTokensHighlightInfo(kind.type(), kind.modifiers(), start, end, kind.colorKey()));
+            }
+        }
+        if (semanticTokenAdder != null) {
+            semanticTokenAdder.addedAll();
+        }
+    }
+
+    /**
+     * The type, modifiers and color of the tokens of a combination of a type and modifiers.
+     *
+     * @param type       the type, or null if the legend has none of that index.
+     * @param modifiers  the modifiers in the legend.
+     * @param colorKey   the color, or null.
+     * @param deprecated whether the modifiers have {@link SemanticTokenModifiers#Deprecated}.
+     */
+    private record TokenKind(@Nullable String type, @NotNull List<String> modifiers, @Nullable TextAttributesKey colorKey,
+                             boolean deprecated) {
+    }
+
+    /**
+     * The kinds of the tokens of a highlighting pass, by their type and modifiers: a hash table of the two indexes in
+     * one long, without boxing.
+     */
+    private final class TokenKinds {
+
+        private long[] keys = new long[16];
+        private TokenKind[] kinds = new TokenKind[16];
+        private int size;
+
+        @NotNull TokenKind get(int type, int modifiers, @NotNull PsiFile file) {
+            long key = ((long) type << 32) | (modifiers & 0xFFFFFFFFL);
+            int mask = keys.length - 1;
+            int slot = Long.hashCode(key * 0x9E3779B97F4A7C15L) & mask;
+            while (kinds[slot] != null) {
+                if (keys[slot] == key) {
+                    return kinds[slot];
+                }
+                slot = (slot + 1) & mask;
+            }
+            String tokenType = tokenType(type, semanticTokensLegend.getTokenTypes());
+            List<String> tokenModifiers = tokenModifiers(modifiers, semanticTokensLegend.getTokenModifiers());
+            TextAttributesKey colorKey = tokenType != null
+                    ? semanticTokensColorsProvider.getTextAttributesKey(tokenType, tokenModifiers, file)
+                    : null;
+            var kind = new TokenKind(tokenType, tokenModifiers, colorKey,
+                    tokenModifiers.contains(SemanticTokenModifiers.Deprecated));
+            keys[slot] = key;
+            kinds[slot] = kind;
+            if (++size * 2 > keys.length) {
+                grow();
+            }
+            return kind;
+        }
+
+        private void grow() {
+            var oldKeys = keys;
+            var oldKinds = kinds;
+            keys = new long[oldKeys.length * 2];
+            kinds = new TokenKind[oldKinds.length * 2];
+            int mask = keys.length - 1;
+            for (int i = 0; i < oldKeys.length; i++) {
+                if (oldKinds[i] != null) {
+                    int slot = Long.hashCode(oldKeys[i] * 0x9E3779B97F4A7C15L) & mask;
+                    while (kinds[slot] != null) {
+                        slot = (slot + 1) & mask;
+                    }
+                    keys[slot] = oldKeys[i];
+                    kinds[slot] = oldKinds[i];
+                }
+            }
+        }
+    }
+
+    private static @NotNull List<String> tokenModifiers(int data, @NotNull List<String> legend) {
         if (data == 0) {
             return Collections.emptyList();
         }
-        final var bitSet = BitSet.valueOf(new long[]{data});
         final var tokenModifiers = new ArrayList<String>();
-        for (int i = bitSet.nextSetBit(0); i >= 0; i = bitSet.nextSetBit(i + 1)) {
-            try {
+        for (int i = 0; i < Integer.SIZE && i < legend.size(); i++) {
+            if ((data & (1 << i)) != 0) {
                 tokenModifiers.add(legend.get(i));
-            } catch (IndexOutOfBoundsException e) {
-                // no match
             }
         }
-        return tokenModifiers;
+        // Shared by the tokens of the same kind
+        return Collections.unmodifiableList(tokenModifiers);
     }
 
-    private @Nullable String tokenType(Integer index, List<String> tokenTypes) {
-        if (index == null || index >= tokenTypes.size()) {
+    private static @Nullable String tokenType(int index, @NotNull List<String> tokenTypes) {
+        if (index < 0 || index >= tokenTypes.size()) {
             return null;
         }
         return tokenTypes.get(index);
