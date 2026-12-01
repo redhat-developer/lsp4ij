@@ -2662,10 +2662,15 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
         var context = session.getSuspendContext();
         // The values of the frames of this stop can't be set once the program restarts
         int ended = endExecutionEpochBeforeResuming();
+        // The restarted program runs forward, so that a breakpoint which doesn't suspend resumes it forward, even after
+        // Step Back or Reverse Continue. A refused restart leaves the session as it was, with its direction
+        boolean reverse = reverseResumed;
+        reverseResumed = false;
         debugProcess.print(DAPBundle.message("dap.session.restarting"), ConsoleViewContentType.SYSTEM_OUTPUT);
         var request = endpoint.request("restart", Map.of("arguments", configuration));
         return resumeWhenAnswered(request, session, sessionChanges, context, () -> stoppedOrContinuedSince(ended),
                 error -> {
+                    reverseResumed = reverse;
                     resumeRefused(ended);
                     debugProcess.print(DAPBundle.message("dap.session.restart.failed", error.getMessage()),
                             ConsoleViewContentType.ERROR_OUTPUT);
