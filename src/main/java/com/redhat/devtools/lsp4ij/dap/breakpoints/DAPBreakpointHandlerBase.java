@@ -95,6 +95,7 @@ public abstract class DAPBreakpointHandlerBase<B extends XBreakpoint<?>> extends
     }
 
     private static void addSourceBreakpoint(@NotNull XSourcePosition sourcePosition,
+                                            int column,
                                             @Nullable XExpression conditionExpression,
                                             @Nullable String hitCondition,
                                             @Nullable String logMessage,
@@ -103,6 +104,10 @@ public abstract class DAPBreakpointHandlerBase<B extends XBreakpoint<?>> extends
         int lineNumber = getLineNumber(sourcePosition);
         SourceBreakpoint sourceBreakpoint = new SourceBreakpoint();
         sourceBreakpoint.setLine(lineNumber);
+        if (column > 0) {
+            // A breakpoint on one location of the line, which the DAP server gave with 'breakpointLocations' (#2110)
+            sourceBreakpoint.setColumn(column);
+        }
         if (conditionExpression != null) {
             // Breakpoint with condition
             sourceBreakpoint.setCondition(conditionExpression.getExpression());
@@ -118,6 +123,17 @@ public abstract class DAPBreakpointHandlerBase<B extends XBreakpoint<?>> extends
         List<SourceBreakpoint> sourceBreakpoints = targetBreakpoints
                 .computeIfAbsent(source, s -> new ArrayList<>());
         sourceBreakpoints.add(sourceBreakpoint);
+    }
+
+    /**
+     * Returns the column of a DAP breakpoint on one location of its line, and 0 for one on the whole line, as every
+     * other breakpoint is.
+     *
+     * @param breakpoint the IntelliJ breakpoint.
+     * @return the column of the breakpoint, and 0 for the whole line.
+     */
+    static int getColumn(@NotNull XBreakpoint<?> breakpoint) {
+        return breakpoint.getProperties() instanceof DAPBreakpointProperties properties ? properties.getColumn() : 0;
     }
 
     /**
@@ -183,7 +199,7 @@ public abstract class DAPBreakpointHandlerBase<B extends XBreakpoint<?>> extends
         for (B breakpoint : breakpoints) {
             var sourcePosition = breakpoint.getSourcePosition();
             if (sourcePosition != null && !isShadowed(breakpoint, dapBreakpointLines)) {
-                addSourceBreakpoint(sourcePosition, breakpoint.getConditionExpression(), getHitCondition(breakpoint), getLogMessage(breakpoint), targetBreakpoints);
+                addSourceBreakpoint(sourcePosition, getColumn(breakpoint), breakpoint.getConditionExpression(), getHitCondition(breakpoint), getLogMessage(breakpoint), targetBreakpoints);
                 targetIJBreakpoints.computeIfAbsent(toDAPSource(sourcePosition), s -> new ArrayList<>()).add(breakpoint);
             }
         }
@@ -191,13 +207,13 @@ public abstract class DAPBreakpointHandlerBase<B extends XBreakpoint<?>> extends
         // The registered temporary breakpoint, as of "Run to Cursor", stays in each request for its source
         XSourcePosition registered = getRegisteredTemporaryBreakpoint();
         if (registered != null) {
-            addSourceBreakpoint(registered, null, null, null, targetBreakpoints);
+            addSourceBreakpoint(registered, 0, null, null, null, targetBreakpoints);
             targetIJBreakpoints.computeIfAbsent(toDAPSource(registered), s -> new ArrayList<>()).add(null);
         }
 
         if (temporaryBreakpoint != null) {
             if (temporaryBreakpoint.add()) {
-                addSourceBreakpoint(temporaryBreakpoint.sourcePosition(), null, null, null, targetBreakpoints);
+                addSourceBreakpoint(temporaryBreakpoint.sourcePosition(), 0, null, null, null, targetBreakpoints);
                 targetIJBreakpoints.computeIfAbsent(toDAPSource(temporaryBreakpoint.sourcePosition()), s -> new ArrayList<>()).add(null);
             } else {
                 // Removed IntelliJ breakpoint
@@ -498,6 +514,8 @@ public abstract class DAPBreakpointHandlerBase<B extends XBreakpoint<?>> extends
         int lineNumber = stackFrame.getLine();
         Set<LineLocation> dapBreakpointLines = getDAPBreakpointLines();
         B movedBreakpoint = null;
+        // A breakpoint on the line, returned when none is at the column of the frame
+        B lineBreakpoint = null;
         for (B breakpoint : breakpoints) {
             XSourcePosition breakpointPosition = breakpoint.getSourcePosition();
             if (breakpointPosition == null || isShadowed(breakpoint, dapBreakpointLines)
@@ -509,7 +527,13 @@ public abstract class DAPBreakpointHandlerBase<B extends XBreakpoint<?>> extends
             Collection<Integer> installedLines = getBreakpointLines(debugProtocolServer, breakpoint);
             if (installedLines.isEmpty()) {
                 if (onIntelliJLine) {
-                    return breakpoint;
+                    // Of the breakpoints on one location of the line, the one where the program stopped (#2110)
+                    if (getColumn(breakpoint) == 0 || getColumn(breakpoint) == stackFrame.getColumn()) {
+                        return breakpoint;
+                    }
+                    if (lineBreakpoint == null) {
+                        lineBreakpoint = breakpoint;
+                    }
                 }
             } else if (installedLines.contains(lineNumber)) {
                 if (onIntelliJLine) {
@@ -520,7 +544,7 @@ public abstract class DAPBreakpointHandlerBase<B extends XBreakpoint<?>> extends
                 }
             }
         }
-        return movedBreakpoint;
+        return lineBreakpoint != null ? lineBreakpoint : movedBreakpoint;
     }
 
     /**

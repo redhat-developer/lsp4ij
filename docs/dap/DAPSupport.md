@@ -30,7 +30,7 @@ Current state of [Events](https://microsoft.github.io/debug-adapter-protocol//sp
 Current state of [Requests](https://microsoft.github.io/debug-adapter-protocol//specification.html#Requests) support:
 
 * ✅ [Attach](https://microsoft.github.io/debug-adapter-protocol//specification.html#Requests_Attach).
-* ❌ [BreakpointLocations](https://microsoft.github.io/debug-adapter-protocol//specification.html#Requests_BreakpointLocations).
+* ✅ [BreakpointLocations](https://microsoft.github.io/debug-adapter-protocol//specification.html#Requests_BreakpointLocations), with the `supportsBreakpointLocationsRequest` capability: while a DAP session runs, a line with two or more locations offers a breakpoint on the whole line or on one of them, whose `column` `setBreakpoints` sends (see [user guide](./UserGuide.md#breakpoints-on-one-location-of-a-line)).
 * ✅ [Cancel](https://microsoft.github.io/debug-adapter-protocol//specification.html#Base_Protocol_Cancel): a request which LSP4IJ cancels is cancelled with the `cancel` request when the debug adapter supports it (`supportsCancelRequest`), and is otherwise only dropped on the client. The Debug console cancels its `completions` request when the completion is cancelled, as when the user types on. The cancel of a progress is sent with its `progressId` (see `ProgressStart`).
 * ✅ [Completions](https://microsoft.github.io/debug-adapter-protocol//specification.html#Requests_Completions) (see [user guide](./UserGuide.md#completion)).
 * ✅ [ConfigurationDone](https://microsoft.github.io/debug-adapter-protocol//specification.html#Requests_ConfigurationDone).
