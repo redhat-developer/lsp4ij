@@ -25,8 +25,10 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentNavigableMap;
+import java.util.concurrent.ConcurrentSkipListMap;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Helper class for {@link LSPSemanticTokensFileViewProvider} implementations to help fulfill its interface.
@@ -141,19 +143,55 @@ public class LSPSemanticTokensFileViewProviderHelper implements LSPSemanticToken
         return semanticToken != null ? semanticToken.getTextRange() : null;
     }
 
-    // Store the file's semantic tokens so that we have constant-time lookup of an element for a given offset
-    @Nullable
-    private Map<Integer, LSPSemanticToken> getSemanticTokensByOffset() {
-        PsiFile file = getFile();
-        if (file == null) return null;
+    /**
+     * The semantic tokens of the file, one entry per token by its start offset (#2347): a token is found for an offset
+     * by the greatest start at or before it. A token added at the start of another one replaces it.
+     *
+     * @param byStart   the tokens by their start offsets.
+     * @param maxLength the length of the longest token: an earlier token can cover the offset only if it starts less
+     *                  than that before it, when tokens overlap.
+     * @param answer    the answer whose semantic tokens were added last.
+     */
+    private record SemanticTokens(@NotNull ConcurrentNavigableMap<Integer, LSPSemanticToken> byStart,
+                                  @NotNull AtomicInteger maxLength,
+                                  @NotNull AtomicReference<Object> answer) {
 
+        void add(@NotNull LSPSemanticToken semanticToken) {
+            var textRange = semanticToken.getTextRange();
+            maxLength.accumulateAndGet(textRange.getLength(), Math::max);
+            byStart.put(textRange.getStartOffset(), semanticToken);
+        }
+
+        @Nullable LSPSemanticToken at(int offset) {
+            for (var entry = byStart.floorEntry(offset);
+                 entry != null && entry.getKey() > offset - maxLength.get();
+                 entry = byStart.lowerEntry(entry.getKey())) {
+                if (offset < entry.getValue().getTextRange().getEndOffset()) {
+                    // The token that starts last at or before the offset and covers it
+                    return entry.getValue();
+                }
+            }
+            return null;
+        }
+    }
+
+    // Store the file's semantic tokens so that we have logarithmic-time lookup of an element for a given offset
+    @Nullable
+    private SemanticTokens getSemanticTokens() {
+        PsiFile file = getFile();
+        return file != null ? getSemanticTokens(file) : null;
+    }
+
+    @NotNull
+    private static SemanticTokens getSemanticTokens(@NotNull PsiFile file) {
         // By caching the storage on the file this way, it's automatically evicted when the file changes
         return CachedValuesManager.getCachedValue(file, new CachedValueProvider<>() {
             @Override
             @NotNull
-            public Result<Map<Integer, LSPSemanticToken>> compute() {
-                Map<Integer, LSPSemanticToken> semanticTokensByOffset = new ConcurrentHashMap<>();
-                return Result.create(semanticTokensByOffset, file);
+            public Result<SemanticTokens> compute() {
+                var semanticTokens = new SemanticTokens(new ConcurrentSkipListMap<>(), new AtomicInteger(),
+                        new AtomicReference<>());
+                return Result.create(semanticTokens, file);
             }
         });
     }
@@ -165,15 +203,34 @@ public class LSPSemanticTokensFileViewProviderHelper implements LSPSemanticToken
         PsiFile file = getFile();
         if (file == null) return;
 
-        Map<Integer, LSPSemanticToken> semanticTokensByOffset = getSemanticTokensByOffset();
-        if (semanticTokensByOffset != null) {
-            LSPSemanticToken semanticToken = new LSPSemanticToken(file, textRange, tokenType, tokenModifiers);
-
-            // Index the token for its text range up to but not including the end offset
-            for (int offset = textRange.getStartOffset(); offset < textRange.getEndOffset(); offset++) {
-                semanticTokensByOffset.put(offset, semanticToken);
-            }
+        if (!textRange.isEmpty()) {
+            getSemanticTokens(file).add(new LSPSemanticToken(file, textRange, tokenType, tokenModifiers));
         }
+    }
+
+    @Override
+    public @Nullable SemanticTokenAdder semanticTokenAdder(@NotNull Object answer) {
+        PsiFile file = getFile();
+        if (file == null) return null;
+
+        SemanticTokens semanticTokens = getSemanticTokens(file);
+        if (semanticTokens.answer().get() == answer) {
+            // The tokens of the answer were added since the file last changed
+            return null;
+        }
+        return new SemanticTokenAdder() {
+            @Override
+            public void add(@NotNull TextRange textRange, @Nullable String tokenType, @Nullable List<String> tokenModifiers) {
+                if (!textRange.isEmpty()) {
+                    semanticTokens.add(new LSPSemanticToken(file, textRange, tokenType, tokenModifiers));
+                }
+            }
+
+            @Override
+            public void addedAll() {
+                semanticTokens.answer().set(answer);
+            }
+        };
     }
 
     /**
@@ -188,9 +245,9 @@ public class LSPSemanticTokensFileViewProviderHelper implements LSPSemanticToken
         if (file == null) return null;
 
         // If this file has semantic tokens, use them
-        Map<Integer, LSPSemanticToken> semanticTokensByOffset = getSemanticTokensByOffset();
-        if (!ContainerUtil.isEmpty(semanticTokensByOffset)) {
-            LSPSemanticToken semanticToken = semanticTokensByOffset.get(offset);
+        SemanticTokens semanticTokens = getSemanticTokens();
+        if (semanticTokens != null && !semanticTokens.byStart().isEmpty()) {
+            LSPSemanticToken semanticToken = semanticTokens.at(offset);
             // Update the view provider's effective offset as appropriate
             setEffectiveOffset(semanticToken == null ? offset : -1);
             return semanticToken;

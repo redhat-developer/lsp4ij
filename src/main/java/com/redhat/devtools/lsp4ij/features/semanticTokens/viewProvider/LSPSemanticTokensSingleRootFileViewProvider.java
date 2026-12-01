@@ -148,6 +148,11 @@ public class LSPSemanticTokensSingleRootFileViewProvider
     }
 
     @Override
+    public @Nullable SemanticTokenAdder semanticTokenAdder(@NotNull Object answer) {
+        return helper.semanticTokenAdder(answer);
+    }
+
+    @Override
     public int getEffectiveOffset(@NotNull PsiElement element) {
         return helper.getEffectiveOffset(element);
     }
