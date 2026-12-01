@@ -12,15 +12,19 @@ package com.redhat.devtools.lsp4ij;
 
 import com.intellij.codeInsight.daemon.DaemonCodeAnalyzer;
 import com.intellij.openapi.Disposable;
+import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.application.ReadAction;
+import com.intellij.openapi.fileEditor.FileEditor;
 import com.intellij.openapi.project.DumbService;
+import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.Key;
 import com.intellij.openapi.util.UserDataHolderBase;
 import com.intellij.psi.PsiFile;
 import com.intellij.util.Alarm;
 import com.intellij.util.concurrency.AppExecutorUtil;
+import com.intellij.util.messages.MessageBusConnection;
 import com.redhat.devtools.lsp4ij.client.CoalesceByKey;
 import com.redhat.devtools.lsp4ij.features.callHierarchy.LSPCallHierarchyIncomingCallsSupport;
 import com.redhat.devtools.lsp4ij.features.callHierarchy.LSPCallHierarchyOutgoingCallsSupport;
@@ -61,10 +65,12 @@ import org.jetbrains.concurrency.CancellablePromise;
 
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * LSP file support stored in the opened {@link PsiFile} with key "lsp.file.support"
@@ -87,6 +93,11 @@ public class LSPFileSupport extends UserDataHolderBase implements Disposable {
      * visible editor are to be refreshed promptly, which is about as long as the highlighting waits after typing.
      */
     private static final long SEMANTIC_TOKENS_REFRESH_DELAY_MILLIS = 300;
+    /**
+     * How many times the highlighting of the file restarts again when IntelliJ lost a restart, see
+     * {@link #restartDaemonCodeAnalyzerOnTheEdt}.
+     */
+    private static final int MAX_LOST_RESTARTS = 2;
     private final PsiFile file;
     private final LSPCodeLensSupport codeLensSupport;
     private final LSPInlayHintsSupport inlayHintsSupport;
@@ -134,6 +145,14 @@ public class LSPFileSupport extends UserDataHolderBase implements Disposable {
     private final List<CancelChecker> pendingRestartCancelCheckers = new ArrayList<>();
     // Runs once a restart has taken its requests and submitted the restart, which only a test sets
     private volatile @Nullable Runnable restartTakenHook;
+    // The restarts of the highlighting of the file, and how many of them there were when its highlighting last started,
+    // so that a restart that IntelliJ lost can be told
+    private final AtomicInteger restarts = new AtomicInteger();
+    private volatile int highlightedRestarts;
+    // Watches the daemon until the highlighting of the file has run since the last restart, and how many times the
+    // highlighting restarted again since, on the EDT only
+    private @Nullable MessageBusConnection restartWatch;
+    private int lostRestarts;
     private boolean disposed;
 
     private LSPFileSupport(@NotNull PsiFile file) {
@@ -607,7 +626,7 @@ public class LSPFileSupport extends UserDataHolderBase implements Disposable {
                 // had nothing to do, it marks the file as highlighted again, which loses the restart (#2356)
                 .finishOnUiThread(ModalityState.any(), restart -> {
                     if (restart && file.isValid()) {
-                        DaemonCodeAnalyzer.getInstance(project).restart(file);
+                        restartDaemonCodeAnalyzerOnTheEdt(project);
                         var hook = restartHook;
                         if (hook != null) {
                             hook.run();
@@ -623,6 +642,68 @@ public class LSPFileSupport extends UserDataHolderBase implements Disposable {
         if (takenHook != null) {
             takenHook.run();
         }
+    }
+
+    /**
+     * Restarts the highlighting of the file, on the EDT, and restarts it again if IntelliJ lost the restart.
+     * <p>
+     * IntelliJ creates the passes of an update of the daemon in the background, and marks those that it doesn't create,
+     * as the file had nothing to highlight for them, as up to date, without checking that the file wasn't marked as to
+     * highlight in between. A restart in between is then lost, and the file keeps its highlighting until the next
+     * edit: the semantic tokens of a <code>workspace/semanticTokens/refresh</code> didn't show on IntelliJ 2025.3. So
+     * once the daemon has finished with the file, the highlighting restarts again if it hasn't started since the
+     * restart, up to {@value #MAX_LOST_RESTARTS} times: the highlighting doesn't run at all for some files.
+     *
+     * @param project the project of the file.
+     */
+    private void restartDaemonCodeAnalyzerOnTheEdt(@NotNull Project project) {
+        DaemonCodeAnalyzer.getInstance(project).restart(file);
+        // After the restart, which cancels the highlighting that runs: a highlighting that sees this restart starts
+        // after it
+        restarts.incrementAndGet();
+        lostRestarts = 0;
+        if (restartWatch == null && !disposed) {
+            var watch = project.getMessageBus().connect(this);
+            watch.subscribe(DaemonCodeAnalyzer.DAEMON_EVENT_TOPIC, new DaemonCodeAnalyzer.DaemonListener() {
+                @Override
+                public void daemonFinished(@NotNull Collection<? extends FileEditor> fileEditors) {
+                    var virtualFile = file.getVirtualFile();
+                    if (fileEditors.stream().anyMatch(fileEditor -> virtualFile.equals(fileEditor.getFile()))) {
+                        ApplicationManager.getApplication().invokeLater(() -> restartAgainIfLost(project),
+                                ModalityState.any(), o -> disposed);
+                    }
+                }
+            });
+            restartWatch = watch;
+        }
+    }
+
+    /**
+     * Restarts the highlighting of the file again when it hasn't started since the last restart while the daemon has
+     * finished with the file: IntelliJ lost the restart. Stops watching the daemon otherwise.
+     *
+     * @param project the project of the file.
+     */
+    private void restartAgainIfLost(@NotNull Project project) {
+        var watch = restartWatch;
+        if (watch == null) {
+            return;
+        }
+        if (highlightedRestarts >= restarts.get() || lostRestarts >= MAX_LOST_RESTARTS || !file.isValid()) {
+            restartWatch = null;
+            watch.disconnect();
+            return;
+        }
+        lostRestarts++;
+        DaemonCodeAnalyzer.getInstance(project).restart(file);
+    }
+
+    /**
+     * Tells that the highlighting of the file starts, which then has run since the restarts so far.
+     */
+    @ApiStatus.Internal
+    public void highlightingStarts() {
+        highlightedRestarts = restarts.get();
     }
 
     /**
