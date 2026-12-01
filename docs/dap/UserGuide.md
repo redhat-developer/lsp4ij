@@ -554,8 +554,9 @@ program's standard output and error:
   colours and bold of the output, as a run console does, instead of their escape sequences. Text without a style keeps
   the colour of its category, such as red for the standard error.
 * **Groups**: the output of a group, as `console.group()` gives in JavaScript, is indented by 2 spaces per level below
-  the header of the group. A group can't be folded yet, so a group which starts collapsed (`startCollapsed`) is shown
-  expanded.
+  the header of the group, and folds under it: `...` at the end of the header line expands or collapses it. A group
+  which starts collapsed (`startCollapsed`), as `console.groupCollapsed()` gives, is folded, and stays folded while its
+  output comes, until you expand it.
 * **Telemetry**: the output of the category `telemetry`, which DAP sends to telemetry instead of the client, isn't
   shown.
 * **Source links**: when the DAP server gives the source of an output, a link after it, such as `app.js:12`, opens the

@@ -18,6 +18,7 @@ import com.intellij.execution.process.ProcessHandler;
 import com.intellij.execution.ui.ConsoleViewContentType;
 import com.intellij.openapi.actionSystem.ActionManager;
 import com.intellij.openapi.actionSystem.AnAction;
+import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.editor.actions.ScrollToTheEndToolbarAction;
 import com.intellij.openapi.project.Project;
 import com.intellij.psi.search.GlobalSearchScope;
@@ -37,6 +38,9 @@ import java.util.function.Supplier;
  * Extends {@link ConsoleViewImpl} to support custom DAP folding by using [Trace
  */
 public class DAPConsoleView extends ConsoleViewImpl {
+
+    // The folding of the groups of the DAP output events
+    private final DAPOutputGroupFolding outputGroupFolding = new DAPOutputGroupFolding();
 
     private volatile @Nullable Consumer<String> inputHandler;
     private volatile boolean socketTransport;
@@ -238,6 +242,11 @@ public class DAPConsoleView extends ConsoleViewImpl {
     @Override
     protected void updateFoldings(int startLine, int endLine) {
         super.updateFoldings(startLine, endLine);
+        var groupsEditor = getEditor();
+        if (groupsEditor != null) {
+            // The groups of DAP output which go on fold the lines that came
+            outputGroupFolding.update(groupsEditor);
+        }
         if (!canApplyFolding()) {
             return;
         }
@@ -294,6 +303,49 @@ public class DAPConsoleView extends ConsoleViewImpl {
      *
      * @return true if language server settings is configured with "verbose" level trace for the language server and false otherwise.
      */
+    /**
+     * Starts a group of the output of the given DAP session, whose header is the last line printed: the lines which the
+     * session prints until the end of the group fold under it, as VS Code shows the groups of {@code console.group()}.
+     * Called on the EDT, in the order of the prints.
+     *
+     * @param session   the DAP session.
+     * @param collapsed true if the group starts collapsed ({@code startCollapsed}), and false otherwise.
+     */
+    public void startOutputGroup(@NotNull Object session, boolean collapsed) {
+        var editor = getEditorWithOutput();
+        if (editor != null) {
+            outputGroupFolding.start(editor, session, collapsed);
+        }
+    }
+
+    /**
+     * Ends the innermost group of the output of the given DAP session, whose last line is the last line printed.
+     * Called on the EDT, in the order of the prints.
+     *
+     * @param session the DAP session.
+     */
+    public void endOutputGroup(@NotNull Object session) {
+        var editor = getEditorWithOutput();
+        if (editor != null) {
+            outputGroupFolding.end(editor, session);
+        }
+    }
+
+    /**
+     * Returns the editor of the console once the output printed so far is in its document, and null when the console
+     * has no editor, as before it is shown.
+     */
+    private @Nullable Editor getEditorWithOutput() {
+        flushDeferredText();
+        return getEditor();
+    }
+
+    @Override
+    protected void doClear() {
+        outputGroupFolding.clear();
+        super.doClear();
+    }
+
     private boolean canApplyFolding() {
         /*UserDefinedLanguageServerSettings.LanguageServerDefinitionSettings settings = UserDefinedLanguageServerSettings.getInstance(getProject()).getLanguageServerSettings(serverDefinition.getId());
         if (settings == null) {

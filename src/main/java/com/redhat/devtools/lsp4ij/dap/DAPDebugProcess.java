@@ -116,6 +116,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
@@ -714,6 +715,41 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
                 }
             });
             printOutput(lineEnd, last.contentType());
+        }
+    }
+
+    /**
+     * Starts a group of the output of the given DAP session in the debug console, after the output printed so far,
+     * whose last line is the header of the group: the lines which the session prints until the end of the group fold
+     * under it.
+     *
+     * @param session   the DAP session.
+     * @param collapsed true if the group starts collapsed ({@code startCollapsed}), and false otherwise.
+     */
+    public void startOutputGroup(@NotNull Object session, boolean collapsed) {
+        runOnDAPConsole(console -> console.startOutputGroup(session, collapsed));
+    }
+
+    /**
+     * Ends the innermost group of the output of the given DAP session in the debug console, after the output printed
+     * so far.
+     *
+     * @param session the DAP session.
+     */
+    public void endOutputGroup(@NotNull Object session) {
+        runOnDAPConsole(console -> console.endOutputGroup(session));
+    }
+
+    /**
+     * Runs the given action on the DAP console of the debug session, on the EDT, in the order of the prints.
+     */
+    private void runOnDAPConsole(@NotNull Consumer<DAPConsoleView> action) {
+        synchronized (consoleLock) {
+            AppUIUtil.invokeOnEdt(() -> {
+                if (getSession().getConsoleView() instanceof DAPConsoleView console) {
+                    action.accept(console);
+                }
+            });
         }
     }
 

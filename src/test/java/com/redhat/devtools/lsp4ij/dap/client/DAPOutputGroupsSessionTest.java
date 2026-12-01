@@ -15,6 +15,8 @@ import com.intellij.execution.configurations.ConfigurationType;
 import com.intellij.execution.executors.DefaultDebugExecutor;
 import com.intellij.execution.impl.ConsoleViewImpl;
 import com.intellij.execution.runners.ExecutionEnvironmentBuilder;
+import com.intellij.openapi.editor.Editor;
+import com.intellij.openapi.editor.FoldRegion;
 import com.intellij.testFramework.HeavyPlatformTestCase;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.xdebugger.XDebugSession;
@@ -44,6 +46,7 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -110,6 +113,52 @@ public class DAPOutputGroupsSessionTest extends HeavyPlatformTestCase {
                 Outer done
                 outside
                 """);
+    }
+
+    public void testTheLinesOfAGroupFoldUnderItsHeaderAndACollapsedGroupIsFolded() throws Exception {
+        var root = debug();
+        showConsole();
+
+        root.output("Outer\n", START);
+        root.output("in outer\n", null);
+        root.output("Inner\n", START_COLLAPSED);
+        root.output("in inner\n", null);
+        root.output("", END);
+        root.output("Outer done\n", END);
+        root.output("Empty\n", START);
+        root.output("", END);
+        root.output("outside\n", null);
+
+        waitForConsoleLine("outside");
+        // From the end of the header line to the end of the last line of the group; the empty group has none
+        assertEquals(List.of(
+                        "expanded:\n  in outer\n  Inner\n    in inner",
+                        "collapsed:\n    in inner"),
+                groupFoldRegions());
+    }
+
+    public void testACollapsedGroupStaysFoldedWhileItsOutputComesAndKeepsTheUsersChoice() throws Exception {
+        var root = debug();
+        showConsole();
+
+        root.output("Group\n", START_COLLAPSED);
+        root.output("line 1\n", null);
+        waitForConsoleLine("  line 1");
+        assertEquals(List.of("collapsed:\n  line 1"), groupFoldRegions());
+
+        root.output("line 2\n", null);
+        waitForConsoleLine("  line 2");
+        assertEquals(List.of("collapsed:\n  line 1\n  line 2"), groupFoldRegions());
+
+        // as the user expands the group in the console
+        var editor = getConsoleEditor();
+        editor.getFoldingModel().runBatchFoldingOperation(() ->
+                Arrays.stream(editor.getFoldingModel().getAllFoldRegions()).forEach(region -> region.setExpanded(true)));
+        root.output("line 3\n", null);
+        root.output("", END);
+        root.output("after\n", null);
+        waitForConsoleLine("after");
+        assertEquals(List.of("expanded:\n  line 1\n  line 2\n  line 3"), groupFoldRegions());
     }
 
     public void testEachSessionOfATreeHasItsOwnGroups() throws Exception {
@@ -198,6 +247,37 @@ public class DAPOutputGroupsSessionTest extends HeavyPlatformTestCase {
         var text = getConsoleText();
         assertTrue("the console shows:\n" + expected + "not:\n" + text,
                 Collections.indexOfSubList(text.lines().toList(), expected.lines().toList()) >= 0);
+    }
+
+    /**
+     * Creates the editor of the console, as showing the console does: the groups of the output fold in its editor.
+     */
+    private void showConsole() {
+        getConsoleEditor();
+    }
+
+    private @NotNull Editor getConsoleEditor() {
+        var console = (ConsoleViewImpl) session.getConsoleView();
+        assertNotNull("the debug session has a console", console);
+        console.getComponent();
+        var editor = console.getEditor();
+        assertNotNull("the console has an editor once it is shown", editor);
+        return editor;
+    }
+
+    /**
+     * Returns the fold regions of the groups of the output in the console, in the order of their offsets, as
+     * "expanded:" or "collapsed:" and the text which they fold.
+     */
+    private @NotNull List<String> groupFoldRegions() {
+        var editor = getConsoleEditor();
+        var document = editor.getDocument();
+        return Arrays.stream(editor.getFoldingModel().getAllFoldRegions())
+                .filter(region -> "...".equals(region.getPlaceholderText()))
+                .sorted(Comparator.comparingInt(FoldRegion::getStartOffset))
+                .map(region -> (region.isExpanded() ? "expanded:" : "collapsed:")
+                        + document.getText(region.getTextRange()))
+                .toList();
     }
 
     private @NotNull String getConsoleText() {

@@ -710,6 +710,11 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
             LOGGER.debug("Telemetry of the DAP server: {}", args.getOutput());
             return;
         }
+        var group = args.getGroup();
+        if (group == OutputEventArgumentsGroup.END) {
+            // The group folds up to its last line, before the output of its end, at the outer level
+            debugProcess.endOutputGroup(this);
+        }
         // The groups indent the lines, whose ANSI escape sequences are then decoded
         var chunks = outputDecoder.decode(outputGroups.indent(args), args.getCategory());
         // The source location which the DAP server gives the output, if any, is a link after it, as in VS Code
@@ -718,6 +723,10 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
             debugProcess.printOutput(chunks, location.getText(), location);
         } else {
             debugProcess.printOutput(chunks);
+        }
+        if (group == OutputEventArgumentsGroup.START || group == OutputEventArgumentsGroup.START_COLLAPSED) {
+            // The output is the header of the group, whose lines fold under it
+            debugProcess.startOutputGroup(this, group == OutputEventArgumentsGroup.START_COLLAPSED);
         }
     }
 
