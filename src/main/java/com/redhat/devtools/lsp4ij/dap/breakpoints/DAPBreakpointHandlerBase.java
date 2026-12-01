@@ -514,7 +514,9 @@ public abstract class DAPBreakpointHandlerBase<B extends XBreakpoint<?>> extends
         int lineNumber = stackFrame.getLine();
         Set<LineLocation> dapBreakpointLines = getDAPBreakpointLines();
         B movedBreakpoint = null;
-        // A breakpoint on the line, returned when none is at the column of the frame
+        // A breakpoint on the whole line, and one on another location of the line, returned in that order when none is
+        // at the column of the frame
+        B wholeLineBreakpoint = null;
         B lineBreakpoint = null;
         for (B breakpoint : breakpoints) {
             XSourcePosition breakpointPosition = breakpoint.getSourcePosition();
@@ -527,16 +529,23 @@ public abstract class DAPBreakpointHandlerBase<B extends XBreakpoint<?>> extends
             Collection<Integer> installedLines = getBreakpointLines(debugProtocolServer, breakpoint);
             boolean onInstalledLine = installedLines.isEmpty() || installedLines.contains(lineNumber);
             if (onIntelliJLine && onInstalledLine) {
-                // Of the breakpoints on one location of the line, the one where the program stopped (#2110)
-                if (getColumn(breakpoint) == 0 || getColumn(breakpoint) == stackFrame.getColumn()) {
+                // Of the breakpoints on the line, the one on the location where the program stopped (#2110), whatever
+                // the order of the breakpoints
+                int column = getColumn(breakpoint);
+                if (column > 0 && column == stackFrame.getColumn()) {
                     return breakpoint;
                 }
-                if (lineBreakpoint == null) {
+                if (column == 0 && wholeLineBreakpoint == null) {
+                    wholeLineBreakpoint = breakpoint;
+                } else if (column > 0 && lineBreakpoint == null) {
                     lineBreakpoint = breakpoint;
                 }
             } else if (!installedLines.isEmpty() && installedLines.contains(lineNumber) && movedBreakpoint == null) {
                 movedBreakpoint = breakpoint;
             }
+        }
+        if (wholeLineBreakpoint != null) {
+            return wholeLineBreakpoint;
         }
         return lineBreakpoint != null ? lineBreakpoint : movedBreakpoint;
     }

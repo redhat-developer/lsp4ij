@@ -96,6 +96,32 @@ public class DAPBreakpointColumnTest extends HeavyPlatformTestCase {
         assertAStopIsAtTheBreakpointOfItsColumn(true);
     }
 
+    /**
+     * A breakpoint on the whole line, as a logpoint which doesn't suspend, comes before a breakpoint on a location of
+     * the line: a stop at that location is still at the breakpoint of its column, and a stop elsewhere on the line is at
+     * the breakpoint on the whole line.
+     */
+    public void testAStopIsAtTheBreakpointOfItsColumnBeforeOneOnTheWholeLine() throws Exception {
+        var dir = Files.createTempDirectory("dap-breakpoint-columns-");
+        var path = dir.resolve("a.js");
+        var line = breakpoint(path, 0, 0);
+        var baz = breakpoint(path, 0, 23);
+        var handler = handler();
+        try {
+            handler.registerBreakpoint(line);
+            handler.registerBreakpoint(baz);
+            var server = server(new ArrayList<>(), true);
+            handler.initialize(server, new Capabilities()).join();
+
+            var file = Objects.requireNonNull(line.getSourcePosition()).getFile().toNioPath();
+            assertSame(baz, handler.findBreakpoint(server, frame(file, 1, 23)));
+            assertSame(line, handler.findBreakpoint(server, frame(file, 1, 11)));
+        } finally {
+            handler.dispose();
+            FileUtil.delete(dir.toFile());
+        }
+    }
+
     private void assertAStopIsAtTheBreakpointOfItsColumn(boolean withLines) throws Exception {
         var dir = Files.createTempDirectory("dap-breakpoint-columns-");
         var path = dir.resolve("a.js");
