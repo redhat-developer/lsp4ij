@@ -18,7 +18,10 @@ import com.intellij.ide.structureView.StructureViewModelBase;
 import com.intellij.ide.structureView.StructureViewTreeElement;
 import com.intellij.ide.structureView.impl.common.PsiTreeElementBase;
 import com.intellij.ide.util.treeView.smartTree.Filter;
+import com.intellij.navigation.ColoredItemPresentation;
 import com.intellij.openapi.editor.Editor;
+import com.intellij.openapi.editor.colors.CodeInsightColors;
+import com.intellij.openapi.editor.colors.TextAttributesKey;
 import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.psi.PsiElement;
 import com.intellij.psi.PsiFile;
@@ -219,7 +222,7 @@ public class LSPDocumentSymbolStructureViewModel extends StructureViewModelBase 
         }
     }
 
-    public static class LSPDocumentSymbolViewElement extends PsiTreeElementBase<DocumentSymbolData> {
+    public static class LSPDocumentSymbolViewElement extends PsiTreeElementBase<DocumentSymbolData> implements ColoredItemPresentation {
 
         public LSPDocumentSymbolViewElement(DocumentSymbolData documentSymbolData) {
             super(documentSymbolData);
@@ -245,6 +248,16 @@ public class LSPDocumentSymbolStructureViewModel extends StructureViewModelBase 
         public @Nullable String getPresentableText() {
             DocumentSymbolData documentSymbolData = getElement();
             return documentSymbolData != null ? documentSymbolData.getPresentableText() : null;
+        }
+
+        /**
+         * Returns the attributes of a deprecated symbol, which strike it out, as the Structure view of Java strikes out
+         * a deprecated member, and null for the others.
+         */
+        @Override
+        public @Nullable TextAttributesKey getTextAttributesKey() {
+            DocumentSymbolData documentSymbolData = getElement();
+            return documentSymbolData != null && documentSymbolData.isDeprecated() ? CodeInsightColors.DEPRECATED_ATTRIBUTES : null;
         }
     }
 

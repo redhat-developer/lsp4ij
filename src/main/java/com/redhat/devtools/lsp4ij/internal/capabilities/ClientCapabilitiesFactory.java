@@ -59,6 +59,8 @@ public class ClientCapabilitiesFactory {
         // Support for 'workspace/symbol', and 'workspaceSymbol/resolve' for a symbol whose location has no range
         var symbolCapabilities = new SymbolCapabilities();
         symbolCapabilities.setResolveSupport(new WorkspaceSymbolResolveSupportCapabilities(List.of("location.range")));
+        // A deprecated workspace symbol is struck out in Go to Symbol, see LSPWorkspaceSymbolFeature#isDeprecated
+        symbolCapabilities.setTagSupport(new SymbolTagSupportCapabilities(List.of(SymbolTag.Deprecated)));
         workspaceClientCapabilities.setSymbol(symbolCapabilities);
 
         // See https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#executeCommandClientCapabilities
@@ -255,6 +257,8 @@ public class ClientCapabilitiesFactory {
                 SymbolKind.Namespace, SymbolKind.Null, SymbolKind.Number, SymbolKind.Object,
                 SymbolKind.Operator, SymbolKind.Package, SymbolKind.Property, SymbolKind.String,
                 SymbolKind.Struct, SymbolKind.TypeParameter, SymbolKind.Variable)));
+        // A deprecated document symbol is struck out in the Structure view, see LSPDocumentSymbolFeature#isDeprecated
+        documentSymbol.setTagSupport(new SymbolTagSupportCapabilities(List.of(SymbolTag.Deprecated)));
         textDocumentClientCapabilities.setDocumentSymbol(documentSymbol);
 
         // FoldingRange support
