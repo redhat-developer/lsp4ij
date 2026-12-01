@@ -1,4 +1,7 @@
-<idea-plugin>
+<idea-plugin require-restart="true">
+    <!-- LSP4IJ isn't loaded and unloaded in a running IDE: the IDE restarts to install or update it. Extensions which
+         the platform keeps of the version it unloads, as a FileViewProviderFactory, call the services of the version
+         it loads, which fails with a ClassCastException between the class loaders of the two versions (#2382). -->
     <id>com.redhat.devtools.lsp4ij</id>
     <name>LSP4IJ</name>
     <version>1.0</version>
