@@ -22,6 +22,7 @@ import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.openapi.vfs.VirtualFilePropertyEvent;
 import com.intellij.openapi.vfs.newvfs.events.*;
 import com.intellij.util.concurrency.AppExecutorUtil;
+import com.redhat.devtools.lsp4ij.ChangeAnnotations;
 import com.redhat.devtools.lsp4ij.LSPIJUtils;
 import com.redhat.devtools.lsp4ij.LanguageServerItem;
 import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
@@ -155,8 +156,16 @@ public abstract class AbstractLSPFileListener implements FileEditorManagerListen
                 }
                 for (WillEdit edit : workspaceEdits) {
                     if (areTargetDocumentsUnchanged(edit.edit(), edit.documentStamps())) {
+                        // The user can't be asked to confirm changes during a VFS event, so those whose change
+                        // annotation needs confirmation aren't applied
+                        WorkspaceEdit workspaceEdit = ChangeAnnotations.withoutChangesToConfirm(edit.edit());
+                        if (workspaceEdit != edit.edit()) {
+                            LOGGER.warn("The changes of a workspace/will* edit that need confirmation aren't applied: {}",
+                                    ChangeAnnotations.getGroups(List.of(edit.edit())).stream()
+                                            .map(ChangeAnnotations.Group::label).toList());
+                        }
                         // A document cannot be saved during a VFS event
-                        LSPIJUtils.applyWorkspaceEdit(edit.edit(), null, false, documentsToSave);
+                        LSPIJUtils.applyWorkspaceEdit(workspaceEdit, null, false, documentsToSave);
                     } else {
                         LOGGER.warn("Discarding stale workspace/will* edit: target document(s) modified during request");
                     }

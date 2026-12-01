@@ -27,6 +27,7 @@ import com.intellij.psi.PsiReference;
 import com.intellij.refactoring.RefactoringBundle;
 import com.intellij.refactoring.ui.NameSuggestionsField;
 import com.intellij.refactoring.ui.RefactoringDialog;
+import com.redhat.devtools.lsp4ij.ChangeAnnotations;
 import com.redhat.devtools.lsp4ij.LSPFileSupport;
 import com.redhat.devtools.lsp4ij.LSPIJUtils;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
@@ -45,6 +46,7 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
+import java.util.stream.IntStream;
 
 import static com.redhat.devtools.lsp4ij.internal.ApplicationUtils.runCancellableReadAction;
 import static com.redhat.devtools.lsp4ij.internal.CompletableFutures.waitUntilDoneAsync;
@@ -190,31 +192,56 @@ class LSPRenameRefactoringDialog extends RefactoringDialog {
             if (workspaceEdits == null || workspaceEdits.isEmpty()) {
                 // Show "The element can't be renamed." hint error in the editor
                 LSPRenameHandler.showErrorHint(editor, LanguageServerBundle.message("lsp.refactor.rename.cannot.be.renamed.error"));
-            } else {
-                // Apply the rename from the LSP WorkspaceEdit list
-                WriteCommandAction.runWriteCommandAction(psiFile.getProject(), () -> {
-                    // Check all server responses before changing any document or external reference.
-                    for (var workspaceEditData : workspaceEdits) {
-                        String reason = workspaceEditData.snapshot().validate(workspaceEditData.edit());
-                        if (reason != null) {
-                            LSPRenameHandler.showErrorHint(editor, reason);
-                            return;
-                        }
+            } else if (workspaceEdits.stream().anyMatch(data -> ChangeAnnotations.needsConfirmation(data.edit()))) {
+                // The user confirms the changes whose change annotation needs confirmation in a dialog, on the EDT,
+                // which this thread, that may read the messages of a language server, doesn't wait for
+                Project project = psiFile.getProject();
+                ApplicationManager.getApplication().invokeLater(() -> {
+                    var confirmed = ChangeAnnotations.confirm(project, title,
+                            workspaceEdits.stream().map(WorkspaceEditData::edit).toList());
+                    if (confirmed != null) {
+                        // Cancel renames nothing
+                        applyRename(IntStream.range(0, workspaceEdits.size())
+                                .mapToObj(i -> new WorkspaceEditData(confirmed.get(i), workspaceEdits.get(i).languageServer(),
+                                        workspaceEdits.get(i).snapshot()))
+                                .toList(), psiFile, editor, externalReferences, newName);
                     }
-                    workspaceEdits.forEach(workspaceEditData -> LSPIJUtils.applyWorkspaceEdit(workspaceEditData.edit()));
-
-                    // Update any found external references with the new name
-                    externalReferences.forEach(externalReference -> {
-                        // Don't let a single failed external reference keep us from updating other references
-                        try {
-                            externalReference.handleElementRename(newName);
-                        } catch (Exception e) {
-                            LOGGER.warn("External reference rename failed.", e);
-                        }
-                    });
-                });
+                }, project.getDisposed());
+            } else {
+                applyRename(workspaceEdits, psiFile, editor, externalReferences, newName);
             }
             return workspaceEdits;
+        });
+    }
+
+    /**
+     * Applies the rename from the LSP WorkspaceEdit list, and renames the given external references.
+     */
+    private static void applyRename(@NotNull List<WorkspaceEditData> workspaceEdits,
+                                    @NotNull PsiFile psiFile,
+                                    @NotNull Editor editor,
+                                    @NotNull Set<PsiReference> externalReferences,
+                                    @NotNull String newName) {
+        WriteCommandAction.runWriteCommandAction(psiFile.getProject(), () -> {
+            // Check all server responses before changing any document or external reference.
+            for (var workspaceEditData : workspaceEdits) {
+                String reason = workspaceEditData.snapshot().validate(workspaceEditData.edit());
+                if (reason != null) {
+                    LSPRenameHandler.showErrorHint(editor, reason);
+                    return;
+                }
+            }
+            workspaceEdits.forEach(workspaceEditData -> LSPIJUtils.applyWorkspaceEdit(workspaceEditData.edit()));
+
+            // Update any found external references with the new name
+            externalReferences.forEach(externalReference -> {
+                // Don't let a single failed external reference keep us from updating other references
+                try {
+                    externalReference.handleElementRename(newName);
+                } catch (Exception e) {
+                    LOGGER.warn("External reference rename failed.", e);
+                }
+            });
         });
     }
 

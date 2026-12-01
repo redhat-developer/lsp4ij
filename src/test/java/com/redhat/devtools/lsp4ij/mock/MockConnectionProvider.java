@@ -12,6 +12,7 @@
 package com.redhat.devtools.lsp4ij.mock;
 
 import com.intellij.openapi.vfs.VirtualFile;
+import com.redhat.devtools.lsp4ij.internal.adapters.AnnotatedTextEditTypeAdapterFactory;
 import com.redhat.devtools.lsp4ij.server.CannotStartProcessException;
 import com.redhat.devtools.lsp4ij.server.StreamConnectionProvider;
 import org.eclipse.lsp4j.jsonrpc.Launcher;
@@ -62,8 +63,16 @@ public class MockConnectionProvider implements StreamConnectionProvider {
 		InputStream serverInputStream = Channels.newInputStream(clientOutputToServerInput.source());
 		OutputStream serverOutputStream = Channels.newOutputStream(serverOutputToClientInput.sink());
 		var relevantServer = server != null ? server : MockLanguageServer.INSTANCE;
-		Launcher<LanguageClient> launcher = LSPLauncher.createServerLauncher(relevantServer, serverInputStream,
-				serverOutputStream, testRunner, Function.identity());
+		// Writes the annotation ID of an AnnotatedTextEdit, as a language server sends it, which LSP4J would leave out
+		Launcher<LanguageClient> launcher = new LSPLauncher.Builder<LanguageClient>()
+				.setLocalService(relevantServer)
+				.setRemoteInterface(LanguageClient.class)
+				.setInput(serverInputStream)
+				.setOutput(serverOutputStream)
+				.setExecutorService(testRunner)
+				.wrapMessages(Function.identity())
+				.configureGson(builder -> builder.registerTypeAdapterFactory(new AnnotatedTextEditTypeAdapterFactory()))
+				.create();
 		clientInputStream = Channels.newInputStream(serverOutputToClientInput.source());
 		clientOutputStream = Channels.newOutputStream(clientOutputToServerInput.sink());
 		listener = launcher.startListening();

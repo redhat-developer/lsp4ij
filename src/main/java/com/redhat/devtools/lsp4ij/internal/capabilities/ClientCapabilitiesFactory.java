@@ -80,6 +80,9 @@ public class ClientCapabilitiesFactory {
                 ResourceOperationKind.Delete,
                 ResourceOperationKind.Rename));
         // editCapabilities.setFailureHandling(FailureHandlingKind.Undo);
+        // Change annotations (LSP 3.16): the changes whose annotation needs confirmation are applied once the user
+        // confirms the changes of their label, see ChangeAnnotations
+        editCapabilities.setChangeAnnotationSupport(new WorkspaceEditChangeAnnotationSupportCapabilities(Boolean.TRUE));
         workspaceClientCapabilities.setWorkspaceEdit(editCapabilities);
 
         // See https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#didChangeWatchedFilesClientCapabilities
@@ -158,6 +161,7 @@ public class ClientCapabilitiesFactory {
                 Boolean.TRUE);
         codeAction.setDataSupport(Boolean.TRUE);
         codeAction.setResolveSupport(new CodeActionResolveSupportCapabilities(List.of("edit")));
+        codeAction.setHonorsChangeAnnotations(Boolean.TRUE);
         textDocumentClientCapabilities.setCodeAction(codeAction);
 
         // Code Lens support
@@ -300,6 +304,7 @@ public class ClientCapabilitiesFactory {
         // A prepareRename answered with { "defaultBehavior": true } renames the identifier at the caret, see
         // LSPPrepareRenameSupport
         renameCapabilities.setPrepareSupportDefaultBehavior(PrepareSupportDefaultBehavior.Identifier);
+        renameCapabilities.setHonorsChangeAnnotations(Boolean.TRUE);
         textDocumentClientCapabilities.setRename(renameCapabilities);
 
         // textDocument/semanticTokens
