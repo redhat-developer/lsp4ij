@@ -22,13 +22,11 @@ import com.intellij.openapi.options.SearchableConfigurable;
 import com.intellij.openapi.project.DumbAwareAction;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.MasterDetailsComponent;
-import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.NlsContexts;
 import com.intellij.ui.TreeUIHelper;
+import com.intellij.ui.components.JBTabbedPane;
 import com.intellij.ui.speedSearch.SpeedSearchSupply;
 import com.intellij.util.IconUtil;
-import com.intellij.util.ui.FormBuilder;
-import com.intellij.util.ui.JBUI;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.launching.ui.NewLanguageServerDialog;
@@ -39,9 +37,8 @@ import org.jetbrains.annotations.NonNls;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
-import javax.swing.*;
+import javax.swing.JComponent;
 import javax.swing.tree.DefaultTreeModel;
-import java.awt.*;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
@@ -60,8 +57,6 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
     @NonNls
     private static final String ID = "LanguageServers";
     private String displayNodeName = null;
-    private JSpinner fileOperationsTimeoutSpinner;
-    private GitHubTokenField gitHubTokenField;
 
     private final Project project;
     private final LanguageServerDefinitionListener listener = new LanguageServerDefinitionListener() {
@@ -83,6 +78,7 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
     };
 
     private boolean isTreeInitialized;
+    private final LanguageServersConfigurationTab configurationTab = new LanguageServersConfigurationTab();
 
     public LanguageServerListConfigurable(@NotNull Project project) {
         this.project = project;
@@ -96,30 +92,11 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
             initTree();
             isTreeInitialized = true;
         }
-        JComponent masterDetails = super.createComponent();
-
-        // Global settings panel above the master-details tree
-        fileOperationsTimeoutSpinner = new JSpinner(
-                new SpinnerNumberModel(
-                        LanguageServerSettings.DEFAULT_FILE_OPERATIONS_TIMEOUT,
-                        0, 60000, 500));
-        fileOperationsTimeoutSpinner.setToolTipText(
-                LanguageServerBundle.message("language.server.fileOperations.timeout.tooltip"));
-
-        JPanel timeoutRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
-        timeoutRow.add(fileOperationsTimeoutSpinner);
-        // The GitHub token of the installers, for the whole IDE (#2188)
-        gitHubTokenField = new GitHubTokenField();
-        JPanel globalSettingsPanel = gitHubTokenField.addTo(FormBuilder.createFormBuilder()
-                        .addLabeledComponent(new JLabel(
-                                LanguageServerBundle.message("language.server.fileOperations.timeout")), timeoutRow))
-                .getPanel();
-        globalSettingsPanel.setBorder(JBUI.Borders.empty(5));
-
-        JPanel wrapper = new JPanel(new BorderLayout());
-        wrapper.add(globalSettingsPanel, BorderLayout.NORTH);
-        wrapper.add(masterDetails, BorderLayout.CENTER);
-        return wrapper;
+        // Two tabs: the list of language servers, and the settings for all of them (#2383)
+        var tabs = new JBTabbedPane();
+        tabs.addTab(LanguageServerBundle.message("language.servers.tab.servers"), super.createComponent());
+        tabs.addTab(LanguageServerBundle.message("language.servers.tab.configuration"), configurationTab.createComponent());
+        return tabs;
     }
 
     @Override
@@ -224,50 +201,26 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
 
     @Override
     public boolean isModified() {
-        if (fileOperationsTimeoutSpinner != null) {
-            int currentValue = (int) fileOperationsTimeoutSpinner.getValue();
-            if (currentValue != GlobalLanguageServerSettings.getInstance().getFileOperationsTimeout()) {
-                return true;
-            }
-        }
-        if (gitHubTokenField != null && gitHubTokenField.isModified()) {
-            return true;
-        }
-        return super.isModified();
+        return configurationTab.isModified() || super.isModified();
     }
 
     @Override
     public void apply() throws ConfigurationException {
-        if (fileOperationsTimeoutSpinner != null) {
-            GlobalLanguageServerSettings.getInstance()
-                    .setFileOperationsTimeout((int) fileOperationsTimeoutSpinner.getValue());
-        }
-        if (gitHubTokenField != null) {
-            // Asynchronous: a token which the Password Safe doesn't store stays modified, and the field says why
-            gitHubTokenField.apply();
-        }
+        configurationTab.apply();
         super.apply();
     }
 
     @Override
     public void reset() {
         reloadTree();
-        if (fileOperationsTimeoutSpinner != null) {
-            fileOperationsTimeoutSpinner.setValue(
-                    GlobalLanguageServerSettings.getInstance().getFileOperationsTimeout());
-        }
-        if (gitHubTokenField != null) {
-            gitHubTokenField.reset();
-        }
+        configurationTab.reset();
         super.reset();
     }
 
     @Override
     public void disposeUIResources() {
         super.disposeUIResources();
-        if (gitHubTokenField != null) {
-            Disposer.dispose(gitHubTokenField);
-        }
+        configurationTab.dispose();
         LanguageServersRegistry.getInstance().removeLanguageServerDefinitionListener(listener);
     }
 

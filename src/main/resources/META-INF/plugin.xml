@@ -1106,6 +1106,7 @@
                 nonDefaultProject="true"
                 key="language.servers"
                 instance="com.redhat.devtools.lsp4ij.settings.LanguageServerListConfigurable"/>
+        <!-- The settings for all the language servers, below the page of their list (#2383) -->
         <projectService
                 id="com.redhat.devtools.lsp4ij.settings.ProjectLanguageServerSettings"
                 serviceImplementation="com.redhat.devtools.lsp4ij.settings.ProjectLanguageServerSettings"/>
