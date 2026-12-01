@@ -12,12 +12,14 @@ package com.redhat.devtools.lsp4ij.features.codeAction;
 
 import com.google.gson.JsonObject;
 import com.intellij.codeInsight.intention.IntentionAction;
+import com.intellij.codeInsight.intention.IntentionActionDelegate;
 import com.intellij.openapi.command.WriteCommandAction;
 import com.intellij.openapi.fileEditor.FileDocumentManager;
 import com.intellij.psi.PsiFile;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.redhat.devtools.lsp4ij.ChangeAnnotations;
 import com.redhat.devtools.lsp4ij.LSPIJUtils;
+import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
 import com.redhat.devtools.lsp4ij.fixtures.LSPCodeActionFixtureTestCase;
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServer;
 import org.eclipse.lsp4j.AnnotatedTextEdit;
@@ -36,6 +38,7 @@ import org.jetbrains.annotations.Nullable;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -78,6 +81,34 @@ public class ChangeAnnotationsCodeActionTest extends LSPCodeActionFixtureTestCas
 
         assertEquals(TITLE, askedTitle.get());
         assertEquals("world", otherText());
+    }
+
+    /**
+     * The intention loads another code action when it gets the code actions of a new highlighting, which can come
+     * before the user is asked to confirm the changes: the code action that the user chose is the one applied.
+     */
+    public void testTheCodeActionThatTheUserChoseIsAppliedWhenTheIntentionLoadsAnotherBeforeTheDialog() throws Exception {
+        confirmWith(Set.of(OUTSIDE));
+        var intention = withEdit();
+        var lazy = (LSPLazyCodeActionIntentionAction) IntentionActionDelegate.unwrap(intention);
+        var languageServer = LanguageServiceAccessor.getInstance(myFixture.getProject())
+                .getLanguageServers(myFixture.getFile(), null, null)
+                .get(30, TimeUnit.SECONDS).get(0);
+        var another = new CodeAction("Another");
+        var anotherEdit = new TextDocumentEdit(new VersionedTextDocumentIdentifier(LSPIJUtils.toUriAsString(other), null),
+                List.of(Either.forLeft(new TextEdit(range(0), "another "))));
+        another.setEdit(new WorkspaceEdit(List.of(Either.forLeft(anotherEdit))));
+
+        WriteCommandAction.runWriteCommandAction(myFixture.getProject(), TITLE, null, () -> {
+            intention.invoke(myFixture.getProject(), myFixture.getEditor(), myFixture.getFile());
+            lazy.setLazyCodeActions(index -> Either.forLeft(new CodeActionData(Either.forRight(another), languageServer)));
+            assertEquals("the intention has loaded the other code action", "Another", lazy.getText());
+        });
+        PlatformTestUtil.waitWithEventsDispatching("the user is asked to confirm the changes",
+                () -> askedTitle.get() != null, 30);
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+
+        assertEquals("hello world!", otherText());
     }
 
     public void testTheConfirmedChangesOfAResolvedCodeActionAreApplied() {

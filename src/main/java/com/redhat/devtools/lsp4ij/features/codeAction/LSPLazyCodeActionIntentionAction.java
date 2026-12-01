@@ -99,6 +99,9 @@ public class LSPLazyCodeActionIntentionAction implements IntentionAction, DumbAw
         if (languageServer == null) {
             return;
         }
+        // The code action that the user chose: the intention loads another one when it gets the code actions of a new
+        // highlighting, which can come before the deferred steps below run
+        var codeAction = this.codeAction;
         if (codeAction != null) {
             if (codeAction.getEdit() == null
                     && languageServer.getClientFeatures().getCodeActionFeature().isResolveCodeActionSupported(file)) {
