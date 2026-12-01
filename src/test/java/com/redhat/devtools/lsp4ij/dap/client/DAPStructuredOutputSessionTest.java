@@ -23,10 +23,12 @@ import com.intellij.xdebugger.frame.XCompositeNode;
 import com.intellij.xdebugger.frame.XDebuggerTreeNodeHyperlink;
 import com.intellij.xdebugger.frame.XValueChildrenList;
 import com.intellij.xdebugger.frame.XValueContainer;
+import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.dap.DebugMode;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfiguration;
 import org.eclipse.lsp4j.debug.Capabilities;
 import org.eclipse.lsp4j.debug.ConfigurationDoneArguments;
+import org.eclipse.lsp4j.debug.ContinuedEventArguments;
 import org.eclipse.lsp4j.debug.DisconnectArguments;
 import org.eclipse.lsp4j.debug.InitializeRequestArguments;
 import org.eclipse.lsp4j.debug.OutputEventArguments;
@@ -52,6 +54,8 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.IntStream;
 
@@ -121,6 +125,28 @@ public class DAPStructuredOutputSessionTest extends HeavyPlatformTestCase {
         server.output("Object\n", OBJECT, source);
 
         waitForConsoleLine("Object Show Value app.js:3");
+    }
+
+    public void testTheValueOfAnOutputIsNotAskedForOnceTheProgramHasRun() throws Exception {
+        debug();
+
+        server.output("Object\n", OBJECT, null);
+        // The program runs, so that the reference of the output is out of date, and the debug adapter can give it to
+        // another value. The output after it says that the client has received the 'continued' event, which comes
+        // before it
+        server.continued();
+        server.output("running\n", null, null);
+
+        waitForConsoleLine("running");
+        var value = ((DAPOutputValueLink) linkAt("Show Value")).getValue();
+        try {
+            children(value);
+            fail("The children of an out of date value are not shown");
+        } catch (ExecutionException e) {
+            assertEquals(DAPBundle.message("dap.output.value.stale"), e.getCause().getMessage());
+        }
+        assertEquals("No 'variables' request names a reference of an earlier execution", List.of(),
+                List.copyOf(server.variablesRequests));
     }
 
     public void testStructuredOutputWhoseTextIsALineEndHasItsValueLink() throws Exception {
@@ -270,6 +296,8 @@ public class DAPStructuredOutputSessionTest extends HeavyPlatformTestCase {
 
         private final ServerSocket serverSocket;
         private final CompletableFuture<Void> configured = new CompletableFuture<>();
+        // The references of the 'variables' requests, in the order they came
+        private final List<Integer> variablesRequests = new CopyOnWriteArrayList<>();
         private volatile IDebugProtocolClient client;
 
         OutputServer() throws IOException {
@@ -306,6 +334,16 @@ public class DAPStructuredOutputSessionTest extends HeavyPlatformTestCase {
             client.output(args);
         }
 
+        /**
+         * Says that the program continued, as after a stop.
+         */
+        void continued() {
+            var args = new ContinuedEventArguments();
+            args.setThreadId(1);
+            args.setAllThreadsContinued(true);
+            client.continued(args);
+        }
+
         @Override
         public CompletableFuture<Capabilities> initialize(InitializeRequestArguments args) {
             var capabilities = new Capabilities();
@@ -325,6 +363,7 @@ public class DAPStructuredOutputSessionTest extends HeavyPlatformTestCase {
 
         @Override
         public CompletableFuture<VariablesResponse> variables(VariablesArguments args) {
+            variablesRequests.add(args.getVariablesReference());
             var variables = new ArrayList<Variable>();
             if (args.getVariablesReference() == OBJECT) {
                 variables.add(variable("a", "1", 0));

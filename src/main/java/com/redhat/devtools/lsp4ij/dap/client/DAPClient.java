@@ -721,8 +721,8 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
             // DAP: the output is structured, as an object that the program logged, and its value's children are asked
             // for with the 'variables' request: a link shows its tree (#2168)
             links.add(new DAPDebugProcess.OutputLink(DAPBundle.message("dap.output.value.link"),
-                    new DAPOutputValueLink(this, args.getOutput() != null ? args.getOutput() : "", variablesReference),
-                    true));
+                    new DAPOutputValueLink(this, args.getOutput() != null ? args.getOutput() : "", variablesReference,
+                            epoch), true));
         }
         if (location != null) {
             links.add(new DAPDebugProcess.OutputLink(location.getText(), location));

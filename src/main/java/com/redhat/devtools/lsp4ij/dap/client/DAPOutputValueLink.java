@@ -26,8 +26,8 @@ import org.jetbrains.annotations.Nullable;
 
 /**
  * The link after a structured output of a DAP session, which shows the tree of its value in a popup, as the value popup
- * of an expression does (#2168). The debug adapter is asked for the children as the tree is expanded: a reference which
- * the debug adapter no longer has, as once the program has run, shows its error.
+ * of an expression does (#2168). The debug adapter is asked for the children as the tree is expanded, as long as the
+ * program hasn't stopped or resumed since the output: then the tree says that the program has run.
  */
 final class DAPOutputValueLink extends HyperlinkInfoBase {
 
@@ -37,18 +37,20 @@ final class DAPOutputValueLink extends HyperlinkInfoBase {
     private final @NotNull DAPClient client;
     private final @NotNull String output;
     private final int variablesReference;
+    private final int epoch;
 
-    DAPOutputValueLink(@NotNull DAPClient client, @NotNull String output, int variablesReference) {
+    DAPOutputValueLink(@NotNull DAPClient client, @NotNull String output, int variablesReference, int epoch) {
         this.client = client;
         this.output = output;
         this.variablesReference = variablesReference;
+        this.epoch = epoch;
     }
 
     /**
      * Returns the value that the link shows.
      */
     @NotNull XValue getValue() {
-        return DAPOutputValue.of(client, output.strip(), variablesReference);
+        return DAPOutputValue.of(client, output.strip(), variablesReference, epoch);
     }
 
     @Override
