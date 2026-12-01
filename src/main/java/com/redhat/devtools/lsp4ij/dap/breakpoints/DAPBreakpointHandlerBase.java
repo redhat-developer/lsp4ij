@@ -525,23 +525,17 @@ public abstract class DAPBreakpointHandlerBase<B extends XBreakpoint<?>> extends
             }
             boolean onIntelliJLine = getLineNumber(breakpointPosition) == lineNumber;
             Collection<Integer> installedLines = getBreakpointLines(debugProtocolServer, breakpoint);
-            if (installedLines.isEmpty()) {
-                if (onIntelliJLine) {
-                    // Of the breakpoints on one location of the line, the one where the program stopped (#2110)
-                    if (getColumn(breakpoint) == 0 || getColumn(breakpoint) == stackFrame.getColumn()) {
-                        return breakpoint;
-                    }
-                    if (lineBreakpoint == null) {
-                        lineBreakpoint = breakpoint;
-                    }
-                }
-            } else if (installedLines.contains(lineNumber)) {
-                if (onIntelliJLine) {
+            boolean onInstalledLine = installedLines.isEmpty() || installedLines.contains(lineNumber);
+            if (onIntelliJLine && onInstalledLine) {
+                // Of the breakpoints on one location of the line, the one where the program stopped (#2110)
+                if (getColumn(breakpoint) == 0 || getColumn(breakpoint) == stackFrame.getColumn()) {
                     return breakpoint;
                 }
-                if (movedBreakpoint == null) {
-                    movedBreakpoint = breakpoint;
+                if (lineBreakpoint == null) {
+                    lineBreakpoint = breakpoint;
                 }
+            } else if (!installedLines.isEmpty() && installedLines.contains(lineNumber) && movedBreakpoint == null) {
+                movedBreakpoint = breakpoint;
             }
         }
         return lineBreakpoint != null ? lineBreakpoint : movedBreakpoint;

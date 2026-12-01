@@ -85,6 +85,18 @@ public class DAPBreakpointColumnTest extends HeavyPlatformTestCase {
     }
 
     public void testAStopIsAtTheBreakpointOfItsColumn() throws Exception {
+        assertAStopIsAtTheBreakpointOfItsColumn(false);
+    }
+
+    /**
+     * A DAP server which reports the line of each breakpoint, as most do, installs the breakpoints on that line: the
+     * stop is still at the breakpoint of its column.
+     */
+    public void testAStopIsAtTheBreakpointOfItsColumnWhenTheDAPServerReportsTheirLine() throws Exception {
+        assertAStopIsAtTheBreakpointOfItsColumn(true);
+    }
+
+    private void assertAStopIsAtTheBreakpointOfItsColumn(boolean withLines) throws Exception {
         var dir = Files.createTempDirectory("dap-breakpoint-columns-");
         var path = dir.resolve("a.js");
         var bar = breakpoint(path, 0, 11);
@@ -93,7 +105,7 @@ public class DAPBreakpointColumnTest extends HeavyPlatformTestCase {
         try {
             handler.registerBreakpoint(bar);
             handler.registerBreakpoint(baz);
-            var server = server(new ArrayList<>());
+            var server = server(new ArrayList<>(), withLines);
             handler.initialize(server, new Capabilities()).join();
 
             // The path of the file as the DAP server gives it: on Windows, not the short name that the temporary
@@ -182,15 +194,25 @@ public class DAPBreakpointColumnTest extends HeavyPlatformTestCase {
     }
 
     private static IDebugProtocolServer server(List<SetBreakpointsArguments> requests) {
+        return server(requests, false);
+    }
+
+    /**
+     * Returns a DAP server which answers a breakpoint per source breakpoint, in the same order, with the line of the
+     * source breakpoint if withLines is true, and without a line of its own otherwise.
+     */
+    private static IDebugProtocolServer server(List<SetBreakpointsArguments> requests, boolean withLines) {
         return (IDebugProtocolServer) Proxy.newProxyInstance(IDebugProtocolServer.class.getClassLoader(), new Class<?>[]{IDebugProtocolServer.class}, (p, m, a) -> {
             if (m.getName().equals("setBreakpoints")) {
                 var arguments = (SetBreakpointsArguments) a[0];
                 requests.add(arguments);
-                // A breakpoint per source breakpoint, in the same order, without a line of its own
                 var response = new SetBreakpointsResponse();
                 response.setBreakpoints(Arrays.stream(arguments.getBreakpoints()).map(sourceBreakpoint -> {
                     var breakpoint = new Breakpoint();
                     breakpoint.setVerified(true);
+                    if (withLines) {
+                        breakpoint.setLine(sourceBreakpoint.getLine());
+                    }
                     return breakpoint;
                 }).toArray(Breakpoint[]::new));
                 return CompletableFuture.completedFuture(response);
