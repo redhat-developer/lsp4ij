@@ -110,19 +110,24 @@ public class SemanticTokensVisibleRangeTest extends LSPCodeInsightFixtureTestCas
     }
 
     public void testALaterHighlightingKeepsTheColorsShownLastWithoutAskingForTheVisibleRange() {
+        // The first highlighting waits for the semantic tokens of the whole file, also on a slow runner. Had it asked
+        // for those of the visible range, the answer for the whole file would restart the daemon once it came after the
+        // highlighting, and the restart could run in the later highlighting, which this test is about, and which the
+        // test framework forbids: "PSI/document/model changes are not allowed during highlighting"
+        LSPSemanticTokensHighlightVisitor.setVisibleRangeDelayMillis(TimeUnit.SECONDS.toMillis(IN_MEMORY_TIMEOUT_SECONDS));
         startServer(true, request -> CompletableFuture.completedFuture(FULL_TOKENS));
         configureWithFirstLinesVisible();
         assertEquals(FUNCTIONS, semanticHighlights(myFixture.doHighlighting()));
-        // The first highlighting may ask for the visible range too, when a slow runner takes more than its delay to
-        // bring the answer: the later highlighting is the one that must not
-        int firstRequests = requests().size();
+        assertEquals(List.of(new SemanticTokensRequest("full", 1, null)), requests());
 
+        // The later highlighting waits as long as outside tests, which the slow answer takes longer than
+        LSPSemanticTokensHighlightVisitor.setVisibleRangeDelayMillis(-1);
         MockLanguageServer.INSTANCE.getTextDocumentService().setSemanticTokensProcessor(request -> request.method().equals("range")
                 ? CompletableFuture.completedFuture(VISIBLE_RANGE_TOKENS)
                 : slowly(FULL_TOKENS));
         myFixture.type("x");
         myFixture.doHighlighting();
-        assertEquals(List.of("full"), requests().subList(firstRequests, requests().size()).stream()
+        assertEquals(List.of("full"), requests().subList(1, requests().size()).stream()
                 .map(SemanticTokensRequest::method).toList());
     }
 

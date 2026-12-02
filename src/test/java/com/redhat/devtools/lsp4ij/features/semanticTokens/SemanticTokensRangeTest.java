@@ -23,6 +23,7 @@ import org.eclipse.lsp4j.jsonrpc.messages.Either;
 
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 /**
  * A language server which has semantic tokens for a range of the file only, and not for the whole file, gets
@@ -43,6 +44,24 @@ public class SemanticTokensRangeTest extends LSPCodeInsightFixtureTestCase {
 
     public SemanticTokensRangeTest() {
         super("*.luax");
+    }
+
+    @Override
+    protected void setUp() throws Exception {
+        super.setUp();
+        // The highlighting asks for the semantic tokens of the whole file, which these tests are about. It would also
+        // ask a language server with range for those of the visible range, when its answer takes more than 100 ms, as
+        // on a slow runner, which SemanticTokensVisibleRangeTest tests: wait for the answer instead
+        LSPSemanticTokensHighlightVisitor.setVisibleRangeDelayMillis(TimeUnit.SECONDS.toMillis(IN_MEMORY_TIMEOUT_SECONDS));
+    }
+
+    @Override
+    protected void tearDown() throws Exception {
+        try {
+            LSPSemanticTokensHighlightVisitor.setVisibleRangeDelayMillis(-1);
+        } finally {
+            super.tearDown();
+        }
     }
 
     public void testARangeOnlyServerGetsTheRangeOfTheWholeFile() {
