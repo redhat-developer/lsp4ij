@@ -1,0 +1,203 @@
+/*******************************************************************************
+ * Copyright (c) 2026 Red Hat, Inc.
+ * Distributed under license by Red Hat, Inc. All rights reserved.
+ * This program is made available under the terms of the
+ * Eclipse Public License v2.0 which accompanies this distribution,
+ * and is available at https://www.eclipse.org/legal/epl-v20.html
+ *
+ * Contributors:
+ * Red Hat, Inc. - initial API and implementation
+ ******************************************************************************/
+package com.redhat.devtools.lsp4ij.dap.memory;
+
+import com.redhat.devtools.lsp4ij.dap.DAPBundle;
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
+
+import javax.swing.table.AbstractTableModel;
+import java.math.BigInteger;
+import java.util.Locale;
+
+/**
+ * The rows of the Memory view (#2112): each row is an address, 16 bytes in hexadecimal, then the same 16 bytes as
+ * ASCII characters. The view shows the {@link #WINDOW} bytes before the memory reference and the {@link #WINDOW}
+ * bytes from it; its rows start at addresses which are multiples of 16, once the address of the memory reference is
+ * known.
+ * <p>
+ * A byte whose page is being read shows nothing, and an unreadable byte shows as {@code ??}.
+ * </p>
+ */
+public final class MemoryTableModel extends AbstractTableModel {
+
+    /**
+     * The number of bytes of a row.
+     */
+    static final int BYTES_PER_ROW = 16;
+    /**
+     * The number of bytes shown before the memory reference, and from it.
+     */
+    static final int WINDOW = 64 * 1024;
+    static final int ADDRESS_COLUMN = 0;
+    static final int FIRST_HEX_COLUMN = 1;
+    static final int FIRST_ASCII_COLUMN = FIRST_HEX_COLUMN + BYTES_PER_ROW;
+
+    private final @NotNull MemoryPageCache cache;
+    // The address of the memory reference, once the debug adapter gave it, or null
+    private volatile @Nullable BigInteger referenceAddress;
+    // The offset from the memory reference of the first byte of a row, from a multiple of 16: the address of the
+    // memory reference, modulo 16, so that the rows start at addresses which are multiples of 16
+    private volatile int shift;
+
+    MemoryTableModel(@NotNull MemoryPageCache cache) {
+        this.cache = cache;
+    }
+
+    /**
+     * Sets the address of the memory reference, which the first read of its page gives, or null when it has none: the
+     * rows then show the offsets from the memory reference.
+     */
+    void setReferenceAddress(@Nullable BigInteger address) {
+        this.referenceAddress = address;
+        this.shift = address != null ? address.mod(BigInteger.valueOf(BYTES_PER_ROW)).intValue() : 0;
+    }
+
+    @Override
+    public int getRowCount() {
+        // One row more for the bytes that the shift moves after the last row
+        return 2 * WINDOW / BYTES_PER_ROW + 1;
+    }
+
+    @Override
+    public int getColumnCount() {
+        return FIRST_ASCII_COLUMN + BYTES_PER_ROW;
+    }
+
+    @Override
+    public @NotNull String getColumnName(int column) {
+        if (column == ADDRESS_COLUMN) {
+            return DAPBundle.message("dap.memory.column.address");
+        }
+        // The index of the byte in its row, as hex editors show it: 00 to 0F over the bytes, 0 to F over the characters
+        if (column < FIRST_ASCII_COLUMN) {
+            return String.format(Locale.ROOT, "%02X", column - FIRST_HEX_COLUMN);
+        }
+        return String.format(Locale.ROOT, "%X", column - FIRST_ASCII_COLUMN);
+    }
+
+    @Override
+    public @NotNull Object getValueAt(int row, int column) {
+        if (column == ADDRESS_COLUMN) {
+            return getAddressText(row);
+        }
+        if (column < FIRST_ASCII_COLUMN) {
+            return hex(cache.byteAt(getOffset(row, column)));
+        }
+        return ascii(cache.byteAt(getOffset(row, column)));
+    }
+
+    /**
+     * Returns the offset from the memory reference of the first byte of the given row.
+     */
+    int getRowOffset(int row) {
+        return -WINDOW - shift + row * BYTES_PER_ROW;
+    }
+
+    /**
+     * Returns the offset from the memory reference of the byte of the given cell, a hexadecimal or an ASCII one.
+     */
+    int getOffset(int row, int column) {
+        int index = column < FIRST_ASCII_COLUMN ? column - FIRST_HEX_COLUMN : column - FIRST_ASCII_COLUMN;
+        return getRowOffset(row) + index;
+    }
+
+    /**
+     * Returns the row of the byte at the given offset from the memory reference.
+     */
+    int getRow(int offset) {
+        return Math.floorDiv(offset + WINDOW + shift, BYTES_PER_ROW);
+    }
+
+    /**
+     * Returns the row of the memory reference.
+     */
+    public int getReferenceRow() {
+        return getRow(0);
+    }
+
+    /**
+     * Returns the error of the read of the bytes of the given row, or null when it has none.
+     */
+    @Nullable String getError(int row) {
+        String error = cache.errorAt(getRowOffset(row));
+        return error != null ? error : cache.errorAt(getRowOffset(row) + BYTES_PER_ROW - 1);
+    }
+
+    /**
+     * Says that the page of the given index was read: the rows which show its bytes are drawn again.
+     */
+    void pageRead(int index) {
+        int first = Math.max(0, getRow(index * MemoryPage.SIZE));
+        int last = Math.min(getRowCount() - 1, getRow((index + 1) * MemoryPage.SIZE - 1));
+        if (first <= last) {
+            fireTableRowsUpdated(first, last);
+        }
+    }
+
+    /**
+     * Returns the given row as text, as {@code 00007FFEEFBFF5A0  48 65 6C 6C 6F 2C 20 77  6F 72 6C 64 21 00 00 00
+     * Hello, world!...}, with nothing for the bytes being read.
+     *
+     * @param row the row.
+     * @return the row as text.
+     */
+    public @NotNull String getRowText(int row) {
+        var text = new StringBuilder(getAddressText(row)).append(' ');
+        for (int i = 0; i < BYTES_PER_ROW; i++) {
+            text.append(i == BYTES_PER_ROW / 2 ? "  " : " ").append(getValueAt(row, FIRST_HEX_COLUMN + i));
+        }
+        text.append("  ");
+        for (int i = 0; i < BYTES_PER_ROW; i++) {
+            text.append(getValueAt(row, FIRST_ASCII_COLUMN + i));
+        }
+        return text.toString();
+    }
+
+    /**
+     * Returns true when the bytes of the given row are read, readable or not.
+     *
+     * @param row the row.
+     * @return true when the bytes of the given row are read.
+     */
+    public boolean isRead(int row) {
+        return cache.byteAt(getRowOffset(row)) != MemoryPageCache.NOT_READ
+                && cache.byteAt(getRowOffset(row) + BYTES_PER_ROW - 1) != MemoryPageCache.NOT_READ;
+    }
+
+    private @NotNull String getAddressText(int row) {
+        var address = referenceAddress;
+        int offset = getRowOffset(row);
+        var rowAddress = address != null ? address.add(BigInteger.valueOf(offset)) : null;
+        // A debug adapter may number the bytes of a value from 0, as vscode-js-debug does for a buffer: the bytes
+        // before it have no address, and show their offset
+        return rowAddress != null && rowAddress.signum() >= 0 ?
+                MemoryAddress.format(rowAddress) :
+                MemoryAddress.formatOffset(offset);
+    }
+
+    private static @NotNull String hex(int value) {
+        if (value == MemoryPageCache.NOT_READ) {
+            return "";
+        }
+        return value == MemoryPage.UNREADABLE ? "??" : String.format(Locale.ROOT, "%02X", value);
+    }
+
+    private static @NotNull String ascii(int value) {
+        if (value == MemoryPageCache.NOT_READ) {
+            return "";
+        }
+        if (value == MemoryPage.UNREADABLE) {
+            return "?";
+        }
+        return value >= 0x20 && value < 0x7F ? String.valueOf((char) value) : ".";
+    }
+}
