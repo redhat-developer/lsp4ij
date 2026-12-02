@@ -25,6 +25,7 @@ import com.intellij.openapi.editor.colors.EditorFontType;
 import com.intellij.openapi.fileEditor.FileEditor;
 import com.intellij.openapi.fileEditor.FileEditorState;
 import com.intellij.openapi.project.DumbAwareAction;
+import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.UserDataHolderBase;
 import com.intellij.openapi.vfs.VirtualFile;
@@ -98,6 +99,8 @@ public class DAPMemoryFileEditor extends UserDataHolderBase implements FileEdito
     private final @NotNull MemoryPageCache cache;
     private final @NotNull MemoryTableModel model;
     private final @NotNull JBTable table;
+    private final @NotNull Project project;
+    private final @NotNull JBTextField address = new JBTextField();
     private final @NotNull JBLabel status = new JBLabel();
     private final @NotNull JBLabel readOnly = new JBLabel();
     // The offsets of the bytes whose writes are done, for the tests
@@ -138,19 +141,26 @@ public class DAPMemoryFileEditor extends UserDataHolderBase implements FileEdito
         }
     }
 
-    public DAPMemoryFileEditor(@NotNull DAPMemoryFile file) {
+    public DAPMemoryFileEditor(@NotNull Project project, @NotNull DAPMemoryFile file) {
+        this.project = project;
         this.file = file;
         this.cache = new MemoryPageCache(file::getClient, file::getMemoryReference, this::pageRead);
         this.model = new MemoryTableModel(cache);
         this.table = createTable(model);
-        var actions = new DefaultActionGroup(new RefreshAction());
+        var actions = new DefaultActionGroup(new GoToAddressAction(), new RefreshAction());
         var toolbar = ActionManager.getInstance().createActionToolbar("DAPMemoryView", actions, true);
         toolbar.setTargetComponent(table);
+        address.getEmptyText().setText(DAPBundle.message("dap.memory.go.to.address.placeholder"));
+        address.setColumns(24);
+        address.addActionListener(e -> goToAddress(address.getText()));
+        var addressAndToolbar = new JPanel(new BorderLayout());
+        addressAndToolbar.add(address, BorderLayout.CENTER);
+        addressAndToolbar.add(toolbar.getComponent(), BorderLayout.EAST);
         status.setBorder(JBUI.Borders.empty(0, 8));
         readOnly.setBorder(JBUI.Borders.empty(0, 8));
         readOnly.setForeground(UIUtil.getContextHelpForeground());
         var north = new JPanel(new BorderLayout());
-        north.add(toolbar.getComponent(), BorderLayout.WEST);
+        north.add(addressAndToolbar, BorderLayout.WEST);
         north.add(status, BorderLayout.CENTER);
         north.add(readOnly, BorderLayout.EAST);
         component.add(north, BorderLayout.NORTH);
@@ -505,6 +515,80 @@ public class DAPMemoryFileEditor extends UserDataHolderBase implements FileEdito
     }
 
     /**
+     * Opens the Memory view of the memory of the given expression or address, in a tab of its own: the debug adapter
+     * evaluates it in the current frame, and its value gives the memory reference. When the debug adapter gives no
+     * memory reference for an address, the address is the memory reference, as debug adapters such as lldb-dap and GDB
+     * take it. Otherwise, the view says why.
+     *
+     * @param text the expression or the address.
+     * @return the file of the Memory view which it opens, or null when it opens none.
+     */
+    private @NotNull CompletableFuture<@Nullable DAPMemoryFile> goToAddress(@NotNull String text) {
+        var client = file.getClient();
+        String expression = text.trim();
+        if (client == null || expression.isEmpty()) {
+            return CompletableFuture.completedFuture(null);
+        }
+        var stop = this.stop;
+        if (stop == null) {
+            // As the toolbar action, which the program running disables, Enter in the field
+            return CompletableFuture.completedFuture(null);
+        }
+        var current = currentFrameOf(client);
+        Integer frameId = current != null ? current.getFrameId() : null;
+        var opened = new CompletableFuture<@Nullable DAPMemoryFile>();
+        send(() -> client.evaluate(expression, frameId, EvaluateArgumentsContext.WATCH))
+                .whenComplete((response, error) -> onEdt(() -> {
+                    if (stop != this.stop) {
+                        // The program ran since: the memory reference of the answer may no longer be valid
+                        opened.complete(null);
+                        return;
+                    }
+                    String memoryReference = error == null && response != null ? response.getMemoryReference() : null;
+                    if (memoryReference == null && MemoryAddress.parse(expression) != null) {
+                        memoryReference = expression;
+                    }
+                    if (memoryReference == null) {
+                        status.setText(DAPBundle.message("dap.memory.go.to.address.failed", expression,
+                                error != null ? MemoryPageCache.messageOf(error) : DAPBundle.message("dap.memory.go.to.address.no.memory")));
+                        opened.complete(null);
+                        return;
+                    }
+                    status.setText("");
+                    // The expression is asked for again, in the same function, if its memory reference no longer
+                    // reads at a stop
+                    opened.complete(DAPMemoryFile.open(project, client, expression, memoryReference, expression, current));
+                }));
+        return opened;
+    }
+
+    /**
+     * Opens the Memory view of the expression or the address typed beside the toolbar.
+     */
+    private final class GoToAddressAction extends DumbAwareAction {
+
+        GoToAddressAction() {
+            super(DAPBundle.message("dap.memory.go.to.address"), DAPBundle.message("dap.memory.go.to.address.description"),
+                    AllIcons.Actions.Forward);
+        }
+
+        @Override
+        public @NotNull ActionUpdateThread getActionUpdateThread() {
+            return ActionUpdateThread.EDT;
+        }
+
+        @Override
+        public void update(@NotNull AnActionEvent e) {
+            e.getPresentation().setEnabled(!model.isRunning() && !address.getText().isBlank());
+        }
+
+        @Override
+        public void actionPerformed(@NotNull AnActionEvent e) {
+            goToAddress(address.getText());
+        }
+    }
+
+    /**
      * Shows the memory reference, once, with the given page of it: its address aligns the rows, the byte of the memory
      * reference is selected, and its row is in the middle of the view.
      */
@@ -813,6 +897,17 @@ public class DAPMemoryFileEditor extends UserDataHolderBase implements FileEdito
     @TestOnly
     public @NotNull String getStatusText() {
         return status.getText();
+    }
+
+    /**
+     * Opens the Memory view of the given expression or address, as Go to Address does.
+     *
+     * @param text the expression or the address.
+     * @return the file of the Memory view which it opens, or null when it opens none.
+     */
+    @TestOnly
+    public @NotNull CompletableFuture<@Nullable DAPMemoryFile> goToAddressForTest(@NotNull String text) {
+        return goToAddress(text);
     }
 
     /**

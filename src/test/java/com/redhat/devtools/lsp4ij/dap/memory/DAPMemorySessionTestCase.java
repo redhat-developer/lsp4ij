@@ -175,7 +175,7 @@ public abstract class DAPMemorySessionTestCase extends HeavyPlatformTestCase {
         var file = DAPMemoryFile.open(getProject(), client(), "buf", memoryReference, expression,
                 (DAPStackFrame) Objects.requireNonNull(session.getCurrentStackFrame()));
         // The editor that the IDE opens; the editor manager of the tests opens every file as text
-        var editor = new DAPMemoryFileEditor(file);
+        var editor = new DAPMemoryFileEditor(getProject(), file);
         Disposer.register(getTestRootDisposable(), editor);
         // As the IDE lays out the tab, which shows its first rows until it shows the memory reference
         editor.getComponent().setSize(980, 420);
