@@ -97,20 +97,27 @@ public class LSPGotoDeclarationHandler implements GotoDeclarationHandler {
         // If this is a semantic token-backed file and there were targets but this wasn't represented in semantic tokens
         // as a reference, stub a reference for the word at the current offset
         if (semanticTokensFileViewProvider != null) {
+            // Unfortunately there's no symbolic state available as to whether or not this was invoked during
+            // Ctrl/Cmd+Mouseover, so we have to check the stack trace for the known caller.
+            boolean ctrlMouseOver = ExceptionUtil.currentStackTrace().contains(CtrlMouseHandler2.class.getName());
             if (!ArrayUtil.isEmpty(targets)) {
                 TextRange wordRange = LSPIJUtils.getWordRangeAt(editor.getDocument(), psiFile, offset);
                 if (wordRange != null) {
                     // This will ensure it's stubbed as a generic reference
                     semanticTokensFileViewProvider.addSemanticToken(wordRange, SemanticTokenTypes.Type, null);
+                    if (ctrlMouseOver) {
+                        // The platform underlines the PSI leaf it found before it asked this handler, which is the whole
+                        // file here. Give no targets, so it goes on with the reference of the new token in the same pass,
+                        // and underlines the word, rather than nothing until the mouse moves again (#1153).
+                        return PsiElement.EMPTY_ARRAY;
+                    }
                 }
             }
 
             // NOTE: When invoked during Ctrl/Cmd+Mouseover, it's CRITICAL that we short-circuit any further Goto
             // Declaration Handler processing if this file is backed by semantic tokens and it's not a reference or a
             // declaration. Otherwise things that can't act as references will show up as hyperlinked incorrectly.
-            // Unfortunately there's no symbolic state available as to whether or not this was invoked that way, so
-            // we have to check the stack trace for the known caller.
-            if (ExceptionUtil.currentStackTrace().contains(CtrlMouseHandler2.class.getName())) {
+            if (ctrlMouseOver) {
                 throw new ProcessCanceledException();
             }
         }
