@@ -1195,6 +1195,12 @@
                                  handlerClass="com.redhat.devtools.lsp4ij.hint.LSPNavigationLinkHandler"/>
     </extensions>
 
+    <!-- Disconnects a file that a diff, preview or popup editor showed, once that editor is released, unless a tab shows it -->
+    <extensions defaultExtensionNs="com.intellij">
+        <editorFactoryListener
+                implementation="com.redhat.devtools.lsp4ij.DisconnectDocumentOnEditorReleaseListener"/>
+    </extensions>
+
     <!-- LSP application listeners -->
     <applicationListeners>
         <listener

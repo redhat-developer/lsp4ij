@@ -43,6 +43,9 @@ public class ConnectDocumentToLanguageServerSetupParticipant implements FileEdit
 
     private static final Key<AtomicInteger> EDITOR_CLOSES = Key.create("lsp4ij.editorCloses");
 
+    // Coalesces the disposals of the LSP support of a file
+    private static final Object DISPOSE_FILE_SUPPORT = new Object();
+
     /**
      * Returns how many times the last editor of the file has closed. Each close disconnects the file, so a connection
      * asked for before a close must not connect the file after it.
@@ -167,7 +170,14 @@ public class ConnectDocumentToLanguageServerSetupParticipant implements FileEdit
             // Counted here, as a language server that is still starting has no file listener to count it
             countEditorClose(file);
         }
-        var project = source.getProject();
+        disposeFileSupport(file, source.getProject());
+    }
+
+    /**
+     * Disposes the LSP support of the given file, as when its last editor has closed: the next editor of the file
+     * connects it again, which a file with an LSP support is taken to be already ({@link #selectionChanged}).
+     */
+    static void disposeFileSupport(@NotNull VirtualFile file, @NotNull Project project) {
         if (project.isDisposed()) {
             return;
         }
@@ -181,7 +191,7 @@ public class ConnectDocumentToLanguageServerSetupParticipant implements FileEdit
                     }
                     return null;
                 })
-                .coalesceBy(this, file, project)
+                .coalesceBy(DISPOSE_FILE_SUPPORT, file, project)
                 .expireWhen(() -> project.isDisposed())
                 .submit(AppExecutorUtil.getAppExecutorService());
     }
