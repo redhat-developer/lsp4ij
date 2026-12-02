@@ -329,7 +329,8 @@ referencing your `my.language.server.MyLanguageServerFactory`:
 * `supportsLightEdit`: `true` for a language server which also serves the files opened in LightEdit mode, without a
   project. `false` by default.
 * `lastDocumentDisconnectedTimeout`: the time in seconds for which the language server keeps running once its last file
-  is closed, before LSP4IJ stops it. 5 by default.
+  is closed, before LSP4IJ stops it. 5 by default. 0 and negative values also mean 5, so 0 doesn't stop the language
+  server at once.
 
 A that point, once the declaration is done, your server should appear in the `LSP Consoles` view:
 
