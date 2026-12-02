@@ -45,7 +45,9 @@ public final class WorkspaceDiagnosticManager implements Disposable {
     private final Consumer<String> clearProvider;
     private final BiConsumer<String, String> clearFile;
     private final Map<String, Provider> providers = new HashMap<>();
-    // The requests not answered yet, which dispose() cancels at once, outside the executor
+    // The requests not answered yet, which dispose() cancels at once, outside the executor. A request is sent and added
+    // under its lock, which dispose() takes too: so dispose() cancels every request sent before it, before it returns,
+    // and none is sent after it
     private final Set<CompletableFuture<WorkspaceDiagnosticReport>> pendingRequests = ConcurrentHashMap.newKeySet();
     private volatile boolean disposed;
 
@@ -212,12 +214,22 @@ public final class WorkspaceDiagnosticManager implements Disposable {
         params.setIdentifier(provider.identifier);
         params.setPartialResultToken(token);
         try {
-            var request = server.diagnostic(params);
-            provider.request = request;
-            pendingRequests.add(request);
-            if (disposed) {
-                // dispose() ran while the request was sent, before it was added, so it did not cancel it
-                request.cancel(true);
+            CompletableFuture<WorkspaceDiagnosticReport> request;
+            // A stop queues the shutdown request once dispose() returns, and LSP4IJ sends no $/cancelRequest after it:
+            // a request sent while dispose() runs on another thread is added before dispose() cancels the requests
+            synchronized (pendingRequests) {
+                if (disposed) {
+                    provider.token = null;
+                    return;
+                }
+                request = server.diagnostic(params);
+                provider.request = request;
+                pendingRequests.add(request);
+                if (disposed) {
+                    // dispose() ran on this thread while the request was sent, before it was added, so it did not
+                    // cancel it
+                    request.cancel(true);
+                }
             }
             request.whenComplete((report, error) -> pendingRequests.remove(request));
             request.whenComplete((report, error) -> execute(() -> {
@@ -440,10 +452,13 @@ public final class WorkspaceDiagnosticManager implements Disposable {
         if (disposed) {
             return;
         }
-        disposed = true;
         // Cancel the requests now, which sends their $/cancelRequest at once: a stop closes the connection once the
-        // server has answered shutdown, which may be before the executor gets to the task below
-        pendingRequests.forEach(request -> request.cancel(true));
+        // server has answered shutdown, which may be before the executor gets to the task below. Under the lock of
+        // pull(), which then has added a request that it sends, and sends none once disposed is set
+        synchronized (pendingRequests) {
+            disposed = true;
+            pendingRequests.forEach(request -> request.cancel(true));
+        }
         // Do not wait for a report consumer/read action while stopping a server.
         executor.execute(() -> {
             providers.values().forEach(this::cancel);

@@ -680,6 +680,45 @@ public class WorkspaceDiagnosticManagerTest {
     }
 
     @Test
+    public void shutdownFromAnotherThreadWhileAPullIsSentCancelsItBeforeItReturns() throws Exception {
+        var h = harness();
+        var sent = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        h.afterRequest = () -> {
+            // The request is sent, and the manager doesn't keep it yet
+            sent.countDown();
+            try {
+                release.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        };
+        h.manager.updateProviders(Set.of("lua"));
+        assertTrue(sent.await(5, TimeUnit.SECONDS));
+        var request = h.next();
+        // A server stop disposes the manager on its own thread, then queues the shutdown request, after which LSP4IJ
+        // sends no $/cancelRequest: the request must be cancelled by the time dispose() returns
+        var cancelledWhenDisposed = new CompletableFuture<Boolean>();
+        var stop = new Thread(() -> {
+            h.manager.dispose();
+            cancelledWhenDisposed.complete(request.future.isCancelled());
+        });
+        stop.start();
+        try {
+            // Until dispose() waits for the pull, or has returned
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (stop.isAlive() && stop.getState() != Thread.State.BLOCKED && System.nanoTime() < deadline) {
+                Thread.sleep(1);
+            }
+        } finally {
+            release.countDown();
+        }
+        stop.join(TimeUnit.SECONDS.toMillis(5));
+        assertTrue("dispose() must cancel a pull that was sent before it, before it returns",
+                cancelledWhenDisposed.get(5, TimeUnit.SECONDS));
+    }
+
+    @Test
     public void shutdownCancelsPendingPullWithoutRearming() throws Exception {
         var h = harness();
         h.manager.updateProviders(Set.of("lua"));
