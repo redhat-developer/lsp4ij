@@ -692,11 +692,15 @@ Here a sample with VSCode JS Debug and `externalTerminal`:
 
 ![Run In Terminal external](./images/DAP_runInTerminal_external.png)
 
-The `externalTerminal` is supported on **Windows** and **Linux**, but **not on macOS**.
+The external terminal is:
+
+- on **Windows**, `cmd.exe`;
+- on **Linux**, the first terminal found among `gnome-terminal`, `konsole`, `xfce4-terminal`, `xterm` and other common ones;
+- on **macOS**, a new window of Terminal, which runs your login shell and stays open once the program ends. The first time, macOS asks whether the IDE may control Terminal: if you don't allow it, the debug adapter gets the error of `osascript`, `Not authorized to send Apple events to Terminal`.
 
 ### Arguments interpreted by the shell
 
-A debug adapter can ask for the arguments of its `runInTerminal` request to be interpreted by the shell (`argsCanBeInterpretedByShell`), as LSP4IJ announces that it supports (`supportsArgsCanBeInterpretedByShell`). **LSP4IJ** then gives them to the shell of the terminal as they are, unquoted, in the integrated terminal and in the external terminals, so that their redirections, variables and globs work, as with a launch configuration whose arguments hold `> out.txt` or `$HOME`. Otherwise, it quotes them.
+A debug adapter can ask for the arguments of its `runInTerminal` request to be interpreted by the shell (`argsCanBeInterpretedByShell`), as LSP4IJ announces that it supports (`supportsArgsCanBeInterpretedByShell`). **LSP4IJ** then gives them to the shell of the terminal as they are, unquoted, in the integrated terminal and in the external terminals, so that their redirections, variables and globs work, as with a launch configuration whose arguments hold `> out.txt` or `$HOME`. Otherwise, it quotes them. Their variables have the values of the environment of the request. In the Terminal window of macOS, `/bin/sh` interprets them, whatever your login shell is.
 
 ## Disassemble
 

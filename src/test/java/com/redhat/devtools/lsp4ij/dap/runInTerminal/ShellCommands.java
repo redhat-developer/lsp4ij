@@ -59,6 +59,22 @@ public final class ShellCommands {
      * returns the content of {@link #OUTPUT_FILE} in it, or null when the command didn't write it.
      */
     public static @Nullable String run(@NotNull String shell, @NotNull String command, @NotNull Path directory) throws Exception {
+        execute(shell, command, directory);
+        return read(directory);
+    }
+
+    /**
+     * Returns the content of {@link #OUTPUT_FILE} in the given directory, or null when there is none.
+     */
+    public static @Nullable String read(@NotNull Path directory) throws IOException {
+        var output = directory.resolve(OUTPUT_FILE);
+        return Files.exists(output) ? Files.readString(output, StandardCharsets.UTF_8) : null;
+    }
+
+    /**
+     * Runs the given command with the given shell, as {@code <shell> -c <command>}, in the given directory.
+     */
+    public static void execute(@NotNull String shell, @NotNull String command, @NotNull Path directory) throws Exception {
         Assume.assumeFalse("a POSIX shell", SystemInfo.isWindows);
         Assume.assumeTrue(shell + " is installed", new File(shell).canExecute());
         var builder = new ProcessBuilder(List.of(shell, "-c", command))
@@ -70,8 +86,6 @@ public final class ShellCommands {
         // A command which reads, as 'read' does, gets the end of the input
         process.getOutputStream().close();
         assertTrue(shell + " runs the command: " + command, process.waitFor(30, TimeUnit.SECONDS));
-        var output = directory.resolve(OUTPUT_FILE);
-        return Files.exists(output) ? Files.readString(output, StandardCharsets.UTF_8) : null;
     }
 
     /**
