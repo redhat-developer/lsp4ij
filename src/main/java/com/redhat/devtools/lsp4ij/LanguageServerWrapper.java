@@ -1088,6 +1088,8 @@ public class LanguageServerWrapper implements Disposable {
         var provider = initializingContext.provider;
         initParams.setCapabilities(ClientCapabilitiesFactory
                 .create(provider.getExperimentalFeaturesPOJO()));
+        initParams.getCapabilities().getTextDocument().getSemanticTokens()
+                .setAugmentsSyntaxTokens(getClientFeatures().getSemanticTokensFeature().getAugmentsSyntaxTokens());
         initParams.setClientInfo(getClientInfo());
         initParams.setTrace(getInitialTrace(provider.getTrace(rootURI)));
 

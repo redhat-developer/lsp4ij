@@ -151,6 +151,11 @@
             }
           }
         },
+        "augmentsSyntaxTokens": {
+          "type": "boolean",
+          "title": "Augments syntax tokens",
+          "description": "Whether the semantic tokens of the language server color the files on top of their own syntax highlighting, which the client capability 'augmentsSyntaxTokens' tells the language server, so that it can leave out the tokens which add nothing to it, as keywords, strings and comments. By default true when each file association of the language server is to a language or a file type with its own syntax highlighting, as TextMate gives, and unset otherwise."
+        },
         "customTokenModifiers": {
           "type": "array",
           "title": "Custom token modifiers",
