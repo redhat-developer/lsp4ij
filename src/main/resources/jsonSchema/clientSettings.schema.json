@@ -90,6 +90,89 @@
           "title": "Enable semantic tokens",
           "description": "Whether or not the semantic tokens of the language server color the files. When false, the files show only the colors of their own highlighting.",
           "default": true
+        },
+        "customTokenTypes": {
+          "type": "array",
+          "title": "Custom token types",
+          "description": "The custom token types that the language server sends besides the standard ones, as VS Code's contributes.semanticTokenTypes declares them. A custom type gets the colors and the behavior of its super type, unless it says otherwise.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "title": "Name",
+                "description": "The name of the type, as the language server sends it."
+              },
+              "description": {
+                "type": "string",
+                "title": "Description",
+                "description": "What the type is, as VS Code's contributes.semanticTokenTypes says it. LSP4IJ doesn't use it."
+              },
+              "superType": {
+                "type": "string",
+                "title": "Super type",
+                "description": "The super type, a standard type, as 'function', or another custom type, whose colors and behavior the type gets."
+              },
+              "identifier": {
+                "type": "boolean",
+                "title": "Identifier",
+                "description": "Whether a token of the type is an identifier, which Ctrl+hover underlines and Ctrl+click navigates from. Defaults to whether the super type is one."
+              },
+              "declaration": {
+                "type": "boolean",
+                "title": "Declaration",
+                "description": "Whether a token of the type is always a declaration. Defaults to whether the super type is one: a token is otherwise a declaration when it has the modifier 'declaration' or 'definition'."
+              },
+              "type": {
+                "type": "boolean",
+                "title": "Type",
+                "description": "Whether a token of the type names a type. Defaults to whether the super type does."
+              },
+              "keyword": {
+                "type": "boolean",
+                "title": "Keyword",
+                "description": "Whether a token of the type is a keyword. Defaults to whether the super type is one."
+              },
+              "textAttributesKey": {
+                "type": "string",
+                "title": "Text attributes key",
+                "description": "The external name of the text attributes key whose colors the type gets rather than those of its super type, as 'DEFAULT_KEYWORD'."
+              }
+            }
+          }
+        },
+        "customTokenModifiers": {
+          "type": "array",
+          "title": "Custom token modifiers",
+          "description": "The custom token modifiers that the language server sends besides the standard ones.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "title": "Name",
+                "description": "The name of the modifier, as the language server sends it."
+              },
+              "description": {
+                "type": "string",
+                "title": "Description",
+                "description": "What the modifier is. LSP4IJ doesn't use it."
+              },
+              "superModifier": {
+                "type": "string",
+                "title": "Super modifier",
+                "description": "The super modifier, a standard modifier, as 'readonly', or another custom one, which a token with the modifier is taken to have too."
+              }
+            }
+          }
         }
       }
     },

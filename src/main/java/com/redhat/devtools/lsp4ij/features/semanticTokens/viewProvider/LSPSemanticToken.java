@@ -15,123 +15,21 @@ import com.intellij.openapi.util.TextRange;
 import com.intellij.psi.PsiFile;
 import com.intellij.util.ThreeState;
 import com.intellij.util.containers.ContainerUtil;
-import com.redhat.devtools.lsp4ij.features.semanticTokens.LSPSemanticTokenType;
-import com.redhat.devtools.lsp4ij.features.semanticTokens.LSPSemanticTokenTypes;
+import com.redhat.devtools.lsp4ij.features.semanticTokens.SemanticTokenTypeResolver;
 import org.eclipse.lsp4j.SemanticTokenModifiers;
 import org.eclipse.lsp4j.SemanticTokenTypes;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.Arrays;
 import java.util.Collections;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
-import java.util.stream.Collectors;
 
 /**
  * Represents a concrete semantic token in a file.
  */
 class LSPSemanticToken {
-
-    // All semantic token types
-    private static final Set<String> ALL_TOKEN_TYPES = ContainerUtil.union(
-            Set.of(
-                    SemanticTokenTypes.Namespace,
-                    SemanticTokenTypes.Type,
-                    SemanticTokenTypes.Class,
-                    SemanticTokenTypes.Enum,
-                    SemanticTokenTypes.Interface,
-                    SemanticTokenTypes.Struct,
-                    SemanticTokenTypes.TypeParameter,
-                    SemanticTokenTypes.Parameter,
-                    SemanticTokenTypes.Variable,
-                    SemanticTokenTypes.Property,
-                    SemanticTokenTypes.EnumMember,
-                    SemanticTokenTypes.Event,
-                    SemanticTokenTypes.Function,
-                    SemanticTokenTypes.Method,
-                    SemanticTokenTypes.Macro,
-                    SemanticTokenTypes.Keyword,
-                    SemanticTokenTypes.Modifier,
-                    SemanticTokenTypes.Comment,
-                    SemanticTokenTypes.String,
-                    SemanticTokenTypes.Number,
-                    SemanticTokenTypes.Regexp,
-                    SemanticTokenTypes.Operator,
-                    SemanticTokenTypes.Decorator
-            ),
-            Arrays.stream(LSPSemanticTokenTypes.values())
-                    .map(LSPSemanticTokenType::getName)
-                    .collect(Collectors.toSet())
-    );
-
-    // Semantic token types that should be interpreted as representing identifiers
-    private static final Set<String> IDENTIFIER_TOKEN_TYPES = ContainerUtil.union(
-            Set.of(
-                    SemanticTokenTypes.Namespace,
-                    SemanticTokenTypes.Type,
-                    SemanticTokenTypes.Class,
-                    SemanticTokenTypes.Enum,
-                    SemanticTokenTypes.Interface,
-                    SemanticTokenTypes.Struct,
-                    SemanticTokenTypes.TypeParameter,
-                    SemanticTokenTypes.Parameter,
-                    SemanticTokenTypes.Variable,
-                    SemanticTokenTypes.Property,
-                    SemanticTokenTypes.EnumMember,
-                    SemanticTokenTypes.Event,
-                    SemanticTokenTypes.Function,
-                    SemanticTokenTypes.Method,
-                    SemanticTokenTypes.Macro,
-                    SemanticTokenTypes.Decorator
-            ),
-            Arrays.stream(LSPSemanticTokenTypes.values())
-                    .filter(LSPSemanticTokenType::isIdentifier)
-                    .map(LSPSemanticTokenType::getName)
-                    .collect(Collectors.toSet())
-    );
-
-    // Semantic token types that should NOT be interpreted as representing identifiers
-    private static final Set<String> NON_IDENTIFIER_TOKEN_TYPES = new LinkedHashSet<>(ContainerUtil.subtract(ALL_TOKEN_TYPES, IDENTIFIER_TOKEN_TYPES));
-
-    // Semantic token types that should be interpreted as representing types
-    private static final Set<String> TYPE_TOKEN_TYPES = ContainerUtil.union(
-            Set.of(
-                    SemanticTokenTypes.Namespace,
-                    SemanticTokenTypes.Type,
-                    SemanticTokenTypes.Class,
-                    SemanticTokenTypes.Enum,
-                    SemanticTokenTypes.Interface,
-                    SemanticTokenTypes.Struct
-            ),
-            Arrays.stream(LSPSemanticTokenTypes.values())
-                    .filter(LSPSemanticTokenType::isType)
-                    .map(LSPSemanticTokenType::getName)
-                    .collect(Collectors.toSet())
-    );
-
-    // Semantic token types that should NOT be interpreted as representing types
-    private static final Set<String> NON_TYPE_TOKEN_TYPES = new LinkedHashSet<>(ContainerUtil.subtract(ALL_TOKEN_TYPES, TYPE_TOKEN_TYPES));
-
-    // Semantic token types that should be interpreted as representing keywords/reserved words in the language
-    private static final Set<String> KEYWORD_TOKEN_TYPES = ContainerUtil.union(
-            Set.of(
-                    SemanticTokenTypes.Keyword,
-                    SemanticTokenTypes.Modifier
-            ),
-            Arrays.stream(LSPSemanticTokenTypes.values())
-                    .filter(LSPSemanticTokenType::isKeyword)
-                    .map(LSPSemanticTokenType::getName)
-                    .collect(Collectors.toSet())
-    );
-
-    // Semantic token types that should be interpreted as representing declarations
-    private static final Set<String> DECLARATION_TOKEN_TYPES = Arrays.stream(LSPSemanticTokenTypes.values())
-            .filter(LSPSemanticTokenType::isDeclaration)
-            .map(LSPSemanticTokenType::getName)
-            .collect(Collectors.toSet());
 
     // Semantic token modifiers that should be interpreted as representing declarations
     private static final Set<String> DECLARATION_TOKEN_MODIFIERS = Set.of(
@@ -143,6 +41,8 @@ class LSPSemanticToken {
     private final TextRange textRange;
     private final String tokenType;
     private final List<String> tokenModifiers;
+    // The types and modifiers of the language server whose token this is
+    private final SemanticTokenTypeResolver tokenTypes;
 
     private final boolean isFileLevel;
     private final LSPSemanticTokenElementType elementType;
@@ -163,12 +63,32 @@ class LSPSemanticToken {
             @Nullable String tokenType,
             @Nullable List<String> tokenModifiers
     ) {
+        this(file, textRange, tokenType, tokenModifiers, SemanticTokenTypeResolver.BUILT_IN);
+    }
+
+    /**
+     * Creates a new semantic token of a language server, with the types and modifiers that it declares.
+     *
+     * @param file           the file
+     * @param textRange      the semantic token's text range
+     * @param tokenType      the token type
+     * @param tokenModifiers the token modifiers
+     * @param tokenTypes     the types and modifiers of the language server
+     */
+    LSPSemanticToken(
+            @NotNull PsiFile file,
+            @NotNull TextRange textRange,
+            @Nullable String tokenType,
+            @Nullable List<String> tokenModifiers,
+            @NotNull SemanticTokenTypeResolver tokenTypes
+    ) {
         this.file = file;
         this.textRange = textRange;
         this.tokenType = tokenType;
         this.tokenModifiers = tokenModifiers != null ? tokenModifiers : Collections.emptyList();
+        this.tokenTypes = tokenTypes;
         this.isFileLevel = Objects.equals(file.getTextRange(), textRange);
-        this.elementType = getElementType(this.tokenType, this.tokenModifiers);
+        this.elementType = getElementType(this.tokenType, this.tokenModifiers, tokenTypes);
     }
 
     @NotNull
@@ -186,28 +106,22 @@ class LSPSemanticToken {
         return tokenType;
     }
 
+    /**
+     * Returns the standard type that the token type is, or that its super types lead to, or null if there is none.
+     */
+    @Nullable
+    String getStandardTokenType() {
+        return tokenTypes.getStandardType(tokenType);
+    }
+
     @NotNull
     ThreeState isIdentifier() {
-        if (tokenType != null) {
-            if (IDENTIFIER_TOKEN_TYPES.contains(tokenType)) {
-                return ThreeState.YES;
-            } else if (NON_IDENTIFIER_TOKEN_TYPES.contains(tokenType)) {
-                return ThreeState.NO;
-            }
-        }
-        return ThreeState.UNSURE;
+        return tokenTypes.isIdentifier(tokenType);
     }
 
     @NotNull
     ThreeState isType() {
-        if (tokenType != null) {
-            if (TYPE_TOKEN_TYPES.contains(tokenType)) {
-                return ThreeState.YES;
-            } else if (NON_TYPE_TOKEN_TYPES.contains(tokenType)) {
-                return ThreeState.NO;
-            }
-        }
-        return ThreeState.UNSURE;
+        return tokenTypes.isType(tokenType);
     }
 
     @NotNull
@@ -226,24 +140,23 @@ class LSPSemanticToken {
 
     @NotNull
     private static LSPSemanticTokenElementType getElementType(@Nullable String tokenType,
-                                                              @NotNull List<String> tokenModifiers) {
+                                                              @NotNull List<String> tokenModifiers,
+                                                              @NotNull SemanticTokenTypeResolver tokenTypes) {
         if (tokenType != null) {
             // If this is an identifier token, see if it's a declaration or a reference
-            if (IDENTIFIER_TOKEN_TYPES.contains(tokenType)) {
-                return DECLARATION_TOKEN_TYPES.contains(tokenType) || ContainerUtil.intersects(DECLARATION_TOKEN_MODIFIERS, tokenModifiers) ?
+            if (tokenTypes.isIdentifier(tokenType) == ThreeState.YES) {
+                return tokenTypes.isDeclaration(tokenType)
+                        || ContainerUtil.intersects(DECLARATION_TOKEN_MODIFIERS, tokenTypes.withSuperModifiers(tokenModifiers)) ?
                         LSPSemanticTokenElementType.DECLARATION :
                         LSPSemanticTokenElementType.REFERENCE;
             }
             // Keyword/reserved word
-            else if (KEYWORD_TOKEN_TYPES.contains(tokenType)) {
+            else if (tokenTypes.isKeyword(tokenType)) {
                 return LSPSemanticTokenElementType.KEYWORD;
             }
             // Other, e.g., string/numeric literal, comment, operator, etc., a custom type as its standard type
             else {
-                LSPSemanticTokenType customType = LSPSemanticTokenTypes.valueOf(tokenType);
-                String standardType = customType != null && customType.getInheritFrom() != null
-                        ? customType.getInheritFrom()
-                        : tokenType;
+                String standardType = Objects.requireNonNullElse(tokenTypes.getStandardType(tokenType), tokenType);
                 return switch (standardType) {
                     case SemanticTokenTypes.Comment -> LSPSemanticTokenElementType.COMMENT;
                     case SemanticTokenTypes.String -> LSPSemanticTokenElementType.STRING;

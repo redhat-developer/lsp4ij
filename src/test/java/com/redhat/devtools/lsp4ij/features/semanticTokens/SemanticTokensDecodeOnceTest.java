@@ -62,7 +62,8 @@ public class SemanticTokensDecodeOnceTest extends LSPCodeInsightFixtureTestCase 
         // pass doesn't add again
         var viewProvider = LSPSemanticTokensFileViewProvider.getInstance(file);
         assertNotNull(viewProvider);
-        assertNull("the file view provider has the tokens of the answer", viewProvider.semanticTokenAdder(decoded));
+        assertNull("the file view provider has the tokens of the answer", viewProvider.semanticTokenAdder(decoded,
+                SemanticTokenTypeResolver.BUILT_IN));
         int lastLine = (LINES - 1) * "aaa bbb ccc ddd eee\n".length();
         assertEquals(new TextRange(lastLine + 16, lastLine + 19), viewProvider.getSemanticTokenTextRange(lastLine + 17));
     }

@@ -192,9 +192,11 @@ public class SemanticTokensData {
                            @NotNull LazyHighlightInfo.Consumer addInfo,
                            @Nullable List<SemanticTokensHighlightInfo> highlightInfos) {
         LSPSemanticTokensFileViewProvider semanticTokensFileViewProvider = LSPSemanticTokensFileViewProvider.getInstance(file);
+        // The standard, built-in and declared types and modifiers of the language server
+        var tokenTypes = semanticTokensFeature.getSemanticTokenTypeResolver();
         // Null when the file view provider has the tokens of this answer for this version of the file already
         var semanticTokenAdder = semanticTokensFileViewProvider != null
-                ? semanticTokensFileViewProvider.semanticTokenAdder(tokens)
+                ? semanticTokensFileViewProvider.semanticTokenAdder(tokens, tokenTypes)
                 : null;
 
         // Snapshot the document length once at the start of the highlight pass.
@@ -207,7 +209,7 @@ public class SemanticTokensData {
         // prevents any single token from causing an out-of-bounds HighlightInfo.
         int docLength = document.getTextLength();
         // The color and modifiers of each combination of a type and modifiers, which most tokens share
-        var kinds = new TokenKinds();
+        var kinds = new TokenKinds(tokenTypes);
         for (int token = 0; token < tokens.count(); token++) {
             // Cancel LSP semantic tokens support as soon as possible.
             if (token % TOKENS_BETWEEN_CHECKS == 0) {
@@ -271,9 +273,14 @@ public class SemanticTokensData {
      */
     private final class TokenKinds {
 
+        private final @NotNull SemanticTokenTypeResolver tokenTypes;
         private long[] keys = new long[16];
         private TokenKind[] kinds = new TokenKind[16];
         private int size;
+
+        TokenKinds(@NotNull SemanticTokenTypeResolver tokenTypes) {
+            this.tokenTypes = tokenTypes;
+        }
 
         @NotNull TokenKind get(int type, int modifiers, @NotNull PsiFile file) {
             long key = ((long) type << 32) | (modifiers & 0xFFFFFFFFL);
@@ -291,7 +298,7 @@ public class SemanticTokensData {
                     ? semanticTokensColorsProvider.getTextAttributesKey(tokenType, tokenModifiers, file)
                     : null;
             var kind = new TokenKind(tokenType, tokenModifiers, colorKey,
-                    tokenModifiers.contains(SemanticTokenModifiers.Deprecated));
+                    tokenTypes.withSuperModifiers(tokenModifiers).contains(SemanticTokenModifiers.Deprecated));
             keys[slot] = key;
             kinds[slot] = kind;
             if (++size * 2 > keys.length) {

@@ -14,6 +14,7 @@ package com.redhat.devtools.lsp4ij.features.semanticTokens.viewProvider;
 import com.intellij.openapi.util.TextRange;
 import com.intellij.psi.PsiElement;
 import com.intellij.util.ThreeState;
+import com.redhat.devtools.lsp4ij.features.semanticTokens.SemanticTokenTypeResolver;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -176,11 +177,14 @@ interface LSPSemanticTokensContainer {
      * Returns what adds the semantic tokens of the given answer, or null when they were added since the file last
      * changed: a highlighting pass which shows the same answer again adds nothing (#2347).
      *
-     * @param answer the answer, as the semantic tokens that it has, decoded.
+     * @param answer     the answer, as the semantic tokens that it has, decoded.
+     * @param tokenTypes the types and modifiers of the language server which answered, as the custom ones which it
+     *                   declares.
      * @return what adds the semantic tokens of the given answer, or null when they were added already.
      */
     @ApiStatus.Internal
-    default @Nullable SemanticTokenAdder semanticTokenAdder(@NotNull Object answer) {
+    default @Nullable SemanticTokenAdder semanticTokenAdder(@NotNull Object answer,
+                                                            @NotNull SemanticTokenTypeResolver tokenTypes) {
         return this::addSemanticToken;
     }
 

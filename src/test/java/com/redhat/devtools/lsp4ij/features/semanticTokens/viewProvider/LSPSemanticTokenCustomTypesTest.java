@@ -25,13 +25,13 @@ public class LSPSemanticTokenCustomTypesTest extends BasePlatformTestCase {
     public void testACustomTypeIsClassifiedAsItsSuperType() {
         PsiFile file = myFixture.configureByText("test.txt", "x");
         var customTypes = Arrays.stream(LSPSemanticTokenTypes.values())
-                .filter(type -> type.getInheritFrom() != null)
+                .filter(type -> type.getSuperType() != null)
                 .toList();
         assertFalse(customTypes.isEmpty());
         for (LSPSemanticTokenType customType : customTypes) {
             var custom = token(file, customType.getName());
-            var standard = token(file, customType.getInheritFrom());
-            String name = customType.getName() + " as " + customType.getInheritFrom();
+            var standard = token(file, customType.getSuperType());
+            String name = customType.getName() + " as " + customType.getSuperType();
             // Where the standard type gives an answer: the provider is unsure whether the standard type keyword is
             // an identifier, as it lists keyword with none of the token types
             if (standard.isIdentifier() != ThreeState.UNSURE) {
@@ -40,7 +40,7 @@ public class LSPSemanticTokenCustomTypesTest extends BasePlatformTestCase {
             if (standard.isType() != ThreeState.UNSURE) {
                 assertEquals(name, standard.isType(), custom.isType());
             }
-            if (!customType.isDeclaration()) {
+            if (!Boolean.TRUE.equals(customType.getDeclaration())) {
                 // A custom type which is always a declaration, as SourceKit's identifier, is a declaration
                 assertEquals(name, standard.getElementType(), custom.getElementType());
             }

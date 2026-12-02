@@ -46,7 +46,7 @@ public class LSPSemanticTokenPsiElement extends LSPPsiElement implements PsiName
         // If this is a declaration or reference, try to use an appropriate icon
         LSPSemanticTokenElementType elementType = semanticToken.getElementType();
         this.icon = (elementType == LSPSemanticTokenElementType.DECLARATION) || (elementType == LSPSemanticTokenElementType.REFERENCE) ?
-                IconMapper.getIcon(semanticToken.getTokenType()) :
+                IconMapper.getIcon(semanticToken.getStandardTokenType()) :
                 null;
     }
 

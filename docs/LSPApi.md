@@ -694,6 +694,8 @@ once linked editing is turned on in `Settings | Editor | General | Smart Keys`. 
 | boolean isEnabled(PsiFile file)                                                                              | Returns `true` if the LSP feature is enabled for the given file and `false` otherwise.                                                                                                                                             | `true`                                      |
 | boolean isSupported(PsiFile file)                                                                            | Returns `true` if the LSP feature is supported for the given file and `false` otherwise. <br/>This supported state is called after starting the language server, which matches the file and user with the LSP server capabilities. | Check the server capability                 |
 | TextAttributesKey getTextAttributesKey(@NotNull String tokenType, List<String> tokenModifiers, PsiFile file) | Returns the TextAttributesKey to use for colorization for the given token type and given token modifiers and null otherwise.                                                                                                       |                                             |
+| List<LSPSemanticTokenType> getCustomSemanticTokenTypes()                                                    | Returns the custom token types that the language server sends besides the standard ones, each with the super type whose colors and behavior it gets (see [Custom token types and modifiers](#custom-token-types-and-modifiers)). | none                                        |
+| List<LSPSemanticTokenModifier> getCustomSemanticTokenModifiers()                                            | Returns the custom token modifiers that the language server sends besides the standard ones, each with the super modifier that a token with it is taken to have too.                                                            | none                                        |
 | boolean shouldVisitPsiElement(PsiFile file)                                                                  | Returns `true` if elements should be visited via HighlightVisitor and `false` otherwise.                                                                                                                                           | `false` if PsiFile is a TextMate, PlainText |
 | boolean isEligibleForSemanticHighlighting(PsiElement element)                                                | Returns `true` if if the element should be highlighted `false` otherwise.                                                                                                                                                          | `true` if element is an LeafElement.        |
 
@@ -725,6 +727,46 @@ public class MyLSPSemanticTokensFeature extends LSPSemanticTokensFeature {
     }
 }
 ```
+
+### Custom token types and modifiers
+
+A language server may send custom token types and modifiers besides the standard ones, as RobotCode's `keywordCall`
+and `keywordName`. As VS Code's `contributes.semanticTokenTypes`, a custom type
+([LSPSemanticTokenType](https://github.com/redhat-developer/lsp4ij/blob/main/src/main/java/com/redhat/devtools/lsp4ij/features/semanticTokens/LSPSemanticTokenType.java))
+has a super type, a standard type or another custom type, whose colors it gets and as which it behaves: an identifier,
+which Ctrl+hover underlines and Ctrl+click navigates from, a type, a keyword, or none of them, as a comment or an
+operator. Each of these can be said explicitly instead, with the `with` methods, as can a text attributes key whose
+colors the type then gets. A custom modifier
+([LSPSemanticTokenModifier](https://github.com/redhat-developer/lsp4ij/blob/main/src/main/java/com/redhat/devtools/lsp4ij/features/semanticTokens/LSPSemanticTokenModifier.java))
+has a super modifier, which a token with it is taken to have too.
+
+```java
+public class MyLSPSemanticTokensFeature extends LSPSemanticTokensFeature {
+
+    private static final List<LSPSemanticTokenType> CUSTOM_TYPES = List.of(
+            // Colored and navigated as a function
+            new LSPSemanticTokenType("keywordCall", SemanticTokenTypes.Function),
+            // As a function, but always a declaration
+            new LSPSemanticTokenType("keywordName", SemanticTokenTypes.Function).withDeclaration(true),
+            // A keyword, with the colors of the keywords of the language
+            new LSPSemanticTokenType("controlFlow", null).withKeyword(true).withTextAttributesKey("DEFAULT_KEYWORD"));
+
+    @Override
+    public @NotNull List<LSPSemanticTokenType> getCustomSemanticTokenTypes() {
+        return CUSTOM_TYPES;
+    }
+
+    @Override
+    public @NotNull List<LSPSemanticTokenModifier> getCustomSemanticTokenModifiers() {
+        return List.of(new LSPSemanticTokenModifier("constant", SemanticTokenModifiers.Readonly));
+    }
+}
+```
+
+A custom type that the language server declares replaces LSP4IJ's built-in custom type of the same name, as `record`,
+which LSP4IJ colors as jdtls's records. One with a super type or a text attributes key gets its colors from them,
+before `getTextAttributesKey` of the colors provider of the language server is asked; one with neither is left to the
+colors provider, with its raw name.
 
 ### Semantic Tokens File View Providers
 
