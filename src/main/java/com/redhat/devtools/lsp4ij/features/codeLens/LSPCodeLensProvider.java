@@ -179,7 +179,11 @@ public class LSPCodeLensProvider implements CodeVisionProvider<Void> {
                             String text = codeLens.getCommand().getTitle();
                             if (!StringUtils.isEmpty(text)) {
                                 var context = codeLensContexts.computeIfAbsent(ls, l -> new LSPCodeLensFeature.LSPCodeLensContext(psiFile, l));
-                                String providerId = nbCodeLensForCurrentLine == -1 ? getId() : getId() + nbCodeLensForCurrentLine;
+                                // The providers of the code lenses which show where the language server asks (#781)
+                                String baseId = codeLensFeature.getAnchor(psiFile) == CodeVisionAnchorKind.Right
+                                        ? DummyCodeVisionProviderFactory.LSP_CODE_LENS_RIGHT_PROVIDER_ID
+                                        : getId();
+                                String providerId = nbCodeLensForCurrentLine == -1 ? baseId : baseId + nbCodeLensForCurrentLine;
                                 CodeVisionEntry entry = codeLensFeature.createCodeVisionEntry(codeLens, providerId, context);
                                 if (entry != null) {
                                     TextRange textRange = LSPIJUtils.toTextRange(codeLens.getRange(), editor.getDocument(), null, true);

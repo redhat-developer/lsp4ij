@@ -66,6 +66,17 @@ public class ClientConfigurationSettings {
     }
 
     /**
+     * Client-side code lens settings.
+     */
+    public static class ClientConfigurationCodeLensSettings {
+        /**
+         * Where the code lenses show: "top", on a line of their own above their line, or "right", at the end of their
+         * line. Defaults to "top".
+         */
+        public @Nullable String position;
+    }
+
+    /**
      * A custom semantic token type of the language server, as VS Code's {@code contributes.semanticTokenTypes} declares
      * one, with what LSP4IJ needs besides.
      */
@@ -350,6 +361,11 @@ public class ClientConfigurationSettings {
      * Client-side semantic tokens settings.
      */
     public @NotNull ClientConfigurationSemanticTokensSettings semanticTokens = new ClientConfigurationSemanticTokensSettings();
+
+    /**
+     * Client-side code lens settings.
+     */
+    public @NotNull ClientConfigurationCodeLensSettings codeLens = new ClientConfigurationCodeLensSettings();
 
     /**
      * Client-side editor behavior settings.

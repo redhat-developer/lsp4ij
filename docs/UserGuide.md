@@ -122,6 +122,21 @@ or configure LSP CodeLens on the `Right`:
 
 ![LSP CodeLens settings - Right](./images/LSPCodeLensSettingsRight.png)
 
+A language server can also show its code lenses at the end of their line by default, which doesn't push the code down.
+The client configuration of a user-defined language server says so with `codeLens.position`, `top` (the default) or
+`right`:
+
+```json
+{
+  "codeLens": {
+    "position": "right"
+  }
+}
+```
+
+A plugin says so by overriding `getAnchor` of its `LSPCodeLensFeature` (see [LSP CodeLens Feature](./LSPApi.md#lsp-codelens-feature)).
+A position chosen in the preferences above comes first.
+
 ## Structure View
 
 The Structure View displays the file outline using LSP [textDocument/documentSymbol](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_documentSymbol):

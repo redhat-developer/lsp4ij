@@ -10,6 +10,7 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.features.codeLens;
 
+import com.intellij.codeInsight.codeVision.CodeVisionAnchorKind;
 import com.intellij.codeInsight.codeVision.CodeVisionProvider;
 import com.intellij.codeInsight.codeVision.CodeVisionProviderFactory;
 import com.intellij.openapi.project.Project;
@@ -28,13 +29,22 @@ public class DummyCodeVisionProviderFactory implements CodeVisionProviderFactory
 
     private static final int NB_PROVIDERS  = 10;
 
+    /**
+     * The id of the provider of the first code lens of a line which shows at the end of the line (#781), whose code
+     * lenses after the first have the providers of this id followed by an index, as those of
+     * {@link LSPCodeLensProvider#LSP_CODE_LENS_PROVIDER_ID}, which show above the line, do.
+     */
+    public static final String LSP_CODE_LENS_RIGHT_PROVIDER_ID = LSPCodeLensProvider.LSP_CODE_LENS_PROVIDER_ID + "Right";
+
     public static final Collection<String> LSP_CODE_VISION_PROVIDER_IDS;
 
     static {
         LSP_CODE_VISION_PROVIDER_IDS =new ArrayList<>();
-        LSP_CODE_VISION_PROVIDER_IDS.add( LSPCodeLensProvider.LSP_CODE_LENS_PROVIDER_ID);
-        for (int i = 0; i < NB_PROVIDERS; i++) {
-            LSP_CODE_VISION_PROVIDER_IDS.add( generateProviderId(i));
+        for (String baseId : List.of(LSPCodeLensProvider.LSP_CODE_LENS_PROVIDER_ID, LSP_CODE_LENS_RIGHT_PROVIDER_ID)) {
+            LSP_CODE_VISION_PROVIDER_IDS.add(baseId);
+            for (int i = 0; i < NB_PROVIDERS; i++) {
+                LSP_CODE_VISION_PROVIDER_IDS.add(generateProviderId(baseId, i));
+            }
         }
     }
     @NotNull
@@ -49,10 +59,18 @@ public class DummyCodeVisionProviderFactory implements CodeVisionProviderFactory
         for (int i = 0; i <=size; i++) {
             list.add(new DummyCodeVisionProvider(i));
         }
-        return list.toArray(new CodeVisionProvider<?>[size]);
+        // The providers of the code lenses which show at the end of their line, the first one of a line included
+        for (int i = -1; i <= size; i++) {
+            list.add(new DummyCodeVisionProvider(LSP_CODE_LENS_RIGHT_PROVIDER_ID, i, CodeVisionAnchorKind.Right));
+        }
+        return list.toArray(new CodeVisionProvider<?>[0]);
     }
 
     static String generateProviderId(int index) {
-        return LSPCodeLensProvider.LSP_CODE_LENS_PROVIDER_ID + index;
+        return generateProviderId(LSPCodeLensProvider.LSP_CODE_LENS_PROVIDER_ID, index);
+    }
+
+    static String generateProviderId(@NotNull String baseId, int index) {
+        return baseId + index;
     }
 }

@@ -10,6 +10,7 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.client.features;
 
+import com.intellij.codeInsight.codeVision.CodeVisionAnchorKind;
 import com.intellij.codeInsight.codeVision.CodeVisionEntry;
 import com.intellij.codeInsight.codeVision.ui.model.ClickableTextCodeVisionEntry;
 import com.intellij.codeInsight.codeVision.ui.model.TextCodeVisionEntry;
@@ -89,6 +90,19 @@ public class LSPCodeLensFeature extends AbstractLSPDocumentFeature {
             return resolveCodeLensSupported;
         }
 
+    }
+
+    /**
+     * Returns where the code lenses of the language server show in the given file, as IntelliJ's Code Vision places
+     * them (#781): {@link CodeVisionAnchorKind#Right}, at the end of their line, which doesn't push the code down, or
+     * otherwise on a line of their own above their line, as by default ({@link CodeVisionAnchorKind#Top}). A position
+     * that the user chooses for the code lenses of LSP in the Code Vision settings comes first.
+     *
+     * @param file the file.
+     * @return where the code lenses of the language server show in the given file.
+     */
+    public @NotNull CodeVisionAnchorKind getAnchor(@NotNull PsiFile file) {
+        return CodeVisionAnchorKind.Top;
     }
 
     /**
