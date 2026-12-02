@@ -178,6 +178,22 @@ public class FileOperationRefactoringTest extends LSPCodeInsightFixtureTestCase 
         assertEquals("the conflicts dialog showed the refusal, which isn't reported again", List.of(), notifications);
     }
 
+    public void testARenameWhoseRequestTheServerCancelsHasNoConflictAndIsNotReported() throws Exception {
+        var notifications = willRenameNotifications();
+        // Not a refusal: the rename goes on without the edit of the server, as before LSP4IJ showed the refusals
+        for (var code : List.of(ResponseErrorCode.RequestCancelled, ResponseErrorCode.ServerCancelled,
+                ResponseErrorCode.ContentModified)) {
+            var renamed = myFixture.getTempDirFixture().createFile("renamed-" + code.getValue() + ".foo", "text");
+            connect(renamed);
+            MockLanguageServer.INSTANCE.getWorkspaceService().setWillRenameError(new ResponseError(code, code.name(), null));
+
+            new RenameProcessor(myFixture.getProject(), psiFile(renamed), "moved-" + code.getValue() + ".foo", false, false).run();
+
+            assertEquals(code.name(), "moved-" + code.getValue() + ".foo", renamed.getName());
+        }
+        assertEquals("nothing is reported", List.of(), notifications);
+    }
+
     public void testAMoveThatTheServerRefusesStopsAtItsConflictBeforeTheFileChanges() throws Exception {
         var moved = myFixture.getTempDirFixture().createFile("moved.foo", "text");
         var destination = myFixture.getTempDirFixture().findOrCreateDir("destination");

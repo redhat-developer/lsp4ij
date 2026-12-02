@@ -30,6 +30,7 @@ import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
 import com.redhat.devtools.lsp4ij.features.files.WillRenameFilesPreparation.FileRenamePlan;
 import com.redhat.devtools.lsp4ij.features.files.watcher.FileSystemWatcherManager;
 import com.redhat.devtools.lsp4ij.internal.CancellationSupport;
+import com.redhat.devtools.lsp4ij.internal.CancellationUtil;
 import com.redhat.devtools.lsp4ij.internal.CompletableFutures;
 import com.redhat.devtools.lsp4ij.server.Lease;
 import com.redhat.devtools.lsp4ij.settings.GlobalLanguageServerSettings;
@@ -585,12 +586,14 @@ public abstract class AbstractLSPFileListener implements FileEditorManagerListen
 
     /**
      * Returns the error with which a language server answered a request, which the given failure of its wait carries,
-     * and null for another failure, as a timeout or a cancellation.
+     * and null for another failure, as a timeout or a cancellation. A request that the language server cancelled, or
+     * answered with ContentModified, has no error either: it is no refusal, and is dropped, as LSP4IJ drops these
+     * errors of its other requests (CancellationSupport.reportLanguageServerError).
      */
     static @Nullable ResponseErrorException responseErrorOf(@Nullable Throwable failure) {
         for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
             if (cause instanceof ResponseErrorException error) {
-                return error;
+                return CancellationUtil.isRequestCancelled(error) || CancellationUtil.isContentModified(error) ? null : error;
             }
             if (!(cause instanceof CompletionException || cause instanceof ExecutionException
                     || cause.getClass() == RuntimeException.class)) {
