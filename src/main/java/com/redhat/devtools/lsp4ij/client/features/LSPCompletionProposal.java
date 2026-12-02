@@ -86,7 +86,7 @@ public class LSPCompletionProposal extends LookupElement implements Pointer<LSPC
 
     // offset where prefix completion starts
     // ex : string.|charA
-    private final int prefixStartOffset;
+    private volatile int prefixStartOffset;
 
     private final Editor editor;
 
@@ -592,6 +592,18 @@ public class LSPCompletionProposal extends LookupElement implements Pointer<LSPC
     }
 
     // --------------- Prefix start offset
+
+    /**
+     * Sets the offset where the prefix that this item completes starts, which its insertion replaces up to the
+     * completion offset, when the item was matched against another prefix than the PSI element at the completion
+     * offset (#1220).
+     *
+     * @param prefixStartOffset the offset where the prefix starts.
+     */
+    @ApiStatus.Internal
+    public void setPrefixStartOffset(int prefixStartOffset) {
+        this.prefixStartOffset = prefixStartOffset;
+    }
 
 
     private int getPrefixStartOffset(@NotNull Document document, int completionOffset) {
