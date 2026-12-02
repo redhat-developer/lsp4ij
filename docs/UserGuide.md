@@ -57,8 +57,8 @@ when it reports them, whether it is enabled, the number of its instances, and th
 
 Below it, each instance of the language server shows its state, and how LSP4IJ talks to it, in grey: `[stdio]`, or its
 socket, such as `[accept on port 5008]`. Hovering over an instance shows its root, when the language server has
-[several instances](./UserDefinedLanguageServer.md#several-language-server-instances), its state, the connection, the
-PID and the command of its process, and its error.
+[several instances](./UserDefinedLanguageServer.md#several-language-server-instances), its state, the connection, when
+it started, the PID and the command of its process, and its error.
 
 ### Language Server Installation
 
