@@ -177,6 +177,17 @@ public abstract class DAPBreakpointHandlerBase<B extends XBreakpoint<?>> extends
         return parts.isEmpty() ? null : String.join("\n", parts);
     }
 
+    /**
+     * Returns true if the given breakpoint is sent as a logpoint, which a debug adapter that supports logpoints logs
+     * without stopping: a breakpoint which doesn't suspend, and logs a message or the value of an expression.
+     *
+     * @param breakpoint the IntelliJ breakpoint.
+     * @return true if the breakpoint is sent as a logpoint, and false otherwise.
+     */
+    public static boolean isSentAsLogpoint(@NotNull XBreakpoint<?> breakpoint) {
+        return getLogMessage(breakpoint) != null;
+    }
+
     private static @NotNull Source toDAPSource(@NotNull XSourcePosition sourcePosition) {
         Source source = new Source();
         source.setPath(getFilePath(sourcePosition.getFile()));
