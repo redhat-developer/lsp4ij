@@ -10,10 +10,18 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.features;
 
+import com.intellij.codeInsight.completion.CompletionContributor;
+import com.intellij.codeInsight.completion.CompletionContributorEP;
+import com.intellij.codeInsight.completion.CompletionParameters;
+import com.intellij.codeInsight.completion.CompletionResultSet;
+import com.intellij.codeInsight.completion.CompletionService;
 import com.intellij.codeInsight.daemon.impl.analysis.HighlightInfoHolder;
+import com.intellij.codeInsight.lookup.LookupManager;
+import com.intellij.ide.plugins.PluginManagerCore;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.application.WriteAction;
+import com.intellij.openapi.extensions.PluginId;
 import com.intellij.openapi.util.ThrowableComputable;
 import com.intellij.psi.PsiFile;
 import com.intellij.testFramework.PlatformTestUtil;
@@ -28,6 +36,9 @@ import com.redhat.devtools.lsp4ij.mock.MockLanguageServer;
 import com.redhat.devtools.lsp4ij.mock.MockTextDocumentService;
 import org.eclipse.lsp4j.CodeAction;
 import org.eclipse.lsp4j.CodeActionKind;
+import org.eclipse.lsp4j.CompletionItem;
+import org.eclipse.lsp4j.CompletionList;
+import org.eclipse.lsp4j.CompletionParams;
 import org.eclipse.lsp4j.DocumentLink;
 import org.eclipse.lsp4j.DocumentLinkParams;
 import org.eclipse.lsp4j.Position;
@@ -39,6 +50,7 @@ import org.eclipse.lsp4j.SemanticTokensWithRegistrationOptions;
 import org.eclipse.lsp4j.jsonrpc.messages.Either;
 import org.jetbrains.annotations.NotNull;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
@@ -51,7 +63,8 @@ import java.util.function.BooleanSupplier;
  * Tests that the features which wait for the language server in a read action give way to a write action that waits
  * for the lock when IntelliJ doesn't cancel them for it, instead of keeping the write action, and the UI with it,
  * waiting for as long as the server takes: the semantic tokens, the document links and the intentions of the
- * highlighting (#2017). Each test waits for the server in a plain read action, which a write action doesn't cancel.
+ * highlighting (#2017), and the completion (#2018). Each test waits for the server in a plain read action, which a
+ * write action doesn't cancel.
  */
 public class WaitGivesWayToAWriteActionTest extends LSPCodeInsightFixtureTestCase {
 
@@ -65,6 +78,8 @@ public class WaitGivesWayToAWriteActionTest extends LSPCodeInsightFixtureTestCas
     private final AtomicInteger semanticTokensRequests = new AtomicInteger();
     private final CompletableFuture<List<DocumentLink>> documentLinksAnswer = new CompletableFuture<>();
     private final AtomicInteger documentLinkRequests = new AtomicInteger();
+    private final CompletableFuture<Either<List<CompletionItem>, CompletionList>> completionAnswer = new CompletableFuture<>();
+    private final AtomicInteger completionRequests = new AtomicInteger();
     private MockTextDocumentService textDocumentService;
 
     public WaitGivesWayToAWriteActionTest() {
@@ -124,6 +139,26 @@ public class WaitGivesWayToAWriteActionTest extends LSPCodeInsightFixtureTestCas
         assertEquals("the answer of the first request is used", 1, textDocumentService.codeActionRequests.get());
     }
 
+    public void testTheCompletionGivesWayToAWriteAction() throws Exception {
+        CompletionContributor.EP.getPoint().registerExtension(new CompletionContributorEP("any",
+                ParametersOfTheCompletion.class.getName(),
+                Objects.requireNonNull(PluginManagerCore.getPlugin(PluginId.getId("com.redhat.devtools.lsp4ij")))),
+                getTestRootDisposable());
+        PsiFile file = open();
+        // A first completion, which the server answers at once, gives the parameters of a completion at the caret
+        myFixture.completeBasic();
+        LookupManager.hideActiveLookup(myFixture.getProject());
+        CompletionParameters parameters = Objects.requireNonNull(ParametersOfTheCompletion.parameters);
+        // The next completion asks the server again
+        ReadAction.run(() -> LSPFileSupport.getSupport(file).getCompletionSupport().cancel());
+
+        List<String> items = giveWay("the completion", completionAnswer, () -> completionRequests.get() > 1,
+                () -> completionAnswer.complete(Either.forLeft(List.of(new CompletionItem("Foobar")))),
+                () -> complete(parameters));
+
+        assertFalse("the completion gave way without the items of the server: " + items, items.contains("Foobar"));
+    }
+
     /**
      * Waits for the language server with the given wait, in a read action on a pooled thread, and asserts that a write
      * action, which waits for the lock once the server has the request, doesn't wait for its answer.
@@ -163,8 +198,8 @@ public class WaitGivesWayToAWriteActionTest extends LSPCodeInsightFixtureTestCas
     }
 
     /**
-     * Opens the file, with a language server which has semantic tokens, and whose answers to semantic tokens and
-     * document links are held until the test completes them.
+     * Opens the file, with a language server which has semantic tokens, and whose answers to semantic tokens, document
+     * links and the completions after the first one are held until the test completes them.
      */
     private @NotNull PsiFile open() throws Exception {
         var capabilities = MockLanguageServer.defaultServerCapabilities();
@@ -182,6 +217,15 @@ public class WaitGivesWayToAWriteActionTest extends LSPCodeInsightFixtureTestCas
             public CompletableFuture<List<DocumentLink>> documentLink(DocumentLinkParams params) {
                 documentLinkRequests.incrementAndGet();
                 return documentLinksAnswer;
+            }
+
+            @Override
+            public CompletableFuture<Either<List<CompletionItem>, CompletionList>> completion(CompletionParams params) {
+                if (completionRequests.incrementAndGet() == 1) {
+                    return CompletableFuture.completedFuture(
+                            Either.forLeft(List.of(new CompletionItem("Foo"), new CompletionItem("Foobar"))));
+                }
+                return completionAnswer;
             }
         };
         MockLanguageServer.INSTANCE.setTextDocumentService(textDocumentService);
@@ -201,9 +245,32 @@ public class WaitGivesWayToAWriteActionTest extends LSPCodeInsightFixtureTestCas
         return holder.size();
     }
 
+    /**
+     * Completes with the given parameters, and returns the lookup strings of the items.
+     */
+    private static @NotNull List<String> complete(@NotNull CompletionParameters parameters) {
+        var items = new ArrayList<String>();
+        CompletionService.getCompletionService().performCompletion(parameters,
+                result -> items.add(result.getLookupElement().getLookupString()));
+        return items;
+    }
+
     private static @NotNull CodeAction refactoring() {
         var refactoring = new CodeAction("Inline constant");
         refactoring.setKind(CodeActionKind.RefactorInline);
         return refactoring;
+    }
+
+    /**
+     * A completion contributor which keeps the parameters of the last completion.
+     */
+    public static final class ParametersOfTheCompletion extends CompletionContributor {
+
+        static volatile CompletionParameters parameters;
+
+        @Override
+        public void fillCompletionVariants(@NotNull CompletionParameters parameters, @NotNull CompletionResultSet result) {
+            ParametersOfTheCompletion.parameters = parameters;
+        }
     }
 }
