@@ -108,6 +108,11 @@ public class DAPBreakpointLocationsSessionTest extends HeavyPlatformTestCase {
                 server.close();
             }
             DebugAdapterManager.getInstance().removeDebugAdapterServer(definition);
+            // Through the VFS, which first finishes the writes of the file that IntelliJ 2026.3 makes in the background,
+            // as the save of its document: a file deleted under them makes them fail, which fails the test
+            if (file != null && file.isValid()) {
+                WriteAction.runAndWait(() -> file.delete(this));
+            }
             FileUtil.delete(dir.toFile());
         } finally {
             super.tearDown();
