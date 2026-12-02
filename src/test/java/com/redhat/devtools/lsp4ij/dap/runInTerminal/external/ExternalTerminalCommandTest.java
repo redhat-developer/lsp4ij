@@ -17,11 +17,14 @@ import java.io.File;
 import java.util.List;
 
 import static com.redhat.devtools.lsp4ij.dap.runInTerminal.ShellCommands.OUTPUT_FILE;
+import static com.redhat.devtools.lsp4ij.dap.runInTerminal.ShellCommands.POSIX_WORDS;
 import static com.redhat.devtools.lsp4ij.dap.runInTerminal.ShellCommands.VALUE;
 import static com.redhat.devtools.lsp4ij.dap.runInTerminal.ShellCommands.VALUE_VARIABLE;
 import static com.redhat.devtools.lsp4ij.dap.runInTerminal.ShellCommands.newDirectory;
 import static com.redhat.devtools.lsp4ij.dap.runInTerminal.ShellCommands.request;
 import static com.redhat.devtools.lsp4ij.dap.runInTerminal.ShellCommands.run;
+import static com.redhat.devtools.lsp4ij.dap.runInTerminal.ShellCommands.writeArguments;
+import static com.redhat.devtools.lsp4ij.dap.runInTerminal.ShellCommands.written;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
@@ -49,6 +52,13 @@ public class ExternalTerminalCommandTest {
 
             assertNull(run(bash(), command, newDirectory()));
         }
+    }
+
+    @Test
+    public void testTheProgramGetsEachArgumentAsItIsFromTheLinuxTerminalOtherwise() throws Exception {
+        String command = LinuxExternalTerminalService.createBashCommand(request(null, writeArguments(POSIX_WORDS)));
+
+        assertEquals(written(POSIX_WORDS), run(bash(), command, newDirectory()));
     }
 
     @Test

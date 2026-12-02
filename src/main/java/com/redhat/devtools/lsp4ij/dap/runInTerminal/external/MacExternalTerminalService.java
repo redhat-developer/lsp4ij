@@ -14,6 +14,7 @@ import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.SystemInfo;
 import com.intellij.util.concurrency.AppExecutorUtil;
 import com.redhat.devtools.lsp4ij.dap.runInTerminal.RunInTerminalService;
+import com.redhat.devtools.lsp4ij.dap.runInTerminal.ShellQuoting;
 import com.redhat.devtools.lsp4ij.internal.ResponseErrorExceptionWrapper;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import org.eclipse.lsp4j.debug.RunInTerminalRequestArguments;
@@ -23,12 +24,9 @@ import org.jetbrains.annotations.VisibleForTesting;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
-import java.util.regex.Pattern;
-import java.util.stream.Collectors;
 
 /**
  * macOS implementation of {@link ExternalTerminalService}: the command runs in a new window of Terminal, which
@@ -59,9 +57,6 @@ public class MacExternalTerminalService extends ExternalTerminalService {
             "if (item 2 of argv) is not \"\" then set custom title of commandTab to (item 2 of argv)",
             "end tell",
             "end run");
-
-    // The words which the shells read as they are, without quotes
-    private static final Pattern UNQUOTED_WORD = Pattern.compile("[\\w@%/+=,.:-]+");
 
     @Override
     public boolean isApplicable() {
@@ -133,7 +128,7 @@ public class MacExternalTerminalService extends ExternalTerminalService {
     static @NotNull String createShellCommand(@NotNull RunInTerminalRequestArguments args) {
         StringBuilder command = new StringBuilder(" ");
         if (StringUtils.isNotBlank(args.getCwd())) {
-            command.append("cd ").append(quote(args.getCwd())).append(" && ");
+            command.append("cd ").append(ShellQuoting.posix(args.getCwd())).append(" && ");
         }
         var env = args.getEnv();
         if (env != null && !env.isEmpty()) {
@@ -142,39 +137,19 @@ public class MacExternalTerminalService extends ExternalTerminalService {
             // the first assignment: the removals come first
             env.forEach((name, value) -> {
                 if (value == null) {
-                    command.append(" -u ").append(quote(name));
+                    command.append(" -u ").append(ShellQuoting.posix(name));
                 }
             });
             env.forEach((name, value) -> {
                 if (value != null) {
-                    command.append(' ').append(quote(name + "=" + value));
+                    command.append(' ').append(ShellQuoting.posix(name + "=" + value));
                 }
             });
             command.append(' ');
         }
         command.append(RunInTerminalService.isArgsInterpretedByShell(args) ?
-                "/bin/sh -c " + quote(String.join(" ", args.getArgs())) :
-                Arrays.stream(args.getArgs()).map(MacExternalTerminalService::quote).collect(Collectors.joining(" ")));
+                "/bin/sh -c " + ShellQuoting.posix(String.join(" ", args.getArgs())) :
+                ShellQuoting.join(args.getArgs(), ShellQuoting::posix));
         return command.toString();
-    }
-
-    /**
-     * Returns the given word quoted for the shell, which reads it as it is: sh, bash and zsh, which macOS has, and fish.
-     * A quote and a backslash are escaped outside the single quotes, since fish reads them as escapes inside.
-     */
-    @VisibleForTesting
-    static @NotNull String quote(@NotNull String word) {
-        if (UNQUOTED_WORD.matcher(word).matches()) {
-            return word;
-        }
-        StringBuilder quoted = new StringBuilder("'");
-        for (char c : word.toCharArray()) {
-            switch (c) {
-                case '\'' -> quoted.append("'\\''");
-                case '\\' -> quoted.append("'\\\\'");
-                default -> quoted.append(c);
-            }
-        }
-        return quoted.append('\'').toString();
     }
 }

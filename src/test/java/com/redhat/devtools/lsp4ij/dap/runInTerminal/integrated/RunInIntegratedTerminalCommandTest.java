@@ -13,11 +13,14 @@ package com.redhat.devtools.lsp4ij.dap.runInTerminal.integrated;
 import org.junit.Test;
 
 import static com.redhat.devtools.lsp4ij.dap.runInTerminal.ShellCommands.OUTPUT_FILE;
+import static com.redhat.devtools.lsp4ij.dap.runInTerminal.ShellCommands.POSIX_WORDS;
 import static com.redhat.devtools.lsp4ij.dap.runInTerminal.ShellCommands.VALUE;
 import static com.redhat.devtools.lsp4ij.dap.runInTerminal.ShellCommands.VALUE_VARIABLE;
 import static com.redhat.devtools.lsp4ij.dap.runInTerminal.ShellCommands.newDirectory;
 import static com.redhat.devtools.lsp4ij.dap.runInTerminal.ShellCommands.request;
 import static com.redhat.devtools.lsp4ij.dap.runInTerminal.ShellCommands.run;
+import static com.redhat.devtools.lsp4ij.dap.runInTerminal.ShellCommands.writeArguments;
+import static com.redhat.devtools.lsp4ij.dap.runInTerminal.ShellCommands.written;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNull;
@@ -36,6 +39,22 @@ public class RunInIntegratedTerminalCommandTest {
         String command = new RunInIntegratedTerminalService().prepareCommandWithEnv(request(true, SHELL_COMMAND));
 
         assertEquals(VALUE, run("/bin/sh", command, newDirectory()));
+    }
+
+    @Test
+    public void testTheProgramGetsEachArgumentAsItIsOtherwise() throws Exception {
+        String command = new RunInIntegratedTerminalService().prepareCommandWithEnv(request(null, writeArguments(POSIX_WORDS)));
+
+        assertEquals(written(POSIX_WORDS), run("/bin/sh", command, newDirectory()));
+    }
+
+    @Test
+    public void testTheArgumentsAreQuotedForTheShellOfTheTerminal() {
+        String[] args = {"my program", "it's"};
+
+        assertEquals("'my program' 'it'\\''s'", RunInIntegratedTerminalService.formatCommandArguments(args, false, false));
+        assertEquals("\"my program\" it's", RunInIntegratedTerminalService.formatCommandArguments(args, true, false));
+        assertEquals("& 'my program' 'it''s'", RunInIntegratedTerminalService.formatCommandArguments(args, true, true));
     }
 
     @Test
