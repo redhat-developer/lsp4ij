@@ -195,6 +195,15 @@ public class DAPBreakpointLocationsSessionTest extends HeavyPlatformTestCase {
                 XDebuggerUtil.getInstance().createPosition(file, 0)));
     }
 
+    public void testADAPServerWhichDoesNotAnswerGivesNoVariants() throws Exception {
+        debug(true);
+        // The DAP server never answers the 'breakpointLocations' request
+        server.answer = new CompletableFuture<>();
+
+        assertEmpty("the breakpoint is on the whole line", variants(type(), 0));
+        assertEquals(List.of(1), List.copyOf(server.locationRequests));
+    }
+
     public void testADAPServerWithoutTheRequestGivesNoVariants() throws Exception {
         debug(false);
 

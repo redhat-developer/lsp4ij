@@ -40,6 +40,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Default Debug Adapter Protocol (DAP) breakpoint type.
@@ -50,6 +51,9 @@ public class DAPBreakpointType extends DAPBreakpointTypeBase<DAPBreakpointProper
 
     // How much of the code of a location the variant shows
     private static final int VARIANT_TEXT_LENGTH = 40;
+    // How long the variants of a line wait for the locations that a DAP server gives, as long as the variable positions
+    // of a debugger wait for a language server: a DAP server which doesn't answer leaves the breakpoint on the whole line
+    private static final long BREAKPOINT_LOCATIONS_TIMEOUT_SECONDS = 2;
 
     // The locations of the lines that each running DAP session gave, which answer the synchronous variants, as IntelliJ
     // 2024.2's inline breakpoints ask for them: by file URL and line, for the version of the document they were given
@@ -216,6 +220,8 @@ public class DAPBreakpointType extends DAPBreakpointTypeBase<DAPBreakpointProper
             answer = answer.thenCompose(found -> found != null
                     ? CompletableFuture.completedFuture(found)
                     : session.getBreakpointLocations(file, line)
+                    // A DAP server which doesn't answer is as one which gives no locations: the next one is asked
+                    .orTimeout(BREAKPOINT_LOCATIONS_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                     .handle((locations, error) -> error == null && locations != null && locations.length > 0
                             ? new SessionLocations(session, locations) : null));
         }
