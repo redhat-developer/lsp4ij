@@ -17,6 +17,7 @@ import com.intellij.terminal.ui.TerminalWidget;
 import com.intellij.util.Alarm;
 import com.redhat.devtools.lsp4ij.dap.client.DAPClient;
 import com.redhat.devtools.lsp4ij.dap.runInTerminal.RunInTerminalService;
+import com.redhat.devtools.lsp4ij.dap.runInTerminal.ShellQuoting;
 import com.redhat.devtools.lsp4ij.internal.PluginUtils;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import org.eclipse.lsp4j.debug.RunInTerminalRequestArguments;
@@ -27,11 +28,9 @@ import org.jetbrains.annotations.VisibleForTesting;
 import org.jetbrains.plugins.terminal.ShellTerminalWidget;
 import org.jetbrains.plugins.terminal.TerminalToolWindowManager;
 
-import java.util.Arrays;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.stream.Collectors;
 
 /**
  * Integrated terminal implementation of {@link RunInTerminalService} for Debug Adapter Protocol (DAP).
@@ -244,28 +243,28 @@ public class RunInIntegratedTerminalService implements RunInTerminalService {
      */
     private String formatCommandArguments(String[] args) {
         boolean isWindows = SystemInfo.isWindows;
-        boolean isPowerShell = isWindows && isPowerShellEnvironment();
+        return formatCommandArguments(args, isWindows, isWindows && isPowerShellEnvironment());
+    }
 
-        if (args.length == 0) return "";
-
-        if (isPowerShell) {
-            String first = args[0];
-            first = first.contains(" ") ? "& \"" + first + "\"" : "& " + first;
-
-            String rest = Arrays.stream(args, 1, args.length)
-                    .map(arg -> arg.contains(" ") ? "\"" + arg + "\"" : arg)
-                    .collect(Collectors.joining(" "));
-
-            return first + (rest.isEmpty() ? "" : " " + rest);
-        } else if (isWindows) {
-            return Arrays.stream(args)
-                    .map(arg -> arg.contains(" ") ? arg.replace(" ", "^ ") : arg)
-                    .collect(Collectors.joining(" "));
-        } else {
-            return Arrays.stream(args)
-                    .map(arg -> arg.contains(" ") ? "'" + arg.replace("'", "'\"'\"'") + "'" : arg)
-                    .collect(Collectors.joining(" "));
+    /**
+     * Returns the given arguments with each quoted for the shell, PowerShell, cmd.exe or a POSIX shell, which gives it
+     * to the program as it is (ShellQuoting).
+     *
+     * @param args       array of command arguments
+     * @param windows    true on Windows
+     * @param powerShell true when the shell is PowerShell
+     * @return properly quoted and escaped command string
+     */
+    @VisibleForTesting
+    static String formatCommandArguments(String[] args, boolean windows, boolean powerShell) {
+        if (args.length == 0) {
+            return "";
         }
+        if (powerShell) {
+            // The call operator runs the program, whose name is quoted
+            return "& " + ShellQuoting.join(args, ShellQuoting::powerShell);
+        }
+        return ShellQuoting.join(args, windows ? ShellQuoting::cmd : ShellQuoting::posix);
     }
 
     /**
