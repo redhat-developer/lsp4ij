@@ -59,6 +59,8 @@ public class DAPValueModifier extends XValueModifier {
                     variable.setType(setVariableResponse.getType());
                     // The new value has its own location, if any, as in VS Code
                     variable.setValueLocationReference(setVariableResponse.getValueLocationReference());
+                    // And its own memory, as after 'setExpression' (#2112)
+                    variable.setMemoryReference(setVariableResponse.getMemoryReference());
                     callback.valueModified();
                 })
                 .exceptionally(error -> {

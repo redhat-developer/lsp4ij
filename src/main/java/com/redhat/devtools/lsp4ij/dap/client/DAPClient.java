@@ -12,6 +12,7 @@ package com.redhat.devtools.lsp4ij.dap.client;
 
 import com.google.gson.JsonNull;
 import com.google.gson.JsonPrimitive;
+import com.intellij.openapi.util.Disposer;
 import com.intellij.codeInsight.hint.HintManager;
 import com.intellij.codeInsight.hint.HintManagerImpl;
 import com.intellij.codeInsight.hint.HintUtil;
@@ -164,6 +165,8 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
     private final @NotNull ServerTrace serverTrace;
     private Future<Void> debugProtocolFuture;
     private IDebugProtocolServer debugProtocolServer;
+    // The listeners of the 'memory' events of the debug adapter (#2112)
+    private final List<Consumer<MemoryEventArguments>> memoryListeners = new CopyOnWriteArrayList<>();
     // Sends the requests which LSP4J's typed arguments can't carry, as 'restart' with the configuration
     private volatile @Nullable RemoteEndpoint remoteEndpoint;
     private @NotNull
@@ -2803,7 +2806,99 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
                 .toArray(CompletableFuture[]::new));
     }
 
+    // Memory (#2112)
+
+    /**
+     * Reads the given number of bytes of memory at the given offset from the given memory reference, with the
+     * 'readMemory' request. Cancelling the future cancels the request, with the 'cancel' request when the debug adapter
+     * supports it.
+     *
+     * @param memoryReference the memory reference, as a variable or an evaluated expression gives it.
+     * @param offset          the offset in bytes from the memory reference, which may be negative.
+     * @param count           the number of bytes to read.
+     * @return the answer of the debug adapter, or a future which fails when the client is not connected.
+     */
+    public @NotNull CompletableFuture<ReadMemoryResponse> readMemory(@NotNull String memoryReference, int offset, int count) {
+        var server = getDebugProtocolServer();
+        if (server == null) {
+            return CompletableFuture.failedFuture(new IllegalStateException("The debug adapter is not connected."));
+        }
+        var args = new ReadMemoryArguments();
+        args.setMemoryReference(memoryReference);
+        args.setOffset(offset);
+        args.setCount(count);
+        return server.readMemory(args);
+    }
+
+    /**
+     * Writes the given bytes of memory at the given offset from the given memory reference, with the 'writeMemory'
+     * request.
+     *
+     * @param memoryReference the memory reference, as a variable or an evaluated expression gives it.
+     * @param offset          the offset in bytes from the memory reference, which may be negative.
+     * @param data            the bytes to write.
+     * @param allowPartial    true to let the debug adapter write the bytes up to the first one it cannot write, and
+     *                        false to have it write all the bytes or none.
+     * @return the answer of the debug adapter, or a future which fails when the client is not connected.
+     */
+    public @NotNull CompletableFuture<WriteMemoryResponse> writeMemory(@NotNull String memoryReference,
+                                                                       int offset,
+                                                                       byte @NotNull [] data,
+                                                                       boolean allowPartial) {
+        var server = getDebugProtocolServer();
+        if (server == null) {
+            return CompletableFuture.failedFuture(new IllegalStateException("The debug adapter is not connected."));
+        }
+        var args = new WriteMemoryArguments();
+        args.setMemoryReference(memoryReference);
+        args.setOffset(offset);
+        args.setData(Base64.getEncoder().encodeToString(data));
+        args.setAllowPartial(allowPartial);
+        return server.writeMemory(args);
+    }
+
+    /**
+     * Gives the 'memory' events of the debug adapter, which say which memory changed, as after 'setVariable', to the
+     * given listener, until the given parent is disposed. The listener is called on the thread of the event.
+     *
+     * @param listener the listener.
+     * @param parent   the disposable whose disposal removes the listener.
+     */
+    public void addMemoryListener(@NotNull Consumer<MemoryEventArguments> listener, @NotNull Disposable parent) {
+        memoryListeners.add(listener);
+        Disposer.register(parent, () -> memoryListeners.remove(listener));
+    }
+
+    @Override
+    public void memory(MemoryEventArguments args) {
+        for (var listener : memoryListeners) {
+            try {
+                listener.accept(args);
+            } catch (RuntimeException e) {
+                LOGGER.warn("Error while handling a DAP memory event", e);
+            }
+        }
+    }
+
     // Capabilities
+
+    /**
+     * Returns true if the debug adapter supports the 'readMemory' request, as its capabilities say now.
+     *
+     * @return true if the debug adapter supports the 'readMemory' request and false otherwise.
+     */
+    public boolean isSupportsReadMemoryRequest() {
+        return Boolean.TRUE.equals(getCapabilities().getSupportsReadMemoryRequest());
+    }
+
+    /**
+     * Returns true if the debug adapter supports the 'writeMemory' request, as its capabilities say now.
+     *
+     * @return true if the debug adapter supports the 'writeMemory' request and false otherwise.
+     */
+    public boolean isSupportsWriteMemoryRequest() {
+        return Boolean.TRUE.equals(getCapabilities().getSupportsWriteMemoryRequest());
+    }
 
     /**
      * Returns true if the debug adapter supports the 'terminate' request and false otherwise.
