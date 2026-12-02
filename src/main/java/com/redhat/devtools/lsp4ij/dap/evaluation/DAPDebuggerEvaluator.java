@@ -133,6 +133,8 @@ public class DAPDebuggerEvaluator extends XDebuggerEvaluator {
                     variable.setType(evaluateResponse.getType());
                     // "Jump to Value Source" opens the location of the value, as for a variable
                     variable.setValueLocationReference(evaluateResponse.getValueLocationReference());
+                    // "View Memory" opens the memory of the value, as for a variable (#2112)
+                    variable.setMemoryReference(evaluateResponse.getMemoryReference());
                     variable.setVariablesReference(evaluateResponse.getVariablesReference());
                     variable.setNamedVariables(evaluateResponse.getNamedVariables());
                     variable.setIndexedVariables(evaluateResponse.getIndexedVariables());
