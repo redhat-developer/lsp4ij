@@ -23,6 +23,7 @@ import com.intellij.util.xmlb.annotations.XCollection;
 import com.redhat.devtools.lsp4ij.dap.LaunchConfiguration;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import org.eclipse.lsp4j.debug.ExceptionBreakpointsFilter;
+import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -52,6 +53,10 @@ public class UserDefinedDebugAdapterServerSettings implements PersistentStateCom
 
     @Override
     public void loadState(@NotNull MyState state) {
+        // The storage of the application expanded the path macros of the settings, as the $USER_HOME$ of a command
+        // which an installer gave: the command shows, and exports, as stored (#2384)
+        state.myState.values().forEach(settings ->
+                settings.setCommandLine(CommandUtils.collapsePathMacros(settings.getCommandLine())));
         myState = state;
     }
 
@@ -134,16 +139,6 @@ public class UserDefinedDebugAdapterServerSettings implements PersistentStateCom
         }
     }
 
-    public Object updateSettings(@NotNull String debugAdapterServerId,
-                                 @NotNull UserDefinedDebugAdapterServerSettings.ItemSettings settings,
-                                 boolean notify) {
-
-        return null;
-    }
-
-    public void handleChanged(Object settingsChangedEvent) {
-    }
-
     public static class ItemSettings {
 
         private String debugAdapterServerId;
@@ -164,6 +159,7 @@ public class UserDefinedDebugAdapterServerSettings implements PersistentStateCom
         private List<LaunchConfiguration> launchConfigurations;
         private String attachAddress;
         private String attachPort;
+        private boolean attachStartServer;
 
         private String installerConfiguration;
 
@@ -282,6 +278,14 @@ public class UserDefinedDebugAdapterServerSettings implements PersistentStateCom
 
         public void setAttachPort(String attachPort) {
             this.attachPort = attachPort;
+        }
+
+        public boolean isAttachStartServer() {
+            return attachStartServer;
+        }
+
+        public void setAttachStartServer(boolean attachStartServer) {
+            this.attachStartServer = attachStartServer;
         }
 
         public String getInstallerConfiguration() {

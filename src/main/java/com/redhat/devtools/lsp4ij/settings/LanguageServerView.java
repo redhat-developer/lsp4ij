@@ -21,6 +21,7 @@ import com.intellij.openapi.fileTypes.FileType;
 import com.intellij.openapi.options.ConfigurationException;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.project.ProjectManager;
+import com.intellij.openapi.ui.ComponentValidator;
 import com.intellij.openapi.ui.ValidationInfo;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.text.HtmlBuilder;
@@ -47,9 +48,12 @@ import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.TestOnly;
 
 import javax.swing.*;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -71,6 +75,9 @@ public class LanguageServerView implements Disposable {
     private final Project project;
     private LanguageServerPanel languageServerPanel;
     private ServerMappingsPanel mappingPanel;
+    private final Set<JComponent> validatedComponents = new LinkedHashSet<>();
+    private boolean suppressValidation;
+    private boolean disposed;
 
     public LanguageServerView(@NotNull LanguageServerDefinition languageServerDefinition,
                               @Nullable LanguageServerNameProvider languageServerNameProvider,
@@ -252,6 +259,16 @@ public class LanguageServerView implements Disposable {
      * Update the UI from the registered language server definition + settings.
      */
     public void reset() {
+        suppressValidation = true;
+        try {
+            resetFields();
+        } finally {
+            suppressValidation = false;
+        }
+        updateValidation();
+    }
+
+    private void resetFields() {
         String languageServerId = languageServerDefinition.getId();
 
         // Commons settings (user defined language server + extension point)
@@ -480,6 +497,36 @@ public class LanguageServerView implements Disposable {
     }
 
     /**
+     * Shows each field problem of {@link LanguageServerPanel#validateFields()} on its field through
+     * {@link ComponentValidator}, errors and warnings alike, and clears those that no longer apply.
+     */
+    private void updateValidation() {
+        if (suppressValidation || disposed) {
+            return;
+        }
+        Map<JComponent, ValidationInfo> problemsByComponent = new LinkedHashMap<>();
+        for (ValidationInfo problem : languageServerPanel.validateFields()) {
+            if (problem.component != null) {
+                problemsByComponent.merge(problem.component, problem,
+                        (existing, incoming) -> existing.warning && !incoming.warning ? incoming : existing);
+            }
+        }
+        for (JComponent component : validatedComponents) {
+            if (!problemsByComponent.containsKey(component)) {
+                ComponentValidator.getInstance(component).ifPresent(validator -> validator.updateInfo(null));
+            }
+        }
+        for (var entry : problemsByComponent.entrySet()) {
+            JComponent component = entry.getKey();
+            ValidationInfo info = entry.getValue();
+            ComponentValidator.getInstance(component)
+                    .orElseGet(() -> new ComponentValidator(this).installOn(component))
+                    .updateInfo(info);
+            validatedComponents.add(component);
+        }
+    }
+
+    /**
      * Returns every problem of the fields, the warnings which Apply lets through included.
      */
     @TestOnly
@@ -515,6 +562,7 @@ public class LanguageServerView implements Disposable {
                 project);
         // Register the panel with this LanguageServerView as parent to avoid memory leak
         Disposer.register(this, languageServerPanel);
+        languageServerPanel.addValidationListener(this::updateValidation);
         if (languageServerDefinition instanceof UserDefinedLanguageServerDefinition def) {
             languageServerPanel.setCommandLineUpdater(new UICommandLineUpdater(def, project));
         }
@@ -746,6 +794,7 @@ public class LanguageServerView implements Disposable {
 
     @Override
     public void dispose() {
+        disposed = true;
         languageServerPanel.dispose();
     }
 

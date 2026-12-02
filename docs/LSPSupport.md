@@ -9,6 +9,12 @@ Current state of [Base protocol](https://microsoft.github.io/language-server-pro
 
 * ✅ [$/cancelRequest](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#cancelRequest).
 * ✅ [$/progress](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#progress) (see [implementation details](#progress-support))
+* ✅ [$/setTrace](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#setTrace) and
+[$/logTrace](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#logTrace): the
+trace of a language server follows its Trace setting in the LSP console, as VS Code's `trace.server` setting does. The
+`initialize` request sends it as `trace` (unless the connection provider asks for more than `off` with `getTrace`), and
+`$/setTrace` sends it again when it changes. The `$/logTrace` of the language server shows in the `Logs` tab of its LSP
+console, as `[Trace - HH:mm:ss] message`, with its `verbose` details on the lines below.
 
 ## Text Document Synchronization
 
@@ -63,7 +69,8 @@ Current state of [Language Features]( https://microsoft.github.io/language-serve
  * ✅ [workspace/foldingRange/refresh](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.18/specification/#workspace_foldingRange_refresh) (LSP 3.18).
  * ✅ [textDocument/selectionRange](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_selectionRange)  (see [implementation details](#selection-range))
  * ✅ [textDocument/documentSymbol](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_documentSymbol) (see [implementation details](#document-symbol))
- * ✅ [textDocument/semanticTokens (experimental)](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_semanticTokens) (see [implementation details](#semantic-tokens))
+ * ✅ [textDocument/semanticTokens](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_semanticTokens) (see [implementation details](#semantic-tokens))
+ * ✅ [workspace/semanticTokens/refresh](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#semanticTokens_refreshRequest).
  * ✅ [textDocument/inlineValue](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_inlineValue) (see [implementation details](#inline-value)).
  * ✅ [workspace/inlineValue/refresh](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#workspace_inlineValue_refresh).
  * ❌ [textDocument/moniker](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_moniker).
@@ -81,7 +88,7 @@ Current state of [Workspace Features]( https://microsoft.github.io/language-serv
 
  * ✅ [workspace/didChangeWatchedFiles](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#workspace_didChangeWatchedFiles) (see [implementation details](#did-change-watched-files)).
  * ✅ [workspace/executeCommand](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#workspace_executeCommand): the traces of the LSP console name the command of the request and of its response, as `Sending request 'workspace/executeCommand [gopls.reset_go_mod_diagnostics] - (62)'`.
- * ✅ [workspace/applyEdit](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#workspace_applyEdit). The snippet edits of a workspace edit (`SnippetTextEdit`, LSP 3.18), as a code action can give, are applied with the text of their snippet, with the default value of each placeholder. The first snippet edit in the document of the selected editor then starts as a live template, so that you go through its placeholders.
+ * ✅ [workspace/applyEdit](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#workspace_applyEdit). The snippet edits of a workspace edit (`SnippetTextEdit`, LSP 3.18), as a code action can give, are applied with the text of their snippet, with the default value of each placeholder. The first snippet edit in the document of the selected editor then starts as a live template, so that you go through its placeholders. See [Change annotations](#change-annotations) for the changes that a workspace edit asks you to confirm.
  * ✅ [workspace/symbol](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#workspace_symbol) (see [implementation details](#workspace-symbol))
  * ✅ [workspace/symbolResolve](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#workspace_symbolResolve) (see [implementation details](#workspace-symbol)).
  * ✅ [workspace/configuration](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#workspace_configuration) (see [implementation details](./DeveloperGuide.md#workspace-configuration))
@@ -470,6 +477,9 @@ describes them:
    or else the `activeParameter` of the signature help, or else the first parameter. A value outside the signature's
    parameters highlights the first one too.
  * A signature without `parameters` shows its label, with no parameter highlighted.
+ * Under the current signature, the popup shows the first paragraph of the current parameter's `documentation`, then
+   the first paragraph of the signature's, in Markdown or plain text (LSP4IJ declares both in `documentationFormat`).
+   The other signatures show no documentation.
  * A reply with other signatures replaces those of the popup, and a reply without signatures closes it.
 
 Here is an example with the [TypeScript Language Server](./user-defined-ls/typescript-language-server.md) showing signature help:
@@ -618,6 +628,15 @@ declared with the `renameHandler` extension point.
 Here is an example with the [TypeScript Language Server](./user-defined-ls/typescript-language-server.md) showing rename of function name:
 
 ![textDocument/rename](./images/lsp-support/textDocument_rename.gif)
+
+### Change annotations
+
+A workspace edit can annotate its changes ([ChangeAnnotation](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#changeAnnotation), LSP 3.16), and ask you to confirm some of them before they are applied (`needsConfirmation`), as [rust-analyzer](https://rust-analyzer.github.io/) does for a change outside the workspace, such as in the sources of a dependency. LSP4IJ announces `changeAnnotationSupport` (with `groupsOnLabel`), and `honorsChangeAnnotations` for rename and code actions:
+
+* When a rename, a code action or `workspace/applyEdit` has changes to confirm, a dialog shows them by label, each label checked, with the number of its changes and their files, and the annotation's description as tooltip.
+* **Apply** applies the checked labels and the changes that don't need confirmation; the changes of an unchecked label are left out.
+* **Cancel** applies nothing: the rename doesn't happen, the code action's command isn't executed, and `workspace/applyEdit` answers `applied: false`. A `workspace/applyEdit` whose labels you uncheck still answers `applied: true`, as VS Code does.
+* The edit of `workspace/willCreateFiles`, `willRenameFiles` and `willDeleteFiles` is applied while IntelliJ changes the files, when no dialog can open: its changes to confirm are left out, and a warning is logged.
 
 ### Linked Editing Range
 
@@ -788,7 +807,49 @@ Before you start reading this section, please read the [User Guide](UserGuide.md
 
 The semantic tokens support:
 
- * uses only [textDocument/semanticTokens/full](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#semanticTokens_fullRequest) LSP request.
+ * uses the [textDocument/semanticTokens/full](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#semanticTokens_fullRequest) LSP request,
+and [textDocument/semanticTokens/range](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#semanticTokens_rangeRequest),
+for the range of the whole file, with a language server that has semantic tokens for a range only.
+ * uses the [textDocument/semanticTokens/full/delta](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#semanticTokens_deltaRequest)
+LSP request with a language server that has it (`full: { delta: true }`), once it has answered with a `resultId`: it
+sends that `resultId` as `previousResultId`, and applies the edits of the answer to the tokens of that answer. As in
+VS Code, the `start` of each edit is an index in those tokens, and the edits apply in the order of their starts. Edits
+that don't fit those tokens are a bug of the language server: LSP4IJ logs a warning, and asks for the full tokens
+instead. An answer without a `resultId`, an error, and a restart of the language server make the next request a full
+one. The client capabilities declare `requests.full.delta`.
+ * asks, at the first highlighting of a file that is not visible whole, for the semantic tokens of the visible range,
+when those of the whole file haven't come after 100 ms, as VS Code does, from language servers that have both
+`textDocument/semanticTokens/full` and `textDocument/semanticTokens/range`. If they come first, the file shows them, and
+its highlighting restarts once the semantic tokens of the whole file come, which replace them. The visible range is the
+priority range of IntelliJ's highlighting. Later highlightings show the colors shown last while they wait, and don't ask
+for the visible range.
+ * declares the standard token types (and `label`), the ten standard token modifiers, `multilineTokenSupport`,
+`serverCancelSupport` and the `relative` format in the client capabilities.
+ * sends a request that the language server cancels itself (`ServerCancelled`), or answers with `ContentModified`, again,
+after 100, 200 and 400 ms: at most three times.
+ * keeps the colors that a file shows when a request fails, is cancelled, or isn't answered yet: an error of the language
+server, or a cancellation, doesn't remove them. The next highlighting pass asks again for a cancelled request, or one
+that failed without an answer of the language server, whose failure is logged; a request that the language server
+answered with an error is kept until the file changes, or the language server sends `workspace/semanticTokens/refresh`,
+so that its error isn't reported again at each restart of the highlighting. If the file has changed since the colors were computed, a token keeps its color
+only if its text hasn't changed and doesn't touch a change: typing next to an identifier changes the identifier.
+ * applies a [workspace/semanticTokens/refresh](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#semanticTokens_refreshRequest)
+by restarting, within 300 ms, the highlighting of the files of the language server open in an editor, which the
+refreshes of other features don't postpone.
+ * shows, for a file with several language servers that have semantic tokens, the tokens of the first one, in the order
+of the mappings of their definitions, which answers with semantic tokens (as VS Code shows those of one provider): an
+answer with no tokens, null or an empty list, lets the next one's be used. When a language server before it gives no
+answer, or answers with an error, the file keeps the colors it shows, as VS Code does, instead of taking those of a later
+language server. The tokens of several language servers are not merged.
+ * strikes through a token with the modifier `deprecated`, on top of its color.
+ * highlights all the tokens of overlapping ones, which a language server may send although LSP4IJ doesn't declare
+`overlappingTokenSupport`: in a file with its own PSI as in one without.
+ * decodes an answer once, for all the highlighting passes that show it, and finds the tokens of a PSI element, or of an
+offset in a file without its own PSI, by a binary search: nothing is kept per character of the file.
+ * highlights a file with several PSI roots, as a template language's file has, once, and an injected fragment shows no
+semantic tokens of its own: the semantic tokens are those of the whole document.
+ * waits for the answer of the language server in the highlighting pass, which a write action interrupts, as for other
+features: the pass runs again once the write action is done (see [#2017](https://github.com/redhat-developer/lsp4ij/issues/2017)).
  * uses the [IntelliJ Semantic Highlighting support](https://plugins.jetbrains.com/docs/intellij/syntax-highlighting-and-error-highlighting.html#semantic-highlighting) 
 by implementing [HighlightVisitor](https://github.com/JetBrains/intellij-community/blob/master/platform/analysis-impl/src/com/intellij/codeInsight/daemon/impl/HighlightVisitor.java)
 with the [LSPSemanticTokensHighlightVisitor](https://github.com/redhat-developer/lsp4ij/blob/main/src/main/java/com/redhat/devtools/lsp4ij/features/semanticTokens/LSPSemanticTokensHighlightVisitor.java) class.
@@ -822,7 +883,7 @@ The following table lists the currently predefined mappings:
 | variable             | static + readonly       | STATIC_READONLY_VARIABLE         | CONSTANT                                          |
 | variable             | static                  | STATIC_VARIABLE                  | STATIC_FIELD                                      |
 | variable             | readonly                | READONLY_VARIABLE                | LOCAL_VARIABLE                                    |
-| variable             |                         | VARIABLE                         | REASSIGNED_LOCAL_VARIABLE                         |
+| variable             |                         | VARIABLE                         | LOCAL_VARIABLE                                    |
 | property             | static + readonly       | STATIC_READONLY_PROPERTY         | CONSTANT                                          |
 | property             | static                  | STATIC_PROPERTY                  | STATIC_FIELD                                      |
 | property             | readonly                | READONLY_PROPERTY                | INSTANCE_FIELD                                    |
@@ -834,6 +895,7 @@ The following table lists the currently predefined mappings:
 | function             | definition              | FUNCTION_DECLARATION             | FUNCTION_DECLARATION                              |
 | function             | declaration             | FUNCTION_DECLARATION             | FUNCTION_DECLARATION                              |
 | function             |                         | FUNCTION                         | FUNCTION_CALL                                     |
+| method               | defaultLibrary          | DEFAULT_LIBRARY_FUNCTION         | STATIC_METHOD                                     |
 | method               | definition              | METHOD_DECLARATION               | FUNCTION_DECLARATION                              |
 | method               | declaration             | METHOD_DECLARATION               | FUNCTION_DECLARATION                              |
 | method               | static                  | STATIC_METHOD                    | STATIC_METHOD                                     |
@@ -847,6 +909,37 @@ The following table lists the currently predefined mappings:
 | regexp               |                         | REGEXP                           | VALID_STRING_ESCAPE                               |
 | modifier             |                         | MODIFIER                         | KEYWORD                                           |
 | operator             |                         | OPERATOR                         | OPERATION_SIGN                                    |
+
+Of the token modifiers, `declaration`, `definition`, `static`, `readonly` and `defaultLibrary` change the color as the table
+shows, and `deprecated` strikes the token through; the others don't change it. `defaultLibrary`, a symbol of the default
+library, decides the color whatever the other modifiers: `DEFAULT_LIBRARY_FUNCTION` for a function or a method, and
+`DEFAULT_LIBRARY_SYMBOL`, which inherits `PREDEFINED_SYMBOL`, as IntelliJ colors built-in names, for a namespace, class,
+enum, interface, struct, type, variable or property, such as `console` and `Math` in TypeScript, or `int` in Go.
+
+A custom token type is colored as the standard type that it specializes, with the colors that the table gives for its
+modifiers, when LSP4IJ knows it: the custom types below. Those of rust-analyzer and jdtls, and their standard types, come
+from the VS Code extensions of these language servers (`contributes.semanticTokenTypes`, whose super types VS Code's
+themes fall back to); `member` and `identifier` are what typescript-language-server and SourceKit-LSP send. The semantic
+tokens file view provider classifies them as their standard types too.
+
+| Custom token type                                | Language server | Colored as                                                                                            |
+|--------------------------------------------------|-----------------|-------------------------------------------------------------------------------------------------------|
+| `builtinType`, `typeAlias`, `union`              | rust-analyzer   | type                                                                                                  |
+| `const`, `static`                                | rust-analyzer   | variable                                                                                              |
+| `procMacro`                                      | rust-analyzer   | macro                                                                                                 |
+| `toolModule`                                     | rust-analyzer   | decorator                                                                                             |
+| `boolean`, `selfKeyword`, `selfTypeKeyword`      | rust-analyzer   | keyword                                                                                               |
+| `character`                                      | rust-analyzer   | string                                                                                                |
+| `arithmetic`, `bitwise`, `comparison`, `logical` | rust-analyzer   | operator                                                                                              |
+| `record`                                         | jdtls           | class                                                                                                 |
+| `recordComponent`                                | jdtls           | parameter                                                                                             |
+| `annotationMember`                               | jdtls           | method                                                                                                |
+| `annotation`                                     | jdtls           | decorator: vscode-java declares the super type `type`, but colors annotations as decorators, as IntelliJ does |
+| `member`                                         | TypeScript      | method                                                                                                |
+| `identifier`                                     | SourceKit       | variable                                                                                              |
+
+`label` has a color of its own. Other custom types, such as the attributes, the punctuation and the format specifiers of
+rust-analyzer, aren't colored.
 
 If you need other mapping:
 
@@ -891,6 +984,9 @@ which opens the standard `File Structure` with `Ctrl+F12` / `Cmd+F12`
 You can also open the `Structure` view using the `View / Tool Windows / Structure` menu:
 
 ![textDocument/documentSymbol](./images/lsp-support/textDocument_documentSymbol.gif)
+
+A deprecated symbol, with the tag `Deprecated` or the older `deprecated: true`, is struck out in the `Structure` view,
+as a deprecated Java member is. The client declares the tag with `textDocument.documentSymbol.tagSupport`.
 
 #### Breadcrumbs and Sticky Lines
 
@@ -984,6 +1080,10 @@ The watchers of a language server are dropped when it stops, and a restarted lan
 Here is an example with the [MicroProfile language server](https://github.com/eclipse/lsp4mp/tree/master/microprofile.ls) collecting JAX-RS endpoints:
 
 ![workspace/symbol](./images/lsp-support/workspace_symbol.gif)
+
+A deprecated symbol, with the tag `Deprecated` or, for a `SymbolInformation`, the older `deprecated: true`, is struck
+out in `Go to Symbol`, `Go to Class` and `Search Everywhere`. The client declares the tag with
+`workspace.symbol.tagSupport`.
 
 A language server which supports [workspaceSymbol/resolve](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#workspace_symbolResolve) (`resolveProvider`) can return a symbol whose location has a URI but no range, since the client declares that it resolves `location.range`. The range is then resolved when the symbol is opened.
 

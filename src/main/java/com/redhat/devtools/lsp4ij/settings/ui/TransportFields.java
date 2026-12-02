@@ -108,6 +108,13 @@ final class TransportFields {
     }
 
     /**
+     * Returns the host field of a language server which runs already.
+     */
+    @NotNull JBTextField getHostField() {
+        return host;
+    }
+
+    /**
      * Adds the rows of the transport to the given form.
      *
      * @param builder the form of the Server tab.

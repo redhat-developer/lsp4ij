@@ -17,6 +17,7 @@ import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.vfs.VfsUtilCore;
 import com.intellij.openapi.vfs.VirtualFile;
+import com.intellij.openapi.vfs.newvfs.events.VFileDeleteEvent;
 import com.intellij.openapi.vfs.newvfs.events.VFileEvent;
 import com.intellij.openapi.vfs.newvfs.events.VFileMoveEvent;
 import com.intellij.openapi.vfs.newvfs.events.VFilePropertyChangeEvent;
@@ -67,7 +68,46 @@ class LSPFileListener extends AbstractLSPFileListener {
 
     @Override
     public ChangeApplier prepareChange(@NotNull List<? extends VFileEvent> events) {
-        var delegate = super.prepareChange(events);
+        var applier = prepareMoves(super.prepareChange(events), events);
+        if (events.stream().noneMatch(VFileDeleteEvent.class::isInstance)) {
+            return applier;
+        }
+        return new ChangeApplier() {
+            @Override
+            public void beforeVfsChange() {
+                if (applier != null) {
+                    applier.beforeVfsChange();
+                }
+            }
+
+            @Override
+            public void afterVfsChange() {
+                // Before the file operations, so that the language server closes the documents before it hears that
+                // their files are deleted
+                disconnectDeletedDocuments();
+                if (applier != null) {
+                    applier.afterVfsChange();
+                }
+            }
+        };
+    }
+
+    /**
+     * Disconnects the documents of the files that a delete removed, the files of a deleted directory included, also
+     * those that no editor has open: no editor close disconnects them.
+     */
+    private void disconnectDeletedDocuments() {
+        if (!languageServerWrapper.isActive()) {
+            // A stop disconnects every document, as for a move
+            return;
+        }
+        if (languageServerWrapper.disconnectDeletedDocuments()) {
+            // As the close of the last editor of a document does
+            ApplicationManager.getApplication().invokeLater(() -> stopIfIdle(languageServerWrapper), ModalityState.any());
+        }
+    }
+
+    private @Nullable ChangeApplier prepareMoves(@Nullable ChangeApplier delegate, @NotNull List<? extends VFileEvent> events) {
         var movedFiles = events.stream().map(event -> {
             if (event instanceof VFileMoveEvent move) {
                 return move.getFile();

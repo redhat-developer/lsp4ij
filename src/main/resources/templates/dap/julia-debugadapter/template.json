@@ -1,5 +1,5 @@
 {
-  "id": "julia",
+  "id": "julia-debugadapter",
   "name": "Julia",
   "launch": {
     "default": "julia $PROJECT_DIR$/server.jl ${port}"

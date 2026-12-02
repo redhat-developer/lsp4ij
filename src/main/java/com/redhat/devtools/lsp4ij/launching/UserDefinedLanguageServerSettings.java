@@ -21,6 +21,7 @@ import com.intellij.util.containers.ContainerUtil;
 import com.intellij.util.xmlb.annotations.Tag;
 import com.intellij.util.xmlb.annotations.Transient;
 import com.intellij.util.xmlb.annotations.XCollection;
+import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import org.jetbrains.annotations.NotNull;
@@ -58,6 +59,12 @@ public class UserDefinedLanguageServerSettings implements PersistentStateCompone
 
     @Override
     public void loadState(@NotNull MyState state) {
+        // The storage of the application expanded the path macros of the settings, as the $USER_HOME$ of a command
+        // which an installer gave: the command and the working directory show, and export, as stored (#2384)
+        state.myState.values().forEach(settings -> {
+            settings.setCommandLine(CommandUtils.collapsePathMacros(settings.getCommandLine()));
+            settings.setWorkingDir(CommandUtils.collapsePathMacros(settings.getWorkingDir()));
+        });
         myState = state;
     }
 

@@ -45,6 +45,7 @@ public class DAPTemplate extends ServerTemplate {
     public static final String ATTACH_PROPERTY = "attach";
     public static final String ATTACH_ADDRESS_PROPERTY = "address";
     public static final String ATTACH_PORT_PROPERTY = "port";
+    public static final String ATTACH_START_SERVER_PROPERTY = "startServer";
 
     private List<LaunchConfiguration> launchConfigurations;
     private int connectTimeout;
@@ -52,6 +53,7 @@ public class DAPTemplate extends ServerTemplate {
 
     private String attachAddress;
     private String attachPort;
+    private boolean attachStartServer;
 
     public void setConnectTimeout(int connectTimeout) {
         this.connectTimeout = connectTimeout;
@@ -91,6 +93,20 @@ public class DAPTemplate extends ServerTemplate {
 
     public void setAttachPort(String attachPort) {
         this.attachPort = attachPort;
+    }
+
+    /**
+     * Returns true if an attach starts the command of the Debug Adapter server, as a launch does (the template's
+     * {@code "attach": {"startServer": true}}), instead of connecting to one which runs at the attach address and port.
+     *
+     * @return true if an attach starts the command of the Debug Adapter server.
+     */
+    public boolean isAttachStartServer() {
+        return attachStartServer;
+    }
+
+    public void setAttachStartServer(boolean attachStartServer) {
+        this.attachStartServer = attachStartServer;
     }
 
 }

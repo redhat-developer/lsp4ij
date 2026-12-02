@@ -307,7 +307,12 @@ public class LSPParameterInfoHandler implements ParameterInfoHandler<LSPSignatur
         }
 
         String text = html.toString();
-        if (context.isSingleParameterInfo()) {
+        String documentation = getDocumentation(signatureInformation, currentParameter, context);
+        if (documentation != null) {
+            // The documentation goes under the parameters, in the same row: a row is either text or HTML
+            String parametersHtml = context.isSingleParameterInfo() ? text : toHtml(text, highlightStartOffset, highlightEndOffset);
+            context.setupRawUIComponentPresentation(parametersHtml + documentation);
+        } else if (context.isSingleParameterInfo()) {
             context.setupRawUIComponentPresentation(text);
         } else {
             context.setupUIComponentPresentation(
@@ -320,6 +325,43 @@ public class LSPParameterInfoHandler implements ParameterInfoHandler<LSPSignatur
                     context.getDefaultParameterColor()
             );
         }
+    }
+
+    /**
+     * Returns the documentation of the current parameter and of the signature as HTML, when the row shows the current
+     * signature, and null otherwise. Only the current signature has it, so that the popup doesn't grow with each
+     * overload.
+     */
+    private static @Nullable String getDocumentation(@NotNull SignatureInformation signature,
+                                                     int currentParameter,
+                                                     @NotNull ParameterInfoUIContext context) {
+        if (!context.isUIComponentEnabled() || !(context.getParameterOwner() instanceof LSPSignatureHelperPsiElement owner)) {
+            return null;
+        }
+        SignatureHelp signatureHelp = owner.getActiveSignatureHelp();
+        List<SignatureInformation> signatures = signatureHelp != null ? signatureHelp.getSignatures() : null;
+        if (signatures == null || signatures.isEmpty()) {
+            return null;
+        }
+        Integer activeSignature = signatureHelp.getActiveSignature();
+        // LSP: an active signature that is omitted or outside the signatures defaults to the first one
+        int current = activeSignature != null && activeSignature >= 0 && activeSignature < signatures.size() ? activeSignature : 0;
+        if (!Objects.equals(signatures.get(current), signature)) {
+            return null;
+        }
+        return LSPSignatureHelpDocumentation.toHtml(signature, currentParameter, owner.getContainingFile());
+    }
+
+    /**
+     * Returns the parameters text as HTML, with the highlighted parameter in bold, as IntelliJ shows it.
+     */
+    private static @NotNull String toHtml(@NotNull String text, int highlightStartOffset, int highlightEndOffset) {
+        if (highlightStartOffset < 0 || highlightEndOffset <= highlightStartOffset) {
+            return StringUtil.escapeXmlEntities(text);
+        }
+        return StringUtil.escapeXmlEntities(text.substring(0, highlightStartOffset))
+                + "<b>" + StringUtil.escapeXmlEntities(text.substring(highlightStartOffset, highlightEndOffset)) + "</b>"
+                + StringUtil.escapeXmlEntities(text.substring(highlightEndOffset));
     }
 
     /**

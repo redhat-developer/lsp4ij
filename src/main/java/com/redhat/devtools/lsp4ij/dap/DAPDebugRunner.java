@@ -23,6 +23,8 @@ import com.intellij.execution.ui.ConsoleViewContentType;
 import com.intellij.execution.ui.RunContentDescriptor;
 import com.intellij.execution.ui.RunContentManager;
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.application.ModalityState;
+import com.intellij.openapi.application.TransactionGuard;
 import com.intellij.openapi.fileEditor.FileDocumentManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.xdebugger.*;
@@ -81,8 +83,31 @@ public class DAPDebugRunner extends AsyncProgramRunner<RunnerSettings> {
     @Override
     protected @NotNull Promise<@Nullable RunContentDescriptor> execute(@NotNull ExecutionEnvironment env,
                                                                        @NotNull RunProfileState state) {
-        FileDocumentManager.getInstance().saveAllDocuments(); // Ensure all documents are saved
+        // The documents are saved before the run, as the program may read their files. Rerun of a session that still
+        // runs starts the run once the session has ended, from where saving isn't allowed: the documents are saved,
+        // and the run starts, as soon as it is
+        if (TransactionGuard.getInstance().isWritingAllowed()) {
+            FileDocumentManager.getInstance().saveAllDocuments();
+            return executeSaved(env, state);
+        }
+        var promise = new AsyncPromise<@Nullable RunContentDescriptor>();
+        ApplicationManager.getApplication().invokeLater(() -> {
+            try {
+                FileDocumentManager.getInstance().saveAllDocuments();
+                executeSaved(env, state).processed(promise);
+            } catch (Throwable e) {
+                promise.setError(e);
+            }
+        }, ModalityState.nonModal(), env.getProject().getDisposed());
+        return promise;
+    }
 
+    /**
+     * Executes the run configuration once the documents are saved. If the debugger needs to be installed, it shows a
+     * temporary console and performs installation first, then launches the debug session.
+     */
+    private @NotNull Promise<@Nullable RunContentDescriptor> executeSaved(@NotNull ExecutionEnvironment env,
+                                                                          @NotNull RunProfileState state) {
         final DAPCommandLineState dapState = (DAPCommandLineState) state;
         var serverDefinition = dapState.getServerDescriptor().getServerDefinition();
         final ServerInstaller installer = serverDefinition != null ? serverDefinition.getServerInstaller() : null;

@@ -342,7 +342,7 @@ public class InstallerTaskRegistryFileExistsTest {
 
     @Test
     public void testJdtlsInstallerJson() throws IOException {
-        assertTemplateInstaller("lsp/jdtls", FileExistsTask.class, DownloadTask.class);
+        assertTemplateInstaller("lsp/jdt-ls", FileExistsTask.class, DownloadTask.class);
     }
 
     @Test
@@ -426,9 +426,32 @@ public class InstallerTaskRegistryFileExistsTest {
 
     @Test
     public void testCamelLspServerGetsFromItsCheckTheCommandThatItsDownloadGivesIt() throws Exception {
-        // A jar named after its version, next to an earlier one, which comes after it in the order of the characters
+        // The download saves the jar of a version as camel-lsp-server.jar, which the check prefers to a jar named after
+        // its version, as an LSP4IJ before 0.30.3 saved it (#1959)
         assertTheCheckGivesTheCommandThatTheDownloadGives("lsp/camel-lsp-server", "camel-lsp-server-1.31.0.jar",
-                List.of(), List.of("camel-lsp-server-1.9.0.jar"), "1.31.0", "1.9.0");
+                List.of(), List.of("camel-lsp-server-1.9.0.jar"), null, null);
+    }
+
+    @Test
+    public void testCamelLspServerGetsFromItsCheckTheJarThatAnEarlierLSP4IJSavedWithItsVersion() throws Exception {
+        Path serverDist = Files.createTempDirectory("lsp4ij-server-dist");
+        try {
+            Files.writeString(serverDist.resolve("camel-lsp-server-1.31.0.jar"), "jar");
+            JsonObject json = JsonParser.parseString(
+                    Files.readString(Paths.get("src/main/resources/templates/lsp/camel-lsp-server/installer.json")))
+                    .getAsJsonObject();
+            String dist = serverDist.toString().replace('\\', '/');
+            json.getAsJsonObject("properties").addProperty("serverDist", dist);
+            ServerInstallerDescriptor descriptor = createRegistry().loadInstaller(json.toString());
+
+            List<String> commands = new ArrayList<>(List.of(templateCommand("lsp/camel-lsp-server")));
+            assertTrue(execute(descriptor, descriptor.getCheck(), commands), "The check should find the earlier jar");
+
+            assertEquals("java -jar \"" + dist + "/camel-lsp-server-1.31.0.jar\"", commands.get(commands.size() - 1),
+                    "The check should give the server the jar of the earlier install: " + commands);
+        } finally {
+            FileUtil.delete(serverDist);
+        }
     }
 
     @Test
@@ -579,6 +602,18 @@ public class InstallerTaskRegistryFileExistsTest {
     }
 
     @Test
+    public void testTheRoslynLanguageServerAsksForTheDotNetSdk10InsteadOfInstallingWithOlderOnes() throws Exception {
+        // The Roslyn Language Server needs the .NET 10 runtime
+        assertRoslynLanguageServerIsNotInstalled(dotnetListSdks("8.0.404 [/usr/share/dotnet/sdk]",
+                "9.0.300 [/usr/share/dotnet/sdk]"));
+    }
+
+    @Test
+    public void testTheRoslynLanguageServerInstallsItsDotNetToolWithTheDotNetSdk10() throws Exception {
+        assertRoslynLanguageServerIsInstalled(dotnetListSdks("10.0.100 [/usr/local/share/dotnet/sdk]"));
+    }
+
+    @Test
     public void testAllDapTemplatesParseWithoutError() throws IOException {
         assertAllTemplatesInDirectoryParse("dap");
     }
@@ -664,6 +699,108 @@ public class InstallerTaskRegistryFileExistsTest {
             FileUtil.delete(serverDist);
             FileUtil.delete(downloads);
         }
+    }
+
+    /**
+     * Runs the check and the run of the bundled Roslyn Language Server installer with the given command instead of
+     * {@code dotnet --list-sdks}, which finds no .NET SDK 10 or later: the run must say so, in a notification that the
+     * test waits for, install nothing, and leave the command of the server as it is, and the check must fail.
+     */
+    private void assertRoslynLanguageServerIsNotInstalled(List<String> dotnetCommand) throws Exception {
+        Path serverDist = Files.createTempDirectory("lsp4ij-server-dist");
+        Disposable disposable = Disposer.newDisposable();
+        try {
+            ServerInstallerDescriptor descriptor = loadRoslynLanguageServerInstaller(serverDist, dotnetCommand);
+            String templateCommand = templateCommand("lsp/roslyn-language-server");
+            List<String> commands = new ArrayList<>(List.of(templateCommand));
+            var notification = new CompletableFuture<Notification>();
+            ApplicationManager.getApplication().getMessageBus().connect(disposable)
+                    .subscribe(Notifications.TOPIC, new Notifications() {
+                        @Override
+                        public void notify(@NotNull Notification given) {
+                            if (".NET SDK 10 or later not found".equals(given.getTitle())) {
+                                notification.complete(given);
+                            }
+                        }
+                    });
+
+            assertFalse(execute(descriptor, descriptor.getCheck(), commands),
+                    "The check should fail without the .NET SDK 10 or later");
+            assertFalse(execute(descriptor, descriptor.getRun(), commands),
+                    "The run should fail without the .NET SDK 10 or later");
+            Notification message;
+            try {
+                message = notification.get(NOTIFICATION_TIMEOUT, TimeUnit.SECONDS);
+            } catch (TimeoutException e) {
+                throw new AssertionError("The run without the .NET SDK 10 or later showed no \".NET SDK 10 or later not "
+                        + "found\" message in " + NOTIFICATION_TIMEOUT + " seconds", e);
+            }
+            assertTrue(message.getContent().contains("Roslyn Language Server")
+                    && message.getContent().contains("10 or later"), message.getContent());
+            try (var installed = Files.list(serverDist)) {
+                assertEquals(List.of(), installed.toList(), "The run should install nothing without the .NET SDK 10 or later");
+            }
+            assertEquals(List.of(templateCommand), commands, "The run should leave the command as it is");
+        } finally {
+            Disposer.dispose(disposable);
+            FileUtil.delete(serverDist);
+        }
+    }
+
+    /**
+     * Runs the run of the bundled Roslyn Language Server installer, then its check, with the given command instead of
+     * {@code dotnet --list-sdks}, which lists a .NET SDK 10 or later, and a command which creates the launcher of the
+     * tool instead of {@code dotnet tool install}: the run must give the server the command which starts that launcher,
+     * and the check must find it.
+     */
+    private void assertRoslynLanguageServerIsInstalled(List<String> dotnetCommand) throws Exception {
+        Path serverDist = Files.createTempDirectory("lsp4ij-server-dist");
+        try {
+            ServerInstallerDescriptor descriptor = loadRoslynLanguageServerInstaller(serverDist, dotnetCommand);
+            List<String> commands = new ArrayList<>(List.of(templateCommand("lsp/roslyn-language-server")));
+
+            assertTrue(execute(descriptor, descriptor.getRun(), commands),
+                    "The run should install the Roslyn Language Server with " + dotnetCommand);
+            String launcher = serverDist.toString().replace('\\', '/') + "/roslyn-language-server"
+                    + (SystemInfo.isWindows ? ".exe" : "");
+            assertEquals("\"" + launcher + "\" --stdio --autoLoadProjects --telemetryLevel off",
+                    commands.get(commands.size() - 1), "The run should start the launcher of the tool");
+            assertTrue(execute(descriptor, descriptor.getCheck(), commands),
+                    "The check should find the Roslyn Language Server with " + dotnetCommand);
+        } finally {
+            FileUtil.delete(serverDist);
+        }
+    }
+
+    /**
+     * Loads the bundled Roslyn Language Server installer, with the given folder as the folder of the server, the given
+     * command instead of {@code dotnet --list-sdks}, with the {@code outputMatches} of the installer, and, instead of
+     * {@code dotnet tool install}, a command which creates the launcher that it installs in that folder.
+     */
+    private ServerInstallerDescriptor loadRoslynLanguageServerInstaller(Path serverDist,
+                                                                        List<String> dotnetCommand) throws Exception {
+        JsonObject json = JsonParser.parseString(Files.readString(
+                Paths.get("src/main/resources/templates/lsp/roslyn-language-server/installer.json"))).getAsJsonObject();
+        json.getAsJsonObject("properties").addProperty("serverDist", serverDist.toString().replace('\\', '/'));
+        JsonObject run = json.getAsJsonObject("run").getAsJsonObject("exec");
+        for (JsonObject exec : List.of(json.getAsJsonObject("check").getAsJsonObject("exec"), run)) {
+            assertEquals("dotnet --list-sdks", exec.get("command").getAsString());
+            assertTrue(exec.has("outputMatches"), "The .NET SDK check should match the output of " + exec);
+            JsonArray command = new JsonArray();
+            dotnetCommand.forEach(command::add);
+            exec.add("command", command);
+            exec.addProperty("ignoreStderr", true);
+        }
+        JsonObject install = run.getAsJsonObject("onSuccess").getAsJsonObject("exec");
+        assertEquals("dotnet tool install roslyn-language-server --tool-path \"${serverDist}\" --prerelease",
+                install.get("command").getAsString());
+        String launcher = serverDist.resolve(SystemInfo.isWindows ? "roslyn-language-server.exe" : "roslyn-language-server")
+                .toString();
+        JsonArray command = new JsonArray();
+        Stream.concat(dotnetListSdks().stream(), Stream.of("touch:" + launcher)).forEach(command::add);
+        install.add("command", command);
+        install.addProperty("ignoreStderr", true);
+        return createRegistry().loadInstaller(json.toString());
     }
 
     /**

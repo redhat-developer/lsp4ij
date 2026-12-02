@@ -80,6 +80,19 @@
         }
       }
     },
+    "semanticTokens": {
+      "type": "object",
+      "title": "Semantic tokens feature configuration",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "title": "Enable semantic tokens",
+          "description": "Whether or not the semantic tokens of the language server color the files. When false, the files show only the colors of their own highlighting.",
+          "default": true
+        }
+      }
+    },
     "editor": {
       "type": "object",
       "title": "Client-side editor behavior configuration",

@@ -17,6 +17,7 @@ import org.eclipse.lsp4j.debug.ValueFormat;
 import org.eclipse.lsp4j.debug.Variable;
 import org.eclipse.lsp4j.debug.VariablesArguments;
 import org.eclipse.lsp4j.debug.VariablesArgumentsFilter;
+import org.eclipse.lsp4j.debug.VariablesResponse;
 import org.eclipse.lsp4j.debug.services.IDebugProtocolServer;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -39,7 +40,7 @@ public class DAPVariableChildren {
      */
     public static final int PAGE_SIZE = XCompositeNode.MAX_CHILDREN_TO_SHOW;
 
-    private final @NotNull IDebugProtocolServer server;
+    private final @NotNull Function<VariablesArguments, CompletableFuture<VariablesResponse>> variables;
     private final @NotNull Variable variable;
     private final @Nullable ValueFormat format;
     private final @NotNull Function<Variable, XValue> values;
@@ -54,7 +55,20 @@ public class DAPVariableChildren {
                                @NotNull Variable variable,
                                @Nullable ValueFormat format,
                                @NotNull Function<Variable, XValue> values) {
-        this.server = server;
+        this(server::variables, variable, format, values);
+    }
+
+    /**
+     * @param variables sends the 'variables' request, as one which checks that its references are still valid.
+     * @param variable  the variable whose children are loaded.
+     * @param format    the format the values are asked for in, or null for the debug adapter's own.
+     * @param values    what shows a child variable in the tree.
+     */
+    public DAPVariableChildren(@NotNull Function<VariablesArguments, CompletableFuture<VariablesResponse>> variables,
+                               @NotNull Variable variable,
+                               @Nullable ValueFormat format,
+                               @NotNull Function<Variable, XValue> values) {
+        this.variables = variables;
         this.variable = variable;
         this.format = format;
         this.values = values;
@@ -119,7 +133,7 @@ public class DAPVariableChildren {
         args.setFilter(filter);
         args.setStart(start);
         args.setCount(count);
-        return server.variables(args)
+        return variables.apply(args)
                 .thenApply(response -> response != null && response.getVariables() != null ?
                         response.getVariables() : new Variable[0]);
     }

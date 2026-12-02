@@ -168,6 +168,16 @@ public class DAPRunConfiguration extends DAPRunConfigurationBase<DAPRunConfigura
         getOptions().setAttachPort(attachPort);
     }
 
+    @Override
+    public boolean isAttachStartServer() {
+        return getOptions().isAttachStartServer();
+    }
+
+    @Override
+    public void setAttachStartServer(boolean attachStartServer) {
+        getOptions().setAttachStartServer(attachStartServer);
+    }
+
     public ServerTrace getServerTrace() {
         return getOptions().getServerTrace();
     }
@@ -316,7 +326,7 @@ public class DAPRunConfiguration extends DAPRunConfigurationBase<DAPRunConfigura
      * @throws RuntimeConfigurationError if the attach connects to the attach port and that port can't be resolved.
      */
     private void checkAttachPort() throws RuntimeConfigurationError {
-        if (getDebugMode() != DebugMode.ATTACH || !connectsToAttachPort()) {
+        if (getDebugMode() != DebugMode.ATTACH || isAttachStartServer() || !connectsToAttachPort()) {
             return;
         }
         Map<String, Object> parameters;
@@ -390,6 +400,7 @@ public class DAPRunConfiguration extends DAPRunConfigurationBase<DAPRunConfigura
         configuration.setDebugServerReadyPattern(getDebugServerReadyPattern());
         configuration.setAttachAddress(getAttachAddress());
         configuration.setAttachPort(getAttachPort());
+        configuration.setAttachStartServer(isAttachStartServer());
         configuration.setServerTrace(getServerTrace());
     }
 

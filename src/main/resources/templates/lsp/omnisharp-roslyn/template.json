@@ -1,6 +1,7 @@
 {
   "id": "omnisharp-roslyn",
   "name": "C# Language Server (OmniSharp)",
+  "promotable": false,
   "programArgs": {
     "default": "dotnet \"$USER_HOME$/.lsp4ij/lsp/omnisharp-roslyn/OmniSharp.dll\" --languageserver"
   },

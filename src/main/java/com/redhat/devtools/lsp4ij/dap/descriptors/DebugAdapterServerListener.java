@@ -61,6 +61,7 @@ public interface DebugAdapterServerListener {
         public final boolean launchConfigurationsContentChanged;
         private final boolean attachAddressChanged;
         private final boolean attachPortChanged;
+        private final boolean attachStartServerChanged;
         private final boolean installerConfigurationChanged;
 
         public ChangedEvent(@NotNull DebugAdapterServerDefinition serverDefinition,
@@ -75,6 +76,25 @@ public interface DebugAdapterServerListener {
                             boolean attachAddressChanged,
                             boolean attachPortChanged,
                             boolean installerConfigurationChanged) {
+            this(serverDefinition, nameChanged, commandChanged, userEnvironmentVariablesChanged,
+                    includeSystemEnvironmentVariablesChanged, waitForTimeoutChanged, debugServerReadyPatternChanged,
+                    mappingsChanged, launchConfigurationsContentChanged, attachAddressChanged, attachPortChanged, false,
+                    installerConfigurationChanged);
+        }
+
+        public ChangedEvent(@NotNull DebugAdapterServerDefinition serverDefinition,
+                            boolean nameChanged,
+                            boolean commandChanged,
+                            boolean userEnvironmentVariablesChanged,
+                            boolean includeSystemEnvironmentVariablesChanged,
+                            boolean waitForTimeoutChanged,
+                            boolean debugServerReadyPatternChanged,
+                            boolean mappingsChanged,
+                            boolean launchConfigurationsContentChanged,
+                            boolean attachAddressChanged,
+                            boolean attachPortChanged,
+                            boolean attachStartServerChanged,
+                            boolean installerConfigurationChanged) {
             this.serverDefinition = serverDefinition;
             this.nameChanged = nameChanged;
             this.commandChanged = commandChanged;
@@ -86,6 +106,7 @@ public interface DebugAdapterServerListener {
             this.launchConfigurationsContentChanged = launchConfigurationsContentChanged;
             this.attachAddressChanged = attachAddressChanged;
             this.attachPortChanged = attachPortChanged;
+            this.attachStartServerChanged = attachStartServerChanged;
             this.installerConfigurationChanged = installerConfigurationChanged;
         }
     }

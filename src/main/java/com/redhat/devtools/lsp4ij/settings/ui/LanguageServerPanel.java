@@ -25,6 +25,7 @@ import com.intellij.openapi.ui.TextFieldWithBrowseButton;
 import com.intellij.openapi.ui.ValidationInfo;
 import com.intellij.openapi.util.NlsContexts;
 import com.intellij.ui.ContextHelpLabel;
+import com.intellij.ui.DocumentAdapter;
 import com.intellij.ui.HyperlinkLabel;
 import com.intellij.ui.PortField;
 import com.intellij.ui.ScrollPaneFactory;
@@ -121,6 +122,7 @@ public class LanguageServerPanel implements Disposable {
     // The workspace folder configuration without the Workspace Folders tab: the one of the template in the New Language
     // Server dialog, which has no such tab
     private @Nullable String workspaceFolderStrategyConfiguration;
+    private final List<Runnable> validationListeners = new ArrayList<>();
 
     public LanguageServerPanel(@NotNull FormBuilder builder,
                                @Nullable JComponent description,
@@ -324,6 +326,8 @@ public class LanguageServerPanel implements Disposable {
             // Standard input and output, or a socket, first: it decides which of the other fields are used
             createTransportFields(serverTab);
             environmentVariables = new EnvironmentVariablesComponent();
+            environmentVariables.getComponent().getTextField().getDocument().addDocumentListener(createValidationDocumentListener());
+            environmentVariables.addChangeListener(e -> notifyValidationListeners());
             serverTab.addComponent(environmentVariables);
             startedServerFields.add(environmentVariables);
             // Command line
@@ -418,6 +422,7 @@ public class LanguageServerPanel implements Disposable {
             return;
         }
         workspaceFoldersPanel = new WorkspaceFoldersPanel(project, workspaceFolderStrategy);
+        workspaceFoldersPanel.addConfigurationListener(this::notifyValidationListeners);
         Disposer.register(this, workspaceFoldersPanel);
         JScrollPane scrollPane = new JBScrollPane(workspaceFoldersPanel);
         tabbedPane.addTab(LanguageServerBundle.message("language.server.tab.workspaceFolders"), scrollPane);
@@ -479,11 +484,13 @@ public class LanguageServerPanel implements Disposable {
 
     private void createServerNameField(@NotNull FormBuilder builder) {
         serverName = new JBTextField();
+        serverName.getDocument().addDocumentListener(createValidationDocumentListener());
         builder.addLabeledComponent(LanguageServerBundle.message("language.server.serverName"), serverName);
     }
 
     private void createCommandLineField(@NotNull FormBuilder builder) {
         commandLine = new CommandLineWidget();
+        commandLine.getDocument().addDocumentListener(createValidationDocumentListener());
         JBScrollPane scrollPane = new JBScrollPane(commandLine);
         scrollPane.setMinimumSize(new Dimension(JBUIScale.scale(600), JBUIScale.scale(100)));
         JLabel previewCommandLabel = createLabelForComponent("", scrollPane);
@@ -525,6 +532,8 @@ public class LanguageServerPanel implements Disposable {
         transportFields = new TransportFields();
         transportFields.addTo(builder);
         transportFields.addChangeListener(this::updateCommandFields);
+        transportFields.addChangeListener(this::notifyValidationListeners);
+        transportFields.getHostField().getDocument().addDocumentListener(createValidationDocumentListener());
     }
 
     /**
@@ -813,6 +822,7 @@ public class LanguageServerPanel implements Disposable {
         if (workspaceFoldersPanel == null) {
             // As the tab would hold it, so that the settings of the language server show it unchanged
             this.workspaceFolderStrategyConfiguration = WorkspaceFoldersPanel.toJsonConfiguration(workspaceFolderStrategyConfiguration);
+            notifyValidationListeners();
         } else {
             workspaceFoldersPanel.setJsonConfiguration(workspaceFolderStrategyConfiguration);
         }
@@ -856,6 +866,28 @@ public class LanguageServerPanel implements Disposable {
                 false,
                 errors);
         return errors;
+    }
+
+    /**
+     * Adds a listener which runs when a field checked by {@link #validateFields()} changes.
+     *
+     * @param listener the listener.
+     */
+    public void addValidationListener(@NotNull Runnable listener) {
+        validationListeners.add(listener);
+    }
+
+    private void notifyValidationListeners() {
+        validationListeners.forEach(Runnable::run);
+    }
+
+    private @NotNull DocumentListener createValidationDocumentListener() {
+        return new DocumentAdapter() {
+            @Override
+            protected void textChanged(@NotNull DocumentEvent e) {
+                notifyValidationListeners();
+            }
+        };
     }
 
     /**

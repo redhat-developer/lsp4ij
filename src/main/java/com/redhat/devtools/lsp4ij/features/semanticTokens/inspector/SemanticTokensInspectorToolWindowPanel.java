@@ -23,6 +23,9 @@ import com.intellij.ui.components.JBTabbedPane;
 import com.intellij.ui.components.JBTextArea;
 import com.intellij.util.ui.JBFont;
 import com.intellij.util.ui.JBUI;
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.TestOnly;
 
 import javax.swing.*;
 import javax.swing.text.DefaultCaret;
@@ -67,6 +70,8 @@ public class SemanticTokensInspectorToolWindowPanel extends SimpleToolWindowPane
         // On the right show tabs for each file which support semantic tokens
         // and show the editor content with semantic tokens information.
         semanticTokenTabbedPane = new JBTabbedPane();
+        // The answer of the selected file shows on the left
+        semanticTokenTabbedPane.addChangeListener(e -> semanticTokensInspectorDetail.showAnswer(getSelectedData()));
         var splitPane = createSplitPanel(scrollPane, new JBScrollPane(semanticTokenTabbedPane));
         super.setContent(splitPane);
         super.revalidate();
@@ -93,20 +98,22 @@ public class SemanticTokensInspectorToolWindowPanel extends SimpleToolWindowPane
                 .invokeLater(() -> {
             // get the proper editor from the file tab
             var editorData = getEditorFor(data.file());
-
-            // Update the editor with the LSP semantic tokens' information.
-            var editor = editorData.editor();
-            if (editor.getText().equals(text)) {
-                // Don't refresh the editor
-                return;
-            }
-            editor.setText(text);
-
-            // Select the proper tab of the file
             int tabIndex = editorData.tabIndex();
             JPanel tab = (JPanel) semanticTokenTabbedPane.getTabComponentAt(tabIndex);
+            // The answer, which can change while the text doesn't, as with a token outside the document, which has no
+            // tag
             tab.putClientProperty(CURRENT_DATA_KEY, data);
-            semanticTokenTabbedPane.setSelectedIndex(tabIndex);
+
+            // Update the editor with the LSP semantic tokens' information, and select the tab of the file, when the
+            // text has changed
+            var editor = editorData.editor();
+            if (!editor.getText().equals(text)) {
+                editor.setText(text);
+                semanticTokenTabbedPane.setSelectedIndex(tabIndex);
+            }
+            if (semanticTokenTabbedPane.getSelectedIndex() == tabIndex) {
+                semanticTokensInspectorDetail.showAnswer(data);
+            }
         });
     }
 
@@ -180,6 +187,24 @@ public class SemanticTokensInspectorToolWindowPanel extends SimpleToolWindowPane
 
     public Project getProject() {
         return project;
+    }
+
+    /**
+     * Returns the tokens of the selected file, or null when none is selected or has tokens yet.
+     */
+    @Nullable SemanticTokensInspectorData getSelectedData() {
+        int selected = semanticTokenTabbedPane.getSelectedIndex();
+        return selected >= 0 && semanticTokenTabbedPane.getTabComponentAt(selected) instanceof JPanel tab
+                ? (SemanticTokensInspectorData) tab.getClientProperty(CURRENT_DATA_KEY)
+                : null;
+    }
+
+    /**
+     * Returns the data of the answer that the left panel shows, as text.
+     */
+    @TestOnly
+    @NotNull String getShownData() {
+        return semanticTokensInspectorDetail.getShownData();
     }
 
     public void refresh() {

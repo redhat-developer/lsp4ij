@@ -282,6 +282,11 @@ public class LanguageClientImpl implements LanguageClient, Disposable {
     }
 
     @Override
+    public void logTrace(LogTraceParams params) {
+        CompletableFuture.runAsync(() -> ServerMessageHandler.logTrace(wrapper, params));
+    }
+
+    @Override
     public CompletableFuture<ApplyWorkspaceEditResponse> applyEdit(ApplyWorkspaceEditParams params) {
         // Capture before queuing the write, and refuse the edit if this client retires meanwhile.
         // For an unversioned server-initiated edit, receipt is the earliest state we can capture.
@@ -293,13 +298,20 @@ public class LanguageClientImpl implements LanguageClient, Disposable {
                 return;
             }
             try {
+                // The changes whose change annotation needs confirmation are applied if the user confirms them. Those
+                // the user doesn't check count as applied, as in VS Code, and Cancel applies nothing.
+                WorkspaceEdit edit = ChangeAnnotations.confirm(getProject(), params.getLabel(), params.getEdit());
+                if (edit == null) {
+                    future.complete(refused(LanguageServerBundle.message("lsp.change.annotations.cancelled")));
+                    return;
+                }
                 WriteCommandAction.runWriteCommandAction(getProject(), () -> {
                     // Validate every target before applying any part of the edit, without releasing write access.
-                    String reason = snapshot.validate(params.getEdit());
+                    String reason = snapshot.validate(edit);
                     if (reason != null) {
                         future.complete(refused(reason));
                     } else {
-                        String failure = LSPIJUtils.applyWorkspaceEdit(params.getEdit(), null, true, new LinkedHashSet<>());
+                        String failure = LSPIJUtils.applyWorkspaceEdit(edit, null, true, new LinkedHashSet<>());
                         future.complete(failure == null ? new ApplyWorkspaceEditResponse(true) : refused(failure));
                     }
                 });
@@ -308,7 +320,9 @@ public class LanguageClientImpl implements LanguageClient, Disposable {
             }
         };
         var application = ApplicationManager.getApplication();
-        if (application.isDispatchThread()) {
+        // The dialog which asks to confirm changes doesn't open in a write action
+        if (application.isDispatchThread()
+                && !(application.isWriteAccessAllowed() && ChangeAnnotations.needsConfirmation(params.getEdit()))) {
             apply.run();
         } else {
             // Don't wait for the EDT on LSP4J's message thread: a write action can be waiting there for a
@@ -498,6 +512,24 @@ public class LanguageClientImpl implements LanguageClient, Disposable {
         }
         didChangeConfigurationListener = this::triggerChangeConfiguration;
         return didChangeConfigurationListener;
+    }
+
+    /**
+     * Sends the Trace setting of the language server to it with <code>$/setTrace</code>, after it changed, as VS Code
+     * does when its <code>trace.server</code> setting changes. The language server then reports its own trace with
+     * <code>$/logTrace</code>, see {@link #logTrace(LogTraceParams)}.
+     */
+    public void sendServerTrace() {
+        if (getLanguageServer() == null) {
+            return;
+        }
+        var params = new SetTraceParams(wrapper.getServerTrace().name());
+        // Through the wrapper's notifications: they wait for the end of initialization, before which the client must
+        // send the server no notification
+        wrapper.sendNotification(ls -> {
+            ls.setTrace(params);
+            return ls;
+        });
     }
 
     public void triggerChangeConfiguration() {

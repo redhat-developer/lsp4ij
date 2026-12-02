@@ -16,7 +16,6 @@ import org.eclipse.lsp4j.*;
 import org.eclipse.lsp4j.jsonrpc.messages.Either;
 import org.eclipse.lsp4j.services.WorkspaceService;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -31,7 +30,8 @@ public class MockWorkspaceService implements WorkspaceService {
 
 	private Function<?, ?> _futureFactory;
 	private CompletableFuture<ExecuteCommandParams> executedCommand = new CompletableFuture<>();
-	private List<DidChangeWorkspaceFoldersParams> workspaceFoldersEvents = new ArrayList<>();
+	// Added on the thread of LSP4J which reads the notification, while a test reads them on the EDT
+	private final List<DidChangeWorkspaceFoldersParams> workspaceFoldersEvents = new CopyOnWriteArrayList<>();
 	private final List<FileEvent> watchedFileEvents = new CopyOnWriteArrayList<>();
 	private final List<DidChangeConfigurationParams> configurationChanges = new CopyOnWriteArrayList<>();
     private WorkspaceEdit willRename;
@@ -51,6 +51,16 @@ public class MockWorkspaceService implements WorkspaceService {
     private Function<WorkspaceDiagnosticParams, CompletableFuture<WorkspaceDiagnosticReport>> diagnosticHandler;
     private Function<WorkspaceSymbol, CompletableFuture<WorkspaceSymbol>> workspaceSymbolResolveProcessor;
     private final List<WorkspaceSymbol> workspaceSymbolResolveRequests = new CopyOnWriteArrayList<>();
+    private volatile Either<List<? extends SymbolInformation>, List<? extends WorkspaceSymbol>> workspaceSymbols;
+
+    /**
+     * Sets the answer of this server to workspace/symbol, for any query.
+     *
+     * @param symbols the symbols of the answer.
+     */
+    public void setWorkspaceSymbols(Either<List<? extends SymbolInformation>, List<? extends WorkspaceSymbol>> symbols) {
+        this.workspaceSymbols = symbols;
+    }
 
     public void setWorkspaceSymbolResolveProcessor(Function<WorkspaceSymbol, CompletableFuture<WorkspaceSymbol>> processor) {
         this.workspaceSymbolResolveProcessor = processor;
@@ -228,8 +238,9 @@ public class MockWorkspaceService implements WorkspaceService {
 	@Override
 	public CompletableFuture<Either<List<? extends SymbolInformation>, List<? extends WorkspaceSymbol>>> symbol(
 			WorkspaceSymbolParams params) {
-		// No-op
-		return null;
+		var symbols = workspaceSymbols;
+		// No-op unless the test sets the symbols
+		return symbols != null ? CompletableFuture.completedFuture(symbols) : null;
 	}
 
 	@Override

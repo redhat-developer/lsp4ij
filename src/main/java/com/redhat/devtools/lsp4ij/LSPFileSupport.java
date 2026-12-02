@@ -12,14 +12,19 @@ package com.redhat.devtools.lsp4ij;
 
 import com.intellij.codeInsight.daemon.DaemonCodeAnalyzer;
 import com.intellij.openapi.Disposable;
+import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.application.ReadAction;
+import com.intellij.openapi.fileEditor.FileEditor;
 import com.intellij.openapi.project.DumbService;
+import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.Key;
 import com.intellij.openapi.util.UserDataHolderBase;
 import com.intellij.psi.PsiFile;
 import com.intellij.util.Alarm;
 import com.intellij.util.concurrency.AppExecutorUtil;
+import com.intellij.util.messages.MessageBusConnection;
 import com.redhat.devtools.lsp4ij.client.CoalesceByKey;
 import com.redhat.devtools.lsp4ij.features.callHierarchy.LSPCallHierarchyIncomingCallsSupport;
 import com.redhat.devtools.lsp4ij.features.callHierarchy.LSPCallHierarchyOutgoingCallsSupport;
@@ -56,11 +61,16 @@ import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.TestOnly;
+import org.jetbrains.concurrency.CancellablePromise;
 
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * LSP file support stored in the opened {@link PsiFile} with key "lsp.file.support"
@@ -73,10 +83,21 @@ public class LSPFileSupport extends UserDataHolderBase implements Disposable {
     };
     private static final Key<LSPFileSupport> LSP_FILE_SUPPORT_KEY = Key.create("lsp.file.support");
     /**
-     * How long a restart of the highlighting of the file waits for more requests to restart it, which it then runs with,
-     * in milliseconds.
+     * How long a restart of the highlighting of the file waits at most for more requests to restart it, which it then
+     * runs for too, in milliseconds.
      */
     private static final long RESTART_DEBOUNCE_MILLIS = 2000;
+    /**
+     * How long a restart of the highlighting of the file that a language server's
+     * <code>workspace/semanticTokens/refresh</code> asks for waits at most, in milliseconds: the semantic tokens of a
+     * visible editor are to be refreshed promptly, which is about as long as the highlighting waits after typing.
+     */
+    private static final long SEMANTIC_TOKENS_REFRESH_DELAY_MILLIS = 300;
+    /**
+     * How many times the highlighting of the file restarts again when IntelliJ lost a restart, see
+     * {@link #restartDaemonCodeAnalyzerOnTheEdt}.
+     */
+    private static final int MAX_LOST_RESTARTS = 2;
     private final PsiFile file;
     private final LSPCodeLensSupport codeLensSupport;
     private final LSPInlayHintsSupport inlayHintsSupport;
@@ -112,6 +133,26 @@ public class LSPFileSupport extends UserDataHolderBase implements Disposable {
     private volatile Alarm refreshPsiFileAlarm = null;
     // How long a restart of the highlighting of the file waits for more requests, which only a test changes
     private volatile long restartDebounceMillis = RESTART_DEBOUNCE_MILLIS;
+    // Runs where the highlighting of the file restarts, which only a test sets
+    private volatile @Nullable Runnable restartHook;
+    // The last restart of the highlighting of the file that the debounce submitted, which only a test reads
+    private volatile @Nullable CancellablePromise<Boolean> lastRestart;
+    // Whether a restart of the highlighting of the file is pending, when it runs, in System.nanoTime(), and the cancel
+    // checkers of the requests that it runs for, guarded by this. The restart is pending until it takes its requests:
+    // a request that comes later, even while the restart runs, asks for a restart of its own
+    private boolean restartPending;
+    private long pendingRestartTime;
+    private final List<CancelChecker> pendingRestartCancelCheckers = new ArrayList<>();
+    // Runs once a restart has taken its requests and submitted the restart, which only a test sets
+    private volatile @Nullable Runnable restartTakenHook;
+    // The restarts of the highlighting of the file, and how many of them there were when its highlighting last started,
+    // so that a restart that IntelliJ lost can be told
+    private final AtomicInteger restarts = new AtomicInteger();
+    private volatile int highlightedRestarts;
+    // Watches the daemon until the highlighting of the file has run since the last restart, and how many times the
+    // highlighting restarted again since, on the EDT only
+    private @Nullable MessageBusConnection restartWatch;
+    private int lostRestarts;
     private boolean disposed;
 
     private LSPFileSupport(@NotNull PsiFile file) {
@@ -505,10 +546,39 @@ public class LSPFileSupport extends UserDataHolderBase implements Disposable {
 
     /**
      * Call 'DaemonCodeAnalyzer.getInstance(project).restart(file);' with debounce by checking the given cancel checker.
+     * <p>
+     * The restart waits {@value #RESTART_DEBOUNCE_MILLIS} ms for more requests to restart the highlighting of the file,
+     * which it then runs for too. A request never postpones a restart that is pending already, so that requests which
+     * come more often than that, as from a language server which refreshes its features while it indexes, can't keep
+     * the highlighting from restarting.
      *
      * @param cancelChecker the cancel checker.
      */
     public void restartDaemonCodeAnalyzerWithDebounce(@NotNull CancelChecker cancelChecker) {
+        restartDaemonCodeAnalyzer(cancelChecker, restartDebounceMillis);
+    }
+
+    /**
+     * Call 'DaemonCodeAnalyzer.getInstance(project).restart(file);' within a short delay, for a language server's
+     * <code>workspace/semanticTokens/refresh</code>, by checking the given cancel checker: the semantic tokens of a
+     * visible editor are to be refreshed promptly. A restart that is pending already runs then.
+     *
+     * @param cancelChecker the cancel checker.
+     */
+    @ApiStatus.Internal
+    public void restartDaemonCodeAnalyzerForSemanticTokensRefresh(@NotNull CancelChecker cancelChecker) {
+        restartDaemonCodeAnalyzer(cancelChecker, SEMANTIC_TOKENS_REFRESH_DELAY_MILLIS);
+    }
+
+    /**
+     * Restarts the highlighting of the file after the given delay at the latest: unless a restart that is already
+     * pending runs no later, which then runs for this request too. So a request never postpones the restart that an
+     * earlier one asked for.
+     *
+     * @param cancelChecker the cancel checker of the request.
+     * @param delayMillis   how long the restart waits at most, in milliseconds.
+     */
+    private void restartDaemonCodeAnalyzer(@NotNull CancelChecker cancelChecker, long delayMillis) {
         if (cancelChecker.isCanceled()) {
             return;
         }
@@ -516,23 +586,124 @@ public class LSPFileSupport extends UserDataHolderBase implements Disposable {
         if (alarm == null) {
             return;
         }
-        alarm.cancelAllRequests();
-        alarm.addRequest(() -> {
-            var project = file.getProject();
-            var coalesceBy = new CoalesceByKey("psiFile/refresh", file.getVirtualFile().getUrl());
-            var executeInSmartMode = DumbService.getInstance(project).isDumb();
-            var action = ReadAction.nonBlocking((Callable<Void>) () -> {
-                        if (!cancelChecker.isCanceled()) {
-                            DaemonCodeAnalyzer.getInstance(project).restart(file);
-                        }
-                        return null;
-                    }).expireWith(this)
-                    .coalesceBy(coalesceBy);
-            if (executeInSmartMode) {
-                action.inSmartMode(project);
+        synchronized (this) {
+            long time = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(delayMillis);
+            pendingRestartCancelCheckers.add(cancelChecker);
+            if (restartPending && pendingRestartTime - time <= 0) {
+                // The pending restart runs no later than this request asks: it runs for this request too
+                return;
             }
-            action.submit(AppExecutorUtil.getAppExecutorService());
-        }, restartDebounceMillis);
+            restartPending = true;
+            pendingRestartTime = time;
+            alarm.cancelAllRequests();
+            alarm.addRequest(this::restartDaemonCodeAnalyzerNow, delayMillis);
+        }
+    }
+
+    private void restartDaemonCodeAnalyzerNow() {
+        List<CancelChecker> cancelCheckers;
+        synchronized (this) {
+            // The restart takes its requests, so that a request made from now on schedules a restart of its own: the
+            // Alarm counts this restart as pending until it returns, so it can't tell
+            restartPending = false;
+            cancelCheckers = List.copyOf(pendingRestartCancelCheckers);
+            pendingRestartCancelCheckers.clear();
+        }
+        // The restart runs if one of its requests still asks for it
+        CancelChecker cancelChecker = () -> {
+            if (cancelCheckers.stream().allMatch(CancelChecker::isCanceled)) {
+                throw new CancellationException();
+            }
+        };
+        var project = file.getProject();
+        var coalesceBy = new CoalesceByKey("psiFile/refresh", file.getVirtualFile().getUrl());
+        var executeInSmartMode = DumbService.getInstance(project).isDumb();
+        var action = ReadAction.nonBlocking((Callable<Boolean>) () -> !cancelChecker.isCanceled())
+                .expireWith(this)
+                .coalesceBy(coalesceBy)
+                // On the EDT, where the daemon applies a pass once it has checked that the pass isn't cancelled. A
+                // restart from another thread can come in between: the pass it cancels is then applied, and when it
+                // had nothing to do, it marks the file as highlighted again, which loses the restart (#2356)
+                .finishOnUiThread(ModalityState.any(), restart -> {
+                    if (restart && file.isValid()) {
+                        restartDaemonCodeAnalyzerOnTheEdt(project);
+                        var hook = restartHook;
+                        if (hook != null) {
+                            hook.run();
+                        }
+                    }
+                });
+        if (executeInSmartMode) {
+            // inSmartMode returns a new action, as each method of NonBlockingReadAction does (#2363)
+            action = action.inSmartMode(project);
+        }
+        lastRestart = action.submit(AppExecutorUtil.getAppExecutorService());
+        var takenHook = restartTakenHook;
+        if (takenHook != null) {
+            takenHook.run();
+        }
+    }
+
+    /**
+     * Restarts the highlighting of the file, on the EDT, and restarts it again if IntelliJ lost the restart.
+     * <p>
+     * IntelliJ creates the passes of an update of the daemon in the background, and marks those that it doesn't create,
+     * as the file had nothing to highlight for them, as up to date, without checking that the file wasn't marked as to
+     * highlight in between. A restart in between is then lost, and the file keeps its highlighting until the next
+     * edit: the semantic tokens of a <code>workspace/semanticTokens/refresh</code> didn't show on IntelliJ 2025.3. So
+     * once the daemon has finished with the file, the highlighting restarts again if it hasn't started since the
+     * restart, up to {@value #MAX_LOST_RESTARTS} times: the highlighting doesn't run at all for some files.
+     *
+     * @param project the project of the file.
+     */
+    private void restartDaemonCodeAnalyzerOnTheEdt(@NotNull Project project) {
+        DaemonCodeAnalyzer.getInstance(project).restart(file);
+        // After the restart, which cancels the highlighting that runs: a highlighting that sees this restart starts
+        // after it
+        restarts.incrementAndGet();
+        lostRestarts = 0;
+        if (restartWatch == null && !disposed) {
+            var watch = project.getMessageBus().connect(this);
+            watch.subscribe(DaemonCodeAnalyzer.DAEMON_EVENT_TOPIC, new DaemonCodeAnalyzer.DaemonListener() {
+                @Override
+                public void daemonFinished(@NotNull Collection<? extends FileEditor> fileEditors) {
+                    var virtualFile = file.getVirtualFile();
+                    if (fileEditors.stream().anyMatch(fileEditor -> virtualFile.equals(fileEditor.getFile()))) {
+                        ApplicationManager.getApplication().invokeLater(() -> restartAgainIfLost(project),
+                                ModalityState.any(), o -> disposed);
+                    }
+                }
+            });
+            restartWatch = watch;
+        }
+    }
+
+    /**
+     * Restarts the highlighting of the file again when it hasn't started since the last restart while the daemon has
+     * finished with the file: IntelliJ lost the restart. Stops watching the daemon otherwise.
+     *
+     * @param project the project of the file.
+     */
+    private void restartAgainIfLost(@NotNull Project project) {
+        var watch = restartWatch;
+        if (watch == null) {
+            return;
+        }
+        if (highlightedRestarts >= restarts.get() || lostRestarts >= MAX_LOST_RESTARTS || !file.isValid()) {
+            restartWatch = null;
+            watch.disconnect();
+            return;
+        }
+        lostRestarts++;
+        DaemonCodeAnalyzer.getInstance(project).restart(file);
+    }
+
+    /**
+     * Tells that the highlighting of the file starts, which then has run since the restarts so far.
+     */
+    @ApiStatus.Internal
+    public void highlightingStarts() {
+        highlightedRestarts = restarts.get();
     }
 
     /**
@@ -545,6 +716,39 @@ public class LSPFileSupport extends UserDataHolderBase implements Disposable {
     @TestOnly
     public void setRestartDebounce(@NotNull Duration debounce) {
         this.restartDebounceMillis = debounce.toMillis();
+    }
+
+    /**
+     * Sets a hook that runs where the highlighting of this file restarts, right after the restart, so that a test can see
+     * on which thread it restarts.
+     *
+     * @param hook the hook, or {@code null} for none.
+     */
+    @TestOnly
+    public void setRestartHook(@Nullable Runnable hook) {
+        this.restartHook = hook;
+    }
+
+    /**
+     * Returns the last restart of the highlighting of this file that the debounce submitted, done once it has run, or
+     * {@code null} before the first one.
+     *
+     * @return the last restart that the debounce submitted, or {@code null}.
+     */
+    @TestOnly
+    public @Nullable CancellablePromise<Boolean> getLastRestart() {
+        return lastRestart;
+    }
+
+    /**
+     * Sets what runs once a restart of the highlighting of this file has taken its requests and submitted the restart,
+     * while the restart still runs, so that a test can ask for another restart then.
+     *
+     * @param hook what runs then, or null.
+     */
+    @TestOnly
+    public void setRestartTakenHook(@Nullable Runnable hook) {
+        this.restartTakenHook = hook;
     }
 
     private Alarm getRefreshPsiFileAlarm() {

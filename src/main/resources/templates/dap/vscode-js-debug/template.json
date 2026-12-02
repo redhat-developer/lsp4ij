@@ -2,7 +2,7 @@
   "id": "vscode-js-debug",
   "name": "VSCode JS Debug",
   "launch": {
-    "default": "node <<insert base directory>>/js-debug/src/dapDebugServer.js ${port} 127.0.0.1"
+    "default": "node \"$USER_HOME$/.lsp4ij/dap/vscode-js-debug/js-debug/src/dapDebugServer.js\" ${port} 127.0.0.1"
   },
   "debugServerReadyPattern": "Debug server listening at ",
   "attach": {
@@ -35,6 +35,27 @@
         "name": "TypeScript-React",
         "patterns": [
           "*.tsx"
+        ]
+      }
+    },
+    {
+      "fileType": {
+        "patterns": [
+          "*.svelte"
+        ]
+      }
+    },
+    {
+      "fileType": {
+        "patterns": [
+          "*.vue"
+        ]
+      }
+    },
+    {
+      "fileType": {
+        "patterns": [
+          "*.astro"
         ]
       }
     }

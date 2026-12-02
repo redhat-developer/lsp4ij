@@ -58,6 +58,16 @@ public class ClientConfigurationSettings {
     }
 
     /**
+     * Client-side semantic tokens settings.
+     */
+    public static class ClientConfigurationSemanticTokensSettings {
+        /**
+         * Whether or not the semantic tokens of the language server color the files. Defaults to true.
+         */
+        public boolean enabled = true;
+    }
+
+    /**
      * Client-side editor behavior settings.
      */
     public static class ClientConfigurationEditorSettings {
@@ -257,6 +267,11 @@ public class ClientConfigurationSettings {
      * Client-side breadcrumbs settings.
      */
     public @NotNull ClientConfigurationBreadcrumbsSettings breadcrumbs = new ClientConfigurationBreadcrumbsSettings();
+
+    /**
+     * Client-side semantic tokens settings.
+     */
+    public @NotNull ClientConfigurationSemanticTokensSettings semanticTokens = new ClientConfigurationSemanticTokensSettings();
 
     /**
      * Client-side editor behavior settings.

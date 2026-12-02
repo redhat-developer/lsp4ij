@@ -11,8 +11,11 @@
 package com.redhat.devtools.lsp4ij.features.workspaceSymbol;
 
 import com.intellij.lang.Language;
+import com.intellij.navigation.ColoredItemPresentation;
 import com.intellij.navigation.ItemPresentation;
 import com.intellij.navigation.NavigationItem;
+import com.intellij.openapi.editor.colors.CodeInsightColors;
+import com.intellij.openapi.editor.colors.TextAttributesKey;
 import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.project.Project;
@@ -46,7 +49,7 @@ import java.util.Optional;
 /**
  * LSP navigation item implementation.
  */
-public class WorkspaceSymbolData extends LightElement implements NavigationItem, ItemPresentation {
+public class WorkspaceSymbolData extends LightElement implements NavigationItem, ColoredItemPresentation {
 
     private final String name;
     private final SymbolKind symbolKind;
@@ -57,6 +60,8 @@ public class WorkspaceSymbolData extends LightElement implements NavigationItem,
     // A symbol whose location has no range, and the language server which resolves it when it is opened
     private final @Nullable WorkspaceSymbol unresolvedSymbol;
     private final @Nullable LanguageServerItem languageServer;
+    // Whether the symbol is deprecated, which Go to Symbol strikes out
+    private final boolean deprecated;
 
     private @Nullable VirtualFile file;
     private @Nullable PsiFile psiFile;
@@ -69,7 +74,26 @@ public class WorkspaceSymbolData extends LightElement implements NavigationItem,
                                Location location,
                                FileUriSupport fileUriSupport,
                                Project project) {
-        this(name, symbolKind, location.getUri(), location.getRange().getStart(), fileUriSupport, project);
+        this(name, symbolKind, location, false, fileUriSupport, project);
+    }
+
+    /**
+     * Creates the item of a workspace symbol.
+     *
+     * @param name           the name of the symbol.
+     * @param symbolKind     the kind of the symbol.
+     * @param location       the location of the symbol.
+     * @param deprecated     true if the symbol is deprecated, which Go to Symbol strikes out, and false otherwise.
+     * @param fileUriSupport the support of the file URIs.
+     * @param project        the project.
+     */
+    public WorkspaceSymbolData(String name,
+                               SymbolKind symbolKind,
+                               Location location,
+                               boolean deprecated,
+                               FileUriSupport fileUriSupport,
+                               Project project) {
+        this(name, symbolKind, location.getUri(), location.getRange().getStart(), fileUriSupport, project, null, null, deprecated);
     }
 
     public WorkspaceSymbolData(String name,
@@ -78,7 +102,7 @@ public class WorkspaceSymbolData extends LightElement implements NavigationItem,
                                Position position,
                                FileUriSupport fileUriSupport,
                                Project project) {
-        this(name, symbolKind, fileUri, position, fileUriSupport, project, null, null);
+        this(name, symbolKind, fileUri, position, fileUriSupport, project, null, null, false);
     }
 
     /**
@@ -93,7 +117,8 @@ public class WorkspaceSymbolData extends LightElement implements NavigationItem,
                                @NotNull LanguageServerItem languageServer,
                                Project project) {
         this(symbol.getName(), symbol.getKind(), symbol.getLocation().getRight().getUri(), null,
-                languageServer.getClientFeatures(), project, symbol, languageServer);
+                languageServer.getClientFeatures(), project, symbol, languageServer,
+                languageServer.getClientFeatures().getWorkspaceSymbolFeature().isDeprecated(symbol));
     }
 
     private WorkspaceSymbolData(String name,
@@ -103,7 +128,8 @@ public class WorkspaceSymbolData extends LightElement implements NavigationItem,
                                 FileUriSupport fileUriSupport,
                                 Project project,
                                 @Nullable WorkspaceSymbol unresolvedSymbol,
-                                @Nullable LanguageServerItem languageServer) {
+                                @Nullable LanguageServerItem languageServer,
+                                boolean deprecated) {
         super(PsiManager.getInstance(project), Language.ANY);
         this.name = name;
         this.symbolKind = symbolKind;
@@ -113,6 +139,7 @@ public class WorkspaceSymbolData extends LightElement implements NavigationItem,
         this.project = project;
         this.unresolvedSymbol = unresolvedSymbol;
         this.languageServer = languageServer;
+        this.deprecated = deprecated;
     }
 
     @Override
@@ -230,6 +257,15 @@ public class WorkspaceSymbolData extends LightElement implements NavigationItem,
     public String getText() {
         PsiFile file = getContainingFile();
         return file != null ? file.getText() : "";
+    }
+
+    /**
+     * Returns the attributes of a deprecated symbol, which strike it out, as Go to Symbol strikes out a deprecated Java
+     * member, and null for the others.
+     */
+    @Override
+    public @Nullable TextAttributesKey getTextAttributesKey() {
+        return deprecated ? CodeInsightColors.DEPRECATED_ATTRIBUTES : null;
     }
 
     @Override

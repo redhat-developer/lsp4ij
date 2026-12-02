@@ -1,4 +1,7 @@
-<idea-plugin>
+<idea-plugin require-restart="true">
+    <!-- LSP4IJ isn't loaded and unloaded in a running IDE: the IDE restarts to install or update it. Extensions which
+         the platform keeps of the version it unloads, as a FileViewProviderFactory, call the services of the version
+         it loads, which fails with a ClassCastException between the class loaders of the two versions (#2382). -->
     <id>com.redhat.devtools.lsp4ij</id>
     <name>LSP4IJ</name>
     <version>1.0</version>
@@ -418,6 +421,9 @@
 
     <depends>com.intellij.modules.platform</depends>
     <depends optional="true" config-file="plugin-structure-view.xml">intellij.structureView.plugin</depends>
+    <!-- The Problems view, whose Project Errors lists the errors of language servers: part of the platform up to 2026.2,
+         and from 2026.3 a bundled plugin of its own, whose classes LSP4IJ sees only by depending on it -->
+    <depends optional="true" config-file="plugin-problems-view.xml">com.intellij.problemsView</depends>
     <depends optional="true" config-file="plugin-textmate.xml">org.jetbrains.plugins.textmate</depends>
     <depends optional="true" config-file="plugin-json.xml">com.intellij.modules.json</depends>
     <depends optional="true" config-file="plugin-terminal.xml">org.jetbrains.plugins.terminal</depends>
@@ -463,6 +469,8 @@
     </extensions>
 
     <extensions defaultExtensionNs="com.intellij">
+        <!-- $ProjectLocationHash$, for a folder of each project outside it, as the data of the JDT Language Server -->
+        <macro implementation="com.redhat.devtools.lsp4ij.server.definition.launching.ProjectLocationHashMacro"/>
         <applicationService
                 serviceImplementation="com.redhat.devtools.lsp4ij.installation.download.GitHubAssetFetcherManager"/>
         <applicationService
@@ -1101,6 +1109,7 @@
                 nonDefaultProject="true"
                 key="language.servers"
                 instance="com.redhat.devtools.lsp4ij.settings.LanguageServerListConfigurable"/>
+        <!-- The settings for all the language servers, below the page of their list (#2383) -->
         <projectService
                 id="com.redhat.devtools.lsp4ij.settings.ProjectLanguageServerSettings"
                 serviceImplementation="com.redhat.devtools.lsp4ij.settings.ProjectLanguageServerSettings"/>
@@ -1324,6 +1333,12 @@
                 class="com.redhat.devtools.lsp4ij.dap.stepping.DAPStepOnlyCurrentThreadAction"
                 text="Step Only the Current Thread"
                 description="Resume only the thread that steps, while the other threads stay stopped"/>
+        <!-- Added to the toolbar of a DAP debug session by DAPDebugProcess.registerAdditionalActions -->
+        <action id="DAP.RestartSession"
+                class="com.redhat.devtools.lsp4ij.dap.DAPRestartSessionAction"
+                text="Restart Debug Session"
+                description="Restart the program in this debug session, with the DAP server's restart request"
+                icon="AllIcons.Actions.RestartDebugger"/>
     </actions>
 
     <actions resource-bundle="messages.DAPBundle">

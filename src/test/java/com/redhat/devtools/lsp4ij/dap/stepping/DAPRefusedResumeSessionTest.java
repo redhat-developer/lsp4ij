@@ -57,6 +57,7 @@ import org.eclipse.lsp4j.debug.ContinuedEventArguments;
 import org.eclipse.lsp4j.debug.DisconnectArguments;
 import org.eclipse.lsp4j.debug.InitializeRequestArguments;
 import org.eclipse.lsp4j.debug.NextArguments;
+import org.eclipse.lsp4j.debug.RestartArguments;
 import org.eclipse.lsp4j.debug.ReverseContinueArguments;
 import org.eclipse.lsp4j.debug.Scope;
 import org.eclipse.lsp4j.debug.ScopesArguments;
@@ -215,6 +216,25 @@ public class DAPRefusedResumeSessionTest extends HeavyPlatformTestCase {
         waitUntilStoppedAt(2, "at the breakpoint, once the DAP server refused to resume the program from there");
         assertStopRestored((DAPSuspendContext) session.getSuspendContext());
         assertPausedAt(paused, "since it ran to the breakpoint", 2);
+    }
+
+    public void testARestartAfterReverseContinueResumesTheProgramForwardAtABreakpointWhichDoesNotSuspend() throws Exception {
+        debug(true);
+        ((DAPDebugProcess) session.getDebugProcess()).startReverseContinue(session.getSuspendContext());
+        assertInstanceOf(request(), ReverseContinueArguments.class);
+        PlatformTestUtil.waitWithEventsDispatching("the session runs once the DAP server accepted Reverse Continue",
+                () -> !session.isSuspended(), BOUND_SECONDS);
+        server.stop(StoppedEventArgumentsReason.PAUSE);
+        PlatformTestUtil.waitWithEventsDispatching("the program stops again", session::isSuspended, BOUND_SECONDS);
+
+        ((DAPDebugProcess) session.getDebugProcess()).restart();
+        assertInstanceOf(request(), RestartArguments.class);
+        PlatformTestUtil.waitWithEventsDispatching("the session runs once the DAP server restarted the program",
+                () -> !session.isSuspended(), BOUND_SECONDS);
+        server.stop(StoppedEventArgumentsReason.BREAKPOINT, new Integer[]{BREAKPOINT_ID});
+
+        // The restarted program runs forward
+        assertInstanceOf(request(), ContinueArguments.class);
     }
 
     public void testARefusedReverseContinueAtABreakpointWhichDoesNotSuspendSuspendsTheSessionThere() throws Exception {
@@ -932,6 +952,7 @@ public class DAPRefusedResumeSessionTest extends HeavyPlatformTestCase {
             capabilities.setSupportsConfigurationDoneRequest(true);
             capabilities.setSupportsSetVariable(true);
             capabilities.setSupportsStepBack(true);
+            capabilities.setSupportsRestartRequest(true);
             return CompletableFuture.completedFuture(capabilities);
         }
 
@@ -982,6 +1003,11 @@ public class DAPRefusedResumeSessionTest extends HeavyPlatformTestCase {
         @Override
         public CompletableFuture<Void> reverseContinue(ReverseContinueArguments args) {
             return resume("reverseContinue", args, null);
+        }
+
+        @Override
+        public CompletableFuture<Void> restart(RestartArguments args) {
+            return resume("restart", args, null);
         }
 
         @Override

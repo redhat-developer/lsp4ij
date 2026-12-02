@@ -75,6 +75,9 @@ public class DAPTemplateDeserializer extends ServerTemplateJsonDeserializer<DAPT
             if (attachObject.has(ATTACH_PORT_PROPERTY)) {
                 dapTemplate.setAttachPort(attachObject.get(ATTACH_PORT_PROPERTY).getAsString());
             }
+            if (attachObject.has(ATTACH_START_SERVER_PROPERTY)) {
+                dapTemplate.setAttachStartServer(attachObject.get(ATTACH_START_SERVER_PROPERTY).getAsBoolean());
+            }
         }
     }
 
