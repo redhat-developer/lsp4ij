@@ -41,6 +41,9 @@ public class LSPSemanticTokensFileViewProviderHelper implements LSPSemanticToken
 
     private final LSPSemanticTokensFileViewProvider fileViewProvider;
     private final ThreadLocal<Integer> effectiveOffsetPtr = new InheritableThreadLocal<>();
+    // The types and modifiers of the language server whose token a file view provider which overrides
+    // addSemanticToken is given, while it is given it (#2446)
+    private final ThreadLocal<SemanticTokenTypeResolver> addedTokenTypes = new ThreadLocal<>();
 
     /**
      * Creates a helper for the provided semantic tokens file view provider.
@@ -154,23 +157,28 @@ public class LSPSemanticTokensFileViewProviderHelper implements LSPSemanticToken
      *
      * @param byStart   the tokens by their start offsets.
      * @param longer    the longer tokens that a later token at their start replaced, by start, in the order they were
-     *                  added, which only overlapping tokens have.
+     *                  added, which only overlapping tokens have: a token of the same range replaces the one added
+     *                  before, so that adding the tokens again, as a highlighting pass does for a file view provider
+     *                  which overrides {@link #addSemanticToken} (#2446), doesn't make the list grow.
      * @param maxLength the length of the longest token: an earlier token can cover the offset only if it starts less
      *                  than that before it, when tokens overlap.
      * @param answer    the answer whose semantic tokens were added last.
      */
-    private record SemanticTokens(@NotNull ConcurrentNavigableMap<Integer, LSPSemanticToken> byStart,
-                                  @NotNull ConcurrentMap<Integer, List<LSPSemanticToken>> longer,
-                                  @NotNull AtomicInteger maxLength,
-                                  @NotNull AtomicReference<Object> answer) {
+    record SemanticTokens(@NotNull ConcurrentNavigableMap<Integer, LSPSemanticToken> byStart,
+                          @NotNull ConcurrentMap<Integer, List<LSPSemanticToken>> longer,
+                          @NotNull AtomicInteger maxLength,
+                          @NotNull AtomicReference<Object> answer) {
 
         void add(@NotNull LSPSemanticToken semanticToken) {
             var textRange = semanticToken.getTextRange();
             maxLength.accumulateAndGet(textRange.getLength(), Math::max);
             var replaced = byStart.put(textRange.getStartOffset(), semanticToken);
             if (replaced != null && replaced.getTextRange().getEndOffset() > textRange.getEndOffset()) {
+                var replacedRange = replaced.getTextRange();
                 longer.merge(textRange.getStartOffset(), List.of(replaced),
-                        (earlier, added) -> Stream.concat(earlier.stream(), added.stream()).toList());
+                        (earlier, added) -> Stream.concat(
+                                earlier.stream().filter(token -> !token.getTextRange().equals(replacedRange)),
+                                added.stream()).toList());
             }
         }
 
@@ -225,7 +233,27 @@ public class LSPSemanticTokensFileViewProviderHelper implements LSPSemanticToken
         if (file == null) return;
 
         if (!textRange.isEmpty()) {
-            getSemanticTokens(file).add(new LSPSemanticToken(file, textRange, tokenType, tokenModifiers));
+            SemanticTokenTypeResolver tokenTypes = addedTokenTypes.get();
+            getSemanticTokens(file).add(tokenTypes != null
+                    ? new LSPSemanticToken(file, textRange, tokenType, tokenModifiers, tokenTypes)
+                    : new LSPSemanticToken(file, textRange, tokenType, tokenModifiers));
+        }
+    }
+
+    /**
+     * Runs the given adding of a semantic token of a language server, with the given types and modifiers of the
+     * language server: a token that it adds with {@link #addSemanticToken} has them, as those of
+     * {@link #semanticTokenAdder} have.
+     *
+     * @param tokenTypes the types and modifiers of the language server.
+     * @param add        the adding of the token.
+     */
+    void addSemanticToken(@NotNull SemanticTokenTypeResolver tokenTypes, @NotNull Runnable add) {
+        addedTokenTypes.set(tokenTypes);
+        try {
+            add.run();
+        } finally {
+            addedTokenTypes.remove();
         }
     }
 
