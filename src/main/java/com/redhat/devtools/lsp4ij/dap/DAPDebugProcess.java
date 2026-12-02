@@ -614,6 +614,17 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
         return parentClient != null && parentClient.isSupportsStepBackInSessions();
     }
 
+    /**
+     * Returns true if the DAP server of this debug session, or that of a child session, supports Jump to Cursor, with
+     * the 'gotoTargets' and 'goto' requests (supportsGotoTargetsRequest), and false otherwise.
+     *
+     * @return true if the DAP server of this debug session, or that of a child session, supports Jump to Cursor, and
+     * false otherwise.
+     */
+    public boolean isSupportsGotoTargets() {
+        return parentClient != null && parentClient.isSupportsGotoTargetsRequestInSessions();
+    }
+
     @Override
     public void startPausing() {
         DAPClient client = parentClient;
