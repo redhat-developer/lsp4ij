@@ -125,6 +125,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 
 /**
  * Debug Adapter Protocol (DAP) debug process.
@@ -944,6 +945,24 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
             breakpoint = functionBreakpointHandler.findBreakpointById(debugProtocolServer, id);
         }
         return breakpoint != null ? breakpoint : dataBreakpointHandler.findBreakpointById(debugProtocolServer, id);
+    }
+
+    /**
+     * Returns the IntelliJ breakpoints, line, function and data breakpoints, to which the given DAP server gave the
+     * given DAP breakpoint id: a debug adapter can give several breakpoints the same id, as when it collapses them to
+     * one instruction (#2426).
+     *
+     * @param debugProtocolServer the DAP server which names the breakpoints.
+     * @param id                  the DAP breakpoint id.
+     * @return the IntelliJ breakpoints with the DAP breakpoint id, empty if there are none.
+     */
+    public @NotNull List<XBreakpoint<?>> findBreakpointsById(@NotNull IDebugProtocolServer debugProtocolServer,
+                                                             @Nullable Integer id) {
+        return Stream.of(breakpointHandler.findBreakpointsById(debugProtocolServer, id),
+                        functionBreakpointHandler.findBreakpointsById(debugProtocolServer, id),
+                        dataBreakpointHandler.findBreakpointsById(debugProtocolServer, id))
+                .<XBreakpoint<?>>flatMap(List::stream)
+                .toList();
     }
 
     /**

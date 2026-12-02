@@ -302,10 +302,14 @@ public abstract class BreakpointHandlerBase<B extends XBreakpoint<?>> extends XB
                                  @NotNull Breakpoint breakpoint,
                                  @Nullable B ijBreakpoint) {
         if (ijBreakpoint == null) {
-            // Retrieve the IntelliJ breakpoint by the id which this DAP server gave it.
-            ijBreakpoint = findBreakpointById(debugProtocolServer, breakpoint.getId());
+            // Retrieve the IntelliJ breakpoints by the id which this DAP server gave them: a debug adapter can give
+            // several breakpoints the same id, as when it collapses them to one instruction (#2426)
+            for (B withId : findBreakpointsById(debugProtocolServer, breakpoint.getId())) {
+                updateBreakpoint(debugProtocolServer, breakpoint, withId);
+            }
+            return;
         }
-        if (ijBreakpoint == null || !breakpoints.contains(ijBreakpoint)) {
+        if (!breakpoints.contains(ijBreakpoint)) {
             // A late answer for an unregistered breakpoint must not keep its verdicts
             return;
         }
@@ -575,16 +579,29 @@ public abstract class BreakpointHandlerBase<B extends XBreakpoint<?>> extends XB
      */
     @Nullable
     public B findBreakpointById(@Nullable IDebugProtocolServer debugProtocolServer, @Nullable Integer id) {
+        List<B> withId = findBreakpointsById(debugProtocolServer, id);
+        return withId.isEmpty() ? null : withId.get(0);
+    }
+
+    /**
+     * Returns the IntelliJ breakpoints to which the given DAP server gave the given DAP breakpoint id: a debug adapter
+     * can give several breakpoints the same id, as when it collapses them to one instruction (#2426).
+     *
+     * @param debugProtocolServer the DAP server which names the breakpoints, or null to match the id which any DAP
+     *                            server gave them.
+     * @param id                  the DAP breakpoint id.
+     * @return the IntelliJ breakpoints with the DAP breakpoint id, empty if there are none.
+     */
+    public @NotNull List<B> findBreakpointsById(@Nullable IDebugProtocolServer debugProtocolServer, @Nullable Integer id) {
         if (id == null) {
-            return null;
+            return List.of();
         }
-        for (var breakpoint : breakpoints) {
-            var ids = breakpointIds.get(breakpoint);
-            if (ids != null && (debugProtocolServer != null ? id.equals(ids.get(debugProtocolServer)) : ids.containsValue(id))) {
-                return breakpoint;
-            }
-        }
-        return null;
+        return breakpoints.stream()
+                .filter(breakpoint -> {
+                    var ids = breakpointIds.get(breakpoint);
+                    return ids != null && (debugProtocolServer != null ? id.equals(ids.get(debugProtocolServer)) : ids.containsValue(id));
+                })
+                .toList();
     }
 
     /**
