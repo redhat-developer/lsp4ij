@@ -580,7 +580,7 @@ public class DAPRefusedResumeSessionTest extends HeavyPlatformTestCase {
         session.addSessionListener(new XDebugSessionListener() {
             @Override
             public void sessionPaused() {
-                paused.add(currentFrameId());
+                paused.add(stopFrameId());
             }
         }, getTestRootDisposable());
         return paused;
@@ -636,6 +636,18 @@ public class DAPRefusedResumeSessionTest extends HeavyPlatformTestCase {
         assertEquals(DAPThreadRunState.STOPPED, client.getThreadRunStates().getState(MAIN));
         assertTrue("The session is suspended", session.isSuspended());
         assertSame("The session is suspended at the stop", context, session.getSuspendContext());
+    }
+
+    /**
+     * Returns the frame of the stop where the session is suspended: the top frame of the active stack of its suspend
+     * context, which suspends the session there, rather than its current frame, which IntelliJ's Frames view can set
+     * meanwhile, on the EDT, to a frame of the stop before, as the session doesn't check that the frame is one of its
+     * stop (XDebugSessionImpl.setCurrentStackFrame).
+     */
+    private int stopFrameId() {
+        var context = session.getSuspendContext();
+        var stack = context != null ? context.getActiveExecutionStack() : null;
+        return stack != null && stack.getTopFrame() instanceof DAPStackFrame frame ? frame.getFrameId() : -1;
     }
 
     private int currentFrameId() {

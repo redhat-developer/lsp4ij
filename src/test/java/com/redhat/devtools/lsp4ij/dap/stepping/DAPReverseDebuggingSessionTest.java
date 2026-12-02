@@ -285,7 +285,7 @@ public class DAPReverseDebuggingSessionTest extends HeavyPlatformTestCase {
         session.addSessionListener(new XDebugSessionListener() {
             @Override
             public void sessionPaused() {
-                if (currentFrameId() == 2) {
+                if (stopFrameId() == 2) {
                     suspendedAtTheStop.complete(null);
                 }
             }
@@ -340,7 +340,7 @@ public class DAPReverseDebuggingSessionTest extends HeavyPlatformTestCase {
 
             @Override
             public void sessionPaused() {
-                events.add("suspended in the frame " + currentFrameId());
+                events.add("suspended in the frame " + stopFrameId());
             }
         }, getTestRootDisposable());
         var reverseContinue = action(DAPReverseContinueAction.ID, "Reverse Continue");
@@ -416,6 +416,18 @@ public class DAPReverseDebuggingSessionTest extends HeavyPlatformTestCase {
             session = sessions.length == 1 ? sessions[0] : null;
             return session != null && session.isSuspended() && currentFrameId() == 1;
         }, BOUND_SECONDS);
+    }
+
+    /**
+     * Returns the frame of the stop where the session is suspended: the top frame of the active stack of its suspend
+     * context, which suspends the session there, rather than its current frame, which IntelliJ's Frames view can set
+     * meanwhile, on the EDT, to a frame of the stop before, as the session doesn't check that the frame is one of its
+     * stop (XDebugSessionImpl.setCurrentStackFrame).
+     */
+    private int stopFrameId() {
+        var context = session.getSuspendContext();
+        var stack = context != null ? context.getActiveExecutionStack() : null;
+        return stack != null && stack.getTopFrame() instanceof DAPStackFrame frame ? frame.getFrameId() : -1;
     }
 
     private int currentFrameId() {
