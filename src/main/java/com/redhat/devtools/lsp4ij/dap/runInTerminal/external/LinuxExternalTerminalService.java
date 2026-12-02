@@ -15,6 +15,8 @@ import com.intellij.openapi.util.SystemInfo;
 import com.redhat.devtools.lsp4ij.internal.ResponseErrorExceptionWrapper;
 import org.eclipse.lsp4j.debug.RunInTerminalRequestArguments;
 import org.eclipse.lsp4j.jsonrpc.ResponseErrorException;
+import com.redhat.devtools.lsp4ij.dap.runInTerminal.RunInTerminalService;
+import org.jetbrains.annotations.VisibleForTesting;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.ArrayList;
@@ -100,12 +102,23 @@ public class LinuxExternalTerminalService extends ExternalTerminalService {
         termArgs.add("bash");
         termArgs.add("-c");
 
-        String bashCommand = quote(args.getArgs()) + "; echo; read -p \""
-                + "Press any key to continue..." + "\" -n1;";
         // wrapping argument in two sets of ' because node is so "friendly" that it removes one set...
-        termArgs.add("''" + bashCommand + "''");
+        termArgs.add("''" + createBashCommand(args) + "''");
         termArgs.add(0, terminal);
         return termArgs;
+    }
+
+    /**
+     * Returns the command that bash runs in the terminal: the arguments of the request, as they are when the debug
+     * adapter asks for bash to interpret them (argsCanBeInterpretedByShell), and quoted otherwise.
+     */
+    @VisibleForTesting
+    static @NotNull String createBashCommand(@NotNull RunInTerminalRequestArguments args) {
+        String command = RunInTerminalService.isArgsInterpretedByShell(args) ?
+                String.join(" ", args.getArgs()) :
+                quote(args.getArgs());
+        return command + "; echo; read -p \""
+                + "Press any key to continue..." + "\" -n1;";
     }
 
     /**
