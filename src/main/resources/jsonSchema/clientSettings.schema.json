@@ -59,6 +59,12 @@
           "description": "Whether or not client-side context-aware completion sorting should be used.",
           "default": false
         },
+        "useFuzzyMatching": {
+          "type": "boolean",
+          "title": "Use fuzzy completion matching",
+          "description": "Whether or not completion items are also matched fuzzily, as VS Code matches them: an item which contains the typed characters in their order, the first one at the start of a word, as 'toString' for 'tsg', is shown after the items that IntelliJ matches by their prefix or their camel humps.",
+          "default": false
+        },
         "useTemplateForInvocationOnlySnippet": {
           "type": "boolean",
           "title": "Use editor template for invocation-only snippets",

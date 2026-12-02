@@ -31,6 +31,13 @@ public class UserDefinedCompletionFeature extends LSPCompletionFeature {
     }
 
     @Override
+    public boolean useFuzzyMatching(@NotNull PsiFile file) {
+        ClientConfigurableLanguageServerDefinition serverDefinition = (ClientConfigurableLanguageServerDefinition) getClientFeatures().getServerDefinition();
+        ClientConfigurationSettings clientConfiguration = serverDefinition.getLanguageServerClientConfiguration();
+        return clientConfiguration != null ? clientConfiguration.completion.useFuzzyMatching : super.useFuzzyMatching(file);
+    }
+
+    @Override
     public boolean useTemplateForInvocationOnlySnippet(@NotNull PsiFile file) {
         ClientConfigurableLanguageServerDefinition serverDefinition = (ClientConfigurableLanguageServerDefinition) getClientFeatures().getServerDefinition();
         ClientConfigurationSettings clientConfiguration = serverDefinition.getLanguageServerClientConfiguration();
