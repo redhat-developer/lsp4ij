@@ -202,7 +202,8 @@ public class LanguageServerTreeNode extends DefaultMutableTreeNode {
     }
 
     /**
-     * Returns true if this language server is switched off: its definition, or each of its instances.
+     * Returns true if this language server is switched off: its definition, or each of its instances. The LSP Consoles
+     * then offer to switch it on and start it.
      *
      * @param project the project, or null for the one of the process nodes.
      * @return true if this language server is switched off.

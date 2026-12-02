@@ -13,6 +13,7 @@ import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServerManager;
 import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 
 /**
@@ -35,6 +36,17 @@ public class EnableAndStartLanguageServerAction extends NotificationAction {
         if (languageServer.isDisposed()) {
             return;
         }
+        enableAndStart(languageServer);
+    }
+
+    /**
+     * Switches the given language server on and starts it, as this action does, and as the LSP Consoles do for a
+     * language server that is switched off.
+     *
+     * @param languageServer the language server, which isn't disposed.
+     */
+    @ApiStatus.Internal
+    public static void enableAndStart(@NotNull LanguageServerWrapper languageServer) {
         var instanceRoot = languageServer.getInstanceRoot();
         if (instanceRoot != null) {
             // That instance only, which it enables: the other instances of its definition stay as they are, also when
