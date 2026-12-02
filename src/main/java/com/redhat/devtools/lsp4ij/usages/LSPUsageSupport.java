@@ -10,6 +10,7 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.usages;
 
+import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.project.Project;
 import com.intellij.psi.PsiFile;
@@ -84,17 +85,20 @@ public class LSPUsageSupport extends AbstractLSPDocumentFeatureSupport<LSPUsageS
                     Document document = LSPIJUtils.getDocument(file);
                     int offset = document != null ? LSPIJUtils.toOffset(position, document) : -1;
                     if (offset > -1) {
-                        LSPSemanticTokensFileViewProvider semanticTokensFileViewProvider = LSPSemanticTokensFileViewProvider.getInstance(file);
-                        if (semanticTokensFileViewProvider != null) {
-                            // Don't collect non-type definitions for type elements
-                            ThreeState isType = semanticTokensFileViewProvider.isType(offset);
-                            if (isType == ThreeState.YES) {
-                                collectDefinitions = false;
-                            }
-                            // Don't collect type definitions for non-type elements
-                            else if (isType == ThreeState.NO) {
-                                collectTypeDefinitions = false;
-                            }
+                        // In a read action, as the file view provider reads the file, which this thread doesn't
+                        ThreeState isType = ReadAction.compute(() -> {
+                            var semanticTokensFileViewProvider = LSPSemanticTokensFileViewProvider.getInstance(file);
+                            return semanticTokensFileViewProvider != null
+                                    ? semanticTokensFileViewProvider.isType(offset)
+                                    : ThreeState.UNSURE;
+                        });
+                        // Don't collect non-type definitions for type elements
+                        if (isType == ThreeState.YES) {
+                            collectDefinitions = false;
+                        }
+                        // Don't collect type definitions for non-type elements
+                        else if (isType == ThreeState.NO) {
+                            collectTypeDefinitions = false;
                         }
                     }
 
