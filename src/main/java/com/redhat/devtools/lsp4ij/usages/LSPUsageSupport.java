@@ -66,10 +66,12 @@ public class LSPUsageSupport extends AbstractLSPDocumentFeatureSupport<LSPUsageS
                                                                                       @NotNull CancellationSupport cancellationSupport) {
         var textDocumentIdentifier = new TextDocumentIdentifier();
         Project project = file.getProject();
-        return getLanguageServers(file,
+        // The file is connected for the time of the request only, as no editor may show it (#2341)
+        return requestForItsTime(file,
                 f -> f.getUsageFeature().isEnabled(file),
-                f -> f.getUsageFeature().isSupported(file))
-                .thenComposeAsync(languageServers -> {
+                f -> f.getUsageFeature().isSupported(file),
+                cancellationSupport,
+                languageServers -> {
                     // Here languageServers is the list of language servers which matches the given file
                     // and which have usage (references, implementation, etc) capability
                     if (languageServers.isEmpty()) {

@@ -101,6 +101,19 @@ public class SelectedEditorConnectionTest extends LSPCodeInsightFixtureTestCase 
                 opened::isDone, 10);
     }
 
+    public void testSelectingTheTabOfAFileWithAnLSPSupportWhichIsNotConnectedConnectsIt() {
+        var file = myFixture.addFileToProject("supported.ts", "const value=1;");
+        // A request about the file while no editor showed it, as a hierarchy, made its LSP support without connecting
+        // it, or connected it for its own time only (#2341)
+        ReadAction.run(() -> LSPFileSupport.getSupport(file));
+        var opened = expectDidOpen("supported.ts");
+
+        FileEditorManager.getInstance(myFixture.getProject()).openFile(file.getVirtualFile(), true);
+
+        PlatformTestUtil.waitWithEventsDispatching("selecting the tab of the file must send its didOpen",
+                opened::isDone, 10);
+    }
+
     public void testSelectingTheTabOfASecondFileConnectsItToTheRunningServer() {
         var first = myFixture.addFileToProject("first.ts", "const first=1;");
         var second = myFixture.addFileToProject("second.ts", "const second=1;");

@@ -10,13 +10,16 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.client.indexing;
 
+import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.vfs.VirtualFile;
 import com.redhat.devtools.lsp4ij.LSPIJUtils;
 import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
 import com.redhat.devtools.lsp4ij.internal.PsiFileCancelChecker;
 import com.redhat.devtools.lsp4ij.internal.editor.EditorFeatureManager;
 import com.redhat.devtools.lsp4ij.internal.editor.EditorFeatureType;
 import org.jetbrains.annotations.ApiStatus;
+import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.HashSet;
@@ -91,6 +94,14 @@ public abstract class ProjectIndexingStrategyBase {
         refreshEditorsFeaturesIfNeeded(manager);
     }
 
+    /**
+     * Returns true if a tab, or an editor outside a tab, as a preview, shows the given file.
+     */
+    private static boolean isShownInAnEditor(@NotNull VirtualFile file, @NotNull Project project) {
+        return file.isValid() && (FileEditorManager.getInstance(project).isFileOpen(file)
+                || LSPIJUtils.editorsForFile(file, project).length > 0);
+    }
+
     private void refreshEditorsFeaturesIfNeeded(ProjectIndexingManager manager) {
         if (!ProjectIndexingManager.isIndexingAll()) {
             // All opened project are indexed,
@@ -101,6 +112,11 @@ public abstract class ProjectIndexingStrategyBase {
             while (!manager.filesToRefresh.isEmpty()) {
                 var files = new HashSet<>(manager.filesToRefresh);
                 for (var file : files) {
+                    if (!isShownInAnEditor(file, manager.project)) {
+                        // A feature asked about the file during the indexing, as Find Usages from the Project view:
+                        // the file has no editor to refresh, and isn't connected for good (#2341)
+                        continue;
+                    }
                     var psiFile = LSPIJUtils.getPsiFile(file, manager.project);
                     // Try to send a textDocument/didOpen notification if the file is associated to the language server definition
                     LanguageServiceAccessor.getInstance(manager.project)

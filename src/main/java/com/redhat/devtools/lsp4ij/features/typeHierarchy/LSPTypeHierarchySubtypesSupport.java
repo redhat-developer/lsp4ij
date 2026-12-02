@@ -53,9 +53,10 @@ public class LSPTypeHierarchySubtypesSupport extends AbstractLSPDocumentFeatureS
                                                                                                     @NotNull TypeHierarchySubtypesParams params,
                                                                                                     @NotNull CancellationSupport cancellationSupport) {
 
-        return getLanguageServers(file,
-                f -> f.getTypeHierarchyFeature().isEnabled(file),
-                f -> f.getTypeHierarchyFeature().isSupported(file))
+        // The item of the request names its file by its URI: the request needs no open document, so the file
+        // isn't connected to the language servers which have the item (#2341)
+        return getStartedLanguageServers(file,
+                f -> f.getTypeHierarchyFeature().isEnabled(file) && f.getTypeHierarchyFeature().isSupported(file))
                 .thenComposeAsync(languageServers -> {
                     // Here languageServers is the list of language servers which matches the given file
                     // and which have type hierarchy capability

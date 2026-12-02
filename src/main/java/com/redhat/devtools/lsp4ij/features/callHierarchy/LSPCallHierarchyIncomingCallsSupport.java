@@ -53,9 +53,10 @@ public class LSPCallHierarchyIncomingCallsSupport extends AbstractLSPDocumentFea
                                                                                                          @NotNull CallHierarchyIncomingCallsParams params,
                                                                                                          @NotNull CancellationSupport cancellationSupport) {
 
-        return getLanguageServers(file,
-                        f -> f.getCallHierarchyFeature().isEnabled(file),
-                        f -> f.getCallHierarchyFeature().isSupported(file))
+        // The item of the request names its file by its URI: the request needs no open document, so the file
+        // isn't connected to the language servers which have the item (#2341)
+        return getStartedLanguageServers(file,
+                        f -> f.getCallHierarchyFeature().isEnabled(file) && f.getCallHierarchyFeature().isSupported(file))
                 .thenComposeAsync(languageServers -> {
                     // Here languageServers is the list of language servers which matches the given file
                     // and which have call hierarchy capability

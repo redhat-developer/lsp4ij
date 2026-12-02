@@ -85,10 +85,12 @@ public class LSPImplementationSupport extends AbstractLSPDocumentFeatureSupport<
     private static @NotNull CompletableFuture<List<LocationData>> collectImplementations(@NotNull PsiFile file,
                                                                                      @NotNull LSPImplementationParams params,
                                                                                      @NotNull CancellationSupport cancellationSupport) {
-        return getLanguageServers(file,
+        // The file is connected for the time of the request only, as no editor may show it (#2341)
+        return requestForItsTime(file,
                 f -> f.getImplementationFeature().isEnabled(file),
-                f -> f.getImplementationFeature().isSupported(file))
-                .thenComposeAsync(languageServers -> {
+                f -> f.getImplementationFeature().isSupported(file),
+                cancellationSupport,
+                languageServers -> {
                     // Here languageServers is the list of language servers which matches the given file
                     // and which have implementation capability
                     if (languageServers.isEmpty()) {
