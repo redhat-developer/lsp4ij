@@ -39,7 +39,7 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 
 import static com.redhat.devtools.lsp4ij.internal.CompletableFutures.isDoneNormally;
-import static com.redhat.devtools.lsp4ij.internal.CompletableFutures.awaitWithCheckCanceled;
+import static com.redhat.devtools.lsp4ij.internal.CompletableFutures.awaitUnlessWriteActionPending;
 
 /**
  * LSP code action support which loads and caches code actions by consuming:
@@ -178,14 +178,19 @@ public class LSPIntentionCodeActionSupport extends AbstractLSPDocumentFeatureSup
             return null;
         }
         // This method is called from ShowIntentionsPass inside a ReadAction.
-        // Use awaitWithCheckCanceled to cooperate with IntelliJ's threading model:
+        // The wait cooperates with IntelliJ's threading model:
         // when a WriteAction is requested, the progress indicator is cancelled
         // → ProcessCanceledException → ReadAction released → WriteAction proceeds.
         // IntelliJ reschedules the pass automatically.
         // See https://github.com/redhat-developer/lsp4ij/issues/1648
         if (future != null) {
             try {
-                awaitWithCheckCanceled(future);
+                if (!awaitUnlessWriteActionPending(future)) {
+                    // A write action waits for the read lock of the pass, which the IDE didn't cancel (#2017): give
+                    // way, as the EDT does, and the intention pass shows the code actions once they are loaded
+                    refreshWhenLoaded(future);
+                    return null;
+                }
             } catch (ProcessCanceledException e) {
                 throw e;
             } catch (CancellationException e) {
