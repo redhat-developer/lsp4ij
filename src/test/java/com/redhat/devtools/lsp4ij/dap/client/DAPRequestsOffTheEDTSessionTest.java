@@ -1,0 +1,331 @@
+/*******************************************************************************
+ * Copyright (c) 2026 Red Hat, Inc.
+ * Distributed under license by Red Hat, Inc. All rights reserved.
+ * This program is made available under the terms of the
+ * Eclipse Public License v2.0 which accompanies this distribution,
+ * and is available at https://www.eclipse.org/legal/epl-v20.html
+ *
+ * Contributors:
+ * Red Hat, Inc. - initial API and implementation
+ ******************************************************************************/
+package com.redhat.devtools.lsp4ij.dap.client;
+
+import com.intellij.execution.RunManager;
+import com.intellij.execution.configurations.ConfigurationType;
+import com.intellij.execution.executors.DefaultDebugExecutor;
+import com.intellij.execution.runners.ExecutionEnvironmentBuilder;
+import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.testFramework.HeavyPlatformTestCase;
+import com.intellij.testFramework.PlatformTestUtil;
+import com.intellij.util.concurrency.AppExecutorUtil;
+import com.intellij.xdebugger.XDebugSession;
+import com.intellij.xdebugger.XDebuggerManager;
+import com.intellij.xdebugger.frame.XSuspendContext;
+import com.redhat.devtools.lsp4ij.dap.DAPDebugProcess;
+import com.redhat.devtools.lsp4ij.dap.DebugMode;
+import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfiguration;
+import org.eclipse.lsp4j.debug.Capabilities;
+import org.eclipse.lsp4j.debug.ConfigurationDoneArguments;
+import org.eclipse.lsp4j.debug.ContinueArguments;
+import org.eclipse.lsp4j.debug.ContinueResponse;
+import org.eclipse.lsp4j.debug.DisconnectArguments;
+import org.eclipse.lsp4j.debug.InitializeRequestArguments;
+import org.eclipse.lsp4j.debug.NextArguments;
+import org.eclipse.lsp4j.debug.PauseArguments;
+import org.eclipse.lsp4j.debug.RestartFrameArguments;
+import org.eclipse.lsp4j.debug.ReverseContinueArguments;
+import org.eclipse.lsp4j.debug.Scope;
+import org.eclipse.lsp4j.debug.ScopesArguments;
+import org.eclipse.lsp4j.debug.ScopesResponse;
+import org.eclipse.lsp4j.debug.StackFrame;
+import org.eclipse.lsp4j.debug.StackTraceArguments;
+import org.eclipse.lsp4j.debug.StackTraceResponse;
+import org.eclipse.lsp4j.debug.StepBackArguments;
+import org.eclipse.lsp4j.debug.StepInArguments;
+import org.eclipse.lsp4j.debug.StepOutArguments;
+import org.eclipse.lsp4j.debug.StoppedEventArguments;
+import org.eclipse.lsp4j.debug.StoppedEventArgumentsReason;
+import org.eclipse.lsp4j.debug.Thread;
+import org.eclipse.lsp4j.debug.ThreadsResponse;
+import org.eclipse.lsp4j.debug.launch.DSPLauncher;
+import org.eclipse.lsp4j.debug.services.IDebugProtocolClient;
+import org.eclipse.lsp4j.debug.services.IDebugProtocolServer;
+import org.jetbrains.annotations.NotNull;
+
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import java.util.Queue;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+/**
+ * IntelliJ asks for Resume Program, the steps and Pause on the EDT, and so do the actions of LSP4IJ for Step Back,
+ * Reverse Continue and Drop Frame. Their DAP requests are sent off the EDT, since LSP4J writes a request on the thread
+ * which sends it, which a debug adapter that doesn't read its input would block (#2416). The requests of the client are
+ * kept in a queue here: each action returns with its request in the queue, unsent, and the request is sent once a
+ * thread of the application's pool runs it.
+ */
+public class DAPRequestsOffTheEDTSessionTest extends HeavyPlatformTestCase {
+
+    private static final int BOUND_SECONDS = 120;
+
+    private ActionServer server;
+    private XDebugSession session;
+
+    @Override
+    protected void tearDown() throws Exception {
+        try {
+            if (session != null && !session.isStopped()) {
+                session.stop();
+            }
+            if (server != null) {
+                server.close();
+            }
+        } finally {
+            super.tearDown();
+        }
+    }
+
+    public void testTheRequestsOfTheDebuggerActionsAreSentOffTheEDT() throws Exception {
+        debug();
+        var debugProcess = (DAPDebugProcess) session.getDebugProcess();
+        var client = ((DAPSuspendContext) session.getSuspendContext()).getClient();
+        Queue<Runnable> requests = new ConcurrentLinkedQueue<>();
+        client.setRequestExecutor(requests::add);
+        try {
+            assertSentOffTheEDT("next", requests, () -> session.stepOver(false));
+            assertSentOffTheEDT("stepIn", requests, () -> session.stepInto());
+            assertSentOffTheEDT("stepOut", requests, () -> session.stepOut());
+            assertSentOffTheEDT("stepBack", requests, () -> debugProcess.startStepBack(session.getSuspendContext()));
+            assertSentOffTheEDT("reverseContinue", requests,
+                    () -> debugProcess.startReverseContinue(session.getSuspendContext()));
+            assertSentOffTheEDT("restartFrame", requests,
+                    () -> debugProcess.getDropFrameHandler().drop(session.getCurrentStackFrame()));
+
+            // Resume Program: the program runs
+            session.resume();
+            send(requests);
+            PlatformTestUtil.waitWithEventsDispatching("the DAP server gets 'continue'",
+                    () -> server.requests.contains("continue"), BOUND_SECONDS);
+            assertFalse(session.isSuspended());
+
+            // Pause: the program stops
+            assertSentOffTheEDT("pause", requests, () -> session.pause());
+        } finally {
+            client.setRequestExecutor(AppExecutorUtil.getAppExecutorService());
+        }
+        assertEquals(List.of("next", "stepIn", "stepOut", "stepBack", "reverseContinue", "restartFrame", "continue", "pause"),
+                server.requests);
+    }
+
+    /**
+     * Runs the given action on the EDT, which must leave its request in the given queue, unsent, and then sends the
+     * request, and waits for the program to stop again.
+     */
+    private void assertSentOffTheEDT(@NotNull String request,
+                                     @NotNull Queue<Runnable> requests,
+                                     @NotNull Runnable action) {
+        assertTrue(ApplicationManager.getApplication().isDispatchThread());
+        XSuspendContext before = session.getSuspendContext();
+        int sent = server.requests.size();
+        action.run();
+        assertEquals("The EDT must leave '" + request + "' to another thread", 1, requests.size());
+        assertEquals("'" + request + "' must not be sent yet", sent, server.requests.size());
+        send(requests);
+        PlatformTestUtil.waitWithEventsDispatching("the DAP server gets '" + request + "' and the program stops again",
+                () -> server.requests.contains(request) && isStopped() && session.getSuspendContext() != before,
+                BOUND_SECONDS);
+    }
+
+    /**
+     * Sends the request in the given queue on a thread of the application's pool.
+     */
+    private static void send(@NotNull Queue<Runnable> requests) {
+        var request = requests.poll();
+        assertNotNull(request);
+        AppExecutorUtil.getAppExecutorService().execute(request);
+    }
+
+    /**
+     * Starts debugging, attached to a new {@link ActionServer}, and waits for the program to stop.
+     */
+    private void debug() throws Exception {
+        server = new ActionServer();
+        var type = Arrays.stream(ConfigurationType.CONFIGURATION_TYPE_EP.getExtensions())
+                .filter(t -> t.getId().equals("DAPConfiguration")).findFirst().orElseThrow();
+        var settings = RunManager.getInstance(getProject()).createConfiguration("actions", type.getConfigurationFactories()[0]);
+        var configuration = (DAPRunConfiguration) settings.getConfiguration();
+        configuration.setDebugMode(DebugMode.ATTACH);
+        configuration.setAttachAddress(InetAddress.getLoopbackAddress().getHostAddress());
+        configuration.setAttachPort(String.valueOf(server.getPort()));
+        configuration.setAttachConfiguration("{}");
+        // the debug process connects to the DAP server in the background, as it does outside tests
+        PlatformTestUtil.withSystemProperty("intellij.progress.task.ignoreHeadless", "true", () ->
+                ExecutionEnvironmentBuilder.create(getProject(), DefaultDebugExecutor.getDebugExecutorInstance(), configuration)
+                        .buildAndExecute());
+        PlatformTestUtil.waitWithEventsDispatching("the program stops", () -> {
+            // no session tab is selected in tests, so there is no current session
+            var sessions = XDebuggerManager.getInstance(getProject()).getDebugSessions();
+            session = sessions.length == 1 ? sessions[0] : null;
+            return isStopped();
+        }, BOUND_SECONDS);
+    }
+
+    private boolean isStopped() {
+        return session != null && session.isSuspended() && session.getCurrentStackFrame() instanceof DAPStackFrame;
+    }
+
+    /**
+     * A DAP server of a program with one thread, stopped in one frame, which stops again after each step, Step Back,
+     * Reverse Continue, restart of the frame and pause, and runs after 'continue'. It keeps the names of these requests,
+     * in the order it received them.
+     */
+    private static class ActionServer implements IDebugProtocolServer {
+
+        private final ServerSocket serverSocket;
+        private final List<String> requests = new CopyOnWriteArrayList<>();
+        private volatile IDebugProtocolClient client;
+
+        ActionServer() throws IOException {
+            this.serverSocket = new ServerSocket(0, 1, InetAddress.getLoopbackAddress());
+            var accept = new java.lang.Thread(() -> {
+                try {
+                    var socket = serverSocket.accept();
+                    var launcher = DSPLauncher.createServerLauncher(this, socket.getInputStream(), socket.getOutputStream());
+                    client = launcher.getRemoteProxy();
+                    launcher.startListening();
+                } catch (IOException e) {
+                    // closed by the test
+                }
+            }, "DAP server of the actions");
+            accept.setDaemon(true);
+            accept.start();
+        }
+
+        int getPort() {
+            return serverSocket.getLocalPort();
+        }
+
+        void close() throws IOException {
+            serverSocket.close();
+        }
+
+        @Override
+        public CompletableFuture<Capabilities> initialize(InitializeRequestArguments args) {
+            var capabilities = new Capabilities();
+            capabilities.setSupportsConfigurationDoneRequest(true);
+            capabilities.setSupportsStepBack(true);
+            capabilities.setSupportsRestartFrame(true);
+            return CompletableFuture.completedFuture(capabilities);
+        }
+
+        @Override
+        public CompletableFuture<Void> attach(Map<String, Object> args) {
+            return CompletableFuture.completedFuture(null).thenRun(() -> client.initialized());
+        }
+
+        @Override
+        public CompletableFuture<Void> configurationDone(ConfigurationDoneArguments args) {
+            return CompletableFuture.completedFuture(null).thenRun(() -> stop(StoppedEventArgumentsReason.PAUSE));
+        }
+
+        @Override
+        public CompletableFuture<Void> next(NextArguments args) {
+            return stopsAgain("next", StoppedEventArgumentsReason.STEP);
+        }
+
+        @Override
+        public CompletableFuture<Void> stepIn(StepInArguments args) {
+            return stopsAgain("stepIn", StoppedEventArgumentsReason.STEP);
+        }
+
+        @Override
+        public CompletableFuture<Void> stepOut(StepOutArguments args) {
+            return stopsAgain("stepOut", StoppedEventArgumentsReason.STEP);
+        }
+
+        @Override
+        public CompletableFuture<Void> stepBack(StepBackArguments args) {
+            return stopsAgain("stepBack", StoppedEventArgumentsReason.STEP);
+        }
+
+        @Override
+        public CompletableFuture<Void> reverseContinue(ReverseContinueArguments args) {
+            return stopsAgain("reverseContinue", StoppedEventArgumentsReason.BREAKPOINT);
+        }
+
+        @Override
+        public CompletableFuture<Void> restartFrame(RestartFrameArguments args) {
+            // The reason that DAP gives a restarted frame, which LSP4J has no constant for
+            return stopsAgain("restartFrame", "restart");
+        }
+
+        @Override
+        public CompletableFuture<Void> pause(PauseArguments args) {
+            return stopsAgain("pause", StoppedEventArgumentsReason.PAUSE);
+        }
+
+        @Override
+        public CompletableFuture<ContinueResponse> continue_(ContinueArguments args) {
+            requests.add("continue");
+            var response = new ContinueResponse();
+            response.setAllThreadsContinued(true);
+            return CompletableFuture.completedFuture(response);
+        }
+
+        /**
+         * Keeps the given request, and answers it, after which the program stops again with the given reason.
+         */
+        private CompletableFuture<Void> stopsAgain(@NotNull String request, @NotNull String reason) {
+            requests.add(request);
+            return CompletableFuture.completedFuture(null).thenRun(() -> stop(reason));
+        }
+
+        private void stop(String reason) {
+            var stopped = new StoppedEventArguments();
+            stopped.setReason(reason);
+            stopped.setThreadId(1);
+            stopped.setAllThreadsStopped(true);
+            client.stopped(stopped);
+        }
+
+        @Override
+        public CompletableFuture<ThreadsResponse> threads() {
+            var thread = new Thread();
+            thread.setId(1);
+            thread.setName("main");
+            var response = new ThreadsResponse();
+            response.setThreads(new Thread[]{thread});
+            return CompletableFuture.completedFuture(response);
+        }
+
+        @Override
+        public CompletableFuture<StackTraceResponse> stackTrace(StackTraceArguments args) {
+            var frame = new StackFrame();
+            frame.setId(7);
+            frame.setName("run");
+            frame.setLine(5);
+            var response = new StackTraceResponse();
+            response.setStackFrames(new StackFrame[]{frame});
+            response.setTotalFrames(1);
+            return CompletableFuture.completedFuture(response);
+        }
+
+        @Override
+        public CompletableFuture<ScopesResponse> scopes(ScopesArguments args) {
+            var response = new ScopesResponse();
+            response.setScopes(new Scope[0]);
+            return CompletableFuture.completedFuture(response);
+        }
+
+        @Override
+        public CompletableFuture<Void> disconnect(DisconnectArguments args) {
+            return CompletableFuture.completedFuture(null);
+        }
+    }
+}
