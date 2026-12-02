@@ -95,9 +95,13 @@ As you have selected `Ruby Debug` server, it will automatically populate the `At
 the program to the local files only with `localfs` or `localfsMap`, so without it no breakpoint is hit. For a program on
 another machine, use `localfsMap` instead.
 
+Leave `Start the debug adapter, and send it the attach request` unchecked: you start `rdbg` yourself in a terminal, and
+the configuration connects to it at the address and port.
+
 `Port input` is pre-filled with `$port`, which means that the `port` of the JSON configuration is used as the port.
 The configuration of the template has no `port`, so add the port of `rdbg` to it, `"port": 12345` for the command
-below. You can see on the right of the inputs the real value of the address and port.
+below. Until then, the dialog shows the error `Attach port is missing`. You can see on the right of the inputs the real
+value of the address and port.
 
 ![Attach fields preview](../images/ruby-rdbg/attach_fields_preview.png)
 
