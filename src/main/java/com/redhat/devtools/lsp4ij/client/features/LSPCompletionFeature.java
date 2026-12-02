@@ -287,6 +287,11 @@ public class LSPCompletionFeature extends AbstractLSPDocumentFeature {
 
     /**
      * Returns true if completion item must be resolved and false otherwise when completion item is applied.
+     * <p>
+     * When true, the insertion waits briefly for the 'completionItem/resolve' of the item, and uses its insert text and
+     * additional text edits, and applies the additional text edits of a later answer once it comes. When false, the
+     * item is inserted as the completion gave it, without its resolve: for a language server whose resolve brings only
+     * documentation, as the accepted item then needs nothing of it (#2434).
      *
      * @param item the completion item which is applied.
      * @param file the file.

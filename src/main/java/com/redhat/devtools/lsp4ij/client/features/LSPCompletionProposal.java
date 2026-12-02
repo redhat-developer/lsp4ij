@@ -110,6 +110,9 @@ public class LSPCompletionProposal extends LookupElement implements Pointer<LSPC
     // didn't answer in time: where the main edit of the item started, and the text before it then
     private @Nullable LateAdditionalTextEdits lateAdditionalTextEdits;
 
+    // Done once the additional text edits of a resolve which answered after the insertion are applied or dropped
+    private volatile @Nullable CompletableFuture<Void> lateAdditionalTextEditsDone;
+
     private record LateAdditionalTextEdits(@NotNull Position mainEditStart, int mainEditStartOffset,
                                            @NotNull CharSequence textBefore) {
     }
@@ -241,27 +244,53 @@ public class LSPCompletionProposal extends LookupElement implements Pointer<LSPC
         if (late == null || future == null) {
             return;
         }
-        future.thenAccept(resolved -> {
-            List<TextEdit> edits = resolved != null ? resolved.getAdditionalTextEdits() : null;
+        var done = new CompletableFuture<Void>();
+        lateAdditionalTextEditsDone = done;
+        future.whenComplete((resolved, error) -> {
+            List<TextEdit> edits = error == null && resolved != null ? resolved.getAdditionalTextEdits() : null;
             if (edits == null || edits.isEmpty()) {
+                done.complete(null);
                 return;
             }
             ApplicationManager.getApplication().invokeLater(() -> {
-                if (editor.isDisposed() || file.getProject().isDisposed()) {
-                    return;
+                try {
+                    applyLateAdditionalTextEdits(edits, late, document);
+                } finally {
+                    done.complete(null);
                 }
-                boolean beforeMainEdit = edits.stream().allMatch(edit -> !isAfter(edit.getRange().getEnd(), late.mainEditStart()));
-                boolean textBeforeUnchanged = document.getTextLength() >= late.mainEditStartOffset()
-                        && StringUtil.equals(document.getImmutableCharSequence().subSequence(0, late.mainEditStartOffset()), late.textBefore());
-                if (!beforeMainEdit || !textBeforeUnchanged) {
-                    LOGGER.debug("The additional text edits of a completion item resolved after its insertion are dropped: {}",
-                            !beforeMainEdit ? "one is after the main edit" : "the text before the main edit has changed");
-                    return;
-                }
-                WriteCommandAction.runWriteCommandAction(file.getProject(), "Additional Text Edits of Completion", null,
-                        () -> LSPIJUtils.applyEdits(editor, document, edits));
             }, ModalityState.defaultModalityState());
         });
+    }
+
+    /**
+     * Applies the given additional text edits, which a resolve brought after the insertion of the item, if each one
+     * ends before the main edit of the item, and the text before it hasn't changed since.
+     */
+    private void applyLateAdditionalTextEdits(@NotNull List<TextEdit> edits,
+                                              @NotNull LateAdditionalTextEdits late,
+                                              @NotNull Document document) {
+        if (editor.isDisposed() || file.getProject().isDisposed()) {
+            return;
+        }
+        boolean beforeMainEdit = edits.stream().allMatch(edit -> !isAfter(edit.getRange().getEnd(), late.mainEditStart()));
+        boolean textBeforeUnchanged = document.getTextLength() >= late.mainEditStartOffset()
+                && StringUtil.equals(document.getImmutableCharSequence().subSequence(0, late.mainEditStartOffset()), late.textBefore());
+        if (!beforeMainEdit || !textBeforeUnchanged) {
+            LOGGER.debug("The additional text edits of a completion item resolved after its insertion are dropped: {}",
+                    !beforeMainEdit ? "one is after the main edit" : "the text before the main edit has changed");
+            return;
+        }
+        WriteCommandAction.runWriteCommandAction(file.getProject(), "Additional Text Edits of Completion", null,
+                () -> LSPIJUtils.applyEdits(editor, document, edits));
+    }
+
+    /**
+     * Returns the future done once the additional text edits of a resolve which answered after the insertion of the
+     * item are applied or dropped, and null if the insertion left none to come.
+     */
+    @TestOnly
+    public @Nullable CompletableFuture<Void> getLateAdditionalTextEditsDone() {
+        return lateAdditionalTextEditsDone;
     }
 
     private static boolean isAfter(@NotNull Position position, @NotNull Position other) {
@@ -487,8 +516,10 @@ public class LSPCompletionProposal extends LookupElement implements Pointer<LSPC
             }
 
             List<TextEdit> additionalEdits = item.getAdditionalTextEdits();
-            if ((additionalEdits == null || additionalEdits.isEmpty()) && completionContext.isResolveCompletionSupported()) {
-                // The LSP completion item 'additionalEdits' is not filled, try to resolve it.
+            if ((additionalEdits == null || additionalEdits.isEmpty()) && completionContext.isResolveCompletionSupported()
+                    && completionFeature.shouldResolveOnApply(item, file)) {
+                // The LSP completion item 'additionalEdits' is not filled, try to resolve it, unless the client says
+                // that the item is inserted unresolved, as for a language server which resolves only documentation
                 CompletionItem resolved = getResolvedCompletionItemToApply();
                 if (resolved != null) {
                     additionalEdits = resolved.getAdditionalTextEdits();
