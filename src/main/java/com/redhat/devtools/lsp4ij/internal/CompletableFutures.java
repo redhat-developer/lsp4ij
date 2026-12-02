@@ -287,7 +287,9 @@ public class CompletableFutures {
      * IntelliJ cancels most read actions when a write action needs the lock, and {@link #awaitWithCheckCanceled(Future)}
      * then stops. A caller whose read action a write action doesn't cancel, such as a {@code GotoDeclarationHandler},
      * which IntelliJ calls in a plain read action under a modal progress, uses this wait instead: waiting there for the
-     * language server would keep the write action, and the UI with it, waiting for as long as the server takes.
+     * language server would keep the write action, and the UI with it, waiting for as long as the server takes. So do
+     * the highlighting passes and the completion, whose read actions IntelliJ cancels for a write action, but not
+     * always (#2017, #2018).
      *
      * @param future the future to wait.
      * @return true if the future is done, and false if a write action waits for the lock before it is.
