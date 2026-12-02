@@ -10,6 +10,8 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.features.workspaceSymbol;
 
+import org.eclipse.lsp4j.WorkspaceSymbolParams;
+import com.redhat.devtools.lsp4ij.features.progress.LSPWorkDoneProgress;
 import com.intellij.openapi.project.Project;
 import com.redhat.devtools.lsp4ij.LSPRequestConstants;
 import com.redhat.devtools.lsp4ij.LanguageServerItem;
@@ -108,7 +110,10 @@ public class LSPWorkspaceSymbolSupport extends AbstractLSPWorkspaceFeatureSuppor
                                                                                       @NotNull Duration answerTimeout,
                                                                                       @NotNull CancellationSupport cancellationSupport,
                                                                                       @NotNull Project project) {
-        var request = languageServer.getWorkspaceService().symbol(params);
+        // With a token of its own for its progress when the language server reports it (#2244)
+        var request = languageServer.getWorkspaceService().symbol(LSPWorkDoneProgress.withToken(
+                LSPWorkDoneProgress.isReported(languageServer.getServerCapabilities().getWorkspaceSymbolProvider()),
+                params, () -> new WorkspaceSymbolParams(params.getQuery())));
         // The project holds the request, not the support of a file, which the stop of the language server disposes: so
         // the stop cancels it, and the merge with the other language servers ends (#722)
         languageServer.getServerWrapper().cancelOnStop(languageServer.getServer(), request);
