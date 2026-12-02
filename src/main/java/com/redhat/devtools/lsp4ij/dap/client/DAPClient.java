@@ -61,6 +61,7 @@ import org.jetbrains.annotations.Nls;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.PropertyKey;
+import org.jetbrains.annotations.TestOnly;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -110,6 +111,9 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
      * completable future to achieve the same effect.)
      */
     private final ExecutorService threadPool = Executors.newCachedThreadPool();
+
+    // Sends the requests which resume the program, and 'pause', one at a time and in their order (#2416)
+    private volatile @NotNull Executor requestExecutor = AppExecutorUtil.createBoundedApplicationPoolExecutor("DAP Requests", 1);
 
     /**
      * Debug adapters are not supposed to send initialized event until after
@@ -1656,6 +1660,49 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
     }
 
     /**
+     * Sends the given request on a thread of the application's pool, after the requests which this method sent before:
+     * LSP4J writes a request to the connection on the thread which sends it, which a debug adapter that doesn't read its
+     * input blocks, and IntelliJ asks for Resume Program, the steps and Pause on the EDT (#2416). One request at a time,
+     * so that the debug adapter gets them in the order they were asked for, as a Resume Program and then a Pause.
+     *
+     * @param request sends the request.
+     * @param <T>     the type of the answer.
+     * @return the future of the answer of the debug adapter, which fails if the request can't be sent.
+     */
+    <T> CompletableFuture<T> sendInOrder(@NotNull Supplier<CompletableFuture<T>> request) {
+        return sendOn(requestExecutor, request);
+    }
+
+    /**
+     * Sends the given request on the given executor, rather than on the calling thread.
+     *
+     * @param executor the executor which sends the request.
+     * @param request  sends the request.
+     * @param <T>      the type of the answer.
+     * @return the future of the answer of the debug adapter, which fails if the request can't be sent.
+     */
+    static <T> CompletableFuture<T> sendOn(@NotNull Executor executor, @NotNull Supplier<CompletableFuture<T>> request) {
+        return CompletableFuture.supplyAsync(request, executor).thenCompose(Function.identity());
+    }
+
+    /**
+     * Returns the executor which {@link #sendInOrder} sends the requests on.
+     */
+    @NotNull Executor getRequestExecutor() {
+        return requestExecutor;
+    }
+
+    /**
+     * Sets the executor which {@link #sendInOrder} sends the requests on, so that a test can send them when it chooses.
+     *
+     * @param requestExecutor the executor.
+     */
+    @TestOnly
+    void setRequestExecutor(@NotNull Executor requestExecutor) {
+        this.requestExecutor = requestExecutor;
+    }
+
+    /**
      * Sends a request which runs the program forward from a stop, Resume Program or a step, which IntelliJ resumes the
      * session for before it asks the debug process to: the session shows the program running while the request is
      * sent. The execution epoch ends, and the threads which the request resumes show running, before it is sent
@@ -1680,7 +1727,7 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
         reverseResumed = false;
         var resuming = beforeResuming(threadId, singleThread);
         // Not async: a refusal is handled before the events which follow the answer, such as a 'stopped' event
-        return request.get().whenComplete((answer, error) -> {
+        return sendInOrder(request).whenComplete((answer, error) -> {
             if (error != null) {
                 runForwardRefused(resuming, context, getCause(error), failedKey);
             }
@@ -2041,7 +2088,7 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
         // The threads run once the debug adapter has accepted the request, right before the session resumes
         // (resumeWhenAnswered), which then no longer has this suspend context: a refused request leaves them stopped,
         // and a stop which came meanwhile is newer
-        var accepted = request.get().thenApply(response -> {
+        var accepted = sendInOrder(request).thenApply(response -> {
             // Checked in the update which writes the states, as a stop writes them once its execution epoch has ended:
             // a stop which comes between the check and the write makes the update try again, and keeps the thread
             // stopped, rather than show it running
@@ -2065,8 +2112,8 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
      * is: a 'stopped' event which the debug adapter sent before its answer, as DAP allows for 'reverseContinue',
      * suspends the session where the program stopped, and a 'continued' event resumed it. LSP4J handles the answer on
      * its own thread, after the events which came before it, unless the debug adapter answered before the thread which
-     * sent the request, such as the EDT, chained this to the request: that thread handles it then, maybe while another
-     * thread suspends the session at a stop which came before the answer. Resuming the session then would undo that
+     * sent the request ({@link #sendInOrder}) chained this to the request: that thread handles it then, maybe while
+     * another thread suspends the session at a stop which came before the answer. Resuming the session then would undo that
      * stop, and the session would wait as if the program ran.
      * <p>
      * The resume is a change of the session ({@link DAPSessionChanges}), as the suspension at a stop is, so that they
@@ -2140,7 +2187,7 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
         var requests = new ArrayList<CompletableFuture<Void>>();
         var server = debugProtocolServer;
         if (server != null) {
-            requests.add(pauseFirstThread(server));
+            requests.add(sendInOrder(() -> pauseFirstThread(server)));
         }
         for (DAPClient child : List.copyOf(childrenClient)) {
             requests.add(child.pause());

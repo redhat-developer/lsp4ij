@@ -23,6 +23,7 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
@@ -58,7 +59,7 @@ public class DAPDropFrameHandler implements XDropFrameHandler {
         // The values of the frames of this stop can't be set once the program resumes, unless the frame isn't restarted
         var client = dapFrame.getClient();
         int ended = client.endExecutionEpochBeforeResuming();
-        restartFrame(server, dapFrame.getFrameId(), session, client.getSessionChanges(), context,
+        restartFrame(server, dapFrame.getFrameId(), client.getRequestExecutor(), session, client.getSessionChanges(), context,
                 () -> client.stoppedOrContinuedSince(ended), error -> {
                     client.resumeRefused(ended);
                     debugProcess.print(DAPBundle.message("dap.frames.restart.failed", error.getMessage()), ConsoleViewContentType.ERROR_OUTPUT);
@@ -74,6 +75,8 @@ public class DAPDropFrameHandler implements XDropFrameHandler {
      *
      * @param server             the debug adapter.
      * @param frameId            the DAP frame to restart.
+     * @param executor           the executor which sends the request, rather than the calling thread, as the EDT
+     *                           (see {@link DAPClient#sendInOrder}).
      * @param session            the debug session.
      * @param sessionChanges     the changes of the debug session, which the resume is one of.
      * @param context            the suspend context of the session when the frame is restarted.
@@ -84,6 +87,7 @@ public class DAPDropFrameHandler implements XDropFrameHandler {
      */
     static CompletableFuture<@Nullable Void> restartFrame(@NotNull IDebugProtocolServer server,
                                                           int frameId,
+                                                          @NotNull Executor executor,
                                                           @NotNull XDebugSession session,
                                                           @NotNull DAPSessionChanges sessionChanges,
                                                           @Nullable XSuspendContext context,
@@ -91,7 +95,7 @@ public class DAPDropFrameHandler implements XDropFrameHandler {
                                                           @NotNull Consumer<Throwable> failed) {
         RestartFrameArguments args = new RestartFrameArguments();
         args.setFrameId(frameId);
-        return DAPClient.resumeWhenAnswered(server.restartFrame(args), session, sessionChanges, context,
-                stoppedOrContinued, failed);
+        return DAPClient.resumeWhenAnswered(DAPClient.sendOn(executor, () -> server.restartFrame(args)), session,
+                sessionChanges, context, stoppedOrContinued, failed);
     }
 }
