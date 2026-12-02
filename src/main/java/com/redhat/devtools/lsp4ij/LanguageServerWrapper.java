@@ -1437,8 +1437,11 @@ public class LanguageServerWrapper implements Disposable {
                     return;
                 }
                 scopedDocuments.remove(claim.uri());
+                // A tab of the file, or an editor outside a tab, as a preview, keeps it connected: the release of the
+                // last such editor disconnects it (DisconnectDocumentOnEditorReleaseListener)
                 if (connection.persistent || (!initialProject.isDisposed()
-                        && FileEditorManager.getInstance(initialProject).isFileOpen(file))) {
+                        && (FileEditorManager.getInstance(initialProject).isFileOpen(file)
+                        || LSPIJUtils.editorsForFile(file, initialProject).length > 0))) {
                     return;
                 }
                 disconnect(claim.uri(), false);

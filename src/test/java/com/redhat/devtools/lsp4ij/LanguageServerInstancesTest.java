@@ -468,30 +468,76 @@ public class LanguageServerInstancesTest extends LSPCodeInsightFixtureTestCase {
     public void testAMovedFileWhoseEditorClosesAsItIsAskedForAgainIsNotConnected() throws Exception {
         var file = file("a/one.per-folder");
         var virtualFile = file.getVirtualFile();
-        var bDirectory = file("b/other.per-folder").getVirtualFile().getParent();
+        var b = instanceOf(file("b/other.per-folder"));
+        var bDirectory = virtualFile.getParent().getParent().findChild("b");
+        assertNotNull(bDirectory);
+        Queue<Runnable> waiting = new ConcurrentLinkedQueue<>();
+        b.setConnectionExecutor(waiting::add);
         var editor = EditorFactory.getInstance().createEditor(LSPIJUtils.getDocument(virtualFile), myFixture.getProject());
         var released = false;
         try {
             moveAsTheFolderOfTheFileIsChosen(virtualFile, bDirectory);
-            // The instance of the new place answers its initialize only once the editor closed
-            var initialize = new CompletableFuture<Void>();
-            definition.initializeGate = initialize;
-
             assertEmpty(serversOf(file));
-            PlatformTestUtil.waitWithEventsDispatching("The file must be asked for again", () -> !definition.servers.isEmpty(), 10);
+            PlatformTestUtil.waitWithEventsDispatching("The file must be asked for again", () -> !waiting.isEmpty(), TIMEOUT);
+            var askedAgain = waiting.poll();
             EditorFactory.getInstance().releaseEditor(editor);
             released = true;
-            initialize.complete(null);
+            // The release of the last editor of the file counts as a close of it, on the EDT (#2341)
+            waitForTheEventsPostedBefore();
 
-            var server = definition.servers.get(0);
-            PlatformTestUtil.waitWithEventsDispatching("The file must be closed again, as its editor closed", () -> server
-                    .getTextDocumentService().getOpenCloseNotifications().stream().anyMatch(notification -> !notification.open()), 10);
-            assertTrue(instances().stream().noneMatch(instance -> instance.isConnectedTo(instance.toUri(virtualFile))));
+            // So the connection asked for before the release doesn't connect the file
+            askedAgain.run();
+            var uri = b.toUri(virtualFile);
+            assertFalse("The file must not be connected, as its editor closed", b.isConnectedTo(uri));
+            waitForTheEventsPostedBefore();
+            assertFalse(b.isConnectedTo(uri));
         } finally {
+            b.setConnectionExecutor(AppExecutorUtil.getAppExecutorService());
             if (!released) {
                 EditorFactory.getInstance().releaseEditor(editor);
             }
         }
+    }
+
+    public void testAMovedFileWhoseEditorClosesOnceItIsConnectedAgainIsDisconnected() throws Exception {
+        var file = file("a/one.per-folder");
+        var virtualFile = file.getVirtualFile();
+        var b = instanceOf(file("b/other.per-folder"));
+        var bDirectory = virtualFile.getParent().getParent().findChild("b");
+        assertNotNull(bDirectory);
+        Queue<Runnable> waiting = new ConcurrentLinkedQueue<>();
+        b.setConnectionExecutor(waiting::add);
+        var editor = EditorFactory.getInstance().createEditor(LSPIJUtils.getDocument(virtualFile), myFixture.getProject());
+        var released = false;
+        try {
+            moveAsTheFolderOfTheFileIsChosen(virtualFile, bDirectory);
+            assertEmpty(serversOf(file));
+            PlatformTestUtil.waitWithEventsDispatching("The file must be asked for again", () -> !waiting.isEmpty(), TIMEOUT);
+            waiting.poll().run();
+            var uri = b.toUri(virtualFile);
+            assertTrue("The editor of the file must keep it connected at its new place", b.isConnectedTo(uri));
+            waitForTheEventsPostedBefore();
+            assertTrue(b.isConnectedTo(uri));
+
+            EditorFactory.getInstance().releaseEditor(editor);
+            released = true;
+            PlatformTestUtil.waitWithEventsDispatching("The file must be disconnected, as its editor closed",
+                    () -> !b.isConnectedTo(uri), TIMEOUT);
+        } finally {
+            b.setConnectionExecutor(AppExecutorUtil.getAppExecutorService());
+            if (!released) {
+                EditorFactory.getInstance().releaseEditor(editor);
+            }
+        }
+    }
+
+    /**
+     * Waits until the EDT has run what was posted to it before.
+     */
+    private static void waitForTheEventsPostedBefore() {
+        var dispatched = new AtomicBoolean();
+        ApplicationManager.getApplication().invokeLater(() -> dispatched.set(true), ModalityState.any());
+        PlatformTestUtil.waitWithEventsDispatching("The EDT must run the events posted before", dispatched::get, TIMEOUT);
     }
 
     public void testAnOperationKeepsTheDocumentThatItConnectedInAScopeAfterTheEditorOfAFileAskedForAgainClosed()

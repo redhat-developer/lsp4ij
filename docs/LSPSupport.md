@@ -26,6 +26,11 @@ Current state of [Text Document Synchronization](https://microsoft.github.io/lan
  * ✅ [textDocument/didSave](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_didSave).
  * ✅ [textDocument/willSave](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_willSave) (see [implementation details](#will-save))
  * ✅ [textDocument/willSaveWaitUntil](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_willSaveWaitUntil) (see [implementation details](#will-save))
+
+A file is opened on its language servers (`textDocument/didOpen`) when a feature first asks them about it, as when its
+editor tab is selected, and closed (`textDocument/didClose`) when its last tab closes. A file that only an editor outside a
+tab shows, as the diff viewer, the preview of **Find in Files** or of the usages, or a popup such as **Quick Definition**,
+is closed once the last of these editors closes, unless a tab shows it.
  
 Notebooks are not supported.
  
