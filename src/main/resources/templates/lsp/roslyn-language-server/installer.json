@@ -1,0 +1,56 @@
+{
+  "id": "roslyn-language-server",
+  "name": "Roslyn Language Server",
+  "executeOnStartServer": false,
+  "properties": {
+    "serverDist": "$USER_HOME$/.lsp4ij/lsp/roslyn-language-server"
+  },
+  "check": {
+    "exec": {
+      "name": "Check the .NET SDK 10 or later",
+      "command": "dotnet --list-sdks",
+      "outputMatches": "(?m)^[1-9]\\d+\\.\\d+\\.\\d+\\s",
+      "onSuccess": {
+        "fileExists": {
+          "name": "Check if Roslyn Language Server is installed",
+          "file": {
+            "windows": "${serverDist}/roslyn-language-server.exe",
+            "default": "${serverDist}/roslyn-language-server"
+          }
+        }
+      }
+    }
+  },
+  "run": {
+    "exec": {
+      "name": "Check the .NET SDK 10 or later",
+      "command": "dotnet --list-sdks",
+      "outputMatches": "(?m)^[1-9]\\d+\\.\\d+\\.\\d+\\s",
+      "onSuccess": {
+        "exec": {
+          "name": "Install Roslyn Language Server",
+          "command": "dotnet tool install roslyn-language-server --tool-path \"${serverDist}\" --prerelease",
+          "onSuccess": {
+            "configureServer": {
+              "name": "Configure Roslyn Language Server command",
+              "command": {
+                "windows": "\"${serverDist}/roslyn-language-server.exe\" --stdio --autoLoadProjects --telemetryLevel off",
+                "default": "\"${serverDist}/roslyn-language-server\" --stdio --autoLoadProjects --telemetryLevel off"
+              },
+              "update": true
+            }
+          }
+        }
+      },
+      "onFail": {
+        "showMessage": {
+          "name": ".NET SDK 10 or later not found",
+          "content": [
+            "The Roslyn Language Server needs the <a href=\"https://dotnet.microsoft.com/download\">.NET SDK</a> 10 or later to be installed, to run and to load C# projects, and the installer found none.",
+            "Install the .NET SDK 10 or later, make sure that <code>dotnet</code> is in your PATH, then restart your IDE."
+          ]
+        }
+      }
+    }
+  }
+}

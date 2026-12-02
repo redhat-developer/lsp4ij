@@ -47,4 +47,4 @@ uncheck `Start the debug adapter, and send it the attach request`: the `Port` of
 ## Language Support
 
 If you need language support for C# (completion, validation, etc.), you can
-[configure OmniSharp](../../user-defined-ls/omnisharp-roslyn.md).
+[configure the Roslyn Language Server](../../user-defined-ls/roslyn-language-server.md).
