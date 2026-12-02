@@ -371,6 +371,20 @@ A DAP server may announce the capability only once the program runs, as CodeLLDB
 Linux. rdbg, the Ruby debugger, steps back once `record on` is typed in the Debug console. When the DAP server refuses,
 the console shows why, and the program stays stopped where it was.
 
+### Jump to cursor
+
+When the DAP server supports the
+[gotoTargets](https://microsoft.github.io/debug-adapter-protocol//specification.html#Requests_GotoTargets) and
+[goto](https://microsoft.github.io/debug-adapter-protocol//specification.html#Requests_Goto) requests
+(`supportsGotoTargetsRequest`), as debugpy and CodeLLDB do, `Jump to Cursor` follows `Run to Cursor` in the context
+menu of the editor and in the `Run | Debugging Actions` menu. While the program is stopped, it makes the current thread
+go on at the line of the caret, without running the code in between, as VS Code's `Jump to Cursor` does: a line can be
+skipped, or run again, without a restart. `Run to Cursor` runs the code in between, and only forward.
+
+When the line has several targets, a popup lets you choose one by its label. When it has none, a balloon says so. When
+the DAP server refuses, as debugpy does for some lines, the console shows why, and the program stays stopped where it
+was. It has no default shortcut: you can assign one in `Settings | Keymap`.
+
 ### Terminate a thread
 
 When the DAP server supports the

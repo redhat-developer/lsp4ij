@@ -1370,6 +1370,13 @@
                 icon="AllIcons.Actions.Play_back">
             <add-to-group group-id="DebuggingActionsGroup" anchor="after" relative-to-action="DAP.StepBack"/>
         </action>
+        <!-- After Run to Cursor, in the context menu of the editor and in Run | Debugging Actions. No default shortcut, as
+             for Step Back. -->
+        <action id="DAP.JumpToCursor"
+                class="com.redhat.devtools.lsp4ij.dap.stepping.DAPJumpToCursorAction">
+            <add-to-group group-id="EditorPopupMenuDebug" anchor="after" relative-to-action="ForceRunToCursor"/>
+            <add-to-group group-id="DebuggingActionsGroup" anchor="after" relative-to-action="ForceRunToCursor"/>
+        </action>
     </actions>
 
 </idea-plugin>

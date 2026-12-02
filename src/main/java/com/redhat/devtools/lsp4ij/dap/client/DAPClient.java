@@ -1915,8 +1915,8 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
             return CompletableFuture.completedFuture(null);
         }
         var singleThread = singleThreadStep();
-        return runBackwards(threadId, singleThread, () -> stepBack(server, threadId, granularity, singleThread),
-                "dap.stepping.stepBack.failed");
+        return resumeWhenAccepted(threadId, singleThread, true,
+                () -> stepBack(server, threadId, granularity, singleThread), "dap.stepping.stepBack.failed");
     }
 
     /**
@@ -1954,8 +1954,8 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
             return CompletableFuture.completedFuture(null);
         }
         var singleThread = singleThreadStep();
-        return runBackwards(threadId, singleThread, () -> reverseContinue(server, threadId, singleThread),
-                "dap.stepping.reverseContinue.failed");
+        return resumeWhenAccepted(threadId, singleThread, true,
+                () -> reverseContinue(server, threadId, singleThread), "dap.stepping.reverseContinue.failed");
     }
 
     /**
@@ -1976,24 +1976,64 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
     }
 
     /**
-     * Sends a request which runs the program backwards, which IntelliJ doesn't resume the session for as it does for
-     * its own steps. The execution epoch ends before the request is sent, as for a step, and is the current one again
-     * when the debug adapter refuses. The threads show running once the debug adapter has accepted the request.
+     * Makes the given thread go on at the given target of {@link #getGotoTargets(Source, int, Integer)} with 'goto',
+     * Jump to Cursor (#2111), when the debug adapter supports it (supportsGotoTargetsRequest). The code between the stop
+     * and the target doesn't run. Once the debug adapter has answered, the session shows the thread running, as after a
+     * step, until the 'stopped' event with the reason 'goto' which follows suspends it at the target. When the debug
+     * adapter refuses, as debugpy does for some targets, the console says why and the session stays suspended where it
+     * was.
      *
-     * @param threadId     the thread of the stop which the program runs backwards from.
-     * @param singleThread the 'singleThread' of the request.
+     * @param threadId the thread which goes on at the target.
+     * @param targetId the id of the target.
+     * @return the future, completed once the debug adapter has answered.
+     */
+    public CompletableFuture<@Nullable Void> goTo(int threadId, int targetId) {
+        var server = debugProtocolServer;
+        if (server == null) {
+            return CompletableFuture.completedFuture(null);
+        }
+        // Only that thread goes on, and forward
+        return resumeWhenAccepted(threadId, Boolean.TRUE, false, () -> goTo(server, threadId, targetId),
+                "dap.stepping.jumpToCursor.failed");
+    }
+
+    /**
+     * Sends 'goto', Jump to Cursor, for the given thread and target.
+     *
+     * @param server   the DAP server.
+     * @param threadId the thread which goes on at the target.
+     * @param targetId the id of the target.
+     * @return the future of the answer of the DAP server.
+     */
+    static CompletableFuture<Void> goTo(@NotNull IDebugProtocolServer server, int threadId, int targetId) {
+        GotoArguments args = new GotoArguments();
+        args.setThreadId(threadId);
+        args.setTargetId(targetId);
+        return server.goto_(args);
+    }
+
+    /**
+     * Sends a request which resumes the program from a stop, and which IntelliJ doesn't resume the session for as it
+     * does for its own steps, such as one which runs the program backwards or makes a thread go on elsewhere. The
+     * execution epoch ends before the request is sent, as for a step, and is the current one again when the debug
+     * adapter refuses. The threads show running once the debug adapter has accepted the request.
+     *
+     * @param threadId     the thread of the stop which the program resumes from.
+     * @param singleThread the 'singleThread' of the request, true when only the given thread goes on.
+     * @param reverse      true if the request runs the program backwards.
      * @param request      sends the request.
      * @param failedKey    the message which the console shows when the debug adapter refuses, with its reason.
      * @return the future, completed once the debug adapter has answered.
      */
-    private CompletableFuture<@Nullable Void> runBackwards(int threadId,
-                                                           @Nullable Boolean singleThread,
-                                                           @NotNull Supplier<CompletableFuture<Void>> request,
-                                                           @NotNull @PropertyKey(resourceBundle = DAPBundle.BUNDLE) String failedKey) {
+    private CompletableFuture<@Nullable Void> resumeWhenAccepted(int threadId,
+                                                                 @Nullable Boolean singleThread,
+                                                                 boolean reverse,
+                                                                 @NotNull Supplier<CompletableFuture<Void>> request,
+                                                                 @NotNull @PropertyKey(resourceBundle = DAPBundle.BUNDLE) String failedKey) {
         var session = getSession();
         var context = session.getSuspendContext();
         singleThreadResumed = singleThread != null;
-        reverseResumed = true;
+        reverseResumed = reverse;
         int ended = executionEpoch.endBeforeResuming();
         // The 'stopped' event, which a debug adapter may send before its answer, ends the execution epoch as it
         // arrives, before the stop has a suspend context
@@ -2653,6 +2693,56 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
      */
     public boolean isSupportsBreakpointLocationsRequest() {
         return Boolean.TRUE.equals(getCapabilities().getSupportsBreakpointLocationsRequest());
+    }
+
+    /**
+     * Returns true if the DAP server supports the 'gotoTargets' and 'goto' requests, Jump to Cursor
+     * (supportsGotoTargetsRequest), as its capabilities say now.
+     *
+     * @return true if the DAP server supports the 'gotoTargets' and 'goto' requests and false otherwise.
+     */
+    public boolean isSupportsGotoTargetsRequest() {
+        return Boolean.TRUE.equals(getCapabilities().getSupportsGotoTargetsRequest());
+    }
+
+    /**
+     * Returns true if the DAP server of this session, or that of a child session started with 'startDebugging',
+     * supports the 'gotoTargets' and 'goto' requests, and false otherwise.
+     *
+     * @return true if the DAP server of this session, or that of a child session, supports Jump to Cursor, and false
+     * otherwise.
+     */
+    public boolean isSupportsGotoTargetsRequestInSessions() {
+        if (isSupportsGotoTargetsRequest()) {
+            return true;
+        }
+        for (DAPClient child : List.copyOf(childrenClient)) {
+            if (child.isSupportsGotoTargetsRequestInSessions()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Returns the targets of the given location which a thread can go on at, with the 'gotoTargets' request (#2111).
+     *
+     * @param source the source.
+     * @param line   the line, 1-based.
+     * @param column the column, 1-based, or null for the whole line.
+     * @return the future of the targets, empty when the DAP server gives none or doesn't support the request.
+     */
+    public @NotNull CompletableFuture<GotoTarget @NotNull []> getGotoTargets(@NotNull Source source, int line, @Nullable Integer column) {
+        var server = getDebugProtocolServer();
+        if (server == null || !isSupportsGotoTargetsRequest()) {
+            return CompletableFuture.completedFuture(new GotoTarget[0]);
+        }
+        var args = new GotoTargetsArguments();
+        args.setSource(source);
+        args.setLine(line);
+        args.setColumn(column);
+        return server.gotoTargets(args).thenApply(response -> response != null && response.getTargets() != null
+                ? response.getTargets() : new GotoTarget[0]);
     }
 
     /**
