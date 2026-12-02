@@ -1,6 +1,6 @@
 {
-  "id": "debugpy",
-  "name": "Install and verify debugpy DAP Server",
+  "id": "python-debugpy",
+  "name": "debugpy",
   "check": {
     "exec": {
       "name": "Check if debugpy is installed",
@@ -16,7 +16,10 @@
     "exec": {
       "name": "Install 'debugpy'",
       "ignoreStderr": true,
-      "command": "pip install debugpy"
+      "command": {
+        "windows": "python -m pip install debugpy",
+        "default": "python3 -m pip install debugpy"
+      }
     }
   }
 }

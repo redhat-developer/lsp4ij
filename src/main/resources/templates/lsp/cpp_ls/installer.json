@@ -1,5 +1,5 @@
 {
-  "id": "cpp_ls-installer",
+  "id": "cpp_ls",
   "name": "cpp_ls",
   "executeOnStartServer": false,
   "properties": {

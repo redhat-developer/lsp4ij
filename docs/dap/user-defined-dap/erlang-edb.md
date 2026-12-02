@@ -44,10 +44,27 @@ doesn't install the DAP server.
 
 ## Attach to a running node
 
-edb attaches to a running node with an `attach` request, which it gets from the DAP server that the IDE started over
-its standard input and output. LSP4IJ's `Attach` debug mode instead connects to a DAP server which already runs, at an
-address and a port, and starts none, so the template has no attach configuration. To debug a node, launch it from the
-debug session, as `Launch rebar3 shell` does.
+edb attaches to a running node with an `attach` request. The template's `Attach to node mynode@localhost` configuration
+starts edb, as a launch does, and sends it that request: the template checks `Start the debug adapter, and send it the
+attach request` in the `Attach` tab (see [Attach](../UserGuide.md#attach)).
+
+1. Start the node with debugging support, the `+D` flag, a name and a cookie, for instance:
+
+   ```bash
+   erl -sname mynode@localhost -setcookie mycookie +D
+   ```
+
+   or `rebar3 shell --sname mynode@localhost --setcookie mycookie` with `+D` in `ERL_FLAGS`.
+
+2. In the `Attach` tab of the `Configuration` tab, set the `node` and the `cookie` of the `DAP parameters (JSON)` to
+   those of the node. `cwd`, `${workspaceFolder}`, is the folder from which edb resolves the node's relative source
+   files.
+
+3. Debug the configuration: edb attaches to the node and pauses it. Stopping the session detaches edb, and the node keeps
+   running.
+
+See the [DAP guide of edb](https://github.com/WhatsApp/edb/blob/main/docs/DAP.md#attaching-to-a-node) for the other
+attach parameters.
 
 ## Language Support
 

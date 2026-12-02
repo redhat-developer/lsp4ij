@@ -13,6 +13,8 @@ package com.redhat.devtools.lsp4ij.server.definition.launching;
 import com.intellij.execution.configurations.GeneralCommandLine;
 import com.intellij.execution.configurations.PathEnvironmentVariableUtil;
 import com.intellij.execution.util.ProgramParametersUtil;
+import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.components.PathMacroManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.project.ProjectManager;
 import com.intellij.openapi.util.SystemInfo;
@@ -285,6 +287,20 @@ public class CommandUtils {
     public static String resolveCommandLine(@NotNull String commandLine, @Nullable Project project) {
         var nonNullProject = project!= null ? project : ProjectManager.getInstance().getDefaultProject();
         return ProgramParametersUtil.expandPathAndMacros(commandLine, null, nonNullProject);
+    }
+
+    /**
+     * Returns the given command line or path with the paths of the application's path macros written as those macros,
+     * as {@code $USER_HOME$} for the user's home, also inside a longer text: as the storage of the application saves
+     * it. The storage expands the path macros of the settings when it loads them, so that a command which an installer
+     * gave as {@code "$USER_HOME$/.lsp4ij/lsp/clangd/bin/clangd"} would show, and export, with the path of the user's
+     * home; {@link #resolveCommandLine(String, Project)} expands the macros again when the server starts.
+     *
+     * @param text the command line or path, or null.
+     * @return the given command line or path with the paths of the application's path macros written as those macros.
+     */
+    public static @Nullable String collapsePathMacros(@Nullable String text) {
+        return text != null ? PathMacroManager.getInstance(ApplicationManager.getApplication()).collapsePath(text, true) : null;
     }
 
 }

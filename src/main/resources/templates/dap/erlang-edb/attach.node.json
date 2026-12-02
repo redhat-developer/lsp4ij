@@ -1,0 +1,10 @@
+{
+  "type": "erlang-edb",
+  "request": "attach",
+  "name": "Attach to node mynode@localhost",
+  "config": {
+    "node": "mynode@localhost",
+    "cookie": "mycookie",
+    "cwd": "${workspaceFolder}"
+  }
+}

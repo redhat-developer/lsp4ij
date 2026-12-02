@@ -124,7 +124,7 @@ public abstract class ProcessStreamConnectionProvider implements StreamConnectio
     @Override
     public @Nullable Long getPid() {
         final Process p = process;
-        return p == null ? null : p.pid();
+        return ProcessDataProvider.pidOf(p);
     }
 
     @Override

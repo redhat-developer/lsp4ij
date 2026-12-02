@@ -19,6 +19,8 @@ import com.intellij.openapi.fileTypes.FileType;
 import com.intellij.openapi.fileTypes.PlainTextFileType;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vfs.VirtualFile;
+import com.redhat.devtools.lsp4ij.dap.DebugMode;
+import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfigurationOptions;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.junit.Assert;
@@ -36,7 +38,11 @@ public class DebugAdapterDescriptorTest {
 
     private static class TestDescriptor extends DebugAdapterDescriptor {
         public TestDescriptor() {
-            super(new RunConfigurationOptions(), new ExecutionEnvironment(), null);
+            this(new RunConfigurationOptions());
+        }
+
+        public TestDescriptor(@NotNull RunConfigurationOptions options) {
+            super(options, new ExecutionEnvironment(), null);
         }
 
         @Override
@@ -173,5 +179,21 @@ public class DebugAdapterDescriptorTest {
     public void testCreateStartServerCommandLineThrowsOnBlankCommand() throws Exception {
         TestDescriptor descriptor = new TestDescriptor();
         descriptor.createStartServerCommandLine(null, "   ", Collections.emptyMap(), false);
+    }
+
+    @Test
+    public void testAnAttachThatStartsTheDebugAdapterConnectsToItAsALaunchDoes() {
+        var options = new DAPRunConfigurationOptions();
+        options.setAttachAddress("localhost");
+        options.setAttachPort("5678");
+        Assert.assertFalse(new TestDescriptor(options).isServerStartedForAttach());
+        Assert.assertEquals("an attach connects to the attach port", Integer.valueOf(5678),
+                new TestDescriptor(options).getServerReadyConfig(DebugMode.ATTACH).getPort());
+
+        options.setAttachStartServer(true);
+        var descriptor = new TestDescriptor(options);
+        Assert.assertTrue(descriptor.isServerStartedForAttach());
+        Assert.assertNull("an attach that starts the debug adapter talks to it as a launch does, not at the attach port",
+                descriptor.getServerReadyConfig(DebugMode.ATTACH).getPort());
     }
 }

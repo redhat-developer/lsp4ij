@@ -1,6 +1,6 @@
 {
   "id": "go-delve",
-  "name": "Install and verify go-delve DAP Server",
+  "name": "Delve",
   "check": {
     "exec": {
       "name": "Trying current command",

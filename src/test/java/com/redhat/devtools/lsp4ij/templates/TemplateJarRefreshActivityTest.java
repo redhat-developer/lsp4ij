@@ -139,8 +139,14 @@ public class TemplateJarRefreshActivityTest extends BasePlatformTestCase {
     /**
      * Writes the JAR with a template.json in each of the given template directories, and with a modification time of
      * its own, as each build of a JAR has.
+     * <p>
+     * The first build is looked up in the VFS, as the IDE knows the JAR from which it read the templates at its
+     * previous start. Without a refresh, the VFS doesn't find a file that it hasn't seen yet in a directory that it
+     * has already listed: once another test of the JVM has listed the temp directory, the lookups of
+     * {@link #assertTemplates} wouldn't find the JAR's directory.
      */
     private void build(int build, String... templates) throws IOException {
+        boolean first = Files.notExists(jar);
         try (var zip = new ZipOutputStream(Files.newOutputStream(jar))) {
             zip.putNextEntry(new ZipEntry("templates/"));
             zip.putNextEntry(new ZipEntry("templates/lsp/"));
@@ -151,6 +157,9 @@ public class TemplateJarRefreshActivityTest extends BasePlatformTestCase {
             }
         }
         Files.setLastModifiedTime(jar, FileTime.fromMillis(1_700_000_000_000L + build * 60_000L));
+        if (first) {
+            assertNotNull(LocalFileSystem.getInstance().refreshAndFindFileByNioFile(jar));
+        }
     }
 
     /**

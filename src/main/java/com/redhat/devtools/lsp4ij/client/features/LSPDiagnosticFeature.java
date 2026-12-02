@@ -333,9 +333,12 @@ public class LSPDiagnosticFeature extends AbstractLSPDocumentFeature {
     }
 
     /**
-     * Returns true if the given file can report problem in the Project View and false otherwise.
+     * Returns true if the errors of the given file are reported in the Project View, which marks the file as a problem
+     * file, and in the Problems window's Project Errors, which lists them, and false otherwise. It is asked at each
+     * update of the file's diagnostics.
      * @param file the file or null otherwise
-     * @return true if the given file can report problem in the Project View and false otherwise.
+     * @return true if the errors of the given file are reported in the Project View and in Project Errors, and false
+     * otherwise.
      */
     public boolean canReportProblem(@NotNull VirtualFile file) {
         return true;

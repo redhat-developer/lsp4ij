@@ -1,0 +1,24 @@
+{
+  "id": "roslyn-language-server",
+  "name": "C# Language Server (Roslyn)",
+  "programArgs": {
+    "default": "\"$USER_HOME$/.lsp4ij/lsp/roslyn-language-server/roslyn-language-server\" --stdio --autoLoadProjects --telemetryLevel off",
+    "windows": "\"$USER_HOME$/.lsp4ij/lsp/roslyn-language-server/roslyn-language-server.exe\" --stdio --autoLoadProjects --telemetryLevel off"
+  },
+  "transports": [
+    {
+      "mode": "stdio"
+    }
+  ],
+  "expandConfiguration": true,
+  "fileTypeMappings": [
+    {
+      "fileType": {
+        "patterns": [
+          "*.cs"
+        ]
+      },
+      "languageId": "csharp"
+    }
+  ]
+}

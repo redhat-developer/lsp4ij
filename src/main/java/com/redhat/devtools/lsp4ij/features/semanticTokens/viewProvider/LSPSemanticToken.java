@@ -53,6 +53,7 @@ class LSPSemanticToken {
                     SemanticTokenTypes.Function,
                     SemanticTokenTypes.Method,
                     SemanticTokenTypes.Macro,
+                    SemanticTokenTypes.Keyword,
                     SemanticTokenTypes.Modifier,
                     SemanticTokenTypes.Comment,
                     SemanticTokenTypes.String,
@@ -237,9 +238,13 @@ class LSPSemanticToken {
             else if (KEYWORD_TOKEN_TYPES.contains(tokenType)) {
                 return LSPSemanticTokenElementType.KEYWORD;
             }
-            // Other, e.g., string/numeric literal, comment, operator, etc.
+            // Other, e.g., string/numeric literal, comment, operator, etc., a custom type as its standard type
             else {
-                return switch (tokenType) {
+                LSPSemanticTokenType customType = LSPSemanticTokenTypes.valueOf(tokenType);
+                String standardType = customType != null && customType.getInheritFrom() != null
+                        ? customType.getInheritFrom()
+                        : tokenType;
+                return switch (standardType) {
                     case SemanticTokenTypes.Comment -> LSPSemanticTokenElementType.COMMENT;
                     case SemanticTokenTypes.String -> LSPSemanticTokenElementType.STRING;
                     case SemanticTokenTypes.Number -> LSPSemanticTokenElementType.NUMBER;

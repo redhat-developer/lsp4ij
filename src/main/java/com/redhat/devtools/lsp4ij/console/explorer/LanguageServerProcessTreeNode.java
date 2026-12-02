@@ -97,8 +97,22 @@ public class LanguageServerProcessTreeNode extends DefaultMutableTreeNode {
     void refresh() {
         displayName = getDisplayName(serverStatus);
         this.setUserObject(displayName);
-        treeModel.nodeChanged(this);
         TreeNode parent = getParent();
+        if (parent instanceof LanguageServerTreeNode serverNode) {
+            // Under the monitor of the language server node, which an insertion of a process node takes, so that no
+            // insertion comes between the check and the notifications
+            synchronized (serverNode) {
+                if (serverNode.isInsertionPending()) {
+                    // The tree doesn't know the children of the language server node yet, which it reads again soon: a
+                    // change notified now would name a child by an index that the tree doesn't have (#2381)
+                    return;
+                }
+                treeModel.nodeChanged(this);
+                treeModel.nodeChanged(serverNode);
+            }
+            return;
+        }
+        treeModel.nodeChanged(this);
         if (parent != null) {
             treeModel.nodeChanged(parent);
         }

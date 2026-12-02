@@ -23,6 +23,7 @@ import org.eclipse.lsp4j.DocumentSymbol;
 import org.eclipse.lsp4j.DocumentSymbolParams;
 import org.eclipse.lsp4j.SymbolInformation;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.VisibleForTesting;
 
 import java.util.Collections;
 import java.util.List;
@@ -103,10 +104,16 @@ public class LSPDocumentSymbolSupport extends AbstractLSPDocumentFeatureSupport<
                 });
     }
 
-    private static DocumentSymbol convertToDocumentSymbol(SymbolInformation symbolInformation) {
+    @VisibleForTesting
+    static DocumentSymbol convertToDocumentSymbol(SymbolInformation symbolInformation) {
         var name = symbolInformation.getName();
         var kind = symbolInformation.getKind();
         var range = symbolInformation.getLocation().getRange();
-        return new DocumentSymbol(name, kind, range, range);
+        var documentSymbol = new DocumentSymbol(name, kind, range, range);
+        // A deprecated symbol stays deprecated, see LSPDocumentSymbolFeature#isDeprecated. The boolean is deprecated
+        // since LSP 3.16, in favour of the tags, which LSP4J 1.0 has
+        documentSymbol.setTags(symbolInformation.getTags());
+        documentSymbol.setDeprecated(symbolInformation.getDeprecated());
+        return documentSymbol;
     }
 }

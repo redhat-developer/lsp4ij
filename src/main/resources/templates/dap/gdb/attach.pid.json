@@ -1,0 +1,6 @@
+{
+  "type": "gdb",
+  "request": "attach",
+  "name": "Attach to a process",
+  "pid": 12345
+}

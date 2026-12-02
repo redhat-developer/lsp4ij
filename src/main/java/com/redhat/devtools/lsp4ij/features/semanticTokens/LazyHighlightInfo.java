@@ -11,17 +11,42 @@
 package com.redhat.devtools.lsp4ij.features.semanticTokens;
 
 import com.intellij.codeInsight.daemon.impl.HighlightInfo;
+import com.intellij.openapi.editor.colors.CodeInsightColors;
 import com.intellij.openapi.editor.colors.TextAttributesKey;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import static com.intellij.codeHighlighting.RainbowHighlighter.RAINBOW_ELEMENT;
 
-public record LazyHighlightInfo(int end, TextAttributesKey colorKey) {
+/**
+ * A semantic token highlight to create, from its start offset, which the highlighting gives when it visits the PSI
+ * element of that offset.
+ *
+ * @param end      the end offset (exclusive)
+ * @param colorKey the text attributes key to apply
+ * @param next     another highlight from the same start offset, which this one is shown on top of, such as the color of a
+ *                 deprecated token under its strikethrough, or null
+ */
+public record LazyHighlightInfo(int end, TextAttributesKey colorKey, @Nullable LazyHighlightInfo next) {
+
+    public LazyHighlightInfo(int end, TextAttributesKey colorKey) {
+        this(end, colorKey, null);
+    }
 
     @FunctionalInterface
     public interface Consumer {
         void accept(int start, int end, TextAttributesKey colorKey);
+
+        /**
+         * Accepts the strikethrough of a deprecated token, after its color, if any. It does nothing by default, so that
+         * a consumer which keeps one highlight per start offset keeps the color of a deprecated token: a consumer which
+         * shows the strikethrough, as with {@link CodeInsightColors#DEPRECATED_ATTRIBUTES}, overrides it.
+         *
+         * @param start the start offset (inclusive)
+         * @param end   the end offset (exclusive)
+         */
+        default void acceptDeprecated(int start, int end) {
+        }
     }
 
     public @Nullable HighlightInfo resolve(int start) {

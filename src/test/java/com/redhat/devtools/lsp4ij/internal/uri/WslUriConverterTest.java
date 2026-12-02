@@ -14,6 +14,8 @@ import org.junit.Test;
 
 import java.io.File;
 import java.net.URI;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -57,5 +59,44 @@ public class WslUriConverterTest {
         File file = new File("C:\\Users\\user\\file.txt");
         URI uri = converter.toUri(file);
         assertNull(uri);
+    }
+
+    @Test
+    public void toUncPath_wslLocalhost() {
+        assertEquals("\\\\wsl.localhost\\Ubuntu-22.04\\home\\user\\file.txt",
+                WslUriConverter.toUncPath("file://wsl.localhost/Ubuntu-22.04/home/user/file.txt"));
+    }
+
+    @Test
+    public void toUncPath_wslDollar() {
+        assertEquals("\\\\wsl$\\Ubuntu\\home\\user\\file.txt",
+                WslUriConverter.toUncPath("file://wsl$/Ubuntu/home/user/file.txt"));
+    }
+
+    /**
+     * {@link UriConverterManager#findResourceFor(String)} decodes the URI that {@link WslUriConverter#toUri(File)}
+     * creates for a path with a space before it asks the converters.
+     */
+    @Test
+    public void toUncPath_spaceDecodedByTheManager() {
+        String path = "\\\\wsl.localhost\\Ubuntu-22.04\\home\\user\\robot project\\file.txt";
+        String uri = converter.toUri(new File(path)).toString();
+        assertEquals("file://wsl.localhost/Ubuntu-22.04/home/user/robot%20project/file.txt", uri);
+        assertEquals(path, WslUriConverter.toUncPath(URLDecoder.decode(uri, StandardCharsets.UTF_8)));
+    }
+
+    /**
+     * @see <a href="https://github.com/redhat-developer/lsp4ij/issues/1794">Issue #1794</a>
+     */
+    @Test
+    public void toUncPath_nonAsciiCharacters() {
+        String path = "\\\\wsl.localhost\\Ubuntu-22.04\\home\\user\\projects\\Промпт для пересказа.md";
+        String uri = converter.toUri(new File(path)).toString();
+        assertEquals(path, WslUriConverter.toUncPath(URLDecoder.decode(uri, StandardCharsets.UTF_8)));
+    }
+
+    @Test
+    public void toUncPath_nonWslUri() {
+        assertNull(WslUriConverter.toUncPath("file:///C:/Users/user/file.txt"));
     }
 }

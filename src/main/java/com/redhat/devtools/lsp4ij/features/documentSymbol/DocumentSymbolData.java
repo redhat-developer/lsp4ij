@@ -71,6 +71,15 @@ public class DocumentSymbolData extends FakePsiElement {
         return getClientFeatures().getDocumentSymbolFeature().getPresentableText(documentSymbol, psiFile);
     }
 
+    /**
+     * Returns true if the document symbol is deprecated, which the Structure view strikes out.
+     *
+     * @return true if the document symbol is deprecated and false otherwise.
+     */
+    public boolean isDeprecated() {
+        return getClientFeatures().getDocumentSymbolFeature().isDeprecated(documentSymbol, psiFile);
+    }
+
     @Override
     public @Nullable Icon getIcon(boolean unused) {
         return getClientFeatures().getDocumentSymbolFeature().getIcon(documentSymbol, psiFile, unused);

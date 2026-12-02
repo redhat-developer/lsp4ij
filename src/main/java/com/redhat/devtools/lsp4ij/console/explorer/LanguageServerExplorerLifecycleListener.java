@@ -191,7 +191,7 @@ public class LanguageServerExplorerLifecycleListener implements LanguageServerLi
                     serverStatus = languageServer.getServerStatus();
                 }
                 selectProcess = true;
-                serverNode.insert(processTreeNode, serverNode.getInsertionIndex(processTreeNode));
+                serverNode.insertProcessNode(processTreeNode);
                 created = true;
             }
         }
@@ -212,9 +212,8 @@ public class LanguageServerExplorerLifecycleListener implements LanguageServerLi
                     return;
                 }
                 if (inserted) {
-                    // An expanded language server node shows the new process node only after this. The tree reads the
-                    // children again: another thread can have added a node, and an insert event would show it twice.
-                    explorer.getTreeModel().nodeStructureChanged(serverNode);
+                    // An expanded language server node shows the new process node only after this
+                    serverNode.showInsertions(explorer.getTreeModel());
                 }
                 // A status that comes once another language server took the node over is no longer the node's, and one
                 // that comes after the disposal of its language server, as from another thread, must not outlast it

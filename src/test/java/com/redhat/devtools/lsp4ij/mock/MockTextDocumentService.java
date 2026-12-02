@@ -101,6 +101,24 @@ public class MockTextDocumentService implements TextDocumentService {
     private Function<RenameParams, WorkspaceEdit> renameProcessor;
     private List<DocumentSymbol> documentSymbols;
     private SemanticTokens mockSemanticTokens;
+
+    /**
+     * A textDocument/semanticTokens request this server read: its method, "full" or "range", its number, from 1 for the
+     * first request, and its range, which a full request has not.
+     */
+    public record SemanticTokensRequest(String method, int number, Range range, String previousResultId) {
+
+        public SemanticTokensRequest(String method, int number, Range range) {
+            this(method, number, range, null);
+        }
+    }
+
+    // The textDocument/semanticTokens requests this server read, in order
+    private final List<SemanticTokensRequest> semanticTokensRequests = new CopyOnWriteArrayList<>();
+    // Answers the textDocument/semanticTokens requests, instead of the mock semantic tokens, when set
+    private volatile Function<SemanticTokensRequest, CompletableFuture<SemanticTokens>> semanticTokensProcessor;
+
+    private volatile Function<SemanticTokensRequest, CompletableFuture<Either<SemanticTokens, SemanticTokensDelta>>> semanticTokensDeltaProcessor;
     private List<FoldingRange> foldingRanges;
     private List<InlineValue> mockInlineValues;
     private final List<InlineValueParams> inlineValueRequests = new CopyOnWriteArrayList<>();
@@ -566,6 +584,9 @@ public class MockTextDocumentService implements TextDocumentService {
         this.codeActionRequests.set(0);
         this.lastCodeActionParams = null;
         this.codeActionGate = CompletableFuture.completedFuture(null);
+        this.semanticTokensRequests.clear();
+        this.semanticTokensProcessor = null;
+        this.semanticTokensDeltaProcessor = null;
         this.onTypeFormattingRequests.set(0);
         this.onTypeFormattingGate = CompletableFuture.completedFuture(null);
         this.resolveCompletionItemProcessor = null;
@@ -687,9 +708,63 @@ public class MockTextDocumentService implements TextDocumentService {
         this.mockSemanticTokens = semanticTokens;
     }
 
+    /**
+     * Answers the textDocument/semanticTokens requests with the given processor, instead of the mock semantic tokens, so
+     * that a test can delay, fail, cancel or change the answer of each request.
+     *
+     * @param semanticTokensProcessor the processor, which gets the request and gives its answer.
+     */
+    public void setSemanticTokensProcessor(Function<SemanticTokensRequest, CompletableFuture<SemanticTokens>> semanticTokensProcessor) {
+        this.semanticTokensProcessor = semanticTokensProcessor;
+    }
+
+    /**
+     * Answers the textDocument/semanticTokens/full/delta requests with the given processor. Without it, they are
+     * answered with full semantic tokens, as the full requests are.
+     *
+     * @param semanticTokensDeltaProcessor the processor, which gets the request and gives its answer.
+     */
+    public void setSemanticTokensDeltaProcessor(Function<SemanticTokensRequest, CompletableFuture<Either<SemanticTokens, SemanticTokensDelta>>> semanticTokensDeltaProcessor) {
+        this.semanticTokensDeltaProcessor = semanticTokensDeltaProcessor;
+    }
+
+    /**
+     * @return the textDocument/semanticTokens requests this server read, in order
+     */
+    public List<SemanticTokensRequest> getSemanticTokensRequests() {
+        return semanticTokensRequests;
+    }
+
     @Override
     public CompletableFuture<SemanticTokens> semanticTokensFull(SemanticTokensParams params) {
-        return CompletableFuture.completedFuture(this.mockSemanticTokens);
+        return answerSemanticTokens("full", null);
+    }
+
+    @Override
+    public CompletableFuture<SemanticTokens> semanticTokensRange(SemanticTokensRangeParams params) {
+        return answerSemanticTokens("range", params.getRange());
+    }
+
+    @Override
+    public synchronized CompletableFuture<Either<SemanticTokens, SemanticTokensDelta>> semanticTokensFullDelta(SemanticTokensDeltaParams params) {
+        var request = new SemanticTokensRequest("delta", semanticTokensRequests.size() + 1, null, params.getPreviousResultId());
+        semanticTokensRequests.add(request);
+        var deltaProcessor = this.semanticTokensDeltaProcessor;
+        if (deltaProcessor != null) {
+            return deltaProcessor.apply(request);
+        }
+        return answerSemanticTokens(request).thenApply(Either::forLeft);
+    }
+
+    private synchronized CompletableFuture<SemanticTokens> answerSemanticTokens(String method, Range range) {
+        var request = new SemanticTokensRequest(method, semanticTokensRequests.size() + 1, range);
+        semanticTokensRequests.add(request);
+        return answerSemanticTokens(request);
+    }
+
+    private CompletableFuture<SemanticTokens> answerSemanticTokens(SemanticTokensRequest request) {
+        var processor = this.semanticTokensProcessor;
+        return processor != null ? processor.apply(request) : CompletableFuture.completedFuture(this.mockSemanticTokens);
     }
 
     @Override

@@ -8,11 +8,11 @@
   "check": {
     "fileExists": {
       "name": "Check if Camel Language Server is installed",
-      "file": "${serverDist}/camel-lsp-server-*.jar",
+      "file": "${serverDist}/camel-lsp-server*.jar",
       "onSuccess": {
         "replaceTemplateCommand": {
           "name": "Configure Camel Language Server command",
-          "templateCommand": "java -jar camel-lsp-server-XXX.jar",
+          "templateCommand": "java -jar \"$USER_HOME$/.lsp4ij/lsp/camel-lsp-server/camel-lsp-server.jar\"",
           "command": "java -jar \"${check.file}\""
         }
       }
@@ -27,7 +27,10 @@
       },
       "url": "https://repo1.maven.org/maven2/com/github/camel-tooling/camel-lsp-server/1.31.0/camel-lsp-server-1.31.0.jar",
       "output": {
-        "dir": "${serverDist}"
+        "dir": "${serverDist}",
+        "file": {
+          "name": "camel-lsp-server.jar"
+        }
       },
       "onSuccess": {
         "configureServer": {
