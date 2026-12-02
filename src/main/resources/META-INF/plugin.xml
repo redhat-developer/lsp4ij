@@ -1317,6 +1317,15 @@
         <fileEditorProvider
                 id="lsp.disassembly"
                 implementation="com.redhat.devtools.lsp4ij.dap.disassembly.DisassemblyFileEditorProvider"/>
+
+        <!-- Memory view (#2112) -->
+        <fileType
+                name="DAP Memory"
+                fieldName="INSTANCE"
+                implementationClass="com.redhat.devtools.lsp4ij.dap.memory.DAPMemoryFileType"/>
+        <fileEditorProvider
+                id="lsp.dap.memory"
+                implementation="com.redhat.devtools.lsp4ij.dap.memory.DAPMemoryFileEditorProvider"/>
         <lang.fileViewProviderFactory
                 language="Disassembly"
                 implementationClass="com.redhat.devtools.lsp4ij.dap.disassembly.psi.DisassemblyFileViewProviderFactory"/>
@@ -1342,6 +1351,12 @@
                 class="com.redhat.devtools.lsp4ij.dap.client.variables.DAPHexadecimalValuesAction"
                 text="Show Values as Hexadecimal"
                 description="Ask the DAP server for numbers in hexadecimal">
+            <add-to-group group-id="XDebugger.ValueGroup" anchor="last"/>
+        </action>
+        <action id="DAP.ViewMemory"
+                class="com.redhat.devtools.lsp4ij.dap.memory.DAPViewMemoryAction"
+                text="View Memory"
+                description="Show the memory of this value, as bytes in hexadecimal and in ASCII">
             <add-to-group group-id="XDebugger.ValueGroup" anchor="last"/>
         </action>
         <action id="DAP.BreakOnValueChange"
