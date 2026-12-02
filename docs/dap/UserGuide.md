@@ -176,6 +176,18 @@ When a file can be debugged using a DAP server specified in the [Mappings tab](#
 
 ![DAP Breakpoint set](./images/DAP_breakpoint_set.png)
 
+### Breakpoints on one location of a line
+
+When the DAP server of a running debug session gives the locations of a line where a breakpoint can be set, with the
+[breakpointLocations](https://microsoft.github.io/debug-adapter-protocol//specification.html#Requests_BreakpointLocations)
+request (`supportsBreakpointLocationsRequest`), as vscode-js-debug, lldb-dap, GDB and java-debug do, a line with two or
+more locations, such as one with an arrow function or a lambda, offers a breakpoint on the whole line or on one of its
+locations, as IntelliJ does for the lambdas of Java:
+
+* clicking the gutter asks which one, and the inline breakpoint icons of the line show where they are;
+* a breakpoint on a location is sent with its column, so that the program stops there, and its icon shows at it;
+* without a running session that gives the locations, a breakpoint is on the whole line, as before.
+
 ### Forwarding native line breakpoints
 
 For a mapped file, LSP4IJ contributes its own `DAP Breakpoint` type. However, when the file's language

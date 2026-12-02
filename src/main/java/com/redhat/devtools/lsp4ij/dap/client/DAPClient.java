@@ -2647,6 +2647,34 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
     }
 
     /**
+     * Returns true if the DAP server supports the 'breakpointLocations' request, as its capabilities say now.
+     *
+     * @return true if the DAP server supports the 'breakpointLocations' request and false otherwise.
+     */
+    public boolean isSupportsBreakpointLocationsRequest() {
+        return Boolean.TRUE.equals(getCapabilities().getSupportsBreakpointLocationsRequest());
+    }
+
+    /**
+     * Returns the locations of the given line of the given source where a breakpoint can be set, with the
+     * 'breakpointLocations' request (#2110), or null when the DAP server doesn't give them.
+     *
+     * @param source the source.
+     * @param line   the line, 1-based.
+     * @return the future of the locations, completed with null when the DAP server doesn't give them.
+     */
+    public @NotNull CompletableFuture<BreakpointLocation @Nullable []> getBreakpointLocations(@NotNull Source source, int line) {
+        var server = getDebugProtocolServer();
+        if (server == null || !isSupportsBreakpointLocationsRequest()) {
+            return CompletableFuture.completedFuture(null);
+        }
+        var args = new BreakpointLocationsArguments();
+        args.setSource(source);
+        args.setLine(line);
+        return server.breakpointLocations(args).thenApply(response -> response != null ? response.getBreakpoints() : null);
+    }
+
+    /**
      * Returns true if the DAP server supports the 'restart' request, as its capabilities say now: a 'capabilities'
      * event can announce it after 'initialize', as lldb-dap does.
      *

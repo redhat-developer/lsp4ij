@@ -101,6 +101,7 @@ import com.redhat.devtools.lsp4ij.internal.CompletableFutures;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.settings.ServerTrace;
 import com.redhat.devtools.lsp4ij.settings.ui.InstallerPanel;
+import org.eclipse.lsp4j.debug.BreakpointLocation;
 import org.eclipse.lsp4j.debug.LoadedSourceEventArguments;
 import org.eclipse.lsp4j.debug.Module;
 import org.eclipse.lsp4j.debug.ModuleEventArguments;
@@ -1053,8 +1054,10 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
         var installerPanel = new InstallerPanel(builder, true, project);
         installerPanel.setCommandLineUpdater(commandLineUpdater);
         if (installerConfiguration != null) {
+            // Not once the project is closed, which the session's tab can be created just before
             ApplicationManager.getApplication()
-                    .invokeLater(() -> installerPanel.getInstallerConfigurationWidget().setText(installerConfiguration));
+                    .invokeLater(() -> installerPanel.getInstallerConfigurationWidget().setText(installerConfiguration),
+                            project.getDisposed());
         }
         if (installerOutput != null) {
             installerOutput.printTo(installerPanel);
@@ -1423,6 +1426,27 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
      */
     public boolean isSupportsSingleThreadExecutionRequests() {
         return parentClient != null && parentClient.isSupportsSingleThreadExecutionRequestsInSessions();
+    }
+
+    /**
+     * Returns the locations of the given line of the given file where a breakpoint can be set, as the DAP server of the
+     * root session gives them with the 'breakpointLocations' request (#2110), or null when this session can't ask: it
+     * has stopped, its DAP server doesn't support the request, or the file isn't one that it debugs.
+     *
+     * @param file the file.
+     * @param line the line, 0-based as IntelliJ's.
+     * @return the future of the locations, completed with null when this session can't ask.
+     */
+    public @NotNull CompletableFuture<BreakpointLocation @Nullable []> getBreakpointLocations(@NotNull VirtualFile file, int line) {
+        var client = parentClient;
+        if (client == null || getSession().isStopped() || !client.isSupportsBreakpointLocationsRequest()
+                || !serverDescriptor.isDebuggableFile(file, getSession().getProject())) {
+            return CompletableFuture.completedFuture(null);
+        }
+        var source = new Source();
+        source.setPath(DAPIJUtils.getFilePath(file));
+        source.setName(DAPIJUtils.getFileName(file));
+        return client.getBreakpointLocations(source, line + 1);
     }
 
     /**
