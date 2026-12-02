@@ -53,6 +53,17 @@ public final class LSPWorkDoneProgress {
     }
 
     /**
+     * Returns true if the given server options of a request say that the language server reports the work done
+     * progress of the request ({@code workDoneProgress: true}), and false otherwise.
+     *
+     * @param options the server options of the request, as {@code executeCommandProvider}.
+     * @return true if the language server reports the work done progress of the request.
+     */
+    public static boolean isReported(@Nullable WorkDoneProgressOptions options) {
+        return options != null && Boolean.TRUE.equals(options.getWorkDoneProgress());
+    }
+
+    /**
      * Returns the parameters of a request to send: a copy of the given ones with a new work done token when the
      * language server reports the work done progress of the request, as the copy doesn't change the parameters that
      * the LSP support of a file keeps, and the given ones otherwise.
