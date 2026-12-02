@@ -41,6 +41,9 @@ public class LSPSemanticTokensFileViewProviderHelper implements LSPSemanticToken
 
     private final LSPSemanticTokensFileViewProvider fileViewProvider;
     private final ThreadLocal<Integer> effectiveOffsetPtr = new InheritableThreadLocal<>();
+    // The types and modifiers of the language server whose token a file view provider which overrides
+    // addSemanticToken is given, while it is given it (#2446)
+    private final ThreadLocal<SemanticTokenTypeResolver> addedTokenTypes = new ThreadLocal<>();
 
     /**
      * Creates a helper for the provided semantic tokens file view provider.
@@ -225,7 +228,27 @@ public class LSPSemanticTokensFileViewProviderHelper implements LSPSemanticToken
         if (file == null) return;
 
         if (!textRange.isEmpty()) {
-            getSemanticTokens(file).add(new LSPSemanticToken(file, textRange, tokenType, tokenModifiers));
+            SemanticTokenTypeResolver tokenTypes = addedTokenTypes.get();
+            getSemanticTokens(file).add(tokenTypes != null
+                    ? new LSPSemanticToken(file, textRange, tokenType, tokenModifiers, tokenTypes)
+                    : new LSPSemanticToken(file, textRange, tokenType, tokenModifiers));
+        }
+    }
+
+    /**
+     * Runs the given adding of a semantic token of a language server, with the given types and modifiers of the
+     * language server: a token that it adds with {@link #addSemanticToken} has them, as those of
+     * {@link #semanticTokenAdder} have.
+     *
+     * @param tokenTypes the types and modifiers of the language server.
+     * @param add        the adding of the token.
+     */
+    void addSemanticToken(@NotNull SemanticTokenTypeResolver tokenTypes, @NotNull Runnable add) {
+        addedTokenTypes.set(tokenTypes);
+        try {
+            add.run();
+        } finally {
+            addedTokenTypes.remove();
         }
     }
 

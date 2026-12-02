@@ -36,6 +36,22 @@ public class LSPSemanticTokensSingleRootFileViewProvider
         extends SingleRootFileViewProvider
         implements LSPSemanticTokensFileViewProvider {
 
+    /**
+     * Whether a class of file view provider overrides {@link #addSemanticToken}, as a plugin does which keeps the
+     * semantic tokens for its own features (#2446).
+     */
+    private static final ClassValue<Boolean> OVERRIDES_ADD_SEMANTIC_TOKEN = new ClassValue<>() {
+        @Override
+        protected Boolean computeValue(@NotNull Class<?> type) {
+            try {
+                return type.getMethod("addSemanticToken", TextRange.class, String.class, List.class)
+                        .getDeclaringClass() != LSPSemanticTokensSingleRootFileViewProvider.class;
+            } catch (NoSuchMethodException e) {
+                return false;
+            }
+        }
+    };
+
     private final LSPSemanticTokensFileViewProviderHelper helper;
 
     /**
@@ -148,9 +164,21 @@ public class LSPSemanticTokensSingleRootFileViewProvider
         helper.addSemanticToken(textRange, tokenType, tokenModifiers);
     }
 
+    /**
+     * {@inheritDoc}
+     * <p>
+     * A subclass which overrides {@link #addSemanticToken} is given each semantic token of each highlighting pass with
+     * it, as before #2347, and the tokens that it adds with {@code super.addSemanticToken} have the types and modifiers
+     * of the language server (#2446).
+     * </p>
+     */
     @Override
     public @Nullable SemanticTokenAdder semanticTokenAdder(@NotNull Object answer,
                                                            @NotNull SemanticTokenTypeResolver tokenTypes) {
+        if (OVERRIDES_ADD_SEMANTIC_TOKEN.get(getClass())) {
+            return (textRange, tokenType, tokenModifiers) -> helper.addSemanticToken(tokenTypes,
+                    () -> addSemanticToken(textRange, tokenType, tokenModifiers));
+        }
         return helper.semanticTokenAdder(answer, tokenTypes);
     }
 
