@@ -765,9 +765,12 @@ public class MyLSPSemanticTokensFeature extends LSPSemanticTokensFeature {
 ```
 
 A custom type that the language server declares replaces LSP4IJ's built-in custom type of the same name, as `record`,
-which LSP4IJ colors as jdtls's records. One with a super type or a text attributes key gets its colors from them,
-before `getTextAttributesKey` of the colors provider of the language server is asked; one with neither is left to the
-colors provider, with its raw name.
+which LSP4IJ colors as jdtls's records. One with a text attributes key gets its colors. Otherwise `getTextAttributesKey`
+of the colors provider of the language server is asked for the type itself, with its raw name, and the colors of its
+super type are the fallback when it gives none: as in VS Code, where a theme's rule for the custom type comes before
+its super type. A plugin's colors provider can so give `keywordCall` colors of its own, while the type still behaves
+as a function. A type which replaces a built-in one gets the colors of its super type, as the colors provider would
+give it those of the built-in one.
 
 ### Semantic Tokens File View Providers
 
