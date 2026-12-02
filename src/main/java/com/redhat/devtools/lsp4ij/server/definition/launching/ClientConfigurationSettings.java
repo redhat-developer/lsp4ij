@@ -42,6 +42,12 @@ public class ClientConfigurationSettings {
          */
         public boolean useContextAwareSorting = false;
         /**
+         * Whether or not completion items are also matched fuzzily, as VS Code matches them: an item which contains the
+         * typed characters in their order, the first one at the start of a word, is shown after the items that
+         * IntelliJ matches by their prefix or their camel humps. Defaults to false.
+         */
+        public boolean useFuzzyMatching = false;
+        /**
          * Whether or not an editor template should be used for invocation-only snippets. Defaults to true.
          */
         public boolean useTemplateForInvocationOnlySnippet = true;

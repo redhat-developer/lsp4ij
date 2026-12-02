@@ -19,6 +19,7 @@ import com.intellij.codeInsight.lookup.LookupElementPresentation;
 import com.intellij.psi.PsiFile;
 import com.redhat.devtools.lsp4ij.LanguageServerItem;
 import com.redhat.devtools.lsp4ij.features.completion.CompletionPrefix;
+import com.redhat.devtools.lsp4ij.features.completion.LSPFuzzyPrefixMatcher;
 import com.redhat.devtools.lsp4ij.internal.CompletionUtils;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.server.capabilities.CompletionCapabilityRegistry;
@@ -256,7 +257,12 @@ public class LSPCompletionFeature extends AbstractLSPDocumentFeature {
                 proposal.setPrefixStartOffset(context.getParameters().getOffset() - prefix.length());
             }
         }
-        if (prefix != null) {
+        if (useFuzzyMatching(context.getParameters().getOriginalFile())) {
+            // Matched as IntelliJ matches, and also fuzzily, as VS Code does (#834)
+            String matchedPrefix = prefix != null ? prefix : result.getPrefixMatcher().getPrefix();
+            result.withPrefixMatcher(new LSPFuzzyPrefixMatcher(matchedPrefix, caseSensitive))
+                    .addElement(prioritizedLookupItem);
+        } else if (prefix != null) {
             // Add the IJ completion item (lookup item) by using the computed prefix respecting the language's case-sensitivity
             if (caseSensitive) {
                 result.withPrefixMatcher(prefix)
@@ -321,6 +327,22 @@ public class LSPCompletionFeature extends AbstractLSPDocumentFeature {
      * @return true if client-side context-aware completion sorting should be used; otherwise false
      */
     public boolean useContextAwareSorting(@NotNull PsiFile file) {
+        // Default to disabled
+        return false;
+    }
+
+    /**
+     * Returns true if the completion items of the language server are matched fuzzily, as VS Code matches them, besides
+     * as IntelliJ matches them, by their prefix or their camel humps: an item which contains the typed characters in
+     * their order, the first one at the start of a word, as {@code toString} for {@code tsg}, is shown after the items
+     * which IntelliJ matches. A language server which filters fuzzily returns such items, which IntelliJ would leave out
+     * (#834).
+     *
+     * @param file the file.
+     * @return true if the completion items are matched fuzzily too, and false otherwise, by default, as a JetBrains IDE
+     * matches completions.
+     */
+    public boolean useFuzzyMatching(@NotNull PsiFile file) {
         // Default to disabled
         return false;
     }

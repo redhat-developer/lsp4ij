@@ -401,6 +401,11 @@ token doesn't match the item, such as the annotation `---@diag` for the item `di
 `textEdit` is matched against, and replaces, the word before the caret instead of the whole token: after
 `foo.ba`, the item `foo.bar` replaces `foo.ba`, the item `bar` replaces `ba`, and after `---@diag`, the item
 `diagnostic` replaces `diag`.
+The items are matched as IntelliJ matches them, by their prefix or their camel humps. A language server which filters
+its items fuzzily, as VS Code does, can have them matched fuzzily too, by setting `completion.useFuzzyMatching` to
+`true` in its client configuration, or with `useFuzzyMatching` of its completion feature
+(see [LSP Completion Feature](./LSPApi.md#lsp-completion-feature)): an item which contains the typed characters in
+their order, the first one at the start of a word, as `toString` for `tsg`, is then shown after the other items.
 When a language server preselects a completion item (`preselect: true`), that item is the one selected when the list
 shows, as the specification asks. The order of the items doesn't change. An exact match of the typed text is selected
 before it, and once the typed text filters it out, the first item is selected, as when no item is preselected. A
