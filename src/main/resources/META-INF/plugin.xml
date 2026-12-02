@@ -835,6 +835,15 @@
                 language=""
                 implementationClass="com.redhat.devtools.lsp4ij.features.typeHierarchy.LSPTypeHierarchyProvider"/>
 
+        <!-- Go to Super (Ctrl+U) with LSP typeHierarchy/supertypes. IntelliJ looks it up by the language at the caret,
+             and its base languages -->
+        <codeInsight.gotoSuper
+                language="TEXT"
+                implementationClass="com.redhat.devtools.lsp4ij.features.typeHierarchy.LSPGoToSuperHandler"/>
+        <codeInsight.gotoSuper
+                language="textmate"
+                implementationClass="com.redhat.devtools.lsp4ij.features.typeHierarchy.LSPGoToSuperHandler"/>
+
         <!-- LSP textDocument/callHierarchy request support -->
         <callHierarchyProvider
                 language="TEXT"

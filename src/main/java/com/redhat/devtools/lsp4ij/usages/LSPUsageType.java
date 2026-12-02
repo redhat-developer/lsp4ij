@@ -5,5 +5,6 @@ public enum LSPUsageType {
     Declarations,
     TypeDefinitions,
     Implementations,
-    References
+    References,
+    Supertypes
 }
