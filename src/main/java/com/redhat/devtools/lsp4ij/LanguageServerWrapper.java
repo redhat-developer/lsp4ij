@@ -1089,6 +1089,8 @@ public class LanguageServerWrapper implements Disposable {
         var provider = initializingContext.provider;
         initParams.setCapabilities(ClientCapabilitiesFactory
                 .create(provider.getExperimentalFeaturesPOJO()));
+        initParams.getCapabilities().getTextDocument().getSemanticTokens()
+                .setAugmentsSyntaxTokens(getClientFeatures().getSemanticTokensFeature().getAugmentsSyntaxTokens());
         initParams.setClientInfo(getClientInfo());
         // A token for the progress of the start, as VS Code sends one, which a language server such as clojure-lsp
         // reports its start on (#2244): LSPProgressManager shows it as a background task. The initializeParams hook of

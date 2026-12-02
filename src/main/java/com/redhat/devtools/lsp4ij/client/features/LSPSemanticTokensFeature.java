@@ -10,11 +10,16 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.client.features;
 
+import com.intellij.lang.Language;
 import com.intellij.openapi.editor.colors.TextAttributesKey;
+import com.intellij.openapi.fileTypes.LanguageFileType;
+import com.intellij.openapi.fileTypes.PlainTextLanguage;
+import com.intellij.openapi.fileTypes.SyntaxHighlighterFactory;
 import com.intellij.psi.PsiElement;
 import com.intellij.psi.PsiFile;
 import com.intellij.psi.impl.source.tree.LeafElement;
 import com.intellij.util.containers.ContainerUtil;
+import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.features.semanticTokens.LSPSemanticTokenModifier;
 import com.redhat.devtools.lsp4ij.features.semanticTokens.LSPSemanticTokenType;
 import com.redhat.devtools.lsp4ij.features.semanticTokens.LSPSemanticTokenTypes;
@@ -22,6 +27,7 @@ import com.redhat.devtools.lsp4ij.features.semanticTokens.SemanticTokenTypeResol
 import com.redhat.devtools.lsp4ij.features.semanticTokens.SemanticTokensColorsProvider;
 import com.redhat.devtools.lsp4ij.internal.SimpleLanguageUtils;
 import com.redhat.devtools.lsp4ij.server.capabilities.SemanticTokensCapabilityRegistry;
+import com.redhat.devtools.lsp4ij.server.definition.LanguageServerFileAssociation;
 import org.eclipse.lsp4j.SemanticTokenModifiers;
 import org.eclipse.lsp4j.SemanticTokensLegend;
 import org.eclipse.lsp4j.ServerCapabilities;
@@ -36,6 +42,9 @@ import java.util.List;
  */
 @ApiStatus.Experimental
 public class LSPSemanticTokensFeature extends AbstractLSPDocumentFeature implements SemanticTokensColorsProvider {
+
+    // The language of TextMate, an optional dependency of LSP4IJ
+    private static final String TEXTMATE_LANGUAGE_ID = "textmate";
 
     private SemanticTokensCapabilityRegistry semanticTokensCapabilityRegistry;
     private @Nullable ServerCapabilities serverCapabilities;
@@ -117,6 +126,56 @@ public class LSPSemanticTokensFeature extends AbstractLSPDocumentFeature impleme
      */
     public @NotNull List<LSPSemanticTokenModifier> getCustomSemanticTokenModifiers() {
         return List.of();
+    }
+
+    /**
+     * Returns whether LSP4IJ colors the files of the language server with its semantic tokens on top of their own syntax
+     * highlighting, which the client capability {@code augmentsSyntaxTokens} of {@code initialize} tells the language
+     * server (#1101): {@code true} when the files have their own syntax highlighting, so that the language server can
+     * leave out the tokens which add nothing to it, as keywords, strings and comments; {@code false} when the semantic
+     * tokens are the only colors of the files; and null to leave the capability unset, as before LSP4IJ set it.
+     * <p>
+     * The default implementation returns {@code true} when each file association of the language server is to a
+     * language or a file type with its own syntax highlighting, of a TextMate grammar or of a language plugin, and null
+     * otherwise, as for a file name pattern, whose files can be plain text: a plain text file, which only the semantic
+     * tokens color, would lose the colors of the tokens that the language server then leaves out. It is asked once, as
+     * the language server starts.
+     *
+     * @return whether the semantic tokens of the language server augment the syntax highlighting of its files, or null.
+     */
+    public @Nullable Boolean getAugmentsSyntaxTokens() {
+        var associations = LanguageServersRegistry.getInstance()
+                .findLanguageServerDefinitionFor(getClientFeatures().getServerDefinition().getId());
+        return !associations.isEmpty() && associations.stream().allMatch(LSPSemanticTokensFeature::hasSyntaxHighlighting)
+                ? Boolean.TRUE : null;
+    }
+
+    /**
+     * Returns true if the files of the given file association have their own syntax highlighting: those of a language,
+     * or of a file type of a language, with a syntax highlighter other than that of plain text, and those of TextMate,
+     * which IntelliJ gives a file only when a TextMate grammar matches it.
+     */
+    private static boolean hasSyntaxHighlighting(@NotNull LanguageServerFileAssociation association) {
+        Language language = association.getLanguage();
+        if (language == null && association.getFileType() instanceof LanguageFileType languageFileType) {
+            language = languageFileType.getLanguage();
+        }
+        return language != null && hasSyntaxHighlighting(language);
+    }
+
+    /**
+     * Returns true if the given language has its own syntax highlighting, and false otherwise.
+     *
+     * @param language the language.
+     * @return true if the given language has its own syntax highlighting, and false otherwise.
+     */
+    @ApiStatus.Internal
+    public static boolean hasSyntaxHighlighting(@NotNull Language language) {
+        if (TEXTMATE_LANGUAGE_ID.equals(language.getID())) {
+            return true;
+        }
+        return !(language instanceof PlainTextLanguage)
+                && !SyntaxHighlighterFactory.getLanguageFactory().allForLanguage(language).isEmpty();
     }
 
     /**

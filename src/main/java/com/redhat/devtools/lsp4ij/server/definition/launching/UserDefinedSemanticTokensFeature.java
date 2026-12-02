@@ -42,6 +42,15 @@ public class UserDefinedSemanticTokensFeature extends LSPSemanticTokensFeature {
     }
 
     @Override
+    public @Nullable Boolean getAugmentsSyntaxTokens() {
+        var settings = getSettings();
+        // As the client configuration says, and otherwise as the file associations of the language server say
+        return settings != null && settings.augmentsSyntaxTokens != null
+                ? settings.augmentsSyntaxTokens
+                : super.getAugmentsSyntaxTokens();
+    }
+
+    @Override
     public @NotNull List<LSPSemanticTokenType> getCustomSemanticTokenTypes() {
         var settings = getSettings();
         if (settings == null || settings.customTokenTypes == null) {

@@ -154,6 +154,14 @@ public class ClientConfigurationSettings {
          * The custom token modifiers of the language server. Defaults to none.
          */
         public @Nullable List<ClientConfigurationSemanticTokenModifierSettings> customTokenModifiers;
+
+        /**
+         * Whether the semantic tokens of the language server color the files on top of their own syntax highlighting,
+         * which the client capability {@code augmentsSyntaxTokens} tells the language server. Defaults to null: true
+         * when each file association of the language server is to a language or a file type with its own syntax
+         * highlighting, and unset otherwise.
+         */
+        public @Nullable Boolean augmentsSyntaxTokens;
     }
 
     /**

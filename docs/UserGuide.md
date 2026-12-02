@@ -292,6 +292,27 @@ is colored as a readonly variable, and one whose super modifier is `deprecated` 
 A plugin declares them by overriding `getCustomSemanticTokenTypes` and `getCustomSemanticTokenModifiers` of its
 `LSPSemanticTokensFeature` (see [Custom token types and modifiers](./LSPApi.md#custom-token-types-and-modifiers)).
 
+### Semantic tokens on top of syntax highlighting
+
+LSP4IJ tells a language server, with the client capability `augmentsSyntaxTokens`, whether its semantic tokens color
+the files on top of their own syntax highlighting, so that it can leave out the tokens which add nothing to it, as
+keywords, strings and comments. By default, it says `true` when each file association of the language server is to a
+language or a file type with its own syntax highlighting, as a TextMate grammar gives, and leaves it unset otherwise, as
+for a file name pattern, whose files can be plain text: a plain text file, which only the semantic tokens color, would
+lose those colors.
+
+The client configuration of a user-defined language server sets it:
+
+```json
+{
+  "semanticTokens": {
+    "augmentsSyntaxTokens": true
+  }
+}
+```
+
+A plugin sets it by overriding `getAugmentsSyntaxTokens` of its `LSPSemanticTokensFeature`.
+
 ### Language Server coloration
 
 LSP4IJ provides default colors for semantic tokens, configurable in `Editor / Color Scheme / Language Server`:
