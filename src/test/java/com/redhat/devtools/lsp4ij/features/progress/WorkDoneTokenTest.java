@@ -12,11 +12,16 @@ package com.redhat.devtools.lsp4ij.features.progress;
 
 import com.intellij.psi.PsiFile;
 import com.redhat.devtools.lsp4ij.LSPFileSupport;
+import com.redhat.devtools.lsp4ij.LanguageServerItem;
 import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
+import com.redhat.devtools.lsp4ij.commands.CommandExecutor;
+import com.redhat.devtools.lsp4ij.commands.LSPCommandContext;
 import com.redhat.devtools.lsp4ij.features.references.LSPReferenceParams;
 import com.redhat.devtools.lsp4ij.fixtures.LSPCodeInsightFixtureTestCase;
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServer;
 import com.redhat.devtools.lsp4ij.mock.MockTextDocumentService;
+import org.eclipse.lsp4j.Command;
+import org.eclipse.lsp4j.ExecuteCommandOptions;
 import org.eclipse.lsp4j.Location;
 import org.eclipse.lsp4j.Position;
 import org.eclipse.lsp4j.ReferenceOptions;
@@ -39,6 +44,7 @@ public class WorkDoneTokenTest extends LSPCodeInsightFixtureTestCase {
 
     // The work done tokens of the textDocument/references requests that the language server received
     private final List<String> referencesTokens = new CopyOnWriteArrayList<>();
+    private List<LanguageServerItem> languageServers;
 
     public WorkDoneTokenTest() {
         super("*.foo");
@@ -72,6 +78,19 @@ public class WorkDoneTokenTest extends LSPCodeInsightFixtureTestCase {
         assertEquals(List.of("none"), referencesTokens);
     }
 
+    public void testAnExecutedCommandHasAWorkDoneTokenWhenTheServerReportsItsProgress() throws Exception {
+        var file = open(true);
+        var languageServer = languageServers.get(0);
+
+        CommandExecutor.executeCommand(new LSPCommandContext(new Command("Run", MockLanguageServer.SUPPORTED_COMMAND_ID),
+                file, LSPCommandContext.ExecutedBy.OTHER, null, languageServer));
+
+        var params = MockLanguageServer.INSTANCE.getWorkspaceService().getExecutedCommand()
+                .get(IN_MEMORY_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        assertNotNull("workspace/executeCommand has a work done token", params.getWorkDoneToken());
+        assertTrue(params.getWorkDoneToken().getLeft().startsWith("lsp4ij-"));
+    }
+
     /**
      * Asks for the references at the start of the file, as a new request.
      */
@@ -92,6 +111,9 @@ public class WorkDoneTokenTest extends LSPCodeInsightFixtureTestCase {
                 var options = new ReferenceOptions();
                 options.setWorkDoneProgress(true);
                 capabilities.setReferencesProvider(Either.forRight(options));
+                var commands = new ExecuteCommandOptions(List.of(MockLanguageServer.SUPPORTED_COMMAND_ID));
+                commands.setWorkDoneProgress(true);
+                capabilities.setExecuteCommandProvider(commands);
             }
             return capabilities;
         });
@@ -104,7 +126,7 @@ public class WorkDoneTokenTest extends LSPCodeInsightFixtureTestCase {
             }
         });
         PsiFile file = myFixture.configureByText("main.foo", "foo");
-        LanguageServiceAccessor.getInstance(myFixture.getProject())
+        languageServers = LanguageServiceAccessor.getInstance(myFixture.getProject())
                 .getLanguageServers(file, null, null)
                 .get(SERVER_START_TIMEOUT_SECONDS, TimeUnit.SECONDS);
         return file;
