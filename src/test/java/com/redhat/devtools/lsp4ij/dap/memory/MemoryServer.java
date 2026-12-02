@@ -130,9 +130,14 @@ public class MemoryServer implements IDebugProtocolServer {
     private final AtomicBoolean holdEvaluations = new AtomicBoolean();
     private final List<Map.Entry<CompletableFuture<EvaluateResponse>, EvaluateResponse>> heldEvaluations = new CopyOnWriteArrayList<>();
     private final AtomicBoolean lazyBuf = new AtomicBoolean();
+    // Whether it holds the answers to the writes, the writes that it held, and the writes which came while it held one
+    private final AtomicBoolean holdWrites = new AtomicBoolean();
+    private final List<Map.Entry<CompletableFuture<WriteMemoryResponse>, WriteMemoryArguments>> heldWrites = new CopyOnWriteArrayList<>();
+    private final AtomicInteger writesWhileHeld = new AtomicInteger();
     // The read which it holds, as "<memory reference> <offset>", and the reads that it held
     private volatile String heldRead;
     private final List<Map.Entry<CompletableFuture<ReadMemoryResponse>, ReadMemoryArguments>> heldReads = new CopyOnWriteArrayList<>();
+    private final AtomicBoolean refuseWrites = new AtomicBoolean();
     // Whether the memory reads nothing, as memory which the program unmapped
     private final AtomicBoolean unmapped = new AtomicBoolean();
     private volatile IDebugProtocolClient client;
@@ -319,6 +324,46 @@ public class MemoryServer implements IDebugProtocolServer {
     }
 
     /**
+     * Holds the answers to the 'writeMemory' requests from now on, until {@link #answerHeldWrites()}.
+     */
+    public void holdWrites() {
+        holdWrites.set(true);
+    }
+
+    /**
+     * Returns the number of 'writeMemory' requests which it held.
+     */
+    public int getHeldWrites() {
+        return heldWrites.size();
+    }
+
+    /**
+     * Returns the number of 'writeMemory' requests which came while the answer to an earlier one was held.
+     */
+    public int getWritesWhileHeld() {
+        return writesWhileHeld.get();
+    }
+
+    /**
+     * Answers the 'writeMemory' requests which it held, in their order, as it would have when they came, and the next
+     * ones.
+     */
+    public void answerHeldWrites() {
+        holdWrites.set(false);
+        heldWrites.forEach(held -> {
+            if (!held.getKey().isDone()) {
+                write(held.getValue()).whenComplete((response, error) -> {
+                    if (error != null) {
+                        held.getKey().completeExceptionally(error);
+                    } else {
+                        held.getKey().complete(response);
+                    }
+                });
+            }
+        });
+    }
+
+    /**
      * Reads nothing from now on, as memory which the program unmapped, until {@link #mapAgain()}: a memory reference
      * stays the same, but no longer reads.
      */
@@ -331,6 +376,13 @@ public class MemoryServer implements IDebugProtocolServer {
      */
     public void mapAgain() {
         unmapped.set(false);
+    }
+
+    /**
+     * Refuses the 'writeMemory' requests from now on, as for memory which the program can't write.
+     */
+    public void refuseWrites() {
+        refuseWrites.set(true);
     }
 
     /**
@@ -583,6 +635,18 @@ public class MemoryServer implements IDebugProtocolServer {
     @Override
     public CompletableFuture<WriteMemoryResponse> writeMemory(WriteMemoryArguments args) {
         writes.add(args);
+        if (heldWrites.stream().anyMatch(held -> !held.getKey().isDone())) {
+            writesWhileHeld.incrementAndGet();
+        }
+        if (holdWrites.get()) {
+            var held = new CompletableFuture<WriteMemoryResponse>();
+            heldWrites.add(Map.entry(held, args));
+            return held;
+        }
+        return write(args);
+    }
+
+    private @NotNull CompletableFuture<WriteMemoryResponse> write(@NotNull WriteMemoryArguments args) {
         Long reference = addressOf(args.getMemoryReference());
         if (reference == null) {
             return CompletableFuture.failedFuture(new ResponseErrorException(
@@ -590,7 +654,7 @@ public class MemoryServer implements IDebugProtocolServer {
         }
         long address = reference + (args.getOffset() != null ? args.getOffset() : 0);
         byte[] data = Base64.getDecoder().decode(args.getData());
-        int writable = (int) Math.max(0, Math.min(data.length, BASE + SIZE - address));
+        int writable = refuseWrites.get() ? 0 : (int) Math.max(0, Math.min(data.length, BASE + SIZE - address));
         if (writable < data.length && !Boolean.TRUE.equals(args.getAllowPartial())) {
             return CompletableFuture.failedFuture(new ResponseErrorException(
                     new ResponseError(ResponseErrorCode.InvalidRequest, "Cannot access memory at address " + reference(address + writable), null)));

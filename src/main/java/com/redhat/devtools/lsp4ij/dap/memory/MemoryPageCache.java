@@ -297,7 +297,10 @@ final class MemoryPageCache {
         }
     }
 
-    private static @NotNull String messageOf(@NotNull Throwable error) {
+    /**
+     * Returns the message of the given error of a request, as the debug adapter gave it.
+     */
+    static @NotNull String messageOf(@NotNull Throwable error) {
         var cause = error instanceof CompletionException && error.getCause() != null ? error.getCause() : error;
         if (cause instanceof ResponseErrorException responseError) {
             return responseError.getResponseError().getMessage();

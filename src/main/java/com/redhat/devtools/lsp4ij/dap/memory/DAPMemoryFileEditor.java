@@ -28,8 +28,10 @@ import com.intellij.openapi.project.DumbAwareAction;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.UserDataHolderBase;
 import com.intellij.openapi.vfs.VirtualFile;
+import com.intellij.ui.DocumentAdapter;
 import com.intellij.ui.ScrollPaneFactory;
 import com.intellij.ui.components.JBLabel;
+import com.intellij.ui.components.JBTextField;
 import com.intellij.ui.table.JBTable;
 import com.intellij.util.concurrency.AppExecutorUtil;
 import com.intellij.util.ui.JBUI;
@@ -46,12 +48,16 @@ import org.jetbrains.annotations.Nullable;
 import org.eclipse.lsp4j.debug.InvalidatedAreas;
 import org.eclipse.lsp4j.debug.StackFrame;
 import org.eclipse.lsp4j.debug.StackTraceArguments;
+import org.eclipse.lsp4j.debug.WriteMemoryResponse;
 import org.jetbrains.annotations.TestOnly;
 
+import javax.swing.DefaultCellEditor;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
 import javax.swing.JTable;
+import javax.swing.JTextField;
 import javax.swing.JViewport;
+import javax.swing.event.DocumentEvent;
 import javax.swing.table.DefaultTableCellRenderer;
 import java.awt.BorderLayout;
 import java.awt.Color;
@@ -65,6 +71,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.IntStream;
@@ -92,6 +99,9 @@ public class DAPMemoryFileEditor extends UserDataHolderBase implements FileEdito
     private final @NotNull MemoryTableModel model;
     private final @NotNull JBTable table;
     private final @NotNull JBLabel status = new JBLabel();
+    private final @NotNull JBLabel readOnly = new JBLabel();
+    // The offsets of the bytes whose writes are done, for the tests
+    private final @NotNull List<Integer> written = new CopyOnWriteArrayList<>();
     private final @NotNull JPanel component = new JPanel(new BorderLayout());
     private final @NotNull CompletableFuture<Void> referenceShown = new CompletableFuture<>();
     private volatile boolean disposed;
@@ -107,6 +117,10 @@ public class DAPMemoryFileEditor extends UserDataHolderBase implements FileEdito
     // Whether the memory reference read at a stop: once it no longer reads, as one of vscode-js-debug once the program
     // continued, the expression of the view is asked for again, at each stop until it gives a memory reference
     private boolean referenceRead;
+    // Whether the debug adapter writes memory
+    private final boolean writable;
+    // The last write: a write is sent once the debug adapter answered the one before, in the order of the edits
+    private @NotNull CompletableFuture<?> lastWrite = CompletableFuture.completedFuture(null);
 
     /**
      * A stop of the program of the view, which the view shows until the program runs again or the session ends. What
@@ -115,7 +129,8 @@ public class DAPMemoryFileEditor extends UserDataHolderBase implements FileEdito
      */
     private static final class Stop {
 
-        // The execution epoch of the debug adapter of the view at the stop
+        // The execution epoch of the debug adapter of the view at the stop: a byte typed at the stop is written in it
+        // only, and refused once the program ran
         private final int epoch;
 
         private Stop(int epoch) {
@@ -132,15 +147,22 @@ public class DAPMemoryFileEditor extends UserDataHolderBase implements FileEdito
         var toolbar = ActionManager.getInstance().createActionToolbar("DAPMemoryView", actions, true);
         toolbar.setTargetComponent(table);
         status.setBorder(JBUI.Borders.empty(0, 8));
+        readOnly.setBorder(JBUI.Borders.empty(0, 8));
+        readOnly.setForeground(UIUtil.getContextHelpForeground());
         var north = new JPanel(new BorderLayout());
         north.add(toolbar.getComponent(), BorderLayout.WEST);
         north.add(status, BorderLayout.CENTER);
+        north.add(readOnly, BorderLayout.EAST);
         component.add(north, BorderLayout.NORTH);
         var scrollPane = ScrollPaneFactory.createScrollPane(table);
         // A read whose page is scrolled out of view is cancelled
         scrollPane.getViewport().addChangeListener(e -> retainShownPages(table.getVisibleRect()));
         component.add(scrollPane, BorderLayout.CENTER);
         sessionListeners = Disposer.newDisposable(this, "Memory view of a debug session");
+        writable = file.getClient() != null && file.getClient().isSupportsWriteMemoryRequest();
+        if (!writable) {
+            readOnly.setText(DAPBundle.message("dap.memory.read.only"));
+        }
         followTheSession();
         // The view opens while the program of its debug adapter runs, as a Go to Address answered after a resume, or
         // while the session shows the stop of another debug adapter: it then reads nothing until the next stop. Once
@@ -157,6 +179,45 @@ public class DAPMemoryFileEditor extends UserDataHolderBase implements FileEdito
                 running();
             }
         }
+    }
+
+    /**
+     * Writes the given byte, typed at the given stop, with 'writeMemory', all of it or nothing
+     * ({@code allowPartial: false}): a byte which the debug adapter can't write is refused, and its error shows. Then
+     * the page of the byte is read again, and the Variables view asks for its values again, since the debug adapter is
+     * not to send an event for its own write.
+     */
+    private void write(@NotNull Stop stop, int offset, byte value) {
+        var client = file.getClient();
+        if (client == null) {
+            return;
+        }
+        // The memory reference of the byte which the user typed, also if a later stop changes it before the write, which
+        // is sent at the stop where the byte was typed only, also when the program resumed before the view knows it:
+        // the resumed program may have freed or reused the memory
+        String memoryReference = file.getMemoryReference();
+        int epoch = stop.epoch;
+        CompletableFuture<WriteMemoryResponse> sent = lastWrite.handle((response, error) -> null)
+                .thenCompose(ignored -> send(() -> client.sendInExecutionEpoch(epoch,
+                        () -> client.writeMemory(memoryReference, offset, new byte[]{value}, false),
+                        DAPBundle.message("dap.memory.write.stale"))));
+        lastWrite = sent;
+        sent.whenComplete((response, error) -> onEdt(() -> {
+            // A write answered once the program ran, or at another stop, leaves the view as it is, but for its error:
+            // the next stop reads the memory again
+            boolean atItsStop = stop == this.stop;
+            if (error != null) {
+                status.setText(DAPBundle.message("dap.memory.write.failed", MemoryPageCache.messageOf(error)));
+            } else if (atItsStop) {
+                status.setText("");
+            }
+            if (atItsStop) {
+                cache.invalidate(offset, offset + 1);
+                table.repaint();
+            }
+            client.getSession().rebuildViews();
+            written.add(offset);
+        }));
     }
 
     /**
@@ -223,7 +284,7 @@ public class DAPMemoryFileEditor extends UserDataHolderBase implements FileEdito
 
     /**
      * Shows the given stop of the program of the view: the view reads again the pages that it shows, the page of the
-     * memory reference first, whose address labels the rows.
+     * memory reference first, whose address labels the rows, and the bytes can be typed once it does.
      */
     private void stopped(@NotNull DAPSuspendContext context) {
         // The execution epoch of the stop, which the debug adapter may have ended already
@@ -231,6 +292,8 @@ public class DAPMemoryFileEditor extends UserDataHolderBase implements FileEdito
         this.stop = stop;
         cache.stop();
         model.setRunning(false);
+        model.setWriter(null);
+        cancelTyping();
         status.setText("");
         table.repaint();
         readReference(stop);
@@ -269,7 +332,8 @@ public class DAPMemoryFileEditor extends UserDataHolderBase implements FileEdito
      * is evaluated in the frame of the function where it was evaluated first ({@link #frameOf}). The view says that
      * its memory is lost when it has no expression, when the stack of the stop has no frame of that function, or when
      * the value of its expression has no other memory reference, and asks again at the next stops, until it is given
-     * a memory reference, or the memory reference reads again: an answer for an earlier stop is dropped.
+     * a memory reference, or the memory reference reads again: an answer for an earlier stop is dropped. Nothing can
+     * be typed while the memory is lost.
      */
     private void askForTheMemoryReferenceAgain(@NotNull Stop stop) {
         var client = file.getClient();
@@ -378,6 +442,16 @@ public class DAPMemoryFileEditor extends UserDataHolderBase implements FileEdito
                 .thenCompose(Function.identity());
     }
 
+    /**
+     * Cancels the typing of a byte, which its cell editor would otherwise write at another stop, maybe at another
+     * offset, or not at all while the program runs.
+     */
+    private void cancelTyping() {
+        if (table.isEditing()) {
+            table.getCellEditor().cancelCellEditing();
+        }
+    }
+
     private void running() {
         leaveTheStop(DAPBundle.message("dap.memory.running"));
     }
@@ -388,13 +462,15 @@ public class DAPMemoryFileEditor extends UserDataHolderBase implements FileEdito
     }
 
     /**
-     * Shows that the program runs, or that the session ended, with the given status: the view greys out
-     * and reads nothing.
+     * Shows that the program runs, or that the session ended, with the given status: the view greys out, reads
+     * nothing, and nothing can be typed.
      */
     private void leaveTheStop(@NotNull String statusText) {
         stop = null;
         cache.run();
         model.setRunning(true);
+        model.setWriter(null);
+        cancelTyping();
         status.setText(statusText);
         table.repaint();
     }
@@ -449,7 +525,8 @@ public class DAPMemoryFileEditor extends UserDataHolderBase implements FileEdito
     /**
      * Labels and aligns the rows with the address of the given page of the memory reference at the given stop, or
      * shows the memory reference if the view didn't yet: the rows show the offsets from the memory reference when the
-     * page has no address.
+     * page has no address. The bytes can be typed from then on, until the program runs, and are written at this stop
+     * only: before, the rows may have the address of the memory reference at the stop before.
      */
     private void align(@NotNull Stop stop, @NotNull MemoryPage page) {
         if (!referenceShown.isDone()) {
@@ -458,6 +535,9 @@ public class DAPMemoryFileEditor extends UserDataHolderBase implements FileEdito
             model.setReferenceAddress(page.address());
             model.fireTableDataChanged();
             selectReference();
+        }
+        if (writable) {
+            model.setWriter((offset, value) -> write(stop, offset, value));
         }
     }
 
@@ -504,6 +584,7 @@ public class DAPMemoryFileEditor extends UserDataHolderBase implements FileEdito
             tableColumn.setMaxWidth(width);
         }
         table.setDefaultRenderer(Object.class, new MemoryCellRenderer());
+        table.setDefaultEditor(Object.class, new ByteCellEditor(font));
         return table;
     }
 
@@ -545,6 +626,58 @@ public class DAPMemoryFileEditor extends UserDataHolderBase implements FileEdito
             setBorder(JBUI.Borders.emptyLeft(gapBefore(column)));
             setToolTipText(model.getError(row));
             return this;
+        }
+    }
+
+    /**
+     * Edits a byte: two hexadecimal digits at most in a hexadecimal cell, or one ASCII character in an ASCII one. Other
+     * text is refused, with the error outline, and the cell stays in edition. Nothing is written unless the user typed:
+     * an ASCII cell shows a byte which isn't a printable character as '.', which isn't the byte.
+     */
+    private static final class ByteCellEditor extends DefaultCellEditor {
+
+        private boolean hex;
+        // Whether the user changed the text since the cell editor opened
+        private boolean typed;
+
+        ByteCellEditor(@NotNull Font font) {
+            super(new JBTextField());
+            var field = (JBTextField) getComponent();
+            field.setFont(font);
+            field.setHorizontalAlignment(JTextField.CENTER);
+            // The outline of the cell being typed in
+            field.setBorder(JBUI.Borders.customLine(JBUI.CurrentTheme.Focus.focusColor(), 1));
+            field.getDocument().addDocumentListener(new DocumentAdapter() {
+                @Override
+                protected void textChanged(@NotNull DocumentEvent e) {
+                    typed = true;
+                }
+            });
+        }
+
+        @Override
+        public Component getTableCellEditorComponent(JTable table, Object value, boolean isSelected, int row, int column) {
+            hex = column < FIRST_ASCII_COLUMN;
+            var field = (JBTextField) super.getTableCellEditorComponent(table, value, isSelected, row, column);
+            // The text of the cell, which the user didn't type
+            typed = false;
+            field.putClientProperty("JComponent.outline", null);
+            field.selectAll();
+            return field;
+        }
+
+        @Override
+        public boolean stopCellEditing() {
+            if (!typed) {
+                cancelCellEditing();
+                return true;
+            }
+            var field = (JBTextField) getComponent();
+            if (MemoryTableModel.parse(field.getText(), hex) == null) {
+                field.putClientProperty("JComponent.outline", "error");
+                return false;
+            }
+            return super.stopCellEditing();
         }
     }
 
@@ -680,6 +813,26 @@ public class DAPMemoryFileEditor extends UserDataHolderBase implements FileEdito
     @TestOnly
     public @NotNull String getStatusText() {
         return status.getText();
+    }
+
+    /**
+     * Returns the offsets of the bytes whose writes are done, failed or not.
+     *
+     * @return the offsets of the bytes whose writes are done.
+     */
+    @TestOnly
+    public @NotNull List<Integer> getWritten() {
+        return written;
+    }
+
+    /**
+     * Returns what the view says when it is read-only.
+     *
+     * @return what the view says when it is read-only, or an empty text.
+     */
+    @TestOnly
+    public @NotNull String getReadOnlyText() {
+        return readOnly.getText();
     }
 
     @Override
