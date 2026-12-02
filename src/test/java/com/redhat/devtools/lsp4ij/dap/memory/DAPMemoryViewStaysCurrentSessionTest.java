@@ -282,7 +282,7 @@ public class DAPMemoryViewStaysCurrentSessionTest extends DAPMemorySessionTestCa
 
         // As Go to Address answered just before the program ran
         var file = DAPMemoryFile.open(getProject(), client, "buf", BUF_REFERENCE, null, null);
-        var editor = new DAPMemoryFileEditor(file);
+        var editor = new DAPMemoryFileEditor(getProject(), file);
         Disposer.register(getTestRootDisposable(), editor);
 
         assertTrue(editor.getModel().isRunning());
@@ -303,7 +303,7 @@ public class DAPMemoryViewStaysCurrentSessionTest extends DAPMemorySessionTestCa
         int reads = server.getReads().size();
 
         var file = DAPMemoryFile.open(getProject(), client, "buf", BUF_REFERENCE, null, null);
-        var editor = new DAPMemoryFileEditor(file);
+        var editor = new DAPMemoryFileEditor(getProject(), file);
         Disposer.register(getTestRootDisposable(), editor);
 
         assertTrue(editor.getModel().isRunning());

@@ -30,7 +30,7 @@ public class DAPMemoryFileEditorProvider implements FileEditorProvider, DumbAwar
 
     @Override
     public @NotNull FileEditor createEditor(@NotNull Project project, @NotNull VirtualFile file) {
-        return new DAPMemoryFileEditor((DAPMemoryFile) file);
+        return new DAPMemoryFileEditor(project, (DAPMemoryFile) file);
     }
 
     @Override
