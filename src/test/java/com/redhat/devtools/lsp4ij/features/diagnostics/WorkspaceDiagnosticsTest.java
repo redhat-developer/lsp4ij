@@ -190,7 +190,7 @@ public class WorkspaceDiagnosticsTest extends UsefulTestCase {
             matcherStarted.get(10, TimeUnit.SECONDS);
             definition.client.refreshDiagnostics().get(10, TimeUnit.SECONDS);
             var refreshed = next();
-            await(first.future::isCancelled);
+            awaitCancelled(first.future);
             matching.complete(true);
             refreshed.future.complete(new WorkspaceDiagnosticReport(List.of(report(current, "current", null))));
             next(); // all reports from the completed request have been processed
@@ -397,7 +397,7 @@ public class WorkspaceDiagnosticsTest extends UsefulTestCase {
         assertTrue(openDocument.hasErrors());
         definition.client.unregisterCapability(new UnregistrationParams(List.of(
                 new Unregistration("dynamic", "textDocument/diagnostic")))).get(10, TimeUnit.SECONDS);
-        await(request.future::isCancelled);
+        awaitCancelled(request.future);
         await(() -> firstDocument.getDiagnostics().size() == 1 && secondDocument.getDiagnostics().isEmpty());
         assertEquals("retained", firstDocument.getDiagnostics().iterator().next().getMessage().getLeft());
         assertFalse(firstDocument.hasErrors());
@@ -456,7 +456,7 @@ public class WorkspaceDiagnosticsTest extends UsefulTestCase {
                 && wrapper.getClosedDocument(LSPIJUtils.toUri(closed), false).getDiagnostics().size() == 1);
         definition.client.unregisterCapability(new UnregistrationParams(List.of(
                 new Unregistration("workspace", "textDocument/diagnostic")))).get(10, TimeUnit.SECONDS);
-        await(request.future::isCancelled);
+        awaitCancelled(request.future);
         await(() -> wrapper.getClosedDocument(LSPIJUtils.toUri(closed), false).getDiagnostics().isEmpty());
         // Also check the cleanup synchronously: observing the closed cache alone
         // does not guarantee that the asynchronous open-cache loop has finished.
@@ -585,7 +585,7 @@ public class WorkspaceDiagnosticsTest extends UsefulTestCase {
             // connects it; replacing that cache must invalidate its IDs too.
             assertNull(wrapper.getOpenedDocument(LSPIJUtils.toUri(file), true).getSynchronizer());
             var unsynchronizedPull = next();
-            await(closedPull.future::isCancelled);
+            awaitCancelled(closedPull.future);
             assertEquals(List.of(new PreviousResultId(LSPIJUtils.toUri(retained).toString(), "retained")),
                     unsynchronizedPull.params.getPreviousResultIds());
             unsynchronizedPull.future.complete(new WorkspaceDiagnosticReport(List.of(ownedReport)));
@@ -598,7 +598,7 @@ public class WorkspaceDiagnosticsTest extends UsefulTestCase {
         LanguageServiceAccessor.getInstance(fixture.getProject()).getLanguageServers(psi, null, null)
                 .get(10, TimeUnit.SECONDS);
         var openPull = next();
-        await(closedPull.future::isCancelled);
+        awaitCancelled(closedPull.future);
         assertEquals(List.of(new PreviousResultId(LSPIJUtils.toUri(retained).toString(), "retained")),
                 openPull.params.getPreviousResultIds());
         openPull.future.complete(new WorkspaceDiagnosticReport(List.of(ownedReport)));
@@ -615,7 +615,7 @@ public class WorkspaceDiagnosticsTest extends UsefulTestCase {
         PlatformTestUtil.waitWithEventsDispatching("the closed editor must disconnect",
                 () -> wrapper.getOpenedDocument(LSPIJUtils.toUri(file)) == null, 10);
         var refreshed = next();
-        await(stableOpenPull.future::isCancelled);
+        awaitCancelled(stableOpenPull.future);
         assertEquals(List.of(new PreviousResultId(LSPIJUtils.toUri(retained).toString(), "retained")),
                 refreshed.params.getPreviousResultIds());
         refreshed.future.complete(new WorkspaceDiagnosticReport(List.of(ownedReport)));
@@ -667,7 +667,7 @@ public class WorkspaceDiagnosticsTest extends UsefulTestCase {
         assertEquals("dynamic", request.params.getIdentifier());
         definition.client.unregisterCapability(new UnregistrationParams(List.of(
                 new Unregistration("dynamic", "textDocument/diagnostic")))).get(10, TimeUnit.SECONDS);
-        await(request.future::isCancelled);
+        awaitCancelled(request.future);
         assertNull(requests.poll(150, TimeUnit.MILLISECONDS));
     }
 
@@ -676,9 +676,9 @@ public class WorkspaceDiagnosticsTest extends UsefulTestCase {
         var first = next();
         definition.getServer().getRemoteProxies().get(0).refreshDiagnostics().get(10, TimeUnit.SECONDS);
         var second = next();
-        await(first.future::isCancelled);
+        awaitCancelled(first.future);
         wrapper.stop().get(10, TimeUnit.SECONDS);
-        await(second.future::isCancelled);
+        awaitCancelled(second.future);
     }
 
     private Request next() throws InterruptedException {
@@ -700,6 +700,21 @@ public class WorkspaceDiagnosticsTest extends UsefulTestCase {
         var report = new WorkspaceFullDocumentDiagnosticReport(
                 message == null ? List.of() : List.of(diagnostic(message)), LSPIJUtils.toUri(file).toString(), version);
         return new WorkspaceDocumentDiagnosticReport(report);
+    }
+
+    /**
+     * Waits until the language server's future of a request is cancelled, as LSP4J cancels it when the server reads the
+     * $/cancelRequest of the request: on the future itself, which ends the wait as it is cancelled.
+     */
+    private static void awaitCancelled(CompletableFuture<?> future) throws Exception {
+        try {
+            future.get(10, TimeUnit.SECONDS);
+            fail("The request was answered instead of cancelled");
+        } catch (CancellationException expected) {
+            // The server read the $/cancelRequest
+        } catch (TimeoutException e) {
+            throw new AssertionError("Timed out waiting for the request to be cancelled", e);
+        }
     }
 
     private static void await(BooleanSupplier condition) throws InterruptedException {
