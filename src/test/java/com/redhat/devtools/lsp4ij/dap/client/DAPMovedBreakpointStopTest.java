@@ -9,6 +9,7 @@ import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.testFramework.HeavyPlatformTestCase;
 import com.intellij.xdebugger.XDebugSession;
 import com.intellij.xdebugger.XDebuggerManager;
+import com.intellij.xdebugger.breakpoints.SuspendPolicy;
 import com.intellij.xdebugger.breakpoints.XBreakpoint;
 import com.intellij.xdebugger.breakpoints.XLineBreakpoint;
 import com.redhat.devtools.lsp4ij.dap.breakpoints.DAPBreakpointHandlerBase;
@@ -215,6 +216,38 @@ public class DAPMovedBreakpointStopTest extends HeavyPlatformTestCase {
             handler.updateBreakpoint(server, changed, null);
             assertSame(blankLine, stopBreakpoint(handler, server, frame(5)));
             assertNull(stopBreakpoint(handler, server, frame(3)));
+        } finally {
+            handler.dispose();
+        }
+    }
+
+    /** Line 2 only logs, and the suspending breakpoint of line 3 is moved to line 2: the stop is at the latter. */
+    public void testSuspendingBreakpointWinsOverALoggingOneWhichWasNotMoved() throws Exception {
+        assertSuspendingBreakpointWins(2, 3, true);
+    }
+
+    /** Both are moved to line 2, the logging one first in the list. */
+    public void testSuspendingBreakpointWinsWhenBothWereMoved() throws Exception {
+        assertSuspendingBreakpointWins(3, 4, true);
+    }
+
+    /** As above in the other order, which passes today: the result depends on the order. */
+    public void testSuspendingBreakpointWinsWhenBothWereMovedInTheOtherOrder() throws Exception {
+        assertSuspendingBreakpointWins(3, 4, false);
+    }
+
+    private void assertSuspendingBreakpointWins(int loggingLine, int suspendingLine, boolean loggingFirst) throws Exception {
+        var logging = breakpoint(loggingLine);
+        logging.setSuspendPolicy(SuspendPolicy.NONE);
+        var suspending = breakpoint(suspendingLine);
+        var handler = handler();
+        try {
+            handler.registerBreakpoint(loggingFirst ? logging : suspending);
+            handler.registerBreakpoint(loggingFirst ? suspending : logging);
+            var server = server(lines -> 2);
+            handler.initialize(server, new Capabilities()).join();
+
+            assertSame(suspending, stopBreakpoint(handler, server, frame(2)));
         } finally {
             handler.dispose();
         }
