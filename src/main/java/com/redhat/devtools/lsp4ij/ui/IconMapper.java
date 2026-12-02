@@ -19,8 +19,7 @@ import com.intellij.openapi.fileTypes.FileTypeManager;
 import com.intellij.openapi.fileTypes.UnknownFileType;
 import com.intellij.openapi.util.IconLoader;
 import com.intellij.util.ui.ColorIcon;
-import com.redhat.devtools.lsp4ij.features.semanticTokens.LSPSemanticTokenType;
-import com.redhat.devtools.lsp4ij.features.semanticTokens.LSPSemanticTokenTypes;
+import com.redhat.devtools.lsp4ij.features.semanticTokens.SemanticTokenTypeResolver;
 import org.eclipse.lsp4j.*;
 import org.eclipse.lsp4j.jsonrpc.messages.Either;
 import org.jetbrains.annotations.NotNull;
@@ -252,10 +251,10 @@ public class IconMapper {
     @Nullable
     public static Icon getIcon(@Nullable String tokenType) {
         if (tokenType != null) {
-            // If this is for a custom semantic token type that expresses an inheritance relationship, swap it out now
-            LSPSemanticTokenType lspSemanticTokenType = LSPSemanticTokenTypes.valueOf(tokenType);
-            if ((lspSemanticTokenType != null) && (lspSemanticTokenType.getInheritFrom() != null)) {
-                tokenType = lspSemanticTokenType.getInheritFrom();
+            // A built-in custom semantic token type as the standard type that its super types lead to
+            String standardType = SemanticTokenTypeResolver.BUILT_IN.getStandardType(tokenType);
+            if (standardType != null) {
+                tokenType = standardType;
             }
 
             switch (tokenType) {

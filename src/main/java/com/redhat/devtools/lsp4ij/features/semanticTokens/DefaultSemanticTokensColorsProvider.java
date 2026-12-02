@@ -29,16 +29,15 @@ public class DefaultSemanticTokensColorsProvider implements SemanticTokensColors
     public @Nullable TextAttributesKey getTextAttributesKey(@NotNull String tokenType,
                                                             @NotNull List<String> tokenModifiers,
                                                             @NotNull PsiFile file) {
-        LSPSemanticTokenType lspSemanticTokenType = LSPSemanticTokenTypes.valueOf(tokenType);
-        if (lspSemanticTokenType != null) {
-            // If this is for a custom semantic token type that expresses an inheritance relationship, swap it out now
-            if (lspSemanticTokenType.getInheritFrom() != null) {
-                tokenType = lspSemanticTokenType.getInheritFrom();
-            }
-            // If it's for one that has a specific text attributes key, use it
-            else if (lspSemanticTokenType.getTextAttributesKey() != null) {
-                return TextAttributesKey.find(lspSemanticTokenType.getTextAttributesKey());
-            }
+        // A built-in custom semantic token type has the colors of its text attributes key, if it has one, and
+        // otherwise of the standard type that its super types lead to
+        String textAttributesKey = SemanticTokenTypeResolver.BUILT_IN.getTextAttributesKey(tokenType);
+        if (textAttributesKey != null) {
+            return TextAttributesKey.find(textAttributesKey);
+        }
+        String standardType = SemanticTokenTypeResolver.BUILT_IN.getStandardType(tokenType);
+        if (standardType != null) {
+            tokenType = standardType;
         }
 
         if (hasTokenModifiers(tokenModifiers, SemanticTokenModifiers.DefaultLibrary)) {

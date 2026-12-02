@@ -21,6 +21,7 @@ import com.intellij.psi.SingleRootFileViewProvider;
 import com.intellij.psi.impl.source.resolve.reference.impl.PsiMultiReference;
 import com.intellij.util.ThreeState;
 import com.intellij.util.containers.ContainerUtil;
+import com.redhat.devtools.lsp4ij.features.semanticTokens.SemanticTokenTypeResolver;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -148,8 +149,9 @@ public class LSPSemanticTokensSingleRootFileViewProvider
     }
 
     @Override
-    public @Nullable SemanticTokenAdder semanticTokenAdder(@NotNull Object answer) {
-        return helper.semanticTokenAdder(answer);
+    public @Nullable SemanticTokenAdder semanticTokenAdder(@NotNull Object answer,
+                                                           @NotNull SemanticTokenTypeResolver tokenTypes) {
+        return helper.semanticTokenAdder(answer, tokenTypes);
     }
 
     @Override

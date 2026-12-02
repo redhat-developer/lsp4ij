@@ -220,11 +220,6 @@ What is not supported yet:
 
  * Asking for the visible range again when the editor scrolls before the colors of the whole file come, and partial
 results ([#2244](https://github.com/redhat-developer/lsp4ij/issues/2244)).
- * Most custom token types and modifiers of a language server. LSP4IJ colors `label`, TypeScript's `member`, SourceKit's
-`identifier`, and the custom types that the VS Code extensions of rust-analyzer and jdtls declare as specializations of a
-standard type, as that type, jdtls's `annotation` as a decorator (see [the mappings](./LSPSupport.md#DefaultSemanticTokensColorsProvider)). A plugin can color
-others with its own [colors provider](./DeveloperGuide.md#semantic-tokens-colors-provider); a user-defined language server
-can't yet ([#871](https://github.com/redhat-developer/lsp4ij/issues/871)).
  * Merging the tokens of several language servers of a file.
 
 To turn off the semantic tokens of a user-defined language server, set `semanticTokens.enabled` to `false` in its client
@@ -241,6 +236,46 @@ configuration:
 A plugin turns off the semantic tokens of its language server by overriding `isEnabled` of its `LSPSemanticTokensFeature`
 to return `false` (see [Disable a given LSP Feature](./LSPApi.md#disable-a-given-lsp-feature)). Either way, the files then
 show only the colors of their own highlighting.
+
+### Custom token types and modifiers
+
+A language server may send custom token types and modifiers besides the standard ones. LSP4IJ colors `label`,
+TypeScript's `member`, SourceKit's `identifier`, and the custom types that the VS Code extensions of rust-analyzer and
+jdtls declare as specializations of a standard type, as that type, jdtls's `annotation` as a decorator (see
+[the mappings](./LSPSupport.md#DefaultSemanticTokensColorsProvider)).
+
+The client configuration of a user-defined language server declares its other custom types and modifiers, as its
+VS Code extension does in `contributes.semanticTokenTypes`, so that the entries can be copied from there:
+
+```json
+{
+  "semanticTokens": {
+    "customTokenTypes": [
+      {"id": "keywordCall", "superType": "function"},
+      {"id": "keywordName", "superType": "function", "declaration": true},
+      {"id": "controlFlow", "keyword": true, "textAttributesKey": "DEFAULT_KEYWORD"}
+    ],
+    "customTokenModifiers": [
+      {"id": "constant", "superModifier": "readonly"}
+    ]
+  }
+}
+```
+
+ * A custom type gets the colors of its `superType`, a standard type or another custom type, and behaves as it does:
+as an identifier, which Ctrl+hover underlines and Ctrl+click navigates from, a type, a keyword, or none of them, as a
+comment or an operator.
+ * `identifier`, `declaration`, `type` and `keyword` say otherwise. A type which is always a `declaration` is colored as
+the declaration of its super type, as a function declaration. A token of any other type is a declaration when it has the
+modifier `declaration` or `definition`.
+ * `textAttributesKey` gives the type the colors of a text attributes key, as `DEFAULT_KEYWORD`, rather than those of its
+super type.
+ * A custom type that the language server declares replaces LSP4IJ's built-in one of the same name.
+ * A token with a custom modifier is taken to have its `superModifier` too: a variable with the modifier `constant` above
+is colored as a readonly variable, and one whose super modifier is `deprecated` is struck through.
+
+A plugin declares them by overriding `getCustomSemanticTokenTypes` and `getCustomSemanticTokenModifiers` of its
+`LSPSemanticTokensFeature` (see [Custom token types and modifiers](./LSPApi.md#custom-token-types-and-modifiers)).
 
 ### Language Server coloration
 

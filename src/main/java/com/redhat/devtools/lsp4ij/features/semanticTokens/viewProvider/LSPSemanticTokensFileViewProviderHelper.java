@@ -21,6 +21,7 @@ import com.intellij.util.ThreeState;
 import com.intellij.util.containers.ContainerUtil;
 import com.redhat.devtools.lsp4ij.LSPIJUtils;
 import com.redhat.devtools.lsp4ij.client.features.EditorBehaviorFeature;
+import com.redhat.devtools.lsp4ij.features.semanticTokens.SemanticTokenTypeResolver;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -229,7 +230,8 @@ public class LSPSemanticTokensFileViewProviderHelper implements LSPSemanticToken
     }
 
     @Override
-    public @Nullable SemanticTokenAdder semanticTokenAdder(@NotNull Object answer) {
+    public @Nullable SemanticTokenAdder semanticTokenAdder(@NotNull Object answer,
+                                                           @NotNull SemanticTokenTypeResolver tokenTypes) {
         PsiFile file = getFile();
         if (file == null) return null;
 
@@ -242,7 +244,7 @@ public class LSPSemanticTokensFileViewProviderHelper implements LSPSemanticToken
             @Override
             public void add(@NotNull TextRange textRange, @Nullable String tokenType, @Nullable List<String> tokenModifiers) {
                 if (!textRange.isEmpty()) {
-                    semanticTokens.add(new LSPSemanticToken(file, textRange, tokenType, tokenModifiers));
+                    semanticTokens.add(new LSPSemanticToken(file, textRange, tokenType, tokenModifiers, tokenTypes));
                 }
             }
 

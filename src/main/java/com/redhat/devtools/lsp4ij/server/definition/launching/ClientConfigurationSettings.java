@@ -18,6 +18,8 @@ import com.redhat.devtools.lsp4ij.client.features.LSPFormattingFeature.Formattin
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.List;
+
 /**
  * Client-side settings for a user-defined language server configuration.
  */
@@ -58,6 +60,66 @@ public class ClientConfigurationSettings {
     }
 
     /**
+     * A custom semantic token type of the language server, as VS Code's {@code contributes.semanticTokenTypes} declares
+     * one, with what LSP4IJ needs besides.
+     */
+    public static class ClientConfigurationSemanticTokenTypeSettings {
+        /**
+         * The name of the type, as the language server sends it.
+         */
+        public @Nullable String id;
+
+        /**
+         * The super type, a standard type or another custom type, whose colors and behavior the type gets. Defaults to
+         * none.
+         */
+        public @Nullable String superType;
+
+        /**
+         * Whether a token of the type is an identifier, which Ctrl+hover underlines and Ctrl+click navigates from.
+         * Defaults to whether the super type is one.
+         */
+        public @Nullable Boolean identifier;
+
+        /**
+         * Whether a token of the type is always a declaration. Defaults to whether the super type is one.
+         */
+        public @Nullable Boolean declaration;
+
+        /**
+         * Whether a token of the type names a type. Defaults to whether the super type does.
+         */
+        public @Nullable Boolean type;
+
+        /**
+         * Whether a token of the type is a keyword. Defaults to whether the super type is one.
+         */
+        public @Nullable Boolean keyword;
+
+        /**
+         * The external name of the text attributes key whose colors the type gets, as {@code DEFAULT_KEYWORD}, rather
+         * than those of its super type. Defaults to none.
+         */
+        public @Nullable String textAttributesKey;
+    }
+
+    /**
+     * A custom semantic token modifier of the language server.
+     */
+    public static class ClientConfigurationSemanticTokenModifierSettings {
+        /**
+         * The name of the modifier, as the language server sends it.
+         */
+        public @Nullable String id;
+
+        /**
+         * The super modifier, a standard modifier or another custom one, which a token with the modifier is taken to
+         * have too. Defaults to none.
+         */
+        public @Nullable String superModifier;
+    }
+
+    /**
      * Client-side semantic tokens settings.
      */
     public static class ClientConfigurationSemanticTokensSettings {
@@ -65,6 +127,16 @@ public class ClientConfigurationSettings {
          * Whether or not the semantic tokens of the language server color the files. Defaults to true.
          */
         public boolean enabled = true;
+
+        /**
+         * The custom token types of the language server. Defaults to none.
+         */
+        public @Nullable List<ClientConfigurationSemanticTokenTypeSettings> customTokenTypes;
+
+        /**
+         * The custom token modifiers of the language server. Defaults to none.
+         */
+        public @Nullable List<ClientConfigurationSemanticTokenModifierSettings> customTokenModifiers;
     }
 
     /**
