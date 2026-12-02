@@ -51,6 +51,8 @@ public class WillRenameFilesMoveHandler extends MoveFileHandler {
                 preparation.plan(new FileRenamePlan(element, file, newParent, file.getName()));
             }
         }
+        // Ask the language servers now, so that a refusal shows in the conflicts dialog, before any file moves
+        preparation.detectConflicts(List.of(elementsToMove), conflicts);
     }
 
     @Override
