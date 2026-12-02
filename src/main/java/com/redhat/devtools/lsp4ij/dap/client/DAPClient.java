@@ -2042,9 +2042,11 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
         // (resumeWhenAnswered), which then no longer has this suspend context: a refused request leaves them stopped,
         // and a stop which came meanwhile is newer
         var accepted = request.get().thenApply(response -> {
-            if (session.getSuspendContext() == context && !stoppedOrContinued.getAsBoolean()) {
-                updateThreadRunStates(states -> states.resumed(threadId, singleThread != null));
-            }
+            // Checked in the update which writes the states, as a stop writes them once its execution epoch has ended:
+            // a stop which comes between the check and the write makes the update try again, and keeps the thread
+            // stopped, rather than show it running
+            updateThreadRunStates(states -> session.getSuspendContext() == context && !stoppedOrContinued.getAsBoolean()
+                    ? states.resumed(threadId, singleThread != null) : states);
             return response;
         });
         return resumeWhenAnswered(accepted, session, sessionChanges, context, stoppedOrContinued, error -> {
