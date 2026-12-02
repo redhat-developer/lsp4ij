@@ -37,6 +37,7 @@ public class UserDefinedClientFeatures extends LSPClientFeatures {
         setWorkspaceSymbolFeature(new UserDefinedWorkspaceSymbolFeature());
         setBreadcrumbsFeature(new UserDefinedBreadcrumbsFeature());
         setSemanticTokensFeature(new UserDefinedSemanticTokensFeature());
+        setCodeLensFeature(new UserDefinedCodeLensFeature());
         setEditorBehaviorFeature(new UserDefinedEditorBehaviorFeature(this));
         setFileUriSupport(new UserDefinedFileUriSupport(this));
 

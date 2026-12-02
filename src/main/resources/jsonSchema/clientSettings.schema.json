@@ -73,6 +73,23 @@
         }
       }
     },
+    "codeLens": {
+      "type": "object",
+      "title": "Code lens feature configuration",
+      "additionalProperties": false,
+      "properties": {
+        "position": {
+          "type": "string",
+          "enum": [
+            "top",
+            "right"
+          ],
+          "title": "Position of the code lenses",
+          "description": "Where the code lenses show: 'top', on a line of their own above their line, or 'right', at the end of their line, which doesn't push the code down. A position chosen for the code lenses of LSP in the Code Vision settings comes first.",
+          "default": "top"
+        }
+      }
+    },
     "breadcrumbs": {
       "type": "object",
       "title": "Breadcrumbs feature configuration",
