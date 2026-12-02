@@ -22,6 +22,8 @@ import com.intellij.testFramework.fixtures.IdeaProjectTestFixture;
 import com.intellij.testFramework.fixtures.IdeaTestFixtureFactory;
 import com.intellij.testFramework.fixtures.TestFixtureBuilder;
 import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures;
+import com.redhat.devtools.lsp4ij.console.explorer.LanguageServerProcessTreeNode;
+import com.redhat.devtools.lsp4ij.console.explorer.LanguageServerTreeNode;
 import com.redhat.devtools.lsp4ij.fixtures.LSPCodeInsightTestFixture;
 import com.redhat.devtools.lsp4ij.fixtures.LSPTestFixtureFactory;
 import com.redhat.devtools.lsp4ij.mock.MockConnectionProvider;
@@ -42,6 +44,7 @@ import org.eclipse.lsp4j.services.TextDocumentService;
 import org.eclipse.lsp4j.services.WorkspaceService;
 import org.jetbrains.annotations.NotNull;
 
+import javax.swing.tree.DefaultTreeModel;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.Proxy;
@@ -176,6 +179,43 @@ public class LanguageServerWrapperRestartTest extends UsefulTestCase {
         assertTrue(disabled.get(0).isExpired());
         assertTrue(wrapper.isEnabled());
         assertEquals(0, wrapper.getNumberOfRestartAttempts());
+    }
+
+    public void testTheLSPConsolesSayThatTooManyFailedStartsDisabledTheLanguageServer() {
+        serverDefinition.failingConnections = Integer.MAX_VALUE;
+        Project project = myFixture.getProject();
+        var wrapper = new LanguageServerWrapper(project, serverDefinition);
+        Disposer.register(getTestRootDisposable(), wrapper);
+        // No pause between the restarts, which the test would wait for
+        wrapper.setRestartPauses(Duration.ZERO, Duration.ZERO);
+        waitUntil(() -> {
+            if (wrapper.isEnabled()) {
+                wrapper.start();
+            }
+            return !wrapper.isEnabled();
+        }, "the failed starts should disable the language server");
+        var serverNode = new LanguageServerTreeNode(serverDefinition, project);
+        var treeModel = new DefaultTreeModel(serverNode);
+        var processNode = new LanguageServerProcessTreeNode(wrapper, treeModel);
+        serverNode.add(processNode);
+        processNode.setServerStatus(wrapper.getServerStatus());
+
+        String failedStarts = "disabled after " + wrapper.getMaxNumberOfRestartAttempts() + " failed starts";
+        assertEquals(failedStarts, processNode.getDisplayName());
+        assertEquals("[" + failedStarts + "]", serverNode.getStatusBadge(project));
+        String tooltip = serverNode.getToolTipText(project);
+        assertTrue(tooltip, tooltip.contains("<b>Reason:</b> D" + failedStarts.substring(1)));
+        assertTrue(tooltip, tooltip.contains("<b>Error:</b> Simulated start failure"));
+        assertTrue(serverNode.isDisabled(project));
+
+        // A stop which switches it off gives no reason
+        wrapper.stopAndDisable();
+        waitUntil(() -> wrapper.getServerStatus() == ServerStatus.stopped, "the stop should stop the language server");
+        processNode.setServerStatus(wrapper.getServerStatus());
+        assertEquals("disabled", processNode.getDisplayName());
+        assertEquals("[disabled]", serverNode.getStatusBadge(project));
+        tooltip = serverNode.getToolTipText(project);
+        assertTrue(tooltip, tooltip.contains("<b>Reason:</b> Server is disabled"));
     }
 
     public void testOnlyTheRestartsWithinTheWindowCountSoALanguageServerWhichFailsNowAndThenStaysEnabled() {

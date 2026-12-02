@@ -162,7 +162,9 @@ public class LanguageServerProcessTreeNode extends DefaultMutableTreeNode {
             return serverStatus.name();
         }
         if (!isEnabled()) {
-            return "disabled";
+            return languageServer.isDisabledByFailedStarts()
+                    ? getDisabledByFailedStartsText(languageServer)
+                    : "disabled";
         }
         Throwable serverError = languageServer.getServerError();
         StringBuilder name = new StringBuilder();
@@ -192,6 +194,16 @@ public class LanguageServerProcessTreeNode extends DefaultMutableTreeNode {
 
     public ServerStatus getServerStatus() {
         return serverStatus;
+    }
+
+    /**
+     * Returns the text that says that too many failed starts switched the given language server off.
+     *
+     * @param languageServer the language server.
+     * @return the text that says that too many failed starts switched the given language server off.
+     */
+    static @NotNull String getDisabledByFailedStartsText(@NotNull LanguageServerWrapper languageServer) {
+        return "disabled after " + languageServer.getMaxNumberOfRestartAttempts() + " failed starts";
     }
 
     public Icon getIcon() {

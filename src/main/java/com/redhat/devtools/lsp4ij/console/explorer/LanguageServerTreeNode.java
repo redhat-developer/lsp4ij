@@ -201,9 +201,52 @@ public class LanguageServerTreeNode extends DefaultMutableTreeNode {
         return isEnabled(null);
     }
 
+    /**
+     * Returns true if this language server is switched off: its definition, or each of its instances.
+     *
+     * @param project the project, or null for the one of the process nodes.
+     * @return true if this language server is switched off.
+     */
+    public boolean isDisabled(@Nullable Project project) {
+        if (!isEnabled(project)) {
+            return true;
+        }
+        int total = getChildCount();
+        if (total == 0) {
+            return false;
+        }
+        for (int i = 0; i < total; i++) {
+            if (getChildAt(i) instanceof LanguageServerProcessTreeNode child && child.getLanguageServer().isEnabled()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Returns the text that says that too many failed starts switched this language server off, when they switched off
+     * each of its instances, and null otherwise.
+     */
+    private @Nullable String getDisabledByFailedStartsText() {
+        int total = getChildCount();
+        LanguageServerProcessTreeNode last = null;
+        for (int i = 0; i < total; i++) {
+            if (!(getChildAt(i) instanceof LanguageServerProcessTreeNode child)
+                    || !child.getLanguageServer().isDisabledByFailedStarts()) {
+                return null;
+            }
+            last = child;
+        }
+        return last != null ? LanguageServerProcessTreeNode.getDisabledByFailedStartsText(last.getLanguageServer()) : null;
+    }
+
+    private @NotNull String getDisabledBadge() {
+        return "[" + Objects.requireNonNullElse(getDisabledByFailedStartsText(), "disabled") + "]";
+    }
+
     public @Nullable String getStatusBadge(@Nullable Project project) {
         if (!isEnabled(project)) {
-            return "[disabled]";
+            return getDisabledBadge();
         }
         int total = getChildCount();
         if (total == 0) {
@@ -233,7 +276,7 @@ public class LanguageServerTreeNode extends DefaultMutableTreeNode {
         }
 
         if (instanceDisabledCount == total) {
-            return "[disabled]";
+            return getDisabledBadge();
         }
         if (startedCount == total) {
             return "[started]";
@@ -279,8 +322,8 @@ public class LanguageServerTreeNode extends DefaultMutableTreeNode {
             sb.append("<br/><b>Server:</b> ").append(escapeHtml(serverInfo));
         }
         sb.append("<br/>");
-        boolean enabled = isEnabled(project);
-        sb.append("<b>Status:</b> ").append(enabled ? "Enabled" : "Disabled");
+        boolean disabled = isDisabled(project);
+        sb.append("<b>Status:</b> ").append(disabled ? "Disabled" : "Enabled");
         int total = getChildCount();
         if (total > 0) {
             sb.append("<br/><b>Instances:</b> ").append(total);
@@ -289,7 +332,12 @@ public class LanguageServerTreeNode extends DefaultMutableTreeNode {
                 sb.append(" ").append(escapeHtml(badge));
             }
         }
-        PendingStopSummary pendingStopSummary = enabled ? collectPendingStopSummary(project) : null;
+        if (disabled) {
+            String failedStarts = getDisabledByFailedStartsText();
+            sb.append("<br/><b>Reason:</b> ")
+                    .append(failedStarts != null ? escapeHtml(StringUtil.capitalize(failedStarts)) : "Server is disabled");
+        }
+        PendingStopSummary pendingStopSummary = disabled ? null : collectPendingStopSummary(project);
         if (pendingStopSummary != null && !pendingStopSummary.pendingChildren().isEmpty()) {
             if (pendingStopSummary.unambiguous()) {
                 sb.append("<br/><b>Pending Stop:</b> ")
@@ -308,8 +356,6 @@ public class LanguageServerTreeNode extends DefaultMutableTreeNode {
         Throwable error = findFirstError();
         if (error != null && error.getMessage() != null) {
             sb.append("<br/><b>Error:</b> ").append(escapeHtml(error.getMessage()));
-        } else if (!enabled) {
-            sb.append("<br/><b>Reason:</b> Server is disabled");
         }
         sb.append("</html>");
         return sb.toString();
