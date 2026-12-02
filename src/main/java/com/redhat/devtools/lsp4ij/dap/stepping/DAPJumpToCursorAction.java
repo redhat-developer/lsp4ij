@@ -26,6 +26,7 @@ import com.intellij.openapi.ui.popup.JBPopupListener;
 import com.intellij.openapi.ui.popup.LightweightWindowEvent;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.ui.SimpleListCellRenderer;
+import com.intellij.util.concurrency.AppExecutorUtil;
 import com.intellij.xdebugger.XDebugSession;
 import com.intellij.xdebugger.XDebuggerManager;
 import com.intellij.xdebugger.frame.XSuspendContext;
@@ -96,7 +97,9 @@ public class DAPJumpToCursorAction extends AnAction implements DumbAware {
     /**
      * Makes the thread of the given stop go on at the given location: it asks the debug adapter of the stop for the
      * targets of the location, reports that there is none, or makes the thread go on at the only one, or at the one
-     * that the given function chooses among several.
+     * that the given function chooses among several. The requests are sent on a thread of the application's pool, not
+     * on the calling thread, as the EDT: LSP4J writes a request on the thread which sends it, which a debug adapter
+     * that doesn't read its input would block.
      *
      * @param session the debug session.
      * @param context the stop of the session.
@@ -117,7 +120,9 @@ public class DAPJumpToCursorAction extends AnAction implements DumbAware {
         if (threadId == null) {
             return CompletableFuture.completedFuture(null);
         }
-        return client.getGotoTargets(source, line, column)
+        var executor = AppExecutorUtil.getAppExecutorService();
+        return CompletableFuture.supplyAsync(() -> client.getGotoTargets(source, line, column), executor)
+                .thenCompose(Function.identity())
                 .thenCompose(targets -> {
                     if (targets.length == 0) {
                         session.reportMessage(DAPBundle.message("dap.stepping.jumpToCursor.noTarget"), MessageType.WARNING);
@@ -125,14 +130,15 @@ public class DAPJumpToCursorAction extends AnAction implements DumbAware {
                     }
                     return targets.length == 1 ? CompletableFuture.completedFuture(targets[0]) : choose.apply(targets);
                 })
-                .thenCompose(target -> {
+                // Off the EDT, which completes the choice of the popup
+                .thenComposeAsync(target -> {
                     // Unless none was chosen, or the session left the stop meanwhile
                     if (target == null || session.getSuspendContext() != context) {
                         return CompletableFuture.completedFuture(null);
                     }
                     // A refusal of the debug adapter is reported by goTo, which leaves the session where it was
                     return client.goTo(threadId, target.getId());
-                })
+                }, executor)
                 .exceptionally(error -> {
                     // The debug adapter refused to give the targets
                     if (session.getDebugProcess() instanceof DAPDebugProcess debugProcess) {
