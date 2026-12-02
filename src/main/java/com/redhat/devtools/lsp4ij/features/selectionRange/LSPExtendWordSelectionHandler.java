@@ -20,6 +20,7 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -87,6 +88,7 @@ public class LSPExtendWordSelectionHandler extends AbstractLSPExtendWordSelectio
         for (TextRange selectionTextRange : selectionTextRanges) {
             ContainerUtil.addAllNotNull(textRanges, expandToWholeLinesWithBlanks(editorText, selectionTextRange));
         }
+        textRanges.addAll(wordsInsideTheSmallestRange(element, editorText, effectiveOffset, editor, selectionTextRanges));
 
         // If the original offset was at line start and the effective offset was not, remove smaller text ranges
         if ((offset == lineStartOffset) && (offset != effectiveOffset)) {
@@ -105,6 +107,43 @@ public class LSPExtendWordSelectionHandler extends AbstractLSPExtendWordSelectio
             return null;
         }
         return new ArrayList<>(textRanges);
+    }
+
+    /**
+     * Returns the ranges of the word at the given offset, when the smallest selection range around it is more than a
+     * token: a range with whitespace, as the whole definition which Metals gives first for a keyword, as {@code def}
+     * (#1179). A double-click, or the first Extend Selection, then selects the word, as in VS Code, which adds the word
+     * to the selection ranges of a language server. A range without whitespace, as the symbol
+     * {@code string/split-lines} of clojure-lsp, is a token, which stays the first selection.
+     */
+    private static @NotNull List<TextRange> wordsInsideTheSmallestRange(@NotNull PsiElement element,
+                                                                       @NotNull CharSequence editorText,
+                                                                       int offset,
+                                                                       @NotNull Editor editor,
+                                                                       @NotNull List<TextRange> selectionTextRanges) {
+        TextRange smallest = selectionTextRanges.stream()
+                .filter(range -> range.containsOffset(offset))
+                .min(Comparator.comparingInt(TextRange::getLength))
+                .orElse(null);
+        if (smallest == null || !containsWhitespace(editorText, smallest) || !LSP_WORD_SELECTIONER.canSelect(element)) {
+            return List.of();
+        }
+        List<TextRange> words = LSP_WORD_SELECTIONER.select(element, editorText, offset, editor);
+        if (words == null) {
+            return List.of();
+        }
+        return words.stream()
+                .filter(word -> !word.isEmpty() && smallest.contains(word) && word.getLength() < smallest.getLength())
+                .toList();
+    }
+
+    private static boolean containsWhitespace(@NotNull CharSequence text, @NotNull TextRange range) {
+        for (int i = range.getStartOffset(); i < range.getEndOffset() && i < text.length(); i++) {
+            if (Character.isWhitespace(text.charAt(i))) {
+                return true;
+            }
+        }
+        return false;
     }
 
 }
