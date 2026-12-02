@@ -285,7 +285,7 @@ public class DAPReverseDebuggingSessionTest extends HeavyPlatformTestCase {
         session.addSessionListener(new XDebugSessionListener() {
             @Override
             public void sessionPaused() {
-                if (currentFrameId() == 2) {
+                if (stopFrameId() == 2) {
                     suspendedAtTheStop.complete(null);
                 }
             }
@@ -316,15 +316,10 @@ public class DAPReverseDebuggingSessionTest extends HeavyPlatformTestCase {
         // The EDT, which sends Reverse Continue, handles the answer itself, as a busy EDT finds it: the client returns
         // the request only once LSP4J has handled the answer, which the DAP server sends before the 'stopped' event
         debugHandingAnswersOver();
-        var firstStop = session.getSuspendContext();
-        var client = (HandingAnswersOverClient) ((DAPSuspendContext) firstStop).getClient();
+        var client = (HandingAnswersOverClient) ((DAPSuspendContext) session.getSuspendContext()).getClient();
         var stopHandled = new CompletableFuture<Void>();
         var stopSent = new AtomicBoolean();
         var events = new CopyOnWriteArrayList<String>();
-        // Which thread resumed and suspended the session, from where, and at which stop, for a failure which happened
-        // once on Windows only: the session was suspended in the frame 1, where Reverse Continue was performed, once the
-        // answer resumed it, rather than at the stop which came meanwhile
-        var details = new CopyOnWriteArrayList<String>();
         session.addSessionListener(new XDebugSessionListener() {
             @Override
             public void beforeSessionResume() {
@@ -341,19 +336,11 @@ public class DAPReverseDebuggingSessionTest extends HeavyPlatformTestCase {
             @Override
             public void sessionResumed() {
                 events.add("resumed");
-                details.add("resumed" + describeCaller());
             }
 
             @Override
             public void sessionPaused() {
-                events.add("suspended in the frame " + currentFrameId());
-                var context = session.getSuspendContext();
-                var stack = context != null ? context.getActiveExecutionStack() : null;
-                var topFrame = stack != null ? stack.getTopFrame() : null;
-                details.add("suspended in the frame " + currentFrameId()
-                        + (context == firstStop ? " at the first stop" : " at another stop")
-                        + ", whose top frame is " + (topFrame instanceof DAPStackFrame frame ? frame.getFrameId() : null)
-                        + describeCaller());
+                events.add("suspended in the frame " + stopFrameId());
             }
         }, getTestRootDisposable());
         var reverseContinue = action(DAPReverseContinueAction.ID, "Reverse Continue");
@@ -364,7 +351,7 @@ public class DAPReverseDebuggingSessionTest extends HeavyPlatformTestCase {
                 () -> events.size() >= 2, BOUND_SECONDS);
 
         // The answer resumed the session, and the stop suspended it then, rather than the other way round
-        assertEquals(String.join("\n", details), List.of("resumed", "suspended in the frame 2"), events);
+        assertEquals(List.of("resumed", "suspended in the frame 2"), events);
         waitUntilStoppedAt(2, "where the program stopped running backwards");
         assertEquals("The Threads tab shows the thread which stopped as stopped", DAPThreadRunState.STOPPED,
                 client.getThreadRunStates().getState(MAIN));
@@ -432,17 +419,15 @@ public class DAPReverseDebuggingSessionTest extends HeavyPlatformTestCase {
     }
 
     /**
-     * Returns the thread which calls this, and the methods of LSP4IJ which led to the call, innermost first.
+     * Returns the frame of the stop where the session is suspended: the top frame of the active stack of its suspend
+     * context, which suspends the session there, rather than its current frame, which IntelliJ's Frames view can set
+     * meanwhile, on the EDT, to a frame of the stop before, as the session doesn't check that the frame is one of its
+     * stop (XDebugSessionImpl.setCurrentStackFrame).
      */
-    private static @NotNull String describeCaller() {
-        var callers = Arrays.stream(new Throwable().getStackTrace())
-                .filter(element -> element.getClassName().startsWith("com.redhat.devtools.lsp4ij.")
-                        && !element.getClassName().startsWith(DAPReverseDebuggingSessionTest.class.getName()))
-                .limit(4)
-                .map(element -> element.getClassName().substring(element.getClassName().lastIndexOf('.') + 1)
-                        + "." + element.getMethodName() + ":" + element.getLineNumber())
-                .toList();
-        return ", on the thread '" + java.lang.Thread.currentThread().getName() + "', from " + callers;
+    private int stopFrameId() {
+        var context = session.getSuspendContext();
+        var stack = context != null ? context.getActiveExecutionStack() : null;
+        return stack != null && stack.getTopFrame() instanceof DAPStackFrame frame ? frame.getFrameId() : -1;
     }
 
     private int currentFrameId() {
