@@ -10,6 +10,7 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij;
 
+import com.redhat.devtools.lsp4ij.features.progress.LSPWorkDoneProgress;
 import com.google.common.util.concurrent.ThreadFactoryBuilder;
 import com.google.gson.JsonObject;
 import com.intellij.notification.Notification;
@@ -1089,6 +1090,10 @@ public class LanguageServerWrapper implements Disposable {
         initParams.setCapabilities(ClientCapabilitiesFactory
                 .create(provider.getExperimentalFeaturesPOJO()));
         initParams.setClientInfo(getClientInfo());
+        // A token for the progress of the start, as VS Code sends one, which a language server such as clojure-lsp
+        // reports its start on (#2244): LSPProgressManager shows it as a background task. The initializeParams hook of
+        // the client features can replace or remove it.
+        initParams.setWorkDoneToken(LSPWorkDoneProgress.newToken());
         initParams.setTrace(getInitialTrace(provider.getTrace(rootURI)));
 
         var folders = getClientFeatures()

@@ -10,6 +10,7 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.usages;
 
+import com.redhat.devtools.lsp4ij.features.progress.LSPWorkDoneProgress;
 import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.project.Project;
@@ -160,7 +161,12 @@ public class LSPUsageSupport extends AbstractLSPDocumentFeatureSupport<LSPUsageS
                             allFutures.add(
                                     cancellationSupport.execute(ls
                                                     .getTextDocumentService()
-                                                    .references(referenceParams), ls, LSPRequestConstants.TEXT_DOCUMENT_REFERENCES)
+                                                    // With a token of its own for its progress when the server reports it (#2244)
+                                                    .references(LSPWorkDoneProgress.withToken(
+                                                            LSPWorkDoneProgress.isReported(ls.getServerCapabilities().getReferencesProvider()),
+                                                            referenceParams, () -> new ReferenceParams(referenceParams.getTextDocument(),
+                                                                    referenceParams.getPosition(), referenceParams.getContext()))),
+                                                    ls, LSPRequestConstants.TEXT_DOCUMENT_REFERENCES)
                                             .handle(reportUsages2(ls, project, LSPUsagePsiElement.UsageKind.references))
                             );
                         }
@@ -172,7 +178,12 @@ public class LSPUsageSupport extends AbstractLSPDocumentFeatureSupport<LSPUsageS
                             allFutures.add(
                                     cancellationSupport.execute(ls
                                                     .getTextDocumentService()
-                                                    .implementation(implementationParams), ls, LSPRequestConstants.TEXT_DOCUMENT_IMPLEMENTATION)
+                                                    // With a token of its own for its progress when the server reports it (#2244)
+                                                    .implementation(LSPWorkDoneProgress.withToken(
+                                                            LSPWorkDoneProgress.isReported(ls.getServerCapabilities().getImplementationProvider()),
+                                                            implementationParams, () -> new ImplementationParams(
+                                                                    implementationParams.getTextDocument(), implementationParams.getPosition()))),
+                                                    ls, LSPRequestConstants.TEXT_DOCUMENT_IMPLEMENTATION)
                                             .handle(reportUsages(ls, project, LSPUsagePsiElement.UsageKind.implementations))
                             );
                         }
