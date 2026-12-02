@@ -360,6 +360,9 @@ The language servers are waited for 2 seconds at most; a variable which they don
 highlighting of the editor, as without a language server. A `workspace/inlineValue/refresh` asks the language servers again
 for the inline values of the current stack frame of each stopped debug session.
 
+A stopped file that no editor shows, as when its editor was closed while the program was stopped, is opened on the language
+servers for the time of the request (`textDocument/didOpen`, then `textDocument/didClose`), as formatting does.
+
 ### Document Color
 
 [textDocument/documentColor](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_documentColor) is implemented with the `codeInsight.inlayProvider` extension point.
