@@ -17,6 +17,7 @@ import com.intellij.psi.impl.source.tree.LeafElement;
 import com.intellij.util.containers.ContainerUtil;
 import com.redhat.devtools.lsp4ij.features.semanticTokens.LSPSemanticTokenModifier;
 import com.redhat.devtools.lsp4ij.features.semanticTokens.LSPSemanticTokenType;
+import com.redhat.devtools.lsp4ij.features.semanticTokens.LSPSemanticTokenTypes;
 import com.redhat.devtools.lsp4ij.features.semanticTokens.SemanticTokenTypeResolver;
 import com.redhat.devtools.lsp4ij.features.semanticTokens.SemanticTokensColorsProvider;
 import com.redhat.devtools.lsp4ij.internal.SimpleLanguageUtils;
@@ -144,9 +145,11 @@ public class LSPSemanticTokensFeature extends AbstractLSPDocumentFeature impleme
      * Returns the {@link TextAttributesKey} to use for colorization for the given token type and modifiers.
      * <p>
      * A custom type that the language server declares ({@link #getCustomSemanticTokenTypes()}) gets the colors of its
-     * text attributes key, or of the standard type that its super types lead to, as a declaration if it is always one;
-     * one which has neither is colored as any other type. The colors provider of the language server then gets the
-     * custom modifiers with their super modifiers ({@link #getCustomSemanticTokenModifiers()}).
+     * text attributes key, or the colors that the colors provider of the language server gives the type itself, unless
+     * LSP4IJ has the type built in, or otherwise those of the standard type that its super types lead to, as a
+     * declaration if it is always one: as in VS Code, where the super type is the fallback of a theme without a rule
+     * for the custom type. One which has none of them is colored as any other type. The colors provider of the language server gets the custom modifiers with
+     * their super modifiers ({@link #getCustomSemanticTokenModifiers()}).
      *
      * @param tokenType      the semantic token type.
      * @param tokenModifiers the associated token modifiers.
@@ -168,14 +171,21 @@ public class LSPSemanticTokensFeature extends AbstractLSPDocumentFeature impleme
             if (textAttributesKey != null) {
                 return TextAttributesKey.find(textAttributesKey);
             }
+            // The colors of the type itself, from a colors provider which knows the custom types of its language
+            // server, and otherwise those of its super type. A type that LSP4IJ has built in, whose colors the default
+            // colors provider gives, has those of the super type that the language server declares instead
+            TextAttributesKey colors = LSPSemanticTokenTypes.valueOf(tokenType) == null
+                    ? colorsProvider.getTextAttributesKey(tokenType, modifiers, file)
+                    : null;
             String standardType = resolver.getStandardType(tokenType);
-            if (standardType != null) {
-                if (resolver.isDeclaration(tokenType) && !modifiers.contains(SemanticTokenModifiers.Declaration)
-                        && !modifiers.contains(SemanticTokenModifiers.Definition)) {
-                    modifiers = ContainerUtil.append(modifiers, SemanticTokenModifiers.Declaration);
-                }
-                return colorsProvider.getTextAttributesKey(standardType, modifiers, file);
+            if (colors != null || standardType == null) {
+                return colors;
             }
+            if (resolver.isDeclaration(tokenType) && !modifiers.contains(SemanticTokenModifiers.Declaration)
+                    && !modifiers.contains(SemanticTokenModifiers.Definition)) {
+                modifiers = ContainerUtil.append(modifiers, SemanticTokenModifiers.Declaration);
+            }
+            return colorsProvider.getTextAttributesKey(standardType, modifiers, file);
         }
         return colorsProvider.getTextAttributesKey(tokenType, modifiers, file);
     }
