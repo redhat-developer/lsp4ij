@@ -153,9 +153,8 @@ public class RequestConnectionTest extends LSPCodeInsightFixtureTestCase {
             PlatformTestUtil.waitWithEventsDispatching("the end of the indexing must connect the file that the preview shows",
                     shownOpened::isDone, IN_MEMORY_TIMEOUT_SECONDS);
             // A request which the language server answers after any didOpen that the refresh sent with that of the shown
-            // file
-            waitFor(ReadAction.compute(() -> LSPFileSupport.getSupport(shown).getDocumentLinkSupport())
-                    .getDocumentLinks(new DocumentLinkParams(new TextDocumentIdentifier())));
+            // file. Not one of the LSP support of the file, whose requests the refresh of its features cancels
+            waitFor(new LSPUsageSupport(shown).getFeatureData(new LSPUsageSupport.LSPUsageSupportParams(START)));
             assertEmpty(openCloseNotificationsOf("notShown.ts"));
         } finally {
             EditorFactory.getInstance().releaseEditor(preview);
