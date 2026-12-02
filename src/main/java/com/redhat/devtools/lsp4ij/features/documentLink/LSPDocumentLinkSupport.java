@@ -51,10 +51,12 @@ public class LSPDocumentLinkSupport extends AbstractLSPDocumentFeatureSupport<Do
     private static @NotNull CompletableFuture<List<DocumentLinkData>> getDocumentLinks(@NotNull PsiFile file,
                                                                                        @NotNull DocumentLinkParams params,
                                                                                        @NotNull CancellationSupport cancellationSupport) {
-        return getLanguageServers(file,
+        // The file is connected for the time of the request only, as no editor may show it (#2341)
+        return requestForItsTime(file,
                 f -> f.getDocumentLinkFeature().isEnabled(file),
-                f -> f.getDocumentLinkFeature().isSupported(file))
-                .thenComposeAsync(languageServers -> {
+                f -> f.getDocumentLinkFeature().isSupported(file),
+                cancellationSupport,
+                languageServers -> {
                     // Here languageServers is the list of language servers which matches the given file
                     // and which have document link capability
                     if (languageServers.isEmpty()) {

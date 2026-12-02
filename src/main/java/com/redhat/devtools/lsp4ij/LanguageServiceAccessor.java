@@ -564,6 +564,42 @@ public class LanguageServiceAccessor implements Disposable {
     }
 
     /**
+     * Returns the started language servers of the given file which the filter accepts, without connecting the file to
+     * them, and without starting any: for a request which names the file by its URI and needs no open document, as a
+     * request about an item that a language server gave, such as the calls of a call hierarchy item. As the LSP
+     * specification says, a language server's ability to answer a request is independent of whether a text document is
+     * open or closed (#2341).
+     *
+     * @param file   the file.
+     * @param filter the filter of the client features of the language servers, or null for all.
+     * @return the started language servers of the file which the filter accepts.
+     */
+    public @NotNull List<LanguageServerItem> getStartedLanguageServers(@NotNull PsiFile file,
+                                                                       @Nullable Predicate<LSPClientFeatures> filter) {
+        List<LanguageServerItem> servers = new ArrayList<>();
+        processLanguageServers(file, wrapper -> {
+            var server = wrapper.getLanguageServer();
+            if (server != null && (filter == null || filter.test(wrapper.getClientFeatures()))) {
+                servers.add(new LanguageServerItem(server, wrapper));
+            }
+        });
+        return servers;
+    }
+
+    /**
+     * Returns true if a started language server has the given file connected.
+     *
+     * @param file the file.
+     * @return true if a started language server has the given file connected, and false otherwise.
+     */
+    public boolean isConnected(@NotNull VirtualFile file) {
+        return getStartedServers().stream().anyMatch(server -> {
+            var uri = server.toUri(file);
+            return uri != null && server.isConnectedTo(uri);
+        });
+    }
+
+    /**
      * Applies the provided processor to all language servers for the specified file.
      *
      * @param file      the file

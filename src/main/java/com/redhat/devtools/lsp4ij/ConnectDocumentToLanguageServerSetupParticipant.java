@@ -152,8 +152,10 @@ public class ConnectDocumentToLanguageServerSetupParticipant implements FileEdit
                                     return null;
                                 }
                                 PsiFile psiFile = LSPIJUtils.getPsiFile(file, project);
-                                if (psiFile == null || LSPFileSupport.hasSupport(psiFile)) {
-                                    // No PsiFile available, or the file is already connected to a Language Server.
+                                if (psiFile == null || LanguageServiceAccessor.getInstance(project).isConnected(file)) {
+                                    // No PsiFile available, or the file is already connected to a Language Server. A
+                                    // file with an LSP support may not be: a request about a file that no editor
+                                    // showed connects it for its own time only, or not at all (#2341)
                                     return null;
                                 }
                                 connectToLanguageServer(psiFile, project);

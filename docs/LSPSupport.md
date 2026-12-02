@@ -31,6 +31,12 @@ A file is opened on its language servers (`textDocument/didOpen`) when a feature
 editor tab is selected, and closed (`textDocument/didClose`) when its last tab closes. A file that only an editor outside a
 tab shows, as the diff viewer, the preview of **Find in Files** or of the usages, or a popup such as **Quick Definition**,
 is closed once the last of these editors closes, unless a tab shows it.
+
+A request about a file that no editor shows opens it for the time of the request only: **Find Usages** from the Project
+view, **Go to Implementation** of an element outside an editor, and the document links of **Inspect Code**. The requests
+of a call or type hierarchy about an item that a language server gave, as its incoming calls or its subtypes, open no
+file: they are sent to the language servers which run for the file of the item, as a language server can answer a
+request about a file that isn't open.
  
 Notebooks are not supported.
  
