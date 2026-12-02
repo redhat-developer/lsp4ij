@@ -161,7 +161,7 @@ dialog still enables `OK`, and the settings still save.
 A language server whose start fails, as when LSP4IJ attaches to one which doesn't run yet, starts again when a file or
 a feature needs it: the first time at once, and then after a pause which doubles from 1 second up to 30 seconds. After
 20 failed starts within 10 minutes, LSP4IJ disables it, and a notification says so, with the error of the last start
-and an `Enable and Start` action.
+and an `Enable and Start` action. The LSP Consoles show it as `disabled after 20 failed starts`.
 
 ![Socket transport](./images/user-defined-ls/SocketTransport.png)
 

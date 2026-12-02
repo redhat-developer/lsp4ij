@@ -163,6 +163,8 @@ public class LanguageServerWrapper implements Disposable {
     private volatile @Nullable String instanceLabel;
     // An instance of a definition with several is switched off on its own
     private volatile boolean instanceDisabled;
+    // Whether too many failed starts switched this language server off, rather than a stop or its definition
+    private volatile boolean disabledByFailedStarts;
     // When the language server last got started, and null while it isn't started
     private volatile @Nullable Instant startedAt;
 
@@ -541,6 +543,7 @@ public class LanguageServerWrapper implements Disposable {
      * definition on, which would keep it off otherwise.
      */
     private void setEnabled(boolean enabled) {
+        disabledByFailedStarts = false;
         if (instanceRoot != null) {
             instanceDisabled = !enabled;
             if (!enabled) {
@@ -581,6 +584,8 @@ public class LanguageServerWrapper implements Disposable {
             // server, as for one that cannot start.
             return;
         }
+        // Switched on, as by its settings, since too many failed starts switched it off
+        disabledByFailedStarts = false;
         // Check for errors in LSP messages
         // launcherFuture manages request/reponse LSP messages from the server
         if (serverError == null) {
@@ -634,6 +639,7 @@ public class LanguageServerWrapper implements Disposable {
             if (numberOfRestartAttempts > MAX_NUMBER_OF_RESTART_ATTEMPTS - 1) {
                 // Disable the language server
                 setEnabled(false);
+                disabledByFailedStarts = true;
                 showNotificationDisabled(serverError);
                 return;
             } else {
@@ -2668,6 +2674,18 @@ public class LanguageServerWrapper implements Disposable {
 
     public int getMaxNumberOfRestartAttempts() {
         return MAX_NUMBER_OF_RESTART_ATTEMPTS;
+    }
+
+    /**
+     * Returns true if too many failed starts switched this language server off, see
+     * {@link #getMaxNumberOfRestartAttempts()}, and it is still off. A stop which switches it off, or a definition which
+     * is switched off, gives false.
+     *
+     * @return true if too many failed starts switched this language server off.
+     */
+    @ApiStatus.Internal
+    public boolean isDisabledByFailedStarts() {
+        return disabledByFailedStarts && !isEnabled();
     }
 
     /**

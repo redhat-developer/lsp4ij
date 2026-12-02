@@ -49,9 +49,11 @@ When a language server is started, several actions are available, like stopping 
 ![LSP console actions](./images/LSPConsoleActions.png)
 
 Each language server of the tree shows its state after its name, in grey, such as `[started]`, `[1/2 started]`,
-`[starting]`, `[crashed]`, `[stopped]` or `[disabled]`. Hovering over it shows its name and id, the name and version
-that the server reports in its response to [initialize](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#initialize)
-when it reports them, whether it is enabled, the number of its instances, and the error of an instance which failed:
+`[starting]`, `[crashed]`, `[stopped]` or `[disabled]`, and `[disabled after 20 failed starts]` when too many failed
+starts switched it off. Hovering over it shows its name and id, the name and version that the server reports in its
+response to [initialize](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#initialize)
+when it reports them, whether it is enabled, and why not, the number of its instances, and the error of an instance which
+failed:
 
 ![LSP console tooltips of a language server, with its name and version, and of its process](./images/LSPConsoleServerInfo.png)
 
