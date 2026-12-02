@@ -2188,6 +2188,16 @@ public class LanguageServerWrapper implements Disposable {
     }
 
     /**
+     * Returns the language client of the language server once it has started, and null otherwise.
+     *
+     * @return the language client of the language server, or null.
+     */
+    @ApiStatus.Internal
+    public @Nullable LanguageClientImpl getLanguageClient() {
+        return languageClient;
+    }
+
+    /**
      * Registers the capabilities that the server of the given client asks for, unless that client's connection has
      * stopped.
      *
