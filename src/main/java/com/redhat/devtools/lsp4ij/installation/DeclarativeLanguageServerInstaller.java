@@ -89,6 +89,11 @@ public abstract class DeclarativeLanguageServerInstaller extends LanguageServerI
             // we consider that installation is done
             return INSTALLED_FUTURE;
         }
+        if (ServerInstallerManager.getInstance().isNotCheckable(serverInstallerDescriptor, getProject())) {
+            // The installer needs a newer LSP4IJ, which would misread its check and its run (#2090): the server
+            // starts as one without an installer
+            return INSTALLED_FUTURE;
+        }
         return execute(super.checkInstallation());
     }
 

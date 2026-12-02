@@ -267,6 +267,14 @@ public class NewLanguageServerDialog extends DialogWrapper {
     }
 
     public void loadFromTemplate(@NotNull LanguageServerTemplate template) {
+        // A template which needs a newer LSP4IJ, which would misread it, isn't loaded (#2090)
+        String refusal = template.checkMinLsp4ijVersion();
+        if (refusal != null) {
+            Notifications.Bus.notify(new Notification(LSP4IJ_GENERAL_NOTIFICATIONS_ID,
+                    LanguageServerBundle.message("new.server.dialog.template.needs.newer.lsp4ij.title"),
+                    refusal, NotificationType.ERROR));
+            return;
+        }
         this.currentTemplate = template;
         // Update name
         var serverName = this.languageServerPanel.getServerName();

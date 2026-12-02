@@ -44,6 +44,7 @@ It should follow this structure:
 | `properties`           | strings, numbers or booleans, which the tasks take as `${name}`, see [Properties](#properties)                                                                  | none                                                        |
 | `check`                | the task which checks that the server is installed                                                                                                              | none: the server counts as installed when it starts         |
 | `run`                  | the task which installs the server                                                                                                                              | none                                                        |
+| `minLsp4ijVersion`     | the earliest version of LSP4IJ which runs the installer, as `"0.31.0"`, see [A minimum version of LSP4IJ](#a-minimum-version-of-lsp4ij)                          | none: every version runs the installer                      |
 
 `check` and `run` define starting [tasks](#task-descriptor), which can trigger other tasks using the `onFail` or `onSuccess` keys.
 
@@ -846,6 +847,7 @@ LSP4IJ runs installers since 0.14.0, which has almost all the tasks and keys of 
 | 0.30.2 | `${check.file}`, the file that a [`fileExists`](#task-fileexists) found                                                                      | doesn't replace it: a `configureServer` would give the server a command with `${check.file}` in it                                                                               |
 | 0.30.2 | [`stripRootFolder`](#output-customization) of the `output` of a `download`                                                                   | ignores it: it extracts the archive with its root folder, which it adds to `${output.dir}`, so the server isn't where a check or a command that looks in `dir` itself expects it |
 | 0.30.2 | the [GitHub token](#github-token): `GITHUB_TOKEN` or `GH_TOKEN`, and the token of the LSP4IJ settings                                        | sends no token: the GitHub API allows 60 requests an hour per IP address                                                                                                         |
+| 0.30.3 | [`minLsp4ijVersion`](#a-minimum-version-of-lsp4ij) of `installer.json` and `template.json`                                                   | ignores it: it reads the file as any other                                                                                                                                       |
 
 ### What an earlier version does with what it doesn't know
 
@@ -875,3 +877,33 @@ So put a task that an earlier version doesn't know in the `onSuccess` of one tha
 put `initialize` after the `exec` of `${server.command}`, and `replaceTemplateCommand` after a `fileExists`: an earlier
 version then decides with the task that it knows alone, while as the whole `check`, the newer task would leave it no
 check.
+
+### A minimum version of LSP4IJ
+
+Since 0.30.3, an `installer.json` or a [`template.json`](./UserDefinedLanguageServerTemplate.md#fields) can say the
+earliest version of LSP4IJ which reads it, with `minLsp4ijVersion`:
+
+```json
+{
+  "name": "My server",
+  "minLsp4ijVersion": "0.31.0",
+  "check": {},
+  "run": {}
+}
+```
+
+An earlier LSP4IJ, from 0.30.3 on, then refuses the file, with a message such as `The installer "My server" needs
+LSP4IJ 0.31.0 or later, and this is 0.30.3.`:
+
+* it neither checks nor runs the installer, also the copy that a language server or a debug adapter keeps in the
+  settings of the IDE. At the start of the server, the installer counts as one that it can't check: the server starts
+  as one without an installer, rather than as installed or not, and a notification says why;
+* it doesn't import the template, nor create a language server or a debug adapter from it, also when only its
+  `installer.json` says a minimum.
+
+Without `minLsp4ijVersion`, there is no minimum: every version reads the file as before. A file needs it only once it
+uses a task or a key that an earlier version would misread, as those of the table above. A build of LSP4IJ before its
+release, as `0.31.0-SNAPSHOT`, counts as that version.
+
+LSP4IJ 0.30.2 and earlier don't know `minLsp4ijVersion`, and ignore it as any key that they don't know. So a new task
+or key still has to work, or do nothing, in those versions, as in [When it matters](#when-it-matters).

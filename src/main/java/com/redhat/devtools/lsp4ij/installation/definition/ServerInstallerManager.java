@@ -22,10 +22,12 @@ import com.intellij.openapi.extensions.PluginDescriptor;
 import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.progress.Task;
+import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Disposer;
 import com.redhat.devtools.lsp4ij.ServerMessageHandler;
 import com.redhat.devtools.lsp4ij.installation.PrintableProgressIndicator;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -148,6 +150,12 @@ public class ServerInstallerManager extends InstallerTaskRegistry implements Dis
         final var serverInstallerDescriptor = loadInstaller(installerConfigurationContent);
         String installerName = serverInstallerDescriptor.getName();
         context.setInstallerName(installerName);
+        String refusal = serverInstallerDescriptor.checkMinLsp4ijVersion();
+        if (refusal != null) {
+            // Before its tasks, which an installer that needs a newer LSP4IJ may have of a type unknown here (#2090)
+            refuse(serverInstallerDescriptor, refusal, context, true);
+            return;
+        }
         if (!hasTaskToExecute(serverInstallerDescriptor, context.getAction())) {
             // Else the installation would do nothing, and report that it completed successfully (#1229)
             notifyNothingToExecute(installerName, context);
@@ -206,9 +214,60 @@ public class ServerInstallerManager extends InstallerTaskRegistry implements Dis
         Notifications.Bus.notify(notification, context.getProject());
     }
 
+    /**
+     * Refuses the given installer, which needs a newer LSP4IJ, which would misread it (#2090): its console and the log
+     * say why, and a notification, if the given flag says so.
+     */
+    private static void refuse(@NotNull ServerInstallerDescriptor installerDescriptor,
+                               @NotNull String refusal,
+                               @NotNull InstallerContext context,
+                               boolean notify) {
+        context.clear();
+        context.print(installerDescriptor.getName());
+        context.printError(refusal, true);
+        context.log(Level.WARNING, refusal);
+        if (notify) {
+            Notifications.Bus.notify(new Notification(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID,
+                    "<code>" + installerDescriptor.getName() + "</code> needs a newer LSP4IJ.",
+                    refusal,
+                    NotificationType.ERROR), context.getProject());
+        }
+    }
+
+    /**
+     * Returns true when the given installer needs a newer LSP4IJ, which would misread it (#2090). A server whose
+     * installer is executed at its start then counts it as not checkable, as a server without an installer, rather
+     * than as installed or not: the server starts as it is, without the check or the run of its installer. Its first
+     * start reports why, with a notification.
+     *
+     * @param installerDescriptor the installer of the server.
+     * @param project             the project of the server, or null.
+     * @return true when the installer needs a newer LSP4IJ.
+     */
+    public boolean isNotCheckable(@NotNull ServerInstallerDescriptor installerDescriptor, @Nullable Project project) {
+        String refusal = installerDescriptor.checkMinLsp4ijVersion();
+        if (refusal == null) {
+            return false;
+        }
+        LOGGER.warn("{} The server starts without the check and the run of its installer.", refusal);
+        if (installerDescriptor.markNewerLsp4ijReported()) {
+            Notifications.Bus.notify(new Notification(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID,
+                    "The installation of <code>" + installerDescriptor.getName() + "</code> isn't checked.",
+                    refusal + " The server starts without the check and the run of its installer.",
+                    NotificationType.WARNING), project);
+        }
+        return true;
+    }
+
     public boolean install(@NotNull ServerInstallerDescriptor installerDescriptor,
                            @NotNull InstallerContext context) {
         context.setInstallerName(installerDescriptor.getName());
+        String refusal = installerDescriptor.checkMinLsp4ijVersion();
+        if (refusal != null) {
+            // Neither the check nor the run, which this LSP4IJ would misread (#2090)
+            refuse(installerDescriptor, refusal, context, context.isShowNotification());
+            return false;
+        }
         context.log(Level.INFO, switch (context.getAction()) {
             case CHECK -> "checking the installation";
             case RUN -> "running the installation";
