@@ -14,9 +14,11 @@ import com.intellij.execution.RunManager;
 import com.intellij.execution.configurations.ConfigurationType;
 import com.intellij.execution.executors.DefaultDebugExecutor;
 import com.intellij.execution.runners.ExecutionEnvironmentBuilder;
+import com.intellij.openapi.util.Disposer;
 import com.intellij.testFramework.HeavyPlatformTestCase;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.ui.SimpleTextAttributes;
+import com.intellij.util.ui.UIUtil;
 import com.intellij.xdebugger.XDebugSession;
 import com.intellij.xdebugger.XDebuggerManager;
 import com.intellij.xdebugger.evaluation.XDebuggerEvaluator;
@@ -36,6 +38,7 @@ import org.jetbrains.annotations.Nullable;
 import javax.swing.Icon;
 import java.net.InetAddress;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -146,6 +149,56 @@ public abstract class DAPMemorySessionTestCase extends HeavyPlatformTestCase {
     }
 
     /**
+     * Opens the Memory view of the given memory reference, as View Memory does, and returns its editor once it shows
+     * the memory reference.
+     */
+    protected @NotNull DAPMemoryFileEditor openView(@NotNull String memoryReference) {
+        return openView(memoryReference, null);
+    }
+
+    /**
+     * Opens the Memory view of the given memory reference, which the given expression gives, as View Memory does, and
+     * returns its editor once it shows the memory reference.
+     */
+    protected @NotNull DAPMemoryFileEditor openView(@NotNull String memoryReference, @Nullable String expression) {
+        var editor = createView(memoryReference, expression);
+        await("the row of the memory reference", editor.getReferenceShown());
+        return editor;
+    }
+
+    /**
+     * Opens the Memory view of the given memory reference, which the given expression gives, as View Memory does, and
+     * returns its editor at once, which reads the memory reference.
+     */
+    protected @NotNull DAPMemoryFileEditor createView(@NotNull String memoryReference, @Nullable String expression) {
+        // In the function of the stopped frame, as View Memory of a local of it
+        var file = DAPMemoryFile.open(getProject(), client(), "buf", memoryReference, expression,
+                (DAPStackFrame) Objects.requireNonNull(session.getCurrentStackFrame()));
+        // The editor that the IDE opens; the editor manager of the tests opens every file as text
+        var editor = new DAPMemoryFileEditor(file);
+        Disposer.register(getTestRootDisposable(), editor);
+        // As the IDE lays out the tab, which shows its first rows until it shows the memory reference
+        editor.getComponent().setSize(980, 420);
+        UIUtil.layoutRecursively(editor.getComponent());
+        return editor;
+    }
+
+    /**
+     * Returns the given rows of the Memory view as text, once their bytes are read since the last stop: showing them,
+     * as drawing them does, reads them.
+     */
+    protected @NotNull List<String> rows(@NotNull MemoryTableModel model, int first, int last) {
+        for (int row = first; row <= last; row++) {
+            int read = row;
+            await("the bytes of the row " + row, () -> {
+                model.getRowText(read);
+                return model.isRead(read);
+            });
+        }
+        return IntStream.rangeClosed(first, last).mapToObj(model::getRowText).toList();
+    }
+
+    /**
      * Waits, dispatching events, until the given condition holds, within what is left of the time of the scenario.
      */
     protected void await(String operation, BooleanSupplier condition) {
@@ -154,6 +207,20 @@ public abstract class DAPMemorySessionTestCase extends HeavyPlatformTestCase {
         int remainingSeconds = (int) Math.max(0, TimeUnit.NANOSECONDS.toSeconds(remainingNanos + 999_999_999L));
         PlatformTestUtil.waitWithEventsDispatching(() -> operation + " didn't come within the " + SCENARIO_SECONDS
                 + " s that a test has once the program stopped", condition, remainingSeconds);
+    }
+
+    /**
+     * Waits, without dispatching events, until the given condition holds, within what is left of the time of the
+     * scenario: the view, which is told what happens on the EDT, isn't told meanwhile, as when the user types a byte
+     * just before.
+     */
+    protected void awaitWithoutDispatching(String operation, BooleanSupplier condition) throws InterruptedException {
+        while (!condition.getAsBoolean()) {
+            if (System.nanoTime() > scenarioDeadline) {
+                fail(operation + " didn't come within the " + SCENARIO_SECONDS + " s that a test has once the program stopped");
+            }
+            Thread.sleep(10);
+        }
     }
 
     /**
