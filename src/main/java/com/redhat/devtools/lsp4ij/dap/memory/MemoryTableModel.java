@@ -49,6 +49,19 @@ public final class MemoryTableModel extends AbstractTableModel {
     private volatile int shift;
     // Whether the program runs: the bytes are those of its last stop
     private volatile boolean running;
+    // What writes a byte, or null when the debug adapter doesn't write memory
+    private volatile @Nullable ByteWriter writer;
+
+    /**
+     * Writes a byte of memory.
+     */
+    interface ByteWriter {
+
+        /**
+         * Writes the given byte at the given offset from the memory reference.
+         */
+        void write(int offset, byte value);
+    }
 
     MemoryTableModel(@NotNull MemoryPageCache cache) {
         this.cache = cache;
@@ -203,6 +216,74 @@ public final class MemoryTableModel extends AbstractTableModel {
 
     void setRunning(boolean running) {
         this.running = running;
+    }
+
+    /**
+     * Sets what writes the bytes that are typed, at a stop once the rows have the address of the memory reference at
+     * the stop, or null while nothing can be typed: the debug adapter doesn't write memory, the program runs, or the
+     * rows may still have the address of the memory reference at the stop before.
+     */
+    void setWriter(@Nullable ByteWriter writer) {
+        this.writer = writer;
+    }
+
+    /**
+     * Returns true when the bytes can be typed: the debug adapter writes memory, the program stopped, and the rows have
+     * the address of the memory reference at the stop.
+     *
+     * @return true when the bytes can be typed.
+     */
+    public boolean isWritable() {
+        return writer != null && !running;
+    }
+
+    /**
+     * Returns true for a byte that can be typed: the bytes can be typed ({@link #isWritable()}), and the byte is read
+     * since the stop, and readable.
+     */
+    @Override
+    public boolean isCellEditable(int row, int column) {
+        if (column == ADDRESS_COLUMN || !isWritable()) {
+            return false;
+        }
+        int offset = getOffset(row, column);
+        return cache.isRead(offset) && cache.byteAt(offset) >= 0;
+    }
+
+    /**
+     * Writes the byte typed in the given cell: two hexadecimal digits at most in a hexadecimal cell, or one ASCII
+     * character in an ASCII one. Anything else is not written.
+     */
+    @Override
+    public void setValueAt(Object value, int row, int column) {
+        var writer = this.writer;
+        Integer typed = parse(String.valueOf(value), column < FIRST_ASCII_COLUMN);
+        if (writer != null && typed != null && isCellEditable(row, column)) {
+            writer.write(getOffset(row, column), (byte) typed.intValue());
+        }
+    }
+
+    /**
+     * Returns the byte of the given text, typed in a hexadecimal cell or in an ASCII one, or null when it is none: one
+     * or two hexadecimal digits, or one printable ASCII character.
+     *
+     * @param text the typed text.
+     * @param hex  true for a hexadecimal cell, and false for an ASCII one.
+     * @return the byte, from 0 to 255, or null.
+     */
+    static @Nullable Integer parse(@NotNull String text, boolean hex) {
+        if (hex) {
+            String digits = text.trim();
+            if (digits.isEmpty() || digits.length() > 2) {
+                return null;
+            }
+            try {
+                return Integer.parseInt(digits, 16);
+            } catch (NumberFormatException e) {
+                return null;
+            }
+        }
+        return text.length() == 1 && text.charAt(0) >= 0x20 && text.charAt(0) < 0x7F ? (int) text.charAt(0) : null;
     }
 
     private @NotNull String getAddressText(int row) {
