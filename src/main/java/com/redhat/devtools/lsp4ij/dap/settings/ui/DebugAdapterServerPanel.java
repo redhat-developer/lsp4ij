@@ -10,6 +10,7 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.dap.settings.ui;
 
+import com.google.gson.JsonParseException;
 import com.intellij.execution.configuration.EnvironmentVariablesComponent;
 import com.intellij.execution.configuration.EnvironmentVariablesData;
 import com.intellij.openapi.Disposable;
@@ -57,6 +58,7 @@ import java.awt.*;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 
 import static com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptorFactory.DEFAULT_ATTACH_CONFIGURATION_ARRAY;
@@ -411,18 +413,14 @@ public class DebugAdapterServerPanel implements Disposable {
         attachTab.addComponent(DescriptionPanel.create(DAPBundle.message("dap.settings.editor.configuration.attach.startServer.comment")));
 
         attachAddressField = new JBTextField();
-        attachAddressPreview = new AttachFieldAndPreviewLabel(attachAddressField, field -> {
-            String address = LaunchUtils.resolveAttachAddress(field.getText(),
-                    LaunchUtils.getDapParameters(attachConfigurationField.getText(), Collections.emptyMap()));
-            return address;
-        });
+        attachAddressPreview = new AttachFieldAndPreviewLabel(attachAddressField, field ->
+                LaunchUtils.resolveAttachAddress(field.getText(), getAttachParametersForPreview()));
         attachTab.addLabeledComponent(DAPBundle.message("dap.settings.editor.configuration.attach.address.field"),
                 attachAddressPreview);
 
         attachPortField = new JBTextField();
         attachPortPreview = new AttachFieldAndPreviewLabel(attachPortField, field -> {
-            int port = LaunchUtils.resolveAttachPort(field.getText(),
-                    LaunchUtils.getDapParameters(attachConfigurationField.getText(), Collections.emptyMap()));
+            int port = LaunchUtils.resolveAttachPort(field.getText(), getAttachParametersForPreview());
             return port != -1 ? String.valueOf(port) : "?";
         });
         attachTab.addLabeledComponent(DAPBundle.message("dap.settings.editor.configuration.attach.port.field"),
@@ -444,6 +442,20 @@ public class DebugAdapterServerPanel implements Disposable {
                     }
                 });
         attachTab.addLabeledComponentFillVertically(DAPBundle.message("dap.settings.editor.configuration.parameters.field"), attachConfigurationField);
+    }
+
+    /**
+     * Returns the parameters of the JSON of the Attach tab, for the previews of the address and the port, and none
+     * while the JSON is invalid, as while a property is typed: a reference to a parameter is then shown as unresolved
+     * ("?"), and the editor of the JSON marks the error (#2420).
+     */
+    private @NotNull Map<String, Object> getAttachParametersForPreview() {
+        try {
+            var parameters = LaunchUtils.getDapParameters(attachConfigurationField.getText(), Collections.emptyMap());
+            return parameters != null ? parameters : Collections.emptyMap();
+        } catch (JsonParseException e) {
+            return Collections.emptyMap();
+        }
     }
 
     public void refreshLaunchConfigurations(@Nullable List<LaunchConfiguration> launchConfigurations) {
