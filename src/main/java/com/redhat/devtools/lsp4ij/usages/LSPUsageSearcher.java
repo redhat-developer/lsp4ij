@@ -16,6 +16,7 @@ import com.intellij.find.findUsages.FindUsagesOptions;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.progress.ProcessCanceledException;
+import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.TextRange;
 import com.intellij.openapi.vfs.VirtualFile;
@@ -40,9 +41,14 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
 import static com.redhat.devtools.lsp4ij.internal.CompletableFutures.awaitWithCheckCanceled;
@@ -92,6 +98,9 @@ import static com.redhat.devtools.lsp4ij.usages.LSPFindUsagesHandlerFactory.isUs
 public class LSPUsageSearcher extends CustomUsageSearcher {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(LSPUsageSearcher.class);
+
+    // How often the search checks for partial usages while it waits for the answers (#2244)
+    private static final long PARTIAL_USAGES_POLL_MILLIS = 50;
 
     /**
      * Processes all usages of the given element by querying the language server.
@@ -173,12 +182,27 @@ public class LSPUsageSearcher extends CustomUsageSearcher {
 
         // 2. Dispatch the async LSP request OUTSIDE of the ReadAction
         LSPUsageSupport usageSupport = new LSPUsageSupport(file);
-        LSPUsageSupport.LSPUsageSupportParams params = new LSPUsageSupport.LSPUsageSupportParams(position);
+        // The usages that the language servers report as partial results of their references and implementations,
+        // which the search shows as they come, before the answers (#2244)
+        BlockingQueue<List<LSPUsagePsiElement>> partialUsages = new LinkedBlockingQueue<>();
+        Set<LSPUsagePsiElement> shown = Collections.newSetFromMap(new IdentityHashMap<>());
+        LSPUsageSupport.LSPUsageSupportParams params = new LSPUsageSupport.LSPUsageSupportParams(position, partialUsages::add);
         CompletableFuture<List<LSPUsagePsiElement>> usagesFuture = usageSupport.getFeatureData(params);
         try {
-            // 3. Wait for the future OUTSIDE of the ReadAction
+            // 3. Wait for the future OUTSIDE of the ReadAction, showing the partial usages as they come
             // This allows the ForkJoinPool background threads to freely acquire ReadActions
             // to resolve the PSI elements during mapping!
+            while (!usagesFuture.isDone()) {
+                ProgressManager.checkCanceled();
+                var usages = partialUsages.poll(PARTIAL_USAGES_POLL_MILLIS, TimeUnit.MILLISECONDS);
+                if (usages != null) {
+                    processPartialUsages(usages, shown, processor, element, project);
+                }
+            }
+            // The partial usages which came last, before the answers
+            for (var usages = partialUsages.poll(); usages != null; usages = partialUsages.poll()) {
+                processPartialUsages(usages, shown, processor, element, project);
+            }
             awaitWithCheckCanceled(usagesFuture);
             if (isDoneNormally(usagesFuture)) {
                 List<LSPUsagePsiElement> usages = usagesFuture.getNow(null);
@@ -210,13 +234,19 @@ public class LSPUsageSearcher extends CustomUsageSearcher {
                         removeRepeatedDeclarations(filteredUsages);
 
                         for (LSPUsagePsiElement usage : filteredUsages) {
-                            processor.process(toUsage(usage, element));
+                            // A partial usage is shown already
+                            if (!shown.contains(usage)) {
+                                processor.process(toUsage(usage, element));
+                            }
                         }
                     }, project);
                 }
             }
         } catch (ProcessCanceledException pce) {
             throw pce;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new ProcessCanceledException(e);
         } catch (Exception e) {
             LOGGER.error("Error while collection LSP Usages", e);
         }
@@ -227,6 +257,25 @@ public class LSPUsageSearcher extends CustomUsageSearcher {
                 searchScope,
                 reference -> processor.process(new UsageInfo2UsageAdapter(new UsageInfo(reference)))
         );
+    }
+
+    /**
+     * Shows the given usages, which a language server reported as partial results before its answer (#2244): those of
+     * an existing file, which the given set then has. The usages of the answers are filtered once they all came, those
+     * which contain others or repeat a declaration left out; a partial usage is shown already, and stays.
+     */
+    private static void processPartialUsages(@NotNull List<LSPUsagePsiElement> usages,
+                                             @NotNull Set<LSPUsagePsiElement> shown,
+                                             @NotNull Processor<? super Usage> processor,
+                                             @NotNull PsiElement element,
+                                             @NotNull Project project) {
+        runCancellableReadAction(() -> {
+            for (LSPUsagePsiElement usage : usages) {
+                if (LSPIJUtils.getFile(usage) != null && shown.add(usage)) {
+                    processor.process(toUsage(usage, element));
+                }
+            }
+        }, project);
     }
 
     /**

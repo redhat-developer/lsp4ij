@@ -913,6 +913,9 @@
 
         <!-- LSP workspace/willRenameFiles for rename and move refactorings, sent before their write action -->
         <renamePsiElementProcessor
+                implementation="com.redhat.devtools.lsp4ij.features.files.WillRenameFilesFileRenameProcessor"
+                order="before renamePsiFile"/>
+        <renamePsiElementProcessor
                 implementation="com.redhat.devtools.lsp4ij.features.files.WillRenameFilesRenameProcessor"
                 order="last, after renamePsiFile"/>
         <moveFileHandler

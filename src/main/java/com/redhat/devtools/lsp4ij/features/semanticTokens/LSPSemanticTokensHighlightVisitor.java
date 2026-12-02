@@ -39,7 +39,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 import static com.redhat.devtools.lsp4ij.internal.CompletableFutures.isDoneNormally;
-import static com.redhat.devtools.lsp4ij.internal.CompletableFutures.awaitWithCheckCanceled;
+import static com.redhat.devtools.lsp4ij.internal.CompletableFutures.awaitUnlessWriteActionPending;
 
 /**
  * LSP 'textDocument/semanticTokens' support by implementing IntelliJ {@link HighlightVisitor}.
@@ -61,6 +61,10 @@ import static com.redhat.devtools.lsp4ij.internal.CompletableFutures.awaitWithCh
  * {@link ProcessCanceledException} when the current progress indicator is
  * cancelled, allowing the framework to release the read lock and reschedule
  * the highlighting pass once the write action completes.
+ * <br>
+ * The IDE doesn't always cancel the pass for a write action that waits for the lock (#2017). So the wait also gives
+ * way when a write action is pending: the pass then keeps the colors shown last, and restarts once the semantic tokens
+ * come.
  * </p>
  *
  * <p>
@@ -239,7 +243,14 @@ public class LSPSemanticTokensHighlightVisitor implements HighlightVisitor {
         try {
             // Wait for the LSP future while cooperating with IntelliJ's lock model.
             // See class Javadoc for a detailed explanation of why this is safe.
-            awaitWithCheckCanceled(semanticTokensFuture);
+            if (!awaitUnlessWriteActionPending(semanticTokensFuture)) {
+                // A write action waits for the read lock of the pass, which the IDE didn't cancel (#2017): give way,
+                // keep the colors shown last, and show the semantic tokens once they come
+                var fileSupport = LSPFileSupport.getSupport(file);
+                semanticTokensFuture.whenComplete((tokens, error) ->
+                        fileSupport.restartDaemonCodeAnalyzerForSemanticTokensRefresh(LSPFileSupport.NO_CANCELLABLE_CHECKER));
+                return getShownSemanticTokens(semanticTokensSupport, modificationStampBefore);
+            }
 
         } catch (ProcessCanceledException e) {
             // A write action requested priority, or the pass was cancelled for another
@@ -357,14 +368,14 @@ public class LSPSemanticTokensHighlightVisitor implements HighlightVisitor {
 
     /**
      * Waits for the first of the given futures to be done, which never fail, while cooperating with IntelliJ's lock
-     * model as {@link #getSemanticTokens} does, and returns true; or returns false when a future was cancelled.
+     * model as {@link #getSemanticTokens} does, and returns true; or returns false when a future was cancelled, or
+     * when a write action waits for the read lock.
      *
      * @throws ProcessCanceledException if the progress indicator is cancelled
      */
     private static boolean awaitFirstDone(@NotNull CompletableFuture<?> first, @NotNull CompletableFuture<?> second) {
         try {
-            awaitWithCheckCanceled(CompletableFuture.anyOf(first, second));
-            return true;
+            return awaitUnlessWriteActionPending(CompletableFuture.anyOf(first, second));
         } catch (ProcessCanceledException e) {
             throw e;
         } catch (CancellationException e) {

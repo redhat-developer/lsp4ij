@@ -104,6 +104,12 @@ public final class LSPDocumentLinkApplier implements Disposable {
         LSPDocumentLinkCollector collector = new LSPDocumentLinkCollector(psiFile, document);
         List<HighlightInfo> highlights = collector.collect();
         if (highlights == null) {
+            if (collector.isPending()) {
+                // The collection gave way, to a write action or a cancellation, before the document links came (#2017):
+                // keep the links shown, and show the new ones once they come
+                collector.whenReady(() -> scheduleRefresh(psiFile, document));
+                return null;
+            }
             highlights = List.of();
         }
 

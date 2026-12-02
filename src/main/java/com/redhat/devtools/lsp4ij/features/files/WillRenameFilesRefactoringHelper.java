@@ -33,7 +33,10 @@ public class WillRenameFilesRefactoringHelper implements RefactoringHelper<Void>
     public Void prepareOperation(UsageInfo @NotNull [] usages, @NotNull List elements) {
         List<PsiElement> psiElements = elements;
         if (!psiElements.isEmpty()) {
-            WillRenameFilesPreparation.getInstance(psiElements.get(0).getProject()).sendAndAwait(psiElements);
+            var preparation = WillRenameFilesPreparation.getInstance(psiElements.get(0).getProject());
+            preparation.sendAndAwait(psiElements);
+            // Nothing stops the refactoring anymore: an error that its conflicts didn't show is reported, at least
+            preparation.reportErrors();
         }
         return null;
     }

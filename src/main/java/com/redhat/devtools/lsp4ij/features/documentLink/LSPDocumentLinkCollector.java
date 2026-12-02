@@ -38,14 +38,14 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 
 import static com.redhat.devtools.lsp4ij.internal.CompletableFutures.isDoneNormally;
-import static com.redhat.devtools.lsp4ij.internal.CompletableFutures.awaitWithCheckCanceled;
+import static com.redhat.devtools.lsp4ij.internal.CompletableFutures.awaitUnlessWriteActionPending;
 
 /**
  * Collects LSP document links and converts them to IntelliJ {@link HighlightInfo}.
  *
  * Strategy:
  * - If document links are already cached (fast path): use immediately
- * - If not cached: wait up to waitTimeMs
+ * - If not cached: wait for them, unless a write action waits for the read lock (#2017)
  * - If still not ready: return null and optionally register callback via whenReady()
  */
 public class LSPDocumentLinkCollector {
@@ -76,7 +76,12 @@ public class LSPDocumentLinkCollector {
         CompletableFuture<List<DocumentLinkData>> documentLinkFuture = documentLinkSupport.getDocumentLinks(params);
 
         try {
-            awaitWithCheckCanceled(documentLinkFuture);
+            if (!awaitUnlessWriteActionPending(documentLinkFuture)) {
+                // A write action waits for the read lock of the pass, which the IDE didn't cancel (#2017): give way,
+                // and show the document links once they come, as after a cancellation
+                this.pendingFuture = documentLinkFuture;
+                return null;
+            }
         } catch (ProcessCanceledException e) {
             // ProgressIndicator was cancelled (e.g. WriteAction requested or highlighting pass cancelled).
             // Save the future for async fallback via whenReady() callback.
@@ -93,6 +98,16 @@ public class LSPDocumentLinkCollector {
         }
 
         return null;
+    }
+
+    /**
+     * Returns true if {@link #collect()} returned null because the document links weren't there yet, as it gave way to
+     * a write action or was cancelled: {@link #whenReady(Runnable)} then tells when they come.
+     *
+     * @return true if the document links are still to come, and false otherwise.
+     */
+    public boolean isPending() {
+        return pendingFuture != null;
     }
 
     /**
