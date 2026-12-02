@@ -108,7 +108,7 @@ public class DAPValue extends XNamedValue {
      *
      * @return the variable which this value shows.
      */
-    @NotNull Variable getShownVariable() {
+    public @NotNull Variable getShownVariable() {
         Variable value = resolved;
         return value != null ? value : variable;
     }
@@ -214,6 +214,17 @@ public class DAPValue extends XNamedValue {
      * @param variable                 the DAP variable.
      * @return the expression which 'setExpression' would assign a new value to, or null if there is none.
      */
+    /**
+     * Returns the expression which gives this value when the debug adapter evaluates it: the evaluated expression of a
+     * value without a parent 'variablesReference', such as an Evaluate result, and the 'evaluateName' of a variable,
+     * or null if it has none.
+     *
+     * @return the expression of this value, or null.
+     */
+    public @Nullable String getExpression() {
+        return getAssignableExpression(parentVariablesReference, getVariable());
+    }
+
     static @Nullable String getAssignableExpression(@Nullable Integer parentVariablesReference,
                                                     @NotNull Variable variable) {
         return parentVariablesReference == null ? variable.getName() : variable.getEvaluateName();

@@ -17,6 +17,7 @@ import com.intellij.openapi.actionSystem.impl.SimpleDataContext;
 import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.testFramework.TestActionEvent;
+import com.intellij.xdebugger.frame.XFullValueEvaluator.XFullValueEvaluationCallback;
 import com.intellij.xdebugger.impl.actions.XDebuggerActions;
 import com.intellij.xdebugger.impl.ui.tree.XDebuggerTree;
 import com.intellij.xdebugger.impl.ui.tree.nodes.XValueNodeImpl;
@@ -24,10 +25,11 @@ import com.redhat.devtools.lsp4ij.dap.DAPDebuggerEditorsProvider;
 import com.redhat.devtools.lsp4ij.dap.client.variables.DAPValue;
 import org.jetbrains.annotations.NotNull;
 
+import java.lang.reflect.Proxy;
 import java.math.BigInteger;
 import java.util.Arrays;
 import java.util.List;
-import java.util.stream.IntStream;
+import java.util.concurrent.CompletableFuture;
 
 import static com.redhat.devtools.lsp4ij.dap.memory.MemoryServer.BUF_REFERENCE;
 import static com.redhat.devtools.lsp4ij.dap.memory.MemoryServer.END_REFERENCE;
@@ -52,6 +54,22 @@ public class DAPMemoryViewSessionTest extends DAPMemorySessionTestCase {
         assertFalse(viewMemory(variable("buf")).getPresentation().isEnabledAndVisible());
     }
 
+    public void testViewMemoryOfALazyVariableShowsOnceItsValueIsShown() throws Exception {
+        debug(true, true);
+        server.lazyBuf();
+        var lazyBuf = variable("lazyBuf");
+        assertFalse("a lazy variable has no memory reference until its value is shown",
+                viewMemory(lazyBuf).getPresentation().isEnabledAndVisible());
+
+        showValue(lazyBuf);
+
+        var event = viewMemory(lazyBuf);
+        assertTrue("its value has the memory reference of buf", event.getPresentation().isEnabledAndVisible());
+        ActionManager.getInstance().getAction("DAP.ViewMemory").actionPerformed(event);
+        assertTrue(Arrays.stream(FileEditorManager.getInstance(getProject()).getOpenFiles())
+                .anyMatch(file -> file instanceof DAPMemoryFile memory && BUF_REFERENCE.equals(memory.getMemoryReference())));
+    }
+
     public void testViewMemoryOpensOneTabPerMemoryReference() throws Exception {
         debug(true, true);
         var action = ActionManager.getInstance().getAction("DAP.ViewMemory");
@@ -70,7 +88,7 @@ public class DAPMemoryViewSessionTest extends DAPMemorySessionTestCase {
 
     public void testTheViewShowsTheBytesAroundTheMemoryReference() throws Exception {
         debug(true, true);
-        var model = open(BUF_REFERENCE);
+        var model = openView(BUF_REFERENCE).getModel();
         int row = model.getReferenceRow();
 
         assertEquals(List.of(
@@ -82,7 +100,7 @@ public class DAPMemoryViewSessionTest extends DAPMemorySessionTestCase {
 
     public void testThePagesAreReadAsTheViewShowsThem() throws Exception {
         debug(true, true);
-        var model = open(BUF_REFERENCE);
+        var model = openView(BUF_REFERENCE).getModel();
         int row = model.getReferenceRow();
 
         // The row before that of buf is in the page before its own
@@ -95,7 +113,7 @@ public class DAPMemoryViewSessionTest extends DAPMemorySessionTestCase {
 
     public void testTheBytesPastTheReadableMemoryAreUnreadable() throws Exception {
         debug(true, true);
-        var model = open(END_REFERENCE);
+        var model = openView(END_REFERENCE).getModel();
         int row = model.getReferenceRow();
 
         assertEquals(List.of(
@@ -107,7 +125,7 @@ public class DAPMemoryViewSessionTest extends DAPMemorySessionTestCase {
     public void testTheBytesBeforeAnAddressOfZeroShowTheirOffset() throws Exception {
         debug(true, true);
         // As vscode-js-debug numbers the bytes of a buffer from 0
-        var model = open(MemoryServer.reference(MemoryServer.BASE));
+        var model = openView(MemoryServer.reference(MemoryServer.BASE)).getModel();
         model.setReferenceAddress(BigInteger.ZERO);
         int row = model.getReferenceRow();
 
@@ -116,25 +134,27 @@ public class DAPMemoryViewSessionTest extends DAPMemorySessionTestCase {
     }
 
     /**
-     * Opens the Memory view of the given memory reference, and returns its rows once it shows the memory reference.
+     * Asks for the value of the given lazy variable, as a click on its "Show value" link in the Variables view does, and
+     * waits until it is shown.
      */
-    private @NotNull MemoryTableModel open(@NotNull String memoryReference) {
-        var file = DAPMemoryFile.open(getProject(), client(), "buf", memoryReference);
-        var editor = new DAPMemoryFileEditor(file);
-        Disposer.register(getTestRootDisposable(), editor);
-        await("the row of the memory reference", editor.getReferenceShown());
-        return editor.getModel();
-    }
-
-    /**
-     * Returns the given rows as text, once their bytes are read.
-     */
-    private @NotNull List<String> rows(@NotNull MemoryTableModel model, int first, int last) {
-        for (int row = first; row <= last; row++) {
-            int read = row;
-            await("the bytes of the row " + row, () -> model.isRead(read));
-        }
-        return IntStream.rangeClosed(first, last).mapToObj(model::getRowText).toList();
+    private void showValue(@NotNull DAPValue value) {
+        var tree = new XDebuggerTree(getProject(), new DAPDebuggerEditorsProvider(null, null), null,
+                XDebuggerActions.VARIABLES_TREE_POPUP_GROUP, null);
+        Disposer.register(getTestRootDisposable(), tree);
+        var node = new XValueNodeImpl(tree, null, value.getName(), value);
+        await("the \"Show value\" link of " + value.getName(), () -> node.getFullValueEvaluator() != null);
+        var evaluated = new CompletableFuture<String>();
+        node.getFullValueEvaluator().startEvaluation((XFullValueEvaluationCallback) Proxy.newProxyInstance(
+                XFullValueEvaluationCallback.class.getClassLoader(), new Class<?>[]{XFullValueEvaluationCallback.class},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "evaluated" -> evaluated.complete((String) args[0]);
+                    case "errorOccurred" -> evaluated.completeExceptionally(new AssertionError(args[0]));
+                    case "isObsolete" -> false;
+                    case "equals" -> proxy == args[0];
+                    case "hashCode" -> System.identityHashCode(proxy);
+                    default -> null;
+                }));
+        await("the value of " + value.getName(), evaluated);
     }
 
     /**

@@ -293,7 +293,7 @@ public class DAPStackFrame extends XStackFrame {
      * @param stackFrame the DAP stack frame.
      * @return the function name and the source of the DAP stack frame.
      */
-    static @NotNull Object getEqualityObject(@NotNull StackFrame stackFrame) {
+    public static @NotNull Object getEqualityObject(@NotNull StackFrame stackFrame) {
         Source source = stackFrame.getSource();
         String sourceKey = null;
         if (source != null) {

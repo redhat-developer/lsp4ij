@@ -43,9 +43,10 @@ public class DAPViewMemoryAction extends AnAction implements DumbAware {
         if (project == null || value == null) {
             return;
         }
-        String memoryReference = value.getVariable().getMemoryReference();
+        String memoryReference = getMemoryReference(value);
         if (memoryReference != null) {
-            DAPMemoryFile.open(project, value.getClient(), value.getName(), memoryReference);
+            DAPMemoryFile.open(project, value.getClient(), value.getName(), memoryReference, value.getExpression(),
+                    value.getStackFrame());
         }
     }
 
@@ -58,7 +59,18 @@ public class DAPViewMemoryAction extends AnAction implements DumbAware {
      */
     static @Nullable DAPValue getValue(@NotNull DataContext dataContext) {
         return DAPBreakOnValueChangeAction.getSelectedValue(dataContext) instanceof DAPValue value
-                && value.getVariable().getMemoryReference() != null
+                && getMemoryReference(value) != null
                 && value.getClient().isSupportsReadMemoryRequest() ? value : null;
+    }
+
+    /**
+     * Returns the memory reference of the given value, or null: the one of the variable that it shows, as a lazy
+     * variable may give its memory reference only with its value, once the user asked for it.
+     *
+     * @param value the DAP value.
+     * @return the memory reference of the value, or null.
+     */
+    static @Nullable String getMemoryReference(@NotNull DAPValue value) {
+        return value.getShownVariable().getMemoryReference();
     }
 }
