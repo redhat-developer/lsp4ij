@@ -285,6 +285,11 @@ public class LanguageServerProcessTreeNode extends DefaultMutableTreeNode {
         if (connectionDesc != null) {
             sb.append("<br/><b>Connection:</b> ").append(escapeHtml(connectionDesc));
         }
+        Instant startedAt = languageServer.getStartedAt();
+        if (startedAt != null) {
+            sb.append("<br/><b>Started:</b> ").append(escapeHtml(LanguageServerTreeRenderer.formatStartTime(startedAt,
+                    languageServer.getClockInstant(), languageServer.getClockZone())));
+        }
         Long pid = languageServer.getCurrentProcessId();
         if (pid != null) {
             sb.append("<br/><b>PID:</b> ").append(pid);

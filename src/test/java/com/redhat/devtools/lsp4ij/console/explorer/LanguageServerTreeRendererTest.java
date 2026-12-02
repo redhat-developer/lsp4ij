@@ -117,6 +117,17 @@ public class LanguageServerTreeRendererTest {
     }
 
     @Test
+    public void testFormatStartTimeAsATraceTimeWithTheDayOfAStartBeforeToday() {
+        ZoneId zone = ZoneId.of("Europe/Stockholm");
+        Instant now = LocalDate.of(2026, 12, 2).atTime(LocalTime.of(14, 0)).atZone(zone).toInstant();
+
+        Instant today = LocalDate.of(2026, 12, 2).atTime(LocalTime.of(9, 5, 7)).atZone(zone).toInstant();
+        assertEquals("09:05:07", LanguageServerTreeRenderer.formatStartTime(today, now, zone));
+        Instant yesterday = LocalDate.of(2026, 12, 1).atTime(LocalTime.of(23, 59, 1)).atZone(zone).toInstant();
+        assertEquals("2026-12-01 23:59:01", LanguageServerTreeRenderer.formatStartTime(yesterday, now, zone));
+    }
+
+    @Test
     public void testCustomizeCellRendererRendersCollapsedPendingStopAndResetsBetweenRows() {
         LanguageServerTreeRenderer renderer = new LanguageServerTreeRenderer();
         JTree tree = new JTree();

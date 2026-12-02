@@ -14,6 +14,7 @@
 package com.redhat.devtools.lsp4ij.console.explorer;
 
 import com.intellij.openapi.util.Disposer;
+import com.intellij.openapi.util.Disposer;
 import com.intellij.testFramework.LightPlatformTestCase;
 import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
 import com.redhat.devtools.lsp4ij.ServerStatus;
@@ -23,6 +24,10 @@ import org.eclipse.lsp4j.WorkspaceFolder;
 
 import javax.swing.JTree;
 import javax.swing.tree.DefaultTreeModel;
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.ZoneId;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -73,6 +78,27 @@ public class LanguageServerProcessTreeNodeTest extends LightPlatformTestCase {
         } finally {
             definition.setEnabled(true, getProject());
         }
+    }
+
+    public void testTheTooltipOfAStartedLanguageServerShowsWhenItStarted() {
+        var definition = new MockLanguageServerDefinition("test-server", false);
+        var wrapper = new LanguageServerWrapper(getProject(), definition);
+        Disposer.register(getTestRootDisposable(), wrapper);
+        ZoneId zone = ZoneId.of("Europe/Stockholm");
+        wrapper.setClock(Clock.fixed(LocalDate.of(2026, 12, 2).atTime(LocalTime.of(9, 5, 7)).atZone(zone).toInstant(), zone));
+        var node = new LanguageServerProcessTreeNode(wrapper, new DefaultTreeModel(null));
+        assertFalse(node.getToolTipText().contains("Started:"));
+
+        wrapper.updateStatus(ServerStatus.started);
+        node.setServerStatus(ServerStatus.started);
+
+        assertTrue(node.getToolTipText(), node.getToolTipText().contains("<b>Started:</b> 09:05:07"));
+
+        wrapper.updateStatus(ServerStatus.stopped);
+        node.setServerStatus(ServerStatus.stopped);
+
+        assertNull(wrapper.getStartedAt());
+        assertFalse(node.getToolTipText().contains("Started:"));
     }
 
     public void testSecondaryTextAndTooltipConnectionDescription() {

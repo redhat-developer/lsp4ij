@@ -163,6 +163,8 @@ public class LanguageServerWrapper implements Disposable {
     private volatile @Nullable String instanceLabel;
     // An instance of a definition with several is switched off on its own
     private volatile boolean instanceDisabled;
+    // When the language server last got started, and null while it isn't started
+    private volatile @Nullable Instant startedAt;
 
     // The last stop that runs in the background, for a stop that comes while it is running
     private CompletableFuture<Void> runningStop = CompletableFuture.completedFuture(null);
@@ -1156,6 +1158,12 @@ public class LanguageServerWrapper implements Disposable {
 
     public void updateStatus(@NotNull ServerStatus serverStatus) {
         boolean statusChanged = (this.serverStatus != serverStatus) && (serverStatus != ServerStatus.none);
+        // Before the listeners hear of the status, which the LSP Consoles show with the start time
+        if (serverStatus != ServerStatus.started) {
+            startedAt = null;
+        } else if (statusChanged) {
+            startedAt = clock.instant();
+        }
         this.serverStatus = serverStatus;
         // If this is an "interesting" status change, increment the project-level modification tracker and the wrapper's
         // modification tracker before firing events
@@ -2631,6 +2639,16 @@ public class LanguageServerWrapper implements Disposable {
         return clock.getZone();
     }
 
+    /**
+     * Returns the current time of the clock with which this language server times its stop and its start.
+     *
+     * @return the current time of the clock of this language server.
+     */
+    @ApiStatus.Internal
+    public @NotNull Instant getClockInstant() {
+        return clock.instant();
+    }
+
     @TestOnly
     public void setClock(@NotNull Clock clock) {
         this.clock = clock;
@@ -2650,6 +2668,16 @@ public class LanguageServerWrapper implements Disposable {
 
     public int getMaxNumberOfRestartAttempts() {
         return MAX_NUMBER_OF_RESTART_ATTEMPTS;
+    }
+
+    /**
+     * Returns when the language server last got started, and null while it isn't started.
+     *
+     * @return when the language server last got started, and null while it isn't started.
+     */
+    @ApiStatus.Internal
+    public @Nullable Instant getStartedAt() {
+        return startedAt;
     }
 
     /**

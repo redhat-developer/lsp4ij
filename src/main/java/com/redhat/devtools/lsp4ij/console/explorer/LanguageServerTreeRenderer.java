@@ -44,6 +44,9 @@ public class LanguageServerTreeRenderer extends ColoredTreeCellRenderer {
     @NonNls
     private static final String SPACE_STRING = " ";
     private static final DateTimeFormatter PENDING_STOP_TIME_FORMATTER = DateTimeFormatter.ofPattern("HH:mm");
+    // As the time of a trace, with the day for a start before today
+    private static final DateTimeFormatter START_TIME_FORMATTER = DateTimeFormatter.ofPattern("HH:mm:ss");
+    private static final DateTimeFormatter START_DATE_TIME_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     private final @Nullable Project project;
     private String myDurationText;
     private Color myDurationColor;
@@ -189,6 +192,21 @@ public class LanguageServerTreeRenderer extends ColoredTreeCellRenderer {
 
     static @NotNull String formatPendingStopTime(@NotNull Instant stopAt, @NotNull ZoneId zoneId) {
         return PENDING_STOP_TIME_FORMATTER.format(stopAt.atZone(zoneId));
+    }
+
+    /**
+     * Returns the time at which a language server started, as the time of its traces, with the day when it started
+     * before today.
+     *
+     * @param startedAt when the language server started.
+     * @param now       the current time.
+     * @param zoneId    the time zone of the clock.
+     * @return the time at which the language server started.
+     */
+    static @NotNull String formatStartTime(@NotNull Instant startedAt, @NotNull Instant now, @NotNull ZoneId zoneId) {
+        var start = startedAt.atZone(zoneId);
+        boolean today = start.toLocalDate().equals(now.atZone(zoneId).toLocalDate());
+        return (today ? START_TIME_FORMATTER : START_DATE_TIME_FORMATTER).format(start);
     }
 
     static @NotNull String formatPendingStopText(@NotNull Instant stopAt, int timeoutSeconds, @NotNull ZoneId zoneId) {
