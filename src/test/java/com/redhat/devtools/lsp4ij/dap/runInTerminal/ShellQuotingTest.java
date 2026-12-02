@@ -10,6 +10,7 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.dap.runInTerminal;
 
+import com.intellij.openapi.application.PathManager;
 import com.intellij.openapi.util.SystemInfo;
 import org.junit.Assume;
 import org.junit.Test;
@@ -29,6 +30,7 @@ import static com.redhat.devtools.lsp4ij.dap.runInTerminal.ShellCommands.runAsIn
 import static com.redhat.devtools.lsp4ij.dap.runInTerminal.ShellCommands.writeArguments;
 import static com.redhat.devtools.lsp4ij.dap.runInTerminal.ShellCommands.written;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
 
 /**
  * The shell of a terminal gives the program each argument of a 'runInTerminal' request as it is, once quoted, as in
@@ -56,6 +58,17 @@ public class ShellQuotingTest {
                 assertEquals(shell + " " + command, written(POSIX_WORDS), run(shell, command, newDirectory()));
             }
         }
+    }
+
+    @Test
+    public void testAProgramGetsEachArgumentAsItIsFromAPosixShell() throws Exception {
+        Assume.assumeFalse("a POSIX shell", SystemInfo.isWindows);
+        // As the tests of cmd.exe and PowerShell, with a Java program which writes its arguments
+        String command = argsWriter(POSIX_WORDS, ShellQuoting::posix);
+
+        var output = runAsInput(List.of("/bin/sh"), command, newDirectory());
+
+        assertEquals(command + "\n" + output.shellOutput(), written(POSIX_WORDS), output.written());
     }
 
     @Test
@@ -108,12 +121,13 @@ public class ShellQuotingTest {
     /**
      * Returns the command which runs {@link ArgsWriter} with the given words, quoted with the given function.
      */
-    private static String argsWriter(List<String> words, UnaryOperator<String> quote) throws Exception {
-        var codeSource = ArgsWriter.class.getProtectionDomain().getCodeSource();
-        Assume.assumeNotNull(codeSource);
+    private static String argsWriter(List<String> words, UnaryOperator<String> quote) {
+        // The directory of the test classes; the test class loader gives ArgsWriter no code source location
+        String classes = PathManager.getJarPathForClass(ArgsWriter.class);
+        assertNotNull("the directory of " + ArgsWriter.class.getName(), classes);
         List<String> args = new ArrayList<>(Arrays.asList(
-                Path.of(System.getProperty("java.home"), "bin", "java.exe").toString(),
-                "-cp", Path.of(codeSource.getLocation().toURI()).toString(),
+                Path.of(System.getProperty("java.home"), "bin", SystemInfo.isWindows ? "java.exe" : "java").toString(),
+                "-cp", classes,
                 ArgsWriter.class.getName()));
         args.addAll(words);
         return ShellQuoting.join(args.toArray(String[]::new), quote);
