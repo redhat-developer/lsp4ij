@@ -23,8 +23,10 @@ import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Function;
 
 /**
@@ -42,6 +44,9 @@ public class DAPMovedBreakpointStopTest extends HeavyPlatformTestCase {
                 for i in range(3):
                     total += i
             """;
+
+    /** The breakpoints which the session was told are invalid. */
+    private final List<Object> invalidBreakpoints = new CopyOnWriteArrayList<>();
 
     private Path dir;
     private VirtualFile file;
@@ -253,6 +258,33 @@ public class DAPMovedBreakpointStopTest extends HeavyPlatformTestCase {
         }
     }
 
+    /** The debug adapter gives two breakpoints the same id: a 'changed' event with that id updates both. */
+    public void testChangedBreakpointEventUpdatesEachBreakpointWithTheId() throws Exception {
+        var handler = handler();
+        try {
+            handler.registerBreakpoint(breakpoint(2));
+            handler.registerBreakpoint(breakpoint(5));
+            var server = serverAnswering(arguments -> {
+                var response = new SetBreakpointsResponse();
+                response.setBreakpoints(Arrays.stream(arguments.getBreakpoints())
+                        .map(sourceBreakpoint -> response(sourceBreakpoint.getLine()).getBreakpoints()[0])
+                        .toArray(Breakpoint[]::new));
+                return CompletableFuture.completedFuture(response);
+            });
+            handler.initialize(server, new Capabilities()).join();
+            invalidBreakpoints.clear();
+
+            // The id which response() gives each breakpoint
+            var changed = new Breakpoint();
+            changed.setId(3);
+            changed.setVerified(false);
+            handler.updateBreakpoint(server, changed, null);
+            assertEquals(2, invalidBreakpoints.size());
+        } finally {
+            handler.dispose();
+        }
+    }
+
     // Line numbers are 1-based, as in DAP
     private XLineBreakpoint<DAPBreakpointProperties> breakpoint(int line) {
         return WriteAction.compute(() -> XDebuggerManager.getInstance(getProject()).getBreakpointManager()
@@ -358,7 +390,12 @@ public class DAPMovedBreakpointStopTest extends HeavyPlatformTestCase {
                 return true;
             }
         };
-        var session = (XDebugSession) Proxy.newProxyInstance(XDebugSession.class.getClassLoader(), new Class<?>[]{XDebugSession.class}, (p, m, a) -> null);
+        var session = (XDebugSession) Proxy.newProxyInstance(XDebugSession.class.getClassLoader(), new Class<?>[]{XDebugSession.class}, (p, m, a) -> {
+            if (m.getName().equals("setBreakpointInvalid")) {
+                invalidBreakpoints.add(a[0]);
+            }
+            return null;
+        });
         return new DAPBreakpointHandlerBase<>(DAPBreakpointType.class, session, descriptor, getProject()) {
         };
     }
