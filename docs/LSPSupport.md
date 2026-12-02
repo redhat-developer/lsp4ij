@@ -396,9 +396,11 @@ the `ColorChooserService`:
 declared with the
 `completion.contributor` extension point. As this extension point supports `any` language, it works out-of-the-box.
 When a language server returns an incomplete list (`isIncomplete: true`), or no items for a trigger character, typing further asks the language servers again instead of filtering the items they gave.
-When the token at the caret spans whitespace, such as a comment that a language plugin keeps as one token, a completion
-item without a `textEdit` is matched against, and replaces, the word before the caret instead of the whole token: after
-`foo.ba`, the item `foo.bar` replaces `foo.ba`, and the item `bar` replaces `ba`.
+When the token at the caret spans whitespace, such as a comment that a language plugin keeps as one token, or when the
+token doesn't match the item, such as the annotation `---@diag` for the item `diagnostic`, a completion item without a
+`textEdit` is matched against, and replaces, the word before the caret instead of the whole token: after
+`foo.ba`, the item `foo.bar` replaces `foo.ba`, the item `bar` replaces `ba`, and after `---@diag`, the item
+`diagnostic` replaces `diag`.
 When a language server preselects a completion item (`preselect: true`), that item is the one selected when the list
 shows, as the specification asks. The order of the items doesn't change. An exact match of the typed text is selected
 before it, and once the typed text filters it out, the first item is selected, as when no item is preselected. A

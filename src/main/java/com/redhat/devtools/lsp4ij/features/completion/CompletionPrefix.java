@@ -13,6 +13,8 @@
  *******************************************************************************/
 package com.redhat.devtools.lsp4ij.features.completion;
 
+import com.intellij.codeInsight.completion.PrefixMatcher;
+import com.intellij.codeInsight.lookup.LookupElement;
 import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.util.TextRange;
 import com.redhat.devtools.lsp4ij.LSPIJUtils;
@@ -102,21 +104,30 @@ public class CompletionPrefix {
     }
 
     /**
-     * Returns the prefix of the given completion item without a text edit, when the given prefix, which IntelliJ
-     * computes from the PSI element at the completion offset, spans whitespace, and null otherwise.
+     * Returns the prefix of the given completion item without a text edit, when the prefix of the given matcher, which
+     * IntelliJ computes from the PSI element at the completion offset, spans whitespace, or doesn't match the item, and
+     * null otherwise.
      * <p>
-     * The prefix that IntelliJ computes spans whitespace when a custom PSI keeps a whole comment as one token, as
-     * {@code disable-next-line : u}, which matches no completion item (#447). The prefix of the item then starts where
-     * {@link CompletionUtils#getPrefixStartOffsetAfterWhitespace} puts it for the filter text of the item, or else its
-     * label, as the insertion of the item does for its insert text: {@code undefined-g} for {@code undefined-global},
-     * and {@code u} for {@code unused}.
+     * The prefix that IntelliJ computes is the text of the PSI element before the completion offset, which is more than
+     * the word that the item completes when a custom PSI keeps several words as one token: a whole comment, as
+     * {@code disable-next-line : u} (#447), or an annotation, as {@code ---@diag} (#1220). It then matches no completion
+     * item. The prefix of the item starts where {@link CompletionUtils#getPrefixStartOffsetAfterWhitespace} puts it for
+     * the filter text of the item, or else its label, as the insertion of the item does for its insert text:
+     * {@code undefined-g} for {@code undefined-global}, {@code u} for {@code unused}, and {@code diag} for
+     * {@code diagnostic}. A prefix without whitespace that the matcher matches the item with, by any of its lookup
+     * strings, its label and its filter text, is kept, as {@code logging.} for {@code com.ibm.ws.logging.max.files},
+     * or for the label {@code logging.level} with the filter text {@code level}, which the item then replaces.
      *
-     * @param psiPrefix the prefix that IntelliJ computes from the PSI element at the completion offset.
-     * @param item      the completion item.
-     * @return the prefix of the given completion item if the given prefix spans whitespace, and null otherwise.
+     * @param matcher    the prefix matcher of IntelliJ, with the prefix that it computes from the PSI element.
+     * @param lookupItem the lookup item of the completion item.
+     * @param item       the completion item.
+     * @return the prefix of the given completion item if the prefix of the matcher spans whitespace or doesn't match
+     * the item, and null otherwise.
      */
-    public @Nullable String getWordPrefix(@NotNull String psiPrefix, @NotNull CompletionItem item) {
-        if (!CompletionUtils.containsWhitespace(psiPrefix)) {
+    public @Nullable String getWordPrefix(@NotNull PrefixMatcher matcher,
+                                          @NotNull LookupElement lookupItem,
+                                          @NotNull CompletionItem item) {
+        if (!CompletionUtils.containsWhitespace(matcher.getPrefix()) && matcher.prefixMatches(lookupItem)) {
             return null;
         }
         String text = Objects.requireNonNullElse(getAccurateFilterText(item), item.getLabel());

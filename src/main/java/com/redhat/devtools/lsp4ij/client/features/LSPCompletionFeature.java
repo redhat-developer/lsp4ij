@@ -12,12 +12,14 @@ package com.redhat.devtools.lsp4ij.client.features;
 
 import com.intellij.codeInsight.completion.CompletionParameters;
 import com.intellij.codeInsight.completion.CompletionResultSet;
+import com.intellij.codeInsight.completion.PrefixMatcher;
 import com.intellij.codeInsight.completion.PrioritizedLookupElement;
 import com.intellij.codeInsight.lookup.LookupElement;
 import com.intellij.codeInsight.lookup.LookupElementPresentation;
 import com.intellij.psi.PsiFile;
 import com.redhat.devtools.lsp4ij.LanguageServerItem;
 import com.redhat.devtools.lsp4ij.features.completion.CompletionPrefix;
+import com.redhat.devtools.lsp4ij.internal.CompletionUtils;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.server.capabilities.CompletionCapabilityRegistry;
 import com.redhat.devtools.lsp4ij.ui.IconMapper;
@@ -236,13 +238,24 @@ public class LSPCompletionFeature extends AbstractLSPDocumentFeature {
         var prioritizedLookupItem = PrioritizedLookupElement.withPriority(lookupItem, priority);
 
         // Compute the prefix
-        var textEditRange = ((LSPCompletionProposal) lookupItem).getTextEditRange();
-        String prefix = textEditRange != null ?
-                completionPrefix.getPrefixFor(textEditRange, item) :
-                // An item without a text edit completes the text before the caret that it starts with, which the prefix
-                // that IntelliJ computes from the PSI isn't when it spans a whole comment that a custom PSI keeps as one
-                // token (#447)
-                completionPrefix.getWordPrefix(result.getPrefixMatcher().getPrefix(), item);
+        var proposal = (LSPCompletionProposal) lookupItem;
+        var textEditRange = proposal.getTextEditRange();
+        String prefix;
+        if (textEditRange != null) {
+            prefix = completionPrefix.getPrefixFor(textEditRange, item);
+        } else {
+            // An item without a text edit completes the text before the caret that it starts with, which the prefix
+            // that IntelliJ computes from the PSI isn't when it spans a whole comment that a custom PSI keeps as one
+            // token (#447), or an annotation, as ---@diag (#1220)
+            // The matcher which the item is otherwise added with, which respects the case-sensitivity of the language
+            PrefixMatcher matcher = caseSensitive ? result.getPrefixMatcher() : result.caseInsensitive().getPrefixMatcher();
+            prefix = completionPrefix.getWordPrefix(matcher, lookupItem, item);
+            if (prefix != null && !CompletionUtils.containsWhitespace(matcher.getPrefix())) {
+                // The item replaces the word that it was matched against, as diag of ---@diag, rather than the PSI
+                // element, which its insertion replaces otherwise
+                proposal.setPrefixStartOffset(context.getParameters().getOffset() - prefix.length());
+            }
+        }
         if (prefix != null) {
             // Add the IJ completion item (lookup item) by using the computed prefix respecting the language's case-sensitivity
             if (caseSensitive) {

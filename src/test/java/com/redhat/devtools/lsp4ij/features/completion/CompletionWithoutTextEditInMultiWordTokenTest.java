@@ -21,7 +21,8 @@ import java.util.stream.Stream;
  * A completion item without a text edit completes the text before the caret that it starts with, or else the word at
  * the caret, also when the PSI element at the caret is one token that spans several words, as the value of a property
  * here, and as a whole comment that a custom PSI keeps as one token, after which IntelliJ's prefix was
- * {@code disable-next-line : u}, which matched no item (#447).
+ * {@code disable-next-line : u}, which matched no item (#447), or an annotation without whitespace, as
+ * {@code ---@diag}, whose prefix was the whole annotation (#1220).
  */
 public class CompletionWithoutTextEditInMultiWordTokenTest extends LSPCompletionFixtureTestCase {
 
@@ -69,6 +70,23 @@ public class CompletionWithoutTextEditInMultiWordTokenTest extends LSPCompletion
               {
                 "label": "baz",
                 "kind": 10
+              }
+            ]""";
+
+    // The annotations of the EmmyLua language server, without a text edit
+    private static final String ANNOTATIONS = """
+            [
+              {
+                "label": "diagnostic",
+                "kind": 14
+              },
+              {
+                "label": "class",
+                "kind": 14
+              },
+              {
+                "label": "field",
+                "kind": 14
               }
             ]""";
 
@@ -128,6 +146,37 @@ public class CompletionWithoutTextEditInMultiWordTokenTest extends LSPCompletion
                 "bar", "baz");
 
         assertApplyCompletionItem(getLookupStrings().indexOf("bar"), "key=see : -bar<caret>");
+    }
+
+    public void testAnAnnotationWithoutWhitespaceIsMatchedByItsWord() {
+        assertAutoCompletion("test.properties", "key=---@diag<caret>", ANNOTATIONS,
+                "key=---@diagnostic<caret>");
+    }
+
+    public void testAfterTheAtSignOfAnAnnotationAnItemIsInsertedAtTheCaret() {
+        assertCompletion("test.properties", "key=---@<caret>", ANNOTATIONS,
+                "diagnostic", "class", "field");
+
+        assertApplyCompletionItem(getLookupStrings().indexOf("class"), "key=---@class<caret>");
+    }
+
+    public void testAnItemWhoseLabelMatchesTheTokenReplacesTheToken() {
+        // In a key, IntelliJ's prefix is the whole token logging., which matches the labels, and not the filter texts
+        assertCompletion("test.properties", "logging.<caret>=1", """
+                [
+                  {
+                    "label": "logging.level",
+                    "filterText": "level",
+                    "kind": 10
+                  },
+                  {
+                    "label": "logging.file",
+                    "filterText": "file",
+                    "kind": 10
+                  }
+                ]""", "logging.level", "logging.file");
+
+        assertApplyCompletionItem(getLookupStrings().indexOf("logging.level"), "logging.level<caret>=1");
     }
 
     private @NotNull List<String> getLookupStrings() {
