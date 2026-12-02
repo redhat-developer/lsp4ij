@@ -157,23 +157,28 @@ public class LSPSemanticTokensFileViewProviderHelper implements LSPSemanticToken
      *
      * @param byStart   the tokens by their start offsets.
      * @param longer    the longer tokens that a later token at their start replaced, by start, in the order they were
-     *                  added, which only overlapping tokens have.
+     *                  added, which only overlapping tokens have: a token of the same range replaces the one added
+     *                  before, so that adding the tokens again, as a highlighting pass does for a file view provider
+     *                  which overrides {@link #addSemanticToken} (#2446), doesn't make the list grow.
      * @param maxLength the length of the longest token: an earlier token can cover the offset only if it starts less
      *                  than that before it, when tokens overlap.
      * @param answer    the answer whose semantic tokens were added last.
      */
-    private record SemanticTokens(@NotNull ConcurrentNavigableMap<Integer, LSPSemanticToken> byStart,
-                                  @NotNull ConcurrentMap<Integer, List<LSPSemanticToken>> longer,
-                                  @NotNull AtomicInteger maxLength,
-                                  @NotNull AtomicReference<Object> answer) {
+    record SemanticTokens(@NotNull ConcurrentNavigableMap<Integer, LSPSemanticToken> byStart,
+                          @NotNull ConcurrentMap<Integer, List<LSPSemanticToken>> longer,
+                          @NotNull AtomicInteger maxLength,
+                          @NotNull AtomicReference<Object> answer) {
 
         void add(@NotNull LSPSemanticToken semanticToken) {
             var textRange = semanticToken.getTextRange();
             maxLength.accumulateAndGet(textRange.getLength(), Math::max);
             var replaced = byStart.put(textRange.getStartOffset(), semanticToken);
             if (replaced != null && replaced.getTextRange().getEndOffset() > textRange.getEndOffset()) {
+                var replacedRange = replaced.getTextRange();
                 longer.merge(textRange.getStartOffset(), List.of(replaced),
-                        (earlier, added) -> Stream.concat(earlier.stream(), added.stream()).toList());
+                        (earlier, added) -> Stream.concat(
+                                earlier.stream().filter(token -> !token.getTextRange().equals(replacedRange)),
+                                added.stream()).toList());
             }
         }
 
