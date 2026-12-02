@@ -66,9 +66,14 @@ import org.eclipse.lsp4j.jsonrpc.messages.NotificationMessage;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import javax.swing.event.TreeModelEvent;
+import javax.swing.event.TreeModelListener;
 import javax.swing.tree.TreePath;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -956,6 +961,74 @@ public class LanguageServerProcessNodesTest extends LSPCodeInsightFixtureTestCas
         assertFalse(processTooltip.contains("<script>"));
         assertTrue(processTooltip.contains("&lt;script&gt;"));
         assertTrue(processTooltip.contains("&amp;"));
+    }
+
+    public void testTreeRepaintsWhenPendingStopStartsAndEndsWithoutChangingServerStatus() throws Exception {
+        first.updateStatus(ServerStatus.started);
+        second.updateStatus(ServerStatus.started);
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+
+        Instant now = Instant.parse("2026-11-29T10:15:00Z");
+        first.setClock(Clock.fixed(now, ZoneOffset.UTC));
+        second.setClock(Clock.fixed(now, ZoneOffset.UTC));
+
+        List<Object> changedNodes = new CopyOnWriteArrayList<>();
+        TreeModelListener modelListener = new TreeModelListener() {
+            @Override
+            public void treeNodesChanged(TreeModelEvent e) {
+                if (e.getChildren() != null) {
+                    changedNodes.addAll(List.of(e.getChildren()));
+                } else if (e.getTreePath() != null) {
+                    changedNodes.add(e.getTreePath().getLastPathComponent());
+                }
+            }
+
+            @Override
+            public void treeNodesInserted(TreeModelEvent e) {
+            }
+
+            @Override
+            public void treeNodesRemoved(TreeModelEvent e) {
+            }
+
+            @Override
+            public void treeStructureChanged(TreeModelEvent e) {
+            }
+        };
+        explorer.getTreeModel().addTreeModelListener(modelListener);
+        var startStopTimer = LanguageServerWrapper.class.getDeclaredMethod("startStopTimer");
+        startStopTimer.setAccessible(true);
+        var removeStopTimer = LanguageServerWrapper.class.getDeclaredMethod("removeStopTimer");
+        removeStopTimer.setAccessible(true);
+        try {
+            changedNodes.clear();
+            startStopTimer.invoke(first);
+            PlatformTestUtil.waitWithEventsDispatching("Tree must repaint when pending stop starts",
+                    () -> changedNodes.contains(processNode(first)) && changedNodes.contains(serverNode()), TIMEOUT);
+
+            assertEquals(ServerStatus.started, first.getServerStatus());
+            assertEquals(ServerStatus.started, processNode(first).getServerStatus());
+            assertEquals("idle, stops after 5 s at 10:15", processNode(first).getPendingStopText());
+            // second is still active, so parent serverNode must not display misleading stop info
+            assertNull(serverNode().getPendingStopText(project));
+
+            changedNodes.clear();
+            startStopTimer.invoke(second);
+            PlatformTestUtil.waitWithEventsDispatching("Tree must repaint when second pending stop starts",
+                    () -> changedNodes.contains(processNode(second)) && changedNodes.contains(serverNode()), TIMEOUT);
+            assertEquals("idle, stops after 5 s at 10:15", serverNode().getPendingStopText(project));
+
+            changedNodes.clear();
+            removeStopTimer.invoke(first);
+            PlatformTestUtil.waitWithEventsDispatching("Tree must repaint when pending stop is cancelled",
+                    () -> changedNodes.contains(processNode(first)) && changedNodes.contains(serverNode()), TIMEOUT);
+            assertNull(processNode(first).getPendingStopText());
+            assertNull(serverNode().getPendingStopText(project));
+        } finally {
+            explorer.getTreeModel().removeTreeModelListener(modelListener);
+            removeStopTimer.invoke(first);
+            removeStopTimer.invoke(second);
+        }
     }
 
     /**

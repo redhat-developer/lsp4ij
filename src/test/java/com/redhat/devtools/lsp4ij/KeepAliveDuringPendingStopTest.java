@@ -16,15 +16,24 @@ import com.intellij.util.Alarm;
 import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures;
 import com.redhat.devtools.lsp4ij.fixtures.LSPCodeInsightTestFixture;
 import com.redhat.devtools.lsp4ij.fixtures.LSPTestFixtureFactory;
+import com.redhat.devtools.lsp4ij.lifecycle.LanguageServerLifecycleListener;
+import com.redhat.devtools.lsp4ij.lifecycle.LanguageServerLifecycleManager;
 import com.redhat.devtools.lsp4ij.mock.MockConnectionProvider;
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.CannotStartProcessException;
 import com.redhat.devtools.lsp4ij.server.StreamConnectionProvider;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
+import org.eclipse.lsp4j.jsonrpc.MessageConsumer;
+import org.eclipse.lsp4j.jsonrpc.messages.Message;
 import org.eclipse.lsp4j.services.LanguageServer;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -84,25 +93,55 @@ public class KeepAliveDuringPendingStopTest extends UsefulTestCase {
 
     public void testTheServerStaysStartedWhileItsStopIsPending() throws Exception {
         var wrapper = start().getServerWrapper();
+        Instant now = Instant.parse("2026-11-29T10:15:00Z");
+        wrapper.setClock(Clock.fixed(now, ZoneOffset.UTC));
+        List<Instant> pendingStopEvents = recordPendingStopChanges(wrapper);
         definition.statusChanges.clear();
         // As the last document's disconnection does when nothing keeps the server alive
         startStopTimer(wrapper);
 
         assertEquals(ServerStatus.started, wrapper.getServerStatus());
+        assertEquals(now.plusSeconds(PENDING_STOP_SECONDS), wrapper.getPendingStopAt());
         assertEquals(1, stopAlarm(wrapper).getActiveRequestCount());
+        assertEquals(List.of(now.plusSeconds(PENDING_STOP_SECONDS)), pendingStopEvents);
         assertEmpty(definition.statusChanges);
+    }
+
+    public void testADocumentReconnectingCancelsThePendingStop() throws Exception {
+        var wrapper = start().getServerWrapper();
+        Instant now = Instant.parse("2026-11-29T10:15:00Z");
+        wrapper.setClock(Clock.fixed(now, ZoneOffset.UTC));
+        List<Instant> pendingStopEvents = recordPendingStopChanges(wrapper);
+        startStopTimer(wrapper);
+        assertNotNull(wrapper.getPendingStopAt());
+        assertEquals(1, stopAlarm(wrapper).getActiveRequestCount());
+
+        var file = fixture.addFileToProject("reconnect.kept", "").getVirtualFile();
+        assertNotNull(wrapper.connect(file, new LanguageServerWrapper.LSPFileConnectionInfo(null, null, null, true))
+                .get(10, TimeUnit.SECONDS));
+
+        assertEquals(ServerStatus.started, wrapper.getServerStatus());
+        assertNull(wrapper.getPendingStopAt());
+        assertEquals(0, stopAlarm(wrapper).getActiveRequestCount());
+        assertEquals(2, pendingStopEvents.size());
+        assertNull(pendingStopEvents.get(1));
     }
 
     public void testALeaseTakenWhileTheStopIsPendingCancelsIt() throws Exception {
         var item = start();
         var wrapper = item.getServerWrapper();
+        List<Instant> pendingStopEvents = recordPendingStopChanges(wrapper);
         startStopTimer(wrapper);
         assertEquals(1, stopAlarm(wrapper).getActiveRequestCount());
+        assertNotNull(wrapper.getPendingStopAt());
 
         var lease = item.keepAlive();
         try {
             assertEquals(ServerStatus.started, wrapper.getServerStatus());
             assertEquals(0, stopAlarm(wrapper).getActiveRequestCount());
+            assertNull(wrapper.getPendingStopAt());
+            assertEquals(2, pendingStopEvents.size());
+            assertNull(pendingStopEvents.get(1));
         } finally {
             lease.dispose();
         }
@@ -288,13 +327,35 @@ public class KeepAliveDuringPendingStopTest extends UsefulTestCase {
         definition.stopAtOnce = true;
         var wrapper = start().getServerWrapper();
         definition.keepAlive = true;
+        List<Instant> pendingStopEvents = recordPendingStopChanges(wrapper);
         startStopTimer(wrapper);
 
         var stopAlarm = stopAlarm(wrapper);
         PlatformTestUtil.waitWithEventsDispatching("the scheduled stop must run",
                 () -> stopAlarm.getActiveRequestCount() == 0, 10);
         assertEquals(ServerStatus.started, wrapper.getServerStatus());
+        assertNull(wrapper.getPendingStopAt());
+        assertEmpty(pendingStopEvents);
         assertTrue(wrapper.isActive());
+    }
+
+    public void testADelayedStopThatComesDueWhileTheClientKeepsTheServerAliveClearsPendingStopTime() throws Exception {
+        var wrapper = start().getServerWrapper();
+        var clock = new MutableClock(Instant.parse("2026-11-29T10:15:00Z"), ZoneOffset.UTC);
+        wrapper.setClock(clock);
+        List<Instant> pendingStopEvents = recordPendingStopChanges(wrapper);
+        startStopTimer(wrapper);
+        assertNotNull(wrapper.getPendingStopAt());
+
+        definition.keepAlive = true;
+        clock.advanceBy(Duration.ofSeconds(PENDING_STOP_SECONDS));
+        stopAlarm(wrapper).drainRequestsInTest();
+
+        assertEquals(ServerStatus.started, wrapper.getServerStatus());
+        assertNull(wrapper.getPendingStopAt());
+        assertTrue(wrapper.isActive());
+        assertEquals(2, pendingStopEvents.size());
+        assertNull(pendingStopEvents.get(1));
     }
 
     public void testAStopThatComesDueWhenTheKeepAliveCheckFailsLeavesTheServerRunning() throws Exception {
@@ -303,7 +364,254 @@ public class KeepAliveDuringPendingStopTest extends UsefulTestCase {
 
         wrapper.stopIfNotKeptAlive();
         assertEquals(ServerStatus.started, wrapper.getServerStatus());
+        assertNull(wrapper.getPendingStopAt());
         assertTrue(wrapper.isActive());
+    }
+
+    public void testAScheduledStopThatComesDueWhenTheKeepAliveCheckFailsClearsPendingStopTime() throws Exception {
+        var wrapper = start().getServerWrapper();
+        var clock = new MutableClock(Instant.parse("2026-11-29T10:15:00Z"), ZoneOffset.UTC);
+        wrapper.setClock(clock);
+        List<Instant> pendingStopEvents = recordPendingStopChanges(wrapper);
+        startStopTimer(wrapper);
+        assertNotNull(wrapper.getPendingStopAt());
+
+        definition.keepAliveFailure = new IllegalStateException("keepServerAlive() failed");
+        clock.advanceBy(Duration.ofSeconds(PENDING_STOP_SECONDS));
+        stopAlarm(wrapper).drainRequestsInTest();
+
+        assertEquals(ServerStatus.started, wrapper.getServerStatus());
+        assertNull(wrapper.getPendingStopAt());
+        assertTrue(wrapper.isActive());
+        assertEquals(2, pendingStopEvents.size());
+        assertNull(pendingStopEvents.get(1));
+    }
+
+    public void testARestartingServerClearsPendingStopAndDefersIdleStop() throws Exception {
+        var wrapper = start().getServerWrapper();
+        startStopTimer(wrapper);
+        assertNotNull(wrapper.getPendingStopAt());
+
+        var initialize = definition.getServer().holdInitialize();
+        try {
+            wrapper.restart();
+            assertNull(wrapper.getPendingStopAt());
+        } finally {
+            initialize.complete(null);
+        }
+        assertNotNull(wrapper.getInitializedServer().get(10, TimeUnit.SECONDS));
+        awaitTheEndOfTheReconnection(wrapper);
+        assertNull(wrapper.getPendingStopAt());
+        assertEquals(ServerStatus.started, wrapper.getServerStatus());
+    }
+
+    public void testALongTimeoutBeyondIntegerMaxMillisSchedulesInChunksAndDoesNotStopEarly() throws Exception {
+        int longTimeoutSeconds = 3_000_000; // 3,000,000,000 ms > Integer.MAX_VALUE (2,147,483,647 ms)
+        definition.timeoutSeconds = longTimeoutSeconds;
+        var wrapper = start().getServerWrapper();
+        Instant start = Instant.parse("2026-11-29T10:15:00Z");
+        var clock = new MutableClock(start, ZoneOffset.UTC);
+        wrapper.setClock(clock);
+        List<Instant> pendingStopEvents = recordPendingStopChanges(wrapper);
+        definition.statusChanges.clear();
+
+        startStopTimer(wrapper);
+        Instant expectedStopAt = start.plusSeconds(longTimeoutSeconds);
+        assertEquals(expectedStopAt, wrapper.getPendingStopAt());
+        assertEquals(1, stopAlarm(wrapper).getActiveRequestCount());
+        assertEquals(List.of(expectedStopAt), pendingStopEvents);
+
+        // First Alarm chunk (Integer.MAX_VALUE ms) fires before pendingStopAt: must reschedule without stopping
+        clock.advanceBy(Duration.ofMillis(Integer.MAX_VALUE));
+        stopAlarm(wrapper).drainRequestsInTest();
+
+        assertEquals(ServerStatus.started, wrapper.getServerStatus());
+        assertTrue(wrapper.isActive());
+        assertEmpty(definition.statusChanges);
+        assertEquals(expectedStopAt, wrapper.getPendingStopAt());
+        assertEquals(1, pendingStopEvents.size());
+        assertEquals(1, stopAlarm(wrapper).getActiveRequestCount());
+
+        // Remaining delay elapses up to pendingStopAt: now the final chunk clears pendingStopAt and stops the server
+        long remainingMs = Duration.between(clock.instant(), expectedStopAt).toMillis();
+        assertTrue("Expected positive remaining delay before pendingStopAt", remainingMs > 0);
+        clock.advanceBy(Duration.ofMillis(remainingMs));
+        stopAlarm(wrapper).drainRequestsInTest();
+
+        assertNull(wrapper.getPendingStopAt());
+        assertEquals(2, pendingStopEvents.size());
+        assertNull(pendingStopEvents.get(1));
+        PlatformTestUtil.waitWithEventsDispatching("the server must stop after the full long timeout",
+                () -> definition.statusChanges.contains(ServerStatus.stopped), 10);
+        assertEquals(List.of(ServerStatus.stopping, ServerStatus.stopped), definition.statusChanges);
+    }
+
+    public void testAStaleLongTimeoutCallbackDoesNotClearOrRescheduleANewerTimer() throws Exception {
+        definition.timeoutSeconds = 3_000_000;
+        var wrapper = start().getServerWrapper();
+        Instant t0 = Instant.parse("2026-11-29T10:15:00Z");
+        var clock = new MutableClock(t0, ZoneOffset.UTC);
+        wrapper.setClock(clock);
+
+        startStopTimer(wrapper);
+        long firstGeneration = stopTimerGeneration(wrapper);
+
+        // Replace with a newer timer
+        clock.advanceBy(Duration.ofSeconds(60));
+        definition.timeoutSeconds = PENDING_STOP_SECONDS;
+        startStopTimer(wrapper);
+        Instant secondExpectedStopAt = clock.instant().plusSeconds(PENDING_STOP_SECONDS);
+        assertEquals(secondExpectedStopAt, wrapper.getPendingStopAt());
+
+        List<Instant> pendingStopEvents = recordPendingStopChanges(wrapper);
+        definition.statusChanges.clear();
+
+        // Simulate a stale callback from the first timer's chunk firing late
+        var onStopTimerFired = LanguageServerWrapper.class.getDeclaredMethod("onStopTimerFired", long.class);
+        onStopTimerFired.setAccessible(true);
+        onStopTimerFired.invoke(wrapper, firstGeneration);
+
+        assertEquals(secondExpectedStopAt, wrapper.getPendingStopAt());
+        assertEquals(ServerStatus.started, wrapper.getServerStatus());
+        assertEmpty(pendingStopEvents);
+        assertEmpty(definition.statusChanges);
+    }
+
+    public void testASubMillisecondRemainingDurationReschedulesNonZeroDelayUntilTargetInstantIsReached() throws Exception {
+        assertEquals(0L, LanguageServerWrapper.ceilingMillis(Duration.ZERO));
+        assertEquals(1L, LanguageServerWrapper.ceilingMillis(Duration.ofNanos(1)));
+        assertEquals(1L, LanguageServerWrapper.ceilingMillis(Duration.ofNanos(500_000)));
+        assertEquals(2L, LanguageServerWrapper.ceilingMillis(Duration.ofMillis(1).plusNanos(1)));
+
+        var wrapper = start().getServerWrapper();
+        Instant t0 = Instant.parse("2026-11-29T10:15:00Z");
+        var clock = new MutableClock(t0, ZoneOffset.UTC);
+        wrapper.setClock(clock);
+        List<Instant> pendingStopEvents = recordPendingStopChanges(wrapper);
+        definition.statusChanges.clear();
+
+        startStopTimer(wrapper);
+        Instant expectedStopAt = t0.plusSeconds(PENDING_STOP_SECONDS);
+        assertEquals(expectedStopAt, wrapper.getPendingStopAt());
+
+        // Advance to 0.5 ms (500,000 ns) before expectedStopAt and fire the alarm callback early
+        clock.advanceBy(Duration.ofSeconds(PENDING_STOP_SECONDS).minusNanos(500_000));
+        assertTrue(clock.instant().isBefore(expectedStopAt));
+        assertEquals(1L, LanguageServerWrapper.ceilingMillis(Duration.between(clock.instant(), expectedStopAt)));
+        stopAlarm(wrapper).drainRequestsInTest();
+
+        // Server must stay started, pendingStopAt must remain set, and a non-zero follow-up chunk must be queued
+        assertEquals(ServerStatus.started, wrapper.getServerStatus());
+        assertTrue(wrapper.isActive());
+        assertEquals(expectedStopAt, wrapper.getPendingStopAt());
+        assertEquals(List.of(expectedStopAt), pendingStopEvents);
+        assertEmpty(definition.statusChanges);
+        assertEquals(1, stopAlarm(wrapper).getActiveRequestCount());
+
+        // Advance the remaining 500,000 ns to reach expectedStopAt and fire the rescheduled alarm
+        clock.advanceBy(Duration.ofNanos(500_000));
+        assertEquals(expectedStopAt, clock.instant());
+        stopAlarm(wrapper).drainRequestsInTest();
+
+        assertNull(wrapper.getPendingStopAt());
+        assertEquals(2, pendingStopEvents.size());
+        assertNull(pendingStopEvents.get(1));
+        PlatformTestUtil.waitWithEventsDispatching("the server must stop once the target instant is reached",
+                () -> definition.statusChanges.contains(ServerStatus.stopped), 10);
+        assertEquals(List.of(ServerStatus.stopping, ServerStatus.stopped), definition.statusChanges);
+    }
+
+    public void testAScheduledStopThatFiresWhileReconnectingClearsPendingStopAndDefersIdleStop() throws Exception {
+        var wrapper = start().getServerWrapper();
+        var clock = new MutableClock(Instant.parse("2026-11-29T10:15:00Z"), ZoneOffset.UTC);
+        wrapper.setClock(clock);
+        List<Instant> pendingStopEvents = recordPendingStopChanges(wrapper);
+
+        var initialize = definition.getServer().holdInitialize();
+        CompletableFuture<LanguageServer> restarted;
+        try {
+            wrapper.restart();
+            definition.statusChanges.clear();
+            restarted = wrapper.getInitializedServer();
+            assertTrue("Expected reconnection in progress", reconnectionsCount(wrapper) > 0);
+
+            startStopTimer(wrapper);
+            Instant scheduledStopAt = wrapper.getPendingStopAt();
+            assertNotNull(scheduledStopAt);
+            assertEquals(1, stopAlarm(wrapper).getActiveRequestCount());
+
+            // Fire the scheduled idle-stop timer while reconnection is still in progress
+            clock.advanceBy(Duration.ofSeconds(PENDING_STOP_SECONDS));
+            stopAlarm(wrapper).drainRequestsInTest();
+
+            assertNull(wrapper.getPendingStopAt());
+            assertEquals(0, stopAlarm(wrapper).getActiveRequestCount());
+            assertEquals(2, pendingStopEvents.size());
+            assertEquals(scheduledStopAt, pendingStopEvents.get(0));
+            assertNull(pendingStopEvents.get(1));
+            assertFalse("The callback must not stop or cancel the restarting server during reconnection",
+                    restarted.isDone());
+            assertFalse(definition.statusChanges.contains(ServerStatus.stopping));
+            assertTrue(idleStopAskedWhileReconnecting(wrapper));
+        } finally {
+            initialize.complete(null);
+        }
+
+        awaitTheEndOfTheReconnection(wrapper);
+        PlatformTestUtil.waitWithEventsDispatching("the restarted server must stop once reconnection completes",
+                () -> definition.statusChanges.contains(ServerStatus.stopped)
+                        && wrapper.getServerStatus() == ServerStatus.stopped, 10);
+        int started = definition.statusChanges.indexOf(ServerStatus.started);
+        int stopping = definition.statusChanges.indexOf(ServerStatus.stopping);
+        int stopped = definition.statusChanges.indexOf(ServerStatus.stopped);
+        assertTrue("the restarted server must start before the deferred idle stop runs: " + definition.statusChanges,
+                started >= 0 && stopping > started && stopped > stopping);
+        assertEquals(ServerStatus.stopped, wrapper.getServerStatus());
+        assertFalse(idleStopAskedWhileReconnecting(wrapper));
+    }
+
+    public void testAScheduledStopThatFiresWhileReconnectingKeepsServerRunningWhenDocumentReconnects() throws Exception {
+        var psiFile = fixture.configureByText("reconnecting.kept", "");
+        fixture.openFileInEditor(psiFile.getVirtualFile());
+        var item = LanguageServerManager.getInstance(fixture.getProject()).getLanguageServer(definition.getId())
+                .get(10, TimeUnit.SECONDS);
+        assertNotNull(item);
+        var wrapper = item.getServerWrapper();
+        var clock = new MutableClock(Instant.parse("2026-11-29T10:15:00Z"), ZoneOffset.UTC);
+        wrapper.setClock(clock);
+        PlatformTestUtil.waitWithEventsDispatching("the open document must connect",
+                () -> wrapper.isConnectedTo(wrapper.toUri(psiFile.getVirtualFile())), 10);
+
+        var initialize = definition.getServer().holdInitialize();
+        CompletableFuture<LanguageServer> restarted;
+        try {
+            wrapper.restart();
+            definition.statusChanges.clear();
+            restarted = wrapper.getInitializedServer();
+            assertTrue("Expected reconnection in progress", reconnectionsCount(wrapper) > 0);
+
+            startStopTimer(wrapper);
+            assertNotNull(wrapper.getPendingStopAt());
+
+            clock.advanceBy(Duration.ofSeconds(PENDING_STOP_SECONDS));
+            stopAlarm(wrapper).drainRequestsInTest();
+
+            assertNull(wrapper.getPendingStopAt());
+            assertFalse(restarted.isDone());
+            assertFalse(definition.statusChanges.contains(ServerStatus.stopping));
+            assertTrue(idleStopAskedWhileReconnecting(wrapper));
+        } finally {
+            initialize.complete(null);
+        }
+
+        assertNotNull(restarted.get(10, TimeUnit.SECONDS));
+        awaitTheEndOfTheReconnection(wrapper);
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+
+        assertEquals(ServerStatus.started, wrapper.getServerStatus());
+        assertNull(wrapper.getPendingStopAt());
+        assertFalse(definition.statusChanges.contains(ServerStatus.stopping));
+        assertTrue(wrapper.isConnectedTo(wrapper.toUri(psiFile.getVirtualFile())));
     }
 
     public void testAStopThatComesDueDuringAnExplicitStopLeavesItStopping() throws Exception {
@@ -320,11 +628,14 @@ public class KeepAliveDuringPendingStopTest extends UsefulTestCase {
 
     public void testAStopThatComesDueWithNothingKeepingTheServerStopsIt() throws Exception {
         var wrapper = start().getServerWrapper();
+        var clock = new MutableClock(Instant.parse("2026-11-29T10:15:00Z"), ZoneOffset.UTC);
+        wrapper.setClock(clock);
         definition.statusChanges.clear();
         startStopTimer(wrapper);
         assertEquals(ServerStatus.started, wrapper.getServerStatus());
 
         // Runs the scheduled stop now, as the alarm does once lastDocumentDisconnectedTimeout has passed
+        clock.advanceBy(Duration.ofSeconds(PENDING_STOP_SECONDS));
         stopAlarm(wrapper).drainRequestsInTest();
         PlatformTestUtil.waitWithEventsDispatching("the server must stop",
                 () -> definition.statusChanges.contains(ServerStatus.stopped), 10);
@@ -379,11 +690,93 @@ public class KeepAliveDuringPendingStopTest extends UsefulTestCase {
         return (Alarm) field.get(wrapper);
     }
 
+    private static long stopTimerGeneration(LanguageServerWrapper wrapper) throws ReflectiveOperationException {
+        var field = LanguageServerWrapper.class.getDeclaredField("stopTimerGeneration");
+        field.setAccessible(true);
+        return field.getLong(wrapper);
+    }
+
+    private static int reconnectionsCount(LanguageServerWrapper wrapper) throws ReflectiveOperationException {
+        var field = LanguageServerWrapper.class.getDeclaredField("reconnections");
+        field.setAccessible(true);
+        return field.getInt(wrapper);
+    }
+
+    private static boolean idleStopAskedWhileReconnecting(LanguageServerWrapper wrapper) throws ReflectiveOperationException {
+        var field = LanguageServerWrapper.class.getDeclaredField("idleStopAskedWhileReconnecting");
+        field.setAccessible(true);
+        return field.getBoolean(wrapper);
+    }
+
+    private static final class MutableClock extends Clock {
+        private Instant instant;
+        private final ZoneId zone;
+
+        MutableClock(@NotNull Instant instant, @NotNull ZoneId zone) {
+            this.instant = instant;
+            this.zone = zone;
+        }
+
+        void advanceBy(@NotNull Duration duration) {
+            this.instant = this.instant.plus(duration);
+        }
+
+        @Override
+        public ZoneId getZone() {
+            return zone;
+        }
+
+        @Override
+        public Clock withZone(ZoneId zone) {
+            return new MutableClock(instant, zone);
+        }
+
+        @Override
+        public Instant instant() {
+            return instant;
+        }
+    }
+
+    private List<Instant> recordPendingStopChanges(@NotNull LanguageServerWrapper target) {
+        List<Instant> events = new CopyOnWriteArrayList<>();
+        var manager = LanguageServerLifecycleManager.getInstance(fixture.getProject());
+        var listener = new LanguageServerLifecycleListener() {
+            @Override
+            public void handleStatusChanged(@NotNull LanguageServerWrapper languageServer) {
+            }
+
+            @Override
+            public void handleLSPMessage(@NotNull Message message,
+                                         @NotNull MessageConsumer messageConsumer,
+                                         @NotNull LanguageServerWrapper languageServer) {
+            }
+
+            @Override
+            public void handleError(@NotNull LanguageServerWrapper languageServer, @NotNull Throwable exception) {
+            }
+
+            @Override
+            public void handlePendingStopChanged(@NotNull LanguageServerWrapper languageServer) {
+                if (languageServer == target) {
+                    events.add(languageServer.getPendingStopAt());
+                }
+            }
+
+            @Override
+            public void dispose() {
+            }
+        };
+        manager.addLanguageServerLifecycleListener(listener);
+        Disposer.register(getTestRootDisposable(), () -> manager.removeLanguageServerLifecycleListener(listener));
+        return events;
+    }
+
     private static class KeptServer extends MockLanguageServerDefinition {
         final List<ServerStatus> statusChanges = new CopyOnWriteArrayList<>();
         volatile boolean keepAlive;
         volatile @Nullable RuntimeException keepAliveFailure;
         volatile boolean stopAtOnce;
+        volatile int timeoutSeconds = PENDING_STOP_SECONDS;
         volatile boolean failingStart;
 
         KeptServer() {
@@ -405,7 +798,7 @@ public class KeepAliveDuringPendingStopTest extends UsefulTestCase {
 
         @Override
         public int getLastDocumentDisconnectedTimeout() {
-            return stopAtOnce ? 0 : PENDING_STOP_SECONDS;
+            return stopAtOnce ? 0 : timeoutSeconds;
         }
 
         @Override

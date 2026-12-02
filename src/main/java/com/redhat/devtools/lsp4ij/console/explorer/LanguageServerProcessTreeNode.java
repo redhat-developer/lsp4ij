@@ -27,6 +27,8 @@ import javax.swing.*;
 import javax.swing.tree.DefaultMutableTreeNode;
 import javax.swing.tree.DefaultTreeModel;
 import javax.swing.tree.TreeNode;
+import java.time.Instant;
+import java.time.ZoneId;
 import java.util.Comparator;
 import java.util.Objects;
 
@@ -240,6 +242,30 @@ public class LanguageServerProcessTreeNode extends DefaultMutableTreeNode {
         return languageServer.getConnectionDescription();
     }
 
+    /**
+     * Returns the pending idle stop text for this process node, or {@code null} if no idle stop is pending.
+     */
+    public @Nullable String getPendingStopText() {
+        PendingStopInfo pendingStop = getPendingStopInfo();
+        return pendingStop != null ? pendingStop.formatTreeText() : null;
+    }
+
+    @Nullable PendingStopInfo getPendingStopInfo() {
+        var server = this.languageServer;
+        if (!isEnabled() || server.isDisposed() || serverStatus != ServerStatus.started) {
+            return null;
+        }
+        int timeoutSeconds = server.getServerDefinition().getLastDocumentDisconnectedTimeout();
+        if (timeoutSeconds <= 0) {
+            return null;
+        }
+        Instant pendingStopAt = server.getPendingStopAt();
+        if (pendingStopAt == null) {
+            return null;
+        }
+        return new PendingStopInfo(pendingStopAt, timeoutSeconds, server.getClockZone());
+    }
+
     long getStartTime() {
         return startTime;
     }
@@ -251,6 +277,10 @@ public class LanguageServerProcessTreeNode extends DefaultMutableTreeNode {
             sb.append("<b>Instance:</b> ").append(escapeHtml(label)).append("<br/>");
         }
         sb.append("<b>Status:</b> ").append(escapeHtml(getStatusName(serverStatus)));
+        PendingStopInfo pendingStop = getPendingStopInfo();
+        if (pendingStop != null) {
+            sb.append("<br/><b>Pending Stop:</b> ").append(pendingStop.formatTooltipText());
+        }
         String connectionDesc = languageServer.getConnectionDescription();
         if (connectionDesc != null) {
             sb.append("<br/><b>Connection:</b> ").append(escapeHtml(connectionDesc));
@@ -280,5 +310,20 @@ public class LanguageServerProcessTreeNode extends DefaultMutableTreeNode {
 
     private static @NotNull String escapeHtml(@Nullable String text) {
         return text != null ? StringUtil.escapeXmlEntities(text) : "";
+    }
+
+    record PendingStopInfo(@NotNull Instant stopAt, int timeoutSeconds, @NotNull ZoneId zoneId) {
+
+        @NotNull String formatTime() {
+            return LanguageServerTreeRenderer.formatPendingStopTime(stopAt, zoneId);
+        }
+
+        @NotNull String formatTreeText() {
+            return LanguageServerTreeRenderer.formatPendingStopText(stopAt, timeoutSeconds, zoneId);
+        }
+
+        @NotNull String formatTooltipText() {
+            return LanguageServerTreeRenderer.formatPendingStopTooltip(stopAt, timeoutSeconds, zoneId);
+        }
     }
 }
