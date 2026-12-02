@@ -62,6 +62,10 @@ socket, such as `[accept on port 5008]`. Hovering over an instance shows its roo
 [several instances](./UserDefinedLanguageServer.md#several-language-server-instances), its state, the connection, when
 it started, the PID and the command of its process, and its error.
 
+A language server that is switched off, as by `Stop` or by too many failed starts, offers `Enable and Start` in the
+context menu of its node, and of each instance that is switched off, in place of `Restart`. It switches the language
+server, or that instance, on again, and starts it.
+
 ### Language Server Installation
 
 If the language server defines an [installation procedure](./DeveloperGuide.md#install-language-server), you can use the following actions:

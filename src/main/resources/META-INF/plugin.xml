@@ -1163,6 +1163,10 @@
                 class="com.redhat.devtools.lsp4ij.console.explorer.actions.RestartServerAction"
                 icon="AllIcons.Actions.Restart"/>
         <action
+                id="lsp.console.explorer.enable.and.start"
+                class="com.redhat.devtools.lsp4ij.console.explorer.actions.EnableAndStartServerAction"
+                icon="AllIcons.Actions.Execute"/>
+        <action
                 id="lsp.console.explorer.stop"
                 class="com.redhat.devtools.lsp4ij.console.explorer.actions.StopServerAction"
                 icon="AllIcons.Actions.Suspend"/>

@@ -12,6 +12,8 @@ package com.redhat.devtools.lsp4ij;
 
 import com.intellij.notification.Notification;
 import com.intellij.notification.Notifications;
+import com.intellij.openapi.actionSystem.PlatformDataKeys;
+import com.intellij.openapi.actionSystem.impl.SimpleDataContext;
 import com.intellij.openapi.application.Application;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.project.Project;
@@ -21,9 +23,11 @@ import com.intellij.testFramework.UsefulTestCase;
 import com.intellij.testFramework.fixtures.IdeaProjectTestFixture;
 import com.intellij.testFramework.fixtures.IdeaTestFixtureFactory;
 import com.intellij.testFramework.fixtures.TestFixtureBuilder;
+import com.intellij.ui.treeStructure.Tree;
 import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures;
 import com.redhat.devtools.lsp4ij.console.explorer.LanguageServerProcessTreeNode;
 import com.redhat.devtools.lsp4ij.console.explorer.LanguageServerTreeNode;
+import com.redhat.devtools.lsp4ij.console.explorer.actions.EnableAndStartServerAction;
 import com.redhat.devtools.lsp4ij.fixtures.LSPCodeInsightTestFixture;
 import com.redhat.devtools.lsp4ij.fixtures.LSPTestFixtureFactory;
 import com.redhat.devtools.lsp4ij.mock.MockConnectionProvider;
@@ -44,7 +48,9 @@ import org.eclipse.lsp4j.services.TextDocumentService;
 import org.eclipse.lsp4j.services.WorkspaceService;
 import org.jetbrains.annotations.NotNull;
 
+import javax.swing.tree.DefaultMutableTreeNode;
 import javax.swing.tree.DefaultTreeModel;
+import javax.swing.tree.TreePath;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.Proxy;
@@ -181,7 +187,7 @@ public class LanguageServerWrapperRestartTest extends UsefulTestCase {
         assertEquals(0, wrapper.getNumberOfRestartAttempts());
     }
 
-    public void testTheLSPConsolesSayThatTooManyFailedStartsDisabledTheLanguageServer() {
+    public void testTheLSPConsolesSayThatTooManyFailedStartsDisabledTheLanguageServerAndEnableAndStartIt() {
         serverDefinition.failingConnections = Integer.MAX_VALUE;
         Project project = myFixture.getProject();
         var wrapper = new LanguageServerWrapper(project, serverDefinition);
@@ -206,7 +212,20 @@ public class LanguageServerWrapperRestartTest extends UsefulTestCase {
         String tooltip = serverNode.getToolTipText(project);
         assertTrue(tooltip, tooltip.contains("<b>Reason:</b> D" + failedStarts.substring(1)));
         assertTrue(tooltip, tooltip.contains("<b>Error:</b> Simulated start failure"));
+        assertTrue(processNode.isDisabled());
         assertTrue(serverNode.isDisabled(project));
+
+        // The next start succeeds
+        serverDefinition.failingConnections = 0;
+        enableAndStart(treeModel, processNode);
+
+        assertTrue(wrapper.isEnabled());
+        assertFalse(wrapper.isDisabledByFailedStarts());
+        assertEquals(0, wrapper.getNumberOfRestartAttempts());
+        waitUntil(() -> wrapper.getServerStatus() == ServerStatus.started, "Enable and Start should start the language server");
+        processNode.setServerStatus(wrapper.getServerStatus());
+        assertNotNull(wrapper.getStartedAt());
+        assertTrue(processNode.getToolTipText(), processNode.getToolTipText().contains("<b>Started:</b> "));
 
         // A stop which switches it off gives no reason
         wrapper.stopAndDisable();
@@ -216,6 +235,36 @@ public class LanguageServerWrapperRestartTest extends UsefulTestCase {
         assertEquals("[disabled]", serverNode.getStatusBadge(project));
         tooltip = serverNode.getToolTipText(project);
         assertTrue(tooltip, tooltip.contains("<b>Reason:</b> Server is disabled"));
+        assertNull(wrapper.getStartedAt());
+    }
+
+    public void testEnableAndStartOnALanguageServerSwitchedOffWithoutAnInstanceStartsIt() {
+        serverDefinition.failingConnections = 0;
+        Project project = myFixture.getProject();
+        // As after a stop, when the project is opened again
+        serverDefinition.setEnabled(false, project);
+        var serverNode = new LanguageServerTreeNode(serverDefinition, project);
+        var treeModel = new DefaultTreeModel(serverNode);
+        assertTrue(serverNode.isDisabled(project));
+        assertEquals("[disabled]", serverNode.getStatusBadge(project));
+
+        enableAndStart(treeModel, serverNode);
+
+        assertTrue(serverDefinition.isEnabled(project));
+        waitUntil(() -> LanguageServiceAccessor.getInstance(project).getStartedServers().stream()
+                        .anyMatch(ls -> ls.getServerDefinition() == serverDefinition && ls.getServerStatus() == ServerStatus.started),
+                "Enable and Start should start the language server, which has no open file");
+    }
+
+    /**
+     * Runs Enable and Start of the LSP Consoles on the given node, as its context menu does.
+     */
+    private static void enableAndStart(@NotNull DefaultTreeModel treeModel, @NotNull DefaultMutableTreeNode node) {
+        var tree = new Tree(treeModel);
+        tree.setSelectionPath(new TreePath(node.getPath()));
+        var action = new EnableAndStartServerAction();
+        action.actionPerformed(TestActionEvent.createTestEvent(action,
+                SimpleDataContext.getSimpleContext(PlatformDataKeys.CONTEXT_COMPONENT, tree)));
     }
 
     public void testOnlyTheRestartsWithinTheWindowCountSoALanguageServerWhichFailsNowAndThenStaysEnabled() {

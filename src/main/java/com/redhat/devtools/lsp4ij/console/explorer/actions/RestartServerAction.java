@@ -37,7 +37,16 @@ public class RestartServerAction extends TreeAction implements DumbAware {
             languageServer.restart();
             return;
         }
-        // The node stays after its language server went, and starts the one of its root, which takes the node over
+        startTheLanguageServerOfItsRoot(languageServer);
+    }
+
+    /**
+     * Starts the language server of the root of the given one, which went while its node stayed, and which takes the
+     * node over.
+     *
+     * @param languageServer the disposed language server of a node.
+     */
+    static void startTheLanguageServerOfItsRoot(@NotNull LanguageServerWrapper languageServer) {
         var options = new LanguageServerManager.StartOptions().setForceStart(true).setWillEnable(true);
         var manager = LanguageServerManager.getInstance(languageServer.getProject());
         var instanceRoot = languageServer.getInstanceRoot();

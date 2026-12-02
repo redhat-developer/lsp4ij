@@ -157,6 +157,16 @@ public class LanguageServerProcessTreeNode extends DefaultMutableTreeNode {
                 : languageServer.isEnabled();
     }
 
+    /**
+     * Returns true if the language server of this node is switched off, and is not being installed: the LSP Consoles
+     * then offer to switch it on and start it.
+     *
+     * @return true if the language server of this node is switched off.
+     */
+    public boolean isDisabled() {
+        return !isEnabled() && !isInstallStatus(serverStatus);
+    }
+
     private String getStatusName(@NotNull ServerStatus serverStatus) {
         if (isInstallStatus(serverStatus)) {
             return serverStatus.name();
@@ -207,7 +217,7 @@ public class LanguageServerProcessTreeNode extends DefaultMutableTreeNode {
     }
 
     public Icon getIcon() {
-        if (!isEnabled() && !isInstallStatus(serverStatus)) {
+        if (isDisabled()) {
             return AllIcons.Actions.Cancel;
         }
         boolean hasError = languageServer.getServerError() != null;

@@ -231,6 +231,10 @@ public class LanguageServerExplorer extends SimpleToolWindowPanel implements Dis
             if (node instanceof LanguageServerTreeNode serverTreeNode) {
                 // Compute popup menu actions for Language Server node
                 LanguageServerDefinition languageServerDefinition = serverTreeNode.getServerDefinition();
+                if (serverTreeNode.isDisabled(getProject())) {
+                    group.add(ActionManager.getInstance().getAction(EnableAndStartServerAction.ACTION_ID));
+                    group.addSeparator();
+                }
                 if (languageServerDefinition instanceof UserDefinedLanguageServerDefinition) {
                     group.add(new DeleteServerAction(languageServerDefinition));
                     group.add(new EditServerAction(languageServerDefinition));
@@ -247,27 +251,33 @@ public class LanguageServerExplorer extends SimpleToolWindowPanel implements Dis
                 // Compute popup menu actions for Language Server process node
                 var serverStatus = processTreeNode.getServerStatus();
                 var serverWrapper = processTreeNode.getLanguageServer();
-                switch (serverStatus) {
-                    case starting:
-                    case started:
-                        // Stop and disable the language server action
-                        if (serverWrapper.getClientFeatures().canStopServerByUser()) {
-                            AnAction stopServerAction = ActionManager.getInstance().getAction(StopServerAction.ACTION_ID);
-                            group.add(stopServerAction);
-                        }
-                        if (IntelliJPlatformUtils.isDevMode()) {
-                            // In dev mode, enable the "Pause" action
-                            AnAction pauseServerAction = ActionManager.getInstance().getAction(PauseServerAction.ACTION_ID);
-                            group.add(pauseServerAction);
-                        }
-                        break;
-                    case stopping:
-                    case stopped:
-                    case installed:
-                        // Restart language server action
-                        AnAction restartServerAction = ActionManager.getInstance().getAction(RestartServerAction.ACTION_ID);
-                        group.add(restartServerAction);
-                        break;
+                if (processTreeNode.isDisabled()) {
+                    // In place of Restart, which for an instance of a definition with several would start the other
+                    // instances too
+                    group.add(ActionManager.getInstance().getAction(EnableAndStartServerAction.ACTION_ID));
+                } else {
+                    switch (serverStatus) {
+                        case starting:
+                        case started:
+                            // Stop and disable the language server action
+                            if (serverWrapper.getClientFeatures().canStopServerByUser()) {
+                                AnAction stopServerAction = ActionManager.getInstance().getAction(StopServerAction.ACTION_ID);
+                                group.add(stopServerAction);
+                            }
+                            if (IntelliJPlatformUtils.isDevMode()) {
+                                // In dev mode, enable the "Pause" action
+                                AnAction pauseServerAction = ActionManager.getInstance().getAction(PauseServerAction.ACTION_ID);
+                                group.add(pauseServerAction);
+                            }
+                            break;
+                        case stopping:
+                        case stopped:
+                        case installed:
+                            // Restart language server action
+                            AnAction restartServerAction = ActionManager.getInstance().getAction(RestartServerAction.ACTION_ID);
+                            group.add(restartServerAction);
+                            break;
+                    }
                 }
 
                 if (serverStatus != ServerStatus.starting &&
