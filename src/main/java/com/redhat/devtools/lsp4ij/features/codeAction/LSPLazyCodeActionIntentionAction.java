@@ -15,6 +15,7 @@ package com.redhat.devtools.lsp4ij.features.codeAction;
 
 import com.intellij.codeInsight.hint.HintManager;
 import com.intellij.codeInsight.intention.IntentionAction;
+import com.intellij.codeInsight.intention.PriorityAction;
 import com.intellij.codeInspection.util.IntentionFamilyName;
 import com.intellij.codeInspection.util.IntentionName;
 import com.intellij.openapi.application.ApplicationManager;
@@ -49,7 +50,7 @@ import java.util.concurrent.TimeUnit;
  * they don't index. IntelliJ asks it while indexing too, when LSP features don't run: it is not available then, and it
  * loads no code action.
  */
-public class LSPLazyCodeActionIntentionAction implements IntentionAction, DumbAware {
+public class LSPLazyCodeActionIntentionAction implements IntentionAction, PriorityAction, DumbAware {
 
     private LSPLazyCodeActionProvider lazyCodeActions;
 
@@ -68,6 +69,9 @@ public class LSPLazyCodeActionIntentionAction implements IntentionAction, DumbAw
 
     public void setLazyCodeActions(LSPLazyCodeActionProvider lazyCodeActions) {
         action = null;
+        // The slot is reused: the code action or the command which it held must not apply to the next one
+        codeAction = null;
+        command = null;
         this.lazyCodeActions = lazyCodeActions;
     }
 
@@ -102,6 +106,11 @@ public class LSPLazyCodeActionIntentionAction implements IntentionAction, DumbAw
         // The code action that the user chose: the intention loads another one when it gets the code actions of a new
         // highlighting, which can come before the deferred steps below run
         var codeAction = this.codeAction;
+        if (codeAction != null && codeAction.getDisabled() != null) {
+            // A disabled code action is listed, but neither resolved nor applied: only its reason is shown
+            HintManager.getInstance().showErrorHint(editor, codeAction.getDisabled().getReason());
+            return;
+        }
         if (codeAction != null) {
             if (codeAction.getEdit() == null
                     && languageServer.getClientFeatures().getCodeActionFeature().isResolveCodeActionSupported(file)) {
@@ -268,4 +277,12 @@ public class LSPLazyCodeActionIntentionAction implements IntentionAction, DumbAw
         return action != null && action.isLeft();
     }
 
+    /**
+     * Returns a high priority for a code action which the language server marks as preferred, so that IntelliJ
+     * lists it before the others. It doesn't load the code action: one that is not loaded yet has a normal priority.
+     */
+    @Override
+    public @NotNull Priority getPriority() {
+        return codeAction != null && Boolean.TRUE.equals(codeAction.getIsPreferred()) ? Priority.HIGH : Priority.NORMAL;
+    }
 }

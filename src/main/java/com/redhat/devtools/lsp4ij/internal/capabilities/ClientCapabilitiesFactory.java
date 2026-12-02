@@ -160,6 +160,8 @@ public class ClientCapabilitiesFactory {
                         CodeActionKind.SourceOrganizeImports))),
                 Boolean.TRUE);
         codeAction.setDataSupport(Boolean.TRUE);
+        codeAction.setIsPreferredSupport(Boolean.TRUE);
+        codeAction.setDisabledSupport(Boolean.TRUE);
         codeAction.setResolveSupport(new CodeActionResolveSupportCapabilities(List.of("edit")));
         codeAction.setHonorsChangeAnnotations(Boolean.TRUE);
         textDocumentClientCapabilities.setCodeAction(codeAction);
