@@ -21,6 +21,7 @@ import com.intellij.xdebugger.XDebugSession;
 import com.intellij.xdebugger.XDebuggerManager;
 import com.intellij.xdebugger.XDebuggerUtil;
 import com.intellij.xdebugger.XSourcePosition;
+import com.redhat.devtools.lsp4ij.DocumentConnectionScope;
 import com.redhat.devtools.lsp4ij.LSPIJUtils;
 import com.redhat.devtools.lsp4ij.LSPRequestConstants;
 import com.redhat.devtools.lsp4ij.LanguageServerItem;
@@ -237,7 +238,9 @@ public class LSPDebugVariablePositionProvider implements DebugVariablePositionPr
 
     /**
      * Returns the variable lookups of the inline values which the language servers of the given file answer with
-     * 'textDocument/inlineValue', when they support it.
+     * 'textDocument/inlineValue', when they support it. The file is connected to the language servers for the requests
+     * only: once they answered, it is disconnected, unless an editor shows it or another feature connected it too, as
+     * when the editor of the file was closed while the session was stopped (#2341).
      *
      * @param file                the Psi file.
      * @param range               the range to ask the inline values for.
@@ -253,10 +256,14 @@ public class LSPDebugVariablePositionProvider implements DebugVariablePositionPr
         if (project.isDefault() || project.isDisposed()) {
             return CompletableFuture.completedFuture(Collections.emptyList());
         }
-        return LanguageServiceAccessor.getInstance(project)
-                .getLanguageServers(file,
-                        f -> f.getInlineValueFeature().isEnabled(file),
-                        f -> f.getInlineValueFeature().isSupported(file))
+        var connections = new DocumentConnectionScope();
+        // Cancelled when the language servers don't answer in time (see waitForVariableLookups), which ends the
+        // connection of the file also while a language server still starts, or connects it
+        return cancellationSupport.execute(LanguageServiceAccessor.getInstance(project)
+                        .getLanguageServersForScope(file,
+                                f -> f.getInlineValueFeature().isEnabled(file),
+                                f -> f.getInlineValueFeature().isSupported(file),
+                                connections))
                 .thenComposeAsync(languageServers -> {
                     // Here languageServers is the list of language servers which matches the given file
                     // and which have inline value capability
@@ -272,7 +279,9 @@ public class LSPDebugVariablePositionProvider implements DebugVariablePositionPr
 
                     // Merge list of textDocument/inlineValue future in one future which return the list of variable lookups
                     return CompletableFutures.mergeInOneFuture(lookupsPerServerFutures, cancellationSupport);
-                });
+                })
+                // Also when the requests fail or are cancelled, as when the language servers don't answer in time
+                .whenComplete((lookups, error) -> connections.close());
     }
 
     private static @NotNull CompletableFuture<List<InlineValueVariableLookup>> getVariableLookupsFor(@NotNull PsiFile file,
