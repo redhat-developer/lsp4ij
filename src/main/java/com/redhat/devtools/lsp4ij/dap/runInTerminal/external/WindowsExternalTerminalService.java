@@ -13,6 +13,8 @@ package com.redhat.devtools.lsp4ij.dap.runInTerminal.external;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.SystemInfo;
 import org.eclipse.lsp4j.debug.RunInTerminalRequestArguments;
+import com.redhat.devtools.lsp4ij.dap.runInTerminal.RunInTerminalService;
+import org.jetbrains.annotations.VisibleForTesting;
 import org.jetbrains.annotations.NotNull;
 
 import java.io.File;
@@ -73,14 +75,18 @@ public class WindowsExternalTerminalService extends ExternalTerminalService {
         });
     }
 
-    private static @NotNull List<String> createCommands(@NotNull RunInTerminalRequestArguments args) {
+    @VisibleForTesting
+    static @NotNull List<String> createCommands(@NotNull RunInTerminalRequestArguments args) {
         // Resolve the terminal executable. Fallback to default Windows terminal if not configured.
         String exec = /* settings.getWindowsExec() != null ?
             settings.getWindowsExec() : */ getDefaultTerminalWindows();
 
         // Prepare the title and the command to be executed.
         String fullTitle = "\"" + args.getTitle() + "\"";
-        String command = "\"" + String.join("\" \"", args.getArgs()) + "\" & pause";
+        String command = (RunInTerminalService.isArgsInterpretedByShell(args) ?
+                // The debug adapter asks for cmd.exe to interpret them (argsCanBeInterpretedByShell)
+                String.join(" ", args.getArgs()) :
+                "\"" + String.join("\" \"", args.getArgs()) + "\"") + " & pause";
 
         List<String> cmdArgs = new ArrayList<>();
         String spawnExec;

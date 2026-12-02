@@ -77,5 +77,5 @@ Current state of [Requests](https://microsoft.github.io/debug-adapter-protocol//
 
 Current state of [Reverse Requests](https://microsoft.github.io/debug-adapter-protocol//specification.html#Reverse_Requests) support:
 
-* ✅ [RunInTerminal](https://microsoft.github.io/debug-adapter-protocol//specification.html#Reverse_Requests_RunInTerminal) (see [user guide](./UserGuide.md#run-in-terminal)).
+* ✅ [RunInTerminal](https://microsoft.github.io/debug-adapter-protocol//specification.html#Reverse_Requests_RunInTerminal) (see [user guide](./UserGuide.md#run-in-terminal)), with `argsCanBeInterpretedByShell`: the shell of the terminal gets the arguments as they are (see [user guide](./UserGuide.md#arguments-interpreted-by-the-shell)).
 * ✅ [StartDebugging](https://microsoft.github.io/debug-adapter-protocol//specification.html#Reverse_Requests_StartDebugging).

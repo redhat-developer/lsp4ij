@@ -36,7 +36,8 @@ import java.util.Map;
  */
 public class DebugAdapterDescriptorTest {
 
-    private static class TestDescriptor extends DebugAdapterDescriptor {
+    // Also used by DebugAdapterInitializeArgumentsTest
+    static class TestDescriptor extends DebugAdapterDescriptor {
         public TestDescriptor() {
             this(new RunConfigurationOptions());
         }

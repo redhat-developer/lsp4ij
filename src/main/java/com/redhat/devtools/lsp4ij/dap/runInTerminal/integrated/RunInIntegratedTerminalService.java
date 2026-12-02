@@ -23,6 +23,7 @@ import org.eclipse.lsp4j.debug.RunInTerminalRequestArguments;
 import org.eclipse.lsp4j.debug.RunInTerminalResponse;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.VisibleForTesting;
 import org.jetbrains.plugins.terminal.ShellTerminalWidget;
 import org.jetbrains.plugins.terminal.TerminalToolWindowManager;
 
@@ -198,8 +199,12 @@ public class RunInIntegratedTerminalService implements RunInTerminalService {
      * @param args the request arguments containing command and environment variables
      * @return the formatted command string
      */
-    private String prepareCommandWithEnv(@NotNull RunInTerminalRequestArguments args) {
-        String command = formatCommandArguments(args.getArgs());
+    @VisibleForTesting
+    String prepareCommandWithEnv(@NotNull RunInTerminalRequestArguments args) {
+        String command = RunInTerminalService.isArgsInterpretedByShell(args) ?
+                // The debug adapter asks for the shell to interpret them (argsCanBeInterpretedByShell)
+                String.join(" ", args.getArgs()) :
+                formatCommandArguments(args.getArgs());
 
         if (args.getEnv() == null || args.getEnv().isEmpty()) {
             return command;

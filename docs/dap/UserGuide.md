@@ -694,6 +694,10 @@ Here a sample with VSCode JS Debug and `externalTerminal`:
 
 The `externalTerminal` is supported on **Windows** and **Linux**, but **not on macOS**.
 
+### Arguments interpreted by the shell
+
+A debug adapter can ask for the arguments of its `runInTerminal` request to be interpreted by the shell (`argsCanBeInterpretedByShell`), as LSP4IJ announces that it supports (`supportsArgsCanBeInterpretedByShell`). **LSP4IJ** then gives them to the shell of the terminal as they are, unquoted, in the integrated terminal and in the external terminals, so that their redirections, variables and globs work, as with a launch configuration whose arguments hold `> out.txt` or `$HOME`. Otherwise, it quotes them.
+
 ## Disassemble
 
 If the DAP server [supports disassembly](https://microsoft.github.io/debug-adapter-protocol//specification.html#Requests_Disassemble), open the Disassembly view from the stack trace context menu: `Open Disassembly View`.
