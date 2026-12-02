@@ -24,15 +24,18 @@ import com.intellij.openapi.vfs.newvfs.events.*;
 import com.intellij.util.concurrency.AppExecutorUtil;
 import com.redhat.devtools.lsp4ij.ChangeAnnotations;
 import com.redhat.devtools.lsp4ij.LSPIJUtils;
+import com.redhat.devtools.lsp4ij.LSPRequestConstants;
 import com.redhat.devtools.lsp4ij.LanguageServerItem;
 import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
 import com.redhat.devtools.lsp4ij.features.files.WillRenameFilesPreparation.FileRenamePlan;
 import com.redhat.devtools.lsp4ij.features.files.watcher.FileSystemWatcherManager;
 import com.redhat.devtools.lsp4ij.internal.CancellationSupport;
+import com.redhat.devtools.lsp4ij.internal.CancellationUtil;
 import com.redhat.devtools.lsp4ij.internal.CompletableFutures;
 import com.redhat.devtools.lsp4ij.server.Lease;
 import com.redhat.devtools.lsp4ij.settings.GlobalLanguageServerSettings;
 import org.eclipse.lsp4j.*;
+import org.eclipse.lsp4j.jsonrpc.ResponseErrorException;
 import org.eclipse.lsp4j.jsonrpc.messages.Either;
 import org.eclipse.lsp4j.services.LanguageServer;
 import org.jetbrains.annotations.NotNull;
@@ -50,7 +53,10 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
@@ -377,7 +383,10 @@ public abstract class AbstractLSPFileListener implements FileEditorManagerListen
             List<FileRename> unpreparedRenames = takePreparedRenames(fileRenames, ls, edits);
             if (!unpreparedRenames.isEmpty()) {
                 var params = new RenameFilesParams(unpreparedRenames);
-                var edit = getWorkspaceEdit(ls.getWorkspaceService().willRenameFiles(params), deadlineNanos);
+                // Made outside a refactoring, which nothing can stop here: the error is reported, at least (#2436)
+                var edit = getWorkspaceEdit(ls.getWorkspaceService().willRenameFiles(params), deadlineNanos,
+                        error -> CancellationSupport.reportLanguageServerError(new LanguageServerItem(ls, languageServerWrapper),
+                                LSPRequestConstants.WORKSPACE_WILL_RENAME_FILES, error));
                 if (edit != null) {
                     edits.add(new WillEdit(edit, documentStamps));
                 }
@@ -436,6 +445,40 @@ public abstract class AbstractLSPFileListener implements FileEditorManagerListen
     }
 
     /**
+     * Takes the errors with which the language server answered the {@code workspace/willRenameFiles} requests that a
+     * refactoring sent before its write action, once: an error says that the server could not make the edit, which
+     * the renames and moves would then lack (#2436).
+     *
+     * @return the errors of the language server, empty if it answered them all.
+     */
+    @NotNull List<ResponseErrorException> takeWillRenameFilesErrors() {
+        synchronized (preparedRenames) {
+            return preparedRenames.stream()
+                    .map(PreparedRenames::takeError)
+                    .filter(Objects::nonNull)
+                    .toList();
+        }
+    }
+
+    /**
+     * Reports the errors of {@link #takeWillRenameFilesErrors()} as the errors of the other requests of the language
+     * server are reported, for a refactoring that nothing can stop anymore.
+     */
+    void reportWillRenameFilesErrors() {
+        var ls = languageServerWrapper.getLanguageServer();
+        var languageServer = new LanguageServerItem(ls, languageServerWrapper);
+        takeWillRenameFilesErrors().forEach(error -> CancellationSupport.reportLanguageServerError(languageServer,
+                LSPRequestConstants.WORKSPACE_WILL_RENAME_FILES, error));
+    }
+
+    /**
+     * Returns the name of the language server, for its errors.
+     */
+    @NotNull String getServerName() {
+        return languageServerWrapper.getServerDefinition().getDisplayName();
+    }
+
+    /**
      * Takes the renames that a refactoring requested before its write action, and adds the edit of
      * their response, once, to the given edits.
      *
@@ -491,6 +534,16 @@ public abstract class AbstractLSPFileListener implements FileEditorManagerListen
     // Package-private for testing
     static @Nullable WorkspaceEdit getWorkspaceEdit(@NotNull CompletableFuture<WorkspaceEdit> future,
                                                     long deadlineNanos) {
+        return getWorkspaceEdit(future, deadlineNanos, null);
+    }
+
+    /**
+     * Waits for a {@code workspace/will*} response as {@link #getWorkspaceEdit(CompletableFuture, long)} does, and
+     * gives the error with which the language server answered to the given consumer.
+     */
+    static @Nullable WorkspaceEdit getWorkspaceEdit(@NotNull CompletableFuture<WorkspaceEdit> future,
+                                                    long deadlineNanos,
+                                                    @Nullable Consumer<ResponseErrorException> onError) {
         CancellationSupport cancellationSupport = new CancellationSupport();
         future = cancellationSupport.execute(future);
         long remainingMs = TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime());
@@ -523,8 +576,31 @@ public abstract class AbstractLSPFileListener implements FileEditorManagerListen
             future.cancel(true);
             throw e;
         } catch (Exception e) {
+            var error = responseErrorOf(e);
+            if (error != null && onError != null) {
+                onError.accept(error);
+            }
             return null;
         }
+    }
+
+    /**
+     * Returns the error with which a language server answered a request, which the given failure of its wait carries,
+     * and null for another failure, as a timeout or a cancellation. A request that the language server cancelled, or
+     * answered with ContentModified, has no error either: it is no refusal, and is dropped, as LSP4IJ drops these
+     * errors of its other requests (CancellationSupport.reportLanguageServerError).
+     */
+    static @Nullable ResponseErrorException responseErrorOf(@Nullable Throwable failure) {
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause instanceof ResponseErrorException error) {
+                return CancellationUtil.isRequestCancelled(error) || CancellationUtil.isContentModified(error) ? null : error;
+            }
+            if (!(cause instanceof CompletionException || cause instanceof ExecutionException
+                    || cause.getClass() == RuntimeException.class)) {
+                return null;
+            }
+        }
+        return null;
     }
 
     /**
@@ -886,6 +962,8 @@ public abstract class AbstractLSPFileListener implements FileEditorManagerListen
         private final long deadlineNanos;
         // Guarded by preparedRenames
         private boolean editTaken;
+        // Guarded by preparedRenames
+        private boolean errorTaken;
 
         private PreparedRenames(@NotNull LanguageServer server,
                                 @NotNull Set<FileRename> unmade,
@@ -902,6 +980,23 @@ public abstract class AbstractLSPFileListener implements FileEditorManagerListen
         private void await() {
             // Cancels the request when it times out
             getWorkspaceEdit(request, deadlineNanos);
+        }
+
+        /**
+         * Returns the error with which the language server answered the request the first time only, or {@code null}
+         * if it answered it, or the request timed out or was cancelled.
+         */
+        private @Nullable ResponseErrorException takeError() {
+            if (errorTaken || !request.isCompletedExceptionally()) {
+                return null;
+            }
+            errorTaken = true;
+            try {
+                request.join();
+                return null;
+            } catch (RuntimeException e) {
+                return responseErrorOf(e);
+            }
         }
 
         /**

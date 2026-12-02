@@ -43,7 +43,7 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 
 import static com.redhat.devtools.lsp4ij.internal.CompletableFutures.isDoneNormally;
-import static com.redhat.devtools.lsp4ij.internal.CompletableFutures.awaitWithCheckCanceled;
+import static com.redhat.devtools.lsp4ij.internal.CompletableFutures.awaitUnlessWriteActionPending;
 
 /**
  * LSP completion contributor.
@@ -78,7 +78,14 @@ public class LSPCompletionContributor extends CompletionContributor {
                 .getCompletionSupport();
         CompletableFuture<List<CompletionData>> future = completionSupport.getCompletions(params);
         try {
-            awaitWithCheckCanceled(future);
+            if (!awaitUnlessWriteActionPending(future)) {
+                // A write action waits for the read lock of the completion, which the IDE didn't cancel (#2018): give
+                // way without the items of the language servers, so that the completion ends with those of the other
+                // contributors. The next letter typed restarts it, as for an incomplete list: an auto popup without
+                // items would otherwise skip the auto popup of that letter (see addCompletionItems)
+                result.restartCompletionOnAnyPrefixChange();
+                return;
+            }
         } catch (ProcessCanceledException e) {
             throw e;
         } catch (CancellationException e) {

@@ -11,6 +11,7 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.commands;
 
+import com.redhat.devtools.lsp4ij.features.progress.LSPWorkDoneProgress;
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
@@ -159,13 +160,14 @@ public class CommandExecutor {
                                                                @Nullable LanguageServerItem languageServer,
                                                                @Nullable String preferredLanguageServerId,
                                                                @NotNull Project project) {
-        CompletableFuture<LanguageServer> languageServerFuture = getLanguageServerForCommand(command, languageServer, preferredLanguageServerId, project);
+        CompletableFuture<@Nullable LanguageServerItem> languageServerFuture = getLanguageServerForCommand(command, languageServer, preferredLanguageServerId, project);
         if (languageServerFuture == null) {
             return LSPCommandResponse.NOT_FOUND;
         }
         // Server can handle command
         CompletableFuture<Object> result = languageServerFuture
-                .thenComposeAsync(server -> {
+                .thenComposeAsync(item -> {
+                    LanguageServer server = item != null ? item.getServer() : null;
                     if (server == null) {
                         MessageParams messageParams = new MessageParams(MessageType.Error, LanguageServerBundle.message("lsp.command.error.ls.undefined.title"));
                         ServerMessageHandler.showMessage(LanguageServerBundle.message("lsp.command.error.ls.undefined.content", command.getCommand(), preferredLanguageServerId), messageParams, project);
@@ -174,13 +176,18 @@ public class CommandExecutor {
                     ExecuteCommandParams params = new ExecuteCommandParams();
                     params.setCommand(command.getCommand());
                     params.setArguments(command.getArguments());
+                    var capabilities = item.getServerCapabilities();
+                    if (capabilities != null && LSPWorkDoneProgress.isReported(capabilities.getExecuteCommandProvider())) {
+                        // A token of its own for its progress, which the language server reports (#2244)
+                        params.setWorkDoneToken(LSPWorkDoneProgress.newToken());
+                    }
                     return server.getWorkspaceService()
                             .executeCommand(params)
                             .exceptionally(error -> {
                                 // Language server throws an error when executing a command
                                 // Display it with an IntelliJ notification.
                                 MessageParams messageParams = new MessageParams(MessageType.Error, error.getMessage());
-                                ServerMessageHandler.showMessage(languageServer.getServerDefinition().getDisplayName(), messageParams, project);
+                                ServerMessageHandler.showMessage(item.getServerDefinition().getDisplayName(), messageParams, project);
                                 return error;
                             });
                 });
@@ -188,22 +195,22 @@ public class CommandExecutor {
     }
 
     @Nullable
-    private static CompletableFuture<LanguageServer> getLanguageServerForCommand(@NotNull Command command,
-                                                                                 @Nullable LanguageServerItem languageServer,
-                                                                                 @Nullable String preferredLanguageServerId,
-                                                                                 @NotNull Project project) {
+    private static CompletableFuture<@Nullable LanguageServerItem> getLanguageServerForCommand(@NotNull Command command,
+                                                                                              @Nullable LanguageServerItem languageServer,
+                                                                                              @Nullable String preferredLanguageServerId,
+                                                                                              @NotNull Project project) {
 
         if (languageServer != null && languageServer.supportsCommand(command)) {
             return languageServer
-                    .getInitializedServer();
+                    .getInitializedServer()
+                    .thenApply(server -> server != null ? new LanguageServerItem(server, languageServer.getServerWrapper()) : null);
         }
         if (preferredLanguageServerId != null) {
             if (project.isDisposed()) {
                 return null;
             }
             return LanguageServerManager.getInstance(project)
-                    .getLanguageServer(preferredLanguageServerId)
-                    .thenApply(ls -> ls != null ? ls.getServer() : null);
+                    .getLanguageServer(preferredLanguageServerId);
         }
         return null;
     }

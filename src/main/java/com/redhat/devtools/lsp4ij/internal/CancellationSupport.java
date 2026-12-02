@@ -195,6 +195,22 @@ public class CancellationSupport implements CancelChecker {
         };
     }
 
+    /**
+     * Reports the given error of a language server as the errors of its requests are reported, as its client features
+     * say: in a notification by default. A cancelled request, or one whose content changed, isn't reported.
+     *
+     * @param languageServer the language server which answered with the error.
+     * @param featureName    the LSP request (ex: workspace/willRenameFiles).
+     * @param error          the error.
+     */
+    public static void reportLanguageServerError(@NotNull LanguageServerItem languageServer,
+                                                 @Nullable String featureName,
+                                                 @NotNull ResponseErrorException error) {
+        if (!isRequestCancelled(error) && !isContentModified(error)) {
+            handleLanguageServerError(languageServer, featureName, error);
+        }
+    }
+
     private static void handleLanguageServerError(@NotNull LanguageServerItem languageServer,
                                                   @Nullable String featureName,
                                                   @NotNull ResponseErrorException error) {

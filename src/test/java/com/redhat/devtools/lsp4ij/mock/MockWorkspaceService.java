@@ -161,6 +161,15 @@ public class MockWorkspaceService implements WorkspaceService {
         this.willRename = willRename;
     }
 
+    private volatile org.eclipse.lsp4j.jsonrpc.messages.ResponseError willRenameError;
+
+    /**
+     * Answers the workspace/willRenameFiles requests with the given error, as a server which refuses a rename.
+     */
+    public void setWillRenameError(org.eclipse.lsp4j.jsonrpc.messages.ResponseError error) {
+        this.willRenameError = error;
+    }
+
     public void setWillCreate(WorkspaceEdit willCreate) {
         this.willCreate = willCreate;
     }
@@ -199,6 +208,10 @@ public class MockWorkspaceService implements WorkspaceService {
         if (callback != null) {
             willRenameCallback = null;
             callback.complete(params);
+        }
+        var error = willRenameError;
+        if (error != null) {
+            return CompletableFuture.failedFuture(new org.eclipse.lsp4j.jsonrpc.ResponseErrorException(error));
         }
         return delayedResult(willRename, willRenameDelayMs);
     }

@@ -439,6 +439,17 @@ public class LanguageClientImpl implements LanguageClient, Disposable {
      *
      * @param params the progress notification received from the language server
      */
+    /**
+     * Returns the progress manager of the language server, which shows its work done progress and routes the partial
+     * results of the requests that LSP4IJ sends with a partial result token.
+     *
+     * @return the progress manager of the language server.
+     */
+    @ApiStatus.Internal
+    public @NotNull LSPProgressManager getProgressManager() {
+        return progressManager;
+    }
+
     @Override
     public void notifyProgress(ProgressParams params) {
         if (workspaceDiagnostics != null) {
