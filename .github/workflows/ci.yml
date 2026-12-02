@@ -8,6 +8,8 @@ on:
     branches: [ main ]
   # Trigger the workflow on any pull request
   pull_request:
+  # Run by hand, on a branch, with every OS, as for a change of a pull request which needs the macOS tests
+  workflow_dispatch:
 
 # A new push to a pull request cancels the runs of its older commits. A push to main gets a group of its own, since a
 # group keeps one pending run only and cancels any other: every commit of main is checked.
@@ -40,7 +42,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ ubuntu-latest, windows-latest, macos-latest ]
+        # A pull request leaves out macOS (#2298): the organization shares a small pool of macOS runners, for which a
+        # macOS job waited from 13 minutes to over 1.5 hours when the pool was short, while Linux and Windows started at
+        # once, and every pull request waited for it. A push to main tests macOS, and a failure there is fixed before
+        # anything else; a run by hand tests it on any branch.
+        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest", "windows-latest"]') || fromJSON('["ubuntu-latest", "windows-latest", "macos-latest"]') }}
         # The platform version of gradle.properties
         platformVersion: [ '' ]
         include:
