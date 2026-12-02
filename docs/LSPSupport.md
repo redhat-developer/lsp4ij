@@ -1074,6 +1074,25 @@ If you use another language, you will have to declare `typeHierarchyProvider` wi
 
 After setting the cursor position in a file, you can view the Type Hierarchy using the `Navigate / Type Hierarchy` menu (or `Ctrl+H`).
 
+#### Go to Super
+
+[typeHierarchy/supertypes](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#typeHierarchy_supertypes)
+also implements `Navigate / Super Method` (`Ctrl+U`, `Cmd+U` on macOS) with the `codeInsight.gotoSuper` extension point:
+it goes from the type at the cursor to its supertypes, which the language server gives for the items of
+`textDocument/prepareTypeHierarchy` at the cursor. A single supertype is opened at once, and several are shown in a
+popup. LSP4IJ registers it with
+[LSPGoToSuperHandler](https://github.com/redhat-developer/lsp4ij/blob/main/src/main/java/com/redhat/devtools/lsp4ij/features/typeHierarchy/LSPGoToSuperHandler.java)
+for `TEXT` and `textmate` languages. If you use another language, you will have to declare it with your language:
+
+```xml
+<codeInsight.gotoSuper
+        language="YourLanguage"
+        implementationClass="com.redhat.devtools.lsp4ij.features.typeHierarchy.LSPGoToSuperHandler" />
+```
+
+The type hierarchy of LSP has types only: a language server gives no supertypes for a method, so Go to Super doesn't go
+to the method that a method overrides.
+
 ### Did Change Watched Files
 
 [workspace/didChangeWatchedFiles](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#workspace_didChangeWatchedFiles)
