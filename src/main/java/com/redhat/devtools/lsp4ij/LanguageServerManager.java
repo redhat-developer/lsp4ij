@@ -30,6 +30,7 @@ import org.slf4j.LoggerFactory;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
@@ -488,7 +489,8 @@ public class LanguageServerManager {
      * definition with several language server instances, this is the one created first, which is started if it
      * stopped, of those that don't wait for the check of their installer; a plugin that knows the file uses
      * {@link #getLanguageServer(String, VirtualFile)}, which gives the instance that serves it, and
-     * {@link #getLanguageServers(String)} gives all of them.
+     * {@link #getLanguageServers(String)} gives all of them. {@link #getStartedLanguageServers(String)} gives those that
+     * are started without starting any.
      *
      * @param languageServerId the language server id.
      * @return the initialized language server item from the given language server id and null otherwise.
@@ -580,6 +582,37 @@ public class LanguageServerManager {
                     sorted.sort(Comparator.comparingInt(server -> order.indexOf(server.getServerWrapper())));
                     return sorted;
                 });
+    }
+
+    /**
+     * Returns the started language server items of the given language server id: the instances of a definition with
+     * several that are started, in the order in which they were created, and the one language server of a definition
+     * without instances if it is started. A language server is started once it is initialized. Unlike
+     * {@link #getLanguageServer(String)} and {@link #getLanguageServers(String)}, this starts nothing: it neither
+     * creates, starts nor restarts a language server, and doesn't wait for one that is starting. The list is empty
+     * when none is started, and when there is no language server with the given id.
+     *
+     * @param languageServerId the language server id.
+     * @return the started language server items of the given language server id.
+     */
+    @NotNull
+    public List<LanguageServerItem> getStartedLanguageServers(@NotNull String languageServerId) {
+        var serverDefinition = LanguageServersRegistry.getInstance().getServerDefinition(languageServerId);
+        if (serverDefinition == null) {
+            return List.of();
+        }
+        return instancesOf(serverDefinition).stream()
+                .map(LanguageServerManager::getStartedServer)
+                .filter(Objects::nonNull)
+                .toList();
+    }
+
+    private static @Nullable LanguageServerItem getStartedServer(@NotNull LanguageServerWrapper languageServer) {
+        // Read once: a stop clears it
+        var server = languageServer.getLanguageServer();
+        return server != null && languageServer.getServerStatus() == ServerStatus.started
+                ? new LanguageServerItem(server, languageServer)
+                : null;
     }
 
     private static @NotNull CompletableFuture<@Nullable LanguageServerItem> getInitializedServer(@NotNull LanguageServerWrapper languageServer) {

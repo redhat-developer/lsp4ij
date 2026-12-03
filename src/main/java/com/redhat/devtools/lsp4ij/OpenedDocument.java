@@ -14,6 +14,7 @@
 package com.redhat.devtools.lsp4ij;
 
 import com.intellij.openapi.vfs.VirtualFile;
+import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures;
 import com.redhat.devtools.lsp4ij.features.diagnostics.LSPDiagnosticsApplier;
 import com.redhat.devtools.lsp4ij.features.diagnostics.LSPDiagnosticsForServer;
 import org.eclipse.lsp4j.Diagnostic;
@@ -26,6 +27,14 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * LSP opened document for a given language server.
+ * <p>
+ * A plugin gets the opened documents of its language server with
+ * {@link LSPClientFeatures#getOpenedDocument(VirtualFile)}, {@link LSPClientFeatures#getOpenedDocuments()} and their
+ * counterparts on {@link LanguageServerItem}. Each connection of a file to the language server, with didOpen, gets an
+ * opened document of its own, with a {@link DocumentContentSynchronizer} of its own: when the file is closed and
+ * opened again, or the language server restarts, the file gets a new opened document and synchronizer, and the
+ * earlier ones are no longer connected.
+ * </p>
  *
  * @author Angelo ZERR
  */
@@ -60,6 +69,22 @@ public class OpenedDocument extends LSPDocumentBase {
         return file;
     }
 
+    /**
+     * Returns the synchronizer which sends the changes of this document to the language server, with didOpen,
+     * didChange and didClose.
+     * <p>
+     * It is null for a document which the language server isn't synchronized with: an entry which only keeps the
+     * diagnostics that the language server published for a file open in an editor before the file was connected to it.
+     * </p>
+     * <p>
+     * The synchronizer belongs to this connection of the document. A different synchronizer for the same URI, from a
+     * later {@code getOpenedDocument}, means that the document was closed and opened again, as when its editor is
+     * closed and reopened or the language server restarts: the language server got a new didOpen, and a version or a
+     * check made with the earlier synchronizer no longer describes what the language server has.
+     * </p>
+     *
+     * @return the synchronizer of this document, or null if the language server isn't synchronized with it.
+     */
     public @Nullable DocumentContentSynchronizer getSynchronizer() {
         return synchronizer;
     }

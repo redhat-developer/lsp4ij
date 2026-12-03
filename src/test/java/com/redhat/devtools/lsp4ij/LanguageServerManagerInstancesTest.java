@@ -186,6 +186,23 @@ public class LanguageServerManagerInstancesTest extends LSPCodeInsightFixtureTes
         }
     }
 
+    public void testTheStartedLanguageServersOfTheIdAreTheInstancesThatRunTheOldestFirst() throws Exception {
+        var a = serverOf(file("a/one.instances"));
+        var b = serverOf(file("b/one.instances"));
+        var c = serverOf(file("c/one.instances"));
+        stop(b);
+
+        var servers = manager.getStartedLanguageServers(ID);
+
+        assertEquals(List.of(a, c), servers.stream().map(LanguageServerItem::getServerWrapper).toList());
+        for (var server : servers) {
+            assertNotNull(server.getServer());
+        }
+        // The stopped instance isn't started again, and no instance is created
+        assertEquals(ServerStatus.stopped, b.getServerStatus());
+        assertEquals(List.of(a, b, c), instances());
+    }
+
     public void testStartWithARootStartsOnlyThatInstance() throws Exception {
         var a = serverOf(file("a/one.instances"));
         var b = serverOf(file("b/one.instances"));

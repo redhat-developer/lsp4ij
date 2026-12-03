@@ -704,6 +704,26 @@ CompletableFuture<List<Application>> applications =
     );
 ```
 
+### Get a started language server
+
+`getLanguageServer` starts your language server if it doesn't run. An action that should only talk to a language server
+which runs, for example to export its logs, uses `getStartedLanguageServers` instead, which never creates, starts or
+waits for a language server:
+
+```java
+List<LanguageServerItem> started = LanguageServerManager.getInstance(project)
+        .getStartedLanguageServers("myLanguageServerId");
+for (LanguageServerItem languageServerItem : started) {
+    // The language server is initialized: getServer() gives it
+    MyCustomServerAPI myServer = (MyCustomServerAPI) languageServerItem.getServer();
+    // Do something with the language server
+}
+```
+
+The list is empty when the language server isn't started, which includes while it starts, and when no language server
+has the given id. For a language server with [several instances](#several-language-server-instances), it has each
+instance that is started, in the order in which they were created.
+
 ### Install language server
 
 Installs the language server using the given [`ServerInstallationContext`](https://github.com/redhat-developer/lsp4ij/blob/main/src/main/java/com/redhat/devtools/lsp4ij/installation/ServerInstallationContext.java).  
@@ -805,6 +825,38 @@ it another active `Lease` or any open editors).
 
 For more information on the correct way to `dispose` a disposable, see the 
 JavaDoc on `com.intellij.openapi.Disposable` and [here](https://plugins.jetbrains.com/docs/intellij/disposers.html#the-disposer-singleton).
+
+## Opened documents of your language server
+
+The [client features](./LSPApi.md#lsp-client-features) of your language server, and a `LanguageServerItem`, give the
+documents that are opened with it:
+
+ * `getOpenedDocument(VirtualFile)` and `getOpenedDocument(URI)` give the document of a file, or null if the file isn't
+   opened with your language server. They only look it up: they never open or connect the file, nor start the language
+   server.
+ * `getOpenedDocuments()` gives all of them, as a snapshot that can't be modified: documents that connect or disconnect
+   meanwhile don't change it.
+
+The `DocumentContentSynchronizer` of a document, `getSynchronizer()`, sends its edits to your language server with
+`textDocument/didChange`. A request of your own, such as a build or a custom command, can otherwise reach the language
+server before the didChange of the user's latest edit. Send it once the didOpen and the pending edits have been
+dispatched:
+
+```java
+OpenedDocument document = clientFeatures.getOpenedDocument(file);
+DocumentContentSynchronizer synchronizer = document != null ? document.getSynchronizer() : null;
+if (synchronizer != null) {
+    var params = new ExecuteCommandParams("myLanguageServer.build", List.of(LSPIJUtils.toUriAsString(file)));
+    CompletableFuture<Object> built = synchronizer.getDidOpenFuture()
+            .thenCompose(server -> synchronizer.flushPendingChanges()
+                    .thenCompose(unused -> server.getWorkspaceService().executeCommand(params)));
+}
+```
+
+The request then reaches the language server after the edits made before `flushPendingChanges()` ran. It can be
+called from any thread: one without read access waits for a short read action to send the pending edits. A
+synchronizer belongs to one connection of the document: if `getOpenedDocument` later gives another synchronizer for the
+same file, the document was closed and opened again, as when its editor is reopened or the language server restarts.
 
 ## LSP commands
 
@@ -987,6 +1039,8 @@ manager.stop("myLanguageServerId", instanceRoot, LanguageServerManager.StopOptio
 var status = manager.getServerStatus("myLanguageServerId", instanceRoot);
 // All instances, in the order in which they were created, started if they stopped
 manager.getLanguageServers("myLanguageServerId");
+// The instances that are started, in the order in which they were created, without starting any
+manager.getStartedLanguageServers("myLanguageServerId");
 ```
 
 The methods that only take the id mean the instance created first, so use the ones with the file or the root where you know them. `stop` with the root of an instance and `willDisable` switches off that instance only, and `start` switches it on again only with `willEnable`, as for a definition that is switched off. `stop("myLanguageServerId", options)` with `willDisable` switches off the whole definition, and switching the definition on again switches on all its instances but those that a stop with their root switched off. With `forceStart`, `start("myLanguageServerId", options)` creates no instance, because without a file nothing tells which one: start each instance with its root instead. `install` runs the installer once for all instances.
