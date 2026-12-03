@@ -175,8 +175,7 @@ public class LSPCompletionProposal extends LookupElement implements Pointer<LSPC
     public void handleInsert(@NotNull InsertionContext context) {
         // Asked of the item as the completion gave it: its resolve can leave out the commit characters, as those of
         // the defaults of its list
-        boolean committedByCharacter = isTypedCharacter(context.getCompletionChar())
-                && isCommitCharacter(context.getCompletionChar());
+        boolean ofLanguageServer = isCommitCharacter(context.getCompletionChar());
         updateCompletionItemFromResolved();
         Template template = null;
         if (item.getInsertTextFormat() == InsertTextFormat.Snippet) {
@@ -246,12 +245,21 @@ public class LSPCompletionProposal extends LookupElement implements Pointer<LSPC
 
         applyLateAdditionalTextEdits(context.getDocument());
 
-        // A commit character of the language server is typed after the item. IntelliJ doesn't type it, as this item
-        // inserts itself (DIRECT_INSERTION). Not at a tab stop of a snippet, where it would be typed in the arguments
-        if (committedByCharacter && !movedToTabStop && context.shouldAddCompletionChar()) {
+        // The character which accepted the item, one of the language server or of IntelliJ, is typed after it. IntelliJ
+        // doesn't type it, as this item inserts itself (DIRECT_INSERTION). Not at a tab stop of a snippet, where it
+        // would be typed in the arguments. Nor a '(' of IntelliJ after an item which brings its own, as "foo()"
+        if (isTypedCharacter(context.getCompletionChar()) && !movedToTabStop && context.shouldAddCompletionChar()
+                && (ofLanguageServer || !isOpeningParenthesisOfItem(context.getCompletionChar()))) {
             context.setTailOffset(context.getEditor().getCaretModel().getOffset());
             CodeCompletionHandlerBase.addCompletionChar(context, this);
         }
+    }
+
+    /**
+     * Returns true if the given completion character is a '(' and the inserted text of this item already has one.
+     */
+    private boolean isOpeningParenthesisOfItem(char completionChar) {
+        return completionChar == '(' && getInsertText().indexOf('(') != -1;
     }
 
     /**

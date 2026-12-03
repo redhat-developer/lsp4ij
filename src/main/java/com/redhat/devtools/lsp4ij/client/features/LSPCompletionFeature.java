@@ -377,7 +377,9 @@ public class LSPCompletionFeature extends AbstractLSPDocumentFeature {
      * The commit characters are those of the item ({@link CompletionItem#getCommitCharacters()}, which holds
      * {@code itemDefaults.commitCharacters} for an item without its own), or else, when it has none, the
      * {@code allCommitCharacters} of the language server. IntelliJ's own commit characters, such as {@code .}, accept
-     * the item whatever this method returns.
+     * the item whatever this method returns. The character which accepts an item is typed after it, except in a snippet
+     * which starts a template or moves the caret to a tab stop, and a {@code (} which this method rejects, after an
+     * item whose text already has one.
      * </p>
      *
      * @param item      the LSP completion item.

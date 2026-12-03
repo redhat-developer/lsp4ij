@@ -412,13 +412,14 @@ before it, and once the typed text filters it out, the first item is selected, a
 client feature can turn it off
 (see [LSP Completion Feature](./LSPApi.md#lsp-completion-feature)).
 
-A language server can give commit characters, which accept the selected item and are then typed after it: those of the
-item (`commitCharacters`), which `itemDefaults.commitCharacters` gives to the items of a list that have none, or else
-the `allCommitCharacters` of the server. They add to the characters on which IntelliJ accepts an item, such as `.` or
-`(`, and never remove any. They accept an item only when the list is focused, as when it is opened with the completion
-shortcut. An item inserted as a snippet which starts a template, or moves the caret to a tab stop, doesn't type the
-character. A client feature can change the commit characters
-(see [LSP Completion Feature](./LSPApi.md#lsp-completion-feature)).
+A language server can give commit characters, which accept the selected item: those of the item (`commitCharacters`),
+which `itemDefaults.commitCharacters` gives to the items of a list that have none, or else the `allCommitCharacters` of
+the server. They add to the characters on which IntelliJ accepts an item, such as `.` or `(`, and never remove any. The
+character which accepts an item, of the server or of IntelliJ, is typed after it. A character accepts an item only
+when the list is focused, as when it is opened with the completion shortcut. An item inserted as a snippet which starts
+a template, or moves the caret to a tab stop, doesn't type the character. A `(` which isn't a commit character of the
+server isn't typed after an item whose text already has one, as `foo()`. A client feature can change the commit
+characters (see [LSP Completion Feature](./LSPApi.md#lsp-completion-feature)).
 
 The client declares `insertReplaceSupport`, so a language server can answer an item with an `InsertReplaceEdit`, which
 has two ranges: `insert` stops at the caret and `replace` covers the whole word. With the caret in `foo|Bar`, the item

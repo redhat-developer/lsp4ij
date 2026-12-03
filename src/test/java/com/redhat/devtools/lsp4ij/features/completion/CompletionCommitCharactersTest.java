@@ -144,10 +144,97 @@ public class CompletionCommitCharactersTest extends LSPCompletionFixtureTestCase
 
         myFixture.type('.');
 
-        // Only that the item is accepted: the server doesn't list '.', and what becomes of the character is IntelliJ's
-        // handling of an item which inserts itself, which this change leaves as it is
-        assertTrue(myFixture.getEditor().getDocument().getText().startsWith("fooBar"));
+        // The server doesn't list '.'
+        assertText("fooBar.");
         assertNull("the lookup is closed", myFixture.getLookup());
+    }
+
+    public void testEveryCharacterOnWhichIntelliJAcceptsAnItemIsTypedAfterIt() {
+        for (char character : new char[]{',', ';', '=', ' ', ':'}) {
+            complete("""
+                    [
+                      {"label": "fooBar", "sortText": "1"},
+                      {"label": "fooBaz", "sortText": "2"}
+                    ]""");
+
+            myFixture.type(character);
+
+            assertText("fooBar" + character);
+        }
+    }
+
+    public void testAnOpeningParenthesisIsTypedAfterAPlainItem() {
+        complete("""
+                [
+                  {"label": "fooBar", "sortText": "1"},
+                  {"label": "fooBaz", "sortText": "2"}
+                ]""");
+
+        myFixture.type('(');
+
+        assertText("fooBar(");
+    }
+
+    public void testAnOpeningParenthesisIsNotTypedIntoTheTemplateOfASnippetWithArguments() {
+        TemplateManagerImpl.setTemplateTesting(getTestRootDisposable());
+        complete("""
+                [
+                  {"label": "fooBar", "sortText": "1", "insertTextFormat": 2, "insertText": "fooBar(${1:name})"},
+                  {"label": "fooBaz", "sortText": "2"}
+                ]""");
+
+        myFixture.type('(');
+
+        assertText("fooBar(name)");
+        assertNotNull("the template is started", TemplateManager.getInstance(myFixture.getProject()).getActiveTemplate(myFixture.getEditor()));
+    }
+
+    public void testAnOpeningParenthesisIsNotTypedTwiceAtTheTabStopOfASnippet() {
+        complete("""
+                [
+                  {"label": "fooBar", "sortText": "1", "insertTextFormat": 2, "insertText": "fooBar($1)"},
+                  {"label": "fooBaz", "sortText": "2"}
+                ]""");
+
+        myFixture.type('(');
+
+        assertText("fooBar()");
+    }
+
+    public void testAnOpeningParenthesisIsNotTypedAfterAPlainItemWithItsOwnParentheses() {
+        complete("""
+                [
+                  {"label": "fooBar", "sortText": "1", "insertText": "fooBar()"},
+                  {"label": "fooBaz", "sortText": "2"}
+                ]""");
+
+        myFixture.type('(');
+
+        assertText("fooBar()");
+    }
+
+    public void testAnOpeningParenthesisIsNotTypedAfterASnippetWithItsOwnParenthesesAndNoTabStop() {
+        complete("""
+                [
+                  {"label": "fooBar", "sortText": "1", "insertTextFormat": 2, "insertText": "fooBar()"},
+                  {"label": "fooBaz", "sortText": "2"}
+                ]""");
+
+        myFixture.type('(');
+
+        assertText("fooBar()");
+    }
+
+    public void testAnOpeningParenthesisOfTheServerIsTypedAfterAnItemWithItsOwnParentheses() {
+        complete("""
+                [
+                  {"label": "fooBar", "sortText": "1", "insertText": "fooBar()", "commitCharacters": ["("]},
+                  {"label": "fooBaz", "sortText": "2"}
+                ]""");
+
+        myFixture.type('(');
+
+        assertText("fooBar()(");
     }
 
     public void testTabTypesNoCharacterAfterTheItem() {
