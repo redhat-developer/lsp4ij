@@ -340,11 +340,11 @@ public class DAPMemoryFileEditor extends UserDataHolderBase implements FileEdito
      * Asks the debug adapter for the expression of the view again at the given stop, when its memory reference no
      * longer reads, as one of vscode-js-debug, which is valid only until the program continues: its value gives the
      * memory reference that the view shows from now on, whose address then labels and aligns the rows. The expression
-     * is evaluated in the frame of the function where it was evaluated first ({@link #frameOf}). The view says that
-     * its memory is lost when it has no expression, when the stack of the stop has no frame of that function, or when
-     * the value of its expression has no other memory reference, and asks again at the next stops, until it is given
-     * a memory reference, or the memory reference reads again: an answer for an earlier stop is dropped. Nothing can
-     * be typed while the memory is lost.
+     * is evaluated in the frame of the function where it was evaluated first ({@link #frameOf}), or without a frame
+     * when it was evaluated without one. The view says that its memory is lost when it has no expression, when the
+     * stack of the stop has no frame of that function, or when the value of its expression has no other memory
+     * reference, and asks again at the next stops, until it is given a memory reference, or the memory reference
+     * reads again: an answer for an earlier stop is dropped. Nothing can be typed while the memory is lost.
      */
     private void askForTheMemoryReferenceAgain(@NotNull Stop stop) {
         var client = file.getClient();
@@ -356,11 +356,13 @@ public class DAPMemoryFileEditor extends UserDataHolderBase implements FileEdito
         Object function = file.getFunction();
         Integer threadId = file.getThreadId();
         CompletableFuture<EvaluateResponse> evaluated;
-        if (function == null || threadId == null) {
-            // The view doesn't know where the expression was evaluated: in the current frame of its debug adapter
-            var current = currentFrameOf(client);
-            evaluated = send(() -> client.evaluate(expression, current != null ? current.getFrameId() : null,
-                    EvaluateArgumentsContext.WATCH));
+        if (function == null) {
+            // Evaluated first without a frame, as by Go to Address while the session shows none: again without a frame,
+            // and not in the frame which the session shows now, which may have a local of that name
+            evaluated = send(() -> client.evaluate(expression, null, EvaluateArgumentsContext.WATCH));
+        } else if (threadId == null) {
+            // The frame where it was evaluated can't be found again: the memory is lost, rather than taken elsewhere
+            evaluated = CompletableFuture.completedFuture(null);
         } else {
             evaluated = frameOf(client, function, threadId).thenCompose(frameId -> frameId != null
                     ? send(() -> client.evaluate(expression, frameId, EvaluateArgumentsContext.WATCH))

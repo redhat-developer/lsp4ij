@@ -494,6 +494,23 @@ public class DAPMemoryViewStaysCurrentSessionTest extends DAPMemorySessionTestCa
         assertEquals("", editor.getStatusText());
     }
 
+    public void testAMemoryReferenceEvaluatedWithoutAFrameIsAskedForAgainWithoutAFrame() throws Exception {
+        debug(true, true);
+        server.referencesPerStop();
+        // As Go to Address while the session shows no frame: 'buf' is evaluated without one
+        var file = DAPMemoryFile.open(getProject(), client(), "buf", "buf@1", "buf", null);
+        var editor = new DAPMemoryFileEditor(getProject(), file);
+        Disposer.register(getTestRootDisposable(), editor);
+        await("the row of the memory reference", editor.getReferenceShown());
+
+        // The next stop is in a helper, the frame which the session shows, with a 'buf' of its own
+        server.setFrames("helper", "main");
+        server.step(BUF + 7, new byte[]{'W'});
+
+        assertEquals("not the helper's buf", "buf@2",
+                await("the memory reference asked for again", editor.getReferenceAskedAgain()));
+    }
+
     private List<String> readsAfter(int count) {
         return server.getReads().subList(count, server.getReads().size()).stream()
                 .map(read -> read.getMemoryReference() + " " + read.getOffset() + " " + read.getCount())
