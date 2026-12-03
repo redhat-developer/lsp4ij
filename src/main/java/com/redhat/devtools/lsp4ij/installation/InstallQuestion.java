@@ -31,6 +31,7 @@ import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.TestOnly;
+import org.jetbrains.annotations.VisibleForTesting;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -96,7 +97,8 @@ public record InstallQuestion(@NotNull String serverName, @NotNull List<String> 
 
     /**
      * Collects the commands of the {@code exec} tasks of the given task and of the tasks after it, in the order of the
-     * installer, as they run: with their macros expanded, but not {@code ${server.command}}.
+     * installer, those of {@code onSuccess} before those of {@code onFail}, of which only one branch runs: with their
+     * macros expanded, but not {@code ${server.command}}.
      */
     private static void collectCommands(@Nullable InstallerTask task,
                                         @Nullable Project project,
@@ -162,51 +164,68 @@ public record InstallQuestion(@NotNull String serverName, @NotNull List<String> 
      */
     @TestOnly
     public static void setAsker(@NotNull Asker testAsker, @NotNull Disposable parentDisposable) {
+        var previous = asker;
         asker = testAsker;
-        Disposer.register(parentDisposable, () -> asker = InstallQuestion::notify);
+        Disposer.register(parentDisposable, () -> asker = previous);
     }
 
     /**
      * Asks the given question with a notification which stays until the user answers it: Install completes the answer
-     * with true; Not now, and a dismissal, as when the user closes the balloon, with false.
+     * with true; Not now, and a dismissal, as when the user closes the balloon, with false. A project which closes
+     * meanwhile withdraws the question, as a debug adapter, whose installer the projects share, may still ask it for
+     * another project.
      */
-    private static @NotNull CompletableFuture<Boolean> notify(@NotNull InstallQuestion question,
-                                                              @Nullable Project project) {
+    @VisibleForTesting
+    static @NotNull CompletableFuture<Boolean> notify(@NotNull InstallQuestion question, @Nullable Project project) {
         CompletableFuture<Boolean> answer = new CompletableFuture<>();
         ApplicationManager.getApplication().invokeLater(() -> {
-            if (answer.isDone()) {
-                // Withdrawn before it was shown
-                return;
-            }
-            if (project != null && project.isDisposed()) {
-                answer.complete(false);
-                return;
-            }
-            var notification = new Notification(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_REQUEST_GROUP_ID,
-                    question.getTitle(),
-                    question.getContent(),
-                    NotificationType.INFORMATION);
-            notification.addAction(NotificationAction.createSimpleExpiring(
-                    LanguageServerBundle.message("server.installer.global.question.install"),
-                    () -> answer.complete(true)));
-            notification.addAction(NotificationAction.createSimpleExpiring(
-                    LanguageServerBundle.message("server.installer.global.question.not.now"),
-                    () -> answer.complete(false)));
-            // Dismissed without an answer, as when the notification is cleared: as Not now
-            notification.whenExpired(() -> answer.complete(false));
-            // Answered or withdrawn, as when the user installs the server meanwhile
-            answer.whenComplete((install, error) -> notification.expire());
-            Notifications.Bus.notify(notification, project);
-            var balloon = notification.getBalloon();
-            if (balloon != null) {
-                balloon.addListener(new JBPopupListener() {
-                    @Override
-                    public void onClosed(@NotNull LightweightWindowEvent event) {
-                        // The user closed the balloon without an answer: as Not now. Later, so that an action which
-                        // closes the balloon as it runs answers first
-                        ApplicationManager.getApplication().invokeLater(() -> answer.complete(false));
-                    }
-                });
+            try {
+                if (answer.isDone()) {
+                    // Withdrawn before it was shown
+                    return;
+                }
+                if (project != null && project.isDisposed()) {
+                    answer.cancel(true);
+                    return;
+                }
+                var notification = new Notification(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_REQUEST_GROUP_ID,
+                        question.getTitle(),
+                        question.getContent(),
+                        NotificationType.INFORMATION);
+                // Not expiring actions: an expiring one expires the notification before it runs, and its expiry would
+                // answer Not now first. The answer expires the notification
+                notification.addAction(NotificationAction.createSimple(
+                        LanguageServerBundle.message("server.installer.global.question.install"),
+                        () -> answer.complete(true)));
+                notification.addAction(NotificationAction.createSimple(
+                        LanguageServerBundle.message("server.installer.global.question.not.now"),
+                        () -> answer.complete(false)));
+                // Dismissed without an answer, as when the notification is cleared: as Not now
+                notification.whenExpired(() -> answer.complete(false));
+                // Answered or withdrawn, as when the user installs the server meanwhile
+                answer.whenComplete((install, error) -> notification.expire());
+                Notifications.Bus.notify(notification, project);
+                var balloon = notification.getBalloon();
+                if (balloon != null) {
+                    balloon.addListener(new JBPopupListener() {
+                        @Override
+                        public void onClosed(@NotNull LightweightWindowEvent event) {
+                            // The user closed the balloon without an answer: as Not now, unless the project closes.
+                            // Later, so that an action which closes the balloon as it runs answers first
+                            ApplicationManager.getApplication().invokeLater(() -> {
+                                if (project != null && project.isDisposed()) {
+                                    answer.cancel(true);
+                                } else {
+                                    answer.complete(false);
+                                }
+                            });
+                        }
+                    });
+                }
+            } catch (Throwable e) {
+                // The question couldn't be asked: the installation ends with the error, rather than wait for an answer
+                // forever
+                answer.completeExceptionally(e);
             }
         });
         return answer;

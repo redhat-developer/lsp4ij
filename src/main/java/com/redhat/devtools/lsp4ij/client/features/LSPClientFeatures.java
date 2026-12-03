@@ -163,9 +163,9 @@ public class LSPClientFeatures implements Disposable, FileUriSupport {
             try {
                 status = check.getNow(null);
             } catch (CompletionException | CancellationException e) {
-                // The installation failed, or the user answered Not now to the question of an installer which installs
-                // into the user's environment, or a reset withdrew that question as it waited (#1958): the language
-                // server stays off until it is installed
+                // The installation failed, the user answered Not now to the question of an installer which installs
+                // into the user's environment, or a reset cancelled the installation, as a reinstall does (#1958): the
+                // language server stays off until it is installed
                 status = ServerInstallationStatus.NOT_INSTALLED;
             }
             if (status == ServerInstallationStatus.INSTALLED) {

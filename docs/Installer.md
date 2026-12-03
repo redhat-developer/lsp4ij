@@ -147,7 +147,8 @@ installation at its first start, as when a file that it serves is opened:
 2. If the check fails, LSP4IJ runs the `run`, and a notification says whether the installation completed successfully
    or failed. An installer with `"scope": "global"` asks first, see
    [Installers which install outside LSP4IJ](#installers-which-install-outside-lsp4ij).
-3. LSP4IJ then starts the language server, also when the `run` failed.
+3. LSP4IJ then starts the language server, also when the `run` failed, but not when you answered *Not now* to an
+   installer with `"scope": "global"`.
 
 LSP4IJ keeps in the settings of the language server that this first check ran, so that the later starts don't check
 again, also after a restart of the IDE. An installation which failed, or whose `run` failed, isn't kept: the first start
@@ -227,14 +228,16 @@ your own environment. Install it?*:
 * *Not now*, or closing the notification, doesn't install the server:
   * a language server doesn't start. The *Cannot start server* notification and the LSP console say that it isn't
     installed, and how to install it: *Install if Needed*, in its menu in the LSP console, installs it without asking,
-    and a restart of the language server asks again, as its first start in the next IDE session does. Until then, the
-    files that it serves don't ask again;
+    and starts it, and a restart of the language server asks again, as its first start in the next IDE session does.
+    Until then, the files that it serves don't ask again;
   * a debug session doesn't start, and says so. The next debug run asks again.
 
-LSP4IJ asks once per server: the files which open while the question waits don't ask again. It doesn't ask for the
+LSP4IJ asks once per server: the files which open while the question waits don't ask again, and a restart of the
+language server meanwhile asks it again, as when its notification went to the *Notifications* tool window without a
+balloon. It doesn't ask for the
 `check`, nor for the installations that you ask for: *Install if Needed* and *Reinstall* in the LSP console, and the
 links of the `Installer` tab. Without `scope`, or with `"scope": "lsp4ij"`, the installer installs without asking, as
-before; LSP4IJ treats a `scope` which it doesn't know as `"global"`.
+before; LSP4IJ treats a `scope` which it doesn't know, or which isn't a string, as `"global"`.
 
 A language server or debug adapter keeps the installer of the template it was created from: one created before LSP4IJ
 0.30.3 has an installer without `scope`, which installs without asking. Add `"scope": "global"` to its `Installer` tab to

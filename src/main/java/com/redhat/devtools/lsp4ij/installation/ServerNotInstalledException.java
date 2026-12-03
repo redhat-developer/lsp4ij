@@ -16,7 +16,8 @@ import org.jetbrains.annotations.NotNull;
 /**
  * The error of a server which doesn't start as it isn't installed: its installer installs it into the user's
  * environment outside LSP4IJ, and the user answered "Not now" when LSP4IJ asked whether to install it (#1958). Its
- * message says how to install the server. It has no stack trace, which would say nothing more to the user, as the LSP
+ * message says that the server isn't installed, and, for a language server or a debug adapter, how to install it. It
+ * has no stack trace, which would say nothing more to the user, as the LSP
  * console shows the error of a language server with its stack trace.
  */
 public class ServerNotInstalledException extends CannotStartProcessException {

@@ -1091,7 +1091,7 @@ public class LanguageServerWrapper implements Disposable {
      * LSP4IJ, waits for the answer to its question whether to install it, or if the user answered Not now, and false
      * otherwise (#1958).
      */
-    private boolean isWaitingForTheUserToInstall() {
+    boolean isWaitingForTheUserToInstall() {
         return getClientFeatures().getServerInstaller() instanceof ServerInstallerBase installer
                 && (installer.isAskingToInstall() || installer.isInstallationDeclined());
     }
@@ -1100,15 +1100,23 @@ public class LanguageServerWrapper implements Disposable {
      * Asks the user again whether to install this language server, if the user answered Not now to the question of its
      * installer, which installs it into the user's environment outside LSP4IJ, as a restart, which the user asks for,
      * does: the installer then starts the language server once it installed it (#1958). While the question waits for
-     * its answer, there is nothing to do.
+     * its answer, it asks it again, as the user may have lost it, as with a balloon which closed before it could see
+     * that.
      *
-     * @return true if it asks again, or if the question waits for its answer, and false otherwise.
+     * @return true if it asks again, and false otherwise.
      */
     private boolean askAgainToInstall() {
         if (!(getClientFeatures().getServerInstaller() instanceof ServerInstallerBase installer)) {
             return false;
         }
         if (installer.isAskingToInstall()) {
+            // The reset withdraws the question, and cancels the installation which waits for the answer. On a pooled
+            // thread, without the monitor of this language server: what depends on the installation runs as it's
+            // cancelled, as the start of the other instances of a language server, which takes their monitors
+            ApplicationManager.getApplication().executeOnPooledThread(() -> {
+                installer.reset();
+                installer.checkInstallation();
+            });
             return true;
         }
         if (!installer.askAgainIfDeclined()) {
@@ -3385,8 +3393,11 @@ public class LanguageServerWrapper implements Disposable {
         // Get the configured server installer, if any
         var serverInstaller = getClientFeatures().getServerInstaller();
         if (serverInstaller != null) {
-            // Determine whether the server was already running before installation
-            boolean wasStarted = getServerStatus() == ServerStatus.starting || getServerStatus() == ServerStatus.started;
+            // Determine whether the server was already running before installation, or would have, as when its installer
+            // waits for the user to say whether to install it, or the user answered Not now (#1958): it starts once
+            // installed, as the user installs it from the LSP console as the "isn't installed" error says
+            boolean wasStarted = getServerStatus() == ServerStatus.starting || getServerStatus() == ServerStatus.started
+                    || isWaitingForTheUserToInstall();
 
             // Stop the current language server if it's running
             return stop()

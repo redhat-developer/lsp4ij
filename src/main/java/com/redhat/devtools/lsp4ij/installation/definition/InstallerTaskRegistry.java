@@ -61,8 +61,12 @@ public class InstallerTaskRegistry {
         ServerInstallerDescriptor serverInstallerDescriptor = new ServerInstallerDescriptor(name != null ? name : "Untitled", executeOnStartServer,this);
         // The minimum version of LSP4IJ, which an older LSP4IJ refuses the installer for (#2090)
         serverInstallerDescriptor.setMinLsp4ijVersion(MinLsp4ijVersion.read(json));
-        // Whether the installer installs into the user's environment outside LSP4IJ, which LSP4IJ asks before (#1958)
-        serverInstallerDescriptor.setScope(ServerInstallerDescriptor.Scope.of(JSONUtils.getString(json, INSTALLER_SCOPE_JSON_PROPERTY)));
+        // Whether the installer installs into the user's environment outside LSP4IJ, which LSP4IJ asks before (#1958). A
+        // scope which isn't a string, as ["global"], is one which LSP4IJ doesn't know: it asks
+        var scope = json.get(INSTALLER_SCOPE_JSON_PROPERTY);
+        serverInstallerDescriptor.setScope(ServerInstallerDescriptor.Scope.of(scope == null || scope.isJsonNull()
+                ? null
+                : scope.isJsonPrimitive() && scope.getAsJsonPrimitive().isString() ? scope.getAsString() : ""));
         loadProperties(json, serverInstallerDescriptor);
         loadTask(json, INSTALLER_CHECK_JSON_PROPERTY, serverInstallerDescriptor);
         loadTask(json, INSTALLER_RUN_JSON_PROPERTY, serverInstallerDescriptor);

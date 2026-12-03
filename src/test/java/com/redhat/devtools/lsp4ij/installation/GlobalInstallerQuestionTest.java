@@ -22,6 +22,7 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.intellij.util.concurrency.AppExecutorUtil;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServerManager;
+import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
 import com.redhat.devtools.lsp4ij.ServerStatus;
@@ -30,11 +31,16 @@ import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerTask;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerManager;
 import com.redhat.devtools.lsp4ij.launching.UserDefinedLanguageServerSettings;
+import com.redhat.devtools.lsp4ij.lifecycle.LanguageServerLifecycleListener;
+import com.redhat.devtools.lsp4ij.lifecycle.LanguageServerLifecycleManager;
 import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerInstaller;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
+import org.eclipse.lsp4j.jsonrpc.MessageConsumer;
+import org.eclipse.lsp4j.jsonrpc.messages.Message;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
 import java.util.Map;
@@ -133,6 +139,8 @@ public class GlobalInstallerQuestionTest extends BasePlatformTestCase {
     @Override
     protected void tearDown() throws Exception {
         try {
+            // A test which failed before it released its stubborn task doesn't leave a thread waiting
+            stubbornRelease.complete(null);
             LanguageServersRegistry.getInstance().removeServerDefinition(getProject(), definition);
             otherDefinitions.forEach(other -> LanguageServersRegistry.getInstance().removeServerDefinition(getProject(), other));
             ServerInstallerManager.getInstance().unregisterFactory(TASK);
@@ -154,6 +162,75 @@ public class GlobalInstallerQuestionTest extends BasePlatformTestCase {
         assertSize(1, questions);
         assertEquals(SERVER_NAME, questions.get(0).serverName());
         assertTrue("An installation which the user chose is done", settings().isInstallAlreadyDone());
+    }
+
+    public void testInstallInTheNotificationInstallsTheServer() throws Exception {
+        var installation = askWithTheNotification();
+        var question = questionNotification();
+
+        Notification.fire(question, question.getActions().get(0), null);
+
+        assertEquals(ServerInstallationStatus.INSTALLED, end(installation).get());
+        assertEquals(List.of("check", "run"), runs);
+        assertTrue("The answer expires the notification", question.isExpired());
+    }
+
+    public void testNotNowInTheNotificationDoesNotInstallTheServer() {
+        var installation = askWithTheNotification();
+        var question = questionNotification();
+
+        Notification.fire(question, question.getActions().get(1), null);
+
+        assertNotInstalled(end(installation));
+        assertEquals(List.of("check"), runs);
+        assertTrue("The answer expires the notification", question.isExpired());
+    }
+
+    public void testANotificationDismissedWithoutAnAnswerCountsAsNotNow() {
+        var installation = askWithTheNotification();
+
+        // As when the user clears the notifications
+        questionNotification().expire();
+
+        assertNotInstalled(end(installation));
+        assertEquals(List.of("check"), runs);
+    }
+
+    public void testAQuestionWhichFailsEndsTheInstallationWithItsErrorRatherThanAsNotNow() {
+        var error = new IllegalStateException("The question couldn't be asked");
+        InstallQuestion.setAsker((question, project) -> CompletableFuture.failedFuture(error), getTestRootDisposable());
+        var installer = new UserDefinedLanguageServerInstaller(definition);
+
+        var installation = end(installer.checkInstallation());
+
+        try {
+            installation.join();
+            fail("The installation must end with the error of the question");
+        } catch (CompletionException e) {
+            assertSame(error, e.getCause());
+        }
+        assertFalse("The user didn't answer Not now", installer.isInstallationDeclined());
+        assertEquals(List.of("check"), runs);
+    }
+
+    public void testAnErrorAfterTheAnswerEndsTheInstallationRatherThanLeaveItWaiting() {
+        var error = new IllegalStateException("No message");
+        var installer = new UserDefinedLanguageServerInstaller(definition) {
+            @Override
+            protected @NotNull String getNotInstalledMessage() {
+                throw error;
+            }
+        };
+        givenAnswers.add(false);
+
+        var installation = end(installer.checkInstallation());
+
+        try {
+            installation.join();
+            fail("The installation must end with the error");
+        } catch (CompletionException e) {
+            assertSame(error, e.getCause());
+        }
     }
 
     public void testAQuestionIsAskedOnceWhileItWaitsAndTheServerInstallsOnInstall() throws Exception {
@@ -276,6 +353,7 @@ public class GlobalInstallerQuestionTest extends BasePlatformTestCase {
         assertSize(1, questions);
         assertFalse(installer.isInstallationDeclined());
         assertEmpty("A withdrawn question isn't a Not now", notInstalledNotifications());
+        assertFalse("The withdrawn installation isn't one which is done", settings().isInstallAlreadyDone());
     }
 
     public void testAResetWhileTheQuestionIsAskedWithdrawsItsInstallation() {
@@ -297,7 +375,7 @@ public class GlobalInstallerQuestionTest extends BasePlatformTestCase {
         assertEquals("Install doesn't install the server beside the installation after the reset", List.of("check"), runs);
     }
 
-    public void testAResetWhileTheServerInstallsCancelsThatInstallationAndTheNextOneRunsAlone() throws Exception {
+    public void testAResetWhileTheServerInstallsCancelsThatInstallationAndTheNextOneRunsAfterIt() throws Exception {
         var slow = addDefinition(false, "slow");
         otherDefinitions.add(slow);
         var installer = new UserDefinedLanguageServerInstaller(slow);
@@ -316,25 +394,35 @@ public class GlobalInstallerQuestionTest extends BasePlatformTestCase {
         PlatformTestUtil.waitWithEventsDispatching("Its task must stop", slowRunCancelled::isDone, TIMEOUT);
         var second = end(installFromAPooledThread(installer));
         assertEquals(ServerInstallationStatus.INSTALLED, second.get());
-        assertEquals("The next installation runs alone", List.of("check", "slow", "check", "slow"), runs);
+        assertEquals("The next installation runs after it", List.of("check", "slow", "check", "slow"), runs);
     }
 
-    public void testAReinstallWaitsUntilTheInstallationWhichTheResetCancelledEnded() throws Exception {
+    public void testTheNextInstallationWaitsUntilTheInstallationWhichAResetCancelledEndedAlsoAfterASecondReset() throws Exception {
         var stubborn = addDefinition(false, "stubborn");
         otherDefinitions.add(stubborn);
-        var installer = new UserDefinedLanguageServerInstaller(stubborn);
+        ServerInstallerBase installer = new UserDefinedLanguageServerInstaller(stubborn);
         var first = installFromAPooledThread(installer);
         PlatformTestUtil.waitWithEventsDispatching("The installation must run", stubbornRunStarted::isDone, TIMEOUT);
 
-        // As Reinstall does, while the step of the installation doesn't check its cancellation yet
+        // As Install if Needed does, while the step of the installation doesn't check its cancellation yet
         installer.reset();
         var second = installFromAPooledThread(installer);
-
         PlatformTestUtil.waitWithEventsDispatching("The next installation must wait for the first one",
                 installer::isWaitingForAnEndingTask, TIMEOUT);
         assertEquals("The next installation doesn't run beside the first one", List.of("check", "stubborn"), runs);
+
+        // Again, while the next installation waits: the one after it waits for the first one too
+        installer.reset();
+        assertTrue("The installation which waited ends, cancelled", end(second).isCompletedExceptionally());
+        PlatformTestUtil.waitWithEventsDispatching("The cancelled installation must stop waiting",
+                () -> !installer.isWaitingForAnEndingTask(), TIMEOUT);
+        var third = installFromAPooledThread(installer);
+        PlatformTestUtil.waitWithEventsDispatching("The third installation must wait, or run",
+                () -> installer.isWaitingForAnEndingTask() || runs.size() > 2, TIMEOUT);
+        assertEquals("The third installation doesn't run beside the first one", List.of("check", "stubborn"), runs);
+
         stubbornRelease.complete(null);
-        assertEquals(ServerInstallationStatus.INSTALLED, end(second).get());
+        assertEquals(ServerInstallationStatus.INSTALLED, end(third).get());
         assertEquals(List.of("check", "stubborn", "check", "stubborn"), runs);
         assertTrue("The installation which the reset ended stays cancelled", end(first).isCompletedExceptionally());
     }
@@ -391,7 +479,77 @@ public class GlobalInstallerQuestionTest extends BasePlatformTestCase {
         assertEquals(List.of("check", "check"), runs);
     }
 
-    public void testAnInstallationWhichAResetCancelledKeepsTheLanguageServerOffWithoutAnError() {
+    public void testARestartWhileTheQuestionWaitsAsksItAgain() {
+        var languageServer = LanguageServiceAccessor.getInstance(getProject()).forceCreateServer(definition);
+        var installer = (ServerInstallerBase) definition.getServerInstaller();
+        assertNotNull(installer);
+        var installation = installer.checkInstallation();
+        PlatformTestUtil.waitWithEventsDispatching("The installer must ask", () -> !questions.isEmpty(), TIMEOUT);
+        assertTrue(installer.isAskingToInstall());
+
+        // A feature which asks for the language server, as for a file, doesn't start it while the question waits
+        var server = languageServer.getInitializedServer();
+        assertTrue(server.isDone());
+        assertNull(server.getNow(null));
+        assertEquals(0, languageServer.getNumberOfRestartAttempts());
+
+        // As when the user lost the question: its balloon went to the Notifications tool window
+        languageServer.restart();
+
+        PlatformTestUtil.waitWithEventsDispatching("The restart must ask again", () -> questions.size() == 2, TIMEOUT);
+        assertTrue("The question which waited is withdrawn", answers.get(0).isCancelled());
+        assertTrue("Its installation ends", end(installation).isCancelled());
+        answers.get(1).complete(true);
+        PlatformTestUtil.waitWithEventsDispatching("The installation must end",
+                () -> installer.getStatus() == ServerInstallationStatus.INSTALLED, TIMEOUT);
+        assertEquals(List.of("check", "check", "run"), runs);
+        assertFalse(installer.isAskingToInstall());
+    }
+
+    public void testTheInstallActionOfTheLspConsoleStartsTheLanguageServerAfterNotNow() {
+        var languageServer = LanguageServiceAccessor.getInstance(getProject()).forceCreateServer(definition);
+        var installer = (ServerInstallerBase) definition.getServerInstaller();
+        assertNotNull(installer);
+        givenAnswers.add(false);
+        end(installer.checkInstallation());
+        assertEquals(ServerStatus.not_installed, languageServer.getServerStatus());
+        List<ServerStatus> statuses = new CopyOnWriteArrayList<>();
+        var lifecycleManager = LanguageServerLifecycleManager.getInstance(getProject());
+        var listener = new LanguageServerLifecycleListener() {
+            @Override
+            public void handleStatusChanged(@NotNull LanguageServerWrapper wrapper) {
+                if (wrapper == languageServer) {
+                    statuses.add(wrapper.getServerStatus());
+                }
+            }
+
+            @Override
+            public void handleLSPMessage(@NotNull Message message, @NotNull MessageConsumer consumer,
+                                         @NotNull LanguageServerWrapper wrapper) {
+            }
+
+            @Override
+            public void handleError(@NotNull LanguageServerWrapper wrapper, @NotNull Throwable exception) {
+            }
+
+            @Override
+            public void dispose() {
+            }
+        };
+        lifecycleManager.addLanguageServerLifecycleListener(listener);
+        try {
+            // As the "isn't installed" error says
+            installFromTheConsole(false);
+
+            PlatformTestUtil.waitWithEventsDispatching("The language server must start once installed",
+                    () -> statuses.contains(ServerStatus.starting), TIMEOUT);
+            assertEquals(List.of("check", "check", "run"), runs);
+        } finally {
+            lifecycleManager.removeLanguageServerLifecycleListener(listener);
+        }
+    }
+
+    public void testACancelledInstallationKeepsTheLanguageServerOffWithoutAnError() {
         // As a reset which withdraws a question that waits does, while a file of the language server asks for it
         var features = new LSPClientFeatures();
         features.setServerInstaller(new CancelledInstaller());
@@ -439,6 +597,42 @@ public class GlobalInstallerQuestionTest extends BasePlatformTestCase {
                   "run": {"exec": {"name": "Install Ruby LSP", "command": "gem install ruby-lsp"}}
                 }""");
         assertNull(InstallQuestion.of(lsp4ijDescriptor, "Ruby LSP", getProject()));
+    }
+
+    /**
+     * Starts an installation of the global installer of the language server, which asks with the notification which
+     * the user sees, rather than with the asker of the tests, and waits until the notification shows.
+     */
+    private @NotNull CompletableFuture<ServerInstallationStatus> askWithTheNotification() {
+        InstallQuestion.setAsker(InstallQuestion::notify, getTestRootDisposable());
+        var installation = new UserDefinedLanguageServerInstaller(definition).checkInstallation();
+        PlatformTestUtil.waitWithEventsDispatching("The installer must ask with a notification",
+                () -> findQuestionNotification() != null, TIMEOUT);
+        return installation;
+    }
+
+    private @NotNull Notification questionNotification() {
+        var notification = findQuestionNotification();
+        assertNotNull("The notification which asks whether to install the server", notification);
+        return notification;
+    }
+
+    private @Nullable Notification findQuestionNotification() {
+        String install = LanguageServerBundle.message("server.installer.global.question.install");
+        return notifications.stream()
+                .filter(notification -> notification.getActions().stream()
+                        .anyMatch(action -> install.equals(action.getTemplateText())))
+                .findFirst()
+                .orElse(null);
+    }
+
+    private static void assertNotInstalled(@NotNull CompletableFuture<ServerInstallationStatus> installation) {
+        try {
+            installation.join();
+            fail("The installation must end as not installed");
+        } catch (CompletionException e) {
+            assertInstanceOf(e.getCause(), ServerNotInstalledException.class);
+        }
     }
 
     /**

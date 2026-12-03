@@ -43,6 +43,7 @@ import org.jetbrains.concurrency.Promise;
 import org.jetbrains.concurrency.Promises;
 
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletionException;
 
 /**
@@ -156,7 +157,13 @@ public class DAPDebugRunner extends AsyncProgramRunner<RunnerSettings> {
                                 promise.setError(new ExecutionException(cause.getMessage(), cause));
                                 return;
                             }
-                            console.print("❌ Debugger installation failed: " + err.getMessage(),
+                            if (cause instanceof CancellationException) {
+                                // A reset, as a reinstall, or the cancel button of its progress bar, cancelled it
+                                console.print("❌ Debugger installation was cancelled", ConsoleViewContentType.ERROR_OUTPUT);
+                                promise.setError(new ExecutionException("Debugger installation was cancelled", cause));
+                                return;
+                            }
+                            console.print("❌ Debugger installation failed: " + cause.getMessage(),
                                     ConsoleViewContentType.ERROR_OUTPUT);
                             promise.setError(new ExecutionException("Debugger installation failed", err));
                         });

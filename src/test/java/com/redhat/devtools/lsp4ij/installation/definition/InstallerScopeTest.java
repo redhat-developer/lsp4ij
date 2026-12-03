@@ -42,6 +42,24 @@ public class InstallerScopeTest {
         assertEquals(ServerInstallerDescriptor.Scope.GLOBAL, scopeOf("\"scope\": \"system\","));
     }
 
+    @Test
+    void theScopeIgnoresCaseAndSpaces() {
+        assertEquals(ServerInstallerDescriptor.Scope.LSP4IJ, scopeOf("\"scope\": \" LSP4IJ \","));
+        assertEquals(ServerInstallerDescriptor.Scope.GLOBAL, scopeOf("\"scope\": \"Global\","));
+    }
+
+    @Test
+    void aScopeWhichIsNotAStringCountsAsGlobal() {
+        assertEquals(ServerInstallerDescriptor.Scope.GLOBAL, scopeOf("\"scope\": [\"global\"],"));
+        assertEquals(ServerInstallerDescriptor.Scope.GLOBAL, scopeOf("\"scope\": true,"));
+        assertEquals(ServerInstallerDescriptor.Scope.GLOBAL, scopeOf("\"scope\": {},"));
+    }
+
+    @Test
+    void aNullScopeIsNoScope() {
+        assertEquals(ServerInstallerDescriptor.Scope.LSP4IJ, scopeOf("\"scope\": null,"));
+    }
+
     private static @NotNull ServerInstallerDescriptor.Scope scopeOf(@NotNull String scope) {
         return new InstallerTaskRegistry().loadInstaller("""
                 {
