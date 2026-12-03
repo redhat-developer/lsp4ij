@@ -262,7 +262,14 @@ public abstract class ServerInstallerBase implements ServerInstaller {
                      @NotNull CompletableFuture<ServerInstallationStatus> installFuture) {
         updateStatus(ServerInstallationStatus.NOT_INSTALLED);
         var answer = question.ask(getProject());
-        pendingQuestion = answer;
+        synchronized (this) {
+            // Under the monitor of a reset, which withdraws the question that it sees
+            if (isWithdrawn(installFuture)) {
+                answer.cancel(true);
+                return;
+            }
+            pendingQuestion = answer;
+        }
         answer.whenComplete((install, error) -> {
             boolean installNow;
             ServerNotInstalledException notInstalled = null;
@@ -270,8 +277,7 @@ public abstract class ServerInstallerBase implements ServerInstaller {
                 if (pendingQuestion == answer) {
                     pendingQuestion = null;
                 }
-                if (installFuture.isDone()) {
-                    // Withdrawn by a reset, which ended the installation, as when the user installs the server meanwhile
+                if (isWithdrawn(installFuture)) {
                     return;
                 }
                 installNow = error == null && Boolean.TRUE.equals(install);
@@ -283,7 +289,12 @@ public abstract class ServerInstallerBase implements ServerInstaller {
                 }
             }
             if (installNow) {
-                runInBackground(installFuture, indicator -> installServer(context, installFuture, indicator));
+                runInBackground(installFuture, indicator -> {
+                    // Unless a reset came since the answer
+                    if (!isWithdrawn(installFuture)) {
+                        installServer(context, installFuture, indicator);
+                    }
+                });
             } else if (notInstalled == null) {
                 // Withdrawn
                 CancellationSupport.cancel(installFuture);
@@ -376,6 +387,22 @@ public abstract class ServerInstallerBase implements ServerInstaller {
             }
             question.cancel(true);
         }
+    }
+
+    /**
+     * Returns true, and ends the given installation, cancelled, if a reset withdrew it since it was created, as when the
+     * user installs the server while the installation asks whether to install it: the reset left room for another
+     * installation, beside which this one doesn't install the server.
+     *
+     * @param installFuture an installation which asks whether to install the server.
+     * @return true if a reset withdrew the given installation.
+     */
+    private synchronized boolean isWithdrawn(@NotNull CompletableFuture<ServerInstallationStatus> installFuture) {
+        if (installFuture == this.installFuture && !installFuture.isDone()) {
+            return false;
+        }
+        CancellationSupport.cancel(installFuture);
+        return true;
     }
 
     /**

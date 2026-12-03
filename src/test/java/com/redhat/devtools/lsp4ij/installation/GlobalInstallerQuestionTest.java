@@ -253,6 +253,25 @@ public class GlobalInstallerQuestionTest extends BasePlatformTestCase {
         assertEmpty("A withdrawn question isn't a Not now", notInstalledNotifications());
     }
 
+    public void testAResetWhileTheQuestionIsAskedWithdrawsItsInstallation() {
+        var installer = new UserDefinedLanguageServerInstaller(definition);
+        var answer = new CompletableFuture<Boolean>();
+        // A reset, as Install if Needed does, comes while the question is asked, before the installer has its answer
+        InstallQuestion.setAsker((question, project) -> {
+            questions.add(question);
+            installer.reset();
+            return answer;
+        }, getTestRootDisposable());
+
+        var installation = installer.checkInstallation();
+        PlatformTestUtil.waitWithEventsDispatching("The installer must ask", () -> !questions.isEmpty(), TIMEOUT);
+        answer.complete(true);
+
+        assertTrue("The installation which the reset withdrew ends", end(installation).isCancelled());
+        assertTrue("The question is withdrawn", answer.isCancelled());
+        assertEquals("Install doesn't install the server beside the installation after the reset", List.of("check"), runs);
+    }
+
     public void testNotNowSaysThatTheLanguageServerIsNotInstalledAndItDoesNotStartUntilARestartAsksAgain() {
         var languageServer = LanguageServiceAccessor.getInstance(getProject()).forceCreateServer(definition);
         var installer = definition.getServerInstaller();
