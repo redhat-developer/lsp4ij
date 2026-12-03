@@ -79,6 +79,8 @@ The language server then doesn't start, also not when you open a file that it se
 of the IDE. The LSP console shows it as `[disabled]`, and hovering over it tells where: `Disabled in all projects` or
 `Disabled in this project`. An item of `Disable` is grayed out where the language server is disabled already.
 
+![The context menu of a language server which is disabled in this project, with Enable and Start, and Disable, whose In This Project is grayed out](./images/LSPConsoleDisable.png)
+
 `Enable and Start` switches it on again, in all projects and in this one, and starts it. `Enabled in all projects` and
 `Enabled in this project` at the top of its [settings](#language-servers-preferences) switch it off or on in one scope.
 
