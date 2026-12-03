@@ -10,6 +10,8 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.dap;
 
+import com.intellij.openapi.project.Project;
+import com.intellij.openapi.project.ProjectManager;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
@@ -55,6 +57,10 @@ public class DAPGlobalInstallerQuestionTest extends BasePlatformTestCase {
     private final List<String> runs = new CopyOnWriteArrayList<>();
     private final List<InstallQuestion> questions = new CopyOnWriteArrayList<>();
     private final Queue<Boolean> answers = new ConcurrentLinkedQueue<>();
+    // The answers which wait, for the questions without a given answer
+    private final List<CompletableFuture<Boolean>> waiting = new CopyOnWriteArrayList<>();
+    // The projects in which the run of the installer ran
+    private final List<Project> runProjects = new CopyOnWriteArrayList<>();
 
     private UserDefinedDebugAdapterServerInstaller installer;
 
@@ -67,6 +73,9 @@ public class DAPGlobalInstallerQuestionTest extends BasePlatformTestCase {
                 @Override
                 public boolean run(@NotNull InstallerContext context) {
                     runs.add(name);
+                    if ("run".equals(name)) {
+                        runProjects.add(context.getProject());
+                    }
                     // The check fails: the debug adapter isn't installed
                     return !"check".equals(name);
                 }
@@ -76,7 +85,12 @@ public class DAPGlobalInstallerQuestionTest extends BasePlatformTestCase {
         InstallQuestion.setAsker((question, project) -> {
             questions.add(question);
             Boolean answer = answers.poll();
-            return answer != null ? CompletableFuture.completedFuture(answer) : new CompletableFuture<>();
+            if (answer != null) {
+                return CompletableFuture.completedFuture(answer);
+            }
+            var pending = new CompletableFuture<Boolean>();
+            waiting.add(pending);
+            return pending;
         }, getTestRootDisposable());
         var debugAdapter = new UserDefinedDebugAdapterServerDefinition(UUID.randomUUID().toString(),
                 "Test debug adapter",
@@ -132,6 +146,22 @@ public class DAPGlobalInstallerQuestionTest extends BasePlatformTestCase {
         assertEquals(ServerInstallationStatus.INSTALLED, next.get());
         assertSize(2, questions);
         assertEquals(List.of("check", "check", "run"), runs);
+    }
+
+    public void testADebugRunOfAnotherProjectWhileTheQuestionWaitsDoesNotMoveTheInstallationToItsProject() throws Exception {
+        var installation = DAPDebugRunner.checkInstallation(installer, getProject());
+        PlatformTestUtil.waitWithEventsDispatching("The installer must ask", () -> !waiting.isEmpty(), TIMEOUT);
+
+        // A debug run of the same debug adapter in another project, while the question for this one waits
+        var other = DAPDebugRunner.checkInstallation(installer, ProjectManager.getInstance().getDefaultProject());
+        assertSame("The other debug run waits for the same installation", installation, other);
+        waiting.get(0).complete(true);
+        PlatformTestUtil.waitWithEventsDispatching("The installation must end", installation::isDone, TIMEOUT);
+
+        assertEquals(ServerInstallationStatus.INSTALLED, installation.get());
+        assertEquals("The installation which the user approved runs in the project which asked",
+                List.of(getProject()), runProjects);
+        assertSize(1, questions);
     }
 
     /**

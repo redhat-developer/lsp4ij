@@ -1109,14 +1109,9 @@ public class LanguageServerWrapper implements Disposable {
         if (!(getClientFeatures().getServerInstaller() instanceof ServerInstallerBase installer)) {
             return false;
         }
-        if (installer.isAskingToInstall()) {
-            // The reset withdraws the question, and cancels the installation which waits for the answer. On a pooled
-            // thread, without the monitor of this language server: what depends on the installation runs as it's
-            // cancelled, as the start of the other instances of a language server, which takes their monitors
-            ApplicationManager.getApplication().executeOnPooledThread(() -> {
-                installer.reset();
-                installer.checkInstallation();
-            });
+        if (installer.askAgainIfAsking()) {
+            // Without the monitor of this language server: what depends on the installation which waits for the
+            // answer runs as it's cancelled, as the start of the other instances of a language server
             return true;
         }
         if (!installer.askAgainIfDeclined()) {

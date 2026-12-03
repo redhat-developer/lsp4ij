@@ -231,6 +231,7 @@ public class GlobalInstallerQuestionTest extends BasePlatformTestCase {
         } catch (CompletionException e) {
             assertSame(error, e.getCause());
         }
+        assertFalse("The question no longer waits", installer.isAskingToInstall());
     }
 
     public void testAQuestionIsAskedOnceWhileItWaitsAndTheServerInstallsOnInstall() throws Exception {
@@ -427,6 +428,49 @@ public class GlobalInstallerQuestionTest extends BasePlatformTestCase {
         assertTrue("The installation which the reset ended stays cancelled", end(first).isCompletedExceptionally());
     }
 
+    public void testACheckDoesNotTakeTheServerForInstalledWhileAReinstallWaits() throws Exception {
+        var stubborn = addDefinition(false, "stubborn");
+        otherDefinitions.add(stubborn);
+        ServerInstallerBase installer = new UserDefinedLanguageServerInstaller(stubborn);
+        var first = installFromAPooledThread(installer);
+        PlatformTestUtil.waitWithEventsDispatching("The installation must run", stubbornRunStarted::isDone, TIMEOUT);
+
+        // As Reinstall does, while the step of the installation doesn't check its cancellation yet, which then says
+        // installed after the reset
+        installer.reset();
+        installer.updateStatus(ServerInstallationStatus.INSTALLED);
+        var reinstall = CompletableFuture.supplyAsync(
+                        () -> installer.checkInstallation(new ServerInstallationContext().setForceInstall(true)),
+                        AppExecutorUtil.getAppExecutorService())
+                .thenCompose(Function.identity());
+        PlatformTestUtil.waitWithEventsDispatching("The reinstall must wait for the first installation",
+                installer::isWaitingForAnEndingTask, TIMEOUT);
+
+        // As the start of the language server checks the installation
+        var check = installer.checkInstallation(new ServerInstallationContext());
+
+        assertFalse("A check waits for the reinstall, rather than take the server for installed", check.isDone());
+        stubbornRelease.complete(null);
+        assertEquals(ServerInstallationStatus.INSTALLED, end(reinstall).get());
+        assertEquals(ServerInstallationStatus.INSTALLED, end(check).get());
+        assertTrue(end(first).isCompletedExceptionally());
+    }
+
+    public void testARestartWhoseQuestionTheUserAnsweredMeanwhileDoesNotAskAgain() throws Exception {
+        ServerInstallerBase installer = new UserDefinedLanguageServerInstaller(definition);
+        var installation = installer.checkInstallation();
+        PlatformTestUtil.waitWithEventsDispatching("The installer must ask", installer::isAskingToInstall, TIMEOUT);
+        var question = answers.get(0);
+
+        // The user chooses Install before the restart, which saw the question waiting, asks it again
+        question.complete(true);
+        installer.askAgain(question);
+
+        assertEquals(ServerInstallationStatus.INSTALLED, end(installation).get());
+        assertSize(1, questions);
+        assertEquals(List.of("check", "run"), runs);
+    }
+
     public void testAReinstallInstallsAlsoWhenTheServerSaysInstalled() throws Exception {
         var notGlobal = addDefinition(false);
         otherDefinitions.add(notGlobal);
@@ -484,8 +528,7 @@ public class GlobalInstallerQuestionTest extends BasePlatformTestCase {
         var installer = (ServerInstallerBase) definition.getServerInstaller();
         assertNotNull(installer);
         var installation = installer.checkInstallation();
-        PlatformTestUtil.waitWithEventsDispatching("The installer must ask", () -> !questions.isEmpty(), TIMEOUT);
-        assertTrue(installer.isAskingToInstall());
+        PlatformTestUtil.waitWithEventsDispatching("The installer must ask", installer::isAskingToInstall, TIMEOUT);
 
         // A feature which asks for the language server, as for a file, doesn't start it while the question waits
         var server = languageServer.getInitializedServer();
@@ -496,7 +539,9 @@ public class GlobalInstallerQuestionTest extends BasePlatformTestCase {
         // As when the user lost the question: its balloon went to the Notifications tool window
         languageServer.restart();
 
-        PlatformTestUtil.waitWithEventsDispatching("The restart must ask again", () -> questions.size() == 2, TIMEOUT);
+        PlatformTestUtil.waitWithEventsDispatching("The restart must ask again",
+                () -> answers.size() == 2 && installer.isAskingToInstall(), TIMEOUT);
+        assertSize(2, questions);
         assertTrue("The question which waited is withdrawn", answers.get(0).isCancelled());
         assertTrue("Its installation ends", end(installation).isCancelled());
         answers.get(1).complete(true);

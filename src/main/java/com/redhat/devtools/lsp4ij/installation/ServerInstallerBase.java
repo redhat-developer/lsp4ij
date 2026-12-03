@@ -10,6 +10,7 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.installation;
 
+import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.progress.Task;
@@ -22,6 +23,7 @@ import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.TestOnly;
+import org.jetbrains.annotations.VisibleForTesting;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -127,9 +129,12 @@ public abstract class ServerInstallerBase implements ServerInstaller {
      */
     @Override
     public @NotNull CompletableFuture<ServerInstallationStatus> checkInstallation(@NotNull ServerInstallationContext context) {
-        if (!context.isForceInstall() && status == ServerInstallationStatus.INSTALLED) {
-            // Server is already installed, return completed future. Not for a reinstall: an installation which a reset
-            // withdrew at its end may have said installed since the reset
+        var future = installFuture;
+        if (!context.isForceInstall() && status == ServerInstallationStatus.INSTALLED
+                && (future == null || future.isDone())) {
+            // Server is already installed, return completed future. Not for a reinstall, nor while an installation is
+            // in progress: an installation which a reset withdrew at its end may have said installed since the reset,
+            // as the next one, which a reinstall started, waits for it to end
             return INSTALLED_FUTURE;
         }
         // Which gets the installation, or sets a new one, under the monitor of this installer, before its task: an
@@ -396,9 +401,7 @@ public abstract class ServerInstallerBase implements ServerInstaller {
                     ? new ServerNotInstalledException(getNotInstalledMessage())
                     : null;
             synchronized (this) {
-                if (pendingQuestion == answer) {
-                    pendingQuestion = null;
-                }
+                forgetQuestion(answer);
                 if (isWithdrawn(installFuture)) {
                     return;
                 }
@@ -426,10 +429,22 @@ public abstract class ServerInstallerBase implements ServerInstaller {
                 installFuture.completeExceptionally(error);
             }
         } catch (CancellationException e) {
+            forgetQuestion(answer);
             CancellationSupport.cancel(installFuture);
         } catch (Throwable e) {
+            forgetQuestion(answer);
             LOGGER.warn("Error after the answer to the question whether to install the server", e);
             installFuture.completeExceptionally(e);
+        }
+    }
+
+    /**
+     * Forgets the given question, which the user answered, unless another one replaced it: the installation no longer
+     * waits for its answer.
+     */
+    private synchronized void forgetQuestion(@NotNull CompletableFuture<Boolean> answer) {
+        if (pendingQuestion == answer) {
+            pendingQuestion = null;
         }
     }
 
@@ -572,6 +587,37 @@ public abstract class ServerInstallerBase implements ServerInstaller {
     @ApiStatus.Internal
     public boolean isAskingToInstall() {
         return pendingQuestion != null;
+    }
+
+    /**
+     * Asks again the question which asks the user whether to install the server, while it waits for its answer, as the
+     * user may have lost it, as with a balloon which went to the Notifications tool window (#1958): it withdraws it, and
+     * its installation, and checks the installation again, which asks again. On a pooled thread, without the monitor
+     * of the caller, as a restart holds the one of its language server, and only if the question still waits then.
+     *
+     * @return true if the question waits for its answer, and is asked again, false otherwise.
+     */
+    @ApiStatus.Internal
+    public boolean askAgainIfAsking() {
+        var question = pendingQuestion;
+        if (question == null) {
+            return false;
+        }
+        ApplicationManager.getApplication().executeOnPooledThread(() -> askAgain(question));
+        return true;
+    }
+
+    /**
+     * Asks the given question again, unless the user answered it meanwhile, as with Install, or another installation
+     * replaced it, as Install if Needed does: either would be cancelled.
+     */
+    @VisibleForTesting
+    void askAgain(@NotNull CompletableFuture<Boolean> question) {
+        if (pendingQuestion != question) {
+            return;
+        }
+        reset();
+        checkInstallation();
     }
 
     /**
