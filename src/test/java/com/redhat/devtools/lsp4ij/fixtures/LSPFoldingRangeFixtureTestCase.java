@@ -18,11 +18,15 @@ import com.intellij.openapi.util.TextRange;
 import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.psi.PsiFile;
 import com.intellij.testFramework.EditorTestUtil;
+import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.util.ArrayUtil;
 import com.intellij.util.text.TextRangeUtil;
 import com.redhat.devtools.lsp4ij.JSONUtils;
+import com.redhat.devtools.lsp4ij.LSPFileSupport;
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServer;
 import org.eclipse.lsp4j.FoldingRange;
+import org.eclipse.lsp4j.FoldingRangeRequestParams;
+import org.eclipse.lsp4j.TextDocumentIdentifier;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.ArrayList;
@@ -95,6 +99,14 @@ public abstract class LSPFoldingRangeFixtureTestCase extends LSPCodeInsightFixtu
 
         // Initialize the language server
         awaitLanguageServers(file);
+        // The folding gives no range while the IDE indexes, which a slow machine may still do once the language server
+        // has started, nor before the folding ranges of the language server are there
+        waitUntilIndexingEnds(file.getProject());
+        var foldingRanges = LSPFileSupport.getSupport(file)
+                .getFoldingRangeSupport()
+                .getFoldingRanges(new FoldingRangeRequestParams(new TextDocumentIdentifier()));
+        PlatformTestUtil.waitWithEventsDispatching("the language server must send the folding ranges",
+                foldingRanges::isDone, SERVER_START_TIMEOUT_SECONDS);
 
         EditorTestUtil.buildInitialFoldingsInBackground(editor);
         FoldingModel foldingModel = editor.getFoldingModel();
