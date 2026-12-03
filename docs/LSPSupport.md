@@ -16,6 +16,12 @@ trace of a language server follows its Trace setting in the LSP console, as VS C
 `$/setTrace` sends it again when it changes. The `$/logTrace` of the language server shows in the `Logs` tab of its LSP
 console, as `[Trace - HH:mm:ss] message`, with its `verbose` details on the lines below.
 
+A language server can register a language feature dynamically with
+[client/registerCapability](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#client_registerCapability),
+for the documents of its `documentSelector`. A document filter selects a document by its language, its URI scheme or a
+pattern. A glob pattern matches the whole path of the file. A `RelativePattern` (LSP 3.18) matches the path of a file
+under its `baseUri`, a workspace folder or a URI, relative to that base, and no file outside it.
+
 ## Text Document Synchronization
 
 Current state of [Text Document Synchronization](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_synchronization) support:

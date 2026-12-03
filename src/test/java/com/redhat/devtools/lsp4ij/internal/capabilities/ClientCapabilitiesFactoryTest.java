@@ -90,6 +90,11 @@ class ClientCapabilitiesFactoryTest {
     }
 
     @Test
+    void relativePatternsOfDocumentFiltersAreAnnounced() {
+        assertTrue(CAPABILITIES.getTextDocument().getFilters().getRelativePatternSupport());
+    }
+
+    @Test
     void theResolveOfTheCommandOfACodeLensIsAnnounced() {
         assertEquals(List.of("command"),
                 CAPABILITIES.getTextDocument().getCodeLens().getResolveSupport().getProperties());

@@ -131,6 +131,11 @@ public class ClientCapabilitiesFactory {
     private static @NotNull TextDocumentClientCapabilities getTextDocumentClientCapabilities() {
         final var textDocumentClientCapabilities = new TextDocumentClientCapabilities();
 
+        // A document filter of a dynamic registration with a RelativePattern (LSP 3.18), see ExtendedDocumentSelector
+        final var filtersCapabilities = new FiltersCapabilities();
+        filtersCapabilities.setRelativePatternSupport(Boolean.TRUE);
+        textDocumentClientCapabilities.setFilters(filtersCapabilities);
+
         // Support for 'textDocument/publishDiagnostics'
         final var publishDiagnosticsCapabilities = new PublishDiagnosticsCapabilities();
         publishDiagnosticsCapabilities.setDataSupport(Boolean.TRUE);

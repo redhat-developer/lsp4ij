@@ -15,7 +15,6 @@ import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiFile;
 import com.redhat.devtools.lsp4ij.LSPIJUtils;
 import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures;
-import com.redhat.devtools.lsp4ij.features.files.PathPatternMatcher;
 import com.redhat.devtools.lsp4ij.internal.VirtualFileCancelChecker;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.internal.editor.EditorFeatureManager;
@@ -138,8 +137,7 @@ public abstract class TextDocumentServerCapabilityRegistry<T extends TextDocumen
             for (var filter : filters) {
                 boolean hasLanguage = !StringUtils.isEmpty(filter.getLanguage());
                 boolean hasScheme = !StringUtils.isEmpty(filter.getScheme());
-                var pattern = filter.getPattern();
-                boolean hasPattern = pattern != null && (pattern.isLeft() ? !StringUtils.isEmpty(pattern.getLeft()) : true);
+                boolean hasPattern = filter.hasPattern();
 
                 boolean matchDocumentSelector = false;
                 // Matches language?
@@ -171,11 +169,11 @@ public abstract class TextDocumentServerCapabilityRegistry<T extends TextDocumen
 
                         // Matches pattern?
                         if (hasPattern) {
-                            PathPatternMatcher patternMatcher = filter.getPathPattern();
                             if (fileUri == null) {
                                 fileUri = file != null ? clientFeatures.getFileUri(file) : clientFeatures.getFileUri(LSPIJUtils.getFile(psiFile));
                             }
-                            matchDocumentSelector = patternMatcher.matches(fileUri);
+                            // A glob pattern matches the whole path, a relative pattern the path under its base
+                            matchDocumentSelector = fileUri != null && filter.matchesPattern(fileUri);
                         }
                     }
                 }
