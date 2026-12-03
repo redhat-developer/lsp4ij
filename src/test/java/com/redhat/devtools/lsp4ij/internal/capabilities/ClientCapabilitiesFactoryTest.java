@@ -68,6 +68,11 @@ class ClientCapabilitiesFactoryTest {
     }
 
     @Test
+    void theApplyKindOfACompletionListIsAnnounced() {
+        assertTrue(CAPABILITIES.getTextDocument().getCompletion().getCompletionList().getApplyKindSupport());
+    }
+
+    @Test
     void theContextOfSignatureHelpIsAnnounced() {
         assertTrue(CAPABILITIES.getTextDocument().getSignatureHelp().getContextSupport());
     }
