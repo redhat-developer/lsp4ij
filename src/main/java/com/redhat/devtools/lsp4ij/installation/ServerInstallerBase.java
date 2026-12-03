@@ -64,6 +64,13 @@ public abstract class ServerInstallerBase implements ServerInstaller {
     private volatile boolean installingAfterFailedCheck;
 
     /**
+     * The installation which runs in a background task, and the progress indicator of that task, which a reset cancels:
+     * the next installation, as a reinstall, then doesn't run beside it (#1958).
+     */
+    private @Nullable CompletableFuture<ServerInstallationStatus> runningInstallation;
+    private @Nullable ProgressIndicator runningIndicator;
+
+    /**
      * The answer to the question which asks the user whether to install the server, while it waits for it (#1958).
      */
     private volatile @Nullable CompletableFuture<Boolean> pendingQuestion;
@@ -110,10 +117,13 @@ public abstract class ServerInstallerBase implements ServerInstaller {
             // Server is already installed, return completed future
             return INSTALLED_FUTURE;
         }
-        if (installFuture == null || !isInstallFutureInitialized()) {
-            installFuture = createInstallFuture(context);
+        var future = installFuture;
+        if (future != null && isInstallFutureInitialized()) {
+            return future;
         }
-        return installFuture;
+        // Which sets the installation under the monitor of this installer, before its task: an assignment here, once a
+        // task which ran in this thread ended, as in the tests, would bring back an installation which a reset ended
+        return createInstallFuture(context);
     }
 
     @Override
@@ -189,9 +199,13 @@ public abstract class ServerInstallerBase implements ServerInstaller {
                                  @NotNull InstallationPart part) {
         ProgressManager.getInstance().run(new Task.Backgroundable(getProject(), getInstallationTaskTitle(), canBeCancelled()) {
             @Override
-            public void run(@NotNull ProgressIndicator indicator) {
+            public void run(@NotNull ProgressIndicator taskIndicator) {
+                if (!startRunning(installFuture, taskIndicator)) {
+                    // A reset withdrew the installation before its task started
+                    return;
+                }
                 try {
-                    indicator = new PrintableProgressIndicator(indicator) {
+                    var indicator = new PrintableProgressIndicator(taskIndicator) {
                         @Override
                         protected void printProgress(@NotNull String progressMessage) {
                             getConsoleProviders()
@@ -206,6 +220,8 @@ public abstract class ServerInstallerBase implements ServerInstaller {
                 } catch (Throwable e) {
                     updateStatus(ServerInstallationStatus.NOT_INSTALLED);
                     installFuture.completeExceptionally(e);
+                } finally {
+                    stopRunning(installFuture);
                 }
             }
         });
@@ -226,6 +242,8 @@ public abstract class ServerInstallerBase implements ServerInstaller {
     private void installServer(@NotNull ServerInstallationContext context,
                                @NotNull CompletableFuture<ServerInstallationStatus> installFuture,
                                @NotNull ProgressIndicator indicator) throws Exception {
+        // Unless a reset cancelled the installation
+        ProgressManager.checkCanceled();
         // Installing the server
         progressInstallingServer(indicator);
         updateStatus(ServerInstallationStatus.INSTALLING);
@@ -289,12 +307,8 @@ public abstract class ServerInstallerBase implements ServerInstaller {
                 }
             }
             if (installNow) {
-                runInBackground(installFuture, indicator -> {
-                    // Unless a reset came since the answer
-                    if (!isWithdrawn(installFuture)) {
-                        installServer(context, installFuture, indicator);
-                    }
-                });
+                // Unless a reset came since the answer, see runInBackground
+                runInBackground(installFuture, indicator -> installServer(context, installFuture, indicator));
             } else if (notInstalled == null) {
                 // Withdrawn
                 CancellationSupport.cancel(installFuture);
@@ -315,6 +329,15 @@ public abstract class ServerInstallerBase implements ServerInstaller {
 
     private void markAsInstalled(@NotNull ServerInstallationContext context,
                                  @NotNull CompletableFuture<ServerInstallationStatus> installFuture) {
+        synchronized (this) {
+            if (isWithdrawn(installFuture)) {
+                // A reset came at its end: the next installation says whether the server is installed
+                return;
+            }
+            // Installed: a reset from now on no longer cancels its task, which only ends, and whose thread may run the
+            // task of the next installation, as in the tests
+            stopRunning(installFuture);
+        }
         updateStatus(ServerInstallationStatus.INSTALLED);
         var afterCode = getAfterCode(context);
         if (afterCode != null) {
@@ -368,24 +391,56 @@ public abstract class ServerInstallerBase implements ServerInstaller {
 
     /**
      * Resets the installation status to {@link ServerInstallationStatus#NOT_INSTALLED}.
-     * This method can be used to re-initiate the installation process if needed. It forgets that the user answered
-     * Not now to the question which asks whether to install the server, so that the next check of the installation at
-     * the start of the server asks again, and it withdraws that question while it waits for an answer, as when the user
-     * installs the server meanwhile: the installation which waited for the answer ends, cancelled (#1958).
+     * This method can be used to re-initiate the installation process if needed. The current installation ends,
+     * cancelled, so that the next one, as a reinstall, doesn't run beside it (#1958): the question which asks the user
+     * whether to install the server is withdrawn while it waits for an answer, and the task of an installation which
+     * runs is cancelled, which stops it at its next check of the cancellation. It also forgets that the user answered
+     * Not now to that question, so that the next check of the installation at the start of the server asks again.
      */
     @Override
     public synchronized void reset() {
         var question = pendingQuestion;
         var future = installFuture;
+        // The task of an installation which ended may still be running its last lines: only one which runs is cancelled
+        var indicator = future != null && !future.isDone() && future == runningInstallation ? runningIndicator : null;
         pendingQuestion = null;
         declined = null;
         status = ServerInstallationStatus.NOT_INSTALLED;
         installFuture = null;
+        if (future != null && !future.isDone()) {
+            CancellationSupport.cancel(future);
+        }
         if (question != null) {
-            if (future != null) {
-                CancellationSupport.cancel(future);
-            }
             question.cancel(true);
+        }
+        if (indicator != null) {
+            indicator.cancel();
+        }
+    }
+
+    /**
+     * Records that the task of the given installation runs, with the given progress indicator, which a reset cancels,
+     * unless a reset withdrew the installation already.
+     *
+     * @return true if the task may run, and false if a reset withdrew its installation.
+     */
+    private synchronized boolean startRunning(@NotNull CompletableFuture<ServerInstallationStatus> installFuture,
+                                              @NotNull ProgressIndicator indicator) {
+        if (isWithdrawn(installFuture)) {
+            return false;
+        }
+        runningInstallation = installFuture;
+        runningIndicator = indicator;
+        return true;
+    }
+
+    /**
+     * Records that the task of the given installation ended.
+     */
+    private synchronized void stopRunning(@NotNull CompletableFuture<ServerInstallationStatus> installFuture) {
+        if (runningInstallation == installFuture) {
+            runningInstallation = null;
+            runningIndicator = null;
         }
     }
 

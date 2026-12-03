@@ -13,10 +13,13 @@ package com.redhat.devtools.lsp4ij.installation;
 import com.intellij.notification.Notification;
 import com.intellij.notification.Notifications;
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.progress.ProcessCanceledException;
+import com.intellij.openapi.progress.util.ProgressIndicatorUtils;
 import com.intellij.openapi.util.SystemInfo;
 import com.intellij.testFramework.LightVirtualFile;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
+import com.intellij.util.concurrency.AppExecutorUtil;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServerManager;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
@@ -38,11 +41,14 @@ import java.util.Map;
 import java.util.Queue;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CopyOnWriteArraySet;
 import java.util.concurrent.ExecutionException;
+import java.util.function.Function;
 
 /**
  * An installer which installs its language server into the user's environment outside LSP4IJ, as its
@@ -70,6 +76,10 @@ public class GlobalInstallerQuestionTest extends BasePlatformTestCase {
     // The notifications of the IDE and of the project
     private final Set<Notification> notifications = new CopyOnWriteArraySet<>();
     private volatile boolean checkPasses;
+    // The first run of a "slow" task waits until it is cancelled: whether it started, and whether it was cancelled
+    private final CompletableFuture<Void> slowRunStarted = new CompletableFuture<>();
+    private final CompletableFuture<Void> slowRunCancelled = new CompletableFuture<>();
+    private final List<UserDefinedLanguageServerDefinition> otherDefinitions = new CopyOnWriteArrayList<>();
 
     private UserDefinedLanguageServerDefinition definition;
 
@@ -82,6 +92,14 @@ public class GlobalInstallerQuestionTest extends BasePlatformTestCase {
                 @Override
                 public boolean run(@NotNull InstallerContext context) {
                     runs.add(name);
+                    if ("slow".equals(name) && slowRunStarted.complete(null)) {
+                        try {
+                            ProgressIndicatorUtils.awaitWithCheckCanceled(new CompletableFuture<Void>(), context.getProgressIndicator());
+                        } catch (ProcessCanceledException e) {
+                            slowRunCancelled.complete(null);
+                            throw e;
+                        }
+                    }
                     return !"check".equals(name) || checkPasses;
                 }
             };
@@ -110,6 +128,7 @@ public class GlobalInstallerQuestionTest extends BasePlatformTestCase {
     protected void tearDown() throws Exception {
         try {
             LanguageServersRegistry.getInstance().removeServerDefinition(getProject(), definition);
+            otherDefinitions.forEach(other -> LanguageServersRegistry.getInstance().removeServerDefinition(getProject(), other));
             ServerInstallerManager.getInstance().unregisterFactory(TASK);
         } catch (Throwable e) {
             addSuppressedException(e);
@@ -272,6 +291,28 @@ public class GlobalInstallerQuestionTest extends BasePlatformTestCase {
         assertEquals("Install doesn't install the server beside the installation after the reset", List.of("check"), runs);
     }
 
+    public void testAResetWhileTheServerInstallsCancelsThatInstallationAndTheNextOneRunsAlone() throws Exception {
+        var slow = addDefinition(false, "slow");
+        otherDefinitions.add(slow);
+        var installer = new UserDefinedLanguageServerInstaller(slow);
+        var first = installFromAPooledThread(installer);
+        PlatformTestUtil.waitWithEventsDispatching("The installation must run", slowRunStarted::isDone, TIMEOUT);
+
+        // As Install if Needed and Reinstall do
+        installer.reset();
+
+        try {
+            end(first).join();
+            fail("The installation which runs must end, cancelled");
+        } catch (CompletionException e) {
+            assertInstanceOf(e.getCause(), CancellationException.class);
+        }
+        PlatformTestUtil.waitWithEventsDispatching("Its task must stop", slowRunCancelled::isDone, TIMEOUT);
+        var second = end(installFromAPooledThread(installer));
+        assertEquals(ServerInstallationStatus.INSTALLED, second.get());
+        assertEquals("The next installation runs alone", List.of("check", "slow", "check", "slow"), runs);
+    }
+
     public void testNotNowSaysThatTheLanguageServerIsNotInstalledAndItDoesNotStartUntilARestartAsksAgain() {
         var languageServer = LanguageServiceAccessor.getInstance(getProject()).forceCreateServer(definition);
         var installer = definition.getServerInstaller();
@@ -373,12 +414,29 @@ public class GlobalInstallerQuestionTest extends BasePlatformTestCase {
                 .toList();
     }
 
+    /**
+     * Starts the installation of the given installer from a pooled thread, as Install if Needed does: started from the
+     * EDT, the task of the installation would run there, until it ends, in a test.
+     */
+    private static @NotNull CompletableFuture<ServerInstallationStatus> installFromAPooledThread(@NotNull ServerInstaller installer) {
+        return CompletableFuture.supplyAsync(() -> installer.checkInstallation(new ServerInstallationContext()),
+                        AppExecutorUtil.getAppExecutorService())
+                .thenCompose(Function.identity());
+    }
+
     private static @NotNull CompletableFuture<ServerInstallationStatus> end(@NotNull CompletableFuture<ServerInstallationStatus> installation) {
         PlatformTestUtil.waitWithEventsDispatching("The installation must end", installation::isDone, TIMEOUT);
         return installation;
     }
 
     private @NotNull UserDefinedLanguageServerDefinition addDefinition(boolean global) {
+        return addDefinition(global, "run");
+    }
+
+    /**
+     * Adds a language server whose installer has the given scope, and runs a task of the given name.
+     */
+    private @NotNull UserDefinedLanguageServerDefinition addDefinition(boolean global, @NotNull String runTask) {
         var serverDefinition = new UserDefinedLanguageServerDefinition(UUID.randomUUID().toString(),
                 null,
                 SERVER_NAME,
@@ -394,7 +452,7 @@ public class GlobalInstallerQuestionTest extends BasePlatformTestCase {
                 null,
                 null,
                 null,
-                installer(global),
+                installer(global, runTask),
                 null);
         // As a language server created from a template, whose settings say that its installation wasn't done
         LanguageServersRegistry.getInstance().addServerDefinition(getProject(), serverDefinition,
@@ -402,15 +460,15 @@ public class GlobalInstallerQuestionTest extends BasePlatformTestCase {
         return serverDefinition;
     }
 
-    private static @NotNull String installer(boolean global) {
+    private static @NotNull String installer(boolean global, @NotNull String runTask) {
         return """
                 {
                   "name": "Test server",
                   %s
                   "executeOnStartServer": false,
                   "check": {"%s": {"name": "check"}},
-                  "run": {"%s": {"name": "run"}}
-                }""".formatted(global ? "\"scope\": \"global\"," : "", TASK, TASK);
+                  "run": {"%s": {"name": "%s"}}
+                }""".formatted(global ? "\"scope\": \"global\"," : "", TASK, TASK, runTask);
     }
 
     /**
