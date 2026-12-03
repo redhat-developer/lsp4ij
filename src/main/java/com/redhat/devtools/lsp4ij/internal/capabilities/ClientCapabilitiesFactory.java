@@ -146,6 +146,7 @@ public class ClientCapabilitiesFactory {
         final var diagnosticCapabilities = new DiagnosticCapabilities();
         diagnosticCapabilities.setDynamicRegistration(Boolean.TRUE);
         diagnosticCapabilities.setRelatedDocumentSupport(Boolean.TRUE);
+        diagnosticCapabilities.setMarkupMessageSupport(Boolean.TRUE);
         textDocumentClientCapabilities.setDiagnostic(diagnosticCapabilities);
 
         // Code Action support

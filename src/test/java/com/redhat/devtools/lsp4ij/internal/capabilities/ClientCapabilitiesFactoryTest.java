@@ -103,4 +103,9 @@ class ClientCapabilitiesFactoryTest {
                 .getValueSet();
         assertTrue(kinds.contains(CodeActionKind.RefactorMove));
     }
+
+    @Test
+    void markupMessagesInDiagnosticsAreAnnounced() {
+        assertTrue(CAPABILITIES.getTextDocument().getDiagnostic().getMarkupMessageSupport());
+    }
 }
