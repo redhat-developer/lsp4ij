@@ -168,6 +168,8 @@ public class ClientCapabilitiesFactory {
         codeAction.setHonorsChangeAnnotations(Boolean.TRUE);
         // The documentation of a kind of code actions (LSP 3.18) is a "Learn more" entry, see LSPCodeActionFeature
         codeAction.setDocumentationSupport(Boolean.TRUE);
+        // The text of a code action that an LLM generated (LSP 3.18) is marked, see LSPCodeActionFeature#getText
+        codeAction.setTagSupport(new CodeActionTagSupportCapabilities(List.of(CodeActionTag.LLMGenerated)));
         textDocumentClientCapabilities.setCodeAction(codeAction);
 
         // Code Lens support
