@@ -18,8 +18,10 @@ console, as `[Trace - HH:mm:ss] message`, with its `verbose` details on the line
 
 A language server can register a language feature dynamically with
 [client/registerCapability](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#client_registerCapability),
-for the documents of its `documentSelector`. A document filter selects a document by its language, its URI scheme or a
-pattern. A glob pattern matches the whole path of the file. A `RelativePattern` (LSP 3.18) matches the path of a file
+for the documents of its `documentSelector`, those that one of its document filters selects. A document filter selects a
+document by its language, its URI scheme and a pattern: the document must match each of them that the filter sets. When
+the language server mapping gives no language id, the language of a filter doesn't exclude a document, as before
+LSP4IJ 0.7.0. A glob pattern matches the whole path of the file. A `RelativePattern` (LSP 3.18) matches the path of a file
 under its `baseUri`, a workspace folder or a URI, relative to that base, and no file outside it.
 
 ## Text Document Synchronization

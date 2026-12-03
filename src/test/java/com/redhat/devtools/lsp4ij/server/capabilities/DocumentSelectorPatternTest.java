@@ -10,43 +10,21 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.server.capabilities;
 
-import com.intellij.psi.PsiFile;
-import com.intellij.testFramework.PlatformTestUtil;
 import com.redhat.devtools.lsp4ij.LSPIJUtils;
-import com.redhat.devtools.lsp4ij.client.features.LSPSelectionRangeFeature;
-import com.redhat.devtools.lsp4ij.fixtures.LSPCodeInsightFixtureTestCase;
-import com.redhat.devtools.lsp4ij.mock.MockLanguageServer;
 import org.eclipse.lsp4j.DocumentFilter;
-import org.eclipse.lsp4j.Registration;
-import org.eclipse.lsp4j.RegistrationParams;
 import org.eclipse.lsp4j.RelativePattern;
-import org.eclipse.lsp4j.SelectionRangeRegistrationOptions;
 import org.eclipse.lsp4j.WorkspaceFolder;
 import org.eclipse.lsp4j.jsonrpc.messages.Either;
-
-import java.util.List;
-import java.util.concurrent.CompletableFuture;
 
 /**
  * A dynamic registration is for the files that the patterns of its document selector match: a relative pattern (LSP
  * 3.18) matches the path of a file under its base, a workspace folder or a URI, relative to that base, and a glob
- * pattern the whole path of a file.
+ * pattern the whole path of a file. The mapping of the files gives no language id.
  */
-public class DocumentSelectorPatternTest extends LSPCodeInsightFixtureTestCase {
+public class DocumentSelectorPatternTest extends DocumentSelectorFixtureTestCase {
 
     public DocumentSelectorPatternTest() {
-        super("*.foo");
-    }
-
-    @Override
-    protected void setUp() throws Exception {
-        super.setUp();
-        // No static selection range provider, so that only the dynamic registration of the test enables selection ranges
-        MockLanguageServer.reset(() -> {
-            var capabilities = MockLanguageServer.defaultServerCapabilities();
-            capabilities.setSelectionRangeProvider((Either<Boolean, SelectionRangeRegistrationOptions>) null);
-            return capabilities;
-        });
+        super(null);
     }
 
     public void testARelativePatternWithABaseUriMatchesTheFilesUnderItsBase() throws Exception {
@@ -93,28 +71,18 @@ public class DocumentSelectorPatternTest extends LSPCodeInsightFixtureTestCase {
                 feature.isSelectionRangeSupported(outside));
     }
 
-    private static LSPSelectionRangeFeature selectionRangeFeature(PsiFile file) {
-        var feature = awaitLanguageServers(file).get(0).getClientFeatures().getSelectionRangeFeature();
-        assertFalse("a server without a selection range provider must not support selection ranges",
-                feature.isSelectionRangeSupported(file));
-        return feature;
-    }
+    public void testWithoutALanguageIdTheSchemeAndThePatternOfAFilterWithALanguageDecide() throws Exception {
+        var inside = myFixture.addFileToProject("src/main.foo", "main");
+        var outside = myFixture.addFileToProject("other/main.foo", "main");
+        var feature = selectionRangeFeature(inside);
 
-    private static void register(DocumentFilter filter) throws Exception {
-        var options = new SelectionRangeRegistrationOptions();
-        options.setDocumentSelector(List.of(filter));
-        var client = MockLanguageServer.INSTANCE.getRemoteProxies().get(0);
-        await(client.registerCapability(new RegistrationParams(List.of(
-                new Registration("selection-range", "textDocument/selectionRange", options)))));
-    }
+        // The mapping gives no language id, so the language doesn't fail the filter, as before LSP4IJ 0.7.0: the scheme
+        // matches both files, and the pattern only the file under its base
+        String base = LSPIJUtils.toUriAsString(inside.getVirtualFile().getParent());
+        register(new DocumentFilter("foo", "file", Either.forRight(new RelativePattern(Either.forRight(base), "*.foo"))));
 
-    private static void awaitSupported(LSPSelectionRangeFeature feature, PsiFile file) {
-        PlatformTestUtil.waitWithEventsDispatching("the registration must enable selection ranges for " + file.getName(),
-                () -> feature.isSelectionRangeSupported(file), IN_MEMORY_TIMEOUT_SECONDS);
-    }
-
-    private static void await(CompletableFuture<?> future) throws Exception {
-        PlatformTestUtil.waitWithEventsDispatching("the client must answer", future::isDone, IN_MEMORY_TIMEOUT_SECONDS);
-        future.get();
+        awaitSupported(feature, inside);
+        assertFalse("the pattern of the filter must not match a file outside its base",
+                feature.isSelectionRangeSupported(outside));
     }
 }
