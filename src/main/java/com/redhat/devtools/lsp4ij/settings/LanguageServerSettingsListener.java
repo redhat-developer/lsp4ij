@@ -36,23 +36,4 @@ public interface LanguageServerSettingsListener {
         }
 
     void handleChanged(@NotNull LanguageServerSettingsListener.LanguageServerSettingsChangedEvent event);
-
-    /**
-     * A language server switched off or on in the settings, as Disable of the LSP Consoles does (#1393). Its other
-     * settings are the same.
-     *
-     * @param languageServerId the language server id.
-     * @param enabled          false if the language server is switched off, true if it is switched on again.
-     */
-    record LanguageServerEnabledChangedEvent(@NotNull String languageServerId, boolean enabled) {
-    }
-
-    /**
-     * Called when a language server is switched off or on in the settings, see
-     * {@link LanguageServerSettings#setLanguageServerEnabled(String, boolean)}. Nothing by default.
-     *
-     * @param event the language server, and whether it is switched on.
-     */
-    default void handleEnabledChanged(@NotNull LanguageServerSettingsListener.LanguageServerEnabledChangedEvent event) {
-    }
 }

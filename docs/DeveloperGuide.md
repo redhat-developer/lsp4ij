@@ -561,8 +561,14 @@ public class MyLanguageServerFactory implements LanguageServerFactory, LanguageS
 
 The user can also switch a language server off in its settings, in all projects or in one project (see
 [Disable a language server](./UserGuide.md#disable-a-language-server)). It is then off whatever `isEnabled` of your
-factory returns, and `LanguageServerManager#start` doesn't start it, until the user switches it on again. Switching it
-off there doesn't call `setEnabled` of your factory.
+factory returns, until the user switches it on again. Switching it off there doesn't call `setEnabled` of your factory;
+switching it on again calls `setEnabled(true, project)`, as `Enable and Start` does, which also undoes a `Stop`.
+
+`LanguageServerManager#start` doesn't start a language server which the user switched off in its settings: it returns
+without doing anything, and logs it. It doesn't throw, also not with `setWillEnable(false)`, and with
+`setWillEnable(true)`, which the options have by default, it doesn't switch the language server on, nor call
+`setEnabled` of your factory. So a start after an installation, as the installers of LSP4IJ make, leaves off a language
+server which the user switched off meanwhile.
 
 ### Start / Stop
 

@@ -31,21 +31,24 @@ import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures;
 import com.redhat.devtools.lsp4ij.client.features.LSPCodeLensFeature;
 import com.redhat.devtools.lsp4ij.fixtures.LSPCodeInsightFixtureTestCase;
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServerDefinition;
+import com.redhat.devtools.lsp4ij.server.StreamConnectionProvider;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Tests "Enabled in all projects" and "Enabled in this project" of the settings of a language server (#1393), which the
  * settings page and the LSP console show: Apply saves them, and stops the language server, or starts it again for the
- * files that it serves.
+ * files that it serves. A language server whose plugin doesn't let the user stop it has both grayed out.
  */
 public class LanguageServerViewEnablementTest extends LSPCodeInsightFixtureTestCase {
 
@@ -55,6 +58,10 @@ public class LanguageServerViewEnablementTest extends LSPCodeInsightFixtureTestC
     private final List<LanguageServerDefinition> definitions = new ArrayList<>();
     private Project project;
     private MockLanguageServerDefinition definition;
+    // Each start of the language server of the definition, which creates its connection
+    private final AtomicInteger starts = new AtomicInteger();
+    // Each time the definition is switched on for the IDE session, which comes before a start
+    private final AtomicInteger switchesOn = new AtomicInteger();
 
     public LanguageServerViewEnablementTest() {
         // The language server of the fixture serves none of the files of the tests
@@ -66,6 +73,20 @@ public class LanguageServerViewEnablementTest extends LSPCodeInsightFixtureTestC
         super.setUp();
         project = myFixture.getProject();
         definition = new MockLanguageServerDefinition(ID, false) {
+            @Override
+            public @NotNull StreamConnectionProvider createConnectionProvider(@NotNull Project project) {
+                starts.incrementAndGet();
+                return super.createConnectionProvider(project);
+            }
+
+            @Override
+            public void setEnabled(boolean enabled, @Nullable Project project) {
+                if (enabled) {
+                    switchesOn.incrementAndGet();
+                }
+                super.setEnabled(enabled, project);
+            }
+
             @Override
             public @NotNull LSPClientFeatures createClientFeatures() {
                 // No code vision asks for the language server of the open file, which would start it on its own: only
@@ -89,6 +110,8 @@ public class LanguageServerViewEnablementTest extends LSPCodeInsightFixtureTestC
             for (var languageServerDefinition : definitions) {
                 LanguageServersRegistry.getInstance().removeServerDefinition(project, languageServerDefinition);
                 GlobalLanguageServerSettings.getInstance().getState().myState.remove(languageServerDefinition.getId());
+                // The settings of the IDE outlive the test
+                DisabledLanguageServers.InAllProjects.getInstance().setDisabled(languageServerDefinition.getId(), false);
             }
         } catch (Throwable e) {
             addSuppressedException(e);
@@ -124,8 +147,8 @@ public class LanguageServerViewEnablementTest extends LSPCodeInsightFixtureTestC
         view.apply();
 
         assertFalse(view.isModified());
-        assertFalse(WorkspaceLanguageServerSettings.getInstance(project).isLanguageServerEnabled(ID));
-        assertTrue(GlobalLanguageServerSettings.getInstance().isLanguageServerEnabled(ID));
+        assertTrue(DisabledLanguageServers.InProject.getInstance(project).isDisabled(ID));
+        assertFalse(DisabledLanguageServers.InAllProjects.getInstance().isDisabled(ID));
         waitUntilStatus(languageServer, ServerStatus.stopped);
         assertFalse(definition.isEnabled(project));
         // A page opened later shows it, and Reset brings it back
@@ -141,7 +164,7 @@ public class LanguageServerViewEnablementTest extends LSPCodeInsightFixtureTestC
         view.apply();
 
         assertFalse(view.isModified());
-        assertTrue(WorkspaceLanguageServerSettings.getInstance(project).isLanguageServerEnabled(ID));
+        assertFalse(DisabledLanguageServers.InProject.getInstance(project).isDisabled(ID));
         // It starts again for the open file that it serves
         waitUntilStatus(languageServer, ServerStatus.started);
     }
@@ -156,8 +179,8 @@ public class LanguageServerViewEnablementTest extends LSPCodeInsightFixtureTestC
         view.apply();
 
         assertFalse(view.isModified());
-        assertFalse(GlobalLanguageServerSettings.getInstance().isLanguageServerEnabled(ID));
-        assertTrue(WorkspaceLanguageServerSettings.getInstance(project).isLanguageServerEnabled(ID));
+        assertTrue(DisabledLanguageServers.InAllProjects.getInstance().isDisabled(ID));
+        assertFalse(DisabledLanguageServers.InProject.getInstance(project).isDisabled(ID));
         waitUntilStatus(languageServer, ServerStatus.stopped);
         assertFalse(createView(definition).isEnabledInAllProjects());
         assertStaysStopped(languageServer);
@@ -165,7 +188,7 @@ public class LanguageServerViewEnablementTest extends LSPCodeInsightFixtureTestC
         view.setEnabledInAllProjects(true);
         view.apply();
 
-        assertTrue(GlobalLanguageServerSettings.getInstance().isLanguageServerEnabled(ID));
+        assertFalse(DisabledLanguageServers.InAllProjects.getInstance().isDisabled(ID));
         waitUntilStatus(languageServer, ServerStatus.started);
     }
 
@@ -176,16 +199,60 @@ public class LanguageServerViewEnablementTest extends LSPCodeInsightFixtureTestC
         view.setEnabledInAllProjects(false);
         view.apply();
         waitUntilStatus(languageServer, ServerStatus.stopped);
+        assertStaysStopped(languageServer);
+        int startsWhenStopped = starts.get();
+        int switchesOnWhenStopped = switchesOn.get();
 
-        // Off in this project, on in all projects: off here all the same
+        // Off in this project, on in all projects: off here all the same, and not even for a moment
         view.setEnabledInAllProjects(true);
         view.setEnabledInThisProject(false);
         view.apply();
 
-        assertTrue(GlobalLanguageServerSettings.getInstance().isLanguageServerEnabled(ID));
-        assertFalse(WorkspaceLanguageServerSettings.getInstance(project).isLanguageServerEnabled(ID));
+        assertFalse(DisabledLanguageServers.InAllProjects.getInstance().isDisabled(ID));
+        assertTrue(DisabledLanguageServers.InProject.getInstance(project).isDisabled(ID));
         assertFalse(definition.isEnabled(project));
         assertStaysStopped(languageServer);
+        assertEquals("the language server must not start", startsWhenStopped, starts.get());
+        assertEquals("the language server must not be switched on", switchesOnWhenStopped, switchesOn.get());
+
+        // And the other way round
+        view.setEnabledInAllProjects(false);
+        view.setEnabledInThisProject(true);
+        view.apply();
+
+        assertTrue(DisabledLanguageServers.InAllProjects.getInstance().isDisabled(ID));
+        assertFalse(DisabledLanguageServers.InProject.getInstance(project).isDisabled(ID));
+        assertStaysStopped(languageServer);
+        assertEquals("the language server must not start", startsWhenStopped, starts.get());
+        assertEquals("the language server must not be switched on", switchesOnWhenStopped, switchesOn.get());
+    }
+
+    public void testThePageOfALanguageServerWhosePluginDoesNotLetTheUserStopItGraysBothOut() {
+        var unstoppable = addDefinition(new MockLanguageServerDefinition("unstoppable-server", false) {
+            @Override
+            public @NotNull LSPClientFeatures createClientFeatures() {
+                return new LSPClientFeatures() {
+                    @Override
+                    public boolean canStopServerByUser() {
+                        return false;
+                    }
+                };
+            }
+        }, List.of());
+
+        var unstoppableBoxes = enablementCheckBoxes(createView(unstoppable));
+        var stoppableBoxes = enablementCheckBoxes(createView(definition));
+
+        String tooltip = LanguageServerBundle.message("language.server.enabled.cannot.stop.tooltip");
+        for (var checkBox : unstoppableBoxes) {
+            assertFalse(checkBox.getText() + " must be grayed out", checkBox.isEnabled());
+            assertTrue(checkBox.isSelected());
+            assertEquals(tooltip, checkBox.getToolTipText());
+        }
+        for (var checkBox : stoppableBoxes) {
+            assertTrue(checkBox.isEnabled());
+            assertFalse(tooltip.equals(checkBox.getToolTipText()));
+        }
     }
 
     public void testThePageOfAUserDefinedLanguageServerSwitchesItOff() throws ConfigurationException {
@@ -197,8 +264,8 @@ public class LanguageServerViewEnablementTest extends LSPCodeInsightFixtureTestC
         view.apply();
 
         assertFalse(view.isModified());
-        assertFalse(WorkspaceLanguageServerSettings.getInstance(project).isLanguageServerEnabled(userDefined.getId()));
-        assertFalse(GlobalLanguageServerSettings.getInstance().isLanguageServerEnabled(userDefined.getId()));
+        assertTrue(DisabledLanguageServers.InProject.getInstance(project).isDisabled(userDefined.getId()));
+        assertTrue(DisabledLanguageServers.InAllProjects.getInstance().isDisabled(userDefined.getId()));
         assertFalse(userDefined.isEnabled(project));
     }
 
@@ -207,6 +274,19 @@ public class LanguageServerViewEnablementTest extends LSPCodeInsightFixtureTestC
         LanguageServersRegistry.getInstance().addServerDefinition(project, languageServerDefinition, mappings);
         definitions.add(languageServerDefinition);
         return languageServerDefinition;
+    }
+
+    /**
+     * Returns "Enabled in all projects" and "Enabled in this project" of the given page.
+     */
+    private static @NotNull List<JBCheckBox> enablementCheckBoxes(@NotNull LanguageServerView view) {
+        var texts = List.of(LanguageServerBundle.message("language.server.enabled.in.all.projects"),
+                LanguageServerBundle.message("language.server.enabled.in.this.project"));
+        var checkBoxes = UIUtil.findComponentsOfType(view.getComponent(), JBCheckBox.class).stream()
+                .filter(checkBox -> texts.contains(checkBox.getText()))
+                .toList();
+        assertSize(2, checkBoxes);
+        return checkBoxes;
     }
 
     /**
@@ -234,6 +314,8 @@ public class LanguageServerViewEnablementTest extends LSPCodeInsightFixtureTestC
      * of the editor features of its open file, which asks for it: only switching it on again starts it then.
      */
     private static void assertStaysStopped(@NotNull LanguageServerWrapper languageServer) {
+        // A stop of a language server which is stopped already goes through stopping, and ends on a pooled thread
+        waitUntilStatus(languageServer, ServerStatus.stopped);
         NonBlockingReadActionImpl.waitForAsyncTaskCompletion();
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
         NonBlockingReadActionImpl.waitForAsyncTaskCompletion();

@@ -190,54 +190,6 @@ public abstract class LanguageServerSettings implements PersistentStateComponent
         return null;
     }
 
-    /**
-     * Returns false if the language server with the given id is switched off in these settings, in all projects for the
-     * application settings, or in the project for the settings of a project, and true otherwise. A map lookup, as this is
-     * read on each check of the language server definition, see {@link LanguageServerEnablement}.
-     *
-     * @param languageServerId the language server id.
-     * @return false if the language server is switched off in these settings, and true otherwise.
-     */
-    public boolean isLanguageServerEnabled(@NotNull String languageServerId) {
-        LanguageServerDefinitionSettings settings = getLanguageServerSettings(languageServerId);
-        return settings == null || settings.isEnabled();
-    }
-
-    /**
-     * Switches the language server with the given id on or off in these settings, and notifies the listeners with
-     * {@link LanguageServerSettingsListener#handleEnabledChanged} when that changes them.
-     * This doesn't start or stop the language server, see {@link LanguageServerEnablement#setEnabled}.
-     *
-     * @param languageServerId the language server id.
-     * @param enabled          false to switch it off, true to switch it on.
-     * @return true if the settings changed, and false if they already said so.
-     */
-    public boolean setLanguageServerEnabled(@NotNull String languageServerId, boolean enabled) {
-        LanguageServerDefinitionSettings settings = getLanguageServerSettings(languageServerId);
-        if (settings == null) {
-            if (enabled) {
-                // A language server without settings is switched on
-                return false;
-            }
-            settings = new LanguageServerDefinitionSettings();
-            settings.setEnabled(false);
-            myState.myState.put(languageServerId, settings);
-        } else if (settings.isEnabled() == enabled) {
-            return false;
-        } else {
-            settings.setEnabled(enabled);
-        }
-        var event = new LanguageServerSettingsListener.LanguageServerEnabledChangedEvent(languageServerId, enabled);
-        for (LanguageServerSettingsListener listener : this.listeners) {
-            try {
-                listener.handleEnabledChanged(event);
-            } catch (Exception e) {
-                LOGGER.error("Error while the language server '{}' was switched on or off", languageServerId, e);
-            }
-        }
-        return true;
-    }
-
     @Nullable
     private LanguageServerSettingsListener.LanguageServerSettingsChangedEvent handleChanged(
             String languageServerId,
@@ -382,9 +334,6 @@ public abstract class LanguageServerSettings implements PersistentStateComponent
         private ErrorReportingKind errorReportingKind;
 
         private String workspaceFolderStrategyConfiguration;
-
-        // Switched on unless the user switches it off, and so written only when it is off
-        private boolean enabled = true;
 
         public String getConfigurationContent() {
             return configurationContent;
@@ -535,26 +484,6 @@ public abstract class LanguageServerSettings implements PersistentStateComponent
         public LanguageServerDefinitionSettings setWorkspaceFolderStrategyConfiguration(String workspaceFolderStrategyConfiguration) {
             this.workspaceFolderStrategyConfiguration = workspaceFolderStrategyConfiguration;
             return this;
-        }
-
-        /**
-         * Returns false if the user switched the language server off in the scope of these settings: all projects for
-         * the application settings, the project for the settings of a project.
-         *
-         * @return false if the language server is switched off in the scope of these settings, and true otherwise.
-         */
-        public boolean isEnabled() {
-            return enabled;
-        }
-
-        /**
-         * Switches the language server on or off in the scope of these settings, without telling the listeners of the
-         * settings, see {@link LanguageServerSettings#setLanguageServerEnabled(String, boolean)}.
-         *
-         * @param enabled false to switch the language server off, true to switch it on.
-         */
-        public void setEnabled(boolean enabled) {
-            this.enabled = enabled;
         }
 
     }

@@ -1128,9 +1128,11 @@
         <projectService
                 id="com.redhat.devtools.lsp4ij.settings.ProjectLanguageServerSettings"
                 serviceImplementation="com.redhat.devtools.lsp4ij.settings.ProjectLanguageServerSettings"/>
+        <!-- The language servers which the user disabled, in one project and in all projects -->
         <projectService
-                id="com.redhat.devtools.lsp4ij.settings.WorkspaceLanguageServerSettings"
-                serviceImplementation="com.redhat.devtools.lsp4ij.settings.WorkspaceLanguageServerSettings"/>
+                serviceImplementation="com.redhat.devtools.lsp4ij.settings.DisabledLanguageServers$InProject"/>
+        <applicationService
+                serviceImplementation="com.redhat.devtools.lsp4ij.settings.DisabledLanguageServers$InAllProjects"/>
         <applicationService
                 id="com.redhat.devtools.lsp4ij.settings.GlobalLanguageServerSettings"
                 serviceImplementation="com.redhat.devtools.lsp4ij.settings.GlobalLanguageServerSettings"/>

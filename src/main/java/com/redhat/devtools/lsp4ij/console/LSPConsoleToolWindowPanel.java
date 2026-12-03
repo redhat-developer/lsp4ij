@@ -38,6 +38,7 @@ import com.intellij.ui.components.JBPanel;
 import com.intellij.ui.components.JBScrollPane;
 import com.intellij.ui.components.JBTabbedPane;
 import com.intellij.util.concurrency.AppExecutorUtil;
+import com.intellij.util.messages.MessageBusConnection;
 import com.intellij.util.ui.JBUI;
 import com.redhat.devtools.lsp4ij.LSP4IJWebsiteUrlConstants;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
@@ -56,7 +57,7 @@ import com.redhat.devtools.lsp4ij.settings.LanguageServerListConfigurable;
 import com.redhat.devtools.lsp4ij.settings.ProjectLanguageServerSettings;
 import com.redhat.devtools.lsp4ij.settings.LanguageServerView;
 import com.redhat.devtools.lsp4ij.settings.LanguageServerSettingsListener;
-import com.redhat.devtools.lsp4ij.settings.WorkspaceLanguageServerSettings;
+import com.redhat.devtools.lsp4ij.settings.LanguageServerEnablementListener;
 import org.eclipse.lsp4j.MessageParams;
 import org.eclipse.lsp4j.MessageType;
 import org.eclipse.lsp4j.WorkspaceFolder;
@@ -267,6 +268,18 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
     @Nullable ConsoleView getLogsConsoleView(@NotNull LanguageServerProcessTreeNode processTreeNode) {
         var consoleOrErrorPanel = consoles.getValue(processTreeNode, true);
         return consoleOrErrorPanel != null ? consoleOrErrorPanel.logsConsoleView : null;
+    }
+
+    /**
+     * Returns the detail view of the given language server node, its settings, which this creates if needed.
+     *
+     * @param serverTreeNode the language server node.
+     * @return the detail view of the given language server node.
+     */
+    @TestOnly
+    @Nullable LanguageServerView getDetailView(@NotNull LanguageServerTreeNode serverTreeNode) {
+        var detailPanel = consoles.getValue(serverTreeNode, true);
+        return detailPanel != null ? detailPanel.detailView : null;
     }
 
     /**
@@ -497,23 +510,12 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
 
     private LanguageServerSettingsListener createSettingsChangeListener(@NotNull LanguageServerDefinition serverDefinition,
                                                                         @NotNull LanguageServerView languageServerView) {
-        return new LanguageServerSettingsListener() {
-
-            @Override
-            public void handleChanged(@NotNull LanguageServerSettingsChangedEvent event) {
-                reload(event.languageServerId());
+        return (event) -> {
+            if (isDisposed()) {
+                return;
             }
-
-            @Override
-            public void handleEnabledChanged(@NotNull LanguageServerEnabledChangedEvent event) {
-                // As Enabled in all projects and Enabled in this project show in the detail
-                reload(event.languageServerId());
-            }
-
-            private void reload(@NotNull String languageServerId) {
-                if (!isDisposed() && languageServerId.equals(serverDefinition.getId())) {
-                    loadDetailPanel(languageServerView);
-                }
+            if (event.languageServerId().equals(serverDefinition.getId())) {
+                loadDetailPanel(languageServerView);
             }
         };
     }
@@ -706,6 +708,7 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
         private static final String NAME_VIEW_CONSOLE = "console";
         private final Set<LanguageServerSettingsListener> settingsChangeListeners = new HashSet<LanguageServerSettingsListener>();
         private final Set<LanguageServerDefinitionListener> serverDefinitionListeners = new HashSet<>();
+        private @Nullable MessageBusConnection enablementConnection;
         private JBTabbedPane tabbedPane;
         private LanguageServerView detailView;
         private ConsoleView tracesConsoleView;
@@ -765,9 +768,20 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
             LanguageServerSettingsListener settingsChangeListener = createSettingsChangeListener(serverDefinition, languageServerView);
             ProjectLanguageServerSettings.getInstance(getProject()).addSettingsListener(settingsChangeListener);
             GlobalLanguageServerSettings.getInstance().addSettingsListener(settingsChangeListener);
-            // And whether it is disabled in this project (#1393)
-            WorkspaceLanguageServerSettings.getInstance(getProject()).addSettingsListener(settingsChangeListener);
             settingsChangeListeners.add(settingsChangeListener);
+
+            // - 3. track whether the user switched it off or on, which shows in two check boxes only: Disable from the
+            // tree keeps the edits of the other fields which aren't applied yet
+            enablementConnection = ApplicationManager.getApplication().getMessageBus().connect(languageServerView);
+            enablementConnection.subscribe(LanguageServerEnablementListener.TOPIC, (languageServerId, scopeProject, enabled) -> {
+                if (languageServerId.equals(serverDefinition.getId()) && (scopeProject == null || scopeProject == project)) {
+                    invokeLaterIfNeeded(() -> {
+                        if (!isDisposed()) {
+                            languageServerView.resetEnablement();
+                        }
+                    });
+                }
+            });
 
             return languageServerView;
         }
@@ -821,10 +835,6 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
                     if (projectSettings != null) {
                         projectSettings.removeSettingsListener(settingsChangeListener);
                     }
-                    var workspaceSettings = WorkspaceLanguageServerSettings.getInstance(project);
-                    if (workspaceSettings != null) {
-                        workspaceSettings.removeSettingsListener(settingsChangeListener);
-                    }
                 }
                 var globalSettings = GlobalLanguageServerSettings.getInstance();
                 if (globalSettings != null) {
@@ -839,6 +849,11 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
                 }
             }
             serverDefinitionListeners.clear();
+            if (enablementConnection != null) {
+                // The detail view, which it is disposed with, stays until the LSP Consoles close
+                enablementConnection.disconnect();
+                enablementConnection = null;
+            }
             super.dispose();
             // Both are registered on the tool window panel, which would keep them until the project closes
             if (tracesConsoleView != null) {

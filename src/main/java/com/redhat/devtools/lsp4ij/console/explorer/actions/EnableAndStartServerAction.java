@@ -54,18 +54,19 @@ public class EnableAndStartServerAction extends TreeAction implements DumbAware 
     }
 
     private static void enableAndStart(@NotNull LanguageServerWrapper languageServer) {
-        // Its settings first, which would keep it off otherwise
-        LanguageServerEnablement.enableInAllScopes(languageServer.getServerDefinition(), languageServer.getProject());
         if (languageServer.isDisposed()) {
+            // Its settings first, which would keep it off otherwise, as the enableAndStart of the notification does
+            LanguageServerEnablement.enableInAllScopes(languageServer.getServerDefinition(), languageServer.getProject());
             RestartServerAction.startTheLanguageServerOfItsRoot(languageServer);
         } else {
+            // Its settings too, as the notification of too many failed starts does
             EnableAndStartLanguageServerAction.enableAndStart(languageServer);
         }
     }
 
     private static void enableAndStart(@NotNull LanguageServerDefinition serverDefinition, @NotNull Project project) {
-        // The definition, which a stop or its settings switched off: the start then switches on the instances which a
-        // stop or too many failed starts switched off, and starts them
+        // The definition, which a stop switched off for the IDE session, as its settings are switched on already: the
+        // start then switches on the instances which a stop or too many failed starts switched off, and starts them
         serverDefinition.setEnabled(true, project);
         LanguageServerManager.getInstance(project).start(serverDefinition, new LanguageServerManager.StartOptions()
                 .setWillEnable(true)

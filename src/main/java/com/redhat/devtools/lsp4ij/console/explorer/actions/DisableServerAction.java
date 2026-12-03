@@ -31,7 +31,10 @@ import javax.swing.tree.TreePath;
  * Switches the language server of the selected node off in its settings, in all projects or in the project of the LSP
  * Consoles, and stops it there: unlike Stop, it stays off after a restart of the IDE, until it is switched on again in
  * its settings or with Enable and Start. The {@code Disable} menu of a language server and of its instances has one
- * action for each scope, each grayed out where the settings already switch the language server off.
+ * action for each scope, each grayed out where its own scope already switches the language server off: In This Project
+ * stays available while the language server is disabled in all projects, so that it stays off in this project once it
+ * is switched on again in all projects. The LSP Consoles leave the menu out for a language server whose plugin doesn't
+ * let the user stop it.
  */
 public abstract class DisableServerAction extends TreeAction implements DumbAware {
 

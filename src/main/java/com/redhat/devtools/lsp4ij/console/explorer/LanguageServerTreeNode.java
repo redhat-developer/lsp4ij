@@ -196,7 +196,8 @@ public class LanguageServerTreeNode extends DefaultMutableTreeNode {
 
     public boolean isEnabled(@Nullable Project project) {
         Project p = project != null ? project : getProject();
-        return p != null && serverDefinition.isEnabled(p);
+        // The settings apart, as its language servers check them, for a definition whose isEnabled doesn't ask them
+        return p != null && !serverDefinition.isDisabledInSettings(p) && serverDefinition.isEnabled(p);
     }
 
     public boolean isEnabled() {
