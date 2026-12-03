@@ -423,6 +423,12 @@ has two ranges: `insert` stops at the caret and `replace` covers the whole word.
 `fooBaz` gives `fooBazBar` when it is accepted with Enter, which inserts it, and `fooBaz` when it is accepted with Tab,
 which replaces the word. An item with a plain `TextEdit` is applied as the language server gave it, with either key.
 
+The defaults of a completion list (`itemDefaults`) apply to each item which doesn't have the value: its edit range, its
+insert text format and mode, its `data` and its commit characters. The `data` and the commit characters of an item
+replace the defaults, unless the `applyKind` of the list (LSP 3.18) asks to merge them: the commit characters are then
+the union of both, and the fields of the item's `data` object replace those of the default `data` object, without
+merging their nested fields. The `completionItem/resolve` of an item sends its merged `data`.
+
 Here is an example with the [Qute language server](https://github.com/redhat-developer/quarkus-ls/tree/master/qute.ls) showing method completion:
 
 ![textDocument/completion](./images/lsp-support/textDocument_completion.png)

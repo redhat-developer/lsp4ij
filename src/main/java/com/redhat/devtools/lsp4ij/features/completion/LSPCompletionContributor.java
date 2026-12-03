@@ -10,6 +10,7 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.features.completion;
 
+import com.google.gson.JsonObject;
 import com.intellij.codeInsight.completion.*;
 import com.intellij.codeInsight.lookup.*;
 import com.intellij.codeInsight.lookup.impl.LookupImpl;
@@ -118,6 +119,7 @@ public class LSPCompletionContributor extends CompletionContributor {
                                     @NotNull CompletionTriggerKind triggerKind,
                                     @NotNull CompletionResultSet result) {
         CompletionItemDefaults itemDefaults = null;
+        CompletionApplyKind applyKind = null;
         List<CompletionItem> items = new ArrayList<>();
         boolean incomplete = false;
         if (completion.isLeft()) {
@@ -125,6 +127,7 @@ public class LSPCompletionContributor extends CompletionContributor {
         } else {
             CompletionList completionList = completion.getRight();
             itemDefaults = completionList.getItemDefaults();
+            applyKind = completionList.getApplyKind();
             items.addAll(completionList.getItems());
             incomplete = completionList.isIncomplete();
         }
@@ -169,7 +172,7 @@ public class LSPCompletionContributor extends CompletionContributor {
             var item = items.get(i);
             ProgressManager.checkCanceled();
             // Update text edit range, commitCharacters, ... with item defaults if needed
-            updateWithItemDefaults(item, itemDefaults);
+            updateWithItemDefaults(item, itemDefaults, applyKind);
             // Create lookup item
             LookupElement lookupItem = completionFeature.createLookupElement(item, context);
             if (lookupItem != null) {
@@ -261,6 +264,22 @@ public class LSPCompletionContributor extends CompletionContributor {
 
     protected void updateWithItemDefaults(@NotNull CompletionItem item,
                                           @Nullable CompletionItemDefaults itemDefaults) {
+        updateWithItemDefaults(item, itemDefaults, null);
+    }
+
+    /**
+     * Updates the given item with the defaults of its completion list, which apply to a value that the item doesn't
+     * have. The data and the commit characters of the item replace the defaults, unless the {@code applyKind} of the
+     * list (LSP 3.18) asks to merge them with the defaults.
+     *
+     * @param item         the completion item.
+     * @param itemDefaults the item defaults of its completion list.
+     * @param applyKind    how the data and the commit characters of the item combine with the defaults, and null to
+     *                     replace them.
+     */
+    protected void updateWithItemDefaults(@NotNull CompletionItem item,
+                                          @Nullable CompletionItemDefaults itemDefaults,
+                                          @Nullable CompletionApplyKind applyKind) {
         if (itemDefaults == null) {
             return;
         }
@@ -282,9 +301,7 @@ public class LSPCompletionContributor extends CompletionContributor {
             }
         }
         // Update data with CompletionItemDefaults if needed
-        if (item.getData() == null) {
-            item.setData(itemDefaults.getData());
-        }
+        item.setData(applyData(item.getData(), itemDefaults.getData(), applyKind != null ? applyKind.getData() : null));
         // Update InsertTextFormat with CompletionItemDefaults if needed
         if (item.getInsertTextFormat() == null) {
             item.setInsertTextFormat(itemDefaults.getInsertTextFormat());
@@ -294,9 +311,47 @@ public class LSPCompletionContributor extends CompletionContributor {
             item.setInsertTextMode(itemDefaults.getInsertTextMode());
         }
         // Update CommitCharacters with CompletionItemDefaults if needed
-        if (item.getCommitCharacters() == null) {
-            item.setCommitCharacters(itemDefaults.getCommitCharacters());
+        item.setCommitCharacters(applyCommitCharacters(item.getCommitCharacters(), itemDefaults.getCommitCharacters(),
+                applyKind != null ? applyKind.getCommitCharacters() : null));
+    }
+
+    /**
+     * Returns the data of an item with the given data, from a completion list with the given default data: the default
+     * data for an item without data, the shallow merge of both, whose fields of the item replace those of the default,
+     * when both are objects and the apply kind is {@link ApplyKind#Merge}, and else the data of the item.
+     */
+    static @Nullable Object applyData(@Nullable Object itemData,
+                                      @Nullable Object defaultData,
+                                      @Nullable ApplyKind applyKind) {
+        if (itemData == null) {
+            return defaultData;
         }
+        if (applyKind == ApplyKind.Merge && defaultData instanceof JsonObject defaults && itemData instanceof JsonObject own) {
+            JsonObject merged = new JsonObject();
+            defaults.entrySet().forEach(field -> merged.add(field.getKey(), field.getValue()));
+            own.entrySet().forEach(field -> merged.add(field.getKey(), field.getValue()));
+            return merged;
+        }
+        return itemData;
+    }
+
+    /**
+     * Returns the commit characters of an item with the given commit characters, from a completion list with the given
+     * default commit characters: the defaults for an item without commit characters, the union of both when the apply
+     * kind is {@link ApplyKind#Merge}, and else the commit characters of the item.
+     */
+    static @Nullable List<String> applyCommitCharacters(@Nullable List<String> itemCommitCharacters,
+                                                        @Nullable List<String> defaultCommitCharacters,
+                                                        @Nullable ApplyKind applyKind) {
+        if (itemCommitCharacters == null) {
+            return defaultCommitCharacters;
+        }
+        if (applyKind == ApplyKind.Merge && defaultCommitCharacters != null) {
+            Set<String> union = new LinkedHashSet<>(defaultCommitCharacters);
+            union.addAll(itemCommitCharacters);
+            return new ArrayList<>(union);
+        }
+        return itemCommitCharacters;
     }
 
     /**

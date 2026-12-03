@@ -216,8 +216,12 @@ public class ClientCapabilitiesFactory {
         completionCapabilities.setContextSupport(Boolean.TRUE);
         // The defaults of a completion list that LSPCompletionContributor applies to its items; not commitCharacters,
         // which LSP4IJ doesn't support yet (#2235)
-        completionCapabilities.setCompletionList(new CompletionListCapabilities(
-                List.of("editRange", "insertTextFormat", "insertTextMode", "data")));
+        var completionListCapabilities = new CompletionListCapabilities(
+                List.of("editRange", "insertTextFormat", "insertTextMode", "data"));
+        // The applyKind of a completion list (LSP 3.18), which merges the data and the commit characters of its items
+        // with its defaults, see LSPCompletionContributor
+        completionListCapabilities.setApplyKindSupport(Boolean.TRUE);
+        completionCapabilities.setCompletionList(completionListCapabilities);
         completionCapabilities.setDynamicRegistration(Boolean.TRUE);
         textDocumentClientCapabilities.setCompletion(completionCapabilities);
 
