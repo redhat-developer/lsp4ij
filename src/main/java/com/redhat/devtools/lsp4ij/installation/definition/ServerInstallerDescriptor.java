@@ -10,11 +10,13 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.installation.definition;
 
+import com.redhat.devtools.lsp4ij.internal.MinLsp4ijVersion;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Describes an installable server by declaring the installer tasks associated with it.
@@ -36,6 +38,9 @@ public class ServerInstallerDescriptor {
     private final @NotNull Map<String, Object> properties;
     private @Nullable InstallerTask check;
     private @Nullable InstallerTask run;
+    private @Nullable String minLsp4ijVersion;
+    // Whether the start of a server reported that this installer needs a newer LSP4IJ
+    private final AtomicBoolean newerLsp4ijReported = new AtomicBoolean();
 
     public ServerInstallerDescriptor(@NotNull String name,
                                      boolean executeOnStartServer,
@@ -80,5 +85,37 @@ public class ServerInstallerDescriptor {
 
     public @NotNull InstallerTaskRegistry getStepActionRegistry() {
         return installerTaskRegistry;
+    }
+
+    /**
+     * Returns the minimum version of LSP4IJ that the {@code installer.json} says, {@code minLsp4ijVersion}, or null
+     * when it says none (#2090).
+     *
+     * @return the minimum version of LSP4IJ of the installer, or null.
+     */
+    public @Nullable String getMinLsp4ijVersion() {
+        return minLsp4ijVersion;
+    }
+
+    public void setMinLsp4ijVersion(@Nullable String minLsp4ijVersion) {
+        this.minLsp4ijVersion = minLsp4ijVersion;
+    }
+
+    /**
+     * Returns the message which refuses the installer when the running LSP4IJ is older than the minimum version that it
+     * says, as it would misread what it doesn't know, or null otherwise, as for an installer without a minimum (#2090).
+     *
+     * @return the message which refuses the installer, or null.
+     */
+    public @Nullable String checkMinLsp4ijVersion() {
+        return MinLsp4ijVersion.check(minLsp4ijVersion, "The installer \"" + name + "\"");
+    }
+
+    /**
+     * Returns true the first time only, so that the start of a server reports once that its installer needs a newer
+     * LSP4IJ.
+     */
+    boolean markNewerLsp4ijReported() {
+        return newerLsp4ijReported.compareAndSet(false, true);
     }
 }
