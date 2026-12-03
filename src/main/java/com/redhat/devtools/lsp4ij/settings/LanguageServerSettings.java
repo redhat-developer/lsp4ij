@@ -345,15 +345,33 @@ public abstract class LanguageServerSettings implements PersistentStateComponent
         }
 
         public Object getLanguageServerConfiguration(@Nullable Project project) {
+            return getLanguageServerConfiguration(project, isExpandConfiguration());
+        }
+
+        /**
+         * Returns the configuration of the language server read from {@link #getConfigurationContent()}, with its
+         * macros, such as {@code $PROJECT_DIR$}, resolved for the given project, and its dotted keys expanded into
+         * nested objects if {@code expandConfiguration} is true. The configuration of a project is read with the
+         * {@link #isExpandConfiguration()} of the settings of all projects, which the settings page edits.
+         *
+         * @param project             the project whose macros are resolved, or null for the default project.
+         * @param expandConfiguration true to expand the dotted keys, such as {@code "a.b": 1}, into nested objects.
+         * @return the configuration, or null if the content is empty or not valid JSON.
+         */
+        public @Nullable Object getLanguageServerConfiguration(@Nullable Project project, boolean expandConfiguration) {
             if (configurationContent != null && !configurationContent.isBlank()) {
                 try {
                     if (configurationContent.contains("$")) {
                         // Resolve magic variables like $PROJECT_DIR$
                         String projectConfigurationContent = CommandUtils.resolveCommandLine(configurationContent, project);
-                        return parseJson(projectConfigurationContent, isExpandConfiguration());
+                        return parseJson(projectConfigurationContent, expandConfiguration);
+                    }
+                    if (expandConfiguration != isExpandConfiguration()) {
+                        // The cached configuration is read with the expandConfiguration of these settings
+                        return parseJson(configurationContent, expandConfiguration);
                     }
                     if (configuration == null) {
-                        configuration = parseJson(configurationContent, isExpandConfiguration());
+                        configuration = parseJson(configurationContent, expandConfiguration);
                     }
                 } catch (Exception e) {
                     warnOnce("configuration", configurationContent, e);

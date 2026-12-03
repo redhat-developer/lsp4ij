@@ -129,6 +129,60 @@ plugin starts it with them when it builds its command with
 A [user-defined language server](./UserDefinedLanguageServer.md#debug-tab) is started by its own command, so its
 `Debug` tab doesn't show them.
 
+### Configuration of a project
+
+The `Configuration` tab of a language server which takes a configuration, as a user-defined language server does,
+holds the JSON which LSP4IJ sends it with `workspace/didChangeConfiguration` and in its replies to
+`workspace/configuration`. `All projects` and `This project`, above its editor, switch it between two configurations:
+
+ * the configuration of all projects, saved in the settings of this IDE;
+ * the configuration of this project, saved in the settings of the project, `.idea/LanguageServersSettings.xml`, which a
+   team that commits `.idea` shares, as VS Code's `.vscode/settings.json`.
+
+The language server gets the configuration of this project merged over the configuration of all projects:
+
+ * two objects are merged key by key, at every level;
+ * any other value of this project, an array or `null` included, replaces the value of all projects;
+ * a key which only one of them has is kept.
+
+For instance, with this configuration for all projects:
+
+```json
+{
+  "server": {"mode": "debug", "paths": ["lib"], "log": {"level": "info"}}
+}
+```
+
+and this one for the project:
+
+```json
+{
+  "server": {"paths": ["$PROJECT_DIR$/modules"], "log": {"file": "server.log"}}
+}
+```
+
+the language server of the project gets:
+
+```json
+{
+  "server": {"mode": "debug", "paths": ["/path/of/the/project/modules"], "log": {"level": "info", "file": "server.log"}}
+}
+```
+
+An empty configuration of the project is none: the language server gets the configuration of all projects. A new
+project starts without a configuration of its own.
+
+Both configurations are read alike: their macros, such as `$PROJECT_DIR$`, are resolved for the project,
+`Expand JSON when configuration is sent to the server` expands the dotted keys of both, and the JSON Schema of the
+configuration, if it has one, checks both. `Apply` of a change of either sends the merged configuration to the
+language servers which run, with `workspace/didChangeConfiguration`; a change of the configuration of a project goes to
+the language servers of that project only. A configuration which isn't valid JSON is not saved, and one which a hand
+edit of the settings file has broken is left out, with a warning in the log.
+
+The configuration of a project keeps its macros, such as `$PROJECT_DIR$` and `$USER_HOME$`, when the project opens
+again, so that the shared file holds them rather than the paths of your computer. A path of the project or of your
+home which you type in full is shown and saved with its macro from then on.
+
 ### Files served twice
 
 IntelliJ IDEA 2026.3 has a language server client of its own, configured in

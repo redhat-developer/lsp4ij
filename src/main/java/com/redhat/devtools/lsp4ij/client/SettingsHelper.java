@@ -106,6 +106,42 @@ public class SettingsHelper {
         return expand(flat);
     }
 
+    /**
+     * Returns the given override settings deep-merged over the given base settings, as the configuration of a project
+     * is merged over the configuration of all projects: two JSON objects are merged key by key, recursively, and any
+     * other value of the override, an array or a JSON {@code null} included, replaces the base value. When only one of
+     * them is given, it is returned as it is. Neither is modified: when both are given, the result is a new element
+     * which shares no JSON object or array with them.
+     *
+     * @param base     the settings to merge over, or null if there are none.
+     * @param override the settings which win, or null if there are none.
+     * @return the override merged over the base, the one which is given if the other is null, or null if neither is.
+     */
+    public static @Nullable JsonElement mergeSettings(@Nullable JsonElement base,
+                                                      @Nullable JsonElement override) {
+        if (base == null || override == null) {
+            return base != null ? base : override;
+        }
+        return merge(base, override);
+    }
+
+    private static @NotNull JsonElement merge(@NotNull JsonElement base,
+                                              @NotNull JsonElement override) {
+        if (!(base instanceof JsonObject baseObject && override instanceof JsonObject overrideObject)) {
+            // Copied, so that a change of the result doesn't reach the settings it comes from
+            return override.deepCopy();
+        }
+        JsonObject merged = baseObject.deepCopy();
+        for (Map.Entry<String, JsonElement> entry : overrideObject.entrySet()) {
+            // A member set to null is a JsonNull, never a Java null: only a missing member is null here
+            JsonElement baseValue = baseObject.get(entry.getKey());
+            merged.add(entry.getKey(), baseValue != null
+                    ? merge(baseValue, entry.getValue())
+                    : entry.getValue().deepCopy());
+        }
+        return merged;
+    }
+
     private static boolean containsDottedKey(@NotNull JsonObject obj) {
         for (String key : obj.keySet()) {
             if (key.contains(".")) return true;
