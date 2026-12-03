@@ -324,6 +324,9 @@ public class LanguageServerExplorer extends SimpleToolWindowPanel implements Dis
                         case stopping:
                         case stopped:
                         case installed:
+                        // Not installed, as when the user answered Not now to the question of its installer, which a
+                        // restart asks again (#1958)
+                        case not_installed:
                             // Restart language server action
                             AnAction restartServerAction = ActionManager.getInstance().getAction(RestartServerAction.ACTION_ID);
                             group.add(restartServerAction);

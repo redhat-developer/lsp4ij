@@ -13,6 +13,10 @@ You can use the [Go language server](https://pkg.go.dev/golang.org/x/tools/gopls
 
    **go install golang.org/x/tools/gopls@latest**
 
+   As `go install` changes your Go environment, LSP4IJ asks first, with a notification: **Install** installs gopls,
+   and **Not now** leaves it for later, with **Install if Needed** in the menu of the server in the LSP console (see
+   [Installers which install outside LSP4IJ](../Installer.md#installers-which-install-outside-lsp4ij)).
+
    If `go` isn't found, it shows a message with a link to install Go. `go install` puts `gopls` in the `bin` folder of
    your Go path (`go env GOPATH`, `$HOME/go` by default), which must be on the PATH of your IDE. Otherwise, set the
    command to the full path of `gopls`.

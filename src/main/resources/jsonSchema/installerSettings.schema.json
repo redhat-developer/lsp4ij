@@ -5,6 +5,12 @@
   "properties": {
     "id": { "type": "string" },
     "name": { "type": "string" },
+    "scope": {
+      "description": "Where the installer installs the server. \"global\" for an installer which installs it into the user's environment outside LSP4IJ, as with go install, gem install or pip install: before it installs the server by itself, as at the first start of the server, LSP4IJ asks the user, with the commands of its run. \"lsp4ij\", the default, for an installer which installs it for LSP4IJ alone, as into ~/.lsp4ij: it installs the server without asking. Since LSP4IJ 0.30.3; an earlier version ignores it, and installs without asking.",
+      "type": "string",
+      "enum": ["lsp4ij", "global"],
+      "default": "lsp4ij"
+    },
     "steps": {
       "type": "array",
       "items": {

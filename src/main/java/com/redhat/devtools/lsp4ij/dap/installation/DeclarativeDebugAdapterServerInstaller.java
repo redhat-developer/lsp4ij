@@ -15,6 +15,7 @@ package com.redhat.devtools.lsp4ij.dap.installation;
 
 import com.intellij.openapi.progress.ProgressIndicator;
 import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
+import com.redhat.devtools.lsp4ij.installation.InstallQuestion;
 import com.redhat.devtools.lsp4ij.installation.ServerInstallationStatus;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
@@ -126,6 +127,18 @@ public abstract class DeclarativeDebugAdapterServerInstaller extends DebugAdapte
         var context = createInstallerContext(InstallerContext.InstallerAction.CHECK, indicator);
         context.setShowNotification(false);
         return ServerInstallerManager.getInstance().install(serverInstallerDescriptor, context);
+    }
+
+    /**
+     * Returns the question to ask before the DAP server is installed by itself, at a debug run, when its
+     * {@code installer.json} says {@code "scope": "global"}, as it installs the DAP server into the user's environment
+     * outside LSP4IJ, and null otherwise (#1958).
+     *
+     * @return the question to ask before the DAP server is installed by itself, or null.
+     */
+    @Override
+    protected @Nullable InstallQuestion getInstallQuestion() {
+        return InstallQuestion.of(getServerInstallerDescriptor(), getServerName(), getProject());
     }
 
     /**

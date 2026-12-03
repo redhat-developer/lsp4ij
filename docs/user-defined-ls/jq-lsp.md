@@ -17,7 +17,14 @@ To enable [JQ](https://github.com/jqlang/jq) language support in your IDE, you c
 
    ![New Language Server Dialog](../images/user-defined-ls/jq-lsp/new_language_server_dialog.png)
 
-4. Click **OK**. This will create the `JQ Language Server` definition and start the installation:
+4. Click **OK**. This will create the `JQ Language Server` definition. As its installer runs `go install`, which
+   changes your Go environment, LSP4IJ asks before it installs the server, with a notification:
+
+   ![The notification which asks whether to install the JQ Language Server](../images/user-defined-ls/jq-lsp/install_question.png)
+
+   Click **Install** to start the installation (**Not now** leaves it for later, with **Install if Needed** in the menu
+   of the server in the LSP console, see
+   [Installers which install outside LSP4IJ](../Installer.md#installers-which-install-outside-lsp4ij)):
 
    ![Installing Language Server](../images/user-defined-ls/jq-lsp/language_server_installing.png)
 

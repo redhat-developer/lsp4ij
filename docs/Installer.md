@@ -45,6 +45,7 @@ It should follow this structure:
 | `check`                | the task which checks that the server is installed                                                                                                              | none: the server counts as installed when it starts         |
 | `run`                  | the task which installs the server                                                                                                                              | none                                                        |
 | `minLsp4ijVersion`     | the earliest version of LSP4IJ which runs the installer, as `"0.31.0"`, see [A minimum version of LSP4IJ](#a-minimum-version-of-lsp4ij)                          | none: every version runs the installer                      |
+| `scope`                | `"global"` for an installer which installs the server into your own environment outside LSP4IJ, as with `go install`: LSP4IJ asks before it installs the server by itself, see [Installers which install outside LSP4IJ](#installers-which-install-outside-lsp4ij) | `"lsp4ij"`: the installer installs without asking |
 
 `check` and `run` define starting [tasks](#task-descriptor), which can trigger other tasks using the `onFail` or `onSuccess` keys.
 
@@ -144,8 +145,10 @@ installation at its first start, as when a file that it serves is opened:
 
 1. LSP4IJ runs the `check` in the background, with a progress bar in the status bar.
 2. If the check fails, LSP4IJ runs the `run`, and a notification says whether the installation completed successfully
-   or failed.
-3. LSP4IJ then starts the language server, also when the `run` failed.
+   or failed. An installer with `"scope": "global"` asks first, see
+   [Installers which install outside LSP4IJ](#installers-which-install-outside-lsp4ij).
+3. LSP4IJ then starts the language server, also when the `run` failed, but not when you answered *Not now* to an
+   installer with `"scope": "global"`.
 
 LSP4IJ keeps in the settings of the language server that this first check ran, so that the later starts don't check
 again, also after a restart of the IDE. An installation which failed, or whose `run` failed, isn't kept: the first start
@@ -198,6 +201,47 @@ which succeeds stays out of the default log, since it can hold a secret that LSP
 `#com.redhat.devtools.lsp4ij.installation` in *Help | Diagnostic Tools | Debug Log Settings*, the log also has the rest
 of what the console shows, as the commands of the `exec` tasks and their whole output, line by line. The log has
 `<redacted>` instead of a value which can be a secret, as a token, an `Authorization` header or the password of a URL.
+
+### Installers which install outside LSP4IJ
+
+Most installers install their server for LSP4IJ alone, as into `~/.lsp4ij`. Some change your own environment: those of
+the templates `gopls` and `jq-lsp`, and of the debug adapter `go-delve`, run `go install`, which puts the server in the
+`bin` folder of your Go path; those of `ruby-lsp` and of the debug adapter `ruby-rdbg` run `gem install`, into your Ruby;
+and the one of the debug adapter `python-debugpy` runs `pip install`, into the first Python on the `PATH`. Such an
+installer says so with `"scope": "global"`:
+
+```json
+{
+  "name": "Ruby LSP",
+  "scope": "global",
+  "check": {},
+  "run": {}
+}
+```
+
+Since LSP4IJ 0.30.3, before an installer with `"scope": "global"` installs its server by itself, once its `check` found
+the server not installed, LSP4IJ asks, with a notification which names the commands of the `exec` tasks of its `run`,
+such as *Ruby LSP needs to be installed. Its installer runs `gem install ruby-lsp`, which installs it outside LSP4IJ, into
+your own environment. Install it?*:
+
+* *Install* runs the `run`, as without the question.
+* *Not now*, or closing the notification, doesn't install the server:
+  * a language server doesn't start. The *Cannot start server* notification and the LSP console say that it isn't
+    installed, and how to install it: *Install if Needed*, in its menu in the LSP console, installs it without asking,
+    and starts it, and a restart of the language server asks again, as its first start in the next IDE session does.
+    Until then, the files that it serves don't ask again;
+  * a debug session doesn't start, and says so. The next debug run asks again.
+
+LSP4IJ asks once per server: the files which open while the question waits don't ask again, and a restart of the
+language server meanwhile asks it again, as when its notification went to the *Notifications* tool window without a
+balloon. It doesn't ask for the
+`check`, nor for the installations that you ask for: *Install if Needed* and *Reinstall* in the LSP console, and the
+links of the `Installer` tab. Without `scope`, or with `"scope": "lsp4ij"`, the installer installs without asking, as
+before; LSP4IJ treats a `scope` which it doesn't know, or which isn't a string, as `"global"`.
+
+A language server or debug adapter keeps the installer of the template it was created from: one created before LSP4IJ
+0.30.3 has an installer without `scope`, which installs without asking. Add `"scope": "global"` to its `Installer` tab to
+have LSP4IJ ask.
 
 ## Task showMessage
 
@@ -892,6 +936,7 @@ LSP4IJ runs installers since 0.14.0, which has almost all the tasks and keys of 
 | 0.30.2 | the [GitHub token](#github-token): `GITHUB_TOKEN` or `GH_TOKEN`, and the token of the LSP4IJ settings                                        | sends no token: the GitHub API allows 60 requests an hour per IP address                                                                                                         |
 | 0.30.3 | [`minLsp4ijVersion`](#a-minimum-version-of-lsp4ij) of `installer.json` and `template.json`                                                   | ignores it: it reads the file as any other                                                                                                                                       |
 | 0.30.3 | the [`setInput`](#task-setinput) task, and the [`inputs`](./UserDefinedLanguageServerTemplate.md#inputs) of `template.json`                  | ignores both: the command keeps `${input:id}`, which the server gets as it is, so a template with inputs needs `"minLsp4ijVersion": "0.30.3"`                                    |
+| 0.30.3 | [`"scope": "global"`](#installers-which-install-outside-lsp4ij) of `installer.json`                                                          | ignores it: it installs the server by itself without asking                                                                                                                      |
 
 ### What an earlier version does with what it doesn't know
 

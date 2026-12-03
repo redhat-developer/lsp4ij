@@ -1,6 +1,7 @@
 {
   "id": "ruby-rdbg",
   "name": "Ruby Debug",
+  "scope": "global",
   "executeOnStartServer": false,
   "check": {
     "exec": {

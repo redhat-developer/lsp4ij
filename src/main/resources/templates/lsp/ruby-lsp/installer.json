@@ -1,6 +1,7 @@
 {
   "id": "ruby-lsp",
   "name": "Ruby LSP",
+  "scope": "global",
   "executeOnStartServer": false,
   "check": {
     "exec": {

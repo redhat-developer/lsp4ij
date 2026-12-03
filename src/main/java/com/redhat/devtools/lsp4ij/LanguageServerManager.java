@@ -456,7 +456,9 @@ public class LanguageServerManager {
         }
         List<LanguageServerWrapper> running = new ArrayList<>();
         for (var instance : instances) {
-            if (instance.getServerStatus() == ServerStatus.starting || instance.getServerStatus() == ServerStatus.started) {
+            if (instance.getServerStatus() == ServerStatus.starting || instance.getServerStatus() == ServerStatus.started
+                    // Or would have, as the user answered Not now to the question of its installer (#1958)
+                    || instance.isWaitingForTheUserToInstall()) {
                 running.add(instance);
             }
         }

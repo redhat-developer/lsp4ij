@@ -580,7 +580,7 @@ public class BundledTemplateCommandsTest {
      * Returns the templates and installers of the bundled language servers and debug adapters, by their path, as
      * {@code lsp/jdt-ls/installer.json}.
      */
-    private static @NotNull Map<String, JsonObject> bundledFiles() throws IOException, URISyntaxException {
+    static @NotNull Map<String, JsonObject> bundledFiles() throws IOException, URISyntaxException {
         Map<String, JsonObject> files = new LinkedHashMap<>();
         bundledTexts("template\\.json|installer\\.json")
                 .forEach((file, text) -> files.put(file, JsonParser.parseString(text).getAsJsonObject()));

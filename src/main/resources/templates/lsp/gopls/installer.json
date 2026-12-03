@@ -1,6 +1,7 @@
 {
   "id": "gopls",
   "name": "Go Language Server",
+  "scope": "global",
   "executeOnStartServer": false,
   "check": {
     "exec": {
