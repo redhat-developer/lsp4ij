@@ -14,6 +14,8 @@
 package com.redhat.devtools.lsp4ij.settings;
 
 import com.intellij.ide.plugins.PluginManagerCore;
+import com.intellij.openapi.components.State;
+import com.intellij.openapi.components.StoragePathMacros;
 import com.intellij.openapi.extensions.PluginId;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.JDOMUtil;
@@ -48,6 +50,7 @@ public class LanguageServerEnablementTest extends BasePlatformTestCase {
         try {
             // The light project, and its settings, outlive the test
             ProjectLanguageServerSettings.getInstance(getProject()).getState().myState.remove(ID);
+            WorkspaceLanguageServerSettings.getInstance(getProject()).getState().myState.remove(ID);
             GlobalLanguageServerSettings.getInstance().getState().myState.remove(ID);
         } catch (Throwable e) {
             addSuppressedException(e);
@@ -70,13 +73,22 @@ public class LanguageServerEnablementTest extends BasePlatformTestCase {
     }
 
     public void testSwitchingALanguageServerOffNotifiesTheListenersOnce() {
-        var settings = ProjectLanguageServerSettings.getInstance(getProject());
-        // Whether each change switched it on, as the settings of its event said then
+        var settings = WorkspaceLanguageServerSettings.getInstance(getProject());
+        // Whether each change switched it on, as its event said
         List<Boolean> switches = new CopyOnWriteArrayList<>();
-        LanguageServerSettingsListener listener = event -> {
-            assertTrue(event.enabledChanged());
-            assertEquals(ID, event.languageServerId());
-            switches.add(event.settings().isEnabled());
+        List<String> otherChanges = new CopyOnWriteArrayList<>();
+        LanguageServerSettingsListener listener = new LanguageServerSettingsListener() {
+
+            @Override
+            public void handleChanged(@NotNull LanguageServerSettingsChangedEvent event) {
+                otherChanges.add(event.languageServerId());
+            }
+
+            @Override
+            public void handleEnabledChanged(@NotNull LanguageServerEnabledChangedEvent event) {
+                assertEquals(ID, event.languageServerId());
+                switches.add(event.enabled());
+            }
         };
         settings.addSettingsListener(listener);
         try {
@@ -89,7 +101,25 @@ public class LanguageServerEnablementTest extends BasePlatformTestCase {
         }
 
         assertEquals(List.of(false, true), switches);
+        assertEquals("its other settings are the same", List.of(), otherChanges);
         assertTrue(settings.isLanguageServerEnabled(ID));
+    }
+
+    public void testALanguageServerDisabledInThisProjectIsTheUsersOwnNotTheProjectsSharedSetting() {
+        var definition = extension().definition();
+        Project project = getProject();
+        // The workspace file of the project, which IntelliJ keeps out of version control, and not the
+        // .idea/LanguageServersSettings.xml file, which a team may share
+        assertEquals(StoragePathMacros.WORKSPACE_FILE,
+                WorkspaceLanguageServerSettings.class.getAnnotation(State.class).storages()[0].value());
+
+        LanguageServerEnablement.setEnabled(definition, Scope.PROJECT, false, project);
+
+        assertFalse(WorkspaceLanguageServerSettings.getInstance(project).isLanguageServerEnabled(ID));
+        assertNull("the shared settings of the project don't say so",
+                ProjectLanguageServerSettings.getInstance(project).getLanguageServerSettings(ID));
+        assertEquals(Scope.PROJECT, LanguageServerEnablement.getDisabledScope(ID, project));
+        assertFalse(definition.isEnabled(project));
     }
 
     public void testThePluginEnablementSupportStillSwitchesTheLanguageServerOff() {

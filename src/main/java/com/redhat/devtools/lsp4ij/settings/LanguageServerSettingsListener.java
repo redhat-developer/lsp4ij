@@ -21,12 +21,6 @@ import org.jetbrains.annotations.NotNull;
 @FunctionalInterface
 public interface LanguageServerSettingsListener {
 
-    /**
-     * A change of the settings of a language server.
-     *
-     * @param enabledChanged true if the language server was switched on or off in the settings, see
-     *                       {@link LanguageServerSettings#setLanguageServerEnabled(String, boolean)}.
-     */
     record LanguageServerSettingsChangedEvent(@NotNull String languageServerId,
                                               @NotNull LanguageServerSettings.LanguageServerDefinitionSettings settings,
                                               boolean configurationContentChanged,
@@ -38,30 +32,27 @@ public interface LanguageServerSettingsListener {
                                               boolean debugSuspendChanged,
                                               boolean errorReportingKindChanged,
                                               boolean serverTraceChanged,
-                                              boolean workspaceFolderStrategyConfigurationChanged,
-                                              boolean enabledChanged) {
-
-        /**
-         * Creates the event of a change that doesn't switch the language server on or off.
-         */
-        public LanguageServerSettingsChangedEvent(@NotNull String languageServerId,
-                                                  @NotNull LanguageServerSettings.LanguageServerDefinitionSettings settings,
-                                                  boolean configurationContentChanged,
-                                                  boolean expandConfigurationChanged,
-                                                  boolean configurationSchemaContentChanged,
-                                                  boolean initializationOptionsContentChanged,
-                                                  boolean experimentalContentChanged,
-                                                  boolean debugPortChanged,
-                                                  boolean debugSuspendChanged,
-                                                  boolean errorReportingKindChanged,
-                                                  boolean serverTraceChanged,
-                                                  boolean workspaceFolderStrategyConfigurationChanged) {
-            this(languageServerId, settings, configurationContentChanged, expandConfigurationChanged,
-                    configurationSchemaContentChanged, initializationOptionsContentChanged, experimentalContentChanged,
-                    debugPortChanged, debugSuspendChanged, errorReportingKindChanged, serverTraceChanged,
-                    workspaceFolderStrategyConfigurationChanged, false);
+                                              boolean workspaceFolderStrategyConfigurationChanged) {
         }
-    }
 
     void handleChanged(@NotNull LanguageServerSettingsListener.LanguageServerSettingsChangedEvent event);
+
+    /**
+     * A language server switched off or on in the settings, as Disable of the LSP Consoles does (#1393). Its other
+     * settings are the same.
+     *
+     * @param languageServerId the language server id.
+     * @param enabled          false if the language server is switched off, true if it is switched on again.
+     */
+    record LanguageServerEnabledChangedEvent(@NotNull String languageServerId, boolean enabled) {
+    }
+
+    /**
+     * Called when a language server is switched off or on in the settings, see
+     * {@link LanguageServerSettings#setLanguageServerEnabled(String, boolean)}. Nothing by default.
+     *
+     * @param event the language server, and whether it is switched on.
+     */
+    default void handleEnabledChanged(@NotNull LanguageServerSettingsListener.LanguageServerEnabledChangedEvent event) {
+    }
 }

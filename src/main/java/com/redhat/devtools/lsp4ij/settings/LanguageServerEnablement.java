@@ -29,7 +29,8 @@ import java.util.Set;
 
 /**
  * Switches a language server off, or on again, in its settings: in all projects, in the application settings, or in
- * one project, in the settings of that project. Unlike a stop, which switches it off until the IDE restarts, the
+ * one project, in the user's own settings of that project, which aren't shared with the others who share the project.
+ * Unlike a stop, which switches it off until the IDE restarts, the
  * settings keep it off. A language server switched off in either scope doesn't start, also not for a file that it
  * serves, until it is switched on again in its settings or with Enable and Start of the LSP Consoles. The check of its
  * definition, {@link LanguageServerDefinition#isEnabled(Project)}, reads the settings each time.
@@ -46,7 +47,8 @@ public final class LanguageServerEnablement {
          */
         ALL_PROJECTS,
         /**
-         * One project: the settings of that project, {@link ProjectLanguageServerSettings}.
+         * One project: the user's own settings of that project, {@link WorkspaceLanguageServerSettings}, which the
+         * workspace file of the project keeps, out of version control.
          */
         PROJECT
     }
@@ -149,7 +151,7 @@ public final class LanguageServerEnablement {
     private static @Nullable LanguageServerSettings findSettings(@NotNull Scope scope, @Nullable Project project) {
         return switch (scope) {
             case ALL_PROJECTS -> ApplicationManager.getApplication() != null ? GlobalLanguageServerSettings.getInstance() : null;
-            case PROJECT -> project != null && !project.isDisposed() ? ProjectLanguageServerSettings.getInstance(project) : null;
+            case PROJECT -> project != null && !project.isDisposed() ? WorkspaceLanguageServerSettings.getInstance(project) : null;
         };
     }
 

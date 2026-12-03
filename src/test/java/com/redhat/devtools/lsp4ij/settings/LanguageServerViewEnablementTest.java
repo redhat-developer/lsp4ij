@@ -124,7 +124,7 @@ public class LanguageServerViewEnablementTest extends LSPCodeInsightFixtureTestC
         view.apply();
 
         assertFalse(view.isModified());
-        assertFalse(ProjectLanguageServerSettings.getInstance(project).isLanguageServerEnabled(ID));
+        assertFalse(WorkspaceLanguageServerSettings.getInstance(project).isLanguageServerEnabled(ID));
         assertTrue(GlobalLanguageServerSettings.getInstance().isLanguageServerEnabled(ID));
         waitUntilStatus(languageServer, ServerStatus.stopped);
         assertFalse(definition.isEnabled(project));
@@ -141,7 +141,7 @@ public class LanguageServerViewEnablementTest extends LSPCodeInsightFixtureTestC
         view.apply();
 
         assertFalse(view.isModified());
-        assertTrue(ProjectLanguageServerSettings.getInstance(project).isLanguageServerEnabled(ID));
+        assertTrue(WorkspaceLanguageServerSettings.getInstance(project).isLanguageServerEnabled(ID));
         // It starts again for the open file that it serves
         waitUntilStatus(languageServer, ServerStatus.started);
     }
@@ -157,7 +157,7 @@ public class LanguageServerViewEnablementTest extends LSPCodeInsightFixtureTestC
 
         assertFalse(view.isModified());
         assertFalse(GlobalLanguageServerSettings.getInstance().isLanguageServerEnabled(ID));
-        assertTrue(ProjectLanguageServerSettings.getInstance(project).isLanguageServerEnabled(ID));
+        assertTrue(WorkspaceLanguageServerSettings.getInstance(project).isLanguageServerEnabled(ID));
         waitUntilStatus(languageServer, ServerStatus.stopped);
         assertFalse(createView(definition).isEnabledInAllProjects());
         assertStaysStopped(languageServer);
@@ -183,7 +183,7 @@ public class LanguageServerViewEnablementTest extends LSPCodeInsightFixtureTestC
         view.apply();
 
         assertTrue(GlobalLanguageServerSettings.getInstance().isLanguageServerEnabled(ID));
-        assertFalse(ProjectLanguageServerSettings.getInstance(project).isLanguageServerEnabled(ID));
+        assertFalse(WorkspaceLanguageServerSettings.getInstance(project).isLanguageServerEnabled(ID));
         assertFalse(definition.isEnabled(project));
         assertStaysStopped(languageServer);
     }
@@ -197,7 +197,7 @@ public class LanguageServerViewEnablementTest extends LSPCodeInsightFixtureTestC
         view.apply();
 
         assertFalse(view.isModified());
-        assertFalse(ProjectLanguageServerSettings.getInstance(project).isLanguageServerEnabled(userDefined.getId()));
+        assertFalse(WorkspaceLanguageServerSettings.getInstance(project).isLanguageServerEnabled(userDefined.getId()));
         assertFalse(GlobalLanguageServerSettings.getInstance().isLanguageServerEnabled(userDefined.getId()));
         assertFalse(userDefined.isEnabled(project));
     }

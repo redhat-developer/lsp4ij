@@ -106,7 +106,8 @@ At the top of the page of a language server, a user-defined one or one of a plug
 `Enabled in this project` switch it off or on, as [Disable](#disable-a-language-server) of the LSP console does. A
 language server runs only where both are checked. `Apply` stops a language server that you switch off, and starts one
 that you switch on again for the open files that it serves. `Enabled in all projects` is saved in the settings of the
-IDE, and `Enabled in this project` in the `.idea/LanguageServersSettings.xml` file of the project.
+IDE, and `Enabled in this project` in the workspace file of the project, `.idea/workspace.xml`, which IntelliJ keeps out
+of version control: disabling a language server in a project you share doesn't disable it for the others.
 
 The `Mappings` tab shows the file associations with the language server:
 

@@ -37,7 +37,7 @@ import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinitionList
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.settings.GlobalLanguageServerSettings;
 import com.redhat.devtools.lsp4ij.settings.LanguageServerSettingsListener;
-import com.redhat.devtools.lsp4ij.settings.ProjectLanguageServerSettings;
+import com.redhat.devtools.lsp4ij.settings.WorkspaceLanguageServerSettings;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -67,8 +67,15 @@ public class LanguageServerExplorer extends SimpleToolWindowPanel implements Dis
     private final LoadingDecorator loadingDecorator;
     private final LanguageServerExplorerLifecycleListener listener;
     // A language server switched off or on in its settings shows so, also when it has no instance to refresh it
-    private final LanguageServerSettingsListener enablementListener = event -> {
-        if (event.enabledChanged()) {
+    private final LanguageServerSettingsListener enablementListener = new LanguageServerSettingsListener() {
+
+        @Override
+        public void handleChanged(@NotNull LanguageServerSettingsChangedEvent event) {
+            // The other settings don't show in the tree
+        }
+
+        @Override
+        public void handleEnabledChanged(@NotNull LanguageServerEnabledChangedEvent event) {
             invokeLaterIfNeeded(() -> refreshServerNode(event.languageServerId()));
         }
     };
@@ -170,7 +177,7 @@ public class LanguageServerExplorer extends SimpleToolWindowPanel implements Dis
                 .addLanguageServerLifecycleListener(listener);
         LanguageServersRegistry.getInstance().addLanguageServerDefinitionListener(definitionListener);
         GlobalLanguageServerSettings.getInstance().addSettingsListener(enablementListener);
-        ProjectLanguageServerSettings.getInstance(panel.getProject()).addSettingsListener(enablementListener);
+        WorkspaceLanguageServerSettings.getInstance(panel.getProject()).addSettingsListener(enablementListener);
     }
 
     /**
@@ -386,7 +393,7 @@ public class LanguageServerExplorer extends SimpleToolWindowPanel implements Dis
         GlobalLanguageServerSettings.getInstance().removeSettingsListener(enablementListener);
         Project project = panel.getProject();
         if (!project.isDisposed()) {
-            ProjectLanguageServerSettings.getInstance(project).removeSettingsListener(enablementListener);
+            WorkspaceLanguageServerSettings.getInstance(project).removeSettingsListener(enablementListener);
         }
     }
 

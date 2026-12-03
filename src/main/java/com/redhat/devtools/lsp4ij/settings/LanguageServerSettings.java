@@ -205,7 +205,7 @@ public abstract class LanguageServerSettings implements PersistentStateComponent
 
     /**
      * Switches the language server with the given id on or off in these settings, and notifies the listeners with
-     * {@link LanguageServerSettingsListener.LanguageServerSettingsChangedEvent#enabledChanged()} when that changes them.
+     * {@link LanguageServerSettingsListener#handleEnabledChanged} when that changes them.
      * This doesn't start or stop the language server, see {@link LanguageServerEnablement#setEnabled}.
      *
      * @param languageServerId the language server id.
@@ -227,9 +227,13 @@ public abstract class LanguageServerSettings implements PersistentStateComponent
         } else {
             settings.setEnabled(enabled);
         }
-        if (!listeners.isEmpty()) {
-            handleChanged(new LanguageServerSettingsListener.LanguageServerSettingsChangedEvent(languageServerId,
-                    settings, false, false, false, false, false, false, false, false, false, false, true));
+        var event = new LanguageServerSettingsListener.LanguageServerEnabledChangedEvent(languageServerId, enabled);
+        for (LanguageServerSettingsListener listener : this.listeners) {
+            try {
+                listener.handleEnabledChanged(event);
+            } catch (Exception e) {
+                LOGGER.error("Error while the language server '{}' was switched on or off", languageServerId, e);
+            }
         }
         return true;
     }

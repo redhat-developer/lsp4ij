@@ -1128,6 +1128,9 @@
         <projectService
                 id="com.redhat.devtools.lsp4ij.settings.ProjectLanguageServerSettings"
                 serviceImplementation="com.redhat.devtools.lsp4ij.settings.ProjectLanguageServerSettings"/>
+        <projectService
+                id="com.redhat.devtools.lsp4ij.settings.WorkspaceLanguageServerSettings"
+                serviceImplementation="com.redhat.devtools.lsp4ij.settings.WorkspaceLanguageServerSettings"/>
         <applicationService
                 id="com.redhat.devtools.lsp4ij.settings.GlobalLanguageServerSettings"
                 serviceImplementation="com.redhat.devtools.lsp4ij.settings.GlobalLanguageServerSettings"/>

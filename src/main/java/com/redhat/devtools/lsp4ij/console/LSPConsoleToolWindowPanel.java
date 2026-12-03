@@ -56,6 +56,7 @@ import com.redhat.devtools.lsp4ij.settings.LanguageServerListConfigurable;
 import com.redhat.devtools.lsp4ij.settings.ProjectLanguageServerSettings;
 import com.redhat.devtools.lsp4ij.settings.LanguageServerView;
 import com.redhat.devtools.lsp4ij.settings.LanguageServerSettingsListener;
+import com.redhat.devtools.lsp4ij.settings.WorkspaceLanguageServerSettings;
 import org.eclipse.lsp4j.MessageParams;
 import org.eclipse.lsp4j.MessageType;
 import org.eclipse.lsp4j.WorkspaceFolder;
@@ -496,12 +497,23 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
 
     private LanguageServerSettingsListener createSettingsChangeListener(@NotNull LanguageServerDefinition serverDefinition,
                                                                         @NotNull LanguageServerView languageServerView) {
-        return (event) -> {
-            if (isDisposed()) {
-                return;
+        return new LanguageServerSettingsListener() {
+
+            @Override
+            public void handleChanged(@NotNull LanguageServerSettingsChangedEvent event) {
+                reload(event.languageServerId());
             }
-            if (event.languageServerId().equals(serverDefinition.getId())) {
-                loadDetailPanel(languageServerView);
+
+            @Override
+            public void handleEnabledChanged(@NotNull LanguageServerEnabledChangedEvent event) {
+                // As Enabled in all projects and Enabled in this project show in the detail
+                reload(event.languageServerId());
+            }
+
+            private void reload(@NotNull String languageServerId) {
+                if (!isDisposed() && languageServerId.equals(serverDefinition.getId())) {
+                    loadDetailPanel(languageServerView);
+                }
             }
         };
     }
@@ -753,6 +765,8 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
             LanguageServerSettingsListener settingsChangeListener = createSettingsChangeListener(serverDefinition, languageServerView);
             ProjectLanguageServerSettings.getInstance(getProject()).addSettingsListener(settingsChangeListener);
             GlobalLanguageServerSettings.getInstance().addSettingsListener(settingsChangeListener);
+            // And whether it is disabled in this project (#1393)
+            WorkspaceLanguageServerSettings.getInstance(getProject()).addSettingsListener(settingsChangeListener);
             settingsChangeListeners.add(settingsChangeListener);
 
             return languageServerView;
@@ -806,6 +820,10 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
                     var projectSettings = ProjectLanguageServerSettings.getInstance(project);
                     if (projectSettings != null) {
                         projectSettings.removeSettingsListener(settingsChangeListener);
+                    }
+                    var workspaceSettings = WorkspaceLanguageServerSettings.getInstance(project);
+                    if (workspaceSettings != null) {
+                        workspaceSettings.removeSettingsListener(settingsChangeListener);
                     }
                 }
                 var globalSettings = GlobalLanguageServerSettings.getInstance();

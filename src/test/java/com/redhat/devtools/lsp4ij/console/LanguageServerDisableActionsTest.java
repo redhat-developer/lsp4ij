@@ -49,7 +49,7 @@ import com.redhat.devtools.lsp4ij.mock.MockLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.StreamConnectionProvider;
 import com.redhat.devtools.lsp4ij.settings.GlobalLanguageServerSettings;
 import com.redhat.devtools.lsp4ij.settings.LanguageServerSettings;
-import com.redhat.devtools.lsp4ij.settings.ProjectLanguageServerSettings;
+import com.redhat.devtools.lsp4ij.settings.WorkspaceLanguageServerSettings;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -123,7 +123,7 @@ public class LanguageServerDisableActionsTest extends LSPCodeInsightFixtureTestC
 
         runTreeAction(new DisableServerAction.InThisProject(), serverNode);
 
-        assertFalse(ProjectLanguageServerSettings.getInstance(project).isLanguageServerEnabled(ID));
+        assertFalse(WorkspaceLanguageServerSettings.getInstance(project).isLanguageServerEnabled(ID));
         assertTrue("the other projects keep it", GlobalLanguageServerSettings.getInstance().isLanguageServerEnabled(ID));
         var file = myFixture.configureByText("this.disable", "text");
         assertDoesNotStart(project, file);
@@ -134,14 +134,14 @@ public class LanguageServerDisableActionsTest extends LSPCodeInsightFixtureTestC
                 .contains("<b>Reason:</b> Disabled in this project"));
 
         // As after a restart of the IDE, which loads the settings that it saved
-        reload(ProjectLanguageServerSettings.getInstance(project));
+        reload(WorkspaceLanguageServerSettings.getInstance(project));
 
-        assertFalse(ProjectLanguageServerSettings.getInstance(project).isLanguageServerEnabled(ID));
+        assertFalse(WorkspaceLanguageServerSettings.getInstance(project).isLanguageServerEnabled(ID));
         assertDoesNotStart(project, file);
 
         runTreeAction(new EnableAndStartServerAction(), serverNode);
 
-        assertTrue(ProjectLanguageServerSettings.getInstance(project).isLanguageServerEnabled(ID));
+        assertTrue(WorkspaceLanguageServerSettings.getInstance(project).isLanguageServerEnabled(ID));
         waitUntilStarted(project);
     }
 
@@ -155,7 +155,7 @@ public class LanguageServerDisableActionsTest extends LSPCodeInsightFixtureTestC
         runTreeAction(new DisableServerAction.InAllProjects(), new LanguageServerTreeNode(definition, project));
 
         assertFalse(GlobalLanguageServerSettings.getInstance().isLanguageServerEnabled(ID));
-        assertTrue("this project's settings keep it", ProjectLanguageServerSettings.getInstance(project).isLanguageServerEnabled(ID));
+        assertTrue("this project's settings keep it", WorkspaceLanguageServerSettings.getInstance(project).isLanguageServerEnabled(ID));
         waitUntilStopped(project);
         waitUntilStopped(otherProject);
 
@@ -186,7 +186,7 @@ public class LanguageServerDisableActionsTest extends LSPCodeInsightFixtureTestC
         assertFalse(languageServer.isEnabled());
         assertFalse(languageServer.isConnectedTo(languageServer.toUri(file.getVirtualFile())));
         // Only the settings keep it off: switched on there, without Enable and Start, it can start again
-        ProjectLanguageServerSettings.getInstance(project).setLanguageServerEnabled(ID, true);
+        WorkspaceLanguageServerSettings.getInstance(project).setLanguageServerEnabled(ID, true);
         assertTrue(definition.isEnabled(project));
         assertTrue(languageServer.isEnabled());
     }
