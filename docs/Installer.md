@@ -57,10 +57,12 @@ LSP4IJ provides built-in tasks:
 * [download](#task-download) to retrieve a server from a given URL,
 * [configureServer](#task-configureserver) to set the launch command based on the downloaded files,
 * [replaceTemplateCommand](#task-replacetemplatecommand) to set the launch command while the server still has the
-  command of its template.
+  command of its template,
+* [setInput](#task-setinput) to set an input of the launch command, which it takes as `${input:id}`, instead of the
+  whole command.
 
-LSP4IJ runs installers since 0.14.0, with almost all of their tasks and keys. `fileExists` works since 0.30.0, and
-`initialize`, `replaceTemplateCommand` and a few keys since 0.30.2: see
+LSP4IJ runs installers since 0.14.0, with almost all of their tasks and keys. `fileExists` works since 0.30.0,
+`initialize`, `replaceTemplateCommand` and a few keys since 0.30.2, and `setInput` since 0.30.3: see
 [Compatibility with earlier versions of LSP4IJ](#compatibility-with-earlier-versions-of-lsp4ij) for what an earlier
 version does with them.
 
@@ -130,8 +132,8 @@ The tasks take these values as `${name}`:
 | the `properties` of the installer         | each value as written, such as `${serverDist}` for `"serverDist": "$USER_HOME$/.lsp4ij/lsp/clojure-lsp"` in the clojure-lsp installer |
 | `${output.dir}` and `${output.file.name}` | where a [download](#task-download) put the server, for the tasks that run after it                                                    |
 
-LSP4IJ replaces them in the `workingDir` of an `exec`, the `output.dir` of a `download` and the `command` of a
-`configureServer`. In the `command` of an `exec`, it replaces only `${server.command}`, and only when it is the whole
+LSP4IJ replaces them in the `workingDir` of an `exec`, the `output.dir` of a `download`, the `command` of a
+`configureServer` and the values of a `setInput`. In the `command` of an `exec`, it replaces only `${server.command}`, and only when it is the whole
 command, as in `"command": "${server.command}"`. A property is replaced with its value as written: its macros, such as
 `$USER_HOME$`, are expanded where the value is used.
 
@@ -832,6 +834,47 @@ user or a download gave the server as it is:
   On an OS without a `templateCommand`, the task never changes the command.
 * `command`: the command that replaces it, as the `command` of a `configureServer`.
 
+## Task setInput
+
+**Since LSP4IJ 0.30.3.** An earlier version ignores the task, and doesn't know the inputs of a template either, see
+[Compatibility with earlier versions of LSP4IJ](#compatibility-with-earlier-versions-of-lsp4ij).
+
+Sets [inputs](./UserDefinedLanguageServerTemplate.md#inputs) of the command of a language server, which the command
+takes as `${input:id}`, instead of the whole command, as [configureServer](#task-configureserver) does. So the changes
+that the user made to the command, such as an extra argument, stay after **Reinstall**:
+
+```json5
+{
+  "setInput": {
+    "name": "Set the path of the camel-lsp-server JAR",
+    "installpath": "${output.dir}/${output.file.name}"
+  }
+}
+```
+
+for a template whose command takes the input, which the installer fills in:
+
+```json
+{
+  "programArgs": {
+    "default": "java -jar \"${input:installpath}\""
+  },
+  "inputs": [
+    { "id": "installpath", "description": "Path to the camel-lsp-server JAR", "filledBy": "installer" }
+  ]
+}
+```
+
+* Each key of the task other than `name`, `id`, `onFail` and `onSuccess` is the id of an input, and its value the
+  value of the input, by OS and architecture as the `command` of a `configureServer`, with the properties of the
+  installer and of the tasks before it, as `${output.dir}` and `${output.file.name}` of a [download](#task-download).
+  An input whose id is one of those four keys can't be set by the task. An input without a value for the OS is left as
+  it is.
+* The task fails when the server has no input of one of its ids, as one whose template doesn't declare it, or a debug
+  adapter, which has no inputs. It still sets the other inputs.
+* The settings of the language server show the value, which the user can still change. An input which only the
+  installer sets is `"filledBy": "installer"` in the template, so that the settings don't ask the user for it.
+
 ## Compatibility with earlier versions of LSP4IJ
 
 LSP4IJ runs installers since 0.14.0, which has almost all the tasks and keys of this page. An earlier version ignores
@@ -848,6 +891,7 @@ LSP4IJ runs installers since 0.14.0, which has almost all the tasks and keys of 
 | 0.30.2 | [`stripRootFolder`](#output-customization) of the `output` of a `download`                                                                   | ignores it: it extracts the archive with its root folder, which it adds to `${output.dir}`, so the server isn't where a check or a command that looks in `dir` itself expects it |
 | 0.30.2 | the [GitHub token](#github-token): `GITHUB_TOKEN` or `GH_TOKEN`, and the token of the LSP4IJ settings                                        | sends no token: the GitHub API allows 60 requests an hour per IP address                                                                                                         |
 | 0.30.3 | [`minLsp4ijVersion`](#a-minimum-version-of-lsp4ij) of `installer.json` and `template.json`                                                   | ignores it: it reads the file as any other                                                                                                                                       |
+| 0.30.3 | the [`setInput`](#task-setinput) task, and the [`inputs`](./UserDefinedLanguageServerTemplate.md#inputs) of `template.json`                  | ignores both: the command keeps `${input:id}`, which the server gets as it is, so a template with inputs needs `"minLsp4ijVersion": "0.30.3"`                                    |
 
 ### What an earlier version does with what it doesn't know
 

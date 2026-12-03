@@ -15,7 +15,8 @@
           { "$ref": "#/definitions/initialize" },
           { "$ref": "#/definitions/showMessage" },
           { "$ref": "#/definitions/configureServer" },
-          { "$ref": "#/definitions/replaceTemplateCommand" }
+          { "$ref": "#/definitions/replaceTemplateCommand" },
+          { "$ref": "#/definitions/setInput" }
         ]
       }
     }
@@ -47,7 +48,8 @@
             "onSuccess": {
               "anyOf": [
                 { "$ref": "#/definitions/replaceTemplateCommand" },
-                { "$ref": "#/definitions/configureServer" }
+                { "$ref": "#/definitions/configureServer" },
+                { "$ref": "#/definitions/setInput" }
               ]
             }
           },
@@ -183,6 +185,24 @@
             }
           },
           "required": ["templateCommand", "command"]
+        }
+      }
+    },
+    "setInput": {
+      "type": "object",
+      "properties": {
+        "setInput": {
+          "type": "object",
+          "description": "Sets inputs of the command of the server, which the command takes as ${input:id}, instead of the whole command: each key other than name, id, onFail and onSuccess is the id of an input which the template of the server declares, and its value, by OS, the value of the input, with the properties of the tasks before it, as ${output.dir} and ${output.file.name} of a download. The changes which the user made to the command stay.",
+          "properties": {
+            "name": { "type": "string" }
+          },
+          "additionalProperties": {
+            "anyOf": [
+              { "type": "string" },
+              { "type": "object" }
+            ]
+          }
         }
       }
     },

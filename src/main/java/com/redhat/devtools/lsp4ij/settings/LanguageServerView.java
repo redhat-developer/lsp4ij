@@ -33,6 +33,7 @@ import com.redhat.devtools.lsp4ij.settings.ui.DescriptionPanel;
 import com.redhat.devtools.lsp4ij.LanguageServerManager;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
+import com.redhat.devtools.lsp4ij.launching.UserDefinedInputSettings;
 import com.redhat.devtools.lsp4ij.launching.UserDefinedLanguageServerSettings;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateManager;
 import com.redhat.devtools.lsp4ij.launching.ui.UICommandLineUpdater;
@@ -175,6 +176,7 @@ public class LanguageServerView implements Disposable {
                     && this.getTransport().equals(settings.getTransport())
                     && Objects.equals(this.getUserEnvironmentVariables(), settings.getUserEnvironmentVariables())
                     && this.isIncludeSystemEnvironmentVariables() == settings.isIncludeSystemEnvironmentVariables()
+                    && this.getInputValues().equals(settings.getInputValues())
                     && Objects.deepEquals(this.getMappings(), settings.getMappings())
                     && isEquals(this.getClientConfigurationContent(), settings.getClientConfigurationContent())
                     && isEquals(this.getInstallerConfigurationContent(), settings.getInstallerConfigurationContent())
@@ -308,6 +310,8 @@ public class LanguageServerView implements Disposable {
                 this.setEnvData(EnvironmentVariablesData.create(
                         userSettings.getUserEnvironmentVariables(),
                         userSettings.isIncludeSystemEnvironmentVariables()));
+                languageServerPanel.setInputs(UserDefinedInputSettings.toInputs(userSettings.getInputs()),
+                        userSettings.getInputValues());
                 this.setClientConfigurationContent(userSettings.getClientConfigurationContent());
                 this.setInstallerConfigurationContent(userSettings.getInstallerConfigurationContent());
                 this.setWorkspaceFolderStrategyConfiguration(userSettings.getWorkspaceFolderStrategyConfiguration());
@@ -391,9 +395,9 @@ public class LanguageServerView implements Disposable {
     /**
      * Update the proper language server settings and language server definition from the UI fields.
      *
-     * @throws ConfigurationException if a JSON field is not valid JSON, or the transport can't be used, in which case
-     *                                nothing is saved. A warning, such as a stdio command which takes the port, doesn't
-     *                                keep the settings from being saved.
+     * @throws ConfigurationException if a JSON field is not valid JSON, the transport can't be used, or a required
+     *                                input of the command is empty, in which case nothing is saved. A warning, such as
+     *                                a stdio command which takes the port, doesn't keep the settings from being saved.
      */
     public void apply() throws ConfigurationException {
         // The same checks as the New Language Server dialog, every error listed. Warnings don't block Apply, as they
@@ -462,7 +466,8 @@ public class LanguageServerView implements Disposable {
                                     getClientConfigurationContent(),
                                     getInstallerConfigurationContent(),
                                     getWorkspaceFolderStrategyConfiguration(),
-                                    getTransport()),
+                                    getTransport(),
+                                    getInputValues()),
                             false);
             if (projectSettingsChangedEvent != null) {
                 // Settings has changed, fire the event
@@ -710,6 +715,15 @@ public class LanguageServerView implements Disposable {
 
     public @Nullable Map<String, String> getUserEnvironmentVariables() {
         return languageServerPanel.getUserEnvironmentVariables();
+    }
+
+    /**
+     * Returns the values of the inputs of the command, by their id, without those which are empty.
+     *
+     * @return the values of the inputs which have one, by their id.
+     */
+    public @NotNull Map<String, String> getInputValues() {
+        return languageServerPanel.getInputValues();
     }
 
     public void setLanguageMappings(@NotNull List<ServerMappingSettings> mappings) {
