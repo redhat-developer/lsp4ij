@@ -13,6 +13,7 @@ package com.redhat.devtools.lsp4ij.installation;
 import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.progress.Task;
+import com.intellij.openapi.progress.util.ProgressIndicatorUtils;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Disposer;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
@@ -20,6 +21,7 @@ import com.redhat.devtools.lsp4ij.internal.CancellationSupport;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.TestOnly;
 
 import java.util.List;
 import java.util.concurrent.CancellationException;
@@ -64,11 +66,14 @@ public abstract class ServerInstallerBase implements ServerInstaller {
     private volatile boolean installingAfterFailedCheck;
 
     /**
-     * The installation which runs in a background task, and the progress indicator of that task, which a reset cancels:
-     * the next installation, as a reinstall, then doesn't run beside it (#1958).
+     * The task of the installation which runs in the background, whose progress indicator a reset cancels, and whose
+     * end the task of the next installation, as a reinstall, waits for: two installations of the server don't run at
+     * the same time (#1958).
      */
-    private @Nullable CompletableFuture<ServerInstallationStatus> runningInstallation;
-    private @Nullable ProgressIndicator runningIndicator;
+    private @Nullable RunningTask runningTask;
+
+    // Whether the task of an installation waits for the end of the task of the installation before it, for the tests
+    private volatile boolean waitingForAnEndingTask;
 
     /**
      * The answer to the question which asks the user whether to install the server, while it waits for it (#1958).
@@ -113,8 +118,9 @@ public abstract class ServerInstallerBase implements ServerInstaller {
      */
     @Override
     public @NotNull CompletableFuture<ServerInstallationStatus> checkInstallation(@NotNull ServerInstallationContext context) {
-        if (status == ServerInstallationStatus.INSTALLED) {
-            // Server is already installed, return completed future
+        if (!context.isForceInstall() && status == ServerInstallationStatus.INSTALLED) {
+            // Server is already installed, return completed future. Not for a reinstall: an installation which a reset
+            // withdrew at its end may have said installed since the reset
             return INSTALLED_FUTURE;
         }
         var future = installFuture;
@@ -200,11 +206,21 @@ public abstract class ServerInstallerBase implements ServerInstaller {
         ProgressManager.getInstance().run(new Task.Backgroundable(getProject(), getInstallationTaskTitle(), canBeCancelled()) {
             @Override
             public void run(@NotNull ProgressIndicator taskIndicator) {
-                if (!startRunning(installFuture, taskIndicator)) {
-                    // A reset withdrew the installation before its task started
-                    return;
+                var task = new RunningTask(installFuture, taskIndicator, new CompletableFuture<>());
+                RunningTask previous;
+                synchronized (ServerInstallerBase.this) {
+                    if (isWithdrawn(installFuture)) {
+                        // A reset withdrew the installation before its task started
+                        return;
+                    }
+                    previous = runningTask;
+                    runningTask = task;
                 }
                 try {
+                    // Not for a task of this installation, as the one which asked whether to install the server, which
+                    // may run this one, and ends with it
+                    waitForTheEndOf(previous != null && previous.installation() != installFuture ? previous : null,
+                            taskIndicator);
                     var indicator = new PrintableProgressIndicator(taskIndicator) {
                         @Override
                         protected void printProgress(@NotNull String progressMessage) {
@@ -221,10 +237,56 @@ public abstract class ServerInstallerBase implements ServerInstaller {
                     updateStatus(ServerInstallationStatus.NOT_INSTALLED);
                     installFuture.completeExceptionally(e);
                 } finally {
-                    stopRunning(installFuture);
+                    task.ended().complete(null);
+                    stopRunning(task);
                 }
             }
         });
+    }
+
+    /**
+     * The task of an installation which runs: a reset cancels its progress indicator, and the task of the next
+     * installation waits until it ended.
+     */
+    private record RunningTask(@NotNull CompletableFuture<ServerInstallationStatus> installation,
+                               @NotNull ProgressIndicator indicator,
+                               @NotNull CompletableFuture<Void> ended) {
+    }
+
+    /**
+     * Waits until the given task, of an installation which a reset cancelled, ended: it may still be in a step which
+     * checks its cancellation only later, and two installations of the server don't run at the same time.
+     */
+    private void waitForTheEndOf(@Nullable RunningTask previous, @NotNull ProgressIndicator indicator) {
+        if (previous == null || previous.ended().isDone()) {
+            return;
+        }
+        waitingForAnEndingTask = true;
+        try {
+            ProgressIndicatorUtils.awaitWithCheckCanceled(previous.ended(), indicator);
+        } finally {
+            waitingForAnEndingTask = false;
+        }
+    }
+
+    /**
+     * Records that the given task, which ended, no longer runs.
+     */
+    private synchronized void stopRunning(@NotNull RunningTask task) {
+        if (runningTask == task) {
+            runningTask = null;
+        }
+    }
+
+    /**
+     * Returns true while the task of an installation waits for the end of the task of the installation before it,
+     * which a reset cancelled.
+     *
+     * @return true while the task of an installation waits for the task of the installation before it.
+     */
+    @TestOnly
+    public boolean isWaitingForAnEndingTask() {
+        return waitingForAnEndingTask;
     }
 
     /**
@@ -336,7 +398,9 @@ public abstract class ServerInstallerBase implements ServerInstaller {
             }
             // Installed: a reset from now on no longer cancels its task, which only ends, and whose thread may run the
             // task of the next installation, as in the tests
-            stopRunning(installFuture);
+            if (runningTask != null && runningTask.installation() == installFuture) {
+                runningTask = null;
+            }
         }
         updateStatus(ServerInstallationStatus.INSTALLED);
         var afterCode = getAfterCode(context);
@@ -402,7 +466,9 @@ public abstract class ServerInstallerBase implements ServerInstaller {
         var question = pendingQuestion;
         var future = installFuture;
         // The task of an installation which ended may still be running its last lines: only one which runs is cancelled
-        var indicator = future != null && !future.isDone() && future == runningInstallation ? runningIndicator : null;
+        var task = runningTask;
+        var indicator = future != null && !future.isDone() && task != null && task.installation() == future
+                ? task.indicator() : null;
         pendingQuestion = null;
         declined = null;
         status = ServerInstallationStatus.NOT_INSTALLED;
@@ -415,32 +481,6 @@ public abstract class ServerInstallerBase implements ServerInstaller {
         }
         if (indicator != null) {
             indicator.cancel();
-        }
-    }
-
-    /**
-     * Records that the task of the given installation runs, with the given progress indicator, which a reset cancels,
-     * unless a reset withdrew the installation already.
-     *
-     * @return true if the task may run, and false if a reset withdrew its installation.
-     */
-    private synchronized boolean startRunning(@NotNull CompletableFuture<ServerInstallationStatus> installFuture,
-                                              @NotNull ProgressIndicator indicator) {
-        if (isWithdrawn(installFuture)) {
-            return false;
-        }
-        runningInstallation = installFuture;
-        runningIndicator = indicator;
-        return true;
-    }
-
-    /**
-     * Records that the task of the given installation ended.
-     */
-    private synchronized void stopRunning(@NotNull CompletableFuture<ServerInstallationStatus> installFuture) {
-        if (runningInstallation == installFuture) {
-            runningInstallation = null;
-            runningIndicator = null;
         }
     }
 

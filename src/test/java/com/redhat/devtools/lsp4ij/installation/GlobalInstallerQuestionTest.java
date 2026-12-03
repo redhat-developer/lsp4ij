@@ -79,6 +79,9 @@ public class GlobalInstallerQuestionTest extends BasePlatformTestCase {
     // The first run of a "slow" task waits until it is cancelled: whether it started, and whether it was cancelled
     private final CompletableFuture<Void> slowRunStarted = new CompletableFuture<>();
     private final CompletableFuture<Void> slowRunCancelled = new CompletableFuture<>();
+    // The first run of a "stubborn" task ignores its cancellation until it is released, as a step which checks it late
+    private final CompletableFuture<Void> stubbornRunStarted = new CompletableFuture<>();
+    private final CompletableFuture<Void> stubbornRelease = new CompletableFuture<>();
     private final List<UserDefinedLanguageServerDefinition> otherDefinitions = new CopyOnWriteArrayList<>();
 
     private UserDefinedLanguageServerDefinition definition;
@@ -99,6 +102,9 @@ public class GlobalInstallerQuestionTest extends BasePlatformTestCase {
                             slowRunCancelled.complete(null);
                             throw e;
                         }
+                    }
+                    if ("stubborn".equals(name) && stubbornRunStarted.complete(null)) {
+                        stubbornRelease.join();
                     }
                     return !"check".equals(name) || checkPasses;
                 }
@@ -311,6 +317,44 @@ public class GlobalInstallerQuestionTest extends BasePlatformTestCase {
         var second = end(installFromAPooledThread(installer));
         assertEquals(ServerInstallationStatus.INSTALLED, second.get());
         assertEquals("The next installation runs alone", List.of("check", "slow", "check", "slow"), runs);
+    }
+
+    public void testAReinstallWaitsUntilTheInstallationWhichTheResetCancelledEnded() throws Exception {
+        var stubborn = addDefinition(false, "stubborn");
+        otherDefinitions.add(stubborn);
+        var installer = new UserDefinedLanguageServerInstaller(stubborn);
+        var first = installFromAPooledThread(installer);
+        PlatformTestUtil.waitWithEventsDispatching("The installation must run", stubbornRunStarted::isDone, TIMEOUT);
+
+        // As Reinstall does, while the step of the installation doesn't check its cancellation yet
+        installer.reset();
+        var second = installFromAPooledThread(installer);
+
+        PlatformTestUtil.waitWithEventsDispatching("The next installation must wait for the first one",
+                installer::isWaitingForAnEndingTask, TIMEOUT);
+        assertEquals("The next installation doesn't run beside the first one", List.of("check", "stubborn"), runs);
+        stubbornRelease.complete(null);
+        assertEquals(ServerInstallationStatus.INSTALLED, end(second).get());
+        assertEquals(List.of("check", "stubborn", "check", "stubborn"), runs);
+        assertTrue("The installation which the reset ended stays cancelled", end(first).isCompletedExceptionally());
+    }
+
+    public void testAReinstallInstallsAlsoWhenTheServerSaysInstalled() throws Exception {
+        var notGlobal = addDefinition(false);
+        otherDefinitions.add(notGlobal);
+        var installer = new UserDefinedLanguageServerInstaller(notGlobal);
+        assertEquals(ServerInstallationStatus.INSTALLED, end(installFromAPooledThread(installer)).get());
+
+        // As Reinstall does, while an installation which the reset withdrew at its end says installed
+        installer.reset();
+        installer.updateStatus(ServerInstallationStatus.INSTALLED);
+        var reinstall = CompletableFuture.supplyAsync(
+                        () -> installer.checkInstallation(new ServerInstallationContext().setForceInstall(true)),
+                        AppExecutorUtil.getAppExecutorService())
+                .thenCompose(Function.identity());
+
+        assertEquals(ServerInstallationStatus.INSTALLED, end(reinstall).get());
+        assertEquals("The reinstall runs the installation again", List.of("check", "run", "run"), runs);
     }
 
     public void testNotNowSaysThatTheLanguageServerIsNotInstalledAndItDoesNotStartUntilARestartAsksAgain() {
