@@ -31,19 +31,20 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Tests that the link of each bundled template to a page of this repository, as the New Language Server and the New
- * Debug Adapter Server dialogs show it, names an existing file: the link that LSP4IJ builds from the id of a template
- * without a {@code url}, and the {@code url} of the others.
+ * Tests that each bundled template links an existing page under {@code docs/} of this repository, as the New Language
+ * Server and the New Debug Adapter Server dialogs show it: the link that LSP4IJ builds from the id of a template without
+ * a {@code url}, and the {@code url} of the others. That page holds the instructions of a bundled template, which has no
+ * README (#2449), so a template without a link, or with a link to another site, fails too.
  */
 public class BundledTemplateDocsLinkTest {
 
     private static final Path TEMPLATES = Path.of("src/main/resources/templates");
 
     /**
-     * A link to a file of the main branch of this repository, without its anchor.
+     * A link to a page under docs/ of the main branch of this repository, without its anchor.
      */
-    private static final Pattern REPOSITORY_FILE =
-            Pattern.compile("https://github\\.com/redhat-developer/lsp4ij/(?:tree|blob)/main/([^#?]+).*");
+    private static final Pattern DOCS_PAGE =
+            Pattern.compile("https://github\\.com/redhat-developer/lsp4ij/(?:tree|blob)/main/(docs/[^#?]+\\.md)(?:[#?].*)?");
 
     @Test
     public void theLinkOfALanguageServerTemplateNamesAnExistingPage() throws IOException {
@@ -61,22 +62,19 @@ public class BundledTemplateDocsLinkTest {
                 .registerTypeAdapter(LanguageServerTemplate.class, new LanguageServerTemplateDeserializer())
                 .registerTypeAdapter(DAPTemplate.class, new DAPTemplateDeserializer())
                 .create();
-        int links = 0;
+        List<Path> files = templateFiles(kind);
         List<String> problems = new ArrayList<>();
-        for (Path file : templateFiles(kind)) {
+        for (Path file : files) {
             String url = gson.fromJson(Files.readString(file), type).getUrl();
-            // "url": null gives no link, and a link to another site isn't checked
-            var page = REPOSITORY_FILE.matcher(url != null ? url : "");
-            if (page.matches()) {
-                links++;
-                if (!Files.isRegularFile(Path.of(page.group(1)))) {
-                    problems.add(file.getParent().getFileName() + ": " + url);
-                }
+            // "url": null gives no link
+            var page = DOCS_PAGE.matcher(url != null ? url : "");
+            if (!page.matches() || !Files.isRegularFile(Path.of(page.group(1)))) {
+                problems.add(file.getParent().getFileName() + ": " + url);
             }
         }
-        assertTrue(links > 10, "the links of the " + kind + " templates to this repository: " + links);
+        assertTrue(files.size() > 10, "the " + kind + " templates: " + files.size());
         assertEquals(List.of(), problems,
-                "name the page after the id of the template, or set the url of its template.json to the page");
+                "give the template a page under docs/, named after its id or set as the url of its template.json");
     }
 
     private static @NotNull List<Path> templateFiles(@NotNull String kind) throws IOException {

@@ -506,9 +506,8 @@ and potential configuration.
 * [WGSL Analyzer](./user-defined-ls/wgsl-analyzer.md)
 * [Zig Language Server (ZLS)](./user-defined-ls/zls.md)
 
-If the template directory contains a `README.md` file, you can open the instructions by pressing the help icon: the
-dialog shows that button only for a template with a `README.md`. The `Server` tab also links the page of the template,
-its [`url`](./UserDefinedLanguageServerTemplate.md#fields), as `Read the instructions`.
+The `Server` tab links the page of the template, its [`url`](./UserDefinedLanguageServerTemplate.md#fields), as
+`Read the instructions`. That page holds the instructions of a default template, which has no `README.md`.
 
 #### Custom template
 
@@ -517,7 +516,8 @@ the file system to load a custom language server template,
 these templates can be pre-filled with server name, command, mappings and potential configuration.
 
 The selected directory contents should match the [custom template structure](#custom-template-structure).
-If the template directory contains a `README.md` file, you can open the instructions by pressing the help icon.
+If the template directory contains a `README.md` file, you can open the instructions by pressing the help icon: the
+dialog shows that button only for a template with a `README.md`.
 
 Custom templates can be created by [exporting templates](#exporting-templates).
 
