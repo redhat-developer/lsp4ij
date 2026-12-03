@@ -583,6 +583,10 @@ Here is an example with the [Qute language server](https://github.com/redhat-dev
 
 ![textDocument/publishDiagnostics](./images/lsp-support/textDocument_publishDiagnostics.png)
 
+The message of a diagnostic can be Markdown: LSP4IJ announces `textDocument.diagnostic.markupMessageSupport`, which
+guards the messages of published and [pulled](#pull-diagnostics) diagnostics alike. The tooltip renders the Markdown,
+and the places which show plain text, like the Project Errors of the Problems window, show it without the markup.
+
 ### Pull Diagnostics
 
 [textDocument/diagnostic](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_pullDiagnostics) 
