@@ -160,12 +160,13 @@ public class SettingsHelper {
     private static void flattenRecursive(@NotNull String prefix,
                                          @NotNull JsonElement element,
                                          @NotNull Map<String, JsonElement> map) {
-        if (element.isJsonObject()) {
-            for (Map.Entry<String, JsonElement> entry : element.getAsJsonObject().entrySet()) {
+        if (element instanceof JsonObject object && (!object.isEmpty() || prefix.isEmpty())) {
+            for (Map.Entry<String, JsonElement> entry : object.entrySet()) {
                 String newKey = prefix.isEmpty() ? entry.getKey() : prefix + "." + entry.getKey();
                 flattenRecursive(newKey, entry.getValue(), map);
             }
         } else {
+            // A value, as an empty object is too: it has no key of its own to carry it into the expanded JSON
             map.put(prefix, element);
         }
     }
@@ -202,6 +203,11 @@ public class SettingsHelper {
             start = end + 1;
         }
         String finalKey = dottedKey.substring(start);
+        if (value instanceof JsonObject object && object.isEmpty() && current.get(finalKey) instanceof JsonObject) {
+            // An empty object adds no key to the object which other dotted keys have already filled, as in
+            // {"server.mode": "release", "server": {}}
+            return;
+        }
         current.add(finalKey, value);
     }
 }
