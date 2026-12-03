@@ -13,8 +13,11 @@
  *******************************************************************************/
 package com.redhat.devtools.lsp4ij.settings;
 
+import com.google.gson.JsonElement;
+import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 import com.intellij.openapi.components.PersistentStateComponent;
+import com.intellij.openapi.diagnostic.ControlFlowException;
 import com.intellij.openapi.project.Project;
 import com.intellij.util.containers.ContainerUtil;
 import com.intellij.util.xmlb.annotations.Tag;
@@ -30,6 +33,7 @@ import org.slf4j.LoggerFactory;
 import java.io.StringReader;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
@@ -60,6 +64,8 @@ public abstract class LanguageServerSettings implements PersistentStateComponent
 
     private final List<LanguageServerSettingsListener> listeners = ContainerUtil.createConcurrentList();
     private volatile MyState myState = new MyState();
+    // the configurations which were left out and logged, each as the id of its language server and its content
+    private final Set<String> leftOutConfigurations = ConcurrentHashMap.newKeySet();
 
     @Nullable
     @Override
@@ -95,11 +101,27 @@ public abstract class LanguageServerSettings implements PersistentStateComponent
     }
 
     /**
-     * Update the language server settings for the given language server id with the given settings.
+     * Update the language server settings for the given language server id with the given settings, field by field, and
+     * returns the event which tells which fields changed. Of the stored settings of a language server:
+     *
+     * <ul>
+     *     <li>{@code configurationContent}: a null configuration keeps the stored one, as an update of other fields
+     *     does, and an empty one clears it, as the settings page does.</li>
+     *     <li>{@code expandConfiguration} and {@code debugSuspend}: always take the given value.</li>
+     *     <li>{@code configurationSchemaContent}, {@code initializationOptionsContent} and {@code experimentalContent}:
+     *     always take the given value, null and empty alike clearing the stored one.</li>
+     *     <li>{@code debugPort}, {@code serverTrace}, {@code errorReportingKind} and
+     *     {@code workspaceFolderStrategyConfiguration}: a null value keeps the stored one.</li>
+     * </ul>
+     *
+     * <p>Since some fields always take the given value, an update of a few fields starts from a
+     * {@link LanguageServerDefinitionSettings#copy()} of the stored settings.</p>
      *
      * @param languageServerId the language server id.
      * @param newSettings      the language server settings for the given language server id with the given settings.
+     *                         Settings for a language server which has none are stored as they are.
      * @param notify           true if a handle changed must be done and false otherwise.
+     * @return the event of the change, or null if nothing changed or nobody listens.
      */
     @Nullable
     public LanguageServerSettingsListener.LanguageServerSettingsChangedEvent updateSettings(@NotNull String languageServerId,
@@ -109,10 +131,12 @@ public abstract class LanguageServerSettings implements PersistentStateComponent
         if (existingSettings != null) {
             // The settings exist for the given language server id, update it with the new settings.
 
-            // Configuration
-            boolean configurationContentChanged = !isEquals(existingSettings.getConfigurationContent(), newSettings.getConfigurationContent());
+            // Configuration: null keeps it, as for an update of other fields, and empty clears it
+            String configurationContent = newSettings.getConfigurationContent();
+            boolean configurationContentChanged = configurationContent != null
+                    && !isEquals(existingSettings.getConfigurationContent(), configurationContent);
             if (configurationContentChanged) {
-                existingSettings.setConfigurationContent(newSettings.getConfigurationContent());
+                existingSettings.setConfigurationContent(configurationContent.isEmpty() ? null : configurationContent);
             }
             boolean expandConfigurationChanged = !existingSettings.isExpandConfiguration() == newSettings.isExpandConfiguration();
             if (expandConfigurationChanged) {
@@ -167,6 +191,10 @@ public abstract class LanguageServerSettings implements PersistentStateComponent
         } else {
             // The settings don't exist
             // fire the changed event.
+            if ("".equals(newSettings.getConfigurationContent())) {
+                // An empty configuration is none, and is not saved
+                newSettings.setConfigurationContent(null);
+            }
             myState.myState.put(languageServerId, newSettings);
             boolean configurationContentChanged = !StringUtils.isBlank(newSettings.getConfigurationContent());
             boolean expandConfigurationChanged= !newSettings.isExpandConfiguration();
@@ -225,6 +253,84 @@ public abstract class LanguageServerSettings implements PersistentStateComponent
             handleChanged(event);
         }
         return event;
+    }
+
+    /**
+     * Returns the configuration of the given language server in these settings: the JSON of its Configuration, with
+     * its macros, such as {@code $PROJECT_DIR$}, resolved for the given project, and, if {@code expandConfiguration}
+     * is true and a top-level key of the JSON has a dot, every dotted key expanded into nested objects. A
+     * configuration which isn't valid JSON is left out, and logged once with the id of the language server and the
+     * scope of these settings.
+     *
+     * @param languageServerId    the language server id.
+     * @param project             the project whose macros are resolved, or null for the default project.
+     * @param expandConfiguration true to expand the dotted keys, such as {@code "a.b": 1}, into nested objects, as
+     *                            the Expand check box of the configuration of all projects says.
+     * @return the configuration, a new element which the caller owns, or null if the language server has none in these
+     * settings or if it isn't valid JSON.
+     */
+    public @Nullable JsonElement getLanguageServerConfiguration(@NotNull String languageServerId,
+                                                                @Nullable Project project,
+                                                                boolean expandConfiguration) {
+        var settings = getLanguageServerSettings(languageServerId);
+        if (settings == null) {
+            return null;
+        }
+        String content = settings.getConfigurationContent();
+        try {
+            JsonElement configuration = settings.readConfiguration(project, expandConfiguration);
+            // A copy: the parsed configuration is kept for the next read
+            return configuration != null ? configuration.deepCopy() : null;
+        } catch (JsonParseException e) {
+            configurationLeftOut(languageServerId, Objects.requireNonNull(content), describeJsonError(e), e);
+            return null;
+        } catch (RuntimeException e) {
+            if (e instanceof ControlFlowException) {
+                throw e;
+            }
+            LOGGER.error("Error while reading the configuration of the language server '{}' for {}",
+                    languageServerId, getScope(), e);
+            return null;
+        }
+    }
+
+    /**
+     * Logs once, for each language server and content, that its configuration is left out.
+     *
+     * @param languageServerId the language server id.
+     * @param content          the content of the configuration.
+     * @param reason           why the configuration is left out.
+     * @param cause            the error of its parse, or null if it was read.
+     */
+    protected void configurationLeftOut(@NotNull String languageServerId,
+                                        @NotNull String content,
+                                        @NotNull String reason,
+                                        @Nullable Throwable cause) {
+        if (leftOutConfigurations.add(languageServerId + '\0' + content)) {
+            LOGGER.warn("The configuration of the language server '{}' for {} is left out: {}",
+                    languageServerId, getScope(), reason, cause);
+        }
+    }
+
+    /**
+     * Returns the scope of these settings, as the log names it.
+     *
+     * @return the scope of these settings, all projects by default.
+     */
+    protected @NotNull String getScope() {
+        return "all projects";
+    }
+
+    /**
+     * Returns why the given content isn't valid JSON: the error of the reader, which tells where it breaks.
+     *
+     * @param e the error of the parse.
+     * @return why the content isn't valid JSON.
+     */
+    static @NotNull String describeJsonError(@NotNull JsonParseException e) {
+        // Gson wraps the reader error, and newer Gson versions add a troubleshooting link on a second line
+        Throwable cause = e.getCause() != null ? e.getCause() : e;
+        return Objects.toString(cause.getMessage(), "").lines().findFirst().orElse("");
     }
 
     public void handleChanged(LanguageServerSettingsListener.LanguageServerSettingsChangedEvent event) {
@@ -315,7 +421,7 @@ public abstract class LanguageServerSettings implements PersistentStateComponent
     public static class LanguageServerDefinitionSettings {
 
         private String configurationContent;
-        private volatile Object configuration;
+        private volatile JsonElement configuration;
         private boolean expandConfiguration = true;
         private String configurationSchemaContent;
 
@@ -345,21 +451,73 @@ public abstract class LanguageServerSettings implements PersistentStateComponent
         }
 
         public Object getLanguageServerConfiguration(@Nullable Project project) {
-            if (configurationContent != null && !configurationContent.isBlank()) {
-                try {
-                    if (configurationContent.contains("$")) {
-                        // Resolve magic variables like $PROJECT_DIR$
-                        String projectConfigurationContent = CommandUtils.resolveCommandLine(configurationContent, project);
-                        return parseJson(projectConfigurationContent, isExpandConfiguration());
-                    }
-                    if (configuration == null) {
-                        configuration = parseJson(configurationContent, isExpandConfiguration());
-                    }
-                } catch (Exception e) {
-                    warnOnce("configuration", configurationContent, e);
+            String content = configurationContent;
+            try {
+                return readConfiguration(project, isExpandConfiguration());
+            } catch (JsonParseException e) {
+                warnOnce("configuration", Objects.requireNonNull(content), e);
+            } catch (RuntimeException e) {
+                if (e instanceof ControlFlowException) {
+                    throw e;
                 }
+                LOGGER.error("Error while reading the JSON configuration of a language server", e);
             }
-            return configuration;
+            return null;
+        }
+
+        /**
+         * Returns the configuration read from {@link #getConfigurationContent()}, with its macros, such as
+         * {@code $PROJECT_DIR$}, resolved for the given project, and, if {@code expandConfiguration} is true and a
+         * top-level key has a dot, every dotted key expanded into nested objects. The configuration of a project is
+         * read with the {@link #isExpandConfiguration()} of the settings of all projects.
+         *
+         * @param project             the project whose macros are resolved, or null for the default project.
+         * @param expandConfiguration true to expand the dotted keys into nested objects.
+         * @return the configuration, which may be the one kept for the next read and must not be changed, or null if the
+         * content is empty.
+         * @throws JsonParseException if the content, its macros resolved, isn't valid JSON.
+         */
+        @Nullable JsonElement readConfiguration(@Nullable Project project, boolean expandConfiguration) {
+            String content = configurationContent;
+            if (content == null || content.isBlank()) {
+                return null;
+            }
+            if (content.contains("$")) {
+                // Resolve magic variables like $PROJECT_DIR$
+                return parseJson(CommandUtils.resolveCommandLine(content, project), expandConfiguration);
+            }
+            if (expandConfiguration != isExpandConfiguration()) {
+                // The kept configuration is read with the expandConfiguration of these settings
+                return parseJson(content, expandConfiguration);
+            }
+            JsonElement parsed = configuration;
+            if (parsed == null) {
+                parsed = parseJson(content, expandConfiguration);
+                configuration = parsed;
+            }
+            return parsed;
+        }
+
+        /**
+         * Returns a copy of these settings, which an update of a few of their fields can change, as
+         * {@link LanguageServerSettings#updateSettings(String, LanguageServerDefinitionSettings)} takes some fields
+         * as they are given.
+         *
+         * @return a copy of the saved fields of these settings.
+         */
+        public @NotNull LanguageServerDefinitionSettings copy() {
+            var copy = new LanguageServerDefinitionSettings();
+            copy.setConfigurationContent(configurationContent);
+            copy.setExpandConfiguration(expandConfiguration);
+            copy.setConfigurationSchemaContent(configurationSchemaContent);
+            copy.setInitializationOptionsContent(initializationOptionsContent);
+            copy.setExperimentalContent(experimentalContent);
+            copy.setDebugPort(debugPort);
+            copy.setDebugSuspend(debugSuspend);
+            copy.setServerTrace(serverTrace);
+            copy.setErrorReportingKind(errorReportingKind);
+            copy.setWorkspaceFolderStrategyConfiguration(workspaceFolderStrategyConfiguration);
+            return copy;
         }
 
         public boolean isExpandConfiguration() {

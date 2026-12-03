@@ -42,9 +42,11 @@ public class ReportErrorInLogAction extends AnAction {
     @Override
     public void actionPerformed(@NotNull AnActionEvent e) {
         ProjectLanguageServerSettings manager = ProjectLanguageServerSettings.getInstance(project);
-        manager.updateSettings(languageServerDefinition.getId(),
-                new ProjectLanguageServerSettings.LanguageServerDefinitionSettings()
-                        .setErrorReportingKind(ErrorReportingKind.in_log));
+        // From a copy of the stored settings: updateSettings takes some of their fields as given, as Suspend
+        var existing = manager.getLanguageServerSettings(languageServerDefinition.getId());
+        var settings = existing != null ? existing.copy() : new ProjectLanguageServerSettings.LanguageServerDefinitionSettings();
+        settings.setErrorReportingKind(ErrorReportingKind.in_log);
+        manager.updateSettings(languageServerDefinition.getId(), settings);
         notification.expire();
     }
 

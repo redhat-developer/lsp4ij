@@ -10,6 +10,8 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.client;
 
+import com.google.gson.JsonElement;
+import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.application.ApplicationManager;
@@ -506,15 +508,30 @@ public class LanguageClientImpl implements LanguageClient, Disposable {
     /**
      * Create the settings to send via 'workspace/didChangeConfiguration' and null otherwise.
      *
+     * <p>
+     * By default, they are the configuration of the language server for all projects, with the configuration of this
+     * project deep-merged over it when it has one (see {@link SettingsHelper#mergeSettings(JsonElement, JsonElement)}):
+     * both are the JSON of the Configuration tab of its settings, with their macros, such as {@code $PROJECT_DIR$},
+     * resolved. The Expand check box of the configuration of all projects, checked when the language server has no
+     * settings, decides for both whether their dotted keys are expanded into nested objects: if it is checked and a
+     * top-level key of a configuration has a dot, every dotted key of that configuration is. The configuration of this
+     * project is merged only when it is a JSON object. Each call returns a new tree, which the caller may change.
+     * </p>
+     *
      * @return the settings to send via 'workspace/didChangeConfiguration' and null otherwise.
      */
     @Nullable
     protected Object createSettings() {
         String languageServerId = getServerDefinition().getId();
         var project = getProject();
-        var settings = GlobalLanguageServerSettings.getInstance()
-                .getLanguageServerSettings(languageServerId);
-        return settings != null ? settings.getLanguageServerConfiguration(project) : null;
+        var globalSettings = GlobalLanguageServerSettings.getInstance();
+        var settings = globalSettings.getLanguageServerSettings(languageServerId);
+        boolean expandConfiguration = settings == null || settings.isExpandConfiguration();
+        JsonElement configuration = globalSettings.getLanguageServerConfiguration(languageServerId, project, expandConfiguration);
+        // The configuration of this project, read as the configuration of all projects is
+        JsonElement projectConfiguration = project.isDisposed() ? null : ProjectLanguageServerSettings.getInstance(project)
+                .getLanguageServerConfiguration(languageServerId, project, expandConfiguration);
+        return projectConfiguration != null ? SettingsHelper.mergeSettings(configuration, projectConfiguration) : configuration;
     }
 
     protected synchronized Runnable getDidChangeConfigurationListener() {
@@ -549,8 +566,9 @@ public class LanguageClientImpl implements LanguageClient, Disposable {
             return;
         }
         Object settings = createSettings();
-        if (settings == null) {
-            // LSP DidChangeConfigurationParams requires a non-null settings
+        if (settings == null || settings instanceof JsonNull) {
+            // LSP DidChangeConfigurationParams requires a non-null settings, and a JSON null, as a configuration of all
+            // projects of null or of comments only reads, would be sent as "settings": null
             settings = new JsonObject();
         }
         DidChangeConfigurationParams params = new DidChangeConfigurationParams(settings);

@@ -73,6 +73,59 @@ public class LanguageServerManagerTest extends UsefulTestCase {
         assertTrue(serverDefinition.isEnabled(myFixture.getProject()));
     }
 
+    public void testTheStartedLanguageServersStartNone() {
+        var manager = LanguageServerManager.getInstance(myFixture.getProject());
+
+        assertEmpty(manager.getStartedLanguageServers(serverDefinition.getId()));
+
+        // Neither created nor started, so it has no process
+        assertEmpty(languageServersOf(serverDefinition));
+        assertEquals(ServerStatus.none, manager.getServerStatus(serverDefinition.getId()));
+    }
+
+    public void testTheStartedLanguageServerIsTheOneThatRuns() {
+        var manager = LanguageServerManager.getInstance(myFixture.getProject());
+        manager.start(serverDefinition.getId(), new LanguageServerManager.StartOptions().setForceStart(true));
+        asserServerStatus(ServerStatus.started, manager, serverDefinition);
+
+        var servers = manager.getStartedLanguageServers(serverDefinition.getId());
+
+        assertSize(1, servers);
+        assertEquals(languageServersOf(serverDefinition), List.of(servers.get(0).getServerWrapper()));
+        assertNotNull(servers.get(0).getServer());
+        assertSame(servers.get(0).getServerWrapper().getLanguageServer(), servers.get(0).getServer());
+    }
+
+    public void testAStoppedLanguageServerIsNotStarted() {
+        var manager = LanguageServerManager.getInstance(myFixture.getProject());
+        manager.start(serverDefinition.getId(), new LanguageServerManager.StartOptions().setForceStart(true));
+        asserServerStatus(ServerStatus.started, manager, serverDefinition);
+        assertSize(1, manager.getStartedLanguageServers(serverDefinition.getId()));
+        manager.stop(serverDefinition.getId(), new LanguageServerManager.StopOptions().setWillDisable(false));
+        asserServerStatus(ServerStatus.stopped, manager, serverDefinition);
+
+        assertEmpty(manager.getStartedLanguageServers(serverDefinition.getId()));
+
+        // Not started again
+        assertEquals(ServerStatus.stopped, manager.getServerStatus(serverDefinition.getId()));
+    }
+
+    public void testAnUnknownIdHasNoStartedLanguageServer() {
+        var manager = LanguageServerManager.getInstance(myFixture.getProject());
+        // Another language server runs
+        manager.start(serverDefinition.getId(), new LanguageServerManager.StartOptions().setForceStart(true));
+        asserServerStatus(ServerStatus.started, manager, serverDefinition);
+
+        assertEmpty(manager.getStartedLanguageServers("unknown-language-server"));
+    }
+
+    private List<LanguageServerWrapper> languageServersOf(MockLanguageServerDefinition serverDefinition) {
+        return LanguageServiceAccessor.getInstance(myFixture.getProject()).getStartedServers()
+                .stream()
+                .filter(server -> server.getServerDefinition() == serverDefinition)
+                .toList();
+    }
+
     /**
      * Waits until the server has the given status, as a start and a stop change it asynchronously. A start without
      * forcing, while no file of the server is open, neither creates nor starts the server, at once: its status is none

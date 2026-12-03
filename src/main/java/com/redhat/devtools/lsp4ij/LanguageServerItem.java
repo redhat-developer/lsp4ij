@@ -11,6 +11,7 @@
 package com.redhat.devtools.lsp4ij;
 
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiFile;
 import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures;
 import com.redhat.devtools.lsp4ij.features.semanticTokens.SemanticTokensColorsProvider;
@@ -30,6 +31,9 @@ import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.net.URI;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -153,6 +157,47 @@ public class LanguageServerItem {
      */
     public LSPClientFeatures getClientFeatures() {
         return getServerWrapper().getClientFeatures();
+    }
+
+    /**
+     * Returns the document of the given file that is opened with this language server, and null if the file isn't
+     * opened with it. This only looks the document up: it never opens or connects the file, and never starts the
+     * language server.
+     *
+     * @param file the file.
+     * @return the document of the given file that is opened with this language server, and null otherwise.
+     * @see LSPClientFeatures#getOpenedDocument(VirtualFile)
+     */
+    @Nullable
+    public OpenedDocument getOpenedDocument(@NotNull VirtualFile file) {
+        return serverWrapper.getOpenedDocument(serverWrapper.toUri(file));
+    }
+
+    /**
+     * Returns the document of the given URI that is opened with this language server, and null if no document with
+     * that URI is opened with it. This only looks the document up: it never opens or connects a file, and never starts
+     * the language server.
+     *
+     * @param fileUri the URI of the document, as the language server knows it.
+     * @return the document of the given URI that is opened with this language server, and null otherwise.
+     * @see LSPClientFeatures#getOpenedDocument(URI)
+     */
+    @Nullable
+    public OpenedDocument getOpenedDocument(@NotNull URI fileUri) {
+        return serverWrapper.getOpenedDocument(fileUri);
+    }
+
+    /**
+     * Returns a snapshot of the documents that are opened with this language server, which can't be modified and can
+     * be iterated while documents connect and disconnect.
+     *
+     * @return a snapshot of the documents that are opened with this language server.
+     * @see LSPClientFeatures#getOpenedDocuments()
+     */
+    @NotNull
+    public Collection<OpenedDocument> getOpenedDocuments() {
+        // The wrapper gives a copy of its documents
+        return Collections.unmodifiableCollection(serverWrapper.getOpenedDocuments());
     }
 
     /**

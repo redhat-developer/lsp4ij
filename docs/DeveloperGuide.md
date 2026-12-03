@@ -287,6 +287,15 @@ If you need to send a `workspace/didChangeConfiguration` with your settings, you
  * override and implement `LanguageClientImpl#createSettings()` to create the settings to send
  * call `LanguageClientImpl#triggerChangeConfiguration()` to send the settings from your custom listener (ex : track the change of your settings)
 
+By default, `createSettings()` returns the `Configuration` of the settings of the language server: the configuration
+of all projects, with the configuration of the project merged over it when the project has one (see
+[Configuration of a project](./UserGuide.md#configuration-of-a-project)). When either changes, LSP4IJ sends the
+settings with `workspace/didChangeConfiguration`, restarts the language server, or does nothing, as
+`LSPConfigurationFeature#getOnConfigurationChanged()` says. A client which overrides `createSettings()` sends its own
+settings instead; it can start from `super.createSettings()`, which returns a new tree at each call, so that the
+client may change it, and merge other settings over them by the same rules with
+`SettingsHelper#mergeSettings(JsonElement base, JsonElement override)`, which returns a new tree too.
+
 if you need to send a `workspace/didChangeConfiguration` when server is started, you can override and 
 implement `LanguageClientImpl#handleServerStatusChanged(ServerStatus serverStatus)` like this:
 
@@ -695,6 +704,26 @@ CompletableFuture<List<Application>> applications =
     );
 ```
 
+### Get a started language server
+
+`getLanguageServer` starts your language server if it doesn't run. An action that should only talk to a language server
+which runs, for example to export its logs, uses `getStartedLanguageServers` instead, which never creates, starts or
+waits for a language server:
+
+```java
+List<LanguageServerItem> started = LanguageServerManager.getInstance(project)
+        .getStartedLanguageServers("myLanguageServerId");
+for (LanguageServerItem languageServerItem : started) {
+    // The language server is initialized: getServer() gives it
+    MyCustomServerAPI myServer = (MyCustomServerAPI) languageServerItem.getServer();
+    // Do something with the language server
+}
+```
+
+The list is empty when the language server isn't started, which includes while it starts, and when no language server
+has the given id. For a language server with [several instances](#several-language-server-instances), it has each
+instance that is started, in the order in which they were created.
+
 ### Install language server
 
 Installs the language server using the given [`ServerInstallationContext`](https://github.com/redhat-developer/lsp4ij/blob/main/src/main/java/com/redhat/devtools/lsp4ij/installation/ServerInstallationContext.java).  
@@ -797,6 +826,38 @@ it another active `Lease` or any open editors).
 For more information on the correct way to `dispose` a disposable, see the 
 JavaDoc on `com.intellij.openapi.Disposable` and [here](https://plugins.jetbrains.com/docs/intellij/disposers.html#the-disposer-singleton).
 
+## Opened documents of your language server
+
+The [client features](./LSPApi.md#lsp-client-features) of your language server, and a `LanguageServerItem`, give the
+documents that are opened with it:
+
+ * `getOpenedDocument(VirtualFile)` and `getOpenedDocument(URI)` give the document of a file, or null if the file isn't
+   opened with your language server. They only look it up: they never open or connect the file, nor start the language
+   server.
+ * `getOpenedDocuments()` gives all of them, as a snapshot that can't be modified: documents that connect or disconnect
+   meanwhile don't change it.
+
+The `DocumentContentSynchronizer` of a document, `getSynchronizer()`, sends its edits to your language server with
+`textDocument/didChange`. A request of your own, such as a build or a custom command, can otherwise reach the language
+server before the didChange of the user's latest edit. Send it once the didOpen and the pending edits have been
+dispatched:
+
+```java
+OpenedDocument document = clientFeatures.getOpenedDocument(file);
+DocumentContentSynchronizer synchronizer = document != null ? document.getSynchronizer() : null;
+if (synchronizer != null) {
+    var params = new ExecuteCommandParams("myLanguageServer.build", List.of(LSPIJUtils.toUriAsString(file)));
+    CompletableFuture<Object> built = synchronizer.getDidOpenFuture()
+            .thenCompose(server -> synchronizer.flushPendingChanges()
+                    .thenCompose(unused -> server.getWorkspaceService().executeCommand(params)));
+}
+```
+
+The request then reaches the language server after the edits made before `flushPendingChanges()` ran. It can be
+called from any thread: one without read access waits for a short read action to send the pending edits. A
+synchronizer belongs to one connection of the document: if `getOpenedDocument` later gives another synchronizer for the
+same file, the document was closed and opened again, as when its editor is reopened or the language server restarts.
+
 ## LSP commands
 
 ### LSPCommandAction
@@ -879,9 +940,9 @@ CommandExecutor.executeCommand(commandContext)
 
 # Workspace Configuration
 
-[workspace/configuration](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#workspace_configuration) is implemented, but it requires to implement and override:
+[workspace/configuration](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#workspace_configuration) is implemented: a section of a request is looked up in the settings of `LanguageClientImpl#createSettings()`, which by default are the configuration of the project merged over the configuration of all projects (see [workspace/didChangeConfiguration](#workspacedidchangeconfiguration)). To answer with your own settings, override:
 
- * `LanguageClientImpl#createSettings()` which must return a Gson JsonObject of your configuration.
+ * `LanguageClientImpl#createSettings()`, which must return a Gson JsonObject of your configuration;
  * or `LanguageClientImpl#findSettings(String section)` if you don't want to work with GSon JsonObject.
 
 A member set to `null` in the `JsonObject` of `createSettings()` reaches the language server as `null`, in the reply
@@ -978,6 +1039,8 @@ manager.stop("myLanguageServerId", instanceRoot, LanguageServerManager.StopOptio
 var status = manager.getServerStatus("myLanguageServerId", instanceRoot);
 // All instances, in the order in which they were created, started if they stopped
 manager.getLanguageServers("myLanguageServerId");
+// The instances that are started, in the order in which they were created, without starting any
+manager.getStartedLanguageServers("myLanguageServerId");
 ```
 
 The methods that only take the id mean the instance created first, so use the ones with the file or the root where you know them. `stop` with the root of an instance and `willDisable` switches off that instance only, and `start` switches it on again only with `willEnable`, as for a definition that is switched off. `stop("myLanguageServerId", options)` with `willDisable` switches off the whole definition, and switching the definition on again switches on all its instances but those that a stop with their root switched off. With `forceStart`, `start("myLanguageServerId", options)` creates no instance, because without a file nothing tells which one: start each instance with its root instead. `install` runs the installer once for all instances.
