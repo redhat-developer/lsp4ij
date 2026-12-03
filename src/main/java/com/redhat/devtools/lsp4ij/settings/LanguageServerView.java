@@ -26,10 +26,12 @@ import com.intellij.openapi.ui.ValidationInfo;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.text.HtmlBuilder;
 import com.intellij.openapi.util.text.HtmlChunk;
+import com.intellij.ui.components.JBCheckBox;
 import com.intellij.ui.components.JBLabel;
 import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.JBUI;
 import com.redhat.devtools.lsp4ij.settings.ui.DescriptionPanel;
+import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServerManager;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
@@ -37,9 +39,11 @@ import com.redhat.devtools.lsp4ij.launching.UserDefinedLanguageServerSettings;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateManager;
 import com.redhat.devtools.lsp4ij.launching.ui.UICommandLineUpdater;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
+import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinitionListener;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerFileAssociation;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
+import com.redhat.devtools.lsp4ij.settings.LanguageServerEnablement.Scope;
 import com.redhat.devtools.lsp4ij.settings.ui.LanguageServerPanel;
 import com.redhat.devtools.lsp4ij.settings.ui.ServerMappingsPanel;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
@@ -48,6 +52,7 @@ import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.TestOnly;
 
 import javax.swing.*;
+import java.awt.FlowLayout;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -60,6 +65,7 @@ import java.util.stream.Collectors;
  * UI settings view to configure a given language server:
  *
  * <ul>
+ *     <li>Enabled in all projects, and in this project</li>
  *     <li>Report language server error kind (None, In Notification, In Log)</li>
  *     <li>Server trace</li>
  *     <li>Debug port</li>
@@ -73,6 +79,8 @@ public class LanguageServerView implements Disposable {
     private final JPanel myMainPanel;
     private final LanguageServerDefinition languageServerDefinition;
     private final Project project;
+    private final JBCheckBox enabledInAllProjectsCheckBox = new JBCheckBox(LanguageServerBundle.message("language.server.enabled.in.all.projects"));
+    private final JBCheckBox enabledInThisProjectCheckBox = new JBCheckBox(LanguageServerBundle.message("language.server.enabled.in.this.project"));
     private LanguageServerPanel languageServerPanel;
     private ServerMappingsPanel mappingPanel;
     private final Set<JComponent> validatedComponents = new LinkedHashSet<>();
@@ -156,6 +164,12 @@ public class LanguageServerView implements Disposable {
      */
     public boolean isModified() {
         String languageServerId = languageServerDefinition.getId();
+
+        // Check if the language server is switched on or off (user defined language server + extension point)
+        if (isEnabledInAllProjects() != LanguageServerEnablement.isEnabled(languageServerId, Scope.ALL_PROJECTS, project)
+                || isEnabledInThisProject() != LanguageServerEnablement.isEnabled(languageServerId, Scope.PROJECT, project)) {
+            return true;
+        }
 
         // Check if there are some modification for user defined language server
         if (languageServerDefinition instanceof UserDefinedLanguageServerDefinition) {
@@ -270,6 +284,10 @@ public class LanguageServerView implements Disposable {
 
     private void resetFields() {
         String languageServerId = languageServerDefinition.getId();
+
+        // Switched on or off (user defined language server + extension point)
+        this.setEnabledInAllProjects(LanguageServerEnablement.isEnabled(languageServerId, Scope.ALL_PROJECTS, project));
+        this.setEnabledInThisProject(LanguageServerEnablement.isEnabled(languageServerId, Scope.PROJECT, project));
 
         // Commons settings (user defined language server + extension point)
         ProjectLanguageServerSettings.LanguageServerDefinitionSettings projectSettings = ProjectLanguageServerSettings.getInstance(project)
@@ -410,6 +428,9 @@ public class LanguageServerView implements Disposable {
         }
 
         String languageServerId = languageServerDefinition.getId();
+        // Read before anything is saved: a change of the settings fills the LSP console again from them
+        boolean enabledInAllProjects = isEnabledInAllProjects();
+        boolean enabledInThisProject = isEnabledInThisProject();
 
         // Update commons settings
         ProjectLanguageServerSettings.LanguageServerDefinitionSettings projectSettings = new ProjectLanguageServerSettings.LanguageServerDefinitionSettings();
@@ -446,9 +467,10 @@ public class LanguageServerView implements Disposable {
                 .getInstance()
                 .updateSettings(languageServerId, globalSettings, false);
 
+        LanguageServerDefinitionListener.LanguageServerChangedEvent serverChangedEvent = null;
         if (languageServerDefinition instanceof UserDefinedLanguageServerDefinition) {
             // Update user-defined language server definition
-            var serverChangedEvent = LanguageServersRegistry.getInstance()
+            serverChangedEvent = LanguageServersRegistry.getInstance()
                     .updateServerDefinition(
                             new LanguageServersRegistry.UpdateServerDefinitionRequest(project,
                                     languageServerDefinition,
@@ -464,35 +486,44 @@ public class LanguageServerView implements Disposable {
                                     getWorkspaceFolderStrategyConfiguration(),
                                     getTransport()),
                             false);
-            if (projectSettingsChangedEvent != null) {
-                // Settings has changed, fire the event
-                ProjectLanguageServerSettings
-                        .getInstance(project)
-                        .handleChanged(projectSettingsChangedEvent);
-            }
-            if (globalSettingsChangedEvent != null) {
-                // Settings has changed, fire the event
-                GlobalLanguageServerSettings
-                        .getInstance()
-                        .handleChanged(globalSettingsChangedEvent);
-            }
-            if (serverChangedEvent != null) {
-                // Server definition has changed, fire the event
-                LanguageServersRegistry.getInstance().handleChangeEvent(serverChangedEvent);
-            }
-        } else {
-            if (projectSettingsChangedEvent != null) {
-                // Settings has changed, fire the event
-                ProjectLanguageServerSettings
-                        .getInstance(project)
-                        .handleChanged(projectSettingsChangedEvent);
-            }
-            if (globalSettingsChangedEvent != null) {
-                // Settings has changed, fire the event
-                GlobalLanguageServerSettings
-                        .getInstance()
-                        .handleChanged(globalSettingsChangedEvent);
-            }
+        }
+
+        // Switched off before the events, which can restart the language server, and on after them, so that it starts
+        // once, with the new settings
+        applyEnablement(false, enabledInAllProjects, enabledInThisProject);
+        if (projectSettingsChangedEvent != null) {
+            // Settings has changed, fire the event
+            ProjectLanguageServerSettings
+                    .getInstance(project)
+                    .handleChanged(projectSettingsChangedEvent);
+        }
+        if (globalSettingsChangedEvent != null) {
+            // Settings has changed, fire the event
+            GlobalLanguageServerSettings
+                    .getInstance()
+                    .handleChanged(globalSettingsChangedEvent);
+        }
+        if (serverChangedEvent != null) {
+            // Server definition has changed, fire the event
+            LanguageServersRegistry.getInstance().handleChangeEvent(serverChangedEvent);
+        }
+        applyEnablement(true, enabledInAllProjects, enabledInThisProject);
+    }
+
+    /**
+     * Switches the language server off, or on, in each scope whose check box says so, which stops it, or starts it for
+     * the open files that it serves. A scope whose settings already say so stays as it is.
+     *
+     * @param enabled              false to switch the language server off, true to switch it on.
+     * @param enabledInAllProjects whether "Enabled in all projects" is checked.
+     * @param enabledInThisProject whether "Enabled in this project" is checked.
+     */
+    private void applyEnablement(boolean enabled, boolean enabledInAllProjects, boolean enabledInThisProject) {
+        if (enabledInAllProjects == enabled) {
+            LanguageServerEnablement.setEnabled(languageServerDefinition, Scope.ALL_PROJECTS, enabled, project);
+        }
+        if (enabledInThisProject == enabled) {
+            LanguageServerEnablement.setEnabled(languageServerDefinition, Scope.PROJECT, enabled, project);
         }
     }
 
@@ -554,6 +585,8 @@ public class LanguageServerView implements Disposable {
             // Ignore, will use default
         }
 
+        // Above the tabs: whether the language server runs at all
+        builder.addComponent(createEnablementPanel());
         this.languageServerPanel = new LanguageServerPanel(builder,
                 description,
                 uiConfiguration,
@@ -584,6 +617,20 @@ public class LanguageServerView implements Disposable {
         });
         this.mappingPanel = languageServerPanel.getMappingsPanel();
         return builder.getPanel();
+    }
+
+    /**
+     * Creates the row of "Enabled in all projects" and "Enabled in this project", which switch the language server off
+     * or on in its settings, for a user-defined language server and for one of a plugin alike.
+     */
+    private @NotNull JComponent createEnablementPanel() {
+        enabledInAllProjectsCheckBox.setToolTipText(LanguageServerBundle.message("language.server.enabled.in.all.projects.tooltip"));
+        enabledInThisProjectCheckBox.setToolTipText(LanguageServerBundle.message("language.server.enabled.in.this.project.tooltip"));
+        JPanel panel = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        panel.add(enabledInAllProjectsCheckBox);
+        panel.add(Box.createHorizontalStrut(JBUI.scale(20)));
+        panel.add(enabledInThisProjectCheckBox);
+        return panel;
     }
 
     private UIConfiguration createUIConfiguration() {
@@ -620,6 +667,42 @@ public class LanguageServerView implements Disposable {
 
     public JComponent getComponent() {
         return myMainPanel;
+    }
+
+    /**
+     * Returns true if "Enabled in all projects" is checked.
+     *
+     * @return true if "Enabled in all projects" is checked.
+     */
+    public boolean isEnabledInAllProjects() {
+        return enabledInAllProjectsCheckBox.isSelected();
+    }
+
+    /**
+     * Checks or unchecks "Enabled in all projects", which Apply saves in the application settings.
+     *
+     * @param enabled true to check it.
+     */
+    public void setEnabledInAllProjects(boolean enabled) {
+        enabledInAllProjectsCheckBox.setSelected(enabled);
+    }
+
+    /**
+     * Returns true if "Enabled in this project" is checked.
+     *
+     * @return true if "Enabled in this project" is checked.
+     */
+    public boolean isEnabledInThisProject() {
+        return enabledInThisProjectCheckBox.isSelected();
+    }
+
+    /**
+     * Checks or unchecks "Enabled in this project", which Apply saves in the settings of the project.
+     *
+     * @param enabled true to check it.
+     */
+    public void setEnabledInThisProject(boolean enabled) {
+        enabledInThisProjectCheckBox.setSelected(enabled);
     }
 
     public String getDebugPort() {

@@ -22,6 +22,7 @@ import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
 import com.redhat.devtools.lsp4ij.console.explorer.LanguageServerProcessTreeNode;
 import com.redhat.devtools.lsp4ij.console.explorer.LanguageServerTreeNode;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
+import com.redhat.devtools.lsp4ij.settings.LanguageServerEnablement;
 import com.redhat.devtools.lsp4ij.settings.actions.EnableAndStartLanguageServerAction;
 import org.jetbrains.annotations.NotNull;
 
@@ -30,7 +31,8 @@ import javax.swing.tree.TreePath;
 /**
  * Switches on a language server that is switched off, as by a stop, its settings or too many failed starts, and starts
  * it: the instance of a selected process node, as the notification of too many failed starts does, or the language
- * server of a selected language server node.
+ * server of a selected language server node. A language server that the user switched off in its settings is switched
+ * on there too, in all projects and in this one.
  */
 public class EnableAndStartServerAction extends TreeAction implements DumbAware {
 
@@ -45,12 +47,15 @@ public class EnableAndStartServerAction extends TreeAction implements DumbAware 
         } else if (node instanceof LanguageServerTreeNode serverTreeNode) {
             Project project = serverTreeNode.getProject() != null ? serverTreeNode.getProject() : e.getProject();
             if (project != null && !project.isDisposed()) {
+                LanguageServerEnablement.enableInAllScopes(serverTreeNode.getServerDefinition(), project);
                 enableAndStart(serverTreeNode.getServerDefinition(), project);
             }
         }
     }
 
     private static void enableAndStart(@NotNull LanguageServerWrapper languageServer) {
+        // Its settings first, which would keep it off otherwise
+        LanguageServerEnablement.enableInAllScopes(languageServer.getServerDefinition(), languageServer.getProject());
         if (languageServer.isDisposed()) {
             RestartServerAction.startTheLanguageServerOfItsRoot(languageServer);
         } else {

@@ -147,7 +147,9 @@ public class LanguageServerManager {
     /**
      * Start the given language server with the given start options. For a definition with several language server
      * instances, an instance that a stop or too many failed starts switched off starts again only with
-     * {@link StartOptions#isWillEnable()}, as a definition that is switched off does.
+     * {@link StartOptions#isWillEnable()}, as a definition that is switched off does. A language server that the user
+     * switched off in its settings, in all projects or in this project, doesn't start, whatever the options: only its
+     * settings, or Enable and Start of the LSP Consoles, switch it on again.
      *
      * @param serverDefinition the language server to start.
      */
@@ -281,6 +283,20 @@ public class LanguageServerManager {
                     ls.stopAndDisable();
                 }
             }
+        }
+    }
+
+    /**
+     * Stops the language servers of the given definition in this project, and removes the code vision, inlay hints and
+     * folding of their open editors, as a stop which switches the definition off does, for a definition that the user
+     * switched off in its settings: the settings keep it off, so the switch of the IDE session stays as it is.
+     *
+     * @param serverDefinition the language server definition, switched off in its settings.
+     */
+    @ApiStatus.Internal
+    public void stopAndRefreshEditorFeature(@NotNull LanguageServerDefinition serverDefinition) {
+        for (var ls : instancesOf(serverDefinition)) {
+            ls.stopAndRefreshEditorFeature();
         }
     }
 

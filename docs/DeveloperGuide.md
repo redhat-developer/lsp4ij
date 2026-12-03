@@ -559,6 +559,11 @@ public class MyLanguageServerFactory implements LanguageServerFactory, LanguageS
 }
 ```
 
+The user can also switch a language server off in its settings, in all projects or in one project (see
+[Disable a language server](./UserGuide.md#disable-a-language-server)). It is then off whatever `isEnabled` of your
+factory returns, and `LanguageServerManager#start` doesn't start it, until the user switches it on again. Switching it
+off there doesn't call `setEnabled` of your factory.
+
 ### Start / Stop
 
 To `start` your language server you can use the [LanguageServerManager](https://github.com/redhat-developer/lsp4ij/blob/main/src/main/java/com/redhat/devtools/lsp4ij/LanguageServerManager.java) API.

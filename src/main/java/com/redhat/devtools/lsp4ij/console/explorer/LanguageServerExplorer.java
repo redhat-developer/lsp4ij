@@ -24,6 +24,7 @@ import com.intellij.ui.AnimatedIcon;
 import com.intellij.ui.PopupHandler;
 import com.intellij.ui.treeStructure.Tree;
 import com.intellij.util.concurrency.AppExecutorUtil;
+import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
 import com.redhat.devtools.lsp4ij.ServerStatus;
@@ -34,6 +35,9 @@ import com.redhat.devtools.lsp4ij.lifecycle.LanguageServerLifecycleManager;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinitionListener;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
+import com.redhat.devtools.lsp4ij.settings.GlobalLanguageServerSettings;
+import com.redhat.devtools.lsp4ij.settings.LanguageServerSettingsListener;
+import com.redhat.devtools.lsp4ij.settings.ProjectLanguageServerSettings;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -46,6 +50,8 @@ import javax.swing.tree.TreePath;
 import java.awt.*;
 import java.util.*;
 import java.util.List;
+
+import static com.redhat.devtools.lsp4ij.internal.ApplicationUtils.invokeLaterIfNeeded;
 
 /**
  * Language server explorer which shows language servers and their process.
@@ -60,6 +66,12 @@ public class LanguageServerExplorer extends SimpleToolWindowPanel implements Dis
     private final DefaultMutableTreeNode treeRoot;
     private final LoadingDecorator loadingDecorator;
     private final LanguageServerExplorerLifecycleListener listener;
+    // A language server switched off or on in its settings shows so, also when it has no instance to refresh it
+    private final LanguageServerSettingsListener enablementListener = event -> {
+        if (event.enabledChanged()) {
+            invokeLaterIfNeeded(() -> refreshServerNode(event.languageServerId()));
+        }
+    };
     private final LanguageServerDefinitionListener definitionListener = new LanguageServerDefinitionListener() {
 
         @Override
@@ -157,6 +169,30 @@ public class LanguageServerExplorer extends SimpleToolWindowPanel implements Dis
         LanguageServerLifecycleManager.getInstance(panel.getProject())
                 .addLanguageServerLifecycleListener(listener);
         LanguageServersRegistry.getInstance().addLanguageServerDefinitionListener(definitionListener);
+        GlobalLanguageServerSettings.getInstance().addSettingsListener(enablementListener);
+        ProjectLanguageServerSettings.getInstance(panel.getProject()).addSettingsListener(enablementListener);
+    }
+
+    /**
+     * Shows again the node of the language server with the given id and its process nodes, as after it was switched
+     * off or on in its settings.
+     */
+    private void refreshServerNode(@NotNull String languageServerId) {
+        if (isDisposed()) {
+            return;
+        }
+        DefaultMutableTreeNode root = (DefaultMutableTreeNode) getTreeModel().getRoot();
+        for (int i = 0; i < root.getChildCount(); i++) {
+            if (root.getChildAt(i) instanceof LanguageServerTreeNode serverNode
+                    && serverNode.getServerDefinition().getId().equals(languageServerId)) {
+                for (int j = 0; j < serverNode.getChildCount(); j++) {
+                    if (serverNode.getChildAt(j) instanceof LanguageServerProcessTreeNode processTreeNode) {
+                        processTreeNode.refresh();
+                    }
+                }
+                getTreeModel().nodeChanged(serverNode);
+            }
+        }
     }
 
     private void onLanguageServerSelected(LanguageServerTreeNode treeNode) {
@@ -233,8 +269,12 @@ public class LanguageServerExplorer extends SimpleToolWindowPanel implements Dis
                 LanguageServerDefinition languageServerDefinition = serverTreeNode.getServerDefinition();
                 if (serverTreeNode.isDisabled(getProject())) {
                     group.add(ActionManager.getInstance().getAction(EnableAndStartServerAction.ACTION_ID));
-                    group.addSeparator();
                 }
+                var activeProcessTreeNode = serverTreeNode.getActiveProcessTreeNode();
+                if (canDisable(activeProcessTreeNode != null ? activeProcessTreeNode.getLanguageServer() : null)) {
+                    group.add(ActionManager.getInstance().getAction(DisableServerAction.GROUP_ID));
+                }
+                group.addSeparator();
                 if (languageServerDefinition instanceof UserDefinedLanguageServerDefinition) {
                     group.add(new DeleteServerAction(languageServerDefinition));
                     group.add(new EditServerAction(languageServerDefinition));
@@ -279,6 +319,9 @@ public class LanguageServerExplorer extends SimpleToolWindowPanel implements Dis
                             break;
                     }
                 }
+                if (canDisable(serverWrapper)) {
+                    group.add(ActionManager.getInstance().getAction(DisableServerAction.GROUP_ID));
+                }
 
                 if (serverStatus != ServerStatus.starting &&
                         serverStatus != ServerStatus.stopping &&
@@ -295,6 +338,19 @@ public class LanguageServerExplorer extends SimpleToolWindowPanel implements Dis
                 group.add(testStartServerAction);
             }
         }
+    }
+
+    /**
+     * Returns true if the context menu offers to switch the given language server off in its settings, which stops it:
+     * not when its plugin forbids the user to stop it, as for Stop.
+     *
+     * @param languageServer the language server of the node, or null for a language server without an instance.
+     * @return true if the context menu offers to switch the language server off.
+     */
+    private static boolean canDisable(@Nullable LanguageServerWrapper languageServer) {
+        return languageServer == null
+                || languageServer.isDisposed()
+                || languageServer.getClientFeatures().canStopServerByUser();
     }
 
     /**
@@ -327,6 +383,11 @@ public class LanguageServerExplorer extends SimpleToolWindowPanel implements Dis
         LanguageServerLifecycleManager.getInstance(panel.getProject())
                 .removeLanguageServerLifecycleListener(listener);
         LanguageServersRegistry.getInstance().removeLanguageServerDefinitionListener(definitionListener);
+        GlobalLanguageServerSettings.getInstance().removeSettingsListener(enablementListener);
+        Project project = panel.getProject();
+        if (!project.isDisposed()) {
+            ProjectLanguageServerSettings.getInstance(project).removeSettingsListener(enablementListener);
+        }
     }
 
     public boolean isDisposed() {

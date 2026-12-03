@@ -21,6 +21,12 @@ import org.jetbrains.annotations.NotNull;
 @FunctionalInterface
 public interface LanguageServerSettingsListener {
 
+    /**
+     * A change of the settings of a language server.
+     *
+     * @param enabledChanged true if the language server was switched on or off in the settings, see
+     *                       {@link LanguageServerSettings#setLanguageServerEnabled(String, boolean)}.
+     */
     record LanguageServerSettingsChangedEvent(@NotNull String languageServerId,
                                               @NotNull LanguageServerSettings.LanguageServerDefinitionSettings settings,
                                               boolean configurationContentChanged,
@@ -32,8 +38,30 @@ public interface LanguageServerSettingsListener {
                                               boolean debugSuspendChanged,
                                               boolean errorReportingKindChanged,
                                               boolean serverTraceChanged,
-                                              boolean workspaceFolderStrategyConfigurationChanged) {
+                                              boolean workspaceFolderStrategyConfigurationChanged,
+                                              boolean enabledChanged) {
+
+        /**
+         * Creates the event of a change that doesn't switch the language server on or off.
+         */
+        public LanguageServerSettingsChangedEvent(@NotNull String languageServerId,
+                                                  @NotNull LanguageServerSettings.LanguageServerDefinitionSettings settings,
+                                                  boolean configurationContentChanged,
+                                                  boolean expandConfigurationChanged,
+                                                  boolean configurationSchemaContentChanged,
+                                                  boolean initializationOptionsContentChanged,
+                                                  boolean experimentalContentChanged,
+                                                  boolean debugPortChanged,
+                                                  boolean debugSuspendChanged,
+                                                  boolean errorReportingKindChanged,
+                                                  boolean serverTraceChanged,
+                                                  boolean workspaceFolderStrategyConfigurationChanged) {
+            this(languageServerId, settings, configurationContentChanged, expandConfigurationChanged,
+                    configurationSchemaContentChanged, initializationOptionsContentChanged, experimentalContentChanged,
+                    debugPortChanged, debugSuspendChanged, errorReportingKindChanged, serverTraceChanged,
+                    workspaceFolderStrategyConfigurationChanged, false);
         }
+    }
 
     void handleChanged(@NotNull LanguageServerSettingsListener.LanguageServerSettingsChangedEvent event);
 }
