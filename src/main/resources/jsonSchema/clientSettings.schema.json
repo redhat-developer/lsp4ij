@@ -90,6 +90,20 @@
         }
       }
     },
+    "inlayHint": {
+      "type": "object",
+      "title": "Inlay hint feature configuration",
+      "additionalProperties": false,
+      "properties": {
+        "maximumLength": {
+          "type": "integer",
+          "minimum": 0,
+          "title": "Maximum length of the inlay hints of a line",
+          "description": "The maximum length of the inlay hints of a line, all together, as VS Code's editor.inlayHints.maximumLength: the hint which goes over it is cut with an ellipsis, and the next hints of the line aren't shown. 0 for no limit.",
+          "default": 0
+        }
+      }
+    },
     "breadcrumbs": {
       "type": "object",
       "title": "Breadcrumbs feature configuration",
