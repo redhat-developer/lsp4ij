@@ -14,7 +14,9 @@ import com.google.gson.JsonObject;
 import com.intellij.psi.PsiFile;
 import com.redhat.devtools.lsp4ij.JSONUtils;
 import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures;
+import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import org.eclipse.lsp4j.CodeActionKind;
+import org.eclipse.lsp4j.CodeActionKindDocumentation;
 import org.eclipse.lsp4j.CodeActionOptions;
 import org.eclipse.lsp4j.CodeActionRegistrationOptions;
 import org.eclipse.lsp4j.ServerCapabilities;
@@ -24,8 +26,10 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Predicate;
+import java.util.stream.Stream;
 
 /**
  * Server capability registry for 'textDocument/codeAction'.
@@ -54,12 +58,20 @@ public class CodeActionCapabilityRegistry extends TextDocumentServerCapabilityRe
     class ExtendedCodeActionFormattingRegistrationOptions extends CodeActionRegistrationOptions implements ExtendedDocumentSelector.DocumentFilersProvider {
         private transient ExtendedDocumentSelector documentSelector;
 
+        // The documentation of kinds of code actions (LSP 3.18), which the code action options have, but not LSP4J's
+        // CodeActionRegistrationOptions
+        private List<CodeActionKindDocumentation> documentation;
+
         @Override
         public List<ExtendedDocumentSelector.ExtendedDocumentFilter> getFilters() {
             if (documentSelector == null) {
                 documentSelector = new ExtendedDocumentSelector(super.getDocumentSelector());
             }
             return documentSelector.getFilters();
+        }
+
+        public @Nullable List<CodeActionKindDocumentation> getDocumentation() {
+            return documentation;
         }
     }
 
@@ -116,6 +128,36 @@ public class CodeActionCapabilityRegistry extends TextDocumentServerCapabilityRe
             listed = true;
         }
         return listed ? kinds : null;
+    }
+
+    /**
+     * Returns the documentation that the language server gives for kinds of code actions
+     * ({@code CodeActionOptions.documentation}, LSP 3.18), in its capabilities and in all its code action
+     * registrations, whatever their document selectors, as {@link #getCodeActionKinds()} returns their kinds. An entry
+     * without a kind or without a command to execute is left out.
+     *
+     * @return the documentation of kinds of code actions, empty if the language server gives none.
+     */
+    public @NotNull List<CodeActionKindDocumentation> getCodeActionDocumentation() {
+        var serverCapabilities = getServerCapabilities();
+        var codeActionProvider = serverCapabilities != null ? serverCapabilities.getCodeActionProvider() : null;
+        var fromCapabilities = codeActionProvider != null && codeActionProvider.isRight() ?
+                codeActionProvider.getRight().getDocumentation() : null;
+        var fromRegistrations = getOptions().stream()
+                .map(options -> options instanceof ExtendedCodeActionFormattingRegistrationOptions extended ?
+                        extended.getDocumentation() : null);
+        return Stream.concat(Stream.ofNullable(fromCapabilities), fromRegistrations)
+                .filter(Objects::nonNull)
+                .flatMap(List::stream)
+                .filter(CodeActionCapabilityRegistry::isValid)
+                .toList();
+    }
+
+    private static boolean isValid(@Nullable CodeActionKindDocumentation documentation) {
+        return documentation != null
+                && StringUtils.isNotBlank(documentation.getKind())
+                && documentation.getCommand() != null
+                && StringUtils.isNotBlank(documentation.getCommand().getCommand());
     }
 
     /**
