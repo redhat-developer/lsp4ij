@@ -13,14 +13,12 @@ import com.intellij.notification.Notification;
 import com.intellij.notification.Notifications;
 import com.intellij.openapi.application.PathMacros;
 import com.intellij.openapi.components.PathMacroManager;
-import com.intellij.openapi.util.io.FileUtil;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
-import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -59,33 +57,40 @@ public class ProjectLanguageServerSettingsTest extends BasePlatformTestCase {
         assertLoadedAsTyped("{\"cache\": \"$USER_HOME$/cache\", \"root\": \"$PROJECT_DIR$\"}");
     }
 
-    public void testADirectoryAboveTheProjectStaysAbsolute() {
-        String projectDir = projectDir();
-        String parent = Path.of(projectDir).getParent().toString().replace('\\', '/');
-        String typed = "{\"lib\": \"" + parent + "/lib\"}";
+    public void testADirectoryAboveTheProjectIsNotWrittenBackAsTheProject() {
+        String parent = Path.of(projectDir()).getParent().toString().replace('\\', '/');
 
-        String loaded = loadedAfterExpansion(typed);
+        String loaded = loadedAfterExpansion("{\"lib\": \"" + parent + "/lib\"}");
 
         assertFalse(loaded, loaded.contains("$PROJECT_DIR$"));
-        if (!parent.startsWith(userHome())) {
-            assertEquals(typed, loaded);
-        }
+        assertEquals("{\"lib\": \"" + withUserHome(parent + "/lib") + "\"}", loaded);
     }
 
-    public void testADirectoryWhoseNameStartsWithTheNameOfTheProjectStaysAbsolute() {
-        String sibling = "{\"other\": \"" + projectDir() + "2/lib\", \"backup\": \"" + projectDir() + ".old\"}";
-        assertEquals(sibling, loadedAfterExpansion(sibling));
+    public void testADirectoryWhoseNameStartsWithTheNameOfTheProjectIsNotWrittenBackAsTheProject() {
+        String projectDir = projectDir();
+
+        String loaded = loadedAfterExpansion("{\"other\": \"" + projectDir + "2/lib\", \"backup\": \"" + projectDir + ".old\"}");
+
+        assertFalse(loaded, loaded.contains("$PROJECT_DIR$"));
+        assertEquals("{\"other\": \"" + withUserHome(projectDir + "2/lib") + "\", \"backup\": \""
+                + withUserHome(projectDir + ".old") + "\"}", loaded);
     }
 
-    public void testAPathOfAPathVariableStaysAsTyped() throws IOException {
-        String tools = FileUtil.toSystemIndependentName(FileUtil.createTempDirectory("tools", null, true).getPath());
-        PathMacros.getInstance().setMacro(PATH_VARIABLE, tools);
-        try {
-            // Another member of the team may not have the variable
-            String typed = "{\"tool\": \"" + tools + "/bin/tool\"}";
-            assertEquals(typed, loadedAfterExpansion(typed));
-        } finally {
-            PathMacros.getInstance().setMacro(PATH_VARIABLE, null);
+    public void testAPathOfAPathVariableIsNotWrittenBackAsTheVariable() {
+        String root = Path.of(projectDir()).getRoot().toString().replace('\\', '/');
+        // Paths which needn't exist, wherever the temporary directory is: one in the user's home, which is written back
+        // as $USER_HOME$, and one at the root of the disk, which stays as typed
+        for (String tools : List.of(userHome() + "/lsp4ij-test-tools", root + "lsp4ij-test-tools")) {
+            PathMacros.getInstance().setMacro(PATH_VARIABLE, tools);
+            try {
+                // Another member of the team may not have the variable
+                String loaded = loadedAfterExpansion("{\"tool\": \"" + tools + "/bin/tool\"}");
+
+                assertFalse(loaded, loaded.contains("$" + PATH_VARIABLE + "$"));
+                assertEquals("{\"tool\": \"" + withUserHome(tools + "/bin/tool") + "\"}", loaded);
+            } finally {
+                PathMacros.getInstance().setMacro(PATH_VARIABLE, null);
+            }
         }
     }
 
@@ -278,8 +283,20 @@ public class ProjectLanguageServerSettingsTest extends BasePlatformTestCase {
         return projectDir;
     }
 
+    /**
+     * Returns the given absolute path as the settings write it back when it is neither in the project nor the project
+     * itself: as typed, but with the user's home as {@code $USER_HOME$} when the path is in it, as the temporary
+     * directory, and so the project of the test, is on Windows.
+     */
+    private @NotNull String withUserHome(@NotNull String path) {
+        String userHome = userHome();
+        return path.startsWith(userHome + "/") ? "$USER_HOME$" + path.substring(userHome.length()) : path;
+    }
+
     private @NotNull String userHome() {
-        return PathMacroManager.getInstance(getProject()).expandPath("$USER_HOME$");
+        String userHome = PathMacroManager.getInstance(getProject()).expandPath("$USER_HOME$");
+        assertFalse(userHome, userHome.contains("$") || userHome.endsWith("/"));
+        return userHome;
     }
 
     private static @NotNull LanguageServerSettings.MyState state(@NotNull Map<String, String> configurations) {
