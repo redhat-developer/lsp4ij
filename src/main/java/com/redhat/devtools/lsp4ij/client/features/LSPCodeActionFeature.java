@@ -110,7 +110,9 @@ public class LSPCodeActionFeature extends AbstractLSPDocumentFeature {
     }
 
     /**
-     * Returns the IntelliJ intention action family name from the given LSP code action.
+     * Returns the IntelliJ intention action family name from the given LSP code action: the label of its kind, or of
+     * the nearest parent of its kind that has one, as code action kinds are hierarchical
+     * ({@code refactor.move.newFile} is a {@code refactor.move}).
      *
      * @param codeAction the LSP code action.
      * @return the IntelliJ intention action family name from the given LSP code action.
@@ -118,7 +120,7 @@ public class LSPCodeActionFeature extends AbstractLSPDocumentFeature {
     @NotNull
     public String getFamilyName(@NotNull CodeAction codeAction) {
         String kind = codeAction.getKind();
-        if (StringUtils.isNotBlank(kind)) {
+        while (StringUtils.isNotBlank(kind)) {
             switch (kind) {
                 case CodeActionKind.QuickFix:
                     return LanguageServerBundle.message("lsp.intention.code.action.kind.quickfix");
@@ -130,6 +132,8 @@ public class LSPCodeActionFeature extends AbstractLSPDocumentFeature {
                     return LanguageServerBundle.message("lsp.intention.code.action.kind.refactor.inline");
                 case CodeActionKind.RefactorRewrite:
                     return LanguageServerBundle.message("lsp.intention.code.action.kind.refactor.rewrite");
+                case CodeActionKind.RefactorMove:
+                    return LanguageServerBundle.message("lsp.intention.code.action.kind.refactor.move");
                 case CodeActionKind.Source:
                     return LanguageServerBundle.message("lsp.intention.code.action.kind.source");
                 case CodeActionKind.SourceFixAll:
@@ -137,6 +141,9 @@ public class LSPCodeActionFeature extends AbstractLSPDocumentFeature {
                 case CodeActionKind.SourceOrganizeImports:
                     return LanguageServerBundle.message("lsp.intention.code.action.kind.source.organizeImports");
             }
+            // Go on with the parent kind: a.b.c, then a.b, then a
+            int dot = kind.lastIndexOf('.');
+            kind = dot < 0 ? null : kind.substring(0, dot);
         }
         return LanguageServerBundle.message("lsp.intention.code.action.kind.empty");
     }
