@@ -288,6 +288,17 @@ public class LanguageClientImpl implements LanguageClient, Disposable {
         CompletableFuture.runAsync(() -> ServerMessageHandler.logTrace(wrapper, params));
     }
 
+    /**
+     * Returns the name of the undo command of the given edit: its label, or, without one, the edit of this language
+     * server.
+     */
+    private @NotNull String getUndoName(@NotNull ApplyWorkspaceEditParams params) {
+        String label = params.getLabel();
+        return label != null && !label.isBlank()
+                ? label
+                : LanguageServerBundle.message("lsp.workspace.edit.undo.name", getServerDefinition().getDisplayName());
+    }
+
     @Override
     public CompletableFuture<ApplyWorkspaceEditResponse> applyEdit(ApplyWorkspaceEditParams params) {
         // Capture before queuing the write, and refuse the edit if this client retires meanwhile.
@@ -307,7 +318,9 @@ public class LanguageClientImpl implements LanguageClient, Disposable {
                     future.complete(refused(LanguageServerBundle.message("lsp.change.annotations.cancelled")));
                     return;
                 }
-                WriteCommandAction.runWriteCommandAction(getProject(), () -> {
+                // The undo command is named with the label of the edit, which LSP meant for the undo stack, or with
+                // the language server: unnamed, IntelliJ offers to "Undo Undefined"
+                WriteCommandAction.writeCommandAction(getProject()).withName(getUndoName(params)).run(() -> {
                     // Validate every target before applying any part of the edit, without releasing write access.
                     String reason = snapshot.validate(edit);
                     if (reason != null) {
