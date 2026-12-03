@@ -8,6 +8,8 @@
 package com.redhat.devtools.lsp4ij.settings.ui;
 
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.project.BaseProjectDirectories;
+import com.intellij.openapi.project.BaseProjectDirectoriesListener;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.io.FileUtil;
@@ -36,6 +38,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -49,10 +53,24 @@ public class WorkspaceFoldersPanelTest extends BasePlatformTestCase {
     private static final int TIMEOUT = 60;
 
     private WorkspaceFoldersPanel panel;
+    /**
+     * The directories that the test made content roots, and so base directories, of the light project.
+     */
+    private final Set<VirtualFile> addedRoots = ConcurrentHashMap.newKeySet();
+    /**
+     * The content roots that the test removes as it ends.
+     */
+    private final List<VirtualFile> contentRoots = new ArrayList<>();
+    /**
+     * The base directories whose removal IntelliJ told the listeners of.
+     */
+    private final Set<VirtualFile> removedBaseDirectories = ConcurrentHashMap.newKeySet();
 
     @Override
     protected void setUp() throws Exception {
         super.setUp();
+        getProject().getMessageBus().connect(getTestRootDisposable()).subscribe(BaseProjectDirectories.Companion.getTOPIC(),
+                (BaseProjectDirectoriesListener) (project, diff) -> removedBaseDirectories.addAll(diff.getRemoved()));
         panel = new WorkspaceFoldersPanel(getProject(), new ConfigurableWorkspaceFolderStrategy());
         waitForThePreview();
     }
@@ -61,9 +79,25 @@ public class WorkspaceFoldersPanelTest extends BasePlatformTestCase {
     protected void tearDown() throws Exception {
         try {
             Disposer.dispose(panel);
+            removeTheRoots();
         } finally {
             super.tearDown();
         }
+    }
+
+    /**
+     * Removes the content roots that the test added, and waits until IntelliJ has told the listeners of the base
+     * directories of the project that each root that the test added is no longer one. The light project is kept for the
+     * next test, and IntelliJ computes its base directories from its content roots in the background: a change that it
+     * tells once the end of the test has disposed the light project temporarily fails, and IntelliJ then stops computing
+     * them for the rest of the JVM. A later test whose preview takes the base directories, as the root type PROJECT_BASE
+     * does, then has no folder for its root.
+     */
+    private void removeTheRoots() {
+        contentRoots.forEach(root -> PsiTestUtil.removeContentEntry(getModule(), root));
+        PlatformTestUtil.waitWithEventsDispatching(() -> "IntelliJ must tell that the base directories of the project "
+                        + "no longer have " + addedRoots + ", but it told so only of " + removedBaseDirectories,
+                () -> removedBaseDirectories.containsAll(addedRoots), TIMEOUT);
     }
 
     public void testEachRootIsAnInstance() throws IOException {
@@ -399,10 +433,14 @@ public class WorkspaceFoldersPanelTest extends BasePlatformTestCase {
         return rows;
     }
 
+    /**
+     * Returns a new directory, which is a source root of the project, and which the test removes itself.
+     */
     private @NotNull VirtualFile localSourceRoot() throws IOException {
         var root = localFile(localDirectory());
         PsiTestUtil.addContentRoot(getModule(), root);
         PsiTestUtil.addSourceRoot(getModule(), root);
+        waitUntilBaseDirectory(root);
         return root;
     }
 
@@ -413,8 +451,22 @@ public class WorkspaceFoldersPanelTest extends BasePlatformTestCase {
     private @NotNull VirtualFile localContentRoot() throws IOException {
         var root = localFile(localDirectory());
         PsiTestUtil.addContentRoot(getModule(), root);
-        Disposer.register(getTestRootDisposable(), () -> PsiTestUtil.removeContentEntry(getModule(), root));
+        contentRoots.add(root);
+        waitUntilBaseDirectory(root);
         return root;
+    }
+
+    /**
+     * Waits until the given content root is one of the base directories of the project, which the workspace folders of
+     * the root type PROJECT_BASE, the default, are: IntelliJ computes them from the content roots in the background, so a
+     * preview computed at once may not have the root yet. Once it is one, its removal is a change that IntelliJ tells
+     * ({@link #removeTheRoots()}).
+     */
+    private void waitUntilBaseDirectory(@NotNull VirtualFile root) {
+        addedRoots.add(root);
+        PlatformTestUtil.waitWithEventsDispatching(() -> "the base directories of the project must have " + root.getPath()
+                        + ", not only " + BaseProjectDirectories.Companion.getBaseDirectories(getProject()),
+                () -> BaseProjectDirectories.Companion.getBaseDirectories(getProject()).contains(root), TIMEOUT);
     }
 
     private @NotNull VirtualFile localFileOutsideOfTheProject() throws IOException {
