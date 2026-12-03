@@ -11,8 +11,14 @@ import com.intellij.codeInsight.lookup.impl.LookupImpl;
 import com.intellij.codeInsight.lookup.LookupFocusDegree;
 import com.intellij.codeInsight.template.TemplateManager;
 import com.intellij.codeInsight.template.impl.TemplateManagerImpl;
+import com.intellij.testFramework.PlatformTestUtil;
+import com.redhat.devtools.lsp4ij.JSONUtils;
 import com.redhat.devtools.lsp4ij.fixtures.LSPCompletionFixtureTestCase;
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServer;
+import org.eclipse.lsp4j.CompletionList;
+import org.eclipse.lsp4j.CompletionRegistrationOptions;
+import org.eclipse.lsp4j.Registration;
+import org.eclipse.lsp4j.RegistrationParams;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.List;
@@ -142,6 +148,49 @@ public class CompletionCommitCharactersTest extends LSPCompletionFixtureTestCase
         // handling of an item which inserts itself, which this change leaves as it is
         assertTrue(myFixture.getEditor().getDocument().getText().startsWith("fooBar"));
         assertNull("the lookup is closed", myFixture.getLookup());
+    }
+
+    public void testTabTypesNoCharacterAfterTheItem() {
+        complete("""
+                [
+                  {"label": "fooBar", "sortText": "1", "commitCharacters": ["#"]},
+                  {"label": "fooBaz", "sortText": "2"}
+                ]""");
+
+        myFixture.type('\t');
+
+        assertText("fooBar");
+    }
+
+    public void testAllCommitCharactersOfADynamicRegistrationAcceptAnItem() throws Exception {
+        // A server which registers completion once it is started, instead of in its static capabilities
+        MockLanguageServer.reset(() -> {
+            var capabilities = MockLanguageServer.defaultServerCapabilities();
+            capabilities.setCompletionProvider(null);
+            return capabilities;
+        });
+        MockLanguageServer.INSTANCE.setCompletionList(JSONUtils.getLsp4jGson().fromJson("""
+                {"isIncomplete": false, "items": [
+                  {"label": "fooBar", "sortText": "1"},
+                  {"label": "fooBaz", "sortText": "2"}
+                ]}""", CompletionList.class));
+        var file = myFixture.configureByText(FILE_NAME, "f<caret>");
+        var feature = awaitLanguageServers(file).get(0).getClientFeatures().getCompletionFeature();
+        var options = new CompletionRegistrationOptions(List.of("."), false);
+        options.setAllCommitCharacters(List.of("#"));
+        var registration = MockLanguageServer.INSTANCE.getRemoteProxies().get(0).registerCapability(
+                new RegistrationParams(List.of(new Registration("completion", "textDocument/completion", options))));
+        PlatformTestUtil.waitWithEventsDispatching("the client must answer the registration", registration::isDone,
+                IN_MEMORY_TIMEOUT_SECONDS);
+        registration.get();
+        PlatformTestUtil.waitWithEventsDispatching("the registration must enable completion",
+                () -> feature.isCompletionSupported(file), IN_MEMORY_TIMEOUT_SECONDS);
+        assertTrue(feature.isCompletionTriggerCharactersSupported(file, "."));
+
+        myFixture.completeBasic();
+        myFixture.type('#');
+
+        assertText("fooBar#");
     }
 
     public void testASnippetWithAPlaceholderStartsItsTemplateWithoutTheCommitCharacter() {
