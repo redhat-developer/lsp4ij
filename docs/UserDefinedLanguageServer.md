@@ -53,6 +53,13 @@ runs in the IDE's working directory. Below the field, a line shows the directory
 when no such directory exists yet: the language server can only start in one that exists, which its installer can still
 create.
 
+A language server created from a template with [inputs](./UserDefinedLanguageServerTemplate.md#inputs) shows them
+in an `Inputs` table below the command: what each input is, and its value, which you fill in, and which the command
+takes as `${input:id}`. An input marked `(optional)` may stay empty: the argument of the command which takes it is then
+left out. One marked `(set by the installer)` is filled in by the installer of the language server, as the path of the
+JAR it downloaded; you can still change it. A required input which the command takes is an error while it is empty,
+`Fill in: <description>`, and the language server doesn't start until it is filled in.
+
 Here is a sample with the [typescript-language-server](https://github.com/typescript-language-server/typescript-language-server):
 
 ![New Language Server Dialog with TypeScript](images/user-defined-ls/typescript-language-server/select_template.png)
@@ -120,12 +127,16 @@ LSP4IJ adds placeholders of its own:
    the command, a root with spaces needs quotes, as in `"${instanceRoot}/server.js"`.
  * `${port}`, in the command of a language server that LSP4IJ starts and talks to over a socket: the port of that
    socket, see [Transport](#transport).
+ * `${input:id}`, since 0.30.3, in the command of a language server created from a template with
+   [inputs](./UserDefinedLanguageServerTemplate.md#inputs): the value of the input of that id in the `Inputs` table of
+   the `Server` tab. It is replaced before the macros, so a value can have macros too, such as
+   `$USER_HOME$/luau/globalTypes.d.luau`. An optional input which is empty leaves out the argument which takes it.
 
 Here is an example with Scala Language Server's `metals.bat` stored at the root of the project:
 
 ![Macro syntax](images/user-defined-ls/Macro.png)
 
-When commands contain macros, their resolved value is visible below the `Command` field.
+When commands contain macros, or inputs, their resolved value is visible below the `Command` field.
 
 #### Transport
 
@@ -515,6 +526,8 @@ These directories can then be used as a template for a new language server by [i
 
 The `template.json` of an exported language server has its `name`, its command as the `default` of `programArgs`, its
 working directory as `workingDir` when one is set, and its mappings. It has no `id` and no environment variables. The
+`template.json` of a language server with [inputs](./UserDefinedLanguageServerTemplate.md#inputs) has its `inputs`,
+what each is, but not their values, which are yours, as paths on your machine: an import of it asks for them again. The
 `template.json` of a language server which talks over a socket has its
 [`socket`](./UserDefinedLanguageServerTemplate.md#socket): the `mode`, the `port` (0 for `Auto`), and the `host` when
 one is set. The `template.json` of a language server created from a bundled template also has the

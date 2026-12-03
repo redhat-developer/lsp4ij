@@ -34,6 +34,7 @@ import com.redhat.devtools.lsp4ij.features.inlayhint.LSPInlayHintsProvider;
 import com.redhat.devtools.lsp4ij.features.semanticTokens.SemanticTokensColorsProvider;
 import com.redhat.devtools.lsp4ij.internal.SimpleLanguageUtils;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
+import com.redhat.devtools.lsp4ij.launching.UserDefinedInputSettings;
 import com.redhat.devtools.lsp4ij.launching.UserDefinedLanguageServerSettings;
 import com.redhat.devtools.lsp4ij.server.definition.*;
 import com.redhat.devtools.lsp4ij.server.definition.extension.*;
@@ -286,6 +287,8 @@ public class LanguageServersRegistry implements Disposable {
                 settings.getInstallerConfigurationContent(),
                 settings.getWorkspaceFolderStrategyConfiguration());
         definition.setTransport(settings.getTransport());
+        definition.setInputs(UserDefinedInputSettings.toInputs(settings.getInputs()));
+        definition.setInputValues(settings.getInputValues());
         return definition;
     }
 
@@ -649,6 +652,8 @@ public class LanguageServersRegistry implements Disposable {
                 settings.setTransport(userDefinedServer.getTransport());
                 settings.setUserEnvironmentVariables(userDefinedServer.getUserEnvironmentVariables());
                 settings.setIncludeSystemEnvironmentVariables(userDefinedServer.isIncludeSystemEnvironmentVariables());
+                settings.setInputs(UserDefinedInputSettings.toInputSettings(userDefinedServer.getInputs()));
+                settings.setInputValues(userDefinedServer.getInputValues());
                 settings.setMappings(toServerMappingSettings(mappings));
                 settings.setClientConfigurationContent(userDefinedServer.getClientConfigurationContent());
                 settings.setWorkspaceFolderStrategyConfiguration(userDefinedServer.getWorkspaceFolderStrategyConfiguration());
@@ -1041,6 +1046,9 @@ public class LanguageServersRegistry implements Disposable {
                                                                                                         boolean notify) {
         String languageServerId = request.serverDefinition().getId();
         var serverDefinition = request.serverDefinition();
+        UserDefinedLanguageServerSettings.UserDefinedLanguageServerItemSettings settings = UserDefinedLanguageServerSettings.getInstance().getUserDefinedLanguageServerSettings(languageServerId);
+        // A request without the values of the inputs keeps them
+        Map<String, String> inputValues = request.inputValues() != null ? request.inputValues() : settings.getInputValues();
 
         if (serverDefinition instanceof UserDefinedLanguageServerDefinition ls) {
             ls.setName(request.name());
@@ -1050,6 +1058,7 @@ public class LanguageServersRegistry implements Disposable {
             ls.setTransport(request.transport());
             ls.setUserEnvironmentVariables(request.userEnvironmentVariables());
             ls.setIncludeSystemEnvironmentVariables(request.includeSystemEnvironmentVariables());
+            ls.setInputValues(inputValues);
             ls.setClientConfigurationContent(request.clientConfigurationContent());
             ls.setInstallerConfigurationContent(request.installerConfigurationContent());
             ls.setWorkspaceFolderStrategyConfiguration(request.workspaceFolderStrategyConfiguration());
@@ -1061,11 +1070,12 @@ public class LanguageServersRegistry implements Disposable {
 
         }
 
-        UserDefinedLanguageServerSettings.UserDefinedLanguageServerItemSettings settings = UserDefinedLanguageServerSettings.getInstance().getUserDefinedLanguageServerSettings(languageServerId);
         boolean nameChanged = !Objects.equals(settings.getServerName(), request.name());
-        // A language server reached another way is started again, as one with another command is
+        // A language server reached another way, or whose command takes other values for its inputs, is started
+        // again, as one with another command is
         boolean commandChanged = !Objects.equals(settings.getCommandLine(), request.commandLine())
-                || !settings.getTransport().equals(request.transport());
+                || !settings.getTransport().equals(request.transport())
+                || !settings.getInputValues().equals(inputValues);
         boolean workingDirChanged = !Objects.equals(settings.getWorkingDir(), request.workingDir());
         boolean userEnvironmentVariablesChanged = !Objects.equals(settings.getUserEnvironmentVariables(), request.userEnvironmentVariables());
         boolean includeSystemEnvironmentVariablesChanged = settings.isIncludeSystemEnvironmentVariables() != request.includeSystemEnvironmentVariables();
@@ -1085,6 +1095,7 @@ public class LanguageServersRegistry implements Disposable {
         settings.setTransport(request.transport());
         settings.setUserEnvironmentVariables(request.userEnvironmentVariables());
         settings.setIncludeSystemEnvironmentVariables(request.includeSystemEnvironmentVariables());
+        settings.setInputValues(inputValues);
         settings.setClientConfigurationContent(request.clientConfigurationContent());
         settings.setInstallerConfigurationContent(request.installerConfigurationContent());
         settings.setWorkspaceFolderStrategyConfiguration(request.workspaceFolderStrategyConfiguration());
@@ -1236,6 +1247,11 @@ public class LanguageServersRegistry implements Disposable {
         return declarativeInlayHintsProviders;
     }
 
+    /**
+     * The new settings of a language server.
+     *
+     * @param inputValues the values of the inputs of the command, by their id, or null to keep the values it has.
+     */
     public record UpdateServerDefinitionRequest(@NotNull Project project,
                                                 @NotNull LanguageServerDefinition serverDefinition,
                                                 @Nullable String name,
@@ -1248,7 +1264,29 @@ public class LanguageServersRegistry implements Disposable {
                                                 @Nullable String clientConfigurationContent,
                                                 @Nullable String installerConfigurationContent,
                                                 @Nullable String workspaceFolderStrategyConfiguration,
-                                                @NotNull UserDefinedTransport transport) {
+                                                @NotNull UserDefinedTransport transport,
+                                                @Nullable Map<String, String> inputValues) {
+
+        /**
+         * The new settings of a language server, which keeps the values of the inputs of its command.
+         */
+        public UpdateServerDefinitionRequest(@NotNull Project project,
+                                             @NotNull LanguageServerDefinition serverDefinition,
+                                             @Nullable String name,
+                                             @Nullable String url,
+                                             @Nullable String commandLine,
+                                             @Nullable String workingDir,
+                                             @Nullable Map<String, String> userEnvironmentVariables,
+                                             boolean includeSystemEnvironmentVariables,
+                                             @NotNull List<ServerMappingSettings> mappings,
+                                             @Nullable String clientConfigurationContent,
+                                             @Nullable String installerConfigurationContent,
+                                             @Nullable String workspaceFolderStrategyConfiguration,
+                                             @NotNull UserDefinedTransport transport) {
+            this(project, serverDefinition, name, url, commandLine, workingDir, userEnvironmentVariables,
+                    includeSystemEnvironmentVariables, mappings, clientConfigurationContent,
+                    installerConfigurationContent, workspaceFolderStrategyConfiguration, transport, null);
+        }
     }
 
     /**

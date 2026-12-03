@@ -41,10 +41,13 @@ import org.slf4j.LoggerFactory;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import static com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils.createCommandLine;
 import static com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils.resolveCommandLine;
+import static com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils.resolveInputs;
 
 /**
  * {@link com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition} implementation to start a
@@ -82,6 +85,10 @@ public class UserDefinedLanguageServerDefinition extends LanguageServerDefinitio
     private String installerConfigurationContent;
     private String workspaceFolderStrategyConfiguration;
     private @NotNull UserDefinedTransport transport = UserDefinedTransport.STDIO;
+    // The inputs of the command, which the user or the installer fills in (#2368). Each is replaced as a whole, as the
+    // installer sets a value while the language server may start
+    private volatile @NotNull List<UserDefinedInput> inputs = List.of();
+    private volatile @NotNull Map<String, String> inputValues = Map.of();
 
     public UserDefinedLanguageServerDefinition(@NotNull String id,
                                                @Nullable String templateId,
@@ -179,8 +186,12 @@ public class UserDefinedLanguageServerDefinition extends LanguageServerDefinitio
         String resolvedWorkingDir = workingDir != null && !workingDir.isBlank()
                 ? resolve(workingDir, project, root)
                 : existingDirectory(root);
+        // The inputs first, so that a value can have macros, and before the connection, so that a language server
+        // whose required input is empty isn't started, and says which input it is. A language server which runs
+        // already doesn't use its command
+        String command = transport.startsLanguageServer() ? resolveInputs(commandLine, inputs, inputValues) : commandLine;
         return switch (transport.mode()) {
-            case STDIO -> new UserDefinedStreamConnectionProvider(resolve(commandLine, project, root),
+            case STDIO -> new UserDefinedStreamConnectionProvider(resolve(command, project, root),
                     resolvedWorkingDir,
                     userEnvironmentVariables,
                     includeSystemEnvironmentVariables,
@@ -200,7 +211,7 @@ public class UserDefinedLanguageServerDefinition extends LanguageServerDefinitio
                     null,
                     transport.port(),
                     // The command line takes the port, which LSP4IJ may only choose when it starts the language server
-                    port -> createCommandLine(resolve(UserDefinedTransport.withPort(commandLine, port), project, root),
+                    port -> createCommandLine(resolve(UserDefinedTransport.withPort(command, port), project, root),
                             resolvedWorkingDir,
                             userEnvironmentVariables,
                             includeSystemEnvironmentVariables),
@@ -302,6 +313,29 @@ public class UserDefinedLanguageServerDefinition extends LanguageServerDefinitio
     }
 
     /**
+     * Sets the value of an input of the command, if the language server has an input of that id. An empty value
+     * empties the input.
+     *
+     * @param id    the id of the input.
+     * @param value the value of the input.
+     * @return true if the input is set, and false if the language server has no input of that id.
+     */
+    @Override
+    public synchronized boolean setInput(@NotNull String id, @NotNull String value) {
+        if (inputs.stream().noneMatch(input -> input.id().equals(id))) {
+            return false;
+        }
+        var values = new HashMap<>(inputValues);
+        if (CommandUtils.isEmptyInputValue(value)) {
+            values.remove(id);
+        } else {
+            values.put(id, value);
+        }
+        this.inputValues = Map.copyOf(values);
+        return true;
+    }
+
+    /**
      * Returns how LSP4IJ starts the language server, with the command line, working directory, environment and
      * transport it has when the {@code initialize} task of its installer runs. A language server which runs already,
      * which LSP4IJ attaches to, is neither started nor ended by the task.
@@ -317,6 +351,44 @@ public class UserDefinedLanguageServerDefinition extends LanguageServerDefinitio
                     ? createConnectionProvider(project, project.getBasePath(), transport)
                     : null;
         });
+    }
+
+    /**
+     * Returns the inputs of the command, as the template of the language server declares them, which the command takes
+     * as {@code ${input:id}}.
+     *
+     * @return the inputs of the command, empty if it has none.
+     */
+    public @NotNull List<UserDefinedInput> getInputs() {
+        return inputs;
+    }
+
+    /**
+     * Sets the inputs of the command.
+     *
+     * @param inputs the inputs of the command.
+     */
+    public void setInputs(@NotNull List<UserDefinedInput> inputs) {
+        this.inputs = List.copyOf(inputs);
+    }
+
+    /**
+     * Returns the values of the inputs of the command, by their id, which the language server starts with. An input
+     * without a value is empty.
+     *
+     * @return the values of the inputs, by their id.
+     */
+    public @NotNull Map<String, String> getInputValues() {
+        return inputValues;
+    }
+
+    /**
+     * Sets the values of the inputs of the command, by their id.
+     *
+     * @param inputValues the values of the inputs, by their id.
+     */
+    public synchronized void setInputValues(@NotNull Map<String, String> inputValues) {
+        this.inputValues = Map.copyOf(inputValues);
     }
 
     public String getWorkingDir() {

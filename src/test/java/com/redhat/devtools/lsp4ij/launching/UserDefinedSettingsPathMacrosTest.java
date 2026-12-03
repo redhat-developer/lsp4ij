@@ -12,15 +12,22 @@ package com.redhat.devtools.lsp4ij.launching;
 
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.components.PathMacroManager;
+import com.intellij.openapi.util.JDOMUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
+import com.intellij.util.xmlb.SkipDefaultsSerializationFilter;
 import com.intellij.util.xmlb.XmlSerializer;
 import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSettings;
+import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedInput;
 import org.jdom.Element;
 import org.jetbrains.annotations.NotNull;
 
+import java.util.List;
+import java.util.Map;
+
 /**
  * The settings of the user-defined language servers and debug adapters keep the path macros of their commands, as
- * {@code $USER_HOME$}, when the application loads them, instead of the application's storage expanding them (#2384).
+ * {@code $USER_HOME$}, when the application loads them, instead of the application's storage expanding them (#2384),
+ * and so do the values of the inputs of the command of a language server (#2368).
  */
 public class UserDefinedSettingsPathMacrosTest extends BasePlatformTestCase {
 
@@ -40,6 +47,43 @@ public class UserDefinedSettingsPathMacrosTest extends BasePlatformTestCase {
         var loadedItem = settings.getUserDefinedLanguageServerSettings("clangd");
         assertEquals(COMMAND, loadedItem.getCommandLine());
         assertEquals(WORKING_DIR, loadedItem.getWorkingDir());
+    }
+
+    public void testALanguageServerKeepsItsInputsAndTheMacrosOfTheirValues() {
+        // A value which an installer gave, and one which the user typed with an absolute path in the home (#2368)
+        String home = PathMacroManager.getInstance(ApplicationManager.getApplication()).expandPath("$USER_HOME$");
+        var inputs = List.of(new UserDefinedInput("installpath", "Path to the camel-lsp-server JAR", false, true),
+                new UserDefinedInput("definitions", "Path to globalTypes.d.luau", true, false));
+        var item = new UserDefinedLanguageServerSettings.UserDefinedLanguageServerItemSettings();
+        item.setCommandLine("java -jar ${input:installpath} --definitions=${input:definitions}");
+        item.setInputs(UserDefinedInputSettings.toInputSettings(inputs));
+        item.setInputValues(Map.of("installpath", "$USER_HOME$/.lsp4ij/lsp/camel-lsp-server/camel-lsp-server.jar",
+                "definitions", home + "/luau/globalTypes.d.luau"));
+        var state = newState(UserDefinedLanguageServerSettings.MyState.class);
+        state.myState.put("camel", item);
+
+        var settings = new UserDefinedLanguageServerSettings();
+        settings.loadState(loadAsTheApplication("UserDefinedLanguageServerSettingsState", state, UserDefinedLanguageServerSettings.MyState.class));
+
+        var loadedItem = settings.getUserDefinedLanguageServerSettings("camel");
+        assertEquals(inputs, UserDefinedInputSettings.toInputs(loadedItem.getInputs()));
+        assertEquals(Map.of("installpath", "$USER_HOME$/.lsp4ij/lsp/camel-lsp-server/camel-lsp-server.jar",
+                "definitions", "$USER_HOME$/luau/globalTypes.d.luau"), loadedItem.getInputValues());
+    }
+
+    public void testALanguageServerWithoutInputsIsSavedAsBefore() {
+        var before = new UserDefinedLanguageServerSettings.UserDefinedLanguageServerItemSettings();
+        before.setCommandLine(COMMAND);
+        var item = new UserDefinedLanguageServerSettings.UserDefinedLanguageServerItemSettings();
+        item.setCommandLine(COMMAND);
+        // as the New Language Server dialog and the settings page give a language server without inputs
+        item.setInputs(UserDefinedInputSettings.toInputSettings(List.of()));
+        item.setInputValues(Map.of());
+
+        // Without the values which are the defaults, as the storage of the application saves the settings
+        String saved = JDOMUtil.write(XmlSerializer.serialize(item, new SkipDefaultsSerializationFilter()));
+        assertEquals(JDOMUtil.write(XmlSerializer.serialize(before, new SkipDefaultsSerializationFilter())), saved);
+        assertFalse(saved, saved.contains("input"));
     }
 
     public void testADebugAdapterKeepsTheMacrosOfItsCommand() {

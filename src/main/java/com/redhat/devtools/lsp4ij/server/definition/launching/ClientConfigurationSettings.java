@@ -77,6 +77,18 @@ public class ClientConfigurationSettings {
     }
 
     /**
+     * Client-side inlay hint settings.
+     */
+    public static class ClientConfigurationInlayHintSettings {
+        /**
+         * The maximum length of the inlay hints of a line, all together, as VS Code's
+         * {@code editor.inlayHints.maximumLength}: the label part which goes over it is cut with an ellipsis, and the
+         * next inlay hints of the line aren't shown. 0, the default, for no limit.
+         */
+        public int maximumLength = 0;
+    }
+
+    /**
      * A custom semantic token type of the language server, as VS Code's {@code contributes.semanticTokenTypes} declares
      * one, with what LSP4IJ needs besides.
      */
@@ -374,6 +386,11 @@ public class ClientConfigurationSettings {
      * Client-side code lens settings.
      */
     public @NotNull ClientConfigurationCodeLensSettings codeLens = new ClientConfigurationCodeLensSettings();
+
+    /**
+     * Client-side inlay hint settings.
+     */
+    public @NotNull ClientConfigurationInlayHintSettings inlayHint = new ClientConfigurationInlayHintSettings();
 
     /**
      * Client-side editor behavior settings.
