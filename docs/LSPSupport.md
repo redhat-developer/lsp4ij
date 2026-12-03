@@ -641,7 +641,7 @@ LSP4IJ declares the `isPreferredSupport` and `disabledSupport` client capabiliti
  * A code action which the language server marks as preferred (`isPreferred`) has a high priority, so that IntelliJ lists it before the other quick fixes of the same diagnostic, or before the other intentions of the language server.
  * A disabled code action (`disabled`) stays in the list. Choosing it shows the reason given by the language server, and neither its edit nor its command is applied.
 
-Code action kinds are hierarchical: the intention action family name of a sub-kind, such as `refactor.extract.function`, is the name of its nearest parent kind that LSP4IJ knows.
+LSP4IJ also declares the kinds of code actions that it names, `refactor.move` among them. Code action kinds are hierarchical: the intention action family name of a sub-kind, such as `refactor.move.newFile`, is the name of its nearest parent kind that LSP4IJ knows.
 
 ### Rename
 

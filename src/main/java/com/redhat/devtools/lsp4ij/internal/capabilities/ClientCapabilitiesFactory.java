@@ -156,6 +156,7 @@ public class ClientCapabilitiesFactory {
                         CodeActionKind.RefactorExtract,
                         CodeActionKind.RefactorInline,
                         CodeActionKind.RefactorRewrite,
+                        CodeActionKind.RefactorMove,
                         CodeActionKind.Source,
                         CodeActionKind.SourceOrganizeImports))),
                 Boolean.TRUE);

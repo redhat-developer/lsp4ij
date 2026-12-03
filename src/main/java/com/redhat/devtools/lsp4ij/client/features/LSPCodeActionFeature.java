@@ -112,7 +112,7 @@ public class LSPCodeActionFeature extends AbstractLSPDocumentFeature {
     /**
      * Returns the IntelliJ intention action family name from the given LSP code action: the label of its kind, or of
      * the nearest parent of its kind that has one, as code action kinds are hierarchical
-     * ({@code refactor.extract.function} is a {@code refactor.extract}).
+     * ({@code refactor.move.newFile} is a {@code refactor.move}).
      *
      * @param codeAction the LSP code action.
      * @return the IntelliJ intention action family name from the given LSP code action.
@@ -132,6 +132,8 @@ public class LSPCodeActionFeature extends AbstractLSPDocumentFeature {
                     return LanguageServerBundle.message("lsp.intention.code.action.kind.refactor.inline");
                 case CodeActionKind.RefactorRewrite:
                     return LanguageServerBundle.message("lsp.intention.code.action.kind.refactor.rewrite");
+                case CodeActionKind.RefactorMove:
+                    return LanguageServerBundle.message("lsp.intention.code.action.kind.refactor.move");
                 case CodeActionKind.Source:
                     return LanguageServerBundle.message("lsp.intention.code.action.kind.source");
                 case CodeActionKind.SourceFixAll:

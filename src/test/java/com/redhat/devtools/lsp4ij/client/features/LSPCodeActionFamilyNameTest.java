@@ -9,13 +9,19 @@ package com.redhat.devtools.lsp4ij.client.features;
 
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import org.eclipse.lsp4j.CodeAction;
+import org.eclipse.lsp4j.CodeActionKind;
 
 /**
  * Tests of {@link LSPCodeActionFeature#getFamilyName(CodeAction)}.
  */
 public class LSPCodeActionFamilyNameTest extends BasePlatformTestCase {
 
+    public void testRefactorMove() {
+        assertEquals("Move", getFamilyName(CodeActionKind.RefactorMove));
+    }
+
     public void testSubKindHasTheFamilyNameOfItsNearestKnownParent() {
+        assertEquals("Move", getFamilyName("refactor.move.newFile"));
         assertEquals("Extract", getFamilyName("refactor.extract.function"));
         assertEquals("Rewrite", getFamilyName("refactor.rewrite.arrow.braces"));
         assertEquals("Fix All", getFamilyName("source.fixAll.eslint"));
