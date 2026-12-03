@@ -50,6 +50,19 @@ public class LSPInlayHintFeature extends AbstractLSPDocumentFeature {
         return getInlayHintCapabilityRegistry().isResolveInlayHintSupported(file);
     }
 
+    /**
+     * Returns the maximum length of the inlay hints of a line of the given file, all together, as VS Code's
+     * {@code editor.inlayHints.maximumLength}: the label part which goes over it is cut with an ellipsis, and the next
+     * inlay hints of the line aren't shown. 0, the default, for no limit; IntelliJ still cuts each label part longer
+     * than 30 characters.
+     *
+     * @param file the file.
+     * @return the maximum length of the inlay hints of a line, or 0 for no limit.
+     */
+    public int getMaximumLength(@NotNull PsiFile file) {
+        return 0;
+    }
+
     public InlayHintCapabilityRegistry getInlayHintCapabilityRegistry() {
         if (inlayHintCapabilityRegistry == null) {
             initInlayHintCapabilityRegistry();
