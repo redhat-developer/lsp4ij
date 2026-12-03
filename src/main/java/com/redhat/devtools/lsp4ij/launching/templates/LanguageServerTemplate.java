@@ -13,6 +13,7 @@ package com.redhat.devtools.lsp4ij.launching.templates;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.internal.PluginUtils;
 import com.redhat.devtools.lsp4ij.server.definition.launching.TransportSupport;
+import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedInput;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
 import com.redhat.devtools.lsp4ij.templates.ServerTemplate;
 import org.jetbrains.annotations.NotNull;
@@ -51,6 +52,11 @@ public class LanguageServerTemplate extends ServerTemplate {
     public static final String TRANSPORTS_JSON_PROPERTY = "transports";
     public static final String TRANSPORT_MODE_JSON_PROPERTY = "mode";
     public static final String TRANSPORT_ARGUMENT_JSON_PROPERTY = "argument";
+    public static final String INPUTS_JSON_PROPERTY = "inputs";
+    public static final String INPUT_ID_JSON_PROPERTY = "id";
+    public static final String INPUT_DESCRIPTION_JSON_PROPERTY = "description";
+    public static final String INPUT_OPTIONAL_JSON_PROPERTY = "optional";
+    public static final String INPUT_FILLED_BY_JSON_PROPERTY = "filledBy";
 
     private String description;
 
@@ -67,6 +73,7 @@ public class LanguageServerTemplate extends ServerTemplate {
     private @NotNull UserDefinedTransport transport = UserDefinedTransport.STDIO;
     private @NotNull List<TransportSupport> supportedTransports = List.of();
     private @NotNull List<String> problems = List.of();
+    private @NotNull List<UserDefinedInput> inputs = List.of();
     private Boolean promotableWithTheInstalledPlugins;
 
     /**
@@ -109,6 +116,20 @@ public class LanguageServerTemplate extends ServerTemplate {
 
     public void setProblems(@NotNull List<String> problems) {
         this.problems = List.copyOf(problems);
+    }
+
+    /**
+     * Returns the inputs of the command, as the "inputs" of the template declare them: the values which the user, or
+     * the installer, fills in, and which the command takes as {@code ${input:id}} (#2368).
+     *
+     * @return the inputs of the command, empty if the template declares none.
+     */
+    public @NotNull List<UserDefinedInput> getInputs() {
+        return inputs;
+    }
+
+    public void setInputs(@NotNull List<UserDefinedInput> inputs) {
+        this.inputs = List.copyOf(inputs);
     }
 
     public String getDescription() {

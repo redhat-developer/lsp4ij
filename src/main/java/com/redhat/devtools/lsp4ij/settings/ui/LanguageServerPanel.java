@@ -46,7 +46,9 @@ import com.redhat.devtools.lsp4ij.features.workspaceFolder.ConfigurableWorkspace
 import com.redhat.devtools.lsp4ij.features.workspaceFolder.WorkspaceFolderStrategy;
 import com.redhat.devtools.lsp4ij.installation.CommandLineUpdater;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
+import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
 import com.redhat.devtools.lsp4ij.server.definition.launching.TransportSupport;
+import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedInput;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
 import com.redhat.devtools.lsp4ij.settings.ErrorReportingKind;
 import com.redhat.devtools.lsp4ij.settings.ServerTrace;
@@ -68,6 +70,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -102,6 +105,10 @@ public class LanguageServerPanel implements Disposable {
     // the fields of a language server which LSP4IJ starts, hidden for one which runs already
     private final List<JComponent> startedServerFields = new ArrayList<>();
     private CommandLineWidget commandLine;
+    private JLabel previewCommandLabel;
+    // The inputs of the command, shown only for a language server which has some, and which LSP4IJ starts (#2368)
+    private @Nullable InputsTablePanel inputsPanel;
+    private final List<JComponent> inputFields = new ArrayList<>();
     private TextFieldWithBrowseButton workingDir;
     private JBTextField workingDirTextField;
     private @Nullable TransportFields transportFields;
@@ -168,44 +175,26 @@ public class LanguageServerPanel implements Disposable {
     }
 
     /**
-     * Update preview command label with expanded macro response if needed.
+     * Update preview command label with expanded macro response if needed, and with the values of the inputs of the
+     * command: an optional input which is empty is left out with its argument, and a required one which is empty shows
+     * as {@code ${input:id}}.
      *
-     * @param commandLine         the command line which could contains macro syntax.
-     * @param previewCommandLabel the preview command label.
-     * @param project             the project.
      * @see <a href="https://www.jetbrains.com/help/idea/built-in-macros.html">Built In Macro</a>
      */
-    private static void updatePreviewCommand(@NotNull CommandLineWidget commandLine,
-                                             @NotNull JLabel previewCommandLabel,
-                                             @NotNull Project project) {
-        commandLine.getDocument().addDocumentListener(new DocumentListener() {
-            @Override
-            public void insertUpdate(DocumentEvent e) {
-                updateLabel(previewCommandLabel);
-            }
-
-            private void updateLabel(JLabel previewCommandLabel) {
-                String preview = resolveCommandLine(commandLine.getText(), project);
-                if (preview.equals(commandLine.getText())) {
-                    previewCommandLabel.setToolTipText("");
-                    previewCommandLabel.setText("");
-                } else {
-                    previewCommandLabel.setToolTipText(preview);
-                    String shortPreview = preview.length() > COMMAND_LENGTH_MAX ? preview.substring(0, COMMAND_LENGTH_MAX) + "..." : preview;
-                    previewCommandLabel.setText(shortPreview);
-                }
-            }
-
-            @Override
-            public void removeUpdate(DocumentEvent e) {
-                updateLabel(previewCommandLabel);
-            }
-
-            @Override
-            public void changedUpdate(DocumentEvent e) {
-                updateLabel(previewCommandLabel);
-            }
-        });
+    private void updatePreviewCommand() {
+        if (commandLine == null || previewCommandLabel == null) {
+            return;
+        }
+        String text = commandLine.getText();
+        String preview = resolveCommandLine(CommandUtils.withInputs(text, getInputs(), getInputValues()), project);
+        if (preview.equals(text)) {
+            previewCommandLabel.setToolTipText("");
+            previewCommandLabel.setText("");
+        } else {
+            previewCommandLabel.setToolTipText(preview);
+            String shortPreview = preview.length() > COMMAND_LENGTH_MAX ? preview.substring(0, COMMAND_LENGTH_MAX) + "..." : preview;
+            previewCommandLabel.setText(shortPreview);
+        }
     }
 
     /**
@@ -332,6 +321,8 @@ public class LanguageServerPanel implements Disposable {
             startedServerFields.add(environmentVariables);
             // Command line
             createCommandLineField(serverTab);
+            // The inputs of the command
+            createInputsField(serverTab);
             // Working directory
             createWorkingDirField(serverTab);
             updateCommandFields();
@@ -493,12 +484,28 @@ public class LanguageServerPanel implements Disposable {
         commandLine.getDocument().addDocumentListener(createValidationDocumentListener());
         JBScrollPane scrollPane = new JBScrollPane(commandLine);
         scrollPane.setMinimumSize(new Dimension(JBUIScale.scale(600), JBUIScale.scale(100)));
-        JLabel previewCommandLabel = createLabelForComponent("", scrollPane);
-        updatePreviewCommand(commandLine, previewCommandLabel, project);
+        previewCommandLabel = createLabelForComponent("", scrollPane);
+        commandLine.getDocument().addDocumentListener(new DocumentAdapter() {
+            @Override
+            protected void textChanged(@NotNull DocumentEvent e) {
+                updatePreviewCommand();
+            }
+        });
         var commandLabel = new JBLabel(LanguageServerBundle.message("language.server.command"));
         builder.addLabeledComponent(commandLabel, scrollPane, true);
         builder.addComponent(previewCommandLabel, 0);
         startedServerFields.addAll(List.of(commandLabel, scrollPane, previewCommandLabel));
+    }
+
+    private void createInputsField(@NotNull FormBuilder builder) {
+        inputsPanel = new InputsTablePanel();
+        inputsPanel.addChangeListener(() -> {
+            updatePreviewCommand();
+            notifyValidationListeners();
+        });
+        var inputsLabel = new JBLabel(LanguageServerBundle.message("language.server.inputs"));
+        builder.addLabeledComponent(inputsLabel, inputsPanel, true);
+        inputFields.addAll(List.of(inputsLabel, inputsPanel));
     }
 
     private void createWorkingDirField(@NotNull FormBuilder builder) {
@@ -543,11 +550,20 @@ public class LanguageServerPanel implements Disposable {
     private void updateCommandFields() {
         boolean startsLanguageServer = getTransport().startsLanguageServer();
         startedServerFields.forEach(field -> field.setVisible(startsLanguageServer));
+        updateInputFields();
         if (!startedServerFields.isEmpty() && startedServerFields.get(0).getParent() instanceof JComponent form) {
             form.revalidate();
             form.repaint();
         }
         swapTransportArgument();
+    }
+
+    /**
+     * Shows the inputs of the command only for a language server which has some, and which LSP4IJ starts.
+     */
+    private void updateInputFields() {
+        boolean showsInputs = getTransport().startsLanguageServer() && !getInputs().isEmpty();
+        inputFields.forEach(field -> field.setVisible(showsInputs));
     }
 
     /**
@@ -672,6 +688,53 @@ public class LanguageServerPanel implements Disposable {
             return;
         }
         this.commandLine.setText(commandLine != null ? commandLine : "");
+    }
+
+    /**
+     * Returns the inputs of the command, which it takes as {@code ${input:id}}. It may be called from any thread.
+     *
+     * @return the inputs of the command, empty if it has none.
+     */
+    public @NotNull List<UserDefinedInput> getInputs() {
+        return inputsPanel != null ? inputsPanel.getInputs() : List.of();
+    }
+
+    /**
+     * Returns the values of the inputs of the command, by their id, without those which are empty.
+     *
+     * @return the values of the inputs which have one, by their id.
+     */
+    public @NotNull Map<String, String> getInputValues() {
+        return inputsPanel != null ? inputsPanel.getValues() : Map.of();
+    }
+
+    /**
+     * Shows the inputs of the command, with their values, below the command.
+     *
+     * @param inputs the inputs of the command.
+     * @param values the values of the inputs, by their id.
+     */
+    public void setInputs(@NotNull List<UserDefinedInput> inputs, @NotNull Map<String, String> values) {
+        if (inputsPanel == null) {
+            return;
+        }
+        inputsPanel.setInputs(inputs, values);
+        updateInputFields();
+        if (inputsPanel.getParent() instanceof JComponent form) {
+            form.revalidate();
+            form.repaint();
+        }
+    }
+
+    /**
+     * Sets the value of an input of the command, as an installer does.
+     *
+     * @param id    the id of the input.
+     * @param value the value of the input.
+     * @return true if the command has an input of that id, and false otherwise.
+     */
+    public boolean setInputValue(@NotNull String id, @NotNull String value) {
+        return inputsPanel != null && inputsPanel.setValue(id, value);
     }
 
     public @Nullable String getWorkingDir() {
@@ -892,10 +955,10 @@ public class LanguageServerPanel implements Disposable {
 
     /**
      * Returns every problem of the fields this panel shows, each on its field: an empty server name, no command for a
-     * language server which LSP4IJ starts, a port which can't be used, and content which isn't valid JSON. A socket for
-     * a language server whose template lists only the standard input and output is a warning, and so is the standard
-     * input and output for one whose template lists only socket modes. The New Language Server dialog and the settings
-     * page both check with it.
+     * language server which LSP4IJ starts, an empty required input of the command, a port which can't be used, and
+     * content which isn't valid JSON. A socket for a language server whose template lists only the standard input and
+     * output is a warning, and so is the standard input and output for one whose template lists only socket modes. The
+     * New Language Server dialog and the settings page both check with it.
      *
      * @return every problem of the shown fields, empty if there is none.
      */
@@ -914,6 +977,7 @@ public class LanguageServerPanel implements Disposable {
         if (environmentProblem != null) {
             problems.add(environmentProblem);
         }
+        problems.addAll(validateInputs());
         var transportProblem = validateTransport();
         if (transportProblem != null) {
             problems.add(transportProblem);
@@ -959,6 +1023,28 @@ public class LanguageServerPanel implements Disposable {
             equals = entry.indexOf('=', equals + 1);
         }
         return equals > 0;
+    }
+
+    /**
+     * Returns an error for each required input which the command takes and which is empty, on the table of the inputs,
+     * unless the installer of the language server sets it: the language server couldn't start. A language server which
+     * runs already doesn't use its command, so its inputs are not checked.
+     *
+     * @return an error for each required input which the command takes and which is empty, in the order of the table.
+     */
+    public @NotNull List<ValidationInfo> validateInputs() {
+        if (inputsPanel == null || commandLine == null || !getTransport().startsLanguageServer()) {
+            return List.of();
+        }
+        Set<String> taken = CommandUtils.getInputReferences(commandLine.getText());
+        Map<String, String> values = inputsPanel.getValues();
+        return inputsPanel.getInputs().stream()
+                .filter(input -> !input.optional() && !input.filledByInstaller() && taken.contains(input.id())
+                        && CommandUtils.isEmptyInputValue(values.get(input.id())))
+                .map(input -> new ValidationInfo(
+                        LanguageServerBundle.message("language.server.validation.input.empty", input.description()),
+                        inputsPanel.getTable()))
+                .toList();
     }
 
     /**

@@ -161,6 +161,25 @@ The client configuration of a user-defined language server says so with `codeLen
 A plugin says so by overriding `getAnchor` of its `LSPCodeLensFeature` (see [LSP CodeLens Feature](./LSPApi.md#lsp-codelens-feature)).
 A position chosen in the preferences above comes first.
 
+### LSP Inlay Hints
+
+IntelliJ cuts each part of an inlay hint's label that is longer than 30 characters. A language server whose inlay hints
+fill a line, as type hints after each variable, can also limit the length of the inlay hints of a line, all together,
+as VS Code's `editor.inlayHints.maximumLength` does: the hint which goes over the limit is cut with `…`, its tooltip
+shows its whole label, and the next hints of the line aren't shown. The client configuration of a user-defined language
+server says so with `inlayHint.maximumLength`, 0 (the default) for no limit:
+
+```json
+{
+  "inlayHint": {
+    "maximumLength": 43
+  }
+}
+```
+
+43 is VS Code's default. A plugin says so by overriding `getMaximumLength` of its `LSPInlayHintFeature` (see
+[LSP InlayHint Feature](./LSPApi.md#lsp-inlayhint-feature)).
+
 ## Structure View
 
 The Structure View displays the file outline using LSP [textDocument/documentSymbol](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_documentSymbol):

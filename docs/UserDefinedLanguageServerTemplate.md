@@ -62,6 +62,7 @@ The template descriptor (`template.json`) is a JSON file used to define:
 
 * the server ID and name
 * the command to start the server
+* the inputs of the command, which the user or the installer fills in (optional)
 * the socket of a language server which doesn't talk LSP over its standard input and output (optional)
 * the transports which the language server supports (optional)
 * the file type mappings
@@ -129,6 +130,7 @@ This language server talks LSP over its standard input and output only, so the t
 | `url`                 | the page of the instructions, which the `Server` tab links as `Read the instructions`                                                                                                                                                                                  | `https://github.com/redhat-developer/lsp4ij/tree/main/docs/user-defined-ls/<id>.md`                            |
 | `dev`                 | `true` lists the template only when the IDE runs with `idea.plugin.in.sandbox.mode`, as `runIde` does                                                                                                                                                                  | `false`                                                                                                        |
 | `programArgs`         | the command which starts the language server, by OS, see [Command](#command). Required.                                                                                                                                                                                | none                                                                                                           |
+| `inputs`              | the values which the command takes as `${input:id}`, which the user or the installer fills in, see [Inputs](#inputs)                                                                                                                                                   | none                                                                                                           |
 | `workingDir`          | the working directory, which the New Language Server dialog gives the language server it creates. An [exported](./UserDefinedLanguageServer.md#exporting-templates) language server writes it.                                                                         | none: the language server runs in the project's directory, or in the root of each instance                    |
 | `env`                 | the environment variables of the `Server` tab: `variables`, an object of names and values, and `includeSystemEnvironmentVariables`, `true` to pass the IDE's environment variables too                                                                                 | without `env`, no variables, and the IDE's are passed; `includeSystemEnvironmentVariables` is `false` when `env` doesn't set it |
 | `fileTypeMappings`    | the files of the language server: each entry has a `fileType`, with the `name` of an IntelliJ file type, file name `patterns`, or both, and the `languageId` of the files                                                                                              | none                                                                                                           |
@@ -165,7 +167,62 @@ directory with a space:
 
 Don't start the command with `sh -c` or `cmd /c` unless it needs shell syntax, see
 [Environment variables](./UserDefinedLanguageServer.md#environment-variables). The command can also take the
-placeholders `${instanceRoot}` and `${port}`, see [Macro syntax](./UserDefinedLanguageServer.md#macro-syntax).
+placeholders `${instanceRoot}` and `${port}`, see [Macro syntax](./UserDefinedLanguageServer.md#macro-syntax), and the
+[inputs](#inputs) of the template, as `${input:id}`.
+
+#### Inputs
+
+**Since LSP4IJ 0.30.3.** A value of the command which only the user knows, as the path of a file of their project, or
+which the installer sets, as the path of the JAR that it downloaded, is an input. The template declares it once in
+`inputs`, and the command takes it as `${input:id}`, as VS Code's
+[input variables](https://code.visualstudio.com/docs/reference/variables-reference#_input-variables) do:
+
+```json
+{
+  "programArgs": {
+    "default": "java -jar \"${input:installpath}\" \"--definitions=${input:definitions}\""
+  },
+  "inputs": [
+    { "id": "installpath", "description": "Path to the camel-lsp-server JAR", "filledBy": "installer" },
+    { "id": "definitions", "description": "Path to globalTypes.d.luau", "optional": true }
+  ]
+}
+```
+
+| Field         | Value                                                                                                                                                                  | Default              |
+|---------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------|----------------------|
+| `id`          | the id of the input, which the command takes as `${input:id}`. Required, and unique in the template                                                                    | none                 |
+| `description` | what the input is, as the `Server` tab shows it, such as `Path to globalTypes.d.luau`. Required                                                                        | none                 |
+| `optional`    | `true`: the language server starts without the input. While the input is empty, the argument which takes it is left out, as `"--definitions=${input:definitions}"`     | `false`              |
+| `filledBy`    | `installer`: the [`setInput`](./Installer.md#task-setinput) task of the installer sets the input, which the user can still change                                      | the user fills it in |
+
+The values are plain text, which can have macros, such as `$USER_HOME$`. LSP4IJ replaces each `${input:id}` with its
+value when it starts the language server, before it expands the macros of the command, and then splits the command
+into its arguments, as in [Command](#command):
+
+* An argument is the text between two spaces outside double quotes. An optional input which is empty leaves out the
+  whole argument which takes it, with its double quotes. Put an input whose value may have spaces, as a path, in
+  double quotes, so that its value stays one argument. In `sh -c "..."`, the part in double quotes is one argument, so
+  an optional input in it would leave out all of it.
+* A language server whose command takes a required input which is empty, also one that the installer sets and hasn't
+  set yet, isn't started: the notification and the LSP console say which input to fill in. The same for an
+  `${input:id}` which the language server has no input for.
+
+The `Server` tab shows the inputs in a table below the command, with what each is and its value, which the user
+edits, and the line below the command shows the command with the values. A required input which the command takes is
+an error while it is empty, `Fill in: <description>`: the New Language Server dialog keeps `OK` disabled, and the
+settings refuse `Apply`. An input which the installer sets may stay empty there: the installer fills it in when it
+runs, at the first start of the language server.
+
+What LSP4IJ can't use in `inputs` is shown as a warning in the New Language Server dialog, which says what LSP4IJ does
+instead: an input without an `id`, which is ignored, an `id` that an input before it has, a missing `description`, for
+which the id is shown, a `filledBy` other than `installer`, which leaves the input to the user, and an `${input:id}` in
+`programArgs` which the template doesn't declare.
+
+LSP4IJ 0.30.2 and earlier don't know `inputs`, and give the language server `${input:id}` as it is: a template with
+inputs needs `"minLsp4ijVersion": "0.30.3"`, see [A minimum version of LSP4IJ](./Installer.md#a-minimum-version-of-lsp4ij).
+The template of the [Luau Language Server](./user-defined-ls/luau-lsp.md) has two optional inputs, for its type
+definitions and its documentation.
 
 #### Socket
 

@@ -644,6 +644,7 @@ Integrates the LSP [`textDocument/selectionRange`](https://microsoft.github.io/l
 |-----------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-----------------------------|
 | boolean isEnabled(PsiFile file)   | Returns `true` if the LSP feature is enabled for the given file and `false` otherwise.                                                                                                                                             | `true`                      |
 | boolean isSupported(PsiFile file) | Returns `true` if the LSP feature is supported for the given file and `false` otherwise. <br/>This supported state is called after starting the language server, which matches the file and user with the LSP server capabilities. | Check the server capability |
+| int getMaximumLength(PsiFile file) | Returns the maximum length of the inlay hints of a line, all together, as VS Code's `editor.inlayHints.maximumLength`: the label part which goes over it is cut with an ellipsis, and the next inlay hints of the line aren't shown. 0 for no limit; IntelliJ still cuts each label part longer than 30 characters. | `0` |
 
 ## LSP InlineValue Feature
 
