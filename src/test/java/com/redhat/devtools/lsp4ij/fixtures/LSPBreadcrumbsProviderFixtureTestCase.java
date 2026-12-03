@@ -14,10 +14,12 @@ package com.redhat.devtools.lsp4ij.fixtures;
 import com.google.gson.reflect.TypeToken;
 import com.intellij.psi.PsiElement;
 import com.intellij.psi.PsiFile;
+import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.ui.breadcrumbs.BreadcrumbsProvider;
 import com.intellij.ui.breadcrumbs.BreadcrumbsUtil;
 import com.intellij.util.containers.ContainerUtil;
 import com.redhat.devtools.lsp4ij.JSONUtils;
+import com.redhat.devtools.lsp4ij.LSPFileSupport;
 import com.redhat.devtools.lsp4ij.LanguageServerItem;
 import com.redhat.devtools.lsp4ij.features.documentSymbol.LSPBreadcrumbsProvider;
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServer;
@@ -25,6 +27,8 @@ import com.redhat.devtools.lsp4ij.server.definition.ClientConfigurableLanguageSe
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.launching.ClientConfigurationSettings;
 import org.eclipse.lsp4j.DocumentSymbol;
+import org.eclipse.lsp4j.DocumentSymbolParams;
+import org.eclipse.lsp4j.TextDocumentIdentifier;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.Collections;
@@ -69,6 +73,15 @@ public abstract class LSPBreadcrumbsProviderFixtureTestCase extends LSPCodeInsig
 
         // Bump the modification count since we changed settings directly
         languageServer.getServerWrapper().incrementModificationCount();
+
+        // The breadcrumbs come from the model of the Structure view, which gives no symbol while the IDE indexes, nor
+        // before the document symbols of the language server are there, which a slow machine may still wait for
+        waitUntilIndexingEnds(file.getProject());
+        var symbols = LSPFileSupport.getSupport(file)
+                .getDocumentSymbolSupport()
+                .getDocumentSymbols(new DocumentSymbolParams(new TextDocumentIdentifier()));
+        PlatformTestUtil.waitWithEventsDispatching("the language server must send the document symbols",
+                symbols::isDone, SERVER_START_TIMEOUT_SECONDS);
 
         return file;
     }
