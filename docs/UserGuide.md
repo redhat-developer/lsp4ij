@@ -139,7 +139,10 @@ holds the JSON which LSP4IJ sends it with `workspace/didChangeConfiguration` and
  * the configuration of this project, saved in the settings of the project, `.idea/LanguageServersSettings.xml`, which a
    team that commits `.idea` shares, as VS Code's `.vscode/settings.json`.
 
-The language server gets the configuration of this project merged over the configuration of all projects:
+With `All projects` shown, a hint tells when this project has a configuration of its own.
+
+The configuration of a project is a JSON object, which the language server gets merged over the configuration of all
+projects:
 
  * two objects are merged key by key, at every level;
  * any other value of this project, an array or `null` included, replaces the value of all projects;
@@ -169,19 +172,43 @@ the language server of the project gets:
 }
 ```
 
-An empty configuration of the project is none: the language server gets the configuration of all projects. A new
-project starts without a configuration of its own.
+A configuration of the project which is empty, or which has comments only (`//`, `/* */` or `#`), is none: the language
+server gets the configuration of all projects. `Apply` refuses a configuration of the project whose value isn't an
+object, such as `null`, an array or a word: clear it to use the configuration of all projects. A new project starts
+without a configuration of its own.
 
-Both configurations are read alike: their macros, such as `$PROJECT_DIR$`, are resolved for the project,
-`Expand JSON when configuration is sent to the server` expands the dotted keys of both, and the JSON Schema of the
-configuration, if it has one, checks both. `Apply` of a change of either sends the merged configuration to the
-language servers which run, with `workspace/didChangeConfiguration`; a change of the configuration of a project goes to
-the language servers of that project only. A configuration which isn't valid JSON is not saved, and one which a hand
-edit of the settings file has broken is left out, with a warning in the log.
+Both configurations are read alike: their macros, such as `$PROJECT_DIR$`, are resolved for the project, and the JSON
+Schema of the configuration, if it has one, checks both. `Expand JSON when configuration is sent to the server`, a
+setting of the configuration of all projects which is on for a language server without settings, decides for both
+whether their dotted keys are expanded: when it is on and a top-level key of a configuration has a dot, every dotted
+key of that configuration is expanded into nested objects, so that `{"server.log.level": "debug"}` merges as
+`{"server": {"log": {"level": "debug"}}}`. A configuration without a dotted top-level key is left as it is: in
+`{"server": {"log.level": "debug"}}`, `log.level` stays a key of its own, and merges as one. With the setting off, a
+dotted key of one configuration and the nested keys of the other don't merge either: `"server.mode"` and
+`{"server": {"mode": ...}}` are two keys.
+
+`Apply` of a change of either configuration, or of `Expand JSON when configuration is sent to the server`, sends the
+merged configuration to the language servers which run, with one `workspace/didChangeConfiguration`, or restarts them,
+as the language server asks; a change of the configuration of a project goes to the language servers of that project
+only. So does a change of the shared file from outside, as a pull from version control. A configuration which isn't
+valid JSON is not saved; one which a hand edit of the shared file has broken is left out, with a warning in the log and
+a notification, once, which opens the settings of the language server.
 
 The configuration of a project keeps its macros, such as `$PROJECT_DIR$` and `$USER_HOME$`, when the project opens
 again, so that the shared file holds them rather than the paths of your computer. A path of the project or of your
-home which you type in full is shown and saved with its macro from then on.
+home which you type in full is saved as you typed it until the project opens again, and is shown and saved with its
+macro from then on. The directories above the project, and your own path variables, are not written back as macros,
+since another member of the team may not have them: `$PROJECT_DIR$/..` is shown and saved as an absolute path once the
+project opens again.
+
+Before you share the file, mind that:
+
+ * the configuration of a project reaches the other members of the team only for a language server which has the same
+   id in each IDE, as the language servers of plugins do. A
+   [user-defined language server](./UserDefinedLanguageServer.md) has an id of its own in each IDE, so its
+   configuration of the project applies in your IDE only;
+ * the same file also holds the `Debug` tab of each language server: its debug port, `Suspend and wait for a debugger?`,
+   `Trace` and error reporting, which are your own choices.
 
 ### Files served twice
 

@@ -110,17 +110,19 @@ public class SettingsHelper {
      * Returns the given override settings deep-merged over the given base settings, as the configuration of a project
      * is merged over the configuration of all projects: two JSON objects are merged key by key, recursively, and any
      * other value of the override, an array or a JSON {@code null} included, replaces the base value. When only one of
-     * them is given, it is returned as it is. Neither is modified: when both are given, the result is a new element
-     * which shares no JSON object or array with them.
+     * them is given, the result is a copy of it. Neither is modified, and the result is always a new element, which
+     * shares no JSON object or array with them: the caller may change it.
      *
      * @param base     the settings to merge over, or null if there are none.
      * @param override the settings which win, or null if there are none.
-     * @return the override merged over the base, the one which is given if the other is null, or null if neither is.
+     * @return a new element: the override merged over the base, a copy of the one which is given if the other is null,
+     * or null if neither is.
      */
     public static @Nullable JsonElement mergeSettings(@Nullable JsonElement base,
                                                       @Nullable JsonElement override) {
         if (base == null || override == null) {
-            return base != null ? base : override;
+            JsonElement given = base != null ? base : override;
+            return given != null ? given.deepCopy() : null;
         }
         return merge(base, override);
     }

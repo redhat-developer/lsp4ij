@@ -53,6 +53,7 @@ import com.redhat.devtools.lsp4ij.server.definition.launching.TransportSupport;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedInput;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
 import com.redhat.devtools.lsp4ij.settings.ErrorReportingKind;
+import com.redhat.devtools.lsp4ij.settings.ProjectLanguageServerSettings;
 import com.redhat.devtools.lsp4ij.settings.ServerTrace;
 import com.redhat.devtools.lsp4ij.settings.UIConfiguration;
 import com.redhat.devtools.lsp4ij.settings.jsonSchema.LSPClientConfigurationJsonSchemaFileProvider;
@@ -665,18 +666,33 @@ public class LanguageServerPanel implements Disposable {
         var scope = new ButtonGroup();
         scope.add(allProjects);
         scope.add(thisProject);
-        String hintText = LanguageServerBundle.message("language.server.configuration.scope.this.project.hint");
-        var hint = new JBLabel(hintText);
+        var hint = new JBLabel();
         hint.setFont(JBUI.Fonts.smallFont());
         hint.setForeground(UIUtil.getContextHelpForeground());
         // Shortened with an ellipsis in a narrow LSP console, rather than widening it
-        hint.setToolTipText(hintText);
         hint.setMinimumSize(JBUI.emptySize());
-        hint.setVisible(false);
+        // With "This project", how the configuration of the project is merged, and with "All projects", that this
+        // project has one of its own, which the language servers of this project get over the one shown
+        Runnable updateHint = () -> {
+            String hintText = thisProject.isSelected()
+                    ? LanguageServerBundle.message("language.server.configuration.scope.this.project.hint")
+                    : ProjectLanguageServerSettings.hasJsonValue(projectConfigurationWidget.getText())
+                    ? LanguageServerBundle.message("language.server.configuration.scope.all.projects.overridden")
+                    : null;
+            hint.setText(hintText);
+            hint.setToolTipText(hintText);
+            hint.setVisible(hintText != null);
+        };
+        updateHint.run();
         thisProject.addItemListener(e -> {
-            boolean projectShown = thisProject.isSelected();
-            cards.show(editors, projectShown ? THIS_PROJECT_CARD : ALL_PROJECTS_CARD);
-            hint.setVisible(projectShown);
+            cards.show(editors, thisProject.isSelected() ? THIS_PROJECT_CARD : ALL_PROJECTS_CARD);
+            updateHint.run();
+        });
+        projectConfigurationWidget.addDocumentListener(new com.intellij.openapi.editor.event.DocumentListener() {
+            @Override
+            public void documentChanged(@NotNull com.intellij.openapi.editor.event.DocumentEvent event) {
+                updateHint.run();
+            }
         });
 
         var choices = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
@@ -995,7 +1011,12 @@ public class LanguageServerPanel implements Disposable {
         List<ValidationInfo> errors = new ArrayList<>();
         // The language server reads these four once their variables, such as $PROJECT_DIR$, are expanded
         addJsonError("language.server.validation.json.configuration", getConfigurationContent(), true, errors);
+        int errorCount = errors.size();
         addJsonError("language.server.validation.json.projectConfiguration", getProjectConfigurationContent(), true, errors);
+        if (errors.size() == errorCount && ProjectLanguageServerSettings.isNotAJsonObject(getProjectConfigurationContent())) {
+            // Merged key by key over the configuration of all projects. Comments alone are no configuration
+            errors.add(new ValidationInfo(LanguageServerBundle.message("language.server.validation.json.projectConfiguration.object")));
+        }
         addJsonError("language.server.validation.json.initializationOptions",
                 getInitializationOptionsContent(),
                 true,

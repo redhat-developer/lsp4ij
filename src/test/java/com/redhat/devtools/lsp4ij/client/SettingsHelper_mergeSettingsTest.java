@@ -20,6 +20,7 @@ import com.google.gson.JsonPrimitive;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -71,11 +72,19 @@ public class SettingsHelper_mergeSettingsTest {
     }
 
     @Test
-    void testOnlyOneSideIsReturnedAsItIs() {
-        JsonElement settings = json("{'a': {'b': 1}}");
+    void testOnlyOneSideIsReturnedAsACopy() {
+        JsonElement settings = json("{'a': {'b': 1}, 'c': [1]}");
+        JsonElement before = settings.deepCopy();
 
-        assertSame(settings, SettingsHelper.mergeSettings(settings, null));
-        assertSame(settings, SettingsHelper.mergeSettings(null, settings));
+        for (JsonElement merged : new JsonElement[]{SettingsHelper.mergeSettings(settings, null),
+                SettingsHelper.mergeSettings(null, settings)}) {
+            assertEquals(before, merged);
+            assertNotSame(settings, merged);
+            // The caller owns the result: a change of it doesn't reach the settings it comes from
+            merged.getAsJsonObject().getAsJsonObject("a").addProperty("b", 2);
+            merged.getAsJsonObject().getAsJsonArray("c").add(2);
+            assertEquals(before, settings);
+        }
         assertNull(SettingsHelper.mergeSettings(null, null));
     }
 

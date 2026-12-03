@@ -289,10 +289,12 @@ If you need to send a `workspace/didChangeConfiguration` with your settings, you
 
 By default, `createSettings()` returns the `Configuration` of the settings of the language server: the configuration
 of all projects, with the configuration of the project merged over it when the project has one (see
-[Configuration of a project](./UserGuide.md#configuration-of-a-project)), and LSP4IJ sends it again when either
-changes. A client which overrides `createSettings()` sends its own settings instead; it can start from
-`super.createSettings()`, and merge other settings over them by the same rules with
-`SettingsHelper#mergeSettings(JsonElement base, JsonElement override)`.
+[Configuration of a project](./UserGuide.md#configuration-of-a-project)). When either changes, LSP4IJ sends the
+settings with `workspace/didChangeConfiguration`, restarts the language server, or does nothing, as
+`LSPConfigurationFeature#getOnConfigurationChanged()` says. A client which overrides `createSettings()` sends its own
+settings instead; it can start from `super.createSettings()`, which returns a new tree at each call, so that the
+client may change it, and merge other settings over them by the same rules with
+`SettingsHelper#mergeSettings(JsonElement base, JsonElement override)`, which returns a new tree too.
 
 if you need to send a `workspace/didChangeConfiguration` when server is started, you can override and 
 implement `LanguageClientImpl#handleServerStatusChanged(ServerStatus serverStatus)` like this:
@@ -886,17 +888,13 @@ CommandExecutor.executeCommand(commandContext)
 
 # Workspace Configuration
 
-[workspace/configuration](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#workspace_configuration) is implemented, but it requires to implement and override:
+[workspace/configuration](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#workspace_configuration) is implemented: a section of a request is looked up in the settings of `LanguageClientImpl#createSettings()`, which by default are the configuration of the project merged over the configuration of all projects (see [workspace/didChangeConfiguration](#workspacedidchangeconfiguration)). To answer with your own settings, override:
 
- * `LanguageClientImpl#createSettings()` which must return a Gson JsonObject of your configuration.
+ * `LanguageClientImpl#createSettings()`, which must return a Gson JsonObject of your configuration;
  * or `LanguageClientImpl#findSettings(String section)` if you don't want to work with GSon JsonObject.
 
 A member set to `null` in the `JsonObject` of `createSettings()` reaches the language server as `null`, in the reply
 to `workspace/configuration` and in `workspace/didChangeConfiguration`, so that it can reset that setting to its default.
-
-A section of a `workspace/configuration` request is looked up in the settings of `createSettings()`, so by default it
-gets the configuration of the project merged over the configuration of all projects (see
-[workspace/didChangeConfiguration](#workspacedidchangeconfiguration)).
 
 # Workspace Folders
 
