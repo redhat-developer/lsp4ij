@@ -16,8 +16,10 @@ import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.server.capabilities.CodeActionCapabilityRegistry;
 import org.eclipse.lsp4j.CodeAction;
 import org.eclipse.lsp4j.CodeActionKind;
+import org.eclipse.lsp4j.CodeActionKindDocumentation;
 import org.eclipse.lsp4j.Command;
 import org.eclipse.lsp4j.ServerCapabilities;
+import org.eclipse.lsp4j.jsonrpc.messages.Either;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -142,10 +144,66 @@ public class LSPCodeActionFeature extends AbstractLSPDocumentFeature {
                     return LanguageServerBundle.message("lsp.intention.code.action.kind.source.organizeImports");
             }
             // Go on with the parent kind: a.b.c, then a.b, then a
-            int dot = kind.lastIndexOf('.');
-            kind = dot < 0 ? null : kind.substring(0, dot);
+            kind = getParentKind(kind);
         }
         return LanguageServerBundle.message("lsp.intention.code.action.kind.empty");
+    }
+
+    /**
+     * Returns the parent of the given code action kind, as code action kinds are hierarchical: {@code a.b} for
+     * {@code a.b.c}, then {@code a}, then null.
+     */
+    private static @Nullable String getParentKind(@NotNull String kind) {
+        int dot = kind.lastIndexOf('.');
+        return dot < 0 ? null : kind.substring(0, dot);
+    }
+
+    /**
+     * Returns the command of the documentation that the language server gives for the kind of the given code actions
+     * ({@code CodeActionOptions.documentation}, LSP 3.18), which LSP4IJ shows after them as a "Learn more" entry that
+     * executes the command, or null to show none.
+     * <p>
+     * The default shows at most one entry for the code actions of a language server, as LSP says: the documentation of
+     * the first code action, in the server's order, whose kind is documented, of the most specific documented kind
+     * that contains it, as {@code refactor.extract}, then {@code refactor}, for {@code refactor.extract.function}. The
+     * text of the entry is the title of the command, or "Learn more about" the documented kind for a command without a
+     * title.
+     *
+     * @param codeActions the code actions of the language server, which LSP4IJ shows as quick fixes or as intentions.
+     * @return the command of the documentation to show after the given code actions, whose title is the text of the
+     * entry, or null to show none.
+     */
+    public @Nullable Command getDocumentation(@NotNull List<Either<Command, CodeAction>> codeActions) {
+        List<CodeActionKindDocumentation> documentation =
+                getCodeActionCapabilityRegistry().getCodeActionDocumentation();
+        if (documentation.isEmpty()) {
+            return null;
+        }
+        for (var codeAction : codeActions) {
+            if (codeAction == null || !codeAction.isRight() || getText(codeAction.getRight()) == null) {
+                // A command has no kind, and a code action without a text is not shown
+                continue;
+            }
+            String kind = codeAction.getRight().getKind();
+            while (StringUtils.isNotBlank(kind)) {
+                for (var entry : documentation) {
+                    if (kind.equals(entry.getKind())) {
+                        return toDocumentationCommand(entry);
+                    }
+                }
+                kind = getParentKind(kind);
+            }
+        }
+        return null;
+    }
+
+    private static @NotNull Command toDocumentationCommand(@NotNull CodeActionKindDocumentation documentation) {
+        Command command = documentation.getCommand();
+        if (StringUtils.isNotBlank(command.getTitle())) {
+            return command;
+        }
+        String title = LanguageServerBundle.message("lsp.intention.code.action.documentation", documentation.getKind());
+        return new Command(title, command.getCommand(), command.getArguments());
     }
 
     /**

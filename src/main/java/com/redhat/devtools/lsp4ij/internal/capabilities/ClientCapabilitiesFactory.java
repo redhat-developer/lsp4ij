@@ -166,6 +166,8 @@ public class ClientCapabilitiesFactory {
         codeAction.setDisabledSupport(Boolean.TRUE);
         codeAction.setResolveSupport(new CodeActionResolveSupportCapabilities(List.of("edit")));
         codeAction.setHonorsChangeAnnotations(Boolean.TRUE);
+        // The documentation of a kind of code actions (LSP 3.18) is a "Learn more" entry, see LSPCodeActionFeature
+        codeAction.setDocumentationSupport(Boolean.TRUE);
         textDocumentClientCapabilities.setCodeAction(codeAction);
 
         // Code Lens support

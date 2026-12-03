@@ -105,6 +105,11 @@ class ClientCapabilitiesFactoryTest {
     }
 
     @Test
+    void theDocumentationOfCodeActionKindsIsAnnounced() {
+        assertTrue(CAPABILITIES.getTextDocument().getCodeAction().getDocumentationSupport());
+    }
+
+    @Test
     void markupMessagesInDiagnosticsAreAnnounced() {
         assertTrue(CAPABILITIES.getTextDocument().getDiagnostic().getMarkupMessageSupport());
     }

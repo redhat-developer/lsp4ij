@@ -61,6 +61,8 @@ public class LSPLazyCodeActionIntentionAction implements IntentionAction, Priori
     private String title;
     private Command command;
     private String familyName;
+    // True if the command is the one of the documentation that the language server gives for a kind of code actions
+    private boolean documentation;
 
     public LSPLazyCodeActionIntentionAction(int index) {
         this.index = index;
@@ -72,6 +74,7 @@ public class LSPLazyCodeActionIntentionAction implements IntentionAction, Priori
         // The slot is reused: the code action or the command which it held must not apply to the next one
         codeAction = null;
         command = null;
+        documentation = false;
         this.lazyCodeActions = lazyCodeActions;
     }
 
@@ -253,6 +256,12 @@ public class LSPLazyCodeActionIntentionAction implements IntentionAction, Priori
                 if (title != null) {
                     familyName = codeActionFeature.getFamilyName(codeAction);
                 }
+            } else if (currentAction.getLeft().documentation()) {
+                // The "Learn more" entry, whose text is the title which the code action feature gave its command
+                command = action.getLeft();
+                documentation = true;
+                title = command.getTitle();
+                familyName = LanguageServerBundle.message("lsp.intention.code.action.documentation.family");
             } else if (action.isLeft()) {
                 command = action.getLeft();
                 title = codeActionFeature.getText(command);
@@ -279,10 +288,14 @@ public class LSPLazyCodeActionIntentionAction implements IntentionAction, Priori
 
     /**
      * Returns a high priority for a code action which the language server marks as preferred, so that IntelliJ
-     * lists it before the others. It doesn't load the code action: one that is not loaded yet has a normal priority.
+     * lists it before the others, and a low one for the "Learn more" entry of the documentation, so that IntelliJ lists
+     * it after them. It doesn't load the code action: one that is not loaded yet has a normal priority.
      */
     @Override
     public @NotNull Priority getPriority() {
+        if (documentation) {
+            return Priority.LOW;
+        }
         return codeAction != null && Boolean.TRUE.equals(codeAction.getIsPreferred()) ? Priority.HIGH : Priority.NORMAL;
     }
 }

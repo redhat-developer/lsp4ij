@@ -647,6 +647,12 @@ LSP4IJ declares the `isPreferredSupport` and `disabledSupport` client capabiliti
 
 LSP4IJ also declares the kinds of code actions that it names, `refactor.move` among them. Code action kinds are hierarchical: the intention action family name of a sub-kind, such as `refactor.move.newFile`, is the name of its nearest parent kind that LSP4IJ knows.
 
+LSP4IJ declares the `documentationSupport` client capability (LSP 3.18): a language server can give documentation for kinds of code actions (`CodeActionOptions.documentation`), in its capabilities or in a code action registration, each with a command that shows it. LSP4IJ shows it as a "Learn more" entry after the quick fixes or the intentions of the language server, as VS Code does:
+
+ * The entry shows the documentation of the first code action whose kind is documented, or a sub-kind of a documented kind. Of the documented kinds that contain it, the most specific is shown: for `refactor.extract.function`, the documentation of `refactor.extract` rather than that of `refactor`.
+ * At most one entry is shown for the code actions of a language server, as LSP says.
+ * Its text is the title of the command, or "Learn more about" its kind when the command has no title. Choosing it executes the command.
+
 ### Rename
 
 [textDocument/rename](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_rename) is implemented with [LSPRenameHandler](https://github.com/redhat-developer/lsp4ij/blob/main/src/main/java/com/redhat/devtools/lsp4ij/features/rename/LSPRenameHandler.java) class 
