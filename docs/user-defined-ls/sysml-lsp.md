@@ -17,6 +17,8 @@ If `sysml-lsp` is already on your PATH (for example after `go install github.com
 
 To install it yourself, download the `sysml-lsp` archive for your platform from the [releases page](https://github.com/Open-MBEE/OpenSysML/releases) and rename the extracted binary, as `sysml-lsp-linux-amd64`, to `sysml-lsp` (`sysml-lsp.exe` on Windows), or run the `go install` command above with a Go toolchain.
 Put `sysml-lsp` on your PATH, and close and reopen your IDE so that it picks up the updated PATH.
+If the installer already ran, the command is the absolute path of the binary it downloaded, which a restart doesn't
+change: set the command in the **Server** tab back to `sysml-lsp --stdio`, so that the server is taken from your PATH.
 
 ### Troubleshooting Installation
 
