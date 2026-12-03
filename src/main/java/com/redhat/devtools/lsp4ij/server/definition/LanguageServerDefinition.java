@@ -27,6 +27,7 @@ import com.intellij.psi.PsiFile;
 import com.redhat.devtools.lsp4ij.LSPIJUtils;
 import com.redhat.devtools.lsp4ij.LanguageServerEnablementSupport;
 import com.redhat.devtools.lsp4ij.LanguageServerFactory;
+import com.redhat.devtools.lsp4ij.LanguageServerManager;
 import com.redhat.devtools.lsp4ij.client.features.FileUriSupport;
 import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures;
 import com.redhat.devtools.lsp4ij.features.workspaceFolder.WorkspaceFolderStrategy;
@@ -34,6 +35,7 @@ import com.redhat.devtools.lsp4ij.features.semanticTokens.DefaultSemanticTokensC
 import com.redhat.devtools.lsp4ij.features.semanticTokens.SemanticTokensColorsProvider;
 import com.redhat.devtools.lsp4ij.installation.ServerInstaller;
 import com.redhat.devtools.lsp4ij.server.DefaultLauncherBuilder;
+import com.redhat.devtools.lsp4ij.settings.LanguageServerEnablement;
 import com.redhat.devtools.lsp4ij.settings.contributors.LanguageServerSettingsContributor;
 import org.eclipse.lsp4j.WorkspaceFolder;
 import org.eclipse.lsp4j.jsonrpc.Launcher;
@@ -302,14 +304,31 @@ public abstract class LanguageServerDefinition implements LanguageServerFactory,
     }
 
     /**
-     * Returns true if the language server definition is enabled and false otherwise.
+     * Returns true if the language server definition is enabled and false otherwise: it is not while it is switched
+     * off for the IDE session, as by a stop, nor while the user switched it off in its settings, in all projects or in
+     * the given project, see {@link #isDisabledInSettings(Project)}.
      *
-     * @param project the project and null otherwise.
+     * @param project the project.
      * @return true if the language server definition is enabled and false otherwise.
      */
     @Override
     public boolean isEnabled(@NotNull Project project) {
-        return enabled;
+        return enabled && !isDisabledInSettings(project);
+    }
+
+    /**
+     * Returns true if the user switched this language server off in its settings, in all projects or in the given
+     * project, which keeps it off after a restart of the IDE, whatever else switches it on. Its language servers, its
+     * file associations and {@link LanguageServerManager#start} check it apart from
+     * {@link #isEnabled(Project)}.
+     *
+     * @param project the project.
+     * @return true if the user switched this language server off in its settings.
+     * @see LanguageServerEnablement
+     */
+    @ApiStatus.Internal
+    public final boolean isDisabledInSettings(@NotNull Project project) {
+        return LanguageServerEnablement.getDisabledScope(id, project) != null;
     }
 
     /**

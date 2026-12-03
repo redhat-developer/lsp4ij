@@ -11,6 +11,7 @@
 package com.redhat.devtools.lsp4ij.internal.capabilities;
 
 import org.eclipse.lsp4j.ClientCapabilities;
+import org.eclipse.lsp4j.CodeActionKind;
 import org.eclipse.lsp4j.CompletionItemKind;
 import org.eclipse.lsp4j.CompletionItemTag;
 import org.eclipse.lsp4j.PrepareSupportDefaultBehavior;
@@ -92,5 +93,15 @@ class ClientCapabilitiesFactoryTest {
     void theResolveOfTheCommandOfACodeLensIsAnnounced() {
         assertEquals(List.of("command"),
                 CAPABILITIES.getTextDocument().getCodeLens().getResolveSupport().getProperties());
+    }
+
+    @Test
+    void theRefactorMoveCodeActionKindIsAnnounced() {
+        var kinds = CAPABILITIES.getTextDocument()
+                .getCodeAction()
+                .getCodeActionLiteralSupport()
+                .getCodeActionKind()
+                .getValueSet();
+        assertTrue(kinds.contains(CodeActionKind.RefactorMove));
     }
 }

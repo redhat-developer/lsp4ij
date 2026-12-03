@@ -167,6 +167,8 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
     private IDebugProtocolServer debugProtocolServer;
     // The listeners of the 'memory' events of the debug adapter (#2112)
     private final List<Consumer<MemoryEventArguments>> memoryListeners = new CopyOnWriteArrayList<>();
+    // The listeners of the 'invalidated' events of the debug adapter, as the Memory view (#2112)
+    private final List<Consumer<InvalidatedEventArguments>> invalidatedListeners = new CopyOnWriteArrayList<>();
     // Sends the requests which LSP4J's typed arguments can't carry, as 'restart' with the configuration
     private volatile @Nullable RemoteEndpoint remoteEndpoint;
     private @NotNull
@@ -2751,6 +2753,25 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
     @Override
     public void invalidated(InvalidatedEventArguments args) {
         invalidated(getSession(), args, () -> getThreads(true), this::reloadStackFrames);
+        for (var listener : invalidatedListeners) {
+            try {
+                listener.accept(args);
+            } catch (RuntimeException e) {
+                LOGGER.warn("Error while handling a DAP invalidated event", e);
+            }
+        }
+    }
+
+    /**
+     * Gives the 'invalidated' events of the debug adapter to the given listener, until the given parent is disposed.
+     * The listener is called on the thread of the event.
+     *
+     * @param listener the listener.
+     * @param parent   the disposable whose disposal removes the listener.
+     */
+    public void addInvalidatedListener(@NotNull Consumer<InvalidatedEventArguments> listener, @NotNull Disposable parent) {
+        invalidatedListeners.add(listener);
+        Disposer.register(parent, () -> invalidatedListeners.remove(listener));
     }
 
     /**

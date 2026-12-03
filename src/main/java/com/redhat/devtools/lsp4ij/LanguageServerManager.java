@@ -11,6 +11,7 @@
 package com.redhat.devtools.lsp4ij;
 
 import com.intellij.openapi.application.ReadAction;
+import com.intellij.openapi.diagnostic.ControlFlowException;
 import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vfs.VirtualFile;
@@ -18,10 +19,13 @@ import com.intellij.util.concurrency.AppExecutorUtil;
 import com.redhat.devtools.lsp4ij.installation.ServerInstallationContext;
 import com.redhat.devtools.lsp4ij.server.LanguageServerException;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
+import com.redhat.devtools.lsp4ij.settings.LanguageServerEnablement;
 import org.eclipse.lsp4j.WorkspaceFolder;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -31,6 +35,8 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 
 public class LanguageServerManager {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(LanguageServerManager.class);
 
     private final Project project;
 
@@ -148,11 +154,24 @@ public class LanguageServerManager {
      * Start the given language server with the given start options. For a definition with several language server
      * instances, an instance that a stop or too many failed starts switched off starts again only with
      * {@link StartOptions#isWillEnable()}, as a definition that is switched off does.
+     * <p>
+     * A language server that the user switched off in its settings, in all projects or in this project, doesn't start,
+     * whatever the options: this returns without doing anything, and logs it. It doesn't throw, and doesn't switch the
+     * language server on, as {@link StartOptions#isWillEnable()}, which the default options have, does otherwise, also
+     * not with {@link LanguageServerEnablementSupport#setEnabled(boolean, Project)} of its factory. Only its settings,
+     * or Enable and Start, switch it on again.
+     * </p>
      *
      * @param serverDefinition the language server to start.
+     * @param options          the start options.
+     * @throws LanguageServerException if the definition is switched off, as by a stop or by its factory, and the options
+     *                                 don't switch it on.
      */
     public void start(@NotNull LanguageServerDefinition serverDefinition,
                       @NotNull StartOptions options) {
+        if (checkDisabledInSettings(serverDefinition)) {
+            return;
+        }
         if (!serverDefinition.isEnabled(project) && !options.isWillEnable()) {
             throw new LanguageServerException("Server definition '" + serverDefinition.getId() + "' cannot be forced to be enable.");
         }
@@ -185,12 +204,17 @@ public class LanguageServerManager {
      * the language server are connected, as {@link #start(String, StartOptions)} does. An instance that a stop or too
      * many failed starts switched off starts again only with {@link StartOptions#isWillEnable()}, as a definition that
      * is switched off does. For a definition without instances, this is {@link #start(String, StartOptions)}.
+     * <p>
+     * A language server that the user switched off in its settings, in all projects or in this project, doesn't start,
+     * whatever the options: this returns without doing anything, and logs it, as
+     * {@link #start(LanguageServerDefinition, StartOptions)} does.
+     * </p>
      *
      * @param languageServerId the language server id.
      * @param instanceRoot     the root of the language server instance.
      * @param options          the start options.
-     * @throws LanguageServerException if the instance or its definition is switched off and the options don't switch it
-     *                                 on.
+     * @throws LanguageServerException if the instance or its definition is switched off, as by a stop, and the options
+     *                                 don't switch it on.
      */
     @ApiStatus.Experimental
     public void start(@NotNull String languageServerId,
@@ -202,6 +226,9 @@ public class LanguageServerManager {
         }
         if (!serverDefinition.hasServerInstances()) {
             start(serverDefinition, options);
+            return;
+        }
+        if (checkDisabledInSettings(serverDefinition)) {
             return;
         }
         if (!serverDefinition.isEnabled(project) && !options.isWillEnable()) {
@@ -229,6 +256,22 @@ public class LanguageServerManager {
         if (options.isForceRestart() || instance.getServerStatus() != ServerStatus.started) {
             instance.restartOnItsOwn();
         }
+    }
+
+    /**
+     * Returns true if the user switched the given language server off in its settings, and logs that it doesn't start:
+     * before a restart or {@link StartOptions#isWillEnable()}, which would switch it on, or throw for it.
+     */
+    private boolean checkDisabledInSettings(@NotNull LanguageServerDefinition serverDefinition) {
+        var scope = LanguageServerEnablement.getDisabledScope(serverDefinition.getId(), project);
+        if (scope == null) {
+            return false;
+        }
+        LOGGER.info("The language server '{}' doesn't start: the user disabled it {}", serverDefinition.getId(),
+                scope == LanguageServerEnablement.Scope.ALL_PROJECTS
+                        ? "in all projects"
+                        : "in the project '" + project.getName() + "'");
+        return true;
     }
 
     // --------------------- Stop language server
@@ -281,6 +324,38 @@ public class LanguageServerManager {
                     ls.stopAndDisable();
                 }
             }
+        }
+    }
+
+    /**
+     * Stops the language servers of the given definition in this project, and removes the code vision, inlay hints and
+     * folding of their open editors, as a stop which switches the definition off does, for a definition that the user
+     * switched off in its settings: the settings keep it off, so the switch of the IDE session stays as it is. An
+     * instance whose stop fails doesn't keep the others from stopping.
+     *
+     * @param serverDefinition the language server definition, switched off in its settings.
+     * @throws RuntimeException the failure of the first instance whose stop failed, with those of the others suppressed,
+     *                          once all of them were stopped.
+     */
+    @ApiStatus.Internal
+    public void stopAndRefreshEditorFeature(@NotNull LanguageServerDefinition serverDefinition) {
+        RuntimeException failure = null;
+        for (var ls : instancesOf(serverDefinition)) {
+            try {
+                ls.stopAndRefreshEditorFeature();
+            } catch (RuntimeException e) {
+                if (e instanceof ControlFlowException) {
+                    throw e;
+                }
+                if (failure == null) {
+                    failure = e;
+                } else {
+                    failure.addSuppressed(e);
+                }
+            }
+        }
+        if (failure != null) {
+            throw failure;
         }
     }
 

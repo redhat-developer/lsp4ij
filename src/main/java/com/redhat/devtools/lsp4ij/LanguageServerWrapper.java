@@ -414,7 +414,8 @@ public class LanguageServerWrapper implements Disposable {
     /**
      * Stops the language server and removes the code vision, inlay hints and folding of its open editors, as
      * {@link #stopAndDisable()} does, without switching it off: for a stop of its definition, which switches the
-     * definition off instead.
+     * definition off instead, and for a definition that the user switched off in its settings, which keep it off, see
+     * {@link LanguageServerManager#stopAndRefreshEditorFeature(LanguageServerDefinition)}.
      */
     synchronized void stopAndRefreshEditorFeature() {
         stopAndRefreshEditorFeature(true, false);
@@ -535,7 +536,12 @@ public class LanguageServerWrapper implements Disposable {
     }
 
     public boolean isEnabled() {
-        return !isDisposed() && !instanceDisabled && serverDefinition.isEnabled(initialProject);
+        // The settings apart: a definition whose isEnabled doesn't ask them must not start a language server which the
+        // user switched off there
+        return !isDisposed()
+                && !instanceDisabled
+                && !serverDefinition.isDisabledInSettings(initialProject)
+                && serverDefinition.isEnabled(initialProject);
     }
 
     /**
@@ -2698,8 +2704,9 @@ public class LanguageServerWrapper implements Disposable {
 
     /**
      * Returns true if too many failed starts switched this language server off, see
-     * {@link #getMaxNumberOfRestartAttempts()}, and it is still off. A stop which switches it off, or a definition which
-     * is switched off, gives false.
+     * {@link #getMaxNumberOfRestartAttempts()}, and it is still off. A stop which switches it off gives false. It stays
+     * true when the user switches its definition off in its settings since, which keeps it off too: the callers which
+     * say why it is off check {@link LanguageServerDefinition#isDisabledInSettings(Project)} first.
      *
      * @return true if too many failed starts switched this language server off.
      */

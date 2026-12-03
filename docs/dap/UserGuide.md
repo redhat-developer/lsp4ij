@@ -704,6 +704,26 @@ A debug adapter can ask for the arguments of its `runInTerminal` request to be i
 
 Otherwise, as VS Code does, **LSP4IJ** quotes each argument for the shell of the terminal (sh, bash, zsh or fish, `cmd.exe`, PowerShell), so that the program gets it as it is, with its spaces, quotes, `$`, `;`, `&` or `*`. An argument which is `<` or `>` alone stays a redirection. `cmd.exe` still expands `%VARIABLE%`.
 
+## Memory
+
+If the DAP server [reads memory](https://microsoft.github.io/debug-adapter-protocol//specification.html#Requests_ReadMemory), `View Memory` in the context menu of a variable, a watch, or a value of the Evaluate dialog opens the memory of the value in an editor tab, when the DAP server gives it a memory reference, as lldb-dap and CodeLLDB do for C or Rust, and vscode-js-debug for a Node.js `Buffer`.
+
+Each row of the Memory view is an address, then 16 bytes in hexadecimal, then the same bytes in ASCII. The rows start at addresses that are multiples of 16.
+
+![Memory view](./images/DAP_memory_view.png)
+
+Here, CodeLLDB debugs a Rust program which stopped after `buf[7] = b'W'` and `len = 14`: the view marks the two bytes that changed since the stop before.
+
+- The view opens on the row of the memory reference, which it highlights, and shows the 64 KiB before it and the 64 KiB from it. It reads the memory 4 KiB at a time as you scroll. The bytes that the DAP server can't read show as `??`.
+- At each stop, the view reads its bytes again and marks those that changed since the stop before. While the program runs, the view greys out and reads nothing.
+- When the DAP server [writes memory](https://microsoft.github.io/debug-adapter-protocol//specification.html#Requests_WriteMemory), type a byte in hexadecimal, or a character in the ASCII columns, then press Enter: the byte is written, and the Variables view shows the new values. When the DAP server can't write a byte, its error shows beside the toolbar. Otherwise, the view says that it is read-only.
+- Type an expression or an address beside the toolbar, then press Enter or `Go to Address`, to open its memory in a tab of its own.
+- `Refresh` reads the memory again.
+
+Some DAP servers give only the bytes of the value. vscode-js-debug numbers the bytes of a Node.js `Buffer` from 0, and the bytes around them are unreadable. Its memory references are valid only until the program continues: at the next stop, the view asks the DAP server for the value again, and goes on with its new memory reference.
+
+![Memory view of a Node.js Buffer](./images/DAP_memory_view_js_debug.png)
+
 ## Disassemble
 
 If the DAP server [supports disassembly](https://microsoft.github.io/debug-adapter-protocol//specification.html#Requests_Disassemble), open the Disassembly view from the stack trace context menu: `Open Disassembly View`.

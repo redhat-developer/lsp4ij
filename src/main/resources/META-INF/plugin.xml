@@ -1133,6 +1133,11 @@
         <projectService
                 id="com.redhat.devtools.lsp4ij.settings.ProjectLanguageServerSettings"
                 serviceImplementation="com.redhat.devtools.lsp4ij.settings.ProjectLanguageServerSettings"/>
+        <!-- The language servers which the user disabled, in one project and in all projects -->
+        <projectService
+                serviceImplementation="com.redhat.devtools.lsp4ij.settings.DisabledLanguageServers$InProject"/>
+        <applicationService
+                serviceImplementation="com.redhat.devtools.lsp4ij.settings.DisabledLanguageServers$InAllProjects"/>
         <applicationService
                 id="com.redhat.devtools.lsp4ij.settings.GlobalLanguageServerSettings"
                 serviceImplementation="com.redhat.devtools.lsp4ij.settings.GlobalLanguageServerSettings"/>
@@ -1194,6 +1199,18 @@
                 id="lsp.console.explorer.pause"
                 class="com.redhat.devtools.lsp4ij.console.explorer.actions.PauseServerAction"
                 icon="AllIcons.Actions.Pause"/>
+        <!-- Switches the language server off in its settings, which keep it off after a restart of the IDE -->
+        <group
+                id="lsp.console.explorer.disable"
+                popup="true"
+                icon="AllIcons.Actions.Cancel">
+            <action
+                    id="lsp.console.explorer.disable.in.all.projects"
+                    class="com.redhat.devtools.lsp4ij.console.explorer.actions.DisableServerAction$InAllProjects"/>
+            <action
+                    id="lsp.console.explorer.disable.in.this.project"
+                    class="com.redhat.devtools.lsp4ij.console.explorer.actions.DisableServerAction$InThisProject"/>
+        </group>
         <action
                 id="lsp.console.explorer.copy.command"
                 class="com.redhat.devtools.lsp4ij.console.explorer.actions.CopyStartServerCommandAction"
@@ -1325,6 +1342,15 @@
         <fileEditorProvider
                 id="lsp.disassembly"
                 implementation="com.redhat.devtools.lsp4ij.dap.disassembly.DisassemblyFileEditorProvider"/>
+
+        <!-- Memory view (#2112) -->
+        <fileType
+                name="DAP Memory"
+                fieldName="INSTANCE"
+                implementationClass="com.redhat.devtools.lsp4ij.dap.memory.DAPMemoryFileType"/>
+        <fileEditorProvider
+                id="lsp.dap.memory"
+                implementation="com.redhat.devtools.lsp4ij.dap.memory.DAPMemoryFileEditorProvider"/>
         <lang.fileViewProviderFactory
                 language="Disassembly"
                 implementationClass="com.redhat.devtools.lsp4ij.dap.disassembly.psi.DisassemblyFileViewProviderFactory"/>
@@ -1350,6 +1376,12 @@
                 class="com.redhat.devtools.lsp4ij.dap.client.variables.DAPHexadecimalValuesAction"
                 text="Show Values as Hexadecimal"
                 description="Ask the DAP server for numbers in hexadecimal">
+            <add-to-group group-id="XDebugger.ValueGroup" anchor="last"/>
+        </action>
+        <action id="DAP.ViewMemory"
+                class="com.redhat.devtools.lsp4ij.dap.memory.DAPViewMemoryAction"
+                text="View Memory"
+                description="Show the memory of this value, as bytes in hexadecimal and in ASCII">
             <add-to-group group-id="XDebugger.ValueGroup" anchor="last"/>
         </action>
         <action id="DAP.BreakOnValueChange"
