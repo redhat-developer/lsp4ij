@@ -206,15 +206,6 @@ public class DAPValue extends XNamedValue {
     }
 
     /**
-     * Returns the expression which 'setExpression' would assign a new value to: the evaluated expression of a value
-     * without a parent 'variablesReference', such as an Evaluate result, which is its name, and the 'evaluateName' of
-     * a variable, or null if it has none.
-     *
-     * @param parentVariablesReference the 'variablesReference' of the value's parent, or null if it has none.
-     * @param variable                 the DAP variable.
-     * @return the expression which 'setExpression' would assign a new value to, or null if there is none.
-     */
-    /**
      * Returns the expression which gives this value when the debug adapter evaluates it: the evaluated expression of a
      * value without a parent 'variablesReference', such as an Evaluate result, and the 'evaluateName' of a variable,
      * or null if it has none.
@@ -225,6 +216,15 @@ public class DAPValue extends XNamedValue {
         return getAssignableExpression(parentVariablesReference, getVariable());
     }
 
+    /**
+     * Returns the expression which 'setExpression' would assign a new value to: the evaluated expression of a value
+     * without a parent 'variablesReference', such as an Evaluate result, which is its name, and the 'evaluateName' of
+     * a variable, or null if it has none.
+     *
+     * @param parentVariablesReference the 'variablesReference' of the value's parent, or null if it has none.
+     * @param variable                 the DAP variable.
+     * @return the expression which 'setExpression' would assign a new value to, or null if there is none.
+     */
     static @Nullable String getAssignableExpression(@Nullable Integer parentVariablesReference,
                                                     @NotNull Variable variable) {
         return parentVariablesReference == null ? variable.getName() : variable.getEvaluateName();
