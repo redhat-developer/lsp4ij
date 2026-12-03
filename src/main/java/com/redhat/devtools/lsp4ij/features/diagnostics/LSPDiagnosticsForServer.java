@@ -227,6 +227,10 @@ public class LSPDiagnosticsForServer {
      */
     public List<IntentionAction> getQuickFixesFor(@NotNull Diagnostic diagnostic,
                                                   @NotNull PsiFile file) {
+        if (synchronizer != null && synchronizer.isNotebookDocument()) {
+            // textDocument/codeAction asks about a text document, which the server doesn't have
+            return Collections.emptyList();
+        }
         boolean codeActionSupported = isCodeActionSupported(languageServer.getServerWrapper(), file);
         if (!codeActionSupported || diagnostics.isEmpty()) {
             return Collections.emptyList();

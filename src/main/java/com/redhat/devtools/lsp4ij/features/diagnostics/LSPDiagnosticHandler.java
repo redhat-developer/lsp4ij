@@ -19,6 +19,7 @@ import com.intellij.openapi.vfs.VirtualFile;
 import com.redhat.devtools.lsp4ij.LSPDocumentBase;
 import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
 import com.redhat.devtools.lsp4ij.client.features.FileUriSupport;
+import com.redhat.devtools.lsp4ij.internal.notebook.NotebookSynchronization;
 import org.eclipse.lsp4j.PublishDiagnosticsParams;
 import org.jetbrains.annotations.NotNull;
 
@@ -43,6 +44,11 @@ public class LSPDiagnosticHandler implements Consumer<PublishDiagnosticsParams> 
     public void accept(@NotNull PublishDiagnosticsParams params) {
         Project project = languageServerWrapper.getProject();
         if (project.isDisposed()) {
+            return;
+        }
+        if (params.getUri() != null && params.getUri().startsWith(NotebookSynchronization.CELL_URI_PREFIX)) {
+            // A cell is no file: its diagnostics are those of a part of its notebook
+            languageServerWrapper.publishNotebookCellDiagnostics(params);
             return;
         }
         updateDiagnostics(params, project);
