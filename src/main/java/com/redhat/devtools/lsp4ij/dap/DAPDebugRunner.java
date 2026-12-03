@@ -34,6 +34,8 @@ import com.redhat.devtools.lsp4ij.dap.installation.DebugAdapterServerInstallerBa
 import com.redhat.devtools.lsp4ij.installation.CommandLineUpdater;
 import com.redhat.devtools.lsp4ij.installation.ServerInstallationStatus;
 import com.redhat.devtools.lsp4ij.installation.ServerInstaller;
+import com.redhat.devtools.lsp4ij.installation.ServerInstallerBase;
+import com.redhat.devtools.lsp4ij.installation.ServerNotInstalledException;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.concurrency.AsyncPromise;
@@ -41,6 +43,7 @@ import org.jetbrains.concurrency.Promise;
 import org.jetbrains.concurrency.Promises;
 
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 
 /**
  * Debug runner that integrates with Debug Adapter Protocol (DAP).
@@ -143,7 +146,16 @@ public class DAPDebugRunner extends AsyncProgramRunner<RunnerSettings> {
         checkInstallation(installer, env.getProject())
                 .handle((ignored, err) -> {
                     if (err != null) {
+                        var cause = err instanceof CompletionException && err.getCause() != null ? err.getCause() : err;
                         ApplicationManager.getApplication().invokeLater(() -> {
+                            if (cause instanceof ServerNotInstalledException) {
+                                // The user answered Not now to the question of the installer, which installs the debug
+                                // adapter into the user's environment outside LSP4IJ: the message says how to install it
+                                // (#1958)
+                                console.print("❌ " + cause.getMessage(), ConsoleViewContentType.ERROR_OUTPUT);
+                                promise.setError(new ExecutionException(cause.getMessage(), cause));
+                                return;
+                            }
                             console.print("❌ Debugger installation failed: " + err.getMessage(),
                                     ConsoleViewContentType.ERROR_OUTPUT);
                             promise.setError(new ExecutionException("Debugger installation failed", err));
@@ -178,7 +190,9 @@ public class DAPDebugRunner extends AsyncProgramRunner<RunnerSettings> {
     /**
      * Checks the installation of the debug adapter with the given installer, for the given project of the run
      * configuration: the commands of the installer run in the directory of the project, as those of the installer of a
-     * language server, unless the installer gives a {@code workingDir} (#2295).
+     * language server, unless the installer gives a {@code workingDir} (#2295). If the user answered Not now when the
+     * installer, which installs the debug adapter into the user's environment outside LSP4IJ, asked whether to install
+     * it, this debug run, which the user started, asks again (#1958).
      *
      * @param installer the installer of the debug adapter.
      * @param project   the project of the run configuration.
@@ -188,6 +202,9 @@ public class DAPDebugRunner extends AsyncProgramRunner<RunnerSettings> {
                                                                                 @NotNull Project project) {
         if (installer instanceof DebugAdapterServerInstallerBase debugAdapterInstaller) {
             debugAdapterInstaller.setProject(project);
+        }
+        if (installer instanceof ServerInstallerBase installerBase) {
+            installerBase.askAgainIfDeclined();
         }
         return installer.checkInstallation();
     }

@@ -1,6 +1,7 @@
 {
   "id": "go-delve",
   "name": "Delve",
+  "scope": "global",
   "check": {
     "exec": {
       "name": "Trying current command",

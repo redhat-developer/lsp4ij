@@ -1,0 +1,437 @@
+/*******************************************************************************
+ * Copyright (c) 2026 Red Hat, Inc.
+ * Distributed under license by Red Hat, Inc. All rights reserved.
+ * This program is made available under the terms of the
+ * Eclipse Public License v2.0 which accompanies this distribution,
+ * and is available at https://www.eclipse.org/legal/epl-v20.html
+ *
+ * Contributors:
+ * Red Hat, Inc. - initial API and implementation
+ ******************************************************************************/
+package com.redhat.devtools.lsp4ij.installation;
+
+import com.intellij.notification.Notification;
+import com.intellij.notification.Notifications;
+import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.util.SystemInfo;
+import com.intellij.testFramework.LightVirtualFile;
+import com.intellij.testFramework.PlatformTestUtil;
+import com.intellij.testFramework.fixtures.BasePlatformTestCase;
+import com.redhat.devtools.lsp4ij.LanguageServerBundle;
+import com.redhat.devtools.lsp4ij.LanguageServerManager;
+import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
+import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
+import com.redhat.devtools.lsp4ij.ServerStatus;
+import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures;
+import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
+import com.redhat.devtools.lsp4ij.installation.definition.InstallerTask;
+import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerManager;
+import com.redhat.devtools.lsp4ij.launching.UserDefinedLanguageServerSettings;
+import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
+import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
+import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerInstaller;
+import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
+import org.jetbrains.annotations.NotNull;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Queue;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CopyOnWriteArraySet;
+import java.util.concurrent.ExecutionException;
+
+/**
+ * An installer which installs its language server into the user's environment outside LSP4IJ, as its
+ * {@code "scope": "global"} says, asks the user before it installs the language server by itself, at its start, and
+ * installs it only on Install. With Not now, the language server isn't installed, doesn't start, and says why, and the
+ * question isn't asked again until the user starts or installs the language server. An installer without the scope,
+ * and an installation which the user asked for, as with the Install actions of the LSP console, don't ask (#1958).
+ */
+public class GlobalInstallerQuestionTest extends BasePlatformTestCase {
+
+    private static final int TIMEOUT = 30;
+
+    // A task of the installers of the tests, which records that it ran
+    private static final String TASK = "globalInstallerQuestionTestTask";
+
+    private static final String SERVER_NAME = "Test server";
+
+    // The tasks that ran, by name, in order
+    private final List<String> runs = new CopyOnWriteArrayList<>();
+    // The questions which the installers asked, in order
+    private final List<InstallQuestion> questions = new CopyOnWriteArrayList<>();
+    // The answers to the questions, in order: the given ones, and those which wait, for the questions without one
+    private final Queue<Boolean> givenAnswers = new ConcurrentLinkedQueue<>();
+    private final List<CompletableFuture<Boolean>> answers = new CopyOnWriteArrayList<>();
+    // The notifications of the IDE and of the project
+    private final Set<Notification> notifications = new CopyOnWriteArraySet<>();
+    private volatile boolean checkPasses;
+
+    private UserDefinedLanguageServerDefinition definition;
+
+    @Override
+    protected void setUp() throws Exception {
+        super.setUp();
+        ServerInstallerManager.getInstance().registerFactory(TASK, (json, descriptor) -> {
+            String name = json.get("name").getAsString();
+            return new InstallerTask(null, name, null, null, descriptor) {
+                @Override
+                public boolean run(@NotNull InstallerContext context) {
+                    runs.add(name);
+                    return !"check".equals(name) || checkPasses;
+                }
+            };
+        });
+        // Answers the questions without UI
+        InstallQuestion.setAsker((question, project) -> {
+            questions.add(question);
+            Boolean given = givenAnswers.poll();
+            var answer = given != null ? CompletableFuture.completedFuture(given) : new CompletableFuture<Boolean>();
+            answers.add(answer);
+            return answer;
+        }, getTestRootDisposable());
+        Notifications recorder = new Notifications() {
+            @Override
+            public void notify(@NotNull Notification notification) {
+                notifications.add(notification);
+            }
+        };
+        ApplicationManager.getApplication().getMessageBus().connect(getTestRootDisposable())
+                .subscribe(Notifications.TOPIC, recorder);
+        getProject().getMessageBus().connect(getTestRootDisposable()).subscribe(Notifications.TOPIC, recorder);
+        definition = addDefinition(true);
+    }
+
+    @Override
+    protected void tearDown() throws Exception {
+        try {
+            LanguageServersRegistry.getInstance().removeServerDefinition(getProject(), definition);
+            ServerInstallerManager.getInstance().unregisterFactory(TASK);
+        } catch (Throwable e) {
+            addSuppressedException(e);
+        } finally {
+            super.tearDown();
+        }
+    }
+
+    public void testAGlobalInstallerAsksBeforeItInstallsTheServerAndInstallsItOnInstall() throws Exception {
+        givenAnswers.add(true);
+        var installer = new UserDefinedLanguageServerInstaller(definition);
+
+        var installation = end(installer.checkInstallation());
+
+        assertEquals(ServerInstallationStatus.INSTALLED, installation.get());
+        assertEquals(List.of("check", "run"), runs);
+        assertSize(1, questions);
+        assertEquals(SERVER_NAME, questions.get(0).serverName());
+        assertTrue("An installation which the user chose is done", settings().isInstallAlreadyDone());
+    }
+
+    public void testAQuestionIsAskedOnceWhileItWaitsAndTheServerInstallsOnInstall() throws Exception {
+        var installer = new UserDefinedLanguageServerInstaller(definition);
+
+        var installation = installer.checkInstallation();
+        PlatformTestUtil.waitWithEventsDispatching("The installer must ask", () -> !questions.isEmpty(), TIMEOUT);
+        // The next files of the language server, while the question waits
+        for (int i = 0; i < 3; i++) {
+            assertSame(installation, installer.checkInstallation());
+        }
+
+        assertFalse("The installation waits for the answer", installation.isDone());
+        assertEquals(List.of("check"), runs);
+        assertEquals(ServerInstallationStatus.NOT_INSTALLED, installer.getStatus());
+        assertSize(1, questions);
+
+        answers.get(0).complete(true);
+
+        assertEquals(ServerInstallationStatus.INSTALLED, end(installation).get());
+        assertEquals(List.of("check", "run"), runs);
+        assertSize(1, questions);
+    }
+
+    public void testNotNowNeitherInstallsTheServerNorAsksAgainForItsNextFiles() throws Exception {
+        givenAnswers.add(false);
+        var installer = new UserDefinedLanguageServerInstaller(definition);
+
+        var installation = end(installer.checkInstallation());
+
+        try {
+            installation.get();
+            fail("The installation must end with the error which says that the server isn't installed");
+        } catch (ExecutionException e) {
+            assertInstanceOf(e.getCause(), ServerNotInstalledException.class);
+            assertEquals(LanguageServerBundle.message("server.installer.lsp.not.installed", SERVER_NAME),
+                    e.getCause().getMessage());
+        }
+        assertEquals("The run must not run", List.of("check"), runs);
+        assertEquals(ServerInstallationStatus.NOT_INSTALLED, installer.getStatus());
+        assertTrue(installer.isInstallationDeclined());
+        assertFalse("The next IDE session asks again", settings().isInstallAlreadyDone());
+
+        // The next files of the language server
+        for (int i = 0; i < 3; i++) {
+            assertSame(installation, installer.checkInstallation());
+        }
+        assertEquals(List.of("check"), runs);
+        assertSize(1, questions);
+    }
+
+    public void testAnInstallerWithoutTheGlobalScopeInstallsWithoutAsking() throws Exception {
+        LanguageServersRegistry.getInstance().removeServerDefinition(getProject(), definition);
+        definition = addDefinition(false);
+
+        var installation = end(new UserDefinedLanguageServerInstaller(definition).checkInstallation());
+
+        assertEquals(ServerInstallationStatus.INSTALLED, installation.get());
+        assertEquals(List.of("check", "run"), runs);
+        assertEmpty(questions);
+    }
+
+    public void testAGlobalInstallerWhoseCheckPassesDoesNotAsk() throws Exception {
+        checkPasses = true;
+
+        var installation = end(new UserDefinedLanguageServerInstaller(definition).checkInstallation());
+
+        assertEquals(ServerInstallationStatus.INSTALLED, installation.get());
+        assertEquals(List.of("check"), runs);
+        assertEmpty(questions);
+    }
+
+    public void testTheInstallAndReinstallActionsOfTheLspConsoleDoNotAsk() {
+        var installer = (ServerInstallerBase) definition.getServerInstaller();
+        assertNotNull(installer);
+
+        // As Install if Needed does
+        installFromTheConsole(false);
+        PlatformTestUtil.waitWithEventsDispatching("The installation must end",
+                () -> installer.getStatus() == ServerInstallationStatus.INSTALLED, TIMEOUT);
+        assertEquals(List.of("check", "run"), runs);
+
+        // As Reinstall does
+        installFromTheConsole(true);
+        PlatformTestUtil.waitWithEventsDispatching("The reinstallation must end",
+                () -> runs.size() == 3 && installer.getStatus() == ServerInstallationStatus.INSTALLED, TIMEOUT);
+        assertEquals(List.of("check", "run", "run"), runs);
+        assertEmpty(questions);
+    }
+
+    public void testTheInstallActionOfTheLspConsoleInstallsWithoutAskingAfterNotNow() {
+        givenAnswers.add(false);
+        var installer = (ServerInstallerBase) definition.getServerInstaller();
+        assertNotNull(installer);
+        end(installer.checkInstallation());
+        assertTrue(installer.isInstallationDeclined());
+
+        installFromTheConsole(false);
+        PlatformTestUtil.waitWithEventsDispatching("The installation must end",
+                () -> installer.getStatus() == ServerInstallationStatus.INSTALLED, TIMEOUT);
+
+        assertEquals(List.of("check", "check", "run"), runs);
+        assertSize(1, questions);
+        assertFalse(installer.isInstallationDeclined());
+    }
+
+    public void testTheInstallActionOfTheLspConsoleWithdrawsAQuestionWhichWaits() {
+        var installer = (ServerInstallerBase) definition.getServerInstaller();
+        assertNotNull(installer);
+        var installation = installer.checkInstallation();
+        PlatformTestUtil.waitWithEventsDispatching("The installer must ask", () -> !questions.isEmpty(), TIMEOUT);
+
+        installFromTheConsole(false);
+        PlatformTestUtil.waitWithEventsDispatching("The installation must end",
+                () -> installer.getStatus() == ServerInstallationStatus.INSTALLED, TIMEOUT);
+
+        assertTrue("The question is withdrawn", answers.get(0).isCancelled());
+        assertTrue("The installation which waited for the answer ends", installation.isCancelled());
+        assertEquals(List.of("check", "check", "run"), runs);
+        assertSize(1, questions);
+        assertFalse(installer.isInstallationDeclined());
+        assertEmpty("A withdrawn question isn't a Not now", notInstalledNotifications());
+    }
+
+    public void testNotNowSaysThatTheLanguageServerIsNotInstalledAndItDoesNotStartUntilARestartAsksAgain() {
+        var languageServer = LanguageServiceAccessor.getInstance(getProject()).forceCreateServer(definition);
+        var installer = definition.getServerInstaller();
+        assertNotNull(installer);
+        givenAnswers.add(false);
+
+        end(installer.checkInstallation());
+
+        // As a start which fails says why: the "Cannot start server" notification
+        PlatformTestUtil.waitWithEventsDispatching("The language server must say that it isn't installed",
+                () -> !notInstalledNotifications().isEmpty(), TIMEOUT);
+        var notification = notInstalledNotifications().get(0);
+        assertEquals("Cannot start server", notification.getSubtitle());
+        assertEquals(SERVER_NAME, notification.getTitle());
+        assertEquals(ServerStatus.not_installed, languageServer.getServerStatus());
+
+        // A feature which asks for the language server, as for a file, doesn't start it, nor counts a restart
+        for (int i = 0; i < 3; i++) {
+            var server = languageServer.getInitializedServer();
+            assertTrue(server.isDone());
+            assertNull(server.getNow(null));
+        }
+        assertEquals(ServerStatus.not_installed, languageServer.getServerStatus());
+        assertEquals(0, languageServer.getNumberOfRestartAttempts());
+        assertSize(1, questions);
+        assertSize(1, notInstalledNotifications());
+
+        // A restart, which the user asks for, asks again
+        givenAnswers.add(false);
+        languageServer.restart();
+        PlatformTestUtil.waitWithEventsDispatching("The restart must ask again", () -> questions.size() == 2, TIMEOUT);
+        assertEquals(List.of("check", "check"), runs);
+    }
+
+    public void testAnInstallationWhichAResetCancelledKeepsTheLanguageServerOffWithoutAnError() {
+        // As a reset which withdraws a question that waits does, while a file of the language server asks for it
+        var features = new LSPClientFeatures();
+        features.setServerInstaller(new CancelledInstaller());
+
+        assertFalse(features.isEnabled(new LightVirtualFile("main.globalinstall")));
+        assertFalse(features.isWaitingForServerInstallation());
+    }
+
+    public void testTheQuestionNamesTheCommandsOfTheRunOfTheInstaller() {
+        String gems = CommandUtils.resolveCommandLine("$USER_HOME$/gems", getProject());
+        assertFalse(gems, gems.contains("$USER_HOME$"));
+        var descriptor = ServerInstallerManager.getInstance().loadInstaller("""
+                {
+                  "name": "Ruby LSP",
+                  "scope": "global",
+                  "run": {
+                    "exec": {
+                      "name": "Install Ruby LSP",
+                      "command": {"windows": "cmd /C gem install ruby-lsp", "default": "gem install ruby-lsp"},
+                      "onFail": {
+                        "exec": {
+                          "name": "Install Ruby LSP into the home",
+                          "command": ["gem", "install", "--install-dir", "$USER_HOME$/gems", "ruby-lsp"]
+                        }
+                      }
+                    }
+                  }
+                }""");
+
+        var question = InstallQuestion.of(descriptor, "", getProject());
+
+        assertNotNull(question);
+        assertEquals("Ruby LSP", question.serverName());
+        String gemInstall = SystemInfo.isWindows ? "cmd /C gem install ruby-lsp" : "gem install ruby-lsp";
+        assertEquals(List.of(gemInstall, "gem install --install-dir " + gems + " ruby-lsp"), question.commands());
+        assertEquals("Ruby LSP needs to be installed", question.getTitle());
+        assertTrue(question.getContent(), question.getContent().startsWith("Its installer runs <code>" + gemInstall
+                + "</code>, <code>gem install --install-dir "));
+
+        // Without "scope": "global", the installer doesn't ask
+        var lsp4ijDescriptor = ServerInstallerManager.getInstance().loadInstaller("""
+                {
+                  "name": "Ruby LSP",
+                  "scope": "lsp4ij",
+                  "run": {"exec": {"name": "Install Ruby LSP", "command": "gem install ruby-lsp"}}
+                }""");
+        assertNull(InstallQuestion.of(lsp4ijDescriptor, "Ruby LSP", getProject()));
+    }
+
+    /**
+     * Installs the language server as the Install if Needed action of the LSP console does, or as its Reinstall action
+     * does, with the given flag.
+     */
+    private void installFromTheConsole(boolean reinstall) {
+        LanguageServerManager.getInstance(getProject()).install(definition, new ServerInstallationContext()
+                .setForceInstall(reinstall)
+                .setStartServerAfterInstallation(false));
+    }
+
+    private @NotNull List<Notification> notInstalledNotifications() {
+        String message = LanguageServerBundle.message("server.installer.lsp.not.installed", SERVER_NAME);
+        return notifications.stream()
+                .filter(notification -> message.equals(notification.getContent()))
+                .toList();
+    }
+
+    private static @NotNull CompletableFuture<ServerInstallationStatus> end(@NotNull CompletableFuture<ServerInstallationStatus> installation) {
+        PlatformTestUtil.waitWithEventsDispatching("The installation must end", installation::isDone, TIMEOUT);
+        return installation;
+    }
+
+    private @NotNull UserDefinedLanguageServerDefinition addDefinition(boolean global) {
+        var serverDefinition = new UserDefinedLanguageServerDefinition(UUID.randomUUID().toString(),
+                null,
+                SERVER_NAME,
+                null,
+                null,
+                "test-server",
+                null,
+                Map.of(),
+                false,
+                null,
+                false,
+                null,
+                null,
+                null,
+                null,
+                installer(global),
+                null);
+        // As a language server created from a template, whose settings say that its installation wasn't done
+        LanguageServersRegistry.getInstance().addServerDefinition(getProject(), serverDefinition,
+                List.of(ServerMappingSettings.createFileNamePatternsMappingSettings(List.of("*.globalinstall"), null)));
+        return serverDefinition;
+    }
+
+    private static @NotNull String installer(boolean global) {
+        return """
+                {
+                  "name": "Test server",
+                  %s
+                  "executeOnStartServer": false,
+                  "check": {"%s": {"name": "check"}},
+                  "run": {"%s": {"name": "run"}}
+                }""".formatted(global ? "\"scope\": \"global\"," : "", TASK, TASK);
+    }
+
+    /**
+     * An installer whose installation was cancelled, as by a reset which withdrew the question that it waited for.
+     */
+    private static final class CancelledInstaller implements ServerInstaller {
+
+        @Override
+        public @NotNull CompletableFuture<ServerInstallationStatus> checkInstallation() {
+            var installation = new CompletableFuture<ServerInstallationStatus>();
+            installation.cancel(true);
+            return installation;
+        }
+
+        @Override
+        public @NotNull CompletableFuture<ServerInstallationStatus> checkInstallation(@NotNull ServerInstallationContext context) {
+            return checkInstallation();
+        }
+
+        @Override
+        public @NotNull ServerInstallationStatus getStatus() {
+            return ServerInstallationStatus.NOT_INSTALLED;
+        }
+
+        @Override
+        public void reset() {
+        }
+
+        @Override
+        public void registerConsoleProvider(@NotNull ConsoleProvider consoleProvider) {
+        }
+
+        @Override
+        public void unregisterConsoleProvider(@NotNull ConsoleProvider consoleProvider) {
+        }
+    }
+
+    private @NotNull UserDefinedLanguageServerSettings.UserDefinedLanguageServerItemSettings settings() {
+        var settings = UserDefinedLanguageServerSettings.getInstance().getUserDefinedLanguageServerSettings(definition.getId());
+        assertNotNull(settings);
+        return settings;
+    }
+}

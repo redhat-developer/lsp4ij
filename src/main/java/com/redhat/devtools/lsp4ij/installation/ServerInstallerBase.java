@@ -17,6 +17,7 @@ import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Disposer;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.internal.CancellationSupport;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -62,6 +63,17 @@ public abstract class ServerInstallerBase implements ServerInstaller {
      */
     private volatile boolean installingAfterFailedCheck;
 
+    /**
+     * The answer to the question which asks the user whether to install the server, while it waits for it (#1958).
+     */
+    private volatile @Nullable CompletableFuture<Boolean> pendingQuestion;
+
+    /**
+     * The error with which the installation ended when the user answered Not now to the question which asks whether to
+     * install the server, until a reset (#1958).
+     */
+    private volatile @Nullable ServerNotInstalledException declined;
+
     private final List<ConsoleProvider> consoleProviders;
 
     public ServerInstallerBase() {
@@ -70,7 +82,9 @@ public abstract class ServerInstallerBase implements ServerInstaller {
     }
 
     /**
-     * Checks the current installation status and starts the installation if necessary.
+     * Checks the current installation status and starts the installation if necessary, as at the start of the server,
+     * which the user didn't ask to install: an installer which installs the server into the user's environment outside
+     * LSP4IJ asks the user first, see {@link #getInstallQuestion()}.
      * <p>
      * If the server is already installed, it returns a pre-completed future.
      * If not, it creates a new installation task and returns a future representing the installation process.
@@ -79,7 +93,7 @@ public abstract class ServerInstallerBase implements ServerInstaller {
      */
     @Override
     public @NotNull CompletableFuture<ServerInstallationStatus> checkInstallation() {
-        return checkInstallation(new ServerInstallationContext());
+        return checkInstallation(new ServerInstallationContext().setAskBeforeGlobalInstall(true));
     }
 
     /**
@@ -123,11 +137,56 @@ public abstract class ServerInstallerBase implements ServerInstaller {
      * @return a {@link CompletableFuture} representing the installation process.
      */
     @NotNull
-    private synchronized CompletableFuture<ServerInstallationStatus> createInstallFuture(@NotNull ServerInstallationContext context) {
-        if (installFuture != null && isInstallFutureInitialized()) {
-            return installFuture;
+    private CompletableFuture<ServerInstallationStatus> createInstallFuture(@NotNull ServerInstallationContext context) {
+        CompletableFuture<ServerInstallationStatus> installFuture;
+        synchronized (this) {
+            if (this.installFuture != null && isInstallFutureInitialized()) {
+                return this.installFuture;
+            }
+            installFuture = new CompletableFuture<>();
+            // Before the task, which a reset while it asks whether to install the server finds then
+            this.installFuture = installFuture;
         }
-        CompletableFuture<ServerInstallationStatus> installFuture = new CompletableFuture<>();
+        // Without the monitor of this installer, which the answer to the question whether to install the server takes in
+        // the task: the thread which starts a task can wait for its end, as in the tests
+        runInBackground(installFuture, indicator -> {
+            if (status == ServerInstallationStatus.NOT_INSTALLED) {
+                progressCheckingServerInstalled(indicator);
+                updateStatus(ServerInstallationStatus.CHECKING_INSTALLED);
+            }
+            // Check if user has canceled the server installer task
+            ProgressManager.checkCanceled();
+
+            if (!context.isForceInstall()) {
+                // Checking if the server is installed
+                if (checkServerInstalled(indicator)) {
+                    markAsInstalled(context, installFuture);
+                    return;
+                }
+            }
+
+            // Check if user has canceled the server installer task
+            ProgressManager.checkCanceled();
+
+            // An installer which installs the server into the user's environment outside LSP4IJ asks the user first,
+            // unless the user asked for the installation (#1958)
+            var question = context.isAskBeforeGlobalInstall() ? getInstallQuestion() : null;
+            if (question != null) {
+                ask(question, context, installFuture);
+                return;
+            }
+
+            installServer(context, installFuture, indicator);
+        });
+        return installFuture;
+    }
+
+    /**
+     * Runs the given part of the installation in a background task, with a progress bar in the status bar, and ends
+     * the given installation as the part fails or is cancelled.
+     */
+    private void runInBackground(@NotNull CompletableFuture<ServerInstallationStatus> installFuture,
+                                 @NotNull InstallationPart part) {
         ProgressManager.getInstance().run(new Task.Backgroundable(getProject(), getInstallationTaskTitle(), canBeCancelled()) {
             @Override
             public void run(@NotNull ProgressIndicator indicator) {
@@ -140,44 +199,7 @@ public abstract class ServerInstallerBase implements ServerInstaller {
                         }
                     };
                     indicator.setIndeterminate(false);
-                    if (status == ServerInstallationStatus.NOT_INSTALLED) {
-                        progressCheckingServerInstalled(indicator);
-                        updateStatus(ServerInstallationStatus.CHECKING_INSTALLED);
-                    }
-                    // Check if user has canceled the server installer task
-                    ProgressManager.checkCanceled();
-
-                    if (!context.isForceInstall()) {
-                        // Checking if the server is installed
-                        if (checkServerInstalled(indicator)) {
-                            markAsInstalled(context, installFuture);
-                            return;
-                        }
-                    }
-
-                    // Check if user has canceled the server installer task
-                    ProgressManager.checkCanceled();
-
-                    // Installing the server
-                    progressInstallingServer(indicator);
-                    updateStatus(ServerInstallationStatus.INSTALLING);
-
-                    var beforeCode = getBeforeCode(context);
-                    if (beforeCode != null) {
-                        beforeCode.run();
-                    }
-                    // Check if user has canceled the server installer task
-                    ProgressManager.checkCanceled();
-
-                    // Process the installation
-                    installingAfterFailedCheck = !context.isForceInstall();
-                    try {
-                        install(indicator);
-                    } finally {
-                        installingAfterFailedCheck = false;
-                    }
-
-                    markAsInstalled(context, installFuture);
+                    part.run(indicator);
                 } catch (CancellationException e) {
                     // Also a ProcessCanceledException, which extends CancellationException since IntelliJ 2024.2
                     CancellationSupport.cancel(installFuture);
@@ -187,7 +209,93 @@ public abstract class ServerInstallerBase implements ServerInstaller {
                 }
             }
         });
-        return installFuture;
+    }
+
+    /**
+     * A part of the installation, which runs in a background task.
+     */
+    @FunctionalInterface
+    private interface InstallationPart {
+        void run(@NotNull ProgressIndicator indicator) throws Exception;
+    }
+
+    /**
+     * Installs the server, whose check found it not installed, or whose installation is forced, and ends the given
+     * installation once it is installed.
+     */
+    private void installServer(@NotNull ServerInstallationContext context,
+                               @NotNull CompletableFuture<ServerInstallationStatus> installFuture,
+                               @NotNull ProgressIndicator indicator) throws Exception {
+        // Installing the server
+        progressInstallingServer(indicator);
+        updateStatus(ServerInstallationStatus.INSTALLING);
+
+        var beforeCode = getBeforeCode(context);
+        if (beforeCode != null) {
+            beforeCode.run();
+        }
+        // Check if user has canceled the server installer task
+        ProgressManager.checkCanceled();
+
+        // Process the installation
+        installingAfterFailedCheck = !context.isForceInstall();
+        try {
+            install(indicator);
+        } finally {
+            installingAfterFailedCheck = false;
+        }
+
+        markAsInstalled(context, installFuture);
+    }
+
+    /**
+     * Asks the user whether to install the server, whose check found it not installed, with the given question, and
+     * goes on as the user answers (#1958): Install installs the server, in a new background task, as without the
+     * question; Not now, or a dismissal of the question, ends the given installation with a
+     * {@link ServerNotInstalledException}, which says how to install the server, and the server doesn't start. The
+     * question doesn't hold a background task while it waits: the server counts as not installed meanwhile, and the
+     * checks of the installation until the answer get the given installation, which waits for it, so that the question
+     * is asked once.
+     */
+    private void ask(@NotNull InstallQuestion question,
+                     @NotNull ServerInstallationContext context,
+                     @NotNull CompletableFuture<ServerInstallationStatus> installFuture) {
+        updateStatus(ServerInstallationStatus.NOT_INSTALLED);
+        var answer = question.ask(getProject());
+        pendingQuestion = answer;
+        answer.whenComplete((install, error) -> {
+            boolean installNow;
+            ServerNotInstalledException notInstalled = null;
+            synchronized (this) {
+                if (pendingQuestion == answer) {
+                    pendingQuestion = null;
+                }
+                if (installFuture.isDone()) {
+                    // Withdrawn by a reset, which ended the installation, as when the user installs the server meanwhile
+                    return;
+                }
+                installNow = error == null && Boolean.TRUE.equals(install);
+                if (!installNow && !(error instanceof CancellationException)) {
+                    // Not now: the server isn't installed, and doesn't start until the user installs it, or starts it
+                    // again, which asks again
+                    notInstalled = new ServerNotInstalledException(getNotInstalledMessage());
+                    declined = notInstalled;
+                }
+            }
+            if (installNow) {
+                runInBackground(installFuture, indicator -> installServer(context, installFuture, indicator));
+            } else if (notInstalled == null) {
+                // Withdrawn
+                CancellationSupport.cancel(installFuture);
+            } else {
+                updateStatus(ServerInstallationStatus.NOT_INSTALLED);
+                installFuture.completeExceptionally(notInstalled);
+                if (declined == notInstalled) {
+                    // Unless a reset came meanwhile, as when the user installs the server
+                    onInstallationDeclined(notInstalled);
+                }
+            }
+        });
     }
 
     protected void updateStatus(@NotNull ServerInstallationStatus status) {
@@ -249,12 +357,97 @@ public abstract class ServerInstallerBase implements ServerInstaller {
 
     /**
      * Resets the installation status to {@link ServerInstallationStatus#NOT_INSTALLED}.
-     * This method can be used to re-initiate the installation process if needed.
+     * This method can be used to re-initiate the installation process if needed. It forgets that the user answered
+     * Not now to the question which asks whether to install the server, so that the next check of the installation at
+     * the start of the server asks again, and it withdraws that question while it waits for an answer, as when the user
+     * installs the server meanwhile: the installation which waited for the answer ends, cancelled (#1958).
      */
     @Override
-    public void reset() {
+    public synchronized void reset() {
+        var question = pendingQuestion;
+        var future = installFuture;
+        pendingQuestion = null;
+        declined = null;
         status = ServerInstallationStatus.NOT_INSTALLED;
         installFuture = null;
+        if (question != null) {
+            if (future != null) {
+                CancellationSupport.cancel(future);
+            }
+            question.cancel(true);
+        }
+    }
+
+    /**
+     * Returns true if the user answered Not now to the question which asks whether to install the server, as its
+     * installer installs it into the user's environment outside LSP4IJ, since the last reset (#1958): the server isn't
+     * installed, and doesn't start until the user installs it, or starts it, which asks again, see
+     * {@link #askAgainIfDeclined()}.
+     *
+     * @return true if the user answered Not now to the question which asks whether to install the server.
+     */
+    @ApiStatus.Internal
+    public boolean isInstallationDeclined() {
+        return declined != null;
+    }
+
+    /**
+     * Returns true while the question which asks the user whether to install the server waits for its answer, as its
+     * installer installs it into the user's environment outside LSP4IJ (#1958): the server isn't installed, and the
+     * installation goes on once the user answers.
+     *
+     * @return true while the question which asks whether to install the server waits for its answer.
+     */
+    @ApiStatus.Internal
+    public boolean isAskingToInstall() {
+        return pendingQuestion != null;
+    }
+
+    /**
+     * Resets this installer if the user answered Not now to the question which asks whether to install the server, so
+     * that the next check of the installation asks again, as when the user starts the server (#1958).
+     *
+     * @return true if the user had answered Not now, and this installer is reset, false otherwise.
+     */
+    @ApiStatus.Internal
+    public synchronized boolean askAgainIfDeclined() {
+        if (declined == null) {
+            return false;
+        }
+        reset();
+        return true;
+    }
+
+    /**
+     * Returns the question to ask the user before the server, whose check found it not installed, is installed by
+     * itself, as at its start, rather than on the user's request, or null to install it without asking, as by default
+     * (#1958). A declarative installer asks when its {@code installer.json} says {@code "scope": "global"}, as it
+     * installs the server into the user's environment outside LSP4IJ.
+     *
+     * @return the question to ask before the server is installed, or null to install it without asking.
+     */
+    protected @Nullable InstallQuestion getInstallQuestion() {
+        return null;
+    }
+
+    /**
+     * Returns the message of the error of a server which isn't installed, as the user answered Not now to the question
+     * which asks whether to install it: that it isn't installed, and how to install it (#1958).
+     *
+     * @return the message of the error of a server which the user didn't want installed now.
+     */
+    protected @NotNull String getNotInstalledMessage() {
+        return LanguageServerBundle.message("server.installer.not.installed");
+    }
+
+    /**
+     * Called once the user answered Not now to the question which asks whether to install the server, after the
+     * installation ended with the given error, so that the server says why it doesn't start, as where its failed starts
+     * say so (#1958). Does nothing by default.
+     *
+     * @param error the error which says that the server isn't installed, and how to install it.
+     */
+    protected void onInstallationDeclined(@NotNull ServerNotInstalledException error) {
     }
 
     /**

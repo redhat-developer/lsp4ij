@@ -48,6 +48,8 @@ import com.redhat.devtools.lsp4ij.features.files.operations.FileOperationsManage
 import com.redhat.devtools.lsp4ij.installation.ServerInstallationContext;
 import com.redhat.devtools.lsp4ij.installation.ServerInstallationStatus;
 import com.redhat.devtools.lsp4ij.installation.ServerInstaller;
+import com.redhat.devtools.lsp4ij.installation.ServerInstallerBase;
+import com.redhat.devtools.lsp4ij.installation.ServerNotInstalledException;
 import com.redhat.devtools.lsp4ij.internal.CancellationSupport;
 import com.redhat.devtools.lsp4ij.internal.VirtualFileCancelChecker;
 import com.redhat.devtools.lsp4ij.internal.capabilities.ClientCapabilitiesFactory;
@@ -505,6 +507,11 @@ public class LanguageServerWrapper implements Disposable {
             numberOfRestartAttempts = 0;
             serverError = null;
             setEnabled(true);
+            if (askAgainToInstall()) {
+                // The installer starts the language server once the user installs it
+                reconnected.run();
+                return;
+            }
             if (serverStatus != ServerStatus.installed && serverStatus != ServerStatus.installing) {
                 stop();
             }
@@ -589,6 +596,12 @@ public class LanguageServerWrapper implements Disposable {
             // server is not enabled either, and never starts again: nothing would stop the connection it created,
             // and no one would read what it answered. getInitializedServer() and connect() then give no language
             // server, as for one that cannot start.
+            return;
+        }
+        if (isWaitingForTheUserToInstall()) {
+            // Its installer, which installs it into the user's environment outside LSP4IJ, waits for the answer to its
+            // question, or the user answered Not now (#1958): it doesn't start, and no restart counts, as the installer
+            // starts it once installed, and it said why when the user answered. A restart asks again
             return;
         }
         // Switched on, as by its settings, since too many failed starts switched it off
@@ -1071,6 +1084,68 @@ public class LanguageServerWrapper implements Disposable {
                 notification.expire();
             }
         }
+    }
+
+    /**
+     * Returns true if the installer of this language server, which installs it into the user's environment outside
+     * LSP4IJ, waits for the answer to its question whether to install it, or if the user answered Not now, and false
+     * otherwise (#1958).
+     */
+    private boolean isWaitingForTheUserToInstall() {
+        return getClientFeatures().getServerInstaller() instanceof ServerInstallerBase installer
+                && (installer.isAskingToInstall() || installer.isInstallationDeclined());
+    }
+
+    /**
+     * Asks the user again whether to install this language server, if the user answered Not now to the question of its
+     * installer, which installs it into the user's environment outside LSP4IJ, as a restart, which the user asks for,
+     * does: the installer then starts the language server once it installed it (#1958). While the question waits for
+     * its answer, there is nothing to do.
+     *
+     * @return true if it asks again, or if the question waits for its answer, and false otherwise.
+     */
+    private boolean askAgainToInstall() {
+        if (!(getClientFeatures().getServerInstaller() instanceof ServerInstallerBase installer)) {
+            return false;
+        }
+        if (installer.isAskingToInstall()) {
+            return true;
+        }
+        if (!installer.askAgainIfDeclined()) {
+            return false;
+        }
+        if (errorNotification != null && !errorNotification.isExpired()) {
+            // The notification which said that it isn't installed
+            errorNotification.expire();
+        }
+        installer.checkInstallation();
+        return true;
+    }
+
+    /**
+     * Reports that this language server isn't installed, as the user answered Not now to the question of its
+     * installer, which installs it into the user's environment outside LSP4IJ (#1958): the "Cannot start server"
+     * notification and the LSP console show the given error, which says how to install it, as for a start which fails.
+     * No start was attempted, so no restart counts.
+     *
+     * @param error the error which says that the language server isn't installed, and how to install it.
+     */
+    @ApiStatus.Internal
+    public void reportNotInstalled(@NotNull ServerNotInstalledException error) {
+        if (isDisposed()) {
+            return;
+        }
+        if (errorNotification != null && !errorNotification.isExpired()) {
+            errorNotification.expire();
+        }
+        var notification = showNotificationError(this, "Cannot start server", error);
+        // A start which succeeds, or a dispose, expires it
+        errorNotification = notification;
+        if (isDisposed()) {
+            errorNotification = null;
+            notification.expire();
+        }
+        getLanguageServerLifecycleManager().onError(this, error);
     }
 
     /**

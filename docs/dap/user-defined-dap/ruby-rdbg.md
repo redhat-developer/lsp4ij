@@ -24,8 +24,10 @@ After that open a terminal and type `ruby -v` to check Ruby is installed correct
 
 2. Use `gem install debug` to install the required `debug gem`, before you start your program with `rdbg` as
    [below](#configure-the-ruby-file-to-rundebug-with-attach). The installer of the template runs this command too when
-   `rdbg` is missing, but only when a debug session starts, which is after you started your program with `rdbg`. It
-   needs `gem` on the PATH of your IDE.
+   `rdbg` is missing, but only when a debug session starts, which is after you started your program with `rdbg`, and
+   once you choose **Install** when LSP4IJ asks, as it installs the gem into your Ruby (see
+   [Installers which install outside LSP4IJ](../../Installer.md#installers-which-install-outside-lsp4ij)). It needs
+   `gem` on the PATH of your IDE.
 
 3. Create a test file named `hello.rb` with a simple Ruby script that includes a `main()` function printing `"hello world"`
 

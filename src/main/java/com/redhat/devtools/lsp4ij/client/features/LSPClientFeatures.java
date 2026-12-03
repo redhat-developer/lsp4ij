@@ -35,6 +35,7 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.net.URI;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.atomic.AtomicReference;
@@ -161,8 +162,10 @@ public class LSPClientFeatures implements Disposable, FileUriSupport {
             ServerInstallationStatus status;
             try {
                 status = check.getNow(null);
-            } catch (CompletionException e) {
-                // The installation failed: the language server stays off until it is installed
+            } catch (CompletionException | CancellationException e) {
+                // The installation failed, or the user answered Not now to the question of an installer which installs
+                // into the user's environment, or a reset withdrew that question as it waited (#1958): the language
+                // server stays off until it is installed
                 status = ServerInstallationStatus.NOT_INSTALLED;
             }
             if (status == ServerInstallationStatus.INSTALLED) {

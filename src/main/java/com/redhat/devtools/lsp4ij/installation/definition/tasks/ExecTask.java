@@ -162,6 +162,16 @@ public class ExecTask extends InstallerTask {
         this.outputMatches = outputMatches;
     }
 
+    /**
+     * Returns the command which this task runs, as its arguments, for this OS, before LSP4IJ expands its macros, such as
+     * {@code $USER_HOME$}, and {@code ${server.command}}.
+     *
+     * @return the command which this task runs, as its arguments.
+     */
+    public @NotNull List<String> getCommand() {
+        return List.copyOf(command);
+    }
+
     private static List<String> resolveServerCommand(@NotNull List<String> command,
                                                      @NotNull InstallerContext context) {
         if (command.size() == 1 && command.get(0).equals("${server.command}")) {

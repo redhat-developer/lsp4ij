@@ -1,0 +1,146 @@
+/*******************************************************************************
+ * Copyright (c) 2026 Red Hat, Inc.
+ * Distributed under license by Red Hat, Inc. All rights reserved.
+ * This program is made available under the terms of the
+ * Eclipse Public License v2.0 which accompanies this distribution,
+ * and is available at https://www.eclipse.org/legal/epl-v20.html
+ *
+ * Contributors:
+ * Red Hat, Inc. - initial API and implementation
+ ******************************************************************************/
+package com.redhat.devtools.lsp4ij.dap;
+
+import com.intellij.testFramework.PlatformTestUtil;
+import com.intellij.testFramework.fixtures.BasePlatformTestCase;
+import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
+import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerInstaller;
+import com.redhat.devtools.lsp4ij.installation.InstallQuestion;
+import com.redhat.devtools.lsp4ij.installation.ServerInstallationStatus;
+import com.redhat.devtools.lsp4ij.installation.ServerNotInstalledException;
+import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
+import com.redhat.devtools.lsp4ij.installation.definition.InstallerTask;
+import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerManager;
+import org.jetbrains.annotations.NotNull;
+
+import java.util.List;
+import java.util.Queue;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutionException;
+
+/**
+ * A debug adapter whose installer installs it into the user's environment outside LSP4IJ, as its
+ * {@code "scope": "global"} says, asks the user at a debug run before it installs the debug adapter, and installs it
+ * only on Install. With Not now, the debug session doesn't start, and says how to install the debug adapter; the next
+ * debug run, which the user starts, asks again (#1958).
+ */
+public class DAPGlobalInstallerQuestionTest extends BasePlatformTestCase {
+
+    private static final int TIMEOUT = 30;
+
+    // A task of the installer of the tests, which records that it ran
+    private static final String TASK = "dapGlobalInstallerQuestionTestTask";
+
+    private static final String INSTALLER = """
+            {
+              "name": "Test debug adapter",
+              "scope": "global",
+              "check": {"%s": {"name": "check"}},
+              "run": {"%s": {"name": "run"}}
+            }""".formatted(TASK, TASK);
+
+    // The tasks that ran, by name, in order
+    private final List<String> runs = new CopyOnWriteArrayList<>();
+    private final List<InstallQuestion> questions = new CopyOnWriteArrayList<>();
+    private final Queue<Boolean> answers = new ConcurrentLinkedQueue<>();
+
+    private UserDefinedDebugAdapterServerInstaller installer;
+
+    @Override
+    protected void setUp() throws Exception {
+        super.setUp();
+        ServerInstallerManager.getInstance().registerFactory(TASK, (json, descriptor) -> {
+            String name = json.get("name").getAsString();
+            return new InstallerTask(null, name, null, null, descriptor) {
+                @Override
+                public boolean run(@NotNull InstallerContext context) {
+                    runs.add(name);
+                    // The check fails: the debug adapter isn't installed
+                    return !"check".equals(name);
+                }
+            };
+        });
+        // Answers the questions without UI
+        InstallQuestion.setAsker((question, project) -> {
+            questions.add(question);
+            Boolean answer = answers.poll();
+            return answer != null ? CompletableFuture.completedFuture(answer) : new CompletableFuture<>();
+        }, getTestRootDisposable());
+        var debugAdapter = new UserDefinedDebugAdapterServerDefinition(UUID.randomUUID().toString(),
+                "Test debug adapter",
+                "test-debug-adapter",
+                List.of(),
+                List.of());
+        debugAdapter.setInstallerConfiguration(INSTALLER);
+        installer = new UserDefinedDebugAdapterServerInstaller(debugAdapter);
+    }
+
+    @Override
+    protected void tearDown() throws Exception {
+        try {
+            ServerInstallerManager.getInstance().unregisterFactory(TASK);
+        } catch (Throwable e) {
+            addSuppressedException(e);
+        } finally {
+            super.tearDown();
+        }
+    }
+
+    public void testADebugRunAsksBeforeItInstallsTheDebugAdapterAndInstallsItOnInstall() throws Exception {
+        answers.add(true);
+
+        var installation = debugRun();
+
+        assertEquals(ServerInstallationStatus.INSTALLED, installation.get());
+        assertEquals(List.of("check", "run"), runs);
+        assertSize(1, questions);
+        assertEquals("Test debug adapter", questions.get(0).serverName());
+    }
+
+    public void testNotNowDoesNotInstallTheDebugAdapterAndTheNextDebugRunAsksAgain() throws Exception {
+        answers.add(false);
+
+        var installation = debugRun();
+
+        try {
+            installation.get();
+            fail("The installation must end with the error which says that the debug adapter isn't installed");
+        } catch (ExecutionException e) {
+            assertInstanceOf(e.getCause(), ServerNotInstalledException.class);
+            assertEquals(DAPBundle.message("dap.installer.not.installed", "Test debug adapter"),
+                    e.getCause().getMessage());
+        }
+        assertEquals("The run must not run", List.of("check"), runs);
+        assertEquals(ServerInstallationStatus.NOT_INSTALLED, installer.getStatus());
+
+        // The next debug run, which the user starts, asks again
+        answers.add(true);
+        var next = debugRun();
+
+        assertEquals(ServerInstallationStatus.INSTALLED, next.get());
+        assertSize(2, questions);
+        assertEquals(List.of("check", "check", "run"), runs);
+    }
+
+    /**
+     * Checks the installation of the debug adapter as a debug run of a DAP run configuration of the project does, and
+     * waits for its end.
+     */
+    private @NotNull CompletableFuture<ServerInstallationStatus> debugRun() {
+        var installation = DAPDebugRunner.checkInstallation(installer, getProject());
+        PlatformTestUtil.waitWithEventsDispatching("The installation must end", installation::isDone, TIMEOUT);
+        return installation;
+    }
+}
