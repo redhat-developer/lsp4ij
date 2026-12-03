@@ -11,6 +11,7 @@ import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.project.BaseProjectDirectories;
 import com.intellij.openapi.project.BaseProjectDirectoriesListener;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.roots.ModuleRootManager;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.io.FileUtil;
 import com.intellij.openapi.vfs.LocalFileSystem;
@@ -37,6 +38,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -54,13 +56,15 @@ public class WorkspaceFoldersPanelTest extends BasePlatformTestCase {
 
     private WorkspaceFoldersPanel panel;
     /**
-     * The directories that the test made content roots, and so base directories, of the light project.
-     */
-    private final Set<VirtualFile> addedRoots = ConcurrentHashMap.newKeySet();
-    /**
-     * The content roots that the test removes as it ends.
+     * The content roots that the test added, which the end of the test removes if the test hasn't, as when it failed
+     * before it could.
      */
     private final List<VirtualFile> contentRoots = new ArrayList<>();
+    /**
+     * The content roots that the test added which became base directories of the light project, whose removal IntelliJ
+     * tells the listeners of.
+     */
+    private final Set<VirtualFile> baseDirectoryRoots = ConcurrentHashMap.newKeySet();
     /**
      * The base directories whose removal IntelliJ told the listeners of.
      */
@@ -86,18 +90,22 @@ public class WorkspaceFoldersPanelTest extends BasePlatformTestCase {
     }
 
     /**
-     * Removes the content roots that the test added, and waits until IntelliJ has told the listeners of the base
-     * directories of the project that each root that the test added is no longer one. The light project is kept for the
-     * next test, and IntelliJ computes its base directories from its content roots in the background: a change that it
-     * tells once the end of the test has disposed the light project temporarily fails, and IntelliJ then stops computing
-     * them for the rest of the JVM. A later test whose preview takes the base directories, as the root type PROJECT_BASE
-     * does, then has no folder for its root.
+     * Removes the content roots that the test added and are still there, and waits until IntelliJ has told the listeners
+     * of the base directories of the project that each of those roots which became a base directory is no longer one.
+     * The light project is kept for the next test, and IntelliJ computes its base directories from its content roots in
+     * the background: a change that it tells once the end of the test has disposed the light project temporarily fails,
+     * and IntelliJ then stops computing them for the rest of the JVM. A later test whose preview takes the base
+     * directories, as the root type PROJECT_BASE does, then has no folder for its root. A root that never became a base
+     * directory is removed without a wait, as IntelliJ tells nothing of it.
      */
     private void removeTheRoots() {
-        contentRoots.forEach(root -> PsiTestUtil.removeContentEntry(getModule(), root));
+        var remaining = Arrays.asList(ModuleRootManager.getInstance(getModule()).getContentRoots());
+        contentRoots.stream()
+                .filter(remaining::contains)
+                .forEach(root -> PsiTestUtil.removeContentEntry(getModule(), root));
         PlatformTestUtil.waitWithEventsDispatching(() -> "IntelliJ must tell that the base directories of the project "
-                        + "no longer have " + addedRoots + ", but it told so only of " + removedBaseDirectories,
-                () -> removedBaseDirectories.containsAll(addedRoots), TIMEOUT);
+                        + "no longer have " + baseDirectoryRoots + ", but it told so only of " + removedBaseDirectories,
+                () -> removedBaseDirectories.containsAll(baseDirectoryRoots), TIMEOUT);
     }
 
     public void testEachRootIsAnInstance() throws IOException {
@@ -434,11 +442,13 @@ public class WorkspaceFoldersPanelTest extends BasePlatformTestCase {
     }
 
     /**
-     * Returns a new directory, which is a source root of the project, and which the test removes itself.
+     * Returns a new directory, which is a source root of the project, and which the test removes itself. The end of the
+     * test removes it if the test couldn't, as when this fails.
      */
     private @NotNull VirtualFile localSourceRoot() throws IOException {
         var root = localFile(localDirectory());
         PsiTestUtil.addContentRoot(getModule(), root);
+        contentRoots.add(root);
         PsiTestUtil.addSourceRoot(getModule(), root);
         waitUntilBaseDirectory(root);
         return root;
@@ -463,10 +473,10 @@ public class WorkspaceFoldersPanelTest extends BasePlatformTestCase {
      * ({@link #removeTheRoots()}).
      */
     private void waitUntilBaseDirectory(@NotNull VirtualFile root) {
-        addedRoots.add(root);
         PlatformTestUtil.waitWithEventsDispatching(() -> "the base directories of the project must have " + root.getPath()
                         + ", not only " + BaseProjectDirectories.Companion.getBaseDirectories(getProject()),
                 () -> BaseProjectDirectories.Companion.getBaseDirectories(getProject()).contains(root), TIMEOUT);
+        baseDirectoryRoots.add(root);
     }
 
     private @NotNull VirtualFile localFileOutsideOfTheProject() throws IOException {
