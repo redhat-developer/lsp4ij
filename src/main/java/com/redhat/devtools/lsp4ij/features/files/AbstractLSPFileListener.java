@@ -32,6 +32,7 @@ import com.redhat.devtools.lsp4ij.features.files.watcher.FileSystemWatcherManage
 import com.redhat.devtools.lsp4ij.internal.CancellationSupport;
 import com.redhat.devtools.lsp4ij.internal.CancellationUtil;
 import com.redhat.devtools.lsp4ij.internal.CompletableFutures;
+import com.redhat.devtools.lsp4ij.internal.notebook.NotebookSupport;
 import com.redhat.devtools.lsp4ij.server.Lease;
 import com.redhat.devtools.lsp4ij.settings.GlobalLanguageServerSettings;
 import org.eclipse.lsp4j.*;
@@ -219,7 +220,7 @@ public abstract class AbstractLSPFileListener implements FileEditorManagerListen
         boolean changeFilesSupported = canChangeFilesSupported();
         boolean saveSupported = languageServerWrapper.isSaveSupported();
         if (!createFilesSupported && !deleteFilesSupported && !renameFilesSupported && !changeFilesSupported && !saveSupported
-                && events.stream().noneMatch(this::isRenameOrMoveOfAnOpenedFile)) {
+                && events.stream().noneMatch(event -> isRenameOrMoveOfAnOpenedFile(event) || isSaveOfANotebook(event))) {
             return Collections.emptyList();
         }
         List<@NotNull VFileEvent> supportedEvents = null;
@@ -248,7 +249,7 @@ public abstract class AbstractLSPFileListener implements FileEditorManagerListen
                     supportedEvents.add(event);
                 }
             } else if (event instanceof VFileContentChangeEvent) {
-                if (changeFilesSupported || saveSupported && isOpened(event.getFile())) {
+                if (changeFilesSupported || saveSupported && isOpened(event.getFile()) || isSaveOfANotebook(event)) {
                     if (supportedEvents == null) {
                         supportedEvents = new ArrayList<>();
                     }
@@ -265,6 +266,19 @@ public abstract class AbstractLSPFileListener implements FileEditorManagerListen
      */
     private boolean isRenameOrMoveOfAnOpenedFile(@NotNull VFileEvent event) {
         return (event instanceof VFilePropertyChangeEvent || event instanceof VFileMoveEvent) && isOpened(event.getFile());
+    }
+
+    /**
+     * Returns true if the given event saves an open notebook whose notebookDocument/didSave the language server asks
+     * for in its notebookDocumentSync, which its textDocumentSync doesn't say.
+     */
+    private boolean isSaveOfANotebook(@NotNull VFileEvent event) {
+        if (!(event instanceof VFileContentChangeEvent) || !NotebookSupport.isNotebookFile(event.getFile())) {
+            return false;
+        }
+        var openedDocument = languageServerWrapper.getOpenedDocument(languageServerWrapper.toUri(event.getFile()));
+        var synchronizer = openedDocument != null ? openedDocument.getSynchronizer() : null;
+        return synchronizer != null && synchronizer.isSavedAsNotebook();
     }
 
     private boolean isOpened(@Nullable VirtualFile file) {

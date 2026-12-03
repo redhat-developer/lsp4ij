@@ -1,0 +1,7 @@
+// The notebook module is compiled against IntelliJ 2025.3, and its classes are loaded only from 2025.3 on
+// (NotebookSupport). Older IDEs have this API in other forms: no classes in 2024.2, and a cell type in
+// NotebookCellLines in 2025.1 and 2025.2.
+// These entries aren't limited to an IDE version: NotebookSupport turns notebooks off if a later IDE breaks the API.
+com.redhat.devtools.lsp4ij:Access to unresolved class com\.intellij\.notebooks\.jupyter\.core\.jupyter\.CellType.*
+com.redhat.devtools.lsp4ij:Package 'com\.intellij\.notebooks\.visualization' is not found.*
+com.redhat.devtools.lsp4ij:Invocation of unresolved method com\.intellij\.notebooks\.visualization\.NotebookCellLines\.Interval\.getType\(\).*
