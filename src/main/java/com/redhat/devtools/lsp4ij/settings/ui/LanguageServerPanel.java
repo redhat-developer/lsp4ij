@@ -31,6 +31,7 @@ import com.intellij.ui.PortField;
 import com.intellij.ui.ScrollPaneFactory;
 import com.intellij.ui.components.JBCheckBox;
 import com.intellij.ui.components.JBLabel;
+import com.intellij.ui.components.JBRadioButton;
 import com.intellij.ui.components.JBScrollPane;
 import com.intellij.ui.components.JBTabbedPane;
 import com.intellij.ui.components.JBTextField;
@@ -38,6 +39,7 @@ import com.intellij.ui.components.fields.ExtendableTextField;
 import com.intellij.ui.dsl.listCellRenderer.BuilderKt;
 import com.intellij.ui.scale.JBUIScale;
 import com.intellij.util.ui.FormBuilder;
+import com.intellij.util.ui.JBUI;
 import com.intellij.util.ui.NamedColorUtil;
 import com.intellij.util.ui.UIUtil;
 import com.intellij.util.ui.components.BorderLayoutPanel;
@@ -90,6 +92,8 @@ import static com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtil
 public class LanguageServerPanel implements Disposable {
 
     private static final int COMMAND_LENGTH_MAX = 140;
+    private static final String ALL_PROJECTS_CARD = "allProjects";
+    private static final String THIS_PROJECT_CARD = "thisProject";
 
     private final Project project;
     private final ComboBox<ErrorReportingKind> errorReportingKindCombo = new ComboBox<>(new DefaultComboBoxModel<>(ErrorReportingKind.values()));
@@ -118,6 +122,8 @@ public class LanguageServerPanel implements Disposable {
     private boolean showingTransport;
     private ServerMappingsPanel mappingsPanel;
     private @Nullable SchemaBackedJsonTextField configurationWidget;
+    // The configuration of the project, merged over that of all projects, shown in place of it when chosen
+    private @Nullable SchemaBackedJsonTextField projectConfigurationWidget;
     private String configurationSchemaContent;
     private JsonTextField initializationOptionsWidget;
     private JsonTextField experimentalWidget;
@@ -365,7 +371,7 @@ public class LanguageServerPanel implements Disposable {
         if (showServerTab) {
             FormBuilder serverConfigurationTab = addTab(configurationTabbedPane, LanguageServerBundle.message("language.server.tab.configuration.server"), false);
             if (showServerConfiguration) {
-                createConfigurationField(serverConfigurationTab);
+                createConfigurationField(serverConfigurationTab, configuration.isShowProjectConfiguration());
             }
             if (showServerInitializationOptions) {
                 createInitializationOptionsTabField(serverConfigurationTab);
@@ -615,7 +621,7 @@ public class LanguageServerPanel implements Disposable {
                 .orElse(null);
     }
 
-    private void createConfigurationField(@NotNull FormBuilder builder) {
+    private void createConfigurationField(@NotNull FormBuilder builder, boolean showProjectConfiguration) {
         // Create the hyperlink "Edit JSON Schema" / "Associate with JSON Schema".
         editJsonSchemaAction = new HyperlinkLabel(LanguageServerBundle.message("language.server.configuration.json.schema.associate"));
         JPanel headerPanel = new JPanel(new FlowLayout(FlowLayout.LEFT));
@@ -634,7 +640,54 @@ public class LanguageServerPanel implements Disposable {
 
         // Create the Server / Configuration Json editor
         configurationWidget = new SchemaBackedJsonTextField(project);
-        builder.addComponentFillVertically(configurationWidget, 0);
+        if (!showProjectConfiguration) {
+            builder.addComponentFillVertically(configurationWidget, 0);
+            return;
+        }
+        createProjectConfigurationField(builder, configurationWidget);
+    }
+
+    /**
+     * Adds the editor of the configuration of the project in the place of the editor of the configuration of all
+     * projects, with a choice above them which shows the one or the other: both take the room which the configuration
+     * has, and the expanding and the JSON Schema above them apply to both.
+     */
+    private void createProjectConfigurationField(@NotNull FormBuilder builder,
+                                                 @NotNull SchemaBackedJsonTextField allProjectsWidget) {
+        projectConfigurationWidget = new SchemaBackedJsonTextField(project);
+        var cards = new CardLayout();
+        var editors = new JPanel(cards);
+        editors.add(allProjectsWidget, ALL_PROJECTS_CARD);
+        editors.add(projectConfigurationWidget, THIS_PROJECT_CARD);
+
+        var allProjects = new JBRadioButton(LanguageServerBundle.message("language.server.configuration.scope.all.projects"), true);
+        var thisProject = new JBRadioButton(LanguageServerBundle.message("language.server.configuration.scope.this.project"));
+        var scope = new ButtonGroup();
+        scope.add(allProjects);
+        scope.add(thisProject);
+        String hintText = LanguageServerBundle.message("language.server.configuration.scope.this.project.hint");
+        var hint = new JBLabel(hintText);
+        hint.setFont(JBUI.Fonts.smallFont());
+        hint.setForeground(UIUtil.getContextHelpForeground());
+        // Shortened with an ellipsis in a narrow LSP console, rather than widening it
+        hint.setToolTipText(hintText);
+        hint.setMinimumSize(JBUI.emptySize());
+        hint.setVisible(false);
+        thisProject.addItemListener(e -> {
+            boolean projectShown = thisProject.isSelected();
+            cards.show(editors, projectShown ? THIS_PROJECT_CARD : ALL_PROJECTS_CARD);
+            hint.setVisible(projectShown);
+        });
+
+        var choices = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        choices.add(allProjects);
+        choices.add(Box.createHorizontalStrut(JBUI.scale(20)));
+        choices.add(thisProject);
+        var scopePanel = new JPanel(new BorderLayout(JBUI.scale(20), 0));
+        scopePanel.add(choices, BorderLayout.WEST);
+        scopePanel.add(hint, BorderLayout.CENTER);
+        builder.addComponent(scopePanel);
+        builder.addComponentFillVertically(editors, 0);
     }
 
     private void createInitializationOptionsTabField(@NotNull FormBuilder builder) {
@@ -806,6 +859,28 @@ public class LanguageServerPanel implements Disposable {
         configurationWidget.setCaretPosition(0);
     }
 
+    /**
+     * Returns the configuration of the language server for the project, as its editor shows it.
+     *
+     * @return the configuration of the project, empty if it has none, or null if the panel doesn't show it.
+     */
+    public @Nullable String getProjectConfigurationContent() {
+        return projectConfigurationWidget != null ? projectConfigurationWidget.getText() : null;
+    }
+
+    /**
+     * Shows the configuration of the language server for the project in its editor, if the panel shows it.
+     *
+     * @param projectConfigurationContent the configuration of the project, or null if it has none.
+     */
+    public void setProjectConfigurationContent(@Nullable String projectConfigurationContent) {
+        if (projectConfigurationWidget == null) {
+            return;
+        }
+        projectConfigurationWidget.setText(projectConfigurationContent != null ? projectConfigurationContent : "");
+        projectConfigurationWidget.setCaretPosition(0);
+    }
+
     public boolean isExpandConfiguration() {
         return expandConfigurationCheckBox.isSelected();
     }
@@ -825,9 +900,15 @@ public class LanguageServerPanel implements Disposable {
         }
         if (configurationSchemaContent != null && StringUtils.isNotBlank(configurationSchemaContent)) {
             configurationWidget.associateWithJsonSchema(configurationSchemaContent);
+            if (projectConfigurationWidget != null) {
+                projectConfigurationWidget.associateWithJsonSchema(configurationSchemaContent);
+            }
             editJsonSchemaAction.setHyperlinkText(LanguageServerBundle.message("language.server.configuration.json.schema.edit"));
         } else {
             configurationWidget.resetJsonSchema();
+            if (projectConfigurationWidget != null) {
+                projectConfigurationWidget.resetJsonSchema();
+            }
             editJsonSchemaAction.setHyperlinkText(LanguageServerBundle.message("language.server.configuration.json.schema.associate"));
         }
     }
@@ -912,8 +993,9 @@ public class LanguageServerPanel implements Disposable {
      */
     public @NotNull List<ValidationInfo> validateJsonFields() {
         List<ValidationInfo> errors = new ArrayList<>();
-        // The language server reads these three once their variables, such as $PROJECT_DIR$, are expanded
+        // The language server reads these four once their variables, such as $PROJECT_DIR$, are expanded
         addJsonError("language.server.validation.json.configuration", getConfigurationContent(), true, errors);
+        addJsonError("language.server.validation.json.projectConfiguration", getProjectConfigurationContent(), true, errors);
         addJsonError("language.server.validation.json.initializationOptions",
                 getInitializationOptionsContent(),
                 true,
@@ -1181,6 +1263,9 @@ public class LanguageServerPanel implements Disposable {
             // and would call LSPIJUtils.getFile() which requires a
             // non-blocking read action that cannot run on the EDT.
             configurationWidget.releaseJsonSchemaIndex();
+        }
+        if (projectConfigurationWidget != null) {
+            projectConfigurationWidget.releaseJsonSchemaIndex();
         }
         // InstallerPanel and WorkspaceFoldersPanel are automatically disposed via Disposer.register
     }
