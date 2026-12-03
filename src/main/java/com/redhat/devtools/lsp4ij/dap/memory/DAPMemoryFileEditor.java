@@ -117,8 +117,9 @@ public class DAPMemoryFileEditor extends UserDataHolderBase implements FileEdito
     private int referenceAnswers;
     // The stop of the program which the view shows, or null while the program runs and once the session ended
     private @Nullable Stop stop;
-    // Whether the memory reference read at a stop: once it no longer reads, as one of vscode-js-debug once the program
-    // continued, the expression of the view is asked for again, at each stop until it gives a memory reference
+    // Whether the memory reference read at a stop, or replaces one which did: once it doesn't read, as one of
+    // vscode-js-debug once the program continued, the expression of the view is asked for again, at each stop until it
+    // gives a memory reference which reads. A memory reference which never read, as one of an unmapped address, isn't
     private boolean referenceRead;
     // Whether the debug adapter writes memory
     private final boolean writable;
@@ -376,8 +377,8 @@ public class DAPMemoryFileEditor extends UserDataHolderBase implements FileEdito
                 status.setText(DAPBundle.message("dap.memory.reference.lost"));
                 return;
             }
+            // Asked for again if it doesn't read either, as when its first read fails: referenceRead stays
             file.setMemoryReference(memoryReference);
-            referenceRead = false;
             // Until the page of the new memory reference gives its address, the rows show the offsets from it: the
             // pages read meanwhile aren't labelled with the address of the memory reference before
             if (model.getReferenceAddress() != null) {
