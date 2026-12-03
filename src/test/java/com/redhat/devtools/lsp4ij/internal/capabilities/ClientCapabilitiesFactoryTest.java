@@ -12,6 +12,7 @@ package com.redhat.devtools.lsp4ij.internal.capabilities;
 
 import org.eclipse.lsp4j.ClientCapabilities;
 import org.eclipse.lsp4j.CodeActionKind;
+import org.eclipse.lsp4j.CodeActionTag;
 import org.eclipse.lsp4j.CompletionItemKind;
 import org.eclipse.lsp4j.CompletionItemTag;
 import org.eclipse.lsp4j.PrepareSupportDefaultBehavior;
@@ -107,6 +108,12 @@ class ClientCapabilitiesFactoryTest {
     @Test
     void theDocumentationOfCodeActionKindsIsAnnounced() {
         assertTrue(CAPABILITIES.getTextDocument().getCodeAction().getDocumentationSupport());
+    }
+
+    @Test
+    void theLLMGeneratedTagOfCodeActionsIsAnnounced() {
+        assertEquals(List.of(CodeActionTag.LLMGenerated),
+                CAPABILITIES.getTextDocument().getCodeAction().getTagSupport().getValueSet());
     }
 
     @Test
