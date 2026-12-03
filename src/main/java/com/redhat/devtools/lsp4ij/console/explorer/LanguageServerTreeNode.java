@@ -15,10 +15,12 @@ package com.redhat.devtools.lsp4ij.console.explorer;
 
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.text.StringUtil;
+import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
 import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
 import com.redhat.devtools.lsp4ij.ServerStatus;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
+import com.redhat.devtools.lsp4ij.settings.LanguageServerEnablement;
 import org.eclipse.lsp4j.ServerInfo;
 import org.eclipse.lsp4j.WorkspaceFolder;
 import org.jetbrains.annotations.NotNull;
@@ -194,7 +196,8 @@ public class LanguageServerTreeNode extends DefaultMutableTreeNode {
 
     public boolean isEnabled(@Nullable Project project) {
         Project p = project != null ? project : getProject();
-        return p != null && serverDefinition.isEnabled(p);
+        // The settings apart, as its language servers check them, for a definition whose isEnabled doesn't ask them
+        return p != null && !serverDefinition.isDisabledInSettings(p) && serverDefinition.isEnabled(p);
     }
 
     public boolean isEnabled() {
@@ -241,13 +244,42 @@ public class LanguageServerTreeNode extends DefaultMutableTreeNode {
         return last != null ? LanguageServerProcessTreeNode.getDisabledByFailedStartsText(last.getLanguageServer()) : null;
     }
 
-    private @NotNull String getDisabledBadge() {
-        return "[" + Objects.requireNonNullElse(getDisabledByFailedStartsText(), "disabled") + "]";
+    /**
+     * Returns the scope in which the user switched this language server off in its settings, and null if they didn't.
+     */
+    private @Nullable LanguageServerEnablement.Scope getDisabledScope(@Nullable Project project) {
+        return LanguageServerEnablement.getDisabledScope(serverDefinition.getId(), project != null ? project : getProject());
+    }
+
+    /**
+     * Returns the text that says that too many failed starts switched this language server off, as
+     * {@link #getDisabledByFailedStartsText()} does, unless the user switched it off in its settings since.
+     */
+    private @Nullable String getDisabledByFailedStartsText(@Nullable Project project) {
+        return getDisabledScope(project) == null ? getDisabledByFailedStartsText() : null;
+    }
+
+    private @NotNull String getDisabledBadge(@Nullable Project project) {
+        return "[" + Objects.requireNonNullElse(getDisabledByFailedStartsText(project), "disabled") + "]";
+    }
+
+    /**
+     * Returns why this language server is switched off: its settings, too many failed starts, or else a stop.
+     */
+    private @NotNull String getDisabledReason(@Nullable Project project) {
+        var scope = getDisabledScope(project);
+        if (scope != null) {
+            return LanguageServerBundle.message(scope == LanguageServerEnablement.Scope.ALL_PROJECTS
+                    ? "lsp.console.explorer.disabled.in.all.projects"
+                    : "lsp.console.explorer.disabled.in.this.project");
+        }
+        String failedStarts = getDisabledByFailedStartsText();
+        return failedStarts != null ? StringUtil.capitalize(failedStarts) : "Server is disabled";
     }
 
     public @Nullable String getStatusBadge(@Nullable Project project) {
         if (!isEnabled(project)) {
-            return getDisabledBadge();
+            return getDisabledBadge(project);
         }
         int total = getChildCount();
         if (total == 0) {
@@ -277,7 +309,7 @@ public class LanguageServerTreeNode extends DefaultMutableTreeNode {
         }
 
         if (instanceDisabledCount == total) {
-            return getDisabledBadge();
+            return getDisabledBadge(project);
         }
         if (startedCount == total) {
             return "[started]";
@@ -334,9 +366,7 @@ public class LanguageServerTreeNode extends DefaultMutableTreeNode {
             }
         }
         if (disabled) {
-            String failedStarts = getDisabledByFailedStartsText();
-            sb.append("<br/><b>Reason:</b> ")
-                    .append(failedStarts != null ? escapeHtml(StringUtil.capitalize(failedStarts)) : "Server is disabled");
+            sb.append("<br/><b>Reason:</b> ").append(escapeHtml(getDisabledReason(project)));
         }
         PendingStopSummary pendingStopSummary = disabled ? null : collectPendingStopSummary(project);
         if (pendingStopSummary != null && !pendingStopSummary.pendingChildren().isEmpty()) {

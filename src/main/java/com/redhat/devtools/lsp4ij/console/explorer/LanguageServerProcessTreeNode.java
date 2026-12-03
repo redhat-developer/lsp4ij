@@ -172,7 +172,9 @@ public class LanguageServerProcessTreeNode extends DefaultMutableTreeNode {
             return serverStatus.name();
         }
         if (!isEnabled()) {
+            // Unless the user switched it off in its settings since
             return languageServer.isDisabledByFailedStarts()
+                    && !languageServer.getServerDefinition().isDisabledInSettings(languageServer.getProject())
                     ? getDisabledByFailedStartsText(languageServer)
                     : "disabled";
         }

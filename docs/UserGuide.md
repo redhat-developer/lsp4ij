@@ -66,6 +66,28 @@ A language server that is switched off, as by `Stop` or by too many failed start
 context menu of its node, and of each instance that is switched off, in place of `Restart`. It switches the language
 server, or that instance, on again, and starts it.
 
+### Disable a language server
+
+`Stop` switches a language server off until the IDE restarts. To keep it off, as for a language server that serves all
+the `*.yaml` files of every project when you want it for a few, use `Disable` in the context menu of the language server
+or of one of its instances:
+
+ * `In All Projects`: the language server stops in every open project, and doesn't start in any project.
+ * `In This Project`: the language server stops in this project, and doesn't start in it.
+
+The language server then doesn't start, also not when you open a file that it serves, and it stays off after a restart
+of the IDE. The LSP console shows it as `[disabled]`, and hovering over it tells where: `Disabled in all projects` or
+`Disabled in this project`. An item of `Disable` is grayed out where its own scope disables the language server already:
+`In This Project` stays available while the language server is disabled in all projects, so that it stays off in this
+project once you enable it in all projects again. A language server whose plugin doesn't let you stop it has no
+`Disable`.
+
+![The context menu of a language server which is disabled in this project, with Enable and Start, and Disable, whose In This Project is grayed out](./images/LSPConsoleDisable.png)
+
+`Enable and Start`, in the LSP console or in the notification of too many failed starts, switches it on again, in all
+projects and in this one, and starts it. `Enabled in all projects` and `Enabled in this project` at the top of its
+[settings](#language-servers-preferences) switch it off or on in one scope.
+
 ### Language Server Installation
 
 If the language server defines an [installation procedure](./DeveloperGuide.md#install-language-server), you can use the following actions:
@@ -83,6 +105,15 @@ The preference page under `Preferences | Languages & Frameworks | Language Serve
 to configure mappings, language servers debugging and tracing:
 
 ![Language Server preferences](./images/LanguageServerPreferences.png)
+
+At the top of the page of a language server, a user-defined one or one of a plugin alike, `Enabled in all projects` and
+`Enabled in this project` switch it off or on, as [Disable](#disable-a-language-server) of the LSP console does. A
+language server runs only where both are checked. `Apply` stops a language server that you switch off, and starts one
+that you switch on again for the open files that it serves. Both are grayed out for a language server whose plugin
+doesn't let you stop it. `Enabled in all projects` is saved in the settings of this IDE, in a file of its own which
+isn't synced to your other IDEs, and `Enabled in this project` in the workspace file of the project,
+`.idea/workspace.xml`, which IntelliJ keeps out of version control: disabling a language server in a project you share
+doesn't disable it for the others.
 
 The `Mappings` tab shows the file associations with the language server:
 

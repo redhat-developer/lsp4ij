@@ -1128,6 +1128,11 @@
         <projectService
                 id="com.redhat.devtools.lsp4ij.settings.ProjectLanguageServerSettings"
                 serviceImplementation="com.redhat.devtools.lsp4ij.settings.ProjectLanguageServerSettings"/>
+        <!-- The language servers which the user disabled, in one project and in all projects -->
+        <projectService
+                serviceImplementation="com.redhat.devtools.lsp4ij.settings.DisabledLanguageServers$InProject"/>
+        <applicationService
+                serviceImplementation="com.redhat.devtools.lsp4ij.settings.DisabledLanguageServers$InAllProjects"/>
         <applicationService
                 id="com.redhat.devtools.lsp4ij.settings.GlobalLanguageServerSettings"
                 serviceImplementation="com.redhat.devtools.lsp4ij.settings.GlobalLanguageServerSettings"/>
@@ -1189,6 +1194,18 @@
                 id="lsp.console.explorer.pause"
                 class="com.redhat.devtools.lsp4ij.console.explorer.actions.PauseServerAction"
                 icon="AllIcons.Actions.Pause"/>
+        <!-- Switches the language server off in its settings, which keep it off after a restart of the IDE -->
+        <group
+                id="lsp.console.explorer.disable"
+                popup="true"
+                icon="AllIcons.Actions.Cancel">
+            <action
+                    id="lsp.console.explorer.disable.in.all.projects"
+                    class="com.redhat.devtools.lsp4ij.console.explorer.actions.DisableServerAction$InAllProjects"/>
+            <action
+                    id="lsp.console.explorer.disable.in.this.project"
+                    class="com.redhat.devtools.lsp4ij.console.explorer.actions.DisableServerAction$InThisProject"/>
+        </group>
         <action
                 id="lsp.console.explorer.copy.command"
                 class="com.redhat.devtools.lsp4ij.console.explorer.actions.CopyStartServerCommandAction"
