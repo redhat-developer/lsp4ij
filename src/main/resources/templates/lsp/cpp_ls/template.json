@@ -1,6 +1,7 @@
 {
   "id": "cpp_ls",
   "name": "Cpp Language Server",
+  "url": "https://github.com/redhat-developer/lsp4ij/tree/main/docs/user-defined-ls/cpp-ls.md",
   "programArgs": {
     "default": "cpp_ls",
     "windows": "cpp_ls.exe"

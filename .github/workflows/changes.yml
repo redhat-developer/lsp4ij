@@ -1,8 +1,10 @@
 name: Changes
 
 # Tells the workflows that call it whether a pull request, or a push to main, changes only documentation: the files under
-# docs/ and the Markdown files at the root. No test reads them, so such a change needs no tests and no plugin
-# verification: on main, the code is that of the commit before, which its own push tested. The Build Plugin zip
+# docs/ and the Markdown files at the root. No test reads their text, so such a change needs no tests and no plugin
+# verification: on main, the code is that of the commit before, which its own push tested. But the templates link the
+# pages of docs/user-defined-ls/ and docs/dap/user-defined-dap/, and BundledTemplateDocsLinkTest checks that they exist,
+# so a change that renames or removes one of these pages is not documentation only. The Build Plugin zip
 # workflow still runs, since the plugin's description comes from README.md. A change of any other file, such as a
 # workflow, is not documentation only, and neither is a push whose changes can't all be listed, as the first push of a
 # branch or one that rewrites history.
@@ -32,18 +34,23 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           BEFORE: ${{ github.event.before }}
           AFTER: ${{ github.sha }}
-        # A renamed file counts with its old path too, so that moving a file out of src/ is a change of src/
+          # A renamed file counts with its old path too, so that moving a file out of src/ is a change of src/. A renamed
+          # or removed page of a template is listed once more, with a prefix that makes it no path under docs/
+          PATHS: >-
+            .filename, (.previous_filename // empty),
+            (select(.status == "renamed" or .status == "removed") | .previous_filename // .filename
+            | select(test("^docs/(user-defined-ls|dap/user-defined-dap)/")) | "template page gone: " + .)
         run: |
           files=""
           if [ "$EVENT" = pull_request ]; then
             files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" \
-              --jq '.[] | .filename, (.previous_filename // empty)')
+              --jq ".[] | $PATHS")
           elif [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ]; then
             # Every commit of the push, as the several commits of a rebase merge. Only a push that adds commits to
             # the one before counts, and the compare API lists 300 files at most: a longer list may be cut
             compare=$(gh api "repos/$GITHUB_REPOSITORY/compare/$BEFORE...$AFTER")
             if [ "$(jq -r .status <<< "$compare")" = ahead ] && [ "$(jq '.files | length' <<< "$compare")" -lt 300 ]; then
-              files=$(jq -r '.files[] | .filename, (.previous_filename // empty)' <<< "$compare")
+              files=$(jq -r ".files[] | $PATHS" <<< "$compare")
             fi
           fi
           echo "$files"
