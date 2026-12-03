@@ -56,6 +56,12 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public class FileDocumentMoveTest extends LSPCodeInsightFixtureTestCase {
+    /**
+     * The bound, in seconds, of a wait for a move to connect the file again and to tell the language server of it, with
+     * didClose, didOpen and workspace/didRenameFiles: a slow runner took more than 10 s.
+     */
+    private static final int MOVE_TIMEOUT_SECONDS = 30;
+
     public FileDocumentMoveTest() {
         super("*.foo");
     }
@@ -120,7 +126,7 @@ public class FileDocumentMoveTest extends LSPCodeInsightFixtureTestCase {
             reconnectAfter(context, () -> {
                 write(() -> context.file().move(this, destination));
                 PlatformTestUtil.waitWithEventsDispatching("The move must connect the file again",
-                        () -> !waiting.isEmpty(), 10);
+                        () -> !waiting.isEmpty(), MOVE_TIMEOUT_SECONDS);
                 // The lease ends as the connection of the moved document waits, and the language server has no document
                 lease.dispose();
                 wrapper.setConnectionExecutor(AppExecutorUtil.getAppExecutorService());
@@ -688,7 +694,8 @@ public class FileDocumentMoveTest extends LSPCodeInsightFixtureTestCase {
                 () -> "rename must deliver close, open and workspace notification, missing:"
                         + (closed.isDone() ? "" : " didClose") + (opened.isDone() ? "" : " didOpen")
                         + (renamed.isDone() || !didRenameFiles ? "" : " didRenameFiles"),
-                () -> closed.isDone() && opened.isDone() && (renamed.isDone() || !didRenameFiles) && closedBeforeOpen.isDone(), 10);
+                () -> closed.isDone() && opened.isDone() && (renamed.isDone() || !didRenameFiles) && closedBeforeOpen.isDone(),
+                MOVE_TIMEOUT_SECONDS);
         assertSame("The move must not stop the language server", server, context.wrapper().getLanguageServer());
         URI newUri = context.wrapper().toUri(context.file());
         assertTrue("didClose must precede didOpen", closedBeforeOpen.join());
