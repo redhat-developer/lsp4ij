@@ -22,6 +22,7 @@ import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.TestActionEvent;
 import com.intellij.xdebugger.XDebugSession;
 import com.intellij.xdebugger.XDebuggerManager;
+import com.intellij.xdebugger.frame.XStackFrame;
 import com.redhat.devtools.lsp4ij.dap.client.DAPStackFrame;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfiguration;
 import org.eclipse.lsp4j.debug.Capabilities;
@@ -208,10 +209,32 @@ public class DAPRestartSessionTest extends HeavyPlatformTestCase {
         action.actionPerformed(event);
     }
 
+    /**
+     * Waits until the session is suspended at the stop whose top frame has the given name: the top frame of the active
+     * stack of its suspend context, not its current frame, which the Frames view can leave at a frame of the stop before
+     * (#2460), as at the stop before a restart.
+     */
     private void waitForTheStopAt(@NotNull String frame) {
-        PlatformTestUtil.waitWithEventsDispatching("the session stops at '" + frame + "'", () ->
-                session.isSuspended() && session.getCurrentStackFrame() instanceof DAPStackFrame stackFrame
-                        && frame.equals(stackFrame.getStackFrame().getName()), BOUND_SECONDS);
+        PlatformTestUtil.waitWithEventsDispatching(() -> "the session stops at '" + frame + "', but it is "
+                        + (session.isSuspended() ? "" : "not ") + "suspended, at a stop whose top frame is "
+                        + frameName(stopFrame()) + ", and its current frame is " + frameName(session.getCurrentStackFrame()),
+                () -> session.isSuspended() && frame.equals(frameName(stopFrame())), BOUND_SECONDS);
+    }
+
+    /**
+     * Returns the frame of the stop where the session is suspended: the top frame of the active stack of its suspend
+     * context, rather than its current frame, which IntelliJ's Frames view can set meanwhile, on the EDT, to a frame of
+     * the stop before, as the session doesn't check that the frame is one of its stop
+     * (XDebugSessionImpl.setCurrentStackFrame).
+     */
+    private @Nullable XStackFrame stopFrame() {
+        var context = session.getSuspendContext();
+        var stack = context != null ? context.getActiveExecutionStack() : null;
+        return stack != null ? stack.getTopFrame() : null;
+    }
+
+    private static @Nullable String frameName(@Nullable XStackFrame frame) {
+        return frame instanceof DAPStackFrame stackFrame ? stackFrame.getStackFrame().getName() : null;
     }
 
     private void waitForConsoleLine(@NotNull String line) {
