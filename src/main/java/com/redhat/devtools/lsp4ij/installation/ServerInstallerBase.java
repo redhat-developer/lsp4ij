@@ -10,7 +10,6 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.installation;
 
-import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.progress.Task;
@@ -23,7 +22,6 @@ import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.TestOnly;
-import org.jetbrains.annotations.VisibleForTesting;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -89,6 +87,9 @@ public abstract class ServerInstallerBase implements ServerInstaller {
      * The answer to the question which asks the user whether to install the server, while it waits for it (#1958).
      */
     private volatile @Nullable CompletableFuture<Boolean> pendingQuestion;
+
+    // The question whose answer the pending question waits for, which a restart asks again as a reminder
+    private volatile @Nullable InstallQuestion pendingInstallQuestion;
 
     /**
      * The error with which the installation ended when the user answered Not now to the question which asks whether to
@@ -373,6 +374,7 @@ public abstract class ServerInstallerBase implements ServerInstaller {
             withdrawn = isWithdrawn(installFuture);
             if (!withdrawn) {
                 pendingQuestion = answer;
+                pendingInstallQuestion = question;
             }
         }
         if (withdrawn) {
@@ -445,6 +447,7 @@ public abstract class ServerInstallerBase implements ServerInstaller {
     private synchronized void forgetQuestion(@NotNull CompletableFuture<Boolean> answer) {
         if (pendingQuestion == answer) {
             pendingQuestion = null;
+            pendingInstallQuestion = null;
         }
     }
 
@@ -535,6 +538,7 @@ public abstract class ServerInstallerBase implements ServerInstaller {
                     .map(RunningTask::indicator)
                     .toList();
             pendingQuestion = null;
+            pendingInstallQuestion = null;
             declined = null;
             status = ServerInstallationStatus.NOT_INSTALLED;
             installFuture = null;
@@ -591,33 +595,46 @@ public abstract class ServerInstallerBase implements ServerInstaller {
 
     /**
      * Asks again the question which asks the user whether to install the server, while it waits for its answer, as the
-     * user may have lost it, as with a balloon which went to the Notifications tool window (#1958): it withdraws it, and
-     * its installation, and checks the installation again, which asks again. On a pooled thread, without the monitor
-     * of the caller, as a restart holds the one of its language server, and only if the question still waits then.
+     * user may have lost it, as with a balloon which went to the Notifications tool window (#1958). It asks it as a
+     * reminder, whose answer answers the question: nothing is withdrawn or cancelled, so an answer which the user gives
+     * meanwhile, to the question or to the reminder, is the one the installation goes on with. An answer to the
+     * question withdraws the reminder.
      *
      * @return true if the question waits for its answer, and is asked again, false otherwise.
      */
     @ApiStatus.Internal
     public boolean askAgainIfAsking() {
-        var question = pendingQuestion;
-        if (question == null) {
+        CompletableFuture<Boolean> answer;
+        InstallQuestion question;
+        synchronized (this) {
+            answer = pendingQuestion;
+            question = pendingInstallQuestion;
+        }
+        if (answer == null || question == null) {
             return false;
         }
-        ApplicationManager.getApplication().executeOnPooledThread(() -> askAgain(question));
+        var reminder = question.ask(getProject());
+        reminder.whenComplete((install, error) -> {
+            // Install or Not now, as a dismissal, in the reminder answers the question; a withdrawn reminder doesn't
+            if (error == null && install != null) {
+                answer.complete(install);
+            }
+        });
+        // Answered, as with the reminder or the question, or withdrawn, as by a reset: the reminder goes
+        answer.whenComplete((install, error) -> reminder.cancel(true));
         return true;
     }
 
     /**
-     * Asks the given question again, unless the user answered it meanwhile, as with Install, or another installation
-     * replaced it, as Install if Needed does: either would be cancelled.
+     * Returns true while an installation runs or waits for the answer to its question: it goes on in the project which
+     * it started in, as a debug adapter, whose installer the projects share, does.
+     *
+     * @return true while an installation runs or waits for the answer to its question, false otherwise.
      */
-    @VisibleForTesting
-    void askAgain(@NotNull CompletableFuture<Boolean> question) {
-        if (pendingQuestion != question) {
-            return;
-        }
-        reset();
-        checkInstallation();
+    @ApiStatus.Internal
+    public boolean isInstallationInProgress() {
+        var future = installFuture;
+        return future != null && !future.isDone();
     }
 
     /**

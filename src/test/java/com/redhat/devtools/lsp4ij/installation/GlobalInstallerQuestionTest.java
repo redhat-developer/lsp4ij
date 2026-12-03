@@ -456,21 +456,6 @@ public class GlobalInstallerQuestionTest extends BasePlatformTestCase {
         assertTrue(end(first).isCompletedExceptionally());
     }
 
-    public void testARestartWhoseQuestionTheUserAnsweredMeanwhileDoesNotAskAgain() throws Exception {
-        ServerInstallerBase installer = new UserDefinedLanguageServerInstaller(definition);
-        var installation = installer.checkInstallation();
-        PlatformTestUtil.waitWithEventsDispatching("The installer must ask", installer::isAskingToInstall, TIMEOUT);
-        var question = answers.get(0);
-
-        // The user chooses Install before the restart, which saw the question waiting, asks it again
-        question.complete(true);
-        installer.askAgain(question);
-
-        assertEquals(ServerInstallationStatus.INSTALLED, end(installation).get());
-        assertSize(1, questions);
-        assertEquals(List.of("check", "run"), runs);
-    }
-
     public void testAReinstallInstallsAlsoWhenTheServerSaysInstalled() throws Exception {
         var notGlobal = addDefinition(false);
         otherDefinitions.add(notGlobal);
@@ -523,7 +508,7 @@ public class GlobalInstallerQuestionTest extends BasePlatformTestCase {
         assertEquals(List.of("check", "check"), runs);
     }
 
-    public void testARestartWhileTheQuestionWaitsAsksItAgain() {
+    public void testARestartWhileTheQuestionWaitsAsksItAgainAsAReminderWhoseAnswerAnswersIt() throws Exception {
         var languageServer = LanguageServiceAccessor.getInstance(getProject()).forceCreateServer(definition);
         var installer = (ServerInstallerBase) definition.getServerInstaller();
         assertNotNull(installer);
@@ -539,16 +524,46 @@ public class GlobalInstallerQuestionTest extends BasePlatformTestCase {
         // As when the user lost the question: its balloon went to the Notifications tool window
         languageServer.restart();
 
-        PlatformTestUtil.waitWithEventsDispatching("The restart must ask again",
-                () -> answers.size() == 2 && installer.isAskingToInstall(), TIMEOUT);
+        PlatformTestUtil.waitWithEventsDispatching("The restart must ask again", () -> answers.size() == 2, TIMEOUT);
         assertSize(2, questions);
-        assertTrue("The question which waited is withdrawn", answers.get(0).isCancelled());
-        assertTrue("Its installation ends", end(installation).isCancelled());
+        assertFalse("The question which waits isn't withdrawn", answers.get(0).isDone());
+        assertFalse("Nor its installation", installation.isDone());
         answers.get(1).complete(true);
-        PlatformTestUtil.waitWithEventsDispatching("The installation must end",
-                () -> installer.getStatus() == ServerInstallationStatus.INSTALLED, TIMEOUT);
-        assertEquals(List.of("check", "check", "run"), runs);
+
+        assertEquals("Install in the reminder answers the question", ServerInstallationStatus.INSTALLED,
+                end(installation).get());
+        assertEquals(Boolean.TRUE, answers.get(0).getNow(null));
+        assertEquals(List.of("check", "run"), runs);
         assertFalse(installer.isAskingToInstall());
+    }
+
+    public void testNotNowInTheReminderAnswersTheQuestion() {
+        var installer = new UserDefinedLanguageServerInstaller(definition);
+        var installation = installer.checkInstallation();
+        PlatformTestUtil.waitWithEventsDispatching("The installer must ask", installer::isAskingToInstall, TIMEOUT);
+
+        assertTrue(installer.askAgainIfAsking());
+        answers.get(1).complete(false);
+
+        assertNotInstalled(end(installation));
+        assertTrue(installer.isInstallationDeclined());
+        assertEquals(List.of("check"), runs);
+    }
+
+    public void testAnAnswerToTheQuestionWithdrawsItsReminder() throws Exception {
+        var installer = new UserDefinedLanguageServerInstaller(definition);
+        var installation = installer.checkInstallation();
+        PlatformTestUtil.waitWithEventsDispatching("The installer must ask", installer::isAskingToInstall, TIMEOUT);
+        assertTrue(installer.askAgainIfAsking());
+
+        // The user chooses Install in the question, rather than in its reminder
+        answers.get(0).complete(true);
+
+        assertEquals(ServerInstallationStatus.INSTALLED, end(installation).get());
+        assertTrue("The reminder is withdrawn", answers.get(1).isCancelled());
+        assertEquals(List.of("check", "run"), runs);
+        assertFalse("A question which no longer waits isn't asked again", installer.askAgainIfAsking());
+        assertSize(2, questions);
     }
 
     public void testTheInstallActionOfTheLspConsoleStartsTheLanguageServerAfterNotNow() {

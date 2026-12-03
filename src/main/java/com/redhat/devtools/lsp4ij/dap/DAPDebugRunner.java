@@ -208,9 +208,10 @@ public class DAPDebugRunner extends AsyncProgramRunner<RunnerSettings> {
     static @NotNull CompletableFuture<ServerInstallationStatus> checkInstallation(@NotNull ServerInstaller installer,
                                                                                 @NotNull Project project) {
         if (installer instanceof DebugAdapterServerInstallerBase debugAdapterInstaller
-                && !debugAdapterInstaller.isAskingToInstall()) {
-            // Not while the question waits, whose commands the projects of the installer, which the projects share,
-            // expanded: the installation which the user approves runs in that project (#1958)
+                && !debugAdapterInstaller.isInstallationInProgress()) {
+            // Not while an installation waits for the answer to its question, whose commands the project expanded, or
+            // runs, also between the answer and its steps: the installer, which the projects share, installs in the
+            // project which the user approved it for (#1958)
             debugAdapterInstaller.setProject(project);
         }
         if (installer instanceof ServerInstallerBase installerBase) {

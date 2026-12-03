@@ -14,6 +14,7 @@ import com.intellij.openapi.project.Project;
 import com.intellij.openapi.project.ProjectManager;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
+import com.intellij.util.concurrency.AppExecutorUtil;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerInstaller;
 import com.redhat.devtools.lsp4ij.installation.InstallQuestion;
@@ -23,6 +24,7 @@ import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerTask;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerManager;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
 import java.util.Queue;
@@ -31,6 +33,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
+import java.util.function.Function;
 
 /**
  * A debug adapter whose installer installs it into the user's environment outside LSP4IJ, as its
@@ -61,6 +64,11 @@ public class DAPGlobalInstallerQuestionTest extends BasePlatformTestCase {
     private final List<CompletableFuture<Boolean>> waiting = new CopyOnWriteArrayList<>();
     // The projects in which the run of the installer ran
     private final List<Project> runProjects = new CopyOnWriteArrayList<>();
+    private UserDefinedDebugAdapterServerDefinition debugAdapter;
+    // A run which waits until it's released, as an installation which takes time, when blockRun is set
+    private volatile boolean blockRun;
+    private final CompletableFuture<Void> runStarted = new CompletableFuture<>();
+    private final CompletableFuture<Void> runRelease = new CompletableFuture<>();
 
     private UserDefinedDebugAdapterServerInstaller installer;
 
@@ -75,6 +83,10 @@ public class DAPGlobalInstallerQuestionTest extends BasePlatformTestCase {
                     runs.add(name);
                     if ("run".equals(name)) {
                         runProjects.add(context.getProject());
+                        if (blockRun) {
+                            runStarted.complete(null);
+                            runRelease.join();
+                        }
                     }
                     // The check fails: the debug adapter isn't installed
                     return !"check".equals(name);
@@ -92,7 +104,7 @@ public class DAPGlobalInstallerQuestionTest extends BasePlatformTestCase {
             waiting.add(pending);
             return pending;
         }, getTestRootDisposable());
-        var debugAdapter = new UserDefinedDebugAdapterServerDefinition(UUID.randomUUID().toString(),
+        debugAdapter = new UserDefinedDebugAdapterServerDefinition(UUID.randomUUID().toString(),
                 "Test debug adapter",
                 "test-debug-adapter",
                 List.of(),
@@ -104,6 +116,7 @@ public class DAPGlobalInstallerQuestionTest extends BasePlatformTestCase {
     @Override
     protected void tearDown() throws Exception {
         try {
+            runRelease.complete(null);
             ServerInstallerManager.getInstance().unregisterFactory(TASK);
         } catch (Throwable e) {
             addSuppressedException(e);
@@ -162,6 +175,31 @@ public class DAPGlobalInstallerQuestionTest extends BasePlatformTestCase {
         assertEquals("The installation which the user approved runs in the project which asked",
                 List.of(getProject()), runProjects);
         assertSize(1, questions);
+    }
+
+    public void testADebugRunOfAnotherProjectWhileTheDebugAdapterInstallsLeavesTheInstallerInItsProject() throws Exception {
+        var shared = new UserDefinedDebugAdapterServerInstaller(debugAdapter) {
+            @Nullable
+            Project project() {
+                return getProject();
+            }
+        };
+        blockRun = true;
+        answers.add(true);
+        var installation = CompletableFuture.supplyAsync(() -> DAPDebugRunner.checkInstallation(shared, getProject()),
+                        AppExecutorUtil.getAppExecutorService())
+                .thenCompose(Function.identity());
+        PlatformTestUtil.waitWithEventsDispatching("The installation must run", runStarted::isDone, TIMEOUT);
+
+        // A debug run of the same debug adapter in another project, while the one which the user approved runs
+        var other = DAPDebugRunner.checkInstallation(shared, ProjectManager.getInstance().getDefaultProject());
+
+        assertSame("The installer stays in the project which the user approved the installation for", getProject(),
+                shared.project());
+        runRelease.complete(null);
+        PlatformTestUtil.waitWithEventsDispatching("The installation must end", installation::isDone, TIMEOUT);
+        assertEquals(ServerInstallationStatus.INSTALLED, installation.get());
+        assertTrue(other.isDone());
     }
 
     /**
