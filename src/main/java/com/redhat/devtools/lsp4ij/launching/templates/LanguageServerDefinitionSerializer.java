@@ -15,6 +15,7 @@ import com.google.gson.*;
 import com.intellij.openapi.fileTypes.FileNameMatcher;
 import com.intellij.openapi.util.Pair;
 import com.redhat.devtools.lsp4ij.server.definition.launching.TransportSupport;
+import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedInput;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
 import org.jetbrains.annotations.NotNull;
@@ -66,6 +67,24 @@ public class LanguageServerDefinitionSerializer implements JsonSerializer<UserDe
                 transports.add(transportJson);
             }
             userDefinedLSDefinitionJson.add(TRANSPORTS_JSON_PROPERTY, transports);
+        }
+
+        // Inputs of the command: what each is, but not its value, which is the user's, as a path on their machine
+        if (!src.getInputs().isEmpty()) {
+            JsonArray inputs = new JsonArray();
+            for (var input : src.getInputs()) {
+                JsonObject inputJson = new JsonObject();
+                inputJson.addProperty(INPUT_ID_JSON_PROPERTY, input.id());
+                inputJson.addProperty(INPUT_DESCRIPTION_JSON_PROPERTY, input.description());
+                if (input.optional()) {
+                    inputJson.addProperty(INPUT_OPTIONAL_JSON_PROPERTY, true);
+                }
+                if (input.filledByInstaller()) {
+                    inputJson.addProperty(INPUT_FILLED_BY_JSON_PROPERTY, UserDefinedInput.FILLED_BY_INSTALLER);
+                }
+                inputs.add(inputJson);
+            }
+            userDefinedLSDefinitionJson.add(INPUTS_JSON_PROPERTY, inputs);
         }
 
         JsonArray languageMappings = new JsonArray();

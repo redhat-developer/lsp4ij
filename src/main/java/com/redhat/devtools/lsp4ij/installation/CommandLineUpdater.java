@@ -13,6 +13,7 @@
  *******************************************************************************/
 package com.redhat.devtools.lsp4ij.installation;
 
+import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -41,6 +42,20 @@ public interface CommandLineUpdater {
      */
     default @Nullable ServerStarter getServerStarter() {
         return null;
+    }
+
+    /**
+     * Sets the value of an input of the command of the DAP/LSP server, which the command takes as {@code ${input:id}},
+     * instead of the whole command, so that the changes which the user made to the command stay, as for the
+     * {@code setInput} task of an installer.
+     *
+     * @param id    the id of the input.
+     * @param value the value of the input.
+     * @return true if the input is set, and false if the server has no input of that id, or this updater can't set
+     * inputs, as by default: the {@code setInput} task then fails.
+     */
+    default boolean setInput(@NotNull String id, @NotNull String value) {
+        return false;
     }
 
 }

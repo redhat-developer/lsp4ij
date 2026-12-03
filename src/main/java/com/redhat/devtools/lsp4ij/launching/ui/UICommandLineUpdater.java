@@ -84,20 +84,43 @@ public class UICommandLineUpdater implements CommandLineUpdater {
             UserDefinedLanguageServerSettings.getInstance().setUserDefinedLanguageServerSettings(languageServerId, settings);
         }
 
-        if (project != null) {
-            // Notifications
-            sendNotification(project);
-        } else {
-            for (var project : ProjectManager.getInstance().getOpenProjects()) {
-                sendNotification(project);
-            }
-        }
+        sendNotifications();
         if (previousTransport.mode() != UserDefinedTransport.Mode.STDIO && transport.mode() == UserDefinedTransport.Mode.STDIO) {
             warnOfTheSwitchToStandardInputAndOutput();
         } else if (transport.mode() != UserDefinedTransport.Mode.STDIO && transport.startsLanguageServer()
                 && transport.port() == 0 && (commandLine == null || !commandLine.contains(UserDefinedTransport.PORT_MACRO))) {
             warnOfTheMissingPort();
         }
+    }
+
+    /**
+     * Sets the value of an input of the command, in the language server and in its settings, and leaves the command as
+     * it is, with the changes which the user made to it (#2368).
+     *
+     * @param id    the id of the input.
+     * @param value the value of the input.
+     * @return true if the input is set, and false if the language server has no input of that id.
+     */
+    @Override
+    public boolean setInput(@NotNull String id, @NotNull String value) {
+        var previousValues = definition.getInputValues();
+        if (!definition.setInput(id, value)) {
+            return false;
+        }
+        var values = definition.getInputValues();
+        if (values.equals(previousValues)) {
+            return true;
+        }
+
+        String languageServerId = definition.getId();
+        UserDefinedLanguageServerSettings.UserDefinedLanguageServerItemSettings settings = UserDefinedLanguageServerSettings.getInstance().getUserDefinedLanguageServerSettings(languageServerId);
+        if (settings != null) {
+            settings.setInputValues(values);
+            UserDefinedLanguageServerSettings.getInstance().setUserDefinedLanguageServerSettings(languageServerId, settings);
+        }
+        // As for a new command, so that the settings show the value
+        sendNotifications();
+        return true;
     }
 
     /**
@@ -138,6 +161,19 @@ public class UICommandLineUpdater implements CommandLineUpdater {
                 NotificationType.WARNING);
         notification.addAction(new EditServerAction(definition));
         Notifications.Bus.notify(notification, project);
+    }
+
+    /**
+     * Tells the project of this updater, or else each open project, that the installer changed the command.
+     */
+    private void sendNotifications() {
+        if (project != null) {
+            sendNotification(project);
+        } else {
+            for (var project : ProjectManager.getInstance().getOpenProjects()) {
+                sendNotification(project);
+            }
+        }
     }
 
     private void sendNotification(@NotNull Project project) {

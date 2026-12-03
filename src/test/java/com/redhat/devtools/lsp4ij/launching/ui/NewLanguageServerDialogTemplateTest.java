@@ -15,20 +15,25 @@ import com.intellij.util.ui.UIUtil;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.launching.UserDefinedLanguageServerSettings;
+import com.redhat.devtools.lsp4ij.launching.UserDefinedInputSettings;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate;
+import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedInput;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
+import com.redhat.devtools.lsp4ij.settings.ui.InputsTablePanel;
 import com.redhat.devtools.lsp4ij.templates.ServerTemplate;
 import org.jetbrains.annotations.NotNull;
 
 import javax.swing.JComponent;
 import java.awt.Component;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
 
 /**
  * The language server which the New Language Server dialog adds from a template has what the template gives, also
- * what the dialog doesn't show: the working directory and the workspace folders.
+ * what the dialog doesn't show: the working directory and the workspace folders. And the inputs of its command, with
+ * the values which the user or the installer fills in (#2368).
  */
 public class NewLanguageServerDialogTemplateTest extends BasePlatformTestCase {
 
@@ -107,6 +112,94 @@ public class NewLanguageServerDialogTemplateTest extends BasePlatformTestCase {
         } finally {
             dialog.close(DialogWrapper.CANCEL_EXIT_CODE);
         }
+    }
+
+    public void testTheAddedLanguageServerHasTheInputsOfTheTemplateWithTheirValues() {
+        var dialog = new NewLanguageServerDialog(getProject());
+        dialog.loadFromTemplate(template(TemplateWithInputs::setUp));
+        var table = inputs(dialog).getTable();
+        assertEquals(3, table.getRowCount());
+        table.setValueAt("/opt/jdk-21", 0, 1);
+
+        var added = add(dialog);
+        try {
+            assertEquals(TemplateWithInputs.INPUTS, added.getInputs());
+            assertEquals(Map.of("javahome", "/opt/jdk-21"), added.getInputValues());
+            assertEquals(TemplateWithInputs.COMMAND, added.getCommandLine());
+            var settings = UserDefinedLanguageServerSettings.getInstance().getUserDefinedLanguageServerSettings(added.getId());
+            assertEquals(TemplateWithInputs.INPUTS, UserDefinedInputSettings.toInputs(settings.getInputs()));
+            assertEquals(Map.of("javahome", "/opt/jdk-21"), settings.getInputValues());
+        } finally {
+            remove(added);
+        }
+    }
+
+    public void testAnEmptyRequiredInputOfTheTemplateKeepsOkDisabled() {
+        var dialog = new NewLanguageServerDialog(getProject());
+        try {
+            dialog.loadFromTemplate(template(TemplateWithInputs::setUp));
+            String error = LanguageServerBundle.message("language.server.validation.input.empty", "Path to the JDK");
+
+            assertTrue(dialog.doValidateAll().stream().anyMatch(problem -> error.equals(problem.message) && !problem.warning));
+
+            inputs(dialog).getTable().setValueAt("/opt/jdk-21", 0, 1);
+            // The installer sets installpath, and definitions is optional
+            assertEmpty(dialog.doValidateAll());
+        } finally {
+            dialog.close(DialogWrapper.CANCEL_EXIT_CODE);
+        }
+    }
+
+    public void testTheInstallerSetsAnInputAndLeavesTheCommandAsItIs() {
+        var dialog = new NewLanguageServerDialog(getProject());
+        try {
+            dialog.loadFromTemplate(template(TemplateWithInputs::setUp));
+
+            assertTrue(dialog.setInstalledInput("installpath", "$USER_HOME$/.lsp4ij/lsp/camel/camel-lsp-server.jar"));
+            assertFalse("The template has no such input", dialog.setInstalledInput("config", "/opt/config.json"));
+            UIUtil.dispatchAllInvocationEvents();
+
+            assertEquals("$USER_HOME$/.lsp4ij/lsp/camel/camel-lsp-server.jar", inputs(dialog).getTable().getValueAt(1, 1));
+            assertEquals(Map.of("installpath", "$USER_HOME$/.lsp4ij/lsp/camel/camel-lsp-server.jar"), inputs(dialog).getValues());
+        } finally {
+            dialog.close(DialogWrapper.CANCEL_EXIT_CODE);
+        }
+    }
+
+    /**
+     * A template whose command takes a JDK which the user fills in, the JAR which the installer sets, and optional type
+     * definitions.
+     */
+    private static final class TemplateWithInputs {
+
+        private static final String COMMAND = "${input:javahome}/bin/java -jar ${input:installpath} \"--definitions=${input:definitions}\"";
+        private static final List<UserDefinedInput> INPUTS = List.of(
+                new UserDefinedInput("javahome", "Path to the JDK", false, false),
+                new UserDefinedInput("installpath", "Path to the camel-lsp-server JAR", false, true),
+                new UserDefinedInput("definitions", "Path to globalTypes.d.luau", true, false));
+
+        private static void setUp(@NotNull LanguageServerTemplate template) {
+            template.setProgramArgs(Map.of(ServerTemplate.DEFAULT_KEY, COMMAND));
+            template.setInputs(INPUTS);
+        }
+    }
+
+    /**
+     * Returns the table of the inputs of the dialog's command.
+     */
+    private static @NotNull InputsTablePanel inputs(@NotNull NewLanguageServerDialog dialog) {
+        return UIUtil.findComponentOfType((JComponent) top(dialog), InputsTablePanel.class);
+    }
+
+    /**
+     * Returns the top of the dialog's form: the topmost parent of its server name field, without a window.
+     */
+    private static @NotNull Component top(@NotNull NewLanguageServerDialog dialog) {
+        Component top = dialog.getPreferredFocusedComponent();
+        while (top.getParent() != null) {
+            top = top.getParent();
+        }
+        return top;
     }
 
     /**

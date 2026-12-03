@@ -16,6 +16,8 @@ import com.intellij.openapi.util.SystemInfo;
 import com.intellij.openapi.util.io.FileUtil;
 import com.intellij.util.EnvironmentUtil;
 import com.intellij.util.io.IdeUtilIoBundle;
+import com.redhat.devtools.lsp4ij.LanguageServerBundle;
+import com.redhat.devtools.lsp4ij.server.CannotStartProcessException;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -88,6 +90,111 @@ public class CommandUtilsTest {
                 "C:\\Users\\USERNAME\\A FOLDER WITH SPACE\\node_modules/.bin/typescript-language-server.cmd",
                 "--stdio"
         );
+    }
+
+    // The inputs of the command, which the user or the installer fills in (#2368)
+    private static final UserDefinedInput INSTALL_PATH = new UserDefinedInput("installpath", "Path to the camel-lsp-server JAR", false, true);
+    private static final UserDefinedInput JAVA_HOME = new UserDefinedInput("javahome", "Path to the JDK", false, false);
+    private static final UserDefinedInput DEFINITIONS = new UserDefinedInput("definitions", "Path to globalTypes.d.luau", true, false);
+    private static final UserDefinedInput DOCS = new UserDefinedInput("docs", "Path to en-us.json", true, false);
+    private static final List<UserDefinedInput> INPUTS = List.of(INSTALL_PATH, JAVA_HOME, DEFINITIONS, DOCS);
+
+    @Test
+    public void testAnInputIsReplacedWithItsValue() {
+        Assertions.assertEquals("java -jar /opt/camel/camel-lsp-server.jar --log=/tmp/camel.log",
+                CommandUtils.resolveInputs("java -jar ${input:installpath} --log=/tmp/camel.log", INPUTS,
+                        Map.of("installpath", "/opt/camel/camel-lsp-server.jar")));
+        // An input which the command takes twice, and a value with what a regular expression would take for a group
+        Assertions.assertEquals("C:\\jdk\\$1/bin/java -Djava.home=C:\\jdk\\$1",
+                CommandUtils.resolveInputs("${input:javahome}/bin/java -Djava.home=${input:javahome}", INPUTS,
+                        Map.of("javahome", "C:\\jdk\\$1")));
+    }
+
+    @Test
+    public void testAnArgumentWhichTakesAnEmptyOptionalInputIsLeftOut() {
+        String command = "luau-lsp lsp --definitions=${input:definitions} --docs=${input:docs}";
+
+        Assertions.assertEquals("luau-lsp lsp --docs=en-us.json",
+                CommandUtils.resolveInputs(command, INPUTS, Map.of("docs", "en-us.json")));
+        Assertions.assertEquals("luau-lsp lsp", CommandUtils.resolveInputs(command, INPUTS, Map.of()));
+        // Only spaces count as empty
+        Assertions.assertEquals("luau-lsp lsp", CommandUtils.resolveInputs(command, INPUTS, Map.of("definitions", "  ")));
+    }
+
+    @Test
+    public void testAnArgumentInQuotesWhichTakesAnEmptyOptionalInputIsLeftOutWithItsQuotes() {
+        String command = "\"/Users/Jane Doe/luau-lsp\" lsp \"--definitions=${input:definitions}\" \"--docs=${input:docs}\"";
+
+        String resolved = CommandUtils.resolveInputs(command, INPUTS, Map.of("docs", "/Users/Jane Doe/en-us.json"));
+
+        Assertions.assertEquals("\"/Users/Jane Doe/luau-lsp\" lsp \"--docs=/Users/Jane Doe/en-us.json\"", resolved);
+        // A value with a space stays one argument in the quotes
+        Assertions.assertEquals(List.of("/Users/Jane Doe/luau-lsp", "lsp", "--docs=/Users/Jane Doe/en-us.json"),
+                CommandUtils.createCommands(resolved));
+        // An argument in quotes with a space is left out whole
+        Assertions.assertEquals("luau-lsp lsp --strict",
+                CommandUtils.resolveInputs("luau-lsp lsp \"--definitions=C:/Program Files/Luau/${input:definitions}\" --strict",
+                        INPUTS, Map.of()));
+    }
+
+    @Test
+    public void testTheCommandKeepsItsSpacingWhenAnArgumentIsLeftOut() {
+        Assertions.assertEquals("  luau-lsp   lsp ",
+                CommandUtils.resolveInputs("  ${input:definitions} luau-lsp   lsp --docs=${input:docs} ", INPUTS, Map.of()));
+    }
+
+    @Test
+    public void testAValueKeepsItsMacrosForTheExpansionOfTheCommand() {
+        Assertions.assertEquals("luau-lsp lsp \"--definitions=$USER_HOME$/luau/globalTypes.d.luau\"",
+                CommandUtils.resolveInputs("luau-lsp lsp \"--definitions=${input:definitions}\"", INPUTS,
+                        Map.of("definitions", "$USER_HOME$/luau/globalTypes.d.luau")));
+    }
+
+    @Test
+    public void testACommandWithoutInputsStaysAsItIs() {
+        String command = "  node \"server.js\"   --stdio ";
+        Assertions.assertSame(command, CommandUtils.resolveInputs(command, List.of(), Map.of()));
+        // ${port} and ${instanceRoot} aren't inputs
+        Assertions.assertEquals("server --port=${port} ${instanceRoot}",
+                CommandUtils.resolveInputs("server --port=${port} ${instanceRoot}", INPUTS, Map.of()));
+    }
+
+    @Test
+    public void testAnEmptyRequiredInputRefusesTheStart() {
+        var refused = Assertions.assertThrows(CannotStartProcessException.class,
+                () -> CommandUtils.resolveInputs("${input:javahome}/bin/java -jar server.jar", INPUTS, Map.of("javahome", " ")));
+        Assertions.assertEquals(LanguageServerBundle.message("language.server.input.empty", JAVA_HOME.description()),
+                refused.getMessage());
+        Assertions.assertTrue(refused.getMessage().contains("Path to the JDK"), refused.getMessage());
+    }
+
+    @Test
+    public void testAnEmptyInputWhichTheInstallerSetsRefusesTheStart() {
+        var refused = Assertions.assertThrows(CannotStartProcessException.class,
+                () -> CommandUtils.resolveInputs("java -jar ${input:installpath}", INPUTS, Map.of()));
+        Assertions.assertEquals(LanguageServerBundle.message("language.server.input.empty.installer", INSTALL_PATH.description()),
+                refused.getMessage());
+    }
+
+    @Test
+    public void testAnInputWhichTheLanguageServerDoesNotHaveRefusesTheStart() {
+        var refused = Assertions.assertThrows(CannotStartProcessException.class,
+                () -> CommandUtils.resolveInputs("server --config=${input:config}", INPUTS, Map.of()));
+        Assertions.assertEquals(LanguageServerBundle.message("language.server.input.undeclared", "${input:config}"),
+                refused.getMessage());
+    }
+
+    @Test
+    public void testThePreviewKeepsTheInputsWhichCanNotBeReplaced() {
+        Assertions.assertEquals("java -jar ${input:installpath} --config=${input:config}",
+                CommandUtils.withInputs("java -jar ${input:installpath} --config=${input:config} --definitions=${input:definitions}",
+                        INPUTS, Map.of()));
+    }
+
+    @Test
+    public void testTheInputsWhichACommandTakes() {
+        Assertions.assertEquals(List.of("installpath", "definitions", ""),
+                List.copyOf(CommandUtils.getInputReferences("java -jar ${input:installpath} ${input:definitions} ${input:installpath} ${input:}")));
     }
 
     @Test
