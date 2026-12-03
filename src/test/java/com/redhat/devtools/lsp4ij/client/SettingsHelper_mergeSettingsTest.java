@@ -131,6 +131,15 @@ public class SettingsHelper_mergeSettingsTest {
     }
 
     @Test
+    void testAnEmptyObjectUnderADottedKeyReplacesAValueOfAnotherKind() {
+        JsonElement merged = SettingsHelper.mergeSettings(
+                SettingsHelper.parseJson("{\"server\": {\"options\": [\"default\"]}}", true),
+                SettingsHelper.parseJson("{\"server.options\": {}, \"server.mode\": \"release\"}", true));
+
+        assertEquals(json("{'server': {'options': {}, 'mode': 'release'}}"), merged);
+    }
+
+    @Test
     void testDottedKeysNotExpandedAreKeysOfTheirOwn() {
         JsonElement merged = SettingsHelper.mergeSettings(
                 SettingsHelper.parseJson("{\"server\": {\"mode\": \"debug\"}}", false),

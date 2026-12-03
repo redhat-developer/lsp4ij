@@ -15,6 +15,7 @@ package com.redhat.devtools.lsp4ij.client;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -113,6 +114,22 @@ public class SettingsHelper_parseJsonTest {
         assertTrue(result.isJsonObject());
         assertEquals("value", result.getAsJsonObject().get("plain").getAsString());
         assertTrue(result.getAsJsonObject().getAsJsonObject("deep").get("nest").getAsBoolean());
+    }
+
+    @Test
+    void testParseJsonWithExpandKeepsAnEmptyObject() {
+        JsonElement result = SettingsHelper.parseJson("{\"server.options\": {}, \"server.mode\": \"release\", \"a.b\": {}}", true);
+
+        assertEquals(JsonParser.parseString("{\"server\": {\"options\": {}, \"mode\": \"release\"}, \"a\": {\"b\": {}}}"), result);
+    }
+
+    @Test
+    void testParseJsonWithExpandKeepsTheKeysOfAnObjectWhichIsAlsoGivenEmpty() {
+        // An empty object before or after a dotted key which fills it
+        assertEquals(JsonParser.parseString("{\"server\": {\"mode\": \"release\"}}"),
+                SettingsHelper.parseJson("{\"server.mode\": \"release\", \"server\": {}}", true));
+        assertEquals(JsonParser.parseString("{\"server\": {\"mode\": \"release\"}}"),
+                SettingsHelper.parseJson("{\"server\": {}, \"server.mode\": \"release\"}", true));
     }
 
     @Test
