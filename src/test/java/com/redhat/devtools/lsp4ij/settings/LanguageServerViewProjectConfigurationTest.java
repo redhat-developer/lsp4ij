@@ -93,7 +93,9 @@ public class LanguageServerViewProjectConfigurationTest extends BasePlatformTest
     @Override
     protected void tearDown() throws Exception {
         try {
-            Disposer.dispose(view);
+            if (view != null) {
+                Disposer.dispose(view);
+            }
             // The light project outlives the test
             var state = ProjectLanguageServerSettings.getInstance(getProject()).getState();
             if (state != null) {
@@ -182,22 +184,24 @@ public class LanguageServerViewProjectConfigurationTest extends BasePlatformTest
         SchemaBackedJsonTextField projectEditor = editorWithText(editors, PROJECT_CONFIGURATION);
         JRadioButton allProjects = radioButton(page, "language.server.configuration.scope.all.projects");
         JRadioButton thisProject = radioButton(page, "language.server.configuration.scope.this.project");
-        JLabel hint = hint(page);
+        String overridden = LanguageServerBundle.message("language.server.configuration.scope.all.projects.overridden");
+        // With "All projects", the hint tells that this project has its own configuration
+        JLabel hint = labelWithText(page, overridden);
 
         assertTrue(allProjects.isSelected());
         assertTrue(allProjectsEditor.isVisible());
         assertFalse(projectEditor.isVisible());
-        assertFalse(hint.isVisible());
 
-        thisProject.doClick();
+        thisProject.setSelected(true);
         assertTrue(projectEditor.isVisible());
         assertFalse(allProjectsEditor.isVisible());
         assertTrue(hint.isVisible());
+        assertEquals(LanguageServerBundle.message("language.server.configuration.scope.this.project.hint"), hint.getText());
 
-        allProjects.doClick();
+        allProjects.setSelected(true);
         assertTrue(allProjectsEditor.isVisible());
         assertFalse(projectEditor.isVisible());
-        assertFalse(hint.isVisible());
+        assertEquals(overridden, hint.getText());
     }
 
     public void testTheJsonSchemaAppliesToBothEditors() throws IOException {
@@ -207,26 +211,33 @@ public class LanguageServerViewProjectConfigurationTest extends BasePlatformTest
                 SchemaBackedJsonTextField.class);
         assertEquals(2, editors.size());
         var providers = LSPServerConfigurationJsonSchemaManager.getInstance(getProject()).getProviders();
-        Pattern providerFile = Pattern.compile("lsp\\.server\\.(\\d+)\\.json");
         Set<Integer> indexes = new HashSet<>();
         for (SchemaBackedJsonTextField editor : editors) {
-            var file = LSPIJUtils.getFile(editor.getDocument());
-            assertNotNull(file);
-            Matcher matcher = providerFile.matcher(file.getName());
-            assertTrue("The editor has the file of a JSON Schema provider: " + file.getName(), matcher.matches());
-            int index = Integer.parseInt(matcher.group(1));
+            int index = schemaIndexOf(editor);
             indexes.add(index);
             assertEquals(SCHEMA, VfsUtilCore.loadText(providers.get(index).getSchemaFile()));
         }
         assertEquals("each editor has a provider of its own", 2, indexes.size());
     }
 
+    /**
+     * Returns the index of the JSON Schema provider whose file the given editor has.
+     */
+    private static int schemaIndexOf(@NotNull SchemaBackedJsonTextField editor) {
+        var file = LSPIJUtils.getFile(editor.getDocument());
+        assertNotNull(file);
+        Matcher matcher = Pattern.compile("lsp\\.server\\.(\\d+)\\.json").matcher(file.getName());
+        assertTrue("The editor has the file of a JSON Schema provider: " + file.getName(), matcher.matches());
+        return Integer.parseInt(matcher.group(1));
+    }
+
     public void testTheDefaultProjectHasNoProjectConfiguration() throws ConfigurationException {
         Project defaultProject = ProjectManager.getInstance().getDefaultProject();
-        // Not edited by its page, as a hand edit of its settings can leave it
-        setStoredProjectConfiguration(defaultProject, PROJECT_CONFIGURATION);
-        var defaultView = new LanguageServerView(definition, null, false, defaultProject);
+        LanguageServerView defaultView = null;
         try {
+            // Not edited by its page, as a hand edit of its settings can leave it
+            setStoredProjectConfiguration(defaultProject, PROJECT_CONFIGURATION);
+            defaultView = new LanguageServerView(definition, null, false, defaultProject);
             defaultView.reset();
             JComponent page = defaultView.getComponent();
             assertEmpty(UIUtil.findComponentsOfType(page, JRadioButton.class).stream()
@@ -242,7 +253,9 @@ public class LanguageServerViewProjectConfigurationTest extends BasePlatformTest
             assertEquals("Apply keeps what the page doesn't show", PROJECT_CONFIGURATION,
                     storedProjectConfiguration(defaultProject));
         } finally {
-            Disposer.dispose(defaultView);
+            if (defaultView != null) {
+                Disposer.dispose(defaultView);
+            }
             var state = ProjectLanguageServerSettings.getInstance(defaultProject).getState();
             if (state != null) {
                 state.myState.remove(definition.getId());
@@ -250,17 +263,83 @@ public class LanguageServerViewProjectConfigurationTest extends BasePlatformTest
         }
     }
 
-    public void testTheErrorReportingActionsKeepTheProjectConfiguration() {
-        setStoredProjectConfiguration(getProject(), PROJECT_CONFIGURATION);
+    public void testTheErrorReportingActionsKeepEveryOtherSetting() {
+        var stored = new LanguageServerSettings.LanguageServerDefinitionSettings();
+        stored.setConfigurationContent(PROJECT_CONFIGURATION);
+        stored.setDebugPort("5005");
+        stored.setDebugSuspend(true);
+        stored.setServerTrace(ServerTrace.verbose);
+        stored.setErrorReportingKind(ErrorReportingKind.as_notification);
+        stored.setWorkspaceFolderStrategyConfiguration("{\"rootType\": \"SOURCE_ROOTS\"}");
+        ProjectLanguageServerSettings.getInstance(getProject()).updateSettings(definition.getId(), stored.copy(), false);
         var event = TestActionEvent.createTestEvent(SimpleDataContext.getProjectContext(getProject()));
 
         new DisableLanguageServerErrorAction(notification(), definition, getProject()).actionPerformed(event);
-        assertEquals(ErrorReportingKind.none, storedProjectSettings(getProject()).getErrorReportingKind());
-        assertEquals(PROJECT_CONFIGURATION, storedProjectConfiguration(getProject()));
+        stored.setErrorReportingKind(ErrorReportingKind.none);
+        ProjectLanguageServerSettingsTest.assertSameFields(stored, storedProjectSettings(getProject()));
 
         new ReportErrorInLogAction(notification(), definition, getProject()).actionPerformed(event);
-        assertEquals(ErrorReportingKind.in_log, storedProjectSettings(getProject()).getErrorReportingKind());
-        assertEquals(PROJECT_CONFIGURATION, storedProjectConfiguration(getProject()));
+        stored.setErrorReportingKind(ErrorReportingKind.in_log);
+        ProjectLanguageServerSettingsTest.assertSameFields(stored, storedProjectSettings(getProject()));
+    }
+
+    public void testApplyRefusesAProjectConfigurationWhichIsNotAJsonObject() {
+        setStoredProjectConfiguration(getProject(), PROJECT_CONFIGURATION);
+        view.reset();
+        String expected = LanguageServerBundle.message("language.server.validation.json.projectConfiguration.object");
+        for (String value : List.of("null", "[{\"server\": {}}]", "1", "\"text\"", "foo", "// off\nnull")) {
+            view.setProjectConfigurationContent(value);
+            assertEquals(value, expected, applyError());
+            assertEquals(PROJECT_CONFIGURATION, storedProjectConfiguration(getProject()));
+        }
+    }
+
+    public void testAProjectConfigurationWithCommentsOnlyIsSavedAndIsNone() throws ConfigurationException {
+        for (String comments : List.of("// {\"server\": {\"mode\": \"release\"}}", "/* off */", "# off")) {
+            view.setProjectConfigurationContent(comments);
+            view.apply();
+            assertEquals("kept as typed", comments, storedProjectConfiguration(getProject()));
+            assertNull("no configuration", ProjectLanguageServerSettings.getInstance(getProject())
+                    .getLanguageServerConfiguration(definition.getId(), getProject(), true));
+            assertFalse(view.isModified());
+        }
+    }
+
+    public void testAllProjectsTellsWhenThisProjectHasItsOwnConfiguration() {
+        setStoredProjectConfiguration(getProject(), PROJECT_CONFIGURATION);
+        view.reset();
+        JComponent page = view.getComponent();
+        String overridden = LanguageServerBundle.message("language.server.configuration.scope.all.projects.overridden");
+        assertTrue(radioButton(page, "language.server.configuration.scope.all.projects").isSelected());
+
+        JLabel hint = labelWithText(page, overridden);
+        assertTrue(hint.isVisible());
+        view.setProjectConfigurationContent("// none");
+        assertFalse("comments only are no configuration", hint.isVisible());
+        view.setProjectConfigurationContent("");
+        assertFalse(hint.isVisible());
+        view.setProjectConfigurationContent(PROJECT_CONFIGURATION);
+        assertTrue(hint.isVisible());
+        assertEquals(overridden, hint.getText());
+
+        radioButton(page, "language.server.configuration.scope.this.project").setSelected(true);
+        assertTrue(hint.isVisible());
+        assertEquals(LanguageServerBundle.message("language.server.configuration.scope.this.project.hint"), hint.getText());
+    }
+
+    public void testTheJsonSchemaSlotsAreReleasedWhenTheViewIsDisposed() {
+        view.setConfigurationSchemaContent(SCHEMA);
+        var providers = LSPServerConfigurationJsonSchemaManager.getInstance(getProject()).getProviders();
+        List<Integer> indexes = UIUtil.findComponentsOfType(view.getComponent(), SchemaBackedJsonTextField.class).stream()
+                .map(LanguageServerViewProjectConfigurationTest::schemaIndexOf)
+                .toList();
+        assertSize(2, indexes);
+        indexes.forEach(index -> assertFalse(providers.get(index).isUnused()));
+
+        Disposer.dispose(view);
+        view = null;
+
+        indexes.forEach(index -> assertTrue("slot " + index + " is released", providers.get(index).isUnused()));
     }
 
     public void testApplySavesTheProjectConfigurationWithItsMacrosInTheSharedSettingsOfTheProject() throws Exception {
@@ -362,8 +441,7 @@ public class LanguageServerViewProjectConfigurationTest extends BasePlatformTest
                 .orElseThrow(() -> new AssertionError("The page has no radio button " + text));
     }
 
-    private static @NotNull JLabel hint(@NotNull JComponent page) {
-        String text = LanguageServerBundle.message("language.server.configuration.scope.this.project.hint");
+    private static @NotNull JLabel labelWithText(@NotNull JComponent page, @NotNull String text) {
         return UIUtil.findComponentsOfType(page, JLabel.class).stream()
                 .filter(label -> text.equals(label.getText()))
                 .findFirst()

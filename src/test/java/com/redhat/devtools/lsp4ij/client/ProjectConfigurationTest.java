@@ -15,6 +15,7 @@ import com.google.gson.JsonPrimitive;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.fileEditor.FileEditorManager;
+import com.intellij.openapi.options.ConfigurationException;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.io.FileUtil;
@@ -22,6 +23,7 @@ import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiFile;
 import com.intellij.psi.PsiManager;
 import com.intellij.testFramework.PlatformTestUtil;
+import com.intellij.util.xmlb.XmlSerializer;
 import com.redhat.devtools.lsp4ij.LanguageServerItem;
 import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
@@ -42,11 +44,11 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.nio.file.Path;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
 
 /**
  * The configuration of a language server for one project, merged over its configuration for all projects (#2305), is
@@ -73,6 +75,16 @@ public class ProjectConfigurationTest extends LSPCodeInsightFixtureTestCase {
             {
               "server": {"mode": "release", "paths": ["c"], "log": {"level": "info", "file": "server.log"}},
               "global": {"only": true}
+            }""";
+
+    private static final String OTHER_GLOBAL_CONFIGURATION = """
+            {
+              "server": {"mode": "debug", "paths": ["z"], "port": 1}
+            }""";
+
+    private static final String MERGED_OVER_OTHER_GLOBAL_CONFIGURATION = """
+            {
+              "server": {"mode": "release", "paths": ["c"], "port": 1, "log": {"file": "server.log"}}
             }""";
 
     // A mock language server for each project, which tells what the language server of each project receives
@@ -156,9 +168,9 @@ public class ProjectConfigurationTest extends LSPCodeInsightFixtureTestCase {
         setProjectConfiguration(project, PROJECT_CONFIGURATION);
         assertEquals("the configuration of the project is read", json(MERGED_CONFIGURATION), client.createSettings());
 
-        for (String none : Arrays.asList(null, "", " \n ")) {
+        for (String none : List.of("", " \n ", "// {\"server\": {}}", "/* off */", "# off")) {
             setProjectConfiguration(project, none);
-            assertEquals("an empty configuration of the project is none: " + none,
+            assertEquals("a configuration of the project without a JSON value is none: " + none,
                     json(GLOBAL_CONFIGURATION), client.createSettings());
         }
         // As an invalid configuration of all projects is left out, so is one of the project, as a hand edit of its
@@ -197,20 +209,141 @@ public class ProjectConfigurationTest extends LSPCodeInsightFixtureTestCase {
         assertEquals("merged over the global configuration", new JsonPrimitive("debug"), server.get("mode"));
     }
 
-    public void testAProjectConfigurationOfNullSendsEmptySettings() {
+    public void testAProjectConfigurationWhichIsNotAnObjectIsLeftOut() {
+        Project project = myFixture.getProject();
+        var client = startInThisProject().getLanguageClient();
+
+        for (String value : List.of("null", "[{\"server\": {}}]", "\"text\"", "1")) {
+            setProjectConfiguration(project, value);
+            assertEquals("only an object is merged: " + value, json(GLOBAL_CONFIGURATION), client.createSettings());
+        }
+    }
+
+    public void testAGlobalConfigurationWithoutAnObjectSendsEmptySettings() {
         Project project = myFixture.getProject();
         var wrapper = startInThisProject();
         var changes = configurationChanges(project);
         int sent = changes.size();
-        // null replaces the configuration of all projects, as any value other than an object does
-        setProjectConfiguration(project, "null");
-        assertEquals(JsonNull.INSTANCE, wrapper.getLanguageClient().createSettings());
 
-        wrapper.getLanguageClient().triggerChangeConfiguration();
+        for (String none : List.of("null", "// no configuration")) {
+            globalSettings().setConfigurationContent(none);
+            assertEquals(none, JsonNull.INSTANCE, wrapper.getLanguageClient().createSettings());
+            wrapper.getLanguageClient().triggerChangeConfiguration();
+        }
 
         JsonObject marker = awaitTheNotificationsSentSoFar(wrapper, changes);
         assertEquals("the notification must have its settings, which LSP requires",
-                List.of(new JsonObject(), marker), settingsSentSince(changes, sent));
+                List.of(new JsonObject(), new JsonObject(), marker), settingsSentSince(changes, sent));
+    }
+
+    public void testAProjectConfigurationWithoutAUsableGlobalOneIsSentAlone() {
+        Project project = myFixture.getProject();
+        var client = startInThisProject().getLanguageClient();
+        setProjectConfiguration(project, PROJECT_CONFIGURATION);
+
+        for (String unusable : List.of("", "{invalid")) {
+            globalSettings().setConfigurationContent(unusable);
+            assertEquals(unusable, json(PROJECT_CONFIGURATION), client.createSettings());
+        }
+        // Without settings for all projects, the Expand check box is checked: the dotted keys are expanded
+        var globalState = GlobalLanguageServerSettings.getInstance().getState();
+        assertNotNull(globalState);
+        globalState.myState.remove(definition.getId());
+        setProjectConfiguration(project, "{\"server.mode\": \"release\"}");
+        assertEquals(json("{\"server\": {\"mode\": \"release\"}}"), client.createSettings());
+    }
+
+    public void testEachCallOfCreateSettingsReturnsANewTree() {
+        Project project = myFixture.getProject();
+        var client = startInThisProject().getLanguageClient();
+
+        for (String projectConfiguration : List.of("", PROJECT_CONFIGURATION)) {
+            setProjectConfiguration(project, projectConfiguration);
+            var first = (JsonObject) client.createSettings();
+            JsonObject expected = first.deepCopy();
+            // The caller owns the settings, as a client which overrides createSettings() and changes them
+            first.getAsJsonObject("server").addProperty("mode", "changed");
+            first.getAsJsonObject("server").getAsJsonArray("paths").add("changed");
+            assertEquals(projectConfiguration, expected, client.createSettings());
+        }
+    }
+
+    public void testApplyOfAStoredProjectConfigurationSendsItsChangesOnly() {
+        Project project = myFixture.getProject();
+        setProjectConfiguration(project, PROJECT_CONFIGURATION);
+        var wrapper = startInThisProject();
+        var changes = configurationChanges(project);
+        assertEquals(json(MERGED_CONFIGURATION), changes.get(changes.size() - 1).getSettings());
+
+        JsonObject changed = json(GLOBAL_CONFIGURATION).getAsJsonObject();
+        changed.getAsJsonObject("server").addProperty("mode", "test");
+        assertEquals("a change of the configuration of the project", List.of(changed),
+                applyAndCollect(project, wrapper, view -> view.setProjectConfigurationContent("{\"server\": {\"mode\": \"test\"}}")));
+        assertEquals("a cleared configuration of the project", List.of(json(GLOBAL_CONFIGURATION)),
+                applyAndCollect(project, wrapper, view -> view.setProjectConfigurationContent("")));
+        assertEquals("nothing changed", List.of(),
+                applyAndCollect(project, wrapper, view -> { }));
+    }
+
+    public void testOneApplyOfBothConfigurationsSendsOneNotification() {
+        Project project = myFixture.getProject();
+        var wrapper = startInThisProject();
+
+        List<Object> sent = applyAndCollect(project, wrapper, view -> {
+            view.setConfigurationContent(OTHER_GLOBAL_CONFIGURATION);
+            view.setProjectConfigurationContent(PROJECT_CONFIGURATION);
+        });
+
+        assertEquals(List.of(json(MERGED_OVER_OTHER_GLOBAL_CONFIGURATION)), sent);
+    }
+
+    public void testApplyOfExpandAloneSendsTheConfigurationAgain() {
+        Project project = myFixture.getProject();
+        setProjectConfiguration(project, "{\"server.mode\": \"release\"}");
+        var wrapper = startInThisProject();
+
+        List<Object> sent = applyAndCollect(project, wrapper, view -> view.setExpandConfiguration(false));
+
+        JsonObject notExpanded = json(GLOBAL_CONFIGURATION).getAsJsonObject();
+        notExpanded.addProperty("server.mode", "release");
+        assertEquals(List.of(notExpanded), sent);
+    }
+
+    public void testALoadOfTheSharedFileTellsTheLanguageServerOfTheProject() {
+        Project project = myFixture.getProject();
+        var wrapper = startInThisProject();
+        var changes = configurationChanges(project);
+        int sent = changes.size();
+        var store = ProjectLanguageServerSettings.getInstance(project);
+        // The state which the storage loads after a pull from version control which changed the file
+        var state = XmlSerializer.deserialize(XmlSerializer.serialize(store.getState()), LanguageServerSettings.MyState.class);
+        var settings = new LanguageServerSettings.LanguageServerDefinitionSettings();
+        settings.setConfigurationContent(PROJECT_CONFIGURATION);
+        state.myState.put(definition.getId(), settings);
+
+        store.loadState(state);
+
+        PlatformTestUtil.waitWithEventsDispatching("the language server must be told",
+                () -> changes.size() > sent, IN_MEMORY_TIMEOUT_SECONDS);
+        JsonObject marker = awaitTheNotificationsSentSoFar(wrapper, changes);
+        assertEquals(List.of(json(MERGED_CONFIGURATION), marker), settingsSentSince(changes, sent));
+    }
+
+    public void testAChangeOfTheGlobalConfigurationTellsEveryProject() throws Exception {
+        Project project = myFixture.getProject();
+        setProjectConfiguration(project, PROJECT_CONFIGURATION);
+        var wrapper = startInThisProject();
+        var other = startInOtherProject();
+        var otherChanges = configurationChanges(other.project());
+        int otherSent = otherChanges.size();
+
+        List<Object> sent = applyAndCollect(project, wrapper, view -> view.setConfigurationContent(OTHER_GLOBAL_CONFIGURATION));
+
+        assertEquals("this project gets its own configuration merged over the new one",
+                List.of(json(MERGED_OVER_OTHER_GLOBAL_CONFIGURATION)), sent);
+        JsonObject otherMarker = awaitTheNotificationsSentSoFar(other.wrapper(), otherChanges);
+        assertEquals("the other project gets the new one", List.of(json(OTHER_GLOBAL_CONFIGURATION), otherMarker),
+                settingsSentSince(otherChanges, otherSent));
     }
 
     public void testAWorkspaceConfigurationRequestGetsTheMergedSection() {
@@ -234,12 +367,9 @@ public class ProjectConfigurationTest extends LSPCodeInsightFixtureTestCase {
     public void testApplyOfTheProjectConfigurationTellsTheLanguageServerOfThisProjectOnly() throws Exception {
         Project project = myFixture.getProject();
         var wrapper = startInThisProject();
-        otherProjectLifetime = Disposer.newDisposable();
-        Project otherProject = PlatformTestUtil.loadAndOpenProject(
-                FileUtil.createTempDirectory("otherProject", null, true).toPath(), otherProjectLifetime);
-        VirtualFile otherFile = myFixture.getTempDirFixture().createFile("other" + FILE_PATTERN.substring(1), "");
-        FileEditorManager.getInstance(otherProject).openFile(otherFile, true);
-        var otherWrapper = start(otherProject, otherFile);
+        var other = startInOtherProject();
+        Project otherProject = other.project();
+        var otherWrapper = other.wrapper();
         var changes = configurationChanges(project);
         var otherChanges = configurationChanges(otherProject);
         int sent = changes.size();
@@ -262,11 +392,56 @@ public class ProjectConfigurationTest extends LSPCodeInsightFixtureTestCase {
         JsonObject otherMarker = awaitTheNotificationsSentSoFar(otherWrapper, otherChanges);
         assertEquals("the language server of the other project must not be told",
                 List.of(otherMarker), settingsSentSince(otherChanges, otherSent));
+        // Its start would have sent it the configuration too
+        assertEquals("the language server of the other project must not have started again", 1,
+                servers.get(otherProject).getRemoteProxies().size());
         assertEquals(json(GLOBAL_CONFIGURATION), otherWrapper.getLanguageClient().createSettings());
     }
 
+    private record StartedServer(@NotNull Project project, @NotNull LanguageServerWrapper wrapper) {
+    }
+
+    /**
+     * Opens another project, and starts the test server there for a file opened in it.
+     */
+    private @NotNull StartedServer startInOtherProject() throws Exception {
+        otherProjectLifetime = Disposer.newDisposable();
+        Project otherProject = PlatformTestUtil.loadAndOpenProject(
+                FileUtil.createTempDirectory("otherProject", null, true).toPath(), otherProjectLifetime);
+        VirtualFile otherFile = myFixture.getTempDirFixture().createFile("other" + FILE_PATTERN.substring(1), "");
+        FileEditorManager.getInstance(otherProject).openFile(otherFile, true);
+        return new StartedServer(otherProject, start(otherProject, otherFile));
+    }
+
+    /**
+     * Applies the settings page of the test server in the given project, once the given edit has changed it, and
+     * returns the settings which the given language server was sent since, the marker which follows them left out.
+     */
+    private @NotNull List<Object> applyAndCollect(@NotNull Project project,
+                                                  @NotNull LanguageServerWrapper wrapper,
+                                                  @NotNull Consumer<LanguageServerView> edit) {
+        var changes = configurationChanges(project);
+        int sent = changes.size();
+        var view = new LanguageServerView(definition, null, false, project);
+        try {
+            view.reset();
+            edit.accept(view);
+            view.apply();
+        } catch (ConfigurationException e) {
+            throw new AssertionError(e);
+        } finally {
+            Disposer.dispose(view);
+        }
+        JsonObject marker = awaitTheNotificationsSentSoFar(wrapper, changes);
+        List<Object> settings = settingsSentSince(changes, sent);
+        assertEquals(marker, settings.get(settings.size() - 1));
+        return settings.subList(0, settings.size() - 1);
+    }
+
     private static @NotNull List<Object> settingsSentSince(@NotNull List<DidChangeConfigurationParams> changes, int sent) {
-        return changes.subList(sent, changes.size()).stream()
+        // A copy: a late notification changes the list
+        List<DidChangeConfigurationParams> received = List.copyOf(changes);
+        return received.subList(sent, received.size()).stream()
                 .map(DidChangeConfigurationParams::getSettings)
                 .toList();
     }

@@ -499,11 +499,11 @@ public class LanguageServerView implements Disposable {
             projectSettings.setDebugPort(storedSettings.getDebugPort());
             projectSettings.setDebugSuspend(storedSettings.isDebugSuspend());
         }
-        // The configuration of the project, which a page without its editor, as the page of the default project, keeps as
-        // it is stored
-        projectSettings.setConfigurationContent(languageServerPanel.getProjectConfigurationContent() != null
-                ? getProjectConfigurationContent()
-                : storedSettings != null ? storedSettings.getConfigurationContent() : null);
+        // The configuration of the project: an empty one clears it, and a page without its editor, as the page of the
+        // default project, keeps it with null
+        if (languageServerPanel.getProjectConfigurationContent() != null) {
+            projectSettings.setConfigurationContent(Objects.requireNonNullElse(getProjectConfigurationContent(), ""));
+        }
 
         // Update contribute settings
         GlobalLanguageServerSettings.LanguageServerDefinitionSettings globalSettings = new GlobalLanguageServerSettings.LanguageServerDefinitionSettings();
@@ -555,7 +555,7 @@ public class LanguageServerView implements Disposable {
                     // Settings has changed, fire the event
                     ProjectLanguageServerSettings
                             .getInstance(project)
-                            .handleChanged(projectSettingsChangedEvent);
+                            .handleChanged(withoutConfigurationToldBy(projectSettingsChangedEvent, globalSettingsChangedEvent));
                 }
                 if (globalSettingsChangedEvent != null) {
                     // Settings has changed, fire the event
@@ -571,6 +571,36 @@ public class LanguageServerView implements Disposable {
                 applyEnablement(true, enabledInAllProjects, enabledInThisProject);
             }
         }
+    }
+
+    /**
+     * Returns the given event of the settings of the project, without its change of the configuration if the given
+     * event of the settings of all projects tells it: the language servers of this project listen to both, and the
+     * settings which they are sent merge both configurations, so that they are sent once.
+     *
+     * @param projectEvent the event of the settings of the project.
+     * @param globalEvent  the event of the settings of all projects, or null if they didn't change.
+     * @return the event of the settings of the project to fire.
+     */
+    private static @NotNull LanguageServerSettingsListener.LanguageServerSettingsChangedEvent withoutConfigurationToldBy(
+            @NotNull LanguageServerSettingsListener.LanguageServerSettingsChangedEvent projectEvent,
+            @Nullable LanguageServerSettingsListener.LanguageServerSettingsChangedEvent globalEvent) {
+        if (!projectEvent.configurationContentChanged() || globalEvent == null
+                || !(globalEvent.configurationContentChanged() || globalEvent.expandConfigurationChanged())) {
+            return projectEvent;
+        }
+        return new LanguageServerSettingsListener.LanguageServerSettingsChangedEvent(projectEvent.languageServerId(),
+                projectEvent.settings(),
+                false,
+                projectEvent.expandConfigurationChanged(),
+                projectEvent.configurationSchemaContentChanged(),
+                projectEvent.initializationOptionsContentChanged(),
+                projectEvent.experimentalContentChanged(),
+                projectEvent.debugPortChanged(),
+                projectEvent.debugSuspendChanged(),
+                projectEvent.errorReportingKindChanged(),
+                projectEvent.serverTraceChanged(),
+                projectEvent.workspaceFolderStrategyConfigurationChanged());
     }
 
     /**

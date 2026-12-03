@@ -50,8 +50,8 @@ public class SettingsLanguageListener implements LanguageServerSettingsListener 
                 // restart all started language servers
                 // which matches the server definition.
                 restartLanguageServer();
-            } else if (event.configurationContentChanged()) {
-                // Case 2: configuration has changed:
+            } else if (event.configurationContentChanged() || event.expandConfigurationChanged()) {
+                // Case 2: configuration has changed, or whether its dotted keys are expanded:
                 // Try to get the user defined configuration and
                 // push it with 'workspaceService/didChangeConfiguration' to the all started language servers
                 // which matches the server definition.

@@ -42,13 +42,10 @@ public class DisableLanguageServerErrorAction extends AnAction {
     @Override
     public void actionPerformed(@NotNull AnActionEvent e) {
         ProjectLanguageServerSettings manager = ProjectLanguageServerSettings.getInstance(project);
-        var settings = new ProjectLanguageServerSettings.LanguageServerDefinitionSettings()
-                .setErrorReportingKind(ErrorReportingKind.none);
-        // updateSettings takes the configuration of the new settings too: without it, that of the project is cleared
+        // From a copy of the stored settings: updateSettings takes some of their fields as given, as Suspend
         var existing = manager.getLanguageServerSettings(languageServerDefinition.getId());
-        if (existing != null) {
-            settings.setConfigurationContent(existing.getConfigurationContent());
-        }
+        var settings = existing != null ? existing.copy() : new ProjectLanguageServerSettings.LanguageServerDefinitionSettings();
+        settings.setErrorReportingKind(ErrorReportingKind.none);
         manager.updateSettings(languageServerDefinition.getId(), settings);
         notification.expire();
     }
