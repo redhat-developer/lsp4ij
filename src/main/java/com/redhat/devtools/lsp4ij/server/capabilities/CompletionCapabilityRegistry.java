@@ -90,20 +90,33 @@ public class CompletionCapabilityRegistry extends TextDocumentServerCapabilityRe
                                                           String charTyped) {
         return super.isSupported(file,
                 sc -> isCompletionTriggerCharactersSupported(sc, charTyped),
-                o -> isMatchTriggerCharacters(o.getTriggerCharacters(), charTyped));
+                o -> contains(o.getTriggerCharacters(), charTyped));
+    }
+
+    /**
+     * Returns true if the given character is one of the {@code allCommitCharacters} of the language server, which
+     * commit the completion items that have no commit characters of their own, and false otherwise.
+     *
+     * @param file      the file.
+     * @param charTyped the current typed character.
+     * @return true if the given character commits all completion items of the language server and false otherwise.
+     */
+    public boolean isAllCommitCharacter(@NotNull PsiFile file,
+                                        @NotNull String charTyped) {
+        return super.isSupported(file,
+                sc -> sc.getCompletionProvider() != null
+                        && contains(sc.getCompletionProvider().getAllCommitCharacters(), charTyped),
+                o -> contains(o.getAllCommitCharacters(), charTyped));
     }
 
     private static boolean isCompletionTriggerCharactersSupported(@Nullable ServerCapabilities serverCapabilities,
                                                                   String charTyped) {
         var triggerCharacters = serverCapabilities.getCompletionProvider() != null ? serverCapabilities.getCompletionProvider().getTriggerCharacters() : null;
-        return isMatchTriggerCharacters(triggerCharacters, charTyped);
+        return contains(triggerCharacters, charTyped);
     }
 
-    private static boolean isMatchTriggerCharacters(@Nullable List<String> characters,
-                                                    @NotNull String charTyped) {
-        if (characters == null || characters.isEmpty()) {
-            return false;
-        }
-        return characters.contains(charTyped);
+    private static boolean contains(@Nullable List<String> characters,
+                                    @NotNull String charTyped) {
+        return characters != null && characters.contains(charTyped);
     }
 }

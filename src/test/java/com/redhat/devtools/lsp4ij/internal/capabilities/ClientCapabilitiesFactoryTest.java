@@ -62,8 +62,9 @@ class ClientCapabilitiesFactoryTest {
         assertEquals(Arrays.asList(CompletionItemKind.values()), completion.getCompletionItemKind().getValueSet());
         assertEquals(25, completion.getCompletionItemKind().getValueSet().size());
         assertTrue(completion.getContextSupport());
-        assertEquals(List.of("editRange", "insertTextFormat", "insertTextMode", "data"),
+        assertEquals(List.of("editRange", "insertTextFormat", "insertTextMode", "data", "commitCharacters"),
                 completion.getCompletionList().getItemDefaults());
+        assertTrue(completion.getCompletionItem().getCommitCharactersSupport());
     }
 
     @Test
