@@ -18,7 +18,6 @@ import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import org.eclipse.lsp4j.FileSystemWatcher;
 import org.eclipse.lsp4j.RelativePattern;
 import org.eclipse.lsp4j.WatchKind;
-import org.eclipse.lsp4j.WorkspaceFolder;
 import org.eclipse.lsp4j.jsonrpc.messages.Either;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -167,44 +166,12 @@ public class FileSystemWatcherManager implements Disposable {
             } else {
                 RelativePattern relativePattern = globPattern.getRight();
                 if (relativePattern != null) {
-                    // Implement relative pattern like glob string pattern
-                    // by waiting for finding a concrete use case.
-                    String pattern = relativePattern.getPattern();
-                    if (StringUtils.isBlank(pattern)) {
-                        // Invalid pattern, ignore the watcher
-                        return null;
-                    }
-                    Path relativeBasePath = getRelativeBasePath(relativePattern.getBaseUri());
-                    if (relativeBasePath == null) {
-                        // Invalid baseUri, ignore the watcher
-                        return null;
-                    }
-                    return new PathPatternMatcher(pattern, relativeBasePath);
+                    // A blank pattern or an invalid baseUri ignores the watcher
+                    return PathPatternMatcher.fromRelativePattern(relativePattern);
                 }
             }
         }
         return null;
-    }
-
-    private static @Nullable Path getRelativeBasePath(@Nullable Either<WorkspaceFolder, String> baseUri) {
-        if (baseUri == null) {
-            return null;
-        }
-        String baseDir = null;
-        if (baseUri.isRight()) {
-            baseDir = baseUri.getRight();
-        } else if (baseUri.isLeft()) {
-            var workspaceFolder = baseUri.getLeft();
-            baseDir = workspaceFolder != null ? workspaceFolder.getUri() : null;
-        }
-        if (StringUtils.isBlank(baseDir)) {
-            return null;
-        }
-        try {
-            return Paths.get(URI.create(baseDir));
-        } catch(Exception e) {
-            return null;
-        }
     }
 
     /**
@@ -311,7 +278,7 @@ public class FileSystemWatcherManager implements Disposable {
                 continue;
             }
             String pattern = glob.isLeft() ? glob.getLeft() : glob.getRight().getPattern();
-            Path relativeBase = glob.isRight() ? getRelativeBasePath(glob.getRight().getBaseUri()) : projectPath;
+            Path relativeBase = glob.isRight() ? PathPatternMatcher.toBasePath(glob.getRight().getBaseUri()) : projectPath;
             if (StringUtils.isBlank(pattern) || glob.isRight() && relativeBase == null) {
                 continue;
             }
