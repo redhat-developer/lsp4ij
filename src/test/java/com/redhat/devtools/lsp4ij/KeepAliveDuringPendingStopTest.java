@@ -589,6 +589,10 @@ public class KeepAliveDuringPendingStopTest extends UsefulTestCase {
             definition.statusChanges.clear();
             restarted = wrapper.getInitializedServer();
             assertTrue("Expected reconnection in progress", reconnectionsCount(wrapper) > 0);
+            // The restart disconnects the open document before it connects it again: until then, the open document
+            // keeps the server alive, and the stop that fires isn't asked for at all, as on a slow machine
+            PlatformTestUtil.waitWithEventsDispatching("the restart must disconnect the open document",
+                    () -> wrapper.getOpenedDocuments().isEmpty(), 10);
 
             startStopTimer(wrapper);
             assertNotNull(wrapper.getPendingStopAt());
