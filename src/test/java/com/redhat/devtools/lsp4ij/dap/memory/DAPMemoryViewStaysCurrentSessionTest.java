@@ -472,6 +472,28 @@ public class DAPMemoryViewStaysCurrentSessionTest extends DAPMemorySessionTestCa
         assertEquals(DAPBundle.message("dap.memory.running"), editor.getStatusText());
     }
 
+    public void testAMemoryReferenceAskedForAgainWhichDoesNotReadIsAskedForAgainAtTheNextStop() throws Exception {
+        debug(true, true);
+        server.referencesPerStop();
+        var editor = openView("buf@1", variable("buf").getExpression());
+        var file = (DAPMemoryFile) editor.getFile();
+        var model = editor.getModel();
+        // At the next stop, the memory reference of that stop doesn't read either
+        server.unmap();
+        server.step(BUF + 7, new byte[]{'W'});
+        await("the memory reference of the stop", () -> "buf@2".equals(file.getMemoryReference()));
+        await("the lost memory", () -> DAPBundle.message("dap.memory.reference.lost").equals(editor.getStatusText()));
+
+        server.mapAgain();
+        server.step(BUF + 8, new byte[]{'O'});
+
+        await("the memory reference of the stop after", () -> "buf@3".equals(file.getMemoryReference()));
+        int row = model.getReferenceRow();
+        await("its bytes", () -> "00007FFEEFBFF5A0  48 65 6C 6C 6F 2C 20 57  4F 72 6C 64 21 00 00 00  Hello, WOrld!..."
+                .equals(model.getRowText(row)));
+        assertEquals("", editor.getStatusText());
+    }
+
     private List<String> readsAfter(int count) {
         return server.getReads().subList(count, server.getReads().size()).stream()
                 .map(read -> read.getMemoryReference() + " " + read.getOffset() + " " + read.getCount())
