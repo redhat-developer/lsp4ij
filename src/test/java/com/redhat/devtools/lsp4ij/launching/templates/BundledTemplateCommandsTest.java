@@ -7,6 +7,7 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.launching.templates;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -32,6 +33,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.BiConsumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -106,6 +108,21 @@ public class BundledTemplateCommandsTest {
                 + files.keySet());
         assertEquals(List.of(), problems,
                 "sh runs only the argument right after -c: start the command without a shell, or give sh -c the whole command in double quotes");
+    }
+
+    @Test
+    void aCommandGivenAsAnArrayIsCheckedAsOneCommand() {
+        List<String> problems = new ArrayList<>();
+
+        // The whole command is the one element after -c, which sh runs
+        checkStrings(JsonParser.parseString("""
+                {"run": {"exec": {"command": ["sh", "-c", "cd server && ./start --stdio"]}}}"""), "right.json", problems);
+        assertEquals(List.of(), problems);
+
+        // sh -c runs only foo, without --stdio, as the string that #1976 fixed
+        checkStrings(JsonParser.parseString("""
+                {"run": {"exec": {"command": {"default": ["sh", "-c", "foo", "--stdio"]}}}}"""), "wrong.json", problems);
+        assertEquals(List.of("wrong.json: [\"sh\",\"-c\",\"foo\",\"--stdio\"]"), problems);
     }
 
     @Test
@@ -621,19 +638,42 @@ public class BundledTemplateCommandsTest {
         }
     }
 
+    /**
+     * Adds to the problems each command of the JSON which starts with {@code sh} and gives it more than the whole command
+     * after {@code -c}, which is all that {@code sh -c} runs.
+     */
     private static void checkStrings(@NotNull JsonElement json, @NotNull String file, @NotNull List<String> problems) {
-        if (json.isJsonObject()) {
-            json.getAsJsonObject().entrySet().forEach(entry -> checkStrings(entry.getValue(), file, problems));
-        } else if (json.isJsonArray()) {
-            json.getAsJsonArray().forEach(element -> checkStrings(element, file, problems));
-        } else if (json.isJsonPrimitive() && json.getAsJsonPrimitive().isString()) {
-            String command = json.getAsString();
-            List<String> arguments = CommandUtils.createCommands(command);
+        forEachCommand(json, (arguments, command) -> {
             if (!arguments.isEmpty() && List.of("sh", "/bin/sh").contains(arguments.get(0))
                     && !(arguments.size() == 3 && arguments.get(1).equals("-c"))) {
                 problems.add(file + ": " + command);
             }
+        });
+    }
+
+    /**
+     * Gives the consumer each command of the JSON, by its arguments and its text: a string, which LSP4IJ splits as the
+     * command of a language server, and an array whose elements are all strings, which an {@code exec} task of an
+     * installer takes as the arguments of one command, as they are, without splitting them (#2473).
+     */
+    private static void forEachCommand(@NotNull JsonElement json, @NotNull BiConsumer<List<String>, String> consumer) {
+        if (json.isJsonObject()) {
+            json.getAsJsonObject().entrySet().forEach(entry -> forEachCommand(entry.getValue(), consumer));
+        } else if (json.isJsonArray()) {
+            JsonArray array = json.getAsJsonArray();
+            if (!array.isEmpty() && array.asList().stream().allMatch(BundledTemplateCommandsTest::isString)) {
+                consumer.accept(array.asList().stream().map(JsonElement::getAsString).toList(), array.toString());
+            } else {
+                array.forEach(element -> forEachCommand(element, consumer));
+            }
+        } else if (isString(json)) {
+            String command = json.getAsString();
+            consumer.accept(CommandUtils.createCommands(command), command);
         }
+    }
+
+    private static boolean isString(@NotNull JsonElement json) {
+        return json.isJsonPrimitive() && json.getAsJsonPrimitive().isString();
     }
 
     /**
