@@ -59,6 +59,8 @@ public class BundledTemplateCommandsTest {
     private static final String HOME = "C:/Users/Jane Doe";
     private static final Pattern PROPERTY = Pattern.compile("\\$\\{([\\w.]+)}");
     private static final Pattern QUOTED = Pattern.compile("\"([^\"]+)\"");
+    // The syntax of cmd, as && or a pipe, a redirection or a %variable%, which a command needs cmd /C for (#2475)
+    private static final Pattern CMD_SYNTAX = Pattern.compile("[&|<>^%]");
     /**
      * A folder under {@code ~/.lsp4ij}: {@code lsp} or {@code dap}, and the folder of the server in it, if there is one.
      */
@@ -108,6 +110,19 @@ public class BundledTemplateCommandsTest {
                 + files.keySet());
         assertEquals(List.of(), problems,
                 "sh runs only the argument right after -c: start the command without a shell, or give sh -c the whole command in double quotes");
+    }
+
+    @Test
+    void aBundledCommandStartsWithoutCmdUnlessItNeedsItsSyntax() throws IOException, URISyntaxException {
+        List<String> problems = new ArrayList<>();
+        bundledFiles().forEach((file, json) -> forEachCommand(json, (arguments, command) -> {
+            if (arguments.size() > 2 && arguments.get(0).matches("(?i)cmd(\\.exe)?") && arguments.get(1).equalsIgnoreCase("/c")
+                    && !CMD_SYNTAX.matcher(String.join(" ", arguments.subList(2, arguments.size()))).find()) {
+                problems.add(file + ": " + command);
+            }
+        }));
+        assertEquals(List.of(), problems,
+                "Windows starts a .cmd or .bat file through cmd anyway, and LSP4IJ looks up a name without an extension with those of PATHEXT: start the command without cmd /C");
     }
 
     @Test

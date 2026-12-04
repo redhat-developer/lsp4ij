@@ -253,14 +253,10 @@ public class CommandUtils {
     static @Nullable File findInWindowsPath(@NotNull String executable,
                                             @NotNull String path,
                                             @Nullable String pathExt) {
-        List<String> extensions = StringUtil.split(pathExt != null ? pathExt : WINDOWS_DEFAULT_PATHEXT, ";", true, true)
-                .stream()
-                .filter(extension -> extension.startsWith("."))
-                .map(extension -> extension.toLowerCase(Locale.ROOT))
-                .toList();
-        if (extensions.stream().anyMatch(extension -> StringUtil.endsWithIgnoreCase(executable, extension))) {
+        if (hasWindowsExecutableExtension(executable, pathExt)) {
             return findInPath(executable, path);
         }
+        List<String> extensions = getWindowsExecutableExtensions(pathExt);
         return PathEnvironmentVariableUtil.getPathDirs(path).stream()
                 .map(File::new)
                 .filter(File::isAbsolute)
@@ -268,6 +264,31 @@ public class CommandUtils {
                 .filter(File::isFile)
                 .findFirst()
                 .orElse(null);
+    }
+
+    /**
+     * Returns true if the name of the executable ends with one of the executable extensions of Windows, as
+     * {@code node.exe} or {@code npx.cmd}.
+     *
+     * @param executable the name of the executable.
+     * @param pathExt    the PATHEXT of the environment, or null for the default executable extensions of Windows.
+     * @return true if the name ends with one of the executable extensions and false otherwise.
+     */
+    static boolean hasWindowsExecutableExtension(@NotNull String executable, @Nullable String pathExt) {
+        return getWindowsExecutableExtensions(pathExt).stream()
+                .anyMatch(extension -> StringUtil.endsWithIgnoreCase(executable, extension));
+    }
+
+    /**
+     * Returns the executable extensions of Windows, in lower case, in the order of the given PATHEXT, or the default
+     * ones without it.
+     */
+    private static @NotNull List<String> getWindowsExecutableExtensions(@Nullable String pathExt) {
+        return StringUtil.split(pathExt != null ? pathExt : WINDOWS_DEFAULT_PATHEXT, ";", true, true)
+                .stream()
+                .filter(extension -> extension.startsWith("."))
+                .map(extension -> extension.toLowerCase(Locale.ROOT))
+                .toList();
     }
 
     /**

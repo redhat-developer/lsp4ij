@@ -6,10 +6,7 @@
   "check": {
     "exec": {
       "name": "Check if Ruby Debug is installed",
-      "command": {
-        "windows": "cmd /C rdbg --version",
-        "default": "rdbg --version"
-      },
+      "command": "rdbg --version",
       "ignoreStderr": true,
       "timeout": 10000
     }
@@ -18,10 +15,7 @@
     "exec": {
       "name": "Install Ruby Debug",
       "ignoreStderr": true,
-      "command": {
-        "windows": "cmd /C gem install debug",
-        "default": "gem install debug"
-      }
+      "command": "gem install debug"
     }
   }
 }
