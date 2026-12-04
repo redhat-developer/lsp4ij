@@ -74,6 +74,8 @@ public class InstallerContext implements Reporter {
     private @Nullable Set<Runnable> onPostInstall;
 
     private boolean showNotification;
+    // Whether a showMessage task without actions failed, as when a tool that the server needs is missing
+    private volatile boolean messageShown;
     private boolean checkAgainAfterWaiting;
     // The name of the installer, which the log puts before each line
     private @Nullable String installerName;
@@ -415,6 +417,24 @@ public class InstallerContext implements Reporter {
 
     public boolean isShowNotification() {
         return showNotification;
+    }
+
+    /**
+     * Records that a {@code showMessage} task without actions failed: it showed the user a message which says why the
+     * installation can't go on, as a tool that the server needs which is missing.
+     */
+    public void setMessageShown() {
+        this.messageShown = true;
+    }
+
+    /**
+     * Returns true if a {@code showMessage} task without actions failed during this installation: it showed the user
+     * a message which says why the installation can't go on, as a tool that the server needs which is missing.
+     *
+     * @return true if a {@code showMessage} task without actions failed, and false otherwise.
+     */
+    public boolean isMessageShown() {
+        return messageShown;
     }
 
     /**

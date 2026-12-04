@@ -26,12 +26,14 @@ import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.application.TransactionGuard;
 import com.intellij.openapi.fileEditor.FileDocumentManager;
+import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.project.Project;
 import com.intellij.xdebugger.*;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPCommandLineState;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfigurationBase;
 import com.redhat.devtools.lsp4ij.dap.installation.DebugAdapterServerInstallerBase;
 import com.redhat.devtools.lsp4ij.installation.CommandLineUpdater;
+import com.redhat.devtools.lsp4ij.installation.InstallerMessageShownException;
 import com.redhat.devtools.lsp4ij.installation.ServerInstallationStatus;
 import com.redhat.devtools.lsp4ij.installation.ServerInstaller;
 import com.redhat.devtools.lsp4ij.installation.ServerInstallerBase;
@@ -149,6 +151,13 @@ public class DAPDebugRunner extends AsyncProgramRunner<RunnerSettings> {
                     if (err != null) {
                         var cause = err instanceof CompletionException && err.getCause() != null ? err.getCause() : err;
                         ApplicationManager.getApplication().invokeLater(() -> {
+                            if (cause instanceof InstallerMessageShownException) {
+                                // The installer showed what is missing, as Node.js for vscode-js-debug, in a balloon:
+                                // the debug session doesn't start, and no second balloon says it again (#2481)
+                                console.print("❌ " + cause.getMessage(), ConsoleViewContentType.ERROR_OUTPUT);
+                                promise.setError(withoutBalloon(cause));
+                                return;
+                            }
                             if (cause instanceof ServerNotInstalledException) {
                                 // The user answered Not now to the question of the installer, which installs the debug
                                 // adapter into the user's environment outside LSP4IJ: the message says how to install it
@@ -192,6 +201,18 @@ public class DAPDebugRunner extends AsyncProgramRunner<RunnerSettings> {
                 });
 
         return promise;
+    }
+
+    /**
+     * Returns the error with which a debug run ends when the installer of its debug adapter showed what is missing,
+     * which IntelliJ doesn't show in a balloon of its own, as it shows the error of a run which failed: the balloon of
+     * the installer said it already (#2481).
+     *
+     * @param cause the error of the installation, which says that the debug adapter isn't installed.
+     * @return the error with which the debug run ends.
+     */
+    static @NotNull ProcessCanceledException withoutBalloon(@NotNull Throwable cause) {
+        return new ProcessCanceledException(cause);
     }
 
     /**

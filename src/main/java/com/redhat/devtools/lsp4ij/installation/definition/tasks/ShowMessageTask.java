@@ -74,6 +74,7 @@ public class ShowMessageTask extends InstallerTask {
 
         if (actions.isEmpty()) {
             context.setShowNotification(false);
+            context.setMessageShown();
             return false;
         }
 
