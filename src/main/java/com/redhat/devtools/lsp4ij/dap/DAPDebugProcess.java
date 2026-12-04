@@ -12,6 +12,7 @@ package com.redhat.devtools.lsp4ij.dap;
 
 import com.intellij.execution.ExecutionResult;
 import com.intellij.execution.filters.HyperlinkInfo;
+import com.intellij.execution.process.BaseProcessHandler;
 import com.intellij.execution.process.ProcessEvent;
 import com.intellij.execution.process.ProcessHandler;
 import com.intellij.execution.process.ProcessListener;
@@ -227,6 +228,9 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
     private volatile DAPClient parentClient;
     // Whether the debug adapter's process ended by itself, and what it wrote to its error output
     private final @NotNull DAPAdapterExitListener adapterExit;
+    // How long a debug session which stops before its debug adapter answered 'initialize' waits for the process of the
+    // debug adapter to end, as one which closed its connection as it ended
+    private static final long START_FAILURE_WAIT_MILLIS = 2000;
     private final @NotNull DAPValueFormat valueFormat = new DAPValueFormat();
     private volatile boolean stepOnlyCurrentThread;
     // Whether this session debugs, and not only runs, the program
@@ -490,16 +494,18 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
         if (!markStopping()) {
             return;
         }
-        // Before the client is disposed: a debug adapter which ended by itself before it answered 'initialize'
-        String startFailure = getStartFailure();
         ApplicationManager.getApplication()
                 .executeOnPooledThread(() -> {
                     try {
-                        dispose();
+                        // Before the client is disposed, which ends the debug adapter: one which ended by itself before
+                        // it answered 'initialize' didn't start. In this thread, as it may wait for the process to end
+                        String startFailure = getStartFailure();
                         if (startFailure != null) {
                             print(startFailure, ConsoleViewContentType.ERROR_OUTPUT);
                             notifyStartFailure(startFailure);
-                        } else {
+                        }
+                        dispose();
+                        if (startFailure == null) {
                             print("Disconnected successfully from the debug server.",
                                     ConsoleViewContentType.SYSTEM_OUTPUT);
                         }
@@ -519,7 +525,7 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
     /**
      * Returns the message which says that the debug adapter ended by itself before it answered the 'initialize'
      * request, so that the debug session never started, with its exit code and the end of its error output, as a
-     * debug adapter which {@code node} runs ends when {@code node} can't run (#2481), or null if it didn't. A debug
+     * debug adapter which {@code node} runs ends when {@code node} starts but fails (#2481), or null if it didn't. A debug
      * adapter which ends after it has answered, as at the end of the program, or which the session asked to end, as
      * the Stop button asks, is no failure to start.
      *
@@ -527,7 +533,18 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
      */
     private @Nullable String getStartFailure() {
         DAPClient client = parentClient;
-        if (!adapterExit.hasEndedByItself() || (client != null && client.hasAnsweredInitialize())) {
+        if (client != null && client.hasAnsweredInitialize()) {
+            return null;
+        }
+        var processHandler = getProcessHandler();
+        if (processHandler instanceof BaseProcessHandler<?> && !processHandler.isProcessTerminated()
+                && !adapterExit.isAskedToEnd()) {
+            // A debug adapter which talks over a socket closes its connection as its process ends: the session can
+            // stop as its connection closes, before IntelliJ has seen the process end, with its exit code and the end
+            // of its error output. Its process may even look alive still, as one which ends hasn't been reaped yet
+            processHandler.waitFor(START_FAILURE_WAIT_MILLIS);
+        }
+        if (!adapterExit.hasEndedByItself()) {
             return null;
         }
         Integer exitCode = getProcessHandler().getExitCode();
