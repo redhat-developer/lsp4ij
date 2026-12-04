@@ -544,8 +544,11 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
      * Returns the message which says that the debug adapter ended by itself before it answered the 'initialize'
      * request, so that the debug session never started, with its exit code and the end of its error output, as a
      * debug adapter which {@code node} runs ends when {@code node} starts but fails (#2481), or null if it didn't. A debug
-     * adapter which ends after it has answered, as at the end of the program, or which the session asked to end, as
-     * the Stop button asks, is no failure to start.
+     * adapter which closed its connection before it answered, and whose process goes on running for longer than the
+     * session waits for it to end, or which LSP4IJ didn't start, as one that an attach connects to, didn't start either:
+     * the message then says that it closed its connection before the debug session could start (#2503), which also
+     * fits a debug adapter that answered 'initialize' with an error before it closed it, whose error the console shows. A debug adapter which ends after it has answered, as
+     * at the end of the program, or which the session asked to end, as the Stop button asks, is no failure to start.
      *
      * @return the message of a debug adapter which ended before it could start the debug session, or null.
      */
@@ -562,15 +565,26 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
             // of its error output. Its process may even look alive still, as one which ends hasn't been reaped yet
             processHandler.waitFor(START_FAILURE_WAIT_MILLIS);
         }
-        if (!adapterExit.hasEndedByItself()) {
+        boolean endedByItself = adapterExit.hasEndedByItself();
+        // The session stops as the connection closes, and the Stop button stops it while the connection is open
+        boolean closedItsConnection = !endedByItself && client != null && client.isConnectionClosed()
+                && !adapterExit.isAskedToEnd();
+        if (!endedByItself && !closedItsConnection) {
             return null;
         }
-        Integer exitCode = getProcessHandler().getExitCode();
-        String exit = exitCode != null ? ProcessTerminatedListener.stringifyExitCode(exitCode) : "?";
         String serverName = dapState.getServerName();
-        StringBuilder message = new StringBuilder(serverName != null
-                ? DAPBundle.message("dap.session.adapter.exited", serverName, exit)
-                : DAPBundle.message("dap.session.adapter.exited.unnamed", exit));
+        StringBuilder message;
+        if (endedByItself) {
+            Integer exitCode = getProcessHandler().getExitCode();
+            String exit = exitCode != null ? ProcessTerminatedListener.stringifyExitCode(exitCode) : "?";
+            message = new StringBuilder(serverName != null
+                    ? DAPBundle.message("dap.session.adapter.exited", serverName, exit)
+                    : DAPBundle.message("dap.session.adapter.exited.unnamed", exit));
+        } else {
+            message = new StringBuilder(serverName != null
+                    ? DAPBundle.message("dap.session.adapter.closed", serverName)
+                    : DAPBundle.message("dap.session.adapter.closed.unnamed"));
+        }
         String errorOutput = adapterExit.getErrorOutputEnd();
         if (!errorOutput.isEmpty()) {
             message.append("\n")

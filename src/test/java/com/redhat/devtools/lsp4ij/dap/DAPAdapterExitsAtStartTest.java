@@ -49,8 +49,9 @@ import java.util.stream.Stream;
  * balloon, with its exit code and the end of its error output, and not as "Disconnected successfully from the debug
  * server." (#2481): one whose process the session runs as its command, one which talks over a socket and closes its
  * connection a moment before its process ends, and one which talks over its standard streams. A debug adapter which
- * the Stop button ends while the session starts, and one which ends after it answered 'initialize', as with a short
- * program, are no failure.
+ * closes its connection before it answered and whose process goes on running is reported as one which closed its
+ * connection (#2503). A debug adapter which the Stop button ends while the session starts, and one which ends after it
+ * answered 'initialize', as with a short program, are no failure.
  */
 public class DAPAdapterExitsAtStartTest extends HeavyPlatformTestCase {
 
@@ -112,6 +113,16 @@ public class DAPAdapterExitsAtStartTest extends HeavyPlatformTestCase {
         assertTheDebugAdapterDidNotStart(SocketExitAdapter.ERROR);
     }
 
+    public void testASocketDebugAdapterWhichClosesItsConnectionBeforeItAnsweredInitializeAndGoesOnRunningDidNotStart()
+            throws Exception {
+        // The process runs on for longer than the session waits for it to end: the session says that its connection
+        // closed, rather than an exit code, which it doesn't have
+        debug(javaCommand(SocketCloseAdapter.class), true);
+
+        assertTheDebugAdapterDidNotStart(DAPBundle.message("dap.session.adapter.closed", "exits-at-start"),
+                SocketCloseAdapter.ERROR);
+    }
+
     public void testAStdioDebugAdapterWhichEndsBeforeItAnsweredInitializeDidNotStart() throws Exception {
         debug(javaCommand(StdioExitAdapter.class), false);
 
@@ -152,7 +163,14 @@ public class DAPAdapterExitsAtStartTest extends HeavyPlatformTestCase {
      * end of its error output, which has the given text, and that the console doesn't say that it disconnected.
      */
     private void assertTheDebugAdapterDidNotStart(@NotNull String errorOutputText) {
-        String startFailure = startFailure("1");
+        assertTheDebugAdapterDidNotStart(startFailure("1"), errorOutputText);
+    }
+
+    /**
+     * Asserts that the console and a balloon say, with the given message, that the debug adapter did not start, with
+     * the end of its error output, which has the given text, and that the console doesn't say that it disconnected.
+     */
+    private void assertTheDebugAdapterDidNotStart(@NotNull String startFailure, @NotNull String errorOutputText) {
         PlatformTestUtil.waitWithEventsDispatching(() -> "the console says that the debug adapter did not start, not:\n"
                 + getConsoleText(), () -> getConsoleText().contains(startFailure), BOUND_SECONDS);
         String console = getConsoleText();
@@ -167,7 +185,7 @@ public class DAPAdapterExitsAtStartTest extends HeavyPlatformTestCase {
         PlatformTestUtil.waitWithEventsDispatching("a balloon says that the debug adapter did not start",
                 () -> notifications.stream().anyMatch(DAPAdapterExitsAtStartTest::isStartFailure), BOUND_SECONDS);
         Notification balloon = notifications.stream().filter(DAPAdapterExitsAtStartTest::isStartFailure).findFirst().orElseThrow();
-        assertTrue("the balloon says that the debug adapter exited with 1: " + balloon.getContent(),
+        assertTrue("the balloon says why the debug adapter did not start: " + balloon.getContent(),
                 balloon.getContent().contains(StringUtil.escapeXmlEntities(startFailure)));
         assertTrue("the balloon shows the end of the error output: " + balloon.getContent(),
                 balloon.getContent().contains(StringUtil.escapeXmlEntities(errorOutputText)));
