@@ -22,6 +22,8 @@ import org.jetbrains.annotations.Nullable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.Supplier;
 
 /**
  * The "Show value" link of a lazy DAP variable, whose value the debug adapter computes only when asked, as getting
@@ -33,6 +35,8 @@ public class DAPLazyValueEvaluator extends XFullValueEvaluator {
     private final int variablesReference;
     private final @Nullable ValueFormat format;
     private final @NotNull Consumer<Variable> resolved;
+    // Sends the request for the value, as long as the lazy variable's variablesReference is valid
+    private final @NotNull Function<Supplier<CompletableFuture<@Nullable Variable>>, CompletableFuture<@Nullable Variable>> sender;
     // The request for the value: a click, or "Set Value...", while it runs waits for it instead of asking again, as asking
     // may run code
     private @Nullable CompletableFuture<@Nullable Variable> request;
@@ -48,11 +52,29 @@ public class DAPLazyValueEvaluator extends XFullValueEvaluator {
                                  int variablesReference,
                                  @Nullable ValueFormat format,
                                  @NotNull Consumer<Variable> resolved) {
+        this(server, variablesReference, format, resolved, Supplier::get);
+    }
+
+    /**
+     * @param server             the debug adapter.
+     * @param variablesReference the lazy variable's variablesReference.
+     * @param format             the format the value is asked for in, or null for the debug adapter's own.
+     * @param resolved           what shows the variable with its value, in place of the lazy one, once the debug adapter
+     *                           gave it, whoever asked for it.
+     * @param sender             sends the request which the given supplier writes, or doesn't and fails, as when the
+     *                           stop which the variablesReference belongs to is over.
+     */
+    public DAPLazyValueEvaluator(@NotNull IDebugProtocolServer server,
+                                 int variablesReference,
+                                 @Nullable ValueFormat format,
+                                 @NotNull Consumer<Variable> resolved,
+                                 @NotNull Function<Supplier<CompletableFuture<@Nullable Variable>>, CompletableFuture<@Nullable Variable>> sender) {
         super(DAPBundle.message("dap.variables.lazy.show"));
         this.server = server;
         this.variablesReference = variablesReference;
         this.format = format;
         this.resolved = resolved;
+        this.sender = sender;
         // The value replaces the link in the tree instead of showing in a popup
         setShowValuePopup(false);
     }
@@ -95,7 +117,7 @@ public class DAPLazyValueEvaluator extends XFullValueEvaluator {
      */
     synchronized @NotNull CompletableFuture<@Nullable Variable> request() {
         if (request == null) {
-            CompletableFuture<@Nullable Variable> newRequest = resolve(server, variablesReference, format)
+            CompletableFuture<@Nullable Variable> newRequest = sender.apply(() -> resolve(server, variablesReference, format))
                     .thenApply(variable -> {
                         if (variable != null) {
                             // Shown once: the variable now has its value

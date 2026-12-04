@@ -518,7 +518,8 @@ may run code. Clicking the link asks the DAP server for the value, which then re
 `Jump to Source` then opens the [declaration](#jump-to-value-source) of the value, or, when the DAP server gives the
 value none, the declaration of the lazy variable. [`Set Value...`](#set-value) on a lazy variable whose value isn't shown
 asks for the value first, as the link does, shows it, and starts from it rather than from the placeholder; if the DAP
-server doesn't give it, `Set Value...` starts empty.
+server doesn't give it, `Set Value...` starts empty. Once the program has run since the lazy variable was shown, neither
+the link nor `Set Value...` asks for its value: the DAP server may have given its reference to another variable since.
 
 A lazy variable whose value is shown keeps showing it when the variables are listed again while the program stays
 stopped, as after `Set Value...`: its value is asked for again, and shows what the program now gives, as the new value
