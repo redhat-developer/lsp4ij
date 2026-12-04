@@ -17,6 +17,7 @@ import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.redhat.devtools.lsp4ij.server.OSProcessStreamConnectionProvider;
 import com.redhat.devtools.lsp4ij.server.ProcessStreamConnectionProvider;
+import com.redhat.devtools.lsp4ij.server.ServerProcessStart;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -28,7 +29,7 @@ import static com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtil
  * {@link ProcessStreamConnectionProvider} implementation to start a language server with a
  * process command defined by the user.
  */
-public class UserDefinedStreamConnectionProvider extends OSProcessStreamConnectionProvider {
+public class UserDefinedStreamConnectionProvider extends OSProcessStreamConnectionProvider implements ServerProcessStart {
 
     private final @NotNull UserDefinedLanguageServerDefinition serverDefinition;
     private final @NotNull Project project;
@@ -53,5 +54,24 @@ public class UserDefinedStreamConnectionProvider extends OSProcessStreamConnecti
     @Override
     public Object getExperimentalFeaturesPOJO() {
         return UserDefinedServerOptions.experimental(serverDefinition, project);
+    }
+
+    @Override
+    public @Nullable String getStartCommand() {
+        var commandLine = getCommandLine();
+        return commandLine != null ? commandLine.getCommandLineString() : null;
+    }
+
+    @Override
+    public @Nullable String getStartDirectory() {
+        var commandLine = getCommandLine();
+        var directory = commandLine != null ? commandLine.getWorkDirectory() : null;
+        return directory != null ? directory.getPath() : null;
+    }
+
+    @Override
+    public @NotNull Map<String, String> getStartEnvironment() {
+        var commandLine = getCommandLine();
+        return commandLine != null ? commandLine.getEffectiveEnvironment() : Map.of();
     }
 }

@@ -33,6 +33,7 @@ public class InstallerTaskRegistry {
     private static final @NotNull String INSTALLER_PROPERTIES_JSON_PROPERTY = "properties";
     private static final @NotNull String INSTALLER_CHECK_JSON_PROPERTY = "check";
     private static final @NotNull String INSTALLER_RUN_JSON_PROPERTY = "run";
+    private static final @NotNull String INSTALLER_START_JSON_PROPERTY = "start";
     private static final @NotNull String INSTALLER_SCOPE_JSON_PROPERTY = "scope";
     private static final @NotNull String TASK_REF_JSON_PROPERTY = "ref";
 
@@ -71,6 +72,7 @@ public class InstallerTaskRegistry {
         loadProperties(json, serverInstallerDescriptor);
         loadTask(json, INSTALLER_CHECK_JSON_PROPERTY, serverInstallerDescriptor);
         loadTask(json, INSTALLER_RUN_JSON_PROPERTY, serverInstallerDescriptor);
+        loadTask(json, INSTALLER_START_JSON_PROPERTY, serverInstallerDescriptor);
         return serverInstallerDescriptor;
     }
 
@@ -132,10 +134,10 @@ public class InstallerTaskRegistry {
                 installerTask = loadTask(taskObject, serverInstallerDescriptor);
             }
             if (installerTask != null) {
-                if (INSTALLER_RUN_JSON_PROPERTY.equals(name)) {
-                    serverInstallerDescriptor.setRun(installerTask);
-                } else {
-                    serverInstallerDescriptor.setCheck(installerTask);
+                switch (name) {
+                    case INSTALLER_RUN_JSON_PROPERTY -> serverInstallerDescriptor.setRun(installerTask);
+                    case INSTALLER_START_JSON_PROPERTY -> serverInstallerDescriptor.setStart(installerTask);
+                    default -> serverInstallerDescriptor.setCheck(installerTask);
                 }
             }
         }

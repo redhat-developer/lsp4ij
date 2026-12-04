@@ -26,7 +26,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *     <li>a server installer {@code name},</li>
  *     <li>an {@link InstallerTaskRegistry} containing all known task implementations,</li>
  *     <li>an optional {@code check} task used to verify installation,</li>
- *     <li>an optional {@code run} task used to perform the installation or launch process.</li>
+ *     <li>an optional {@code run} task used to perform the installation or launch process,</li>
+ *     <li>an optional {@code start} task, which runs before each start of the server, after its installation is
+ *     checked, in the directory where the server starts, as a check that the runtime which the server needs runs
+ *     there (#2502).</li>
  * </ul>
  * This class is used during server installation workflows to identify and execute the appropriate tasks.
  */
@@ -68,6 +71,7 @@ public class ServerInstallerDescriptor {
     private final @NotNull Map<String, Object> properties;
     private @Nullable InstallerTask check;
     private @Nullable InstallerTask run;
+    private @Nullable InstallerTask start;
     private @Nullable String minLsp4ijVersion;
     private @NotNull Scope scope = Scope.LSP4IJ;
     // Whether the start of a server reported that this installer needs a newer LSP4IJ
@@ -104,6 +108,21 @@ public class ServerInstallerDescriptor {
 
     public void setRun(@Nullable InstallerTask run) {
         this.run = run;
+    }
+
+    /**
+     * Returns the {@code start} task of the installer, which runs before each start of the server, as each debug
+     * session or each start of a language server, in the directory where the server starts, or null if it has none
+     * (#2502). It runs once the installation is checked, and the server doesn't start if it fails.
+     *
+     * @return the {@code start} task, or null.
+     */
+    public @Nullable InstallerTask getStart() {
+        return start;
+    }
+
+    public void setStart(@Nullable InstallerTask start) {
+        this.start = start;
     }
 
     public void addProperty(@NotNull String key, @Nullable Object value) {

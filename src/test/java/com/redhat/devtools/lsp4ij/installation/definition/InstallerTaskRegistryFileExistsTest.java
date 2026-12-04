@@ -76,6 +76,7 @@ public class InstallerTaskRegistryFileExistsTest {
         registry.registerFactory("configureServer", new ConfigureServerTaskFactory());
         registry.registerFactory("replaceTemplateCommand", new ReplaceTemplateCommandTaskFactory());
         registry.registerFactory("showMessage", new ShowMessageTaskFactory());
+        registry.registerFactory("checkRuntime", new CheckRuntimeTaskFactory());
         return registry;
     }
 
@@ -307,12 +308,11 @@ public class InstallerTaskRegistryFileExistsTest {
 
     @Test
     public void testVscodeJsDebugInstallerJson() throws IOException {
-        // vscode-js-debug runs on Node.js, which the run looks for first (#2481)
-        var descriptor = assertTemplateInstaller("dap/vscode-js-debug", FileExistsTask.class, ExecTask.class);
-        assertInstanceOf(DownloadTask.class, descriptor.getRun().getOnSuccess(),
-                "The run of vscode-js-debug should download it once node runs");
-        assertInstanceOf(ShowMessageTask.class, descriptor.getRun().getOnFail(),
-                "The run of vscode-js-debug should say that Node.js is missing");
+        // vscode-js-debug runs on Node.js, which each debug session checks before it starts, where its debug adapter
+        // starts (#2481, #2502): the run only downloads it
+        var descriptor = assertTemplateInstaller("dap/vscode-js-debug", FileExistsTask.class, DownloadTask.class);
+        assertInstanceOf(CheckRuntimeTask.class, descriptor.getStart(),
+                "Each debug session of vscode-js-debug should check that Node.js runs where it starts");
     }
 
     @Test

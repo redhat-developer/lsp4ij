@@ -14,6 +14,7 @@ import com.intellij.execution.configurations.GeneralCommandLine;
 import com.intellij.execution.process.*;
 import com.intellij.execution.ui.ConsoleViewContentType;
 import com.intellij.openapi.progress.ProcessCanceledException;
+import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.project.ProjectUtil;
 import com.intellij.openapi.util.Key;
@@ -22,7 +23,6 @@ import com.intellij.util.EnvironmentUtil;
 import com.intellij.util.SystemProperties;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerTask;
-import com.redhat.devtools.lsp4ij.installation.definition.SecretRedactor;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
 import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
 import com.redhat.devtools.lsp4ij.server.definition.launching.WorkingDirectoryCommandLine;
@@ -71,6 +71,11 @@ import java.util.stream.Stream;
 public class ExecTask extends InstallerTask {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ExecTask.class);
+
+    // How much of the output of a failed command the message of a check before a start shows: its last lines, which
+    // say why, as the "No version is set" of a shim of mise
+    private static final int MAX_MESSAGE_LINES = 5;
+    private static final int MAX_MESSAGE_LENGTH = 600;
 
     /**
      * How many characters of the PATH, and of the output of a command whose task fails, the IDE's log gets at INFO by
@@ -201,7 +206,38 @@ public class ExecTask extends InstallerTask {
                 context.print("The installation which ran in the working directory meanwhile installed it: the command doesn't run");
                 return true;
             }
-            return runCommand(context, outputPattern);
+            return runCommand(context, outputPattern, false).succeeded();
+        }
+    }
+
+    /**
+     * Runs the command without the lock of its working directory, which only keeps two installations from running in
+     * one directory at the same time: as a check that a runtime runs, which installs nothing (#2502), and which
+     * shouldn't wait for an installation in the directory where the server starts. A command which still runs at the
+     * timeout fails, as a runtime which hangs, unlike one which the task runs otherwise.
+     *
+     * @param context the context.
+     * @return how the command ended, and why it failed if it did.
+     */
+    @NotNull Outcome runWithoutLock(@NotNull InstallerContext context) {
+        return runCommand(context, null, true);
+    }
+
+    /**
+     * How a command ended: whether it succeeded, and if it didn't, why, as the message of a check before a start says
+     * it (#2502).
+     *
+     * @param succeeded true if the command succeeded.
+     * @param reason    why it failed, as {@code exited with 1}, or null if it succeeded.
+     * @param output    the last lines of its standard error, or else of its standard output, without the values which
+     *                  can be secrets, or null if it printed nothing.
+     */
+    record Outcome(boolean succeeded, @Nullable String reason, @Nullable String output) {
+
+        private static final Outcome SUCCEEDED = new Outcome(true, null, null);
+
+        private static @NotNull Outcome failed(@NotNull String reason) {
+            return new Outcome(false, reason, null);
         }
     }
 
@@ -329,11 +365,12 @@ public class ExecTask extends InstallerTask {
     }
 
     /**
-     * Runs the command, and returns true if it exits with 0, without writing on its standard error unless the task
+     * Runs the command, which succeeds if it exits with 0, without writing on its standard error unless the task
      * ignores it, or if it still runs at the timeout of the task, and, with the given pattern, if its standard output
-     * matches the pattern somewhere.
+     * matches the pattern somewhere. Before a start, a task without a timeout has {@link CheckRuntimeTask}'s, since
+     * the start waits for it, and a cancelled start stops the command.
      */
-    private boolean runCommand(@NotNull InstallerContext context, @Nullable Pattern outputPattern) {
+    private @NotNull Outcome runCommand(@NotNull InstallerContext context, @Nullable Pattern outputPattern, boolean timeoutFails) {
         CapturingProcessHandler handler = null;
         // What the console and the log say about the command, once known
         String commandText = null;
@@ -342,9 +379,10 @@ public class ExecTask extends InstallerTask {
         try {
             @Nullable var project = context.getProject();
             List<String> command = resolveServerCommand(this.command, context);
+            // The properties of the installer, as ${serverDist} or ${server.command.program} (#2502), then the macros
             List<String> resolvedCommand = command
                     .stream()
-                    .map(args -> CommandUtils.resolveCommandLine(args, project))
+                    .map(args -> CommandUtils.resolveCommandLine(context.resolveValues(args), project))
                     .toList();
             commandText = String.join(" ", resolvedCommand);
             context.print("> " + commandText);
@@ -352,7 +390,7 @@ public class ExecTask extends InstallerTask {
             // With a working directory, the tools which its environment selects, as the language server gets them
             processCommandLine = new WorkingDirectoryCommandLine(resolvedCommand);
             GeneralCommandLine cmdLine = processCommandLine
-                    .withEnvironment(EnvironmentUtil.getEnvironmentMap());
+                    .withEnvironment(context.getEnvironment());
             Path workingDir = getWorkingDir(this.workingDir, context);
             if (workingDir != null) {
                 if (!Files.exists(workingDir)) {
@@ -384,17 +422,25 @@ public class ExecTask extends InstallerTask {
                 }
             });
 
-            ProcessOutput result = timeout != null ? handler.runProcess(timeout) : handler.runProcess();
+            boolean beforeStart = context.getAction() == InstallerContext.InstallerAction.START;
+            Integer limit = timeout != null ? timeout : beforeStart ? CheckRuntimeTask.DEFAULT_TIMEOUT_MILLIS : null;
+            // The task of a debug session which checks its start has one, whose cancel stops the command
+            ProgressIndicator indicator = beforeStart ? ProgressManager.getGlobalProgressIndicator() : null;
+            ProcessOutput result = indicator != null
+                    ? limit != null ? handler.runProcessWithProgressIndicator(indicator, limit) : handler.runProcessWithProgressIndicator(indicator)
+                    : limit != null ? handler.runProcess(limit) : handler.runProcess();
             if (result.isCancelled()) {
                 throw new ProcessCanceledException();
             }
-            boolean succeeded = result.isTimeout()
-                    || result.getExitCode() == 0 && (ignoreStderr || result.getStderr().isEmpty());
+            // A command which still runs at the timeout succeeds, as a server which runs, unless the task says so, or
+            // unless it runs before a start, whose limit only the start sets, and which it would let start unchecked
+            boolean succeeded = result.isTimeout() ? !timeoutFails && timeout != null
+                    : result.getExitCode() == 0 && (ignoreStderr || result.getStderr().isEmpty());
             boolean outputMismatch = succeeded && outputPattern != null
                     && !outputPattern.matcher(result.getStdout()).find();
             // The log says how the command ended as the task does: its output at INFO only if the task fails
-            logRun(result, commandText, directory, processCommandLine.getProcessPath(), succeeded && !outputMismatch,
-                    context);
+            logRun(result, limit, commandText, directory, processCommandLine.getProcessPath(),
+                    succeeded && !outputMismatch, context);
             if (outputMismatch) {
                 // The warning names the command and the regular expression only; logRun logged the output at INFO,
                 // without the secrets that the log recognises, and the console shows it again here
@@ -403,9 +449,19 @@ public class ExecTask extends InstallerTask {
                 if (!result.getStdout().isBlank()) {
                     context.print(result.getStdout().strip(), ConsoleViewContentType.ERROR_OUTPUT, Level.FINE);
                 }
-                return false;
+                return new Outcome(false, "printed what doesn't match " + outputPattern.pattern(),
+                        lastLines(result.getStdout(), context));
             }
-            return succeeded;
+            if (succeeded) {
+                return Outcome.SUCCEEDED;
+            }
+            String reason = result.isTimeout() ? "still ran after " + limit + " ms"
+                    : result.getExitCode() != 0 ? "exited with " + result.getExitCode()
+                    : "wrote on its standard error";
+            return new Outcome(false, reason,
+                    lastLines(result.getStderr().isBlank() ? result.getStdout() : result.getStderr(), context));
+        } catch (ProcessCanceledException e) {
+            throw e;
         } catch (Exception e) {
             if (handler == null && processCommandLine != null && directory != null) {
                 // The command didn't start, as one which isn't found in the PATH: the error below says why
@@ -415,12 +471,27 @@ public class ExecTask extends InstallerTask {
                 logPath(path, context);
             }
             context.printError("", e);
-            return false;
+            return Outcome.failed(handler == null ? "didn't start: " + context.redact(String.valueOf(e.getMessage()))
+                    : "failed: " + context.redact(String.valueOf(e.getMessage())));
         } finally {
             if (handler != null) {
                 handler.destroyProcess();
             }
         }
+    }
+
+    /**
+     * Returns the last lines of the given output of a command, without the values which can be secrets, for a message
+     * which says why it failed, or null if it is blank.
+     */
+    private static @Nullable String lastLines(@NotNull String output, @NotNull InstallerContext context) {
+        if (output.isBlank()) {
+            return null;
+        }
+        // Without its secrets before it is cut, as for the log: a secret can be on the line after its option
+        List<String> lines = context.redact(StringUtil.convertLineSeparators(output.strip())).lines().toList();
+        String last = String.join("\n", lines.subList(Math.max(0, lines.size() - MAX_MESSAGE_LINES), lines.size()));
+        return last.length() > MAX_MESSAGE_LENGTH ? "…" + last.substring(last.length() - MAX_MESSAGE_LENGTH) : last;
     }
 
     /**
@@ -442,14 +513,15 @@ public class ExecTask extends InstallerTask {
      * @param succeeded true if the task succeeds, as {@link #runCommand} returns it, and false otherwise.
      */
     private void logRun(@NotNull ProcessOutput result,
+                        @Nullable Integer limit,
                         @NotNull String commandText,
                         @NotNull String directory,
                         @Nullable String path,
                         boolean succeeded,
                         @NotNull InstallerContext context) {
         if (result.isTimeout()) {
-            printDetail("Stopped at the timeout of " + timeout + " ms", context);
-            context.log(Level.INFO, "the command still ran at its timeout of " + timeout + " ms, in " + directory
+            printDetail("Stopped at the timeout of " + limit + " ms", context);
+            context.log(Level.INFO, "the command still ran at its timeout of " + limit + " ms, in " + directory
                     + ": " + commandText);
         } else {
             printDetail("Exit code: " + result.getExitCode(), context);
@@ -468,31 +540,34 @@ public class ExecTask extends InstallerTask {
     }
 
     private static void logPath(@Nullable String path, @NotNull InstallerContext context) {
-        context.log(Level.INFO, "the PATH of the command: " + loggedPath(path));
+        context.log(Level.INFO, "the PATH of the command: " + loggedPath(path, context));
     }
 
     /**
-     * Returns the given PATH as the IDE's log gets it: without the values which can be secrets, then cut to
-     * {@link #maxLoggedLength()} characters, in this order, so that the cut can't leave a part of a secret which the
-     * redaction no longer recognises, as the start of a GitHub token.
+     * Returns the given PATH as the IDE's log gets it: without the values which can be secrets, those of the
+     * environment of the server too, then cut to {@link #maxLoggedLength()} characters, in this order, so that the cut
+     * can't leave a part of a secret which the redaction no longer recognises, as the start of a GitHub token.
      *
-     * @param path the PATH of the command, or null if it has none.
+     * @param path    the PATH of the command, or null if it has none.
+     * @param context the context, whose environment has the secrets of the server.
      * @return the PATH as the IDE's log gets it.
      */
     @VisibleForTesting
-    static @NotNull String loggedPath(@Nullable String path) {
-        return path != null ? truncate(SecretRedactor.redact(path)) : "none";
+    static @NotNull String loggedPath(@Nullable String path, @NotNull InstallerContext context) {
+        return path != null ? truncate(context.redact(path)) : "none";
     }
 
     /**
      * Writes the given output of a command whose task failed to the IDE's log at INFO, unless it is blank, as one
      * record, without the values which can be secrets and cut to {@link #maxLoggedLength()} characters.
      */
-    private static void logOutput(@NotNull String stream, @NotNull String output, @NotNull InstallerContext context) {
+    @VisibleForTesting
+    static void logOutput(@NotNull String stream, @NotNull String output, @NotNull InstallerContext context) {
         if (!output.isBlank()) {
-            // Without its secrets before it is cut, so that no part of a secret is left which the log can't recognise
+            // Without its secrets, those of the environment of the server too, before it is cut, so that no part of a
+            // secret is left which the log can't recognise
             String lines = StringUtil.convertLineSeparators(output.strip());
-            context.log(Level.INFO, "the " + stream + " of the command:\n" + truncate(SecretRedactor.redact(lines)));
+            context.log(Level.INFO, "the " + stream + " of the command:\n" + truncate(context.redact(lines)));
         }
     }
 
@@ -554,14 +629,26 @@ public class ExecTask extends InstallerTask {
                 .orElse(DEFAULT_MAX_LOGGED_LENGTH);
     }
 
-    private Path getWorkingDir(@Nullable String workingDir,
-                               @NotNull InstallerContext context) {
+    /**
+     * Returns the directory where a command runs: the given one, with its properties and macros, or else, before a
+     * start, the directory where the server starts, {@code ${server.workingDir}}, or else the directory of the project.
+     *
+     * @param workingDir the directory that the task gives, or null.
+     * @param context    the context of the task.
+     * @return the directory where the command runs, or null for the IDE's working directory.
+     */
+    static @Nullable Path getWorkingDir(@Nullable String workingDir,
+                                        @NotNull InstallerContext context) {
         @Nullable var project = context.getProject();
         if (workingDir != null) {
             String resolved = CommandUtils.resolveCommandLine(context.resolveValues(workingDir), project);
             if (resolved != null) {
                 return Paths.get(resolved);
             }
+        }
+        // Before a start, where the server starts, which a version manager can tell from the project (#2502)
+        if (context.getProperty(InstallerContext.SERVER_WORKING_DIR_PROPERTY) instanceof String serverDirectory) {
+            return Paths.get(serverDirectory);
         }
         if (project != null) {
             var projectDir = ProjectUtil.guessProjectDir(project);

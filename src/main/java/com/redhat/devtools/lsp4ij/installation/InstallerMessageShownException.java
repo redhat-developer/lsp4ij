@@ -15,7 +15,7 @@ import org.jetbrains.annotations.NotNull;
 
 /**
  * The error of a debug adapter which isn't installed as the run of its installer failed at a {@code showMessage} task
- * without actions, which showed the user what is missing, as Node.js for vscode-js-debug (#2481). The debug session
+ * without actions, which showed the user what is missing, as a tool that the server needs (#2481). The debug session
  * doesn't start, and no balloon other than the message of the installer needs to say why.
  */
 @ApiStatus.Internal
