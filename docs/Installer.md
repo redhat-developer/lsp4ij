@@ -178,7 +178,11 @@ installer for all of them.
 
 A debug adapter checks its installation before its first debug session in each IDE session, whatever
 `executeOnStartServer` says: a console, `DAP Debugger (initializing)`, shows the `check`, and the `run` if the check
-fails, and the debug session then starts, also when the `run` failed. Since LSP4IJ 0.30.3, a `run` which fails at a
+fails, and the debug session then starts. When the `run` fails, as when a download fails, the debug session still
+starts, as a language server does. Since LSP4IJ 0.30.3, the next debug run then checks the installation again, and runs
+the `run` again if the check fails, instead of only in the next IDE session. A language server checks again at its
+first start in the next IDE session, as above, or with `Install if Needed`: the checks of the files that it serves
+don't run a failed installer again for each file. Since LSP4IJ 0.30.3 too, a `run` which fails at a
 [showMessage](#task-showmessage) without `actions`, which says what is missing, as the installer of vscode-js-debug says
 when `node` doesn't run, doesn't start the debug session: the debug adapter isn't installed, and the next debug session
 checks the installation again. The `Installer` tab of the debug session has the links of the LSP console,

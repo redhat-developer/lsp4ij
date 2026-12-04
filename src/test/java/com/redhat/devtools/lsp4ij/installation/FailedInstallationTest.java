@@ -134,6 +134,21 @@ public class FailedInstallationTest extends BasePlatformTestCase {
         assertEquals("Installation of <code>Test server</code> failed.", notifications.get(0).getTitle());
     }
 
+    public void testTheChecksOfTheFilesOfALanguageServerDontRunAFailedInstallerAgain() throws Exception {
+        results.put("run", false);
+        var installer = new UserDefinedLanguageServerInstaller(definition);
+        install(installer);
+
+        // The checks of the installation for each file that the language server serves, as LSPClientFeatures.isEnabled
+        // does, get the installation which ended, until the next IDE session, a reset or Install if Needed (#2498)
+        for (int i = 0; i < 3; i++) {
+            assertEquals(ServerInstallationStatus.INSTALLED, install(installer).get());
+        }
+
+        assertEquals("The installer must not run again for each file", List.of("check", "run"), runs);
+        assertEquals(ServerInstallationStatus.INSTALLED, installer.getStatus());
+    }
+
     public void testTheNextStartInstallsAgainAfterAFailedRun() throws Exception {
         results.put("run", false);
         install(new UserDefinedLanguageServerInstaller(definition));
