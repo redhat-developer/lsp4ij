@@ -82,6 +82,11 @@ it the whole command in double quotes, since `sh -c` runs only the argument righ
 * with `Linux`, `Mac OS`: `sh -c "cd server && ./start --stdio"`
 * with `Windows OS`: `cmd /c "cd server && start.cmd --stdio"`
 
+The command in the double quotes can't have double quotes of its own, which LSP4IJ has no escape for (see
+[Command](./UserDefinedLanguageServerTemplate.md#command)). With `sh -c`, put a path with a space in single quotes,
+which LSP4IJ leaves to the shell: `sh -c "cd '/a b/server' && ./start --stdio"`. `cmd` has no single quotes: put such a
+command into a script, and start the script.
+
 ##### Directory-specific environment variables
 
 Since IntelliJ 2025.1, a plugin can set up the environment of a process for its working directory (the
