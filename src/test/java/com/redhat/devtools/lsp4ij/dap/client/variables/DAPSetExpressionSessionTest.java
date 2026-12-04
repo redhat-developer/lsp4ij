@@ -279,6 +279,71 @@ public class DAPSetExpressionSessionTest extends HeavyPlatformTestCase {
         assertEquals("The 'evaluateName' of the value is assigned to", "this.size", args.getExpression());
     }
 
+    public void testALazyVariableWhoseValueIsShownShowsItsNewValueWhenItIsListedAgainOnceItIsSet() throws Exception {
+        debug(new AnswerServer(true, false));
+        var size = local("size");
+        resolve(node(size));
+        assertNull("The value is set", setValue(size, "4"));
+        assertNotNull("The DAP server receives 'setVariable'", server.setVariables.poll(BOUND_SECONDS, TimeUnit.SECONDS));
+
+        // IntelliJ lists the variables again once a value is set, and the DAP server lists 'size' as lazy again
+        var listedAgain = local("size");
+        assertNotSame(size, listedAgain);
+        var node = node(listedAgain);
+        PlatformTestUtil.waitWithEventsDispatching("the lazy variable shows its new value, rather than its placeholder",
+                () -> "4".equals(node.getRawValue()), BOUND_SECONDS);
+        assertNull("The lazy variable has no \"Show value\" link", node.getFullValueEvaluator());
+        assertEquals("4", listedAgain.getShownVariable().getValue());
+        assertEquals("\"Set Value…\" starts from the new value", "4", initialValueEditorText(listedAgain));
+    }
+
+    public void testALazyVariableWithoutEvaluateNameWhoseValueIsShownShowsItWhenItIsListedAgain() throws Exception {
+        debug(new AnswerServer(true, false));
+        resolve(node(local("count")));
+
+        // 'count' has no 'evaluateName': it is told by the names from its scope
+        var node = node(local("count"));
+        PlatformTestUtil.waitWithEventsDispatching("the lazy variable shows its value, rather than its placeholder",
+                () -> "5".equals(node.getRawValue()), BOUND_SECONDS);
+        assertNull("The lazy variable has no \"Show value\" link", node.getFullValueEvaluator());
+    }
+
+    public void testALazyVariableWhoseValueIsNotShownStaysLazyWhenItIsListedAgain() throws Exception {
+        debug(new AnswerServer(true, false));
+        resolve(node(local("size")));
+        server.variablesReferences.clear();
+
+        var node = node(local("fixed"));
+        PlatformTestUtil.waitWithEventsDispatching("the node shows the link of a lazy variable",
+                () -> node.getFullValueEvaluator() != null, BOUND_SECONDS);
+        assertEquals("(...)", node.getRawValue());
+        assertFalse("The value of 'fixed' isn't asked for",
+                variablesRequestsOtherThanLocals().contains(LAZY_READ_ONLY_REFERENCE));
+    }
+
+    public void testALazyVariableWhoseValueIsShownIsLazyAgainAtTheNextStop() throws Exception {
+        debug(new AnswerServer(true, false));
+        resolve(node(local("size")));
+
+        stopAgain();
+        var node = node(local("size"));
+        PlatformTestUtil.waitWithEventsDispatching("the node shows the link of a lazy variable",
+                () -> node.getFullValueEvaluator() != null, BOUND_SECONDS);
+        assertEquals("Getting the value may run code: it is asked for again only when the user asks for it", "(...)",
+                node.getRawValue());
+    }
+
+    public void testALazyVariableWhoseValueIsShownButNoLongerGivenShowsTheLinkWhenItIsListedAgain() throws Exception {
+        debug(new AnswerServer(true, false));
+        resolve(node(local("size")));
+
+        server.lazyValueGiven = false;
+        var node = node(local("size"));
+        PlatformTestUtil.waitWithEventsDispatching("the node shows the link of a lazy variable",
+                () -> node.getFullValueEvaluator() != null, BOUND_SECONDS);
+        assertEquals("(...)", node.getRawValue());
+    }
+
     public void testSetValueOfALazyVariableWhoseValueTheDAPServerDoesntGiveStartsEmpty() throws Exception {
         debug(new AnswerServer(true, false));
         server.lazyValueGiven = false;

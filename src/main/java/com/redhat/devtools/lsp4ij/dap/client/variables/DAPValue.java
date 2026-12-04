@@ -32,10 +32,12 @@ import org.slf4j.LoggerFactory;
 import javax.swing.*;
 import java.time.Duration;
 import java.util.Arrays;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.stream.Stream;
 
 /**
  * Debug Adapter Protocol (DAP) value.
@@ -59,6 +61,8 @@ public class DAPValue extends XNamedValue {
     @NotNull
     private final Variable variable;
     private final @Nullable Integer parentVariablesReference;
+    // The names from the scope, or the Evaluate result, down to this value
+    private final @NotNull List<String> path;
     @Nullable
     private final Icon icon;
     // The variable with the value of a lazy variable, once the user asked for it
@@ -78,10 +82,25 @@ public class DAPValue extends XNamedValue {
     public DAPValue(@NotNull DAPStackFrame stackFrame,
                     @NotNull Variable variable,
                     @Nullable Integer parentVariablesReference) {
+        this(stackFrame, variable, parentVariablesReference, List.of());
+    }
+
+    /**
+     * @param stackFrame               the stack frame of the value.
+     * @param variable                 the DAP variable.
+     * @param parentVariablesReference the 'variablesReference' of the value's parent, or null if it has none.
+     * @param parentPath               the names from the scope, or the Evaluate result, down to the value's parent, which
+     *                                 tell a lazy variable which has no 'evaluateName' when it is listed again.
+     */
+    public DAPValue(@NotNull DAPStackFrame stackFrame,
+                    @NotNull Variable variable,
+                    @Nullable Integer parentVariablesReference,
+                    @NotNull List<String> parentPath) {
         super(variable.getName());
         this.stackFrame = stackFrame;
         this.variable = variable;
         this.parentVariablesReference = parentVariablesReference;
+        this.path = Stream.concat(parentPath.stream(), Stream.of(variable.getName())).toList();
         var client = getClient();
         this.icon = client.getServerDescriptor().getVariableSupport().getIcon(variable);
         this.readOnly = isReadOnly(variable);
@@ -94,6 +113,16 @@ public class DAPValue extends XNamedValue {
         DAPLazyValueEvaluator lazy = resolved == null ? getLazyValue() : null;
         if (lazy != null) {
             lazyNode = node;
+            if (stackFrame.isShownLazyVariable(getLazyVariableKey())) {
+                // The user asked for its value in this stop, before IntelliJ listed the variables again, as it does
+                // after "Set Value...": it shows its value again, or, if the debug adapter doesn't give it, the link
+                lazy.request().whenComplete((value, error) -> {
+                    if (value == null) {
+                        showLazy(node, lazy);
+                    }
+                });
+                return;
+            }
             showLazy(node, lazy);
             return;
         }
@@ -127,14 +156,39 @@ public class DAPValue extends XNamedValue {
 
     /**
      * Shows the variable with the value of this lazy variable, which the debug adapter gave, in place of the lazy
-     * variable.
+     * variable, and remembers that the user asked for it, so that it is shown when the variables are listed again in
+     * this stop.
      */
     private void showValue(@NotNull Variable value) {
         resolved = value;
+        stackFrame.setShownLazyVariable(getLazyVariableKey());
         XValueNode node = lazyNode;
         if (node != null) {
             node.setPresentation(icon, getPresentation(value), value.getVariablesReference() > 0);
         }
+    }
+
+    /**
+     * Returns what tells this lazy variable when the debug adapter lists it again, as after "Set Value...", when its
+     * 'variablesReference' and that of its parent may have changed: its 'evaluateName', and else the names from its
+     * scope down to it.
+     *
+     * @return what tells this lazy variable when it is listed again.
+     */
+    @NotNull LazyVariableKey getLazyVariableKey() {
+        String evaluateName = variable.getEvaluateName();
+        return StringUtils.isNotBlank(evaluateName) ?
+                new LazyVariableKey(evaluateName, List.of()) : new LazyVariableKey(null, path);
+    }
+
+    /**
+     * What tells a lazy variable when the debug adapter lists it again: its 'evaluateName', or, without one, the names
+     * from its scope down to it.
+     *
+     * @param evaluateName the 'evaluateName' of the variable, or null if it has none.
+     * @param path         the names from the scope down to the variable when it has no 'evaluateName', and else empty.
+     */
+    public record LazyVariableKey(@Nullable String evaluateName, @NotNull List<String> path) {
     }
 
     /**
@@ -185,7 +239,7 @@ public class DAPValue extends XNamedValue {
         int parentVariablesReference = shown.getVariablesReference();
         // a large variable, such as a large array, is read a page at a time
         new DAPVariableChildren(server, shown, getClient().getValueFormat(),
-                child -> new DAPValue(stackFrame, child, parentVariablesReference))
+                child -> new DAPValue(stackFrame, child, parentVariablesReference, path))
                 .load(node);
     }
 

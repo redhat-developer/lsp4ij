@@ -520,6 +520,10 @@ value none, the declaration of the lazy variable. [`Set Value...`](#set-value) o
 asks for the value first, as the link does, shows it, and starts from it rather than from the placeholder; if the DAP
 server doesn't give it, `Set Value...` starts empty.
 
+A lazy variable whose value is shown keeps showing it when the variables are listed again while the program stays
+stopped, as after `Set Value...`: its value is asked for again, and shows what the program now gives, as the new value
+of a property whose setter was called. At the next stop, it is shown with the link again.
+
 ## Jump to value source
 
 When the DAP server gives a value the location of its source
