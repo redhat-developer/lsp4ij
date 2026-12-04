@@ -16,10 +16,8 @@
       "onFail": {
         "exec": {
           "name": "Check Go runtime",
-          "command": {
-            "windows": "where go",
-            "default": "which go"
-          },
+          "command": "go version",
+          "ignoreStderr": true,
           "onSuccess": {
             "exec": {
               "name": "Trying current command",
@@ -56,6 +54,18 @@
           "command": "gopls -mode=stdio",
           "update": true
         }
+      }
+    }
+  },
+  "start": {
+    "checkRuntime": {
+      "name": "Check that Go runs where gopls starts",
+      "runtime": "Go",
+      "url": "https://go.dev/doc/install",
+      "command": "go version",
+      "versionManagers": {
+        "mise": "go",
+        "asdf": "golang"
       }
     }
   }

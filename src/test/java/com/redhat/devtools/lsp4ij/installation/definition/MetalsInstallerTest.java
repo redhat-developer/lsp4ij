@@ -82,7 +82,7 @@ public class MetalsInstallerTest {
         installTheLauncher();
 
         assertTrue(check("mac", Set.of("coursier")), "The check should find the Metals that coursier installed: " + ran);
-        assertEquals(List.of(TEMPLATE_COMMAND, "which cs", "which coursier"), ran);
+        assertEquals(List.of(TEMPLATE_COMMAND, "cs --version", "coursier --version"), ran);
         assertEquals(List.of(), messages);
     }
 
@@ -91,7 +91,7 @@ public class MetalsInstallerTest {
         installTheLauncher();
 
         assertTrue(check("mac", Set.of("cs")), "The check should find the Metals that cs installed: " + ran);
-        assertEquals(List.of(TEMPLATE_COMMAND, "which cs"), ran);
+        assertEquals(List.of(TEMPLATE_COMMAND, "cs --version"), ran);
     }
 
     @Test
@@ -103,14 +103,14 @@ public class MetalsInstallerTest {
     @Test
     public void testTheRunInstallsMetalsWithCoursierWithoutCs() throws IOException {
         assertTrue(run("mac", Set.of("coursier")), "The run should install Metals with coursier: " + ran);
-        assertEquals(List.of("which cs", "coursier install metals --install-dir ."), ran);
+        assertEquals(List.of("cs --version", "coursier install metals --install-dir ."), ran);
         assertEquals(List.of(HOST_LAUNCHER), commands);
     }
 
     @Test
     public void testTheRunInstallsMetalsWithCsWhenItIsThere() throws IOException {
         assertTrue(run("mac", Set.of("cs", "coursier")), "The run should install Metals with cs: " + ran);
-        assertEquals(List.of("which cs", "cs install metals --install-dir ."), ran);
+        assertEquals(List.of("cs --version", "cs install metals --install-dir ."), ran);
         assertEquals(List.of(HOST_LAUNCHER), commands);
     }
 
@@ -119,11 +119,11 @@ public class MetalsInstallerTest {
         installTheLauncher();
 
         assertTrue(check("windows", Set.of("coursier")), "The check should find the Metals that coursier installed: " + ran);
-        assertEquals(List.of(TEMPLATE_COMMAND, "where cs", "where coursier"), ran);
+        assertEquals(List.of(TEMPLATE_COMMAND, "cs --version", "coursier --version"), ran);
         ran.clear();
         assertTrue(run("windows", Set.of("coursier")), "The run should install Metals with coursier: " + ran);
         // Without cmd /C: the step has a working directory, where LSP4IJ looks coursier up as Windows does, as coursier.bat
-        assertEquals(List.of("where cs", "coursier install metals --install-dir ."), ran);
+        assertEquals(List.of("cs --version", "coursier install metals --install-dir ."), ran);
     }
 
     @Test

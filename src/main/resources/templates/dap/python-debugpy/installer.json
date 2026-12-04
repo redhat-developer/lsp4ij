@@ -22,5 +22,17 @@
         "default": "python3 -m pip install debugpy"
       }
     }
+  },
+  "start": {
+    "checkRuntime": {
+      "name": "Check that Python runs where python-debugpy starts",
+      "runtime": "Python",
+      "url": "https://www.python.org/downloads/",
+      "command": "\"${server.command.program}\" --version",
+      "versionManagers": {
+        "mise": "python",
+        "asdf": "python"
+      }
+    }
   }
 }

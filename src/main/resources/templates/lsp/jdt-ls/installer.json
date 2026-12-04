@@ -35,5 +35,20 @@
         }
       }
     }
+  },
+  "start": {
+    "checkRuntime": {
+      "name": "Check that Python runs where jdt-ls starts",
+      "runtime": "Python",
+      "url": "https://www.python.org/downloads/",
+      "command": {
+        "windows": "python --version",
+        "default": "python3 --version"
+      },
+      "versionManagers": {
+        "mise": "python",
+        "asdf": "python"
+      }
+    }
   }
 }

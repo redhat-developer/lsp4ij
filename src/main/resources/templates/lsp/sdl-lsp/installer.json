@@ -32,5 +32,18 @@
         }
       }
     }
+  },
+  "start": {
+    "checkRuntime": {
+      "name": "Check that Java runs where sdl-lsp starts",
+      "runtime": "Java",
+      "url": "https://adoptium.net/",
+      "program": "java",
+      "command": "\"${runtime.program}\" -version",
+      "versionManagers": {
+        "mise": "java",
+        "asdf": "java"
+      }
+    }
   }
 }

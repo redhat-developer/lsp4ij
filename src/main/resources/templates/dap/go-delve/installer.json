@@ -27,5 +27,17 @@
         }
       }
     }
+  },
+  "start": {
+    "checkRuntime": {
+      "name": "Check that Go runs where go-delve starts",
+      "runtime": "Go",
+      "url": "https://go.dev/doc/install",
+      "command": "go version",
+      "versionManagers": {
+        "mise": "go",
+        "asdf": "golang"
+      }
+    }
   }
 }
