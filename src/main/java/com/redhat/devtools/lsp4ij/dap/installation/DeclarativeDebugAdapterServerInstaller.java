@@ -179,8 +179,16 @@ public abstract class DeclarativeDebugAdapterServerInstaller extends DebugAdapte
         // Once another installation into the same directory, which it waited for, installed the server, as with the
         // CSS and ESLint language servers, an installation that the check started isn't needed
         context.setCheckAgainAfterWaiting(isInstallingAfterFailedCheck());
-        if (!ServerInstallerManager.getInstance().install(serverInstallerDescriptor, context) && context.isMessageShown()) {
-            throw new InstallerMessageShownException(DAPBundle.message("dap.installer.message.shown", getServerName()));
+        setRunFailed(false);
+        if (!ServerInstallerManager.getInstance().install(serverInstallerDescriptor, context)) {
+            if (context.isMessageShown()) {
+                throw new InstallerMessageShownException(DAPBundle.message("dap.installer.message.shown", getServerName()));
+            }
+            // The run failed, as its output and its notification say. The installation ends as before, and the debug
+            // session starts: a run can report a failure for a debug adapter that it installed, as when a command prints
+            // a warning on its standard error. The next debug run checks the installation again (#2498), see
+            // checkAgainIfRunFailed()
+            setRunFailed(true);
         }
     }
 
