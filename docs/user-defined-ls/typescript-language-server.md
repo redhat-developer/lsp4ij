@@ -36,7 +36,7 @@ transports.
 To install the server yourself, [read the "Installing" section](https://github.com/typescript-language-server/typescript-language-server?tab=readme-ov-file#installing),
 basically, open a terminal and execute **npm install -g typescript-language-server typescript@6**. As the command adds
 **typescript-language-server** to your OS PATH, close and reopen your IDE to update this PATH. Keep the command of the
-template, `typescript-language-server --stdio` (`cmd /C typescript-language-server.cmd --stdio` on Windows), and empty
+template, `typescript-language-server --stdio` (`typescript-language-server.cmd --stdio` on Windows), and empty
 the `Installer` tab before you click **OK**, so that LSP4IJ doesn't install the server.
 
 ## Debugging

@@ -33,5 +33,5 @@ needs no settings per project.
    the command to `"$USER_HOME$/.lsp4ij/lsp/candor-lsp/node_modules/.bin/candor-lsp"` (`candor-lsp.cmd` on Windows).
 
 To install the server yourself, run `npm install -g candor-ts`, keep the command of the template, `candor-lsp`
-(`cmd /C candor-lsp.cmd` on Windows), and empty the `Installer` tab before you click **OK**, so that LSP4IJ doesn't
+(`candor-lsp.cmd` on Windows), and empty the `Installer` tab before you click **OK**, so that LSP4IJ doesn't
 install the server.

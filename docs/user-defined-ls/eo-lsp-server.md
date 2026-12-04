@@ -28,7 +28,7 @@ The installer installs the `eo-lsp-server` npm package into `$USER_HOME$/.lsp4ij
 (`eo-lsp-server.cmd` on Windows). You need [Node.js](https://nodejs.org/en/download), with `npm`, on your PATH.
 
 To install the server yourself, run `npm install -g eo-lsp-server`, keep the command of the template,
-`eo-lsp-server --stdio` (`cmd /C eo-lsp-server.cmd --stdio` on Windows), and empty the `Installer` tab before you click
+`eo-lsp-server --stdio` (`eo-lsp-server.cmd --stdio` on Windows), and empty the `Installer` tab before you click
 **OK**, so that LSP4IJ doesn't install the server.
 
 ### Troubleshooting Installation

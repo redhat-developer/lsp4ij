@@ -92,10 +92,7 @@
           "name": "Install Scala Language Server with coursier",
           "workingDir": "${workingDir}",
           "ignoreStderr": true,
-          "command": {
-            "windows": "cmd /C coursier install metals --install-dir .",
-            "default": "coursier install metals --install-dir ."
-          },
+          "command": "coursier install metals --install-dir .",
           "onSuccess": {
             "configureServer": {
               "name": "Configure Scala Language Server command",

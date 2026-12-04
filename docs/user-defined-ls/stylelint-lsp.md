@@ -24,7 +24,7 @@ and sets the command to `"$USER_HOME$/.lsp4ij/lsp/stylelint-lsp/node_modules/.bi
 (`stylelint-lsp.cmd` on Windows). You need [Node.js](https://nodejs.org/en/download), with `npm`, on your PATH.
 
 To install the server yourself, run `npm install -g stylelint-lsp`, keep the command of the template,
-`stylelint-lsp --stdio` (`cmd /C stylelint-lsp.cmd --stdio` on Windows), and empty the `Installer` tab before you click
+`stylelint-lsp --stdio` (`stylelint-lsp.cmd --stdio` on Windows), and empty the `Installer` tab before you click
 **OK**, so that LSP4IJ doesn't install the server.
 
 ## Step 2: Configure Stylelint

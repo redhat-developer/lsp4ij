@@ -2,7 +2,6 @@
   "id": "ruby-lsp",
   "name": "Ruby LSP",
   "programArgs": {
-    "windows": "cmd /C ruby-lsp",
     "default": "ruby-lsp"
   },
   "expandConfiguration": true,

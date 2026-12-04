@@ -84,7 +84,7 @@ All its fields are listed in [Fields](#fields).
   "name": "TypeScript Language Server",
   "programArgs": {
     "default": "typescript-language-server --stdio",
-    "windows": "cmd /C typescript-language-server.cmd --stdio"
+    "windows": "typescript-language-server.cmd --stdio"
   },
   "transports": [
     {

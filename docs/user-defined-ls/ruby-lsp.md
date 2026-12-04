@@ -5,8 +5,8 @@
 1. **Open the New Language Server Dialog**. This can usually be found under the IDE settings related to Language Server Protocol (LSP). For more information, refer to the [New Language Server Dialog documentation](../UserDefinedLanguageServer.md#new-language-server-dialog).
 
 2. **Select `Ruby LSP` as the template** from the available options.
-   This will populate the command field with a default command, `ruby-lsp` (`cmd /C ruby-lsp` on Windows). When a Ruby
-   file is opened the first time, and `ruby-lsp` isn't installed, LSP4IJ asks whether to install the server, as
+   This will populate the command field with a default command, `ruby-lsp`. When a Ruby file
+   is opened the first time, and `ruby-lsp` isn't installed, LSP4IJ asks whether to install the server, as
    `gem install ruby-lsp` installs it into your Ruby: with **Install**, the installer runs `gem install ruby-lsp`, and
    Ruby support should be available. **Not now** leaves it for later, with **Install if Needed** in the menu of the
    server in the LSP console (see
