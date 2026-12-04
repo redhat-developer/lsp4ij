@@ -179,9 +179,9 @@ installer for all of them.
 A debug adapter checks its installation before its first debug session in each IDE session, whatever
 `executeOnStartServer` says: a console, `DAP Debugger (initializing)`, shows the `check`, and the `run` if the check
 fails, and the debug session then starts, also when the `run` failed. Since LSP4IJ 0.30.3, a `run` which fails at a
-[showMessage](#task-showmessage), which says what is missing, as the installer of vscode-js-debug says when `node`
-doesn't run, doesn't start the debug session: the debug adapter isn't installed, and the next debug session checks the
-installation again. The `Installer` tab of the debug session has the links of the LSP console,
+[showMessage](#task-showmessage) without `actions`, which says what is missing, as the installer of vscode-js-debug says
+when `node` doesn't run, doesn't start the debug session: the debug adapter isn't installed, and the next debug session
+checks the installation again. The `Installer` tab of the debug session has the links of the LSP console,
 and, since LSP4IJ 0.30.2, its console shows the `check` from the start of the session, and the `run` if the check
 failed, until a link runs the installer again. Since LSP4IJ 0.30.2, the installer of a debug adapter runs for the project of the run
 configuration, so an `exec` task
@@ -270,9 +270,13 @@ server shows this one when `go` isn't installed:
 * `actions` (optional): an array of tasks, each an action of the notification, named by its `name`.
 
 Without `actions`, the task shows the message as an error and fails, and the installation shows no notification of
-its own. Since LSP4IJ 0.30.3, a `run` of the installer of a debug adapter which fails at it doesn't start the debug
-session, see [When the installer runs](#when-the-installer-runs). With `actions`, the task waits until the user clicks one of them, runs that task, and succeeds or fails as it
-does. A notification closed without a click ends the task, which then fails.
+its own. Since LSP4IJ 0.30.3, it also prints the message, as plain text with the URLs of its links, in the console of
+the installation and in the IDE's log, as the balloons of the group of its notification can be turned off. A `run` of
+the installer of a debug adapter which fails at it doesn't start the debug session, see
+[When the installer runs](#when-the-installer-runs).
+
+With `actions`, the task waits until the user clicks one of them, runs that task, and succeeds or fails as it does. A
+notification closed without a click ends the task, which then fails.
 
 ## Task exec
 

@@ -25,6 +25,7 @@ import com.redhat.devtools.lsp4ij.installation.definition.InstallerTask;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerTaskFactoryBase;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerManager;
+import com.redhat.devtools.lsp4ij.installation.download.LogRecorder;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -57,7 +58,7 @@ public class DAPInstallerMessageTest extends BasePlatformTestCase {
               "run": {
                 "%s": {
                   "name": "run",
-                  "onFail": {"showMessage": {"name": "%s", "content": "Install the tool."}}
+                  "onFail": {"showMessage": {"name": "%s", "content": ["Install <a href=\\"https://example.com/tool\\">the tool</a>.", "Then debug again."]}}
                 }
               }
             }""".formatted(TASK, TASK, MESSAGE_TITLE);
@@ -125,7 +126,15 @@ public class DAPInstallerMessageTest extends BasePlatformTestCase {
         useInstaller(INSTALLER_WITH_MESSAGE);
         runFails = true;
 
-        var installation = debugRun();
+        CompletableFuture<ServerInstallationStatus> installation;
+        try (var log = new LogRecorder()) {
+            installation = debugRun();
+            // The message is in the console of the installation, and in the IDE's log, as plain text, and not only in a
+            // balloon of a group which can be turned off
+            assertTrue(log.output(), log.output().contains(
+                    "WARNING Installer 'Test debug adapter': " + MESSAGE_TITLE
+                            + ": Install the tool (https://example.com/tool).\nThen debug again."));
+        }
 
         try {
             installation.get();
