@@ -75,4 +75,10 @@ public class DAPValueModifier extends XValueModifier {
         return value.getShownVariable().getValue();
     }
 
+    @Override
+    public void calculateInitialValueEditorText(@NotNull XInitialValueCallback callback) {
+        // The value of a lazy variable is asked for first, rather than starting from its placeholder
+        value.calculateInitialValueEditorText(callback);
+    }
+
 }

@@ -63,6 +63,10 @@ public class DAPValue extends XNamedValue {
     private final Icon icon;
     // The variable with the value of a lazy variable, once the user asked for it
     private volatile @Nullable Variable resolved;
+    // The "Show value" link of a lazy variable, which asks for the value once, for the link and for "Set Value...", and
+    // the node which shows it, which shows the value once it is there
+    private @Nullable DAPLazyValueEvaluator lazyValue;
+    private volatile @Nullable XValueNode lazyNode;
     // Whether "Set Value..." is offered depends on the value as the DAP server described it when the value was created,
     // and on the capabilities which the DAP server had then: IntelliJ 2026.3 asks once whether a value can be set, when
     // it shows the value, and asks for its modifier again when the value is set. What changes later, such as the value
@@ -87,19 +91,76 @@ public class DAPValue extends XNamedValue {
 
     @Override
     public void computePresentation(@NotNull XValueNode node, @NotNull XValuePlace place) {
-        var server = getClient().getDebugProtocolServer();
-        if (resolved == null && server != null && DAPLazyValueEvaluator.isLazy(variable)) {
-            // Getting the value may run code: get it when the user asks for it
-            node.setPresentation(icon, getPresentation(variable), false);
-            var format = getClient().getValueFormat();
-            node.setFullValueEvaluator(new DAPLazyValueEvaluator(server, variable.getVariablesReference(), format, value -> {
-                resolved = value;
-                node.setPresentation(icon, getPresentation(value), value.getVariablesReference() > 0);
-            }));
+        DAPLazyValueEvaluator lazy = resolved == null ? getLazyValue() : null;
+        if (lazy != null) {
+            lazyNode = node;
+            showLazy(node, lazy);
             return;
         }
         Variable shown = getShownVariable();
         node.setPresentation(icon, getPresentation(shown), shown.getVariablesReference() > 0);
+    }
+
+    /**
+     * Shows a lazy variable with the placeholder value which the debug adapter gives, and the "Show value" link: getting
+     * the value may run code, so it is asked for only when the user asks for it.
+     */
+    private void showLazy(@NotNull XValueNode node, @NotNull DAPLazyValueEvaluator lazy) {
+        node.setPresentation(icon, getPresentation(variable), false);
+        node.setFullValueEvaluator(lazy);
+    }
+
+    /**
+     * Returns the "Show value" link of this value, which asks for its value once, if it is a lazy variable which can ask
+     * for it, and null otherwise.
+     */
+    private synchronized @Nullable DAPLazyValueEvaluator getLazyValue() {
+        if (lazyValue == null && DAPLazyValueEvaluator.isLazy(variable)) {
+            var server = getClient().getDebugProtocolServer();
+            if (server != null) {
+                lazyValue = new DAPLazyValueEvaluator(server, variable.getVariablesReference(),
+                        getClient().getValueFormat(), this::showValue);
+            }
+        }
+        return lazyValue;
+    }
+
+    /**
+     * Shows the variable with the value of this lazy variable, which the debug adapter gave, in place of the lazy
+     * variable.
+     */
+    private void showValue(@NotNull Variable value) {
+        resolved = value;
+        XValueNode node = lazyNode;
+        if (node != null) {
+            node.setPresentation(icon, getPresentation(value), value.getVariablesReference() > 0);
+        }
+    }
+
+    /**
+     * Gives the text which "Set Value..." starts from: the value which this value shows. The value of a lazy variable
+     * is asked for first, as "Show value" does, and shown, so that the editor never starts from the placeholder which
+     * the debug adapter gives instead of the value. If the debug adapter doesn't give the value, the editor starts
+     * empty.
+     *
+     * @param callback the callback of "Set Value...", which takes the text.
+     */
+    void calculateInitialValueEditorText(@NotNull XValueModifier.XInitialValueCallback callback) {
+        if (resolved != null || !DAPLazyValueEvaluator.isLazy(variable)) {
+            callback.setValue(getShownVariable().getValue());
+            return;
+        }
+        DAPLazyValueEvaluator lazy = getLazyValue();
+        if (lazy == null) {
+            callback.setValue("");
+            return;
+        }
+        lazy.request().whenComplete((value, error) -> {
+            if (error != null) {
+                LOGGER.warn("Cannot get the value of the lazy variable '{}' to set it: {}", getName(), error.getMessage());
+            }
+            callback.setValue(value != null && value.getValue() != null ? value.getValue() : "");
+        });
     }
 
     /**

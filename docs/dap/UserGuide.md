@@ -516,7 +516,9 @@ A variable which the DAP server marks as lazy
 such as a property computed by a getter, is shown with a `Show value` link instead of its value, since getting the value
 may run code. Clicking the link asks the DAP server for the value, which then replaces the link and can be expanded.
 `Jump to Source` then opens the [declaration](#jump-to-value-source) of the value, or, when the DAP server gives the
-value none, the declaration of the lazy variable.
+value none, the declaration of the lazy variable. [`Set Value...`](#set-value) on a lazy variable whose value isn't shown
+asks for the value first, as the link does, shows it, and starts from it rather than from the placeholder; if the DAP
+server doesn't give it, `Set Value...` starts empty.
 
 ## Jump to value source
 
