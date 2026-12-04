@@ -112,16 +112,20 @@ public class InstallerPanel implements Disposable {
 
     }
 
-    private void processInstall(@NotNull InstallerContext.InstallerAction action) {
+    void processInstall(@NotNull InstallerContext.InstallerAction action) {
         var context = createInstallerContext(action);
         try {
             ServerInstallerManager
                     .getInstance()
                     .install(installerConfigurationWidget.getText(), context);
         } catch (Exception s) {
+            String message = s.getMessage() != null ? s.getMessage() : s.toString();
+            // In the console too, which shows what a check or a run did, rather than nothing (#2480)
+            context.clear();
+            context.printError(message);
             Notification notification = new Notification(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID,
                     "Install error",
-                    s.getMessage(),
+                    message,
                     NotificationType.ERROR);
             Notifications.Bus.notify(notification, project);
         }

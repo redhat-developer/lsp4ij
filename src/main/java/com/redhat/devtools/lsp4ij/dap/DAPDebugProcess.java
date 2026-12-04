@@ -47,6 +47,7 @@ import com.intellij.openapi.util.NlsContexts;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.ui.AppUIUtil;
+import com.intellij.ui.components.JBLabel;
 import com.intellij.ui.content.Content;
 import com.intellij.util.ui.FormBuilder;
 import com.intellij.xdebugger.XDebugProcess;
@@ -1096,6 +1097,51 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
     }
 
     /**
+     * Returns the JSON of the installer of the "Installer" tab of the given debug session: the installer of its run
+     * configuration, else the one of its debug adapter, which the debug runner ran at the start of the session, as for a
+     * run configuration created from a file without an installer (#2480), or null if there is none.
+     *
+     * @param dapState the state of the debug session.
+     * @return the JSON of the installer of the "Installer" tab of the given debug session, or null.
+     */
+    static @Nullable String getInstallerTabConfiguration(@NotNull DAPCommandLineState dapState) {
+        String installerConfiguration = dapState.getInstallerConfiguration();
+        if (StringUtils.isNotBlank(installerConfiguration)) {
+            return installerConfiguration;
+        }
+        if (dapState.getServerDescriptor().getServerDefinition() instanceof UserDefinedDebugAdapterServerDefinition server
+                && StringUtils.isNotBlank(server.getInstallerConfiguration())) {
+            return server.getInstallerConfiguration();
+        }
+        return null;
+    }
+
+    /**
+     * Fills the given builder of the "Installer" tab of a debug session, and returns its installer panel, which the
+     * caller disposes. Without an installer, and without what one printed at the start of the session, the tab says
+     * that the debug adapter has no installer, without the links which check or run one, and null is returned (#2480).
+     *
+     * @param builder                the builder of the tab.
+     * @param installerConfiguration the JSON of the installer, or null.
+     * @param commandLineUpdater     the command line updater of the installer of the tab.
+     * @param project                the project of the debug session.
+     * @param installerOutput        what the installer printed at the start of the session, or null.
+     * @return the installer panel of the tab, or null without an installer.
+     */
+    static @Nullable InstallerPanel createInstallerTabPanel(@NotNull FormBuilder builder,
+                                                            @Nullable String installerConfiguration,
+                                                            @NotNull CommandLineUpdater commandLineUpdater,
+                                                            @NotNull Project project,
+                                                            @Nullable DAPInstallerOutput installerOutput) {
+        if (StringUtils.isBlank(installerConfiguration) && installerOutput == null) {
+            builder.addComponent(new JBLabel(DAPBundle.message("dap.installer.tab.no.installer")));
+            builder.addComponentFillVertically(new JPanel(), 0);
+            return null;
+        }
+        return createInstallerPanel(builder, installerConfiguration, commandLineUpdater, project, installerOutput);
+    }
+
+    /**
      * Returns the action of the notification which says that the installation of the given debug adapter failed,
      * which shows the "Installer" tab of its last debug session in the given project, with what the installer printed
      * at the start of the session (#2296), or, without such a session, the IDE's log.
@@ -1159,7 +1205,7 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
                                                                  @NotNull Project project,
                                                                  @Nullable DAPInstallerOutput installerOutput) {
                 FormBuilder builder = FormBuilder.createFormBuilder();
-                var installerPanel = createInstallerPanel(builder, installerConfiguration, commandLineUpdater, project,
+                var installerPanel = createInstallerTabPanel(builder, installerConfiguration, commandLineUpdater, project,
                         installerOutput);
                 Content customTab = ui.createContent(
                         "dap-installer-tab",
@@ -1168,8 +1214,10 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
                         AllIcons.Actions.Install,
                         null
                 );
-                // Disposes the console of the tab with the tab
-                customTab.setDisposer(installerPanel);
+                if (installerPanel != null) {
+                    // Disposes the console of the tab with the tab
+                    customTab.setDisposer(installerPanel);
+                }
                 ui.addContent(customTab);
                 return customTab;
             }
@@ -1194,7 +1242,7 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
 
                 if (serverDescriptor.isShowInstallerTab()) {
                     // Register the "Installer" tab, which shows what the installer printed at the start of the session
-                    String installerConfiguration = DAPDebugProcess.this.dapState.getInstallerConfiguration();
+                    String installerConfiguration = getInstallerTabConfiguration(DAPDebugProcess.this.dapState);
                     var project = DAPDebugProcess.this.getProject();
                     var commandLineUpdater = createInstallerCommandLineUpdater(DAPDebugProcess.this.dapState);
                     installerContent = resisterInstallerTab(ui, installerConfiguration, commandLineUpdater, project,
