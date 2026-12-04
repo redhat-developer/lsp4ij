@@ -47,6 +47,7 @@ import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.progress.Task;
 import com.intellij.openapi.progress.util.ProgressIndicatorUtils;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.Key;
 import com.intellij.openapi.util.NlsContexts;
 import com.intellij.openapi.util.text.StringUtil;
@@ -1801,7 +1802,9 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
         functionBreakpointHandler.dispose();
         dataBreakpointHandler.dispose();
         disassemblyBreakpointHandler.dispose();
-        getAlternativeSourceHandler().dispose();
+        // the handler is in the tree of the Disposer, since it is the parent of its message bus connection: dispose it
+        // through the Disposer, which takes it out of that tree
+        Disposer.dispose(alternativeSourceHandler);
         var disassemblyFile = getDisassemblyFile();
         if (disassemblyFile != null) {
             disassemblyFile.dispose();
