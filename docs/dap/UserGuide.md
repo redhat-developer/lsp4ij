@@ -70,8 +70,10 @@ absolute path is used as it is. A relative `Working directory`, such as `.` or `
 directory. A relative `File` is relative to the `Working directory`, in which the debug adapter runs, and without one to
 the project's directory. `${file}` and `${workspaceFolder}` get the paths that this gives. The browse buttons of both
 fields open IntelliJ's file chooser at the path in the field, or, when the field is empty, at the directory that a
-relative path in it is relative to. A `Working directory` that isn't an existing directory is shown as a warning in the
-run configuration: the run still starts, and the debug adapter then runs in the IDE's working directory.
+relative path in it is relative to. While you type, both fields suggest the files and folders, or only the folders for
+the `Working directory`, of the path you are typing, a relative path from that same directory. A `Working directory`
+that isn't an existing directory is shown as a warning in the run configuration: the run still starts, and the debug
+adapter then runs in the IDE's working directory.
 
 Since IntelliJ 2025.1, a plugin can set up the environment of a process for its working directory (the
 `commandLineEnvCustomizer` extension point), as the [mise](https://mise.jdx.dev/) plugin does from a `mise.toml`, or a
