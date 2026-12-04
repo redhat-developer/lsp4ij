@@ -25,6 +25,7 @@ import com.redhat.devtools.lsp4ij.ServerMessageHandler;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerTask;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -63,6 +64,19 @@ public class ShowMessageTask extends InstallerTask {
     public boolean run(@NotNull InstallerContext context) {
         Ref<InstallerTask> selectedAction = new Ref<>();
         String title =  getName() != null  ? getName() : "Error";
+        if (context.getAction() == InstallerContext.InstallerAction.START) {
+            // Before a start of the server, which reports it in place of the notification of this task (#2502). Without
+            // its actions: the start of a language server can't wait for a click, and an action would need the
+            // installation of the server
+            if (!actions.isEmpty()) {
+                context.printError("Before a start, the actions of '" + title + "' aren't offered");
+            }
+            context.printError(title + ": " + toPlainText(content));
+            // The name comes from the installer, which the user can write
+            context.setStartFailure(new InstallerContext.StartFailure(StringUtil.escapeXmlEntities(title), content,
+                    List.of()));
+            return false;
+        }
         Notification notification = new Notification(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID,
                 title,
                 content,
@@ -121,7 +135,8 @@ public class ShowMessageTask extends InstallerTask {
      * @param html the message in HTML, as the {@code content} of the task gives it.
      * @return the message as plain text.
      */
-    static @NotNull String toPlainText(@NotNull String html) {
+    @ApiStatus.Internal
+    public static @NotNull String toPlainText(@NotNull String html) {
         String text = LINK.matcher(html).replaceAll(link -> {
             String label = StringUtil.removeHtmlTags(link.group(2)).trim();
             String url = link.group(1);

@@ -87,23 +87,22 @@ public class BundledDebugAdapterTemplatesTest extends BasePlatformTestCase {
     }
 
     /**
-     * The message of the vscode-js-debug installer when {@code node} doesn't run says in which directory the installer
-     * ran it, and in which the debug adapter runs, which can be another one, whose Node.js version a version manager
-     * such as mise can set otherwise (#2481).
+     * vscode-js-debug checks, before each debug session, that the {@code node} of its command runs in the directory
+     * where its debug adapter starts, as a version manager such as mise sets the Node.js of each directory (#2481,
+     * #2502); its installation only downloads it, which needs no Node.js.
      */
-    public void testJsDebugSaysWhereItCheckedNodeAndWhereTheDebugAdapterRuns() {
+    public void testJsDebugChecksBeforeEachSessionThatItsNodeRunsWhereItStarts() {
         var template = template("vscode-js-debug");
         JsonObject installer = JsonParser.parseString(template.getInstallerConfiguration()).getAsJsonObject();
-        JsonObject exec = installer.getAsJsonObject("run").getAsJsonObject("exec");
-        assertEquals("node --version", exec.get("command").getAsString());
-        // A warning of a node which runs, on its standard error, doesn't fail the check, and the check waits for node
-        // to end: an exec which still runs at its timeout succeeds
-        assertTrue(exec.get("ignoreStderr").getAsBoolean());
-        assertFalse(exec.has("timeout"));
-        String message = exec.getAsJsonObject("onFail").getAsJsonObject("showMessage").get("content").toString();
-        assertTrue(message, message.contains("failed in the directory of the project, where the installer runs it"));
-        assertTrue(message, message.contains("runs in the working directory of the run configuration, or else in the "
-                + "directory of its File, or else, without a File, in the directory of the project"));
+        assertTrue(installer.getAsJsonObject("run").has("download"));
+        JsonObject check = installer.getAsJsonObject("start").getAsJsonObject("checkRuntime");
+        // The node, or nodejs, of the command of the debug adapter, or else the node which the PATH finds
+        assertEquals(JsonParser.parseString("[\"node\", \"nodejs\"]"), check.get("program"));
+        assertEquals("\"${runtime.program}\" --version", check.get("command").getAsString());
+        assertEquals("Node.js", check.get("runtime").getAsString());
+        JsonObject versionManagers = check.getAsJsonObject("versionManagers");
+        assertEquals("node", versionManagers.get("mise").getAsString());
+        assertEquals("nodejs", versionManagers.get("asdf").getAsString());
     }
 
     public void testDebugpyLaunchesThroughItsAdapterAndStillAttaches() {

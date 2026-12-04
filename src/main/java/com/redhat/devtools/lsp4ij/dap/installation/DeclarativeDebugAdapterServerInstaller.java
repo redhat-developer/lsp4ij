@@ -14,6 +14,7 @@
 package com.redhat.devtools.lsp4ij.dap.installation;
 
 import com.intellij.openapi.progress.ProgressIndicator;
+import com.intellij.openapi.project.Project;
 import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.installation.InstallQuestion;
@@ -26,6 +27,7 @@ import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 
 /**
@@ -160,8 +162,8 @@ public abstract class DeclarativeDebugAdapterServerInstaller extends DebugAdapte
      * <p>
      * A run which fails goes on as one which succeeded, and the debug session starts, as a run can report a failure
      * for a debug adapter that it installed, as when a command prints a warning on its standard error. A run which
-     * failed at a {@code showMessage} task, which showed the user what is missing, as Node.js for vscode-js-debug
-     * (#2481), didn't install the debug adapter: the installation then ends with an
+     * failed at a {@code showMessage} task, which showed the user what is missing, as a tool that the debug adapter
+     * needs (#2481), didn't install the debug adapter: the installation then ends with an
      * {@link InstallerMessageShownException}, so that the debug session doesn't start, and the next debug run checks
      * the installation again.
      * </p>
@@ -190,6 +192,22 @@ public abstract class DeclarativeDebugAdapterServerInstaller extends DebugAdapte
             // checkAgainIfRunFailed()
             setRunFailed(true);
         }
+    }
+
+    @Override
+    public boolean hasStartCheck() {
+        var serverInstallerDescriptor = getServerInstallerDescriptor();
+        return serverInstallerDescriptor != null && serverInstallerDescriptor.getStart() != null;
+    }
+
+    @Override
+    public @Nullable InstallerContext.StartFailure checkStart(@Nullable Project project,
+                                                             @Nullable String commandLine,
+                                                             @Nullable String startDirectory,
+                                                             @Nullable Map<String, String> environment,
+                                                             @Nullable Runnable startAgain) {
+        return ServerInstallerManager.checkStart(getServerInstallerDescriptor(), project, commandLine, startDirectory,
+                environment, startAgain, this::getConsoleProviders);
     }
 
     /**

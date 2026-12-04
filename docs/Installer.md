@@ -44,15 +44,18 @@ It should follow this structure:
 | `properties`           | strings, numbers or booleans, which the tasks take as `${name}`, see [Properties](#properties)                                                                  | none                                                        |
 | `check`                | the task which checks that the server is installed                                                                                                              | none: the server counts as installed when it starts         |
 | `run`                  | the task which installs the server                                                                                                                              | none                                                        |
+| `start`                | the task which runs before each start of the server, in the directory where it starts, see [Before each start](#before-each-start). Since LSP4IJ 0.30.3 | none |
 | `minLsp4ijVersion`     | the earliest version of LSP4IJ which runs the installer, as `"0.31.0"`, see [A minimum version of LSP4IJ](#a-minimum-version-of-lsp4ij)                          | none: every version runs the installer                      |
 | `scope`                | `"global"` for an installer which installs the server into your own environment outside LSP4IJ, as with `go install`: LSP4IJ asks before it installs the server by itself, see [Installers which install outside LSP4IJ](#installers-which-install-outside-lsp4ij) | `"lsp4ij"`: the installer installs without asking |
 
-`check` and `run` define starting [tasks](#task-descriptor), which can trigger other tasks using the `onFail` or `onSuccess` keys.
+`check`, `run` and `start` define starting [tasks](#task-descriptor), which can trigger other tasks using the `onFail` or `onSuccess` keys.
 
 LSP4IJ provides built-in tasks:
 
 * [showMessage](#task-showmessage) to show a notification, as when a tool that the server needs is missing,
 * [exec](#task-exec) to execute a command (e.g., `npm install typescript-language-server`),
+* [checkRuntime](#task-checkruntime) to check that a runtime which the server needs, as Node.js, runs where the server
+  starts,
 * [initialize](#task-initialize) to check that the server starts and answers the `initialize` request,
 * [fileExists](#task-fileexists) to check that a file, as the installed server, exists,
 * [download](#task-download) to retrieve a server from a given URL,
@@ -130,12 +133,15 @@ The tasks take these values as `${name}`:
 | Property                                  | Value                                                                                                                                  |
 |-------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------|
 | `${server.command}`                       | the command of the language server or debug adapter when the installation starts, but not in the `Installer` tab of a debug session   |
+| `${server.command.program}`               | the program of `${server.command}`: its first argument, without its quotes, as `node` or the path of a `node`. Since LSP4IJ 0.30.3 |
+| `${server.workingDir}`                    | in a [`start`](#before-each-start), the directory where the server starts. Since LSP4IJ 0.30.3 |
 | the `properties` of the installer         | each value as written, such as `${serverDist}` for `"serverDist": "$USER_HOME$/.lsp4ij/lsp/clojure-lsp"` in the clojure-lsp installer |
 | `${output.dir}` and `${output.file.name}` | where a [download](#task-download) put the server, for the tasks that run after it                                                    |
 
 LSP4IJ replaces them in the `workingDir` of an `exec`, the `output.dir` of a `download`, the `command` of a
-`configureServer` and the values of a `setInput`. In the `command` of an `exec`, it replaces only `${server.command}`, and only when it is the whole
-command, as in `"command": "${server.command}"`. A property is replaced with its value as written: its macros, such as
+`configureServer`, the values of a `setInput`, and, since LSP4IJ 0.30.3, each argument of the `command` of an `exec` and of
+a `checkRuntime`. An earlier version replaces only `${server.command}` there, and only when it is the whole command, as in
+`"command": "${server.command}"`, which still gives the command of the server split into its arguments. A property is replaced with its value as written: its macros, such as
 `$USER_HOME$`, are expanded where the value is used.
 
 ## When the installer runs
@@ -183,8 +189,8 @@ starts, as a language server does. Since LSP4IJ 0.30.3, the next debug run then 
 the `run` again if the check fails, instead of only in the next IDE session. A language server checks again at its
 first start in the next IDE session, as above, or with `Install if Needed`: the checks of the files that it serves
 don't run a failed installer again for each file. Since LSP4IJ 0.30.3 too, a `run` which fails at a
-[showMessage](#task-showmessage) without `actions`, which says what is missing, as the installer of vscode-js-debug says
-when `node` doesn't run, doesn't start the debug session: the debug adapter isn't installed, and the next debug session
+[showMessage](#task-showmessage) without `actions`, which says what is missing, as a tool that the debug adapter needs,
+doesn't start the debug session: the debug adapter isn't installed, and the next debug session
 checks the installation again. The `Installer` tab of the debug session has the links of the LSP console,
 and, since LSP4IJ 0.30.2, its console shows the `check` from the start of the session, and the `run` if the check
 failed, until a link runs the installer again. Since LSP4IJ 0.30.2, the installer of a debug adapter runs for the project of the run
@@ -210,6 +216,41 @@ which succeeds stays out of the default log, since it can hold a secret that LSP
 `#com.redhat.devtools.lsp4ij.installation` in *Help | Diagnostic Tools | Debug Log Settings*, the log also has the rest
 of what the console shows, as the commands of the `exec` tasks and their whole output, line by line. The log has
 `<redacted>` instead of a value which can be a secret, as a token, an `Authorization` header or the password of a URL.
+
+### Before each start
+
+Since LSP4IJ 0.30.3, an installer can have a `start`: a task which runs before each start of the server, as each debug
+session of a debug adapter, or each start of the process of a language server, once the installation is checked. It runs
+in the directory where the server starts, `${server.workingDir}`: for a debug adapter, the working directory of the run
+configuration, or else the directory of its file, or else the directory of the project; for a language server, its
+working directory, or else the root of its instance, or the directory of the project. A debug adapter whose directory
+isn't on disk, or a language server without a working directory whose root isn't, starts in the IDE's working
+directory, and its `start` runs there too. A language server whose working directory doesn't exist isn't checked: its
+start says that the directory doesn't exist. Its commands run in the environment of the server: the environment
+variables of the run configuration of the debug adapter, or of the language server, over those of the IDE.
+`${server.command}` is the command which starts the server, and `${server.command.program}` its program. Since the start
+waits for it, an [exec](#task-exec) of a `start` without a `timeout` stops after 30 seconds, and fails, and cancelling
+the check of a debug session stops its command.
+
+A `start` checks what the server needs where it starts, as the runtime which runs it, with a
+[checkRuntime](#task-checkruntime). With a version manager such as [mise](https://mise.jdx.dev/) or
+[asdf](https://asdf-vm.com/), the runtime of a directory can be another one than that of the directory of the project,
+where the `check` and the `run` run, or none at all: their shims, which `which node` finds, run the version that the
+directory sets, and fail in a directory which sets none.
+
+A debug session which attaches to a debug adapter that runs already, without starting it, isn't checked. When the
+`start` fails, the server doesn't start: a debug session says why in a balloon, and doesn't start, without a
+second balloon; a language server shows it in the notification which says that it can't start, which a failed start
+again doesn't show anew, and which keeps its actions when the failed starts disable the language server. The tasks of a
+`start` which fails say why: a `checkRuntime` gives a message which says why its command failed, with the end of its
+output, a `showMessage` gives its message, without its `actions`, which a start doesn't offer, and any other task which
+fails gives one which says that the check before the start failed, whose output is in the console of the installer and
+in the IDE's log. A language server which runs already, which LSP4IJ only connects to, isn't checked.
+
+The `start` of the bundled installers of the servers which need such a runtime checks it: Node.js for the npm language
+servers and vscode-js-debug, and Java, .NET, Erlang/OTP, Dart, Go, Ruby, Swift and Python for the others. The launchers
+of jdt-ls and Metals choose their Java with `JAVA_HOME`, which a check of the `java` of the PATH can't follow: jdt-ls
+checks Python only, which its launcher needs, and Metals nothing.
 
 ### Installers which install outside LSP4IJ
 
@@ -287,13 +328,13 @@ notification closed without a click ends the task, which then fails.
 Runs a command. The task succeeds when the command exits with 0 and writes nothing on its standard error, and, with
 `outputMatches`, when its standard output matches it too.
 
-| Key             | Value                                                                                                                                                                                                                                                                                                                                                                                                                                | Default                                   |
-|-----------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-------------------------------------------|
-| `command`       | the command: a string, which LSP4IJ splits at its spaces outside double quotes (since LSP4IJ 0.30.0: an earlier version splits it at each space), which has no escape for a `"`, keeps single quotes and leaves out an empty argument (see [Command](./UserDefinedLanguageServerTemplate.md#command)), or an array of its arguments, which has none of these limits; or an object of these by OS, as [`programArgs`](./UserDefinedLanguageServerTemplate.md#command). LSP4IJ expands the macros, such as `$USER_HOME$`, in each argument. Of the [properties](#properties), it replaces only a whole `${server.command}`. | none: the task fails                      |
-| `workingDir`    | the directory in which the command runs, with properties and macros. LSP4IJ creates it if it doesn't exist.                                                                                                                                                                                                                                                                                                                          | the project's directory                   |
-| `timeout`       | the time in milliseconds after which LSP4IJ stops the command. The task then succeeds.                                                                                                                                                                                                                                                                                                                                               | none: LSP4IJ waits until the command ends |
-| `ignoreStderr`  | `true` lets the task succeed when the command writes on its standard error, as `npm install` does with its warnings                                                                                                                                                                                                                                                                                                                  | `false`                                   |
-| `outputMatches` | a [regular expression](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/regex/Pattern.html) that the standard output of the command must match somewhere for the task to succeed, as a version, see [Output of the command](#output-of-the-command). Since LSP4IJ 0.30.2                                                                                                                                       | none: any output                          |
+| Key             | Value                                                                                                                                                                                                                                                                                                                                                                                                                                | Default                                                                                            |
+|-----------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------------|
+| `command`       | the command: a string, which LSP4IJ splits at its spaces outside double quotes (since LSP4IJ 0.30.0: an earlier version splits it at each space), which has no escape for a `"`, keeps single quotes and leaves out an empty argument (see [Command](./UserDefinedLanguageServerTemplate.md#command)), or an array of its arguments, which has none of these limits; or an object of these by OS, as [`programArgs`](./UserDefinedLanguageServerTemplate.md#command). LSP4IJ expands the macros, such as `$USER_HOME$`, in each argument. It replaces the [properties](#properties) in each argument, then the macros, since LSP4IJ 0.30.3: an earlier version replaces only a whole `${server.command}`. | none: the task fails                                                                               |
+| `workingDir`    | the directory in which the command runs, with properties and macros. LSP4IJ creates it if it doesn't exist.                                                                                                                                                                                                                                                                                                                          | the project's directory; in a [`start`](#before-each-start), the directory where the server starts |
+| `timeout`       | the time in milliseconds after which LSP4IJ stops the command. The task then succeeds.                                                                                                                                                                                                                                                                                                                                               | none: LSP4IJ waits until the command ends; in a [`start`](#before-each-start), 30,000, and the task then fails |
+| `ignoreStderr`  | `true` lets the task succeed when the command writes on its standard error, as `npm install` does with its warnings                                                                                                                                                                                                                                                                                                                  | `false`                                                                                            |
+| `outputMatches` | a [regular expression](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/regex/Pattern.html) that the standard output of the command must match somewhere for the task to succeed, as a version, see [Output of the command](#output-of-the-command). Since LSP4IJ 0.30.2                                                                                                                                       | none: any output                                                                                   |
 
 The console of the installation shows the command after `> `, the directory it runs in, the `PATH` in which LSP4IJ looks
 it up, its output, and its exit code. The command gets the environment variables of the IDE and, since IntelliJ 2025.1,
@@ -395,6 +436,59 @@ The regular expression is in a JSON string, so each `\` of the regular expressio
 doesn't match, the console says so, with the output, and the task fails. A command which still runs at its `timeout`
 succeeds only if what it printed until then matches. A regular expression which isn't valid fails the task, without
 running the command, and the console says why.
+
+## Task checkRuntime
+
+Since LSP4IJ 0.30.3, the `checkRuntime` task checks that a runtime which the server needs runs, by running it, as
+`node --version`:
+
+```json
+{
+  "start": {
+    "checkRuntime": {
+      "name": "Check that Node.js runs where vscode-js-debug starts",
+      "runtime": "Node.js",
+      "url": "https://nodejs.org/",
+      "program": ["node", "nodejs"],
+      "command": "\"${runtime.program}\" --version",
+      "versionManagers": {
+        "mise": "node",
+        "asdf": "nodejs"
+      }
+    }
+  }
+}
+```
+
+| Key               | Value                                                                                                                                                                              | Default                                                                          |
+|-------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------|
+| `runtime`         | the name of the runtime, in the message                                                                                                                                            | the program of the command                                                       |
+| `url`             | the page which says how to install the runtime, which the message links to                                                                                                         | none                                                                             |
+| `program`         | the name of the program of the runtime, as `"java"`, or an array of its names, as `["node", "nodejs"]`. The command takes `${runtime.program}`: the program of the server's command when it is one of them, as `/opt/node/bin/node` or `/usr/bin/nodejs`, so that the check runs the one which the server runs, and otherwise the first of them which the PATH of the server finds, as for an npm script which starts with `#!/usr/bin/env node`, or the first name if it finds none | none |
+| `command`         | the command which runs the runtime, as for an [exec](#task-exec): a string, an array, or either for each OS. `${server.command.program}` runs the program of the server's command. A command which is empty for the OS, or which has a property of LSP4IJ that the check doesn't have, as `${runtime.program}` without a `program`, is an error of the installer, which the message says | none                                                                             |
+| `workingDir`      | the directory where the command runs                                                                                                                                               | in a `start`, the directory where the server starts, and otherwise the project's |
+| `timeout`         | the time in milliseconds after which LSP4IJ stops the command, and the task fails, as for a runtime which hangs                                                                   | 30,000                                                                           |
+| `versionManagers` | for each version manager, `mise` and `asdf`, the name of the tool of the runtime, as asdf names Node.js `nodejs` where mise names it `node`                                      | none                                                                             |
+
+The task succeeds when the command ends with the exit code 0, whatever it writes on its standard error, as
+`java -version` does. Before a start, the command runs in the environment of the server. It doesn't wait for an
+installation which runs in its directory, since it installs nothing.
+
+When the command fails, the task fails, and says why, unless it has an `onFail`, which then says it instead: the runtime
+doesn't run, the command which failed, the directory where it ran, how it failed, as its exit code or its timeout, with
+the last lines that it printed, and how to make the runtime run there. Before a start, the start shows it (see
+[Before each start](#before-each-start)); in a `check` or a `run`, the task shows it in a notification, as a
+[showMessage](#task-showmessage) without `actions` does: the installation shows no notification of its own, and a debug
+adapter whose `run` fails at it doesn't start the debug session.
+
+When the program of the command is a shim of a version manager that `versionManagers` names, and that version manager
+has a version of the tool installed, the message has an action, as *Set Node.js 22.11.0 for This Project*, which sets the
+newest of them for the project: it runs `mise use node@22.11.0`, which writes it in the `mise.toml` of the directory of
+the project, or `asdf set nodejs 22.11.0` (`asdf local` before asdf 0.16), which writes it in its `.tool-versions`. A
+version of asdf can be a name, as asdf-java's `temurin-21.0.1+12.0.LTS`. Before a start, it then starts the server again:
+it runs the debug configuration again, or restarts the language server; in a `check` or a `run`, its notification asks
+you to start it again. The action is offered only when the command ran in the project, where a version set for the
+project applies.
 
 ## Task initialize
 
@@ -951,6 +1045,9 @@ LSP4IJ runs installers since 0.14.0, which has almost all the tasks and keys of 
 | 0.30.3 | [`minLsp4ijVersion`](#a-minimum-version-of-lsp4ij) of `installer.json` and `template.json`                                                   | ignores it: it reads the file as any other                                                                                                                                       |
 | 0.30.3 | the [`setInput`](#task-setinput) task, and the [`inputs`](./UserDefinedLanguageServerTemplate.md#inputs) of `template.json`                  | ignores both: the command keeps `${input:id}`, which the server gets as it is, so a template with inputs needs `"minLsp4ijVersion": "0.30.3"`                                    |
 | 0.30.3 | [`"scope": "global"`](#installers-which-install-outside-lsp4ij) of `installer.json`                                                          | ignores it: it installs the server by itself without asking                                                                                                                      |
+| 0.30.3 | the [`start`](#before-each-start) of `installer.json`, with `${server.workingDir}` and `${server.command.program}`                          | ignores the `start`: the server starts without the check |
+| 0.30.3 | the [`checkRuntime`](#task-checkruntime) task                                                                                                | ignores it: in an `onFail`, the task which has it fails without its message; as the whole `check` or `run`, it leaves the installer none |
+| 0.30.3 | the [properties](#properties) in the arguments of the `command` of an `exec`                                                                 | passes `${name}` to the command as it is: give the value itself |
 
 ### What an earlier version does with what it doesn't know
 

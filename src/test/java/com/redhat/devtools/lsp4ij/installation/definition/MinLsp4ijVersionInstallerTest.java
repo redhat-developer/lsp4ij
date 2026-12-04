@@ -52,7 +52,8 @@ public class MinLsp4ijVersionInstallerTest extends BasePlatformTestCase {
     }
 
     public void testAnInstallerWhichNeedsANewerLsp4ijIsNeitherCheckedNorRun() {
-        for (var action : InstallerContext.InstallerAction.values()) {
+        for (var action : List.of(InstallerContext.InstallerAction.CHECK, InstallerContext.InstallerAction.RUN,
+                InstallerContext.InstallerAction.CHECK_AND_RUN)) {
             executed.clear();
             var context = new InstallerContext(getProject(), action);
             context.setShowNotification(false);
@@ -63,6 +64,16 @@ public class MinLsp4ijVersionInstallerTest extends BasePlatformTestCase {
             assertEquals(List.of("The installer \"Test server\" needs LSP4IJ " + above() + " or later, and this is " + running() + "."),
                     context.getStatus().stream().map(InstallerContext.InstallationStatus::message).toList());
         }
+    }
+
+    public void testTheStartOfAnInstallerWhichNeedsANewerLsp4ijLetsTheServerStartWithoutIt() {
+        // As a server whose installer isn't checkable starts as one without an installer (#2502)
+        var context = new InstallerContext(getProject(), InstallerContext.InstallerAction.START);
+
+        assertTrue(ServerInstallerManager.getInstance().start(installer(above(), true), "server", null, context));
+
+        assertEmpty(executed);
+        assertNull(context.getStartFailure());
     }
 
     public void testAnInstallerWhichNeedsANewerLsp4ijSaysSoRatherThanThatItHasNothingToCheck() {
@@ -141,6 +152,8 @@ public class MinLsp4ijVersionInstallerTest extends BasePlatformTestCase {
         }
         installer.add("check", task("check", checkPasses));
         installer.add("run", task("run", true));
+        // A check before the start which fails, so that one which ran would keep the server from starting
+        installer.add("start", task("start", false));
         return registry.loadInstaller(installer);
     }
 

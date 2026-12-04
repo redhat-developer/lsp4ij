@@ -16,18 +16,24 @@ import com.intellij.execution.configurations.RunConfigurationOptions;
 import com.intellij.execution.process.ProcessHandler;
 import com.intellij.execution.runners.ExecutionEnvironment;
 import com.intellij.openapi.fileTypes.FileType;
+import com.intellij.openapi.project.Project;
 import com.redhat.devtools.lsp4ij.dap.DAPServerReadyTracker;
 import com.redhat.devtools.lsp4ij.dap.DebugMode;
+import com.redhat.devtools.lsp4ij.dap.client.LaunchUtils;
+import com.redhat.devtools.lsp4ij.dap.configurations.options.EnvironmentVariablesDataConfigurable;
 import com.redhat.devtools.lsp4ij.dap.configurations.options.FileOptionConfigurable;
 import com.redhat.devtools.lsp4ij.dap.configurations.options.ServerTraceConfigurable;
 import com.redhat.devtools.lsp4ij.dap.console.DAPTextConsoleBuilderImpl;
 import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptor;
 import com.redhat.devtools.lsp4ij.dap.descriptors.ServerReadyConfig;
 import com.redhat.devtools.lsp4ij.installation.CommandLineUpdater;
+import com.redhat.devtools.lsp4ij.internal.StringUtils;
+import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
 import com.redhat.devtools.lsp4ij.settings.ServerTrace;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.io.File;
 import java.util.Map;
 
 /**
@@ -121,6 +127,63 @@ public class DAPCommandLineState extends CommandLineState implements CommandLine
         if (options instanceof CommandLineUpdater commandLineUpdater) {
             commandLineUpdater.setCommandLine(commandLine);
         }
+    }
+
+    /**
+     * Returns the command which starts the Debug Adapter, as its descriptor starts it: the command of the run
+     * configuration, or else the one of its Debug Adapter server, or null when there is none. The {@code start} of the
+     * installer of the Debug Adapter checks with it before each debug session (#2502).
+     *
+     * @return the command which starts the Debug Adapter, or null.
+     */
+    public @Nullable String getStartCommand() {
+        if (options instanceof DAPRunConfigurationOptions dapOptions) {
+            String command = dapOptions.getCommand();
+            if (StringUtils.isBlank(command)
+                    && dapOptions.getDebugAdapterServer() instanceof CommandLineUpdater server) {
+                command = server.getCommandLine();
+            }
+            return StringUtils.isBlank(command) ? null : command;
+        }
+        return getCommandLine();
+    }
+
+    /**
+     * Returns the directory where the Debug Adapter starts, as its descriptor starts it: the working directory of the
+     * run configuration, or else the directory of its file, or else the directory of the project, if it is a
+     * directory, or null otherwise. The {@code start} of the installer of the Debug Adapter checks in it before each
+     * debug session (#2502).
+     *
+     * @return the directory where the Debug Adapter starts, or null.
+     */
+    public @Nullable String getStartDirectory() {
+        if (!(options instanceof DAPRunConfigurationOptions dapOptions)) {
+            return null;
+        }
+        Project project = getEnvironment().getProject();
+        String directory = LaunchUtils.getWorkingDirectory(dapOptions.getResolvedWorkingDirectory(project),
+                dapOptions.getResolvedFile(project), project);
+        return directory != null && new File(directory).isDirectory() ? directory : null;
+    }
+
+    /**
+     * Returns the environment of the process of the Debug Adapter, as its descriptor starts it: the environment
+     * variables of the run configuration over those of the IDE, with the environment of the directory where it
+     * starts. The {@code start} of the installer of the Debug Adapter checks in it (#2502).
+     *
+     * @return the environment of the process of the Debug Adapter.
+     */
+    public @NotNull Map<String, String> getStartEnvironment() {
+        Map<String, String> variables = Map.of();
+        boolean includeSystemEnvironmentVariables = true;
+        if (getEnvironment().getRunProfile() instanceof EnvironmentVariablesDataConfigurable configurable) {
+            var envData = configurable.getEnvData();
+            variables = envData.getEnvs();
+            includeSystemEnvironmentVariables = envData.isPassParentEnvs();
+        }
+        String command = getStartCommand();
+        return CommandUtils.createCommandLine(command != null ? command : "debug-adapter", getStartDirectory(), variables,
+                includeSystemEnvironmentVariables).getEffectiveEnvironment();
     }
 
     public @Nullable String getInstallerConfiguration() {

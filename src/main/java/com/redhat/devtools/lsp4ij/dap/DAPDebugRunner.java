@@ -13,6 +13,7 @@ package com.redhat.devtools.lsp4ij.dap;
 import com.intellij.execution.CantRunException;
 import com.intellij.execution.ExecutionException;
 import com.intellij.execution.ExecutionResult;
+import com.intellij.execution.RunCanceledByUserException;
 import com.intellij.execution.configurations.RunProfile;
 import com.intellij.execution.configurations.RunProfileState;
 import com.intellij.execution.configurations.RunnerSettings;
@@ -20,6 +21,7 @@ import com.intellij.execution.executors.DefaultDebugExecutor;
 import com.intellij.execution.filters.TextConsoleBuilderFactory;
 import com.intellij.execution.runners.AsyncProgramRunner;
 import com.intellij.execution.runners.ExecutionEnvironment;
+import com.intellij.execution.runners.ExecutionUtil;
 import com.intellij.execution.ui.ConsoleViewContentType;
 import com.intellij.execution.ui.RunContentDescriptor;
 import com.intellij.execution.ui.RunContentManager;
@@ -27,6 +29,8 @@ import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.application.TransactionGuard;
 import com.intellij.openapi.fileEditor.FileDocumentManager;
+import com.intellij.openapi.progress.ProgressIndicator;
+import com.intellij.openapi.progress.Task;
 import com.intellij.openapi.project.Project;
 import com.intellij.xdebugger.*;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPCommandLineState;
@@ -43,7 +47,10 @@ import org.jetbrains.annotations.Nullable;
 import org.jetbrains.concurrency.AsyncPromise;
 import org.jetbrains.concurrency.Promise;
 import org.jetbrains.concurrency.Promises;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletionException;
@@ -53,6 +60,8 @@ import java.util.concurrent.CompletionException;
  * Handles server installation if necessary and launches the debug process.
  */
 public class DAPDebugRunner extends AsyncProgramRunner<RunnerSettings> {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(DAPDebugRunner.class);
 
     // ID used to associate with the default IntelliJ debug executor
     public static final String DEBUG_EXECUTOR_ID = DefaultDebugExecutor.EXECUTOR_ID;
@@ -120,6 +129,9 @@ public class DAPDebugRunner extends AsyncProgramRunner<RunnerSettings> {
 
         // If already installed or no installer required, run directly
         if (isInstalled(installer)) {
+            if (installer instanceof ServerInstallerBase installerBase && checksStart(installerBase, dapState)) {
+                return checkStartAndExecute(env, dapState, installerBase, null);
+            }
             try {
                 return Promises.resolvedPromise(doExecute(env, dapState));
             } catch (Exception e) {
@@ -152,8 +164,8 @@ public class DAPDebugRunner extends AsyncProgramRunner<RunnerSettings> {
                         var cause = err instanceof CompletionException && err.getCause() != null ? err.getCause() : err;
                         ApplicationManager.getApplication().invokeLater(() -> {
                             if (cause instanceof InstallerMessageShownException) {
-                                // The installer showed what is missing, as Node.js for vscode-js-debug, in a balloon:
-                                // the debug session doesn't start, and no second balloon says it again (#2481)
+                                // The installer showed what is missing, as a tool that the debug adapter needs, in a
+                                // balloon: the debug session doesn't start, and no second balloon says it again (#2481)
                                 console.print("❌ " + cause.getMessage(), ConsoleViewContentType.ERROR_OUTPUT);
                                 promise.setError(withoutBalloon(cause));
                                 return;
@@ -185,6 +197,10 @@ public class DAPDebugRunner extends AsyncProgramRunner<RunnerSettings> {
                             if (serverDefinition instanceof CommandLineUpdater commandLineUpdater) {
                                 dapState.setCommandLine(commandLineUpdater.getCommandLine());
                             }
+                            if (installer instanceof ServerInstallerBase installerBase && checksStart(installerBase, dapState)) {
+                                checkStartAndExecute(env, dapState, installerBase, tempDescriptor).processed(promise);
+                                return;
+                            }
 
                             RunContentDescriptor finalDescriptor = doExecute(env, dapState);
 
@@ -200,6 +216,95 @@ public class DAPDebugRunner extends AsyncProgramRunner<RunnerSettings> {
                     return null;
                 });
 
+        return promise;
+    }
+
+    /**
+     * Returns true if the given installer checks something before the debug session of the given run, as the
+     * {@code start} of its {@code installer.json}: the run must start its debug adapter, as a launch does, and an
+     * attach which starts it. An attach which connects to a debug adapter that runs already starts none, and its
+     * runtime isn't checked (#2502).
+     *
+     * @param installer the installer of the debug adapter.
+     * @param dapState  the state of the run configuration.
+     * @return true if the installer checks something before the debug session.
+     */
+    private static boolean checksStart(@NotNull ServerInstallerBase installer, @NotNull DAPCommandLineState dapState) {
+        return installer.hasStartCheck()
+                && (dapState.getDebugMode() != DebugMode.ATTACH || dapState.getServerDescriptor().isServerStartedForAttach());
+    }
+
+    /**
+     * Checks what the installer of the debug adapter checks before each debug session, as the {@code start} of its
+     * {@code installer.json}, which checks that the runtime that the debug adapter needs runs in the directory where it
+     * starts (#2502), in the background, and then starts the debug session. If the check fails, a balloon says why,
+     * with its actions, as one which sets a version of the runtime for the project and then runs the configuration
+     * again, and the debug run ends without a balloon of its own.
+     *
+     * @param env            the execution environment.
+     * @param dapState       the state of the run configuration.
+     * @param installer      the installer of the debug adapter.
+     * @param tempDescriptor the console of the installation which this run ran first, which the debug session
+     *                       replaces, or null.
+     * @return the promise of the descriptor of the debug session.
+     */
+    private @NotNull Promise<@Nullable RunContentDescriptor> checkStartAndExecute(@NotNull ExecutionEnvironment env,
+                                                                                 @NotNull DAPCommandLineState dapState,
+                                                                                 @NotNull ServerInstallerBase installer,
+                                                                                 @Nullable RunContentDescriptor tempDescriptor) {
+        var promise = new AsyncPromise<@Nullable RunContentDescriptor>();
+        // The callers handle its error, which can come before they add their handlers, as when the check runs at once and
+        // its task dispatches the events meanwhile: a promise without a handler would log it
+        promise.onError(error -> {
+        });
+        Project project = env.getProject();
+        String command = dapState.getStartCommand();
+        String directory = dapState.getStartDirectory();
+        Map<String, String> environment = dapState.getStartEnvironment();
+        String serverName = dapState.getServerName();
+        new Task.Backgroundable(project, DAPBundle.message("dap.start.check.title",
+                serverName != null ? serverName : env.getRunProfile().getName()), true) {
+            @Override
+            public void run(@NotNull ProgressIndicator indicator) {
+                var failure = installer.checkStart(project, command, directory, environment,
+                        () -> ExecutionUtil.restart(env));
+                // A check which was cancelled meanwhile starts no debug session: onCancel() ends the run
+                indicator.checkCanceled();
+                ApplicationManager.getApplication().invokeLater(() -> {
+                    if (indicator.isCanceled()) {
+                        // As a run which the user cancels: no balloon says that it failed
+                        promise.setError(new RunCanceledByUserException());
+                        return;
+                    }
+                    if (failure != null) {
+                        failure.createNotification().notify(project);
+                        promise.setError(withoutBalloon(new InstallerMessageShownException(failure.getPlainTitle())));
+                        return;
+                    }
+                    try {
+                        RunContentDescriptor descriptor = doExecute(env, dapState);
+                        if (tempDescriptor != null) {
+                            RunContentManager.getInstance(project).removeRunContent(env.getExecutor(), tempDescriptor);
+                        }
+                        promise.setResult(descriptor);
+                    } catch (Throwable e) {
+                        promise.setError(e);
+                    }
+                }, ModalityState.nonModal(), project.getDisposed());
+            }
+
+            @Override
+            public void onCancel() {
+                promise.setError(new RunCanceledByUserException());
+            }
+
+            @Override
+            public void onThrowable(@NotNull Throwable error) {
+                // The balloon of the failed run says its message only
+                LOGGER.warn("The check before the start of '{}' failed", serverName, error);
+                promise.setError(error);
+            }
+        }.queue();
         return promise;
     }
 
@@ -224,7 +329,8 @@ public class DAPDebugRunner extends AsyncProgramRunner<RunnerSettings> {
      * language server, unless the installer gives a {@code workingDir} (#2295). If the user answered Not now when the
      * installer, which installs the debug adapter into the user's environment outside LSP4IJ, asked whether to install
      * it, this debug run, which the user started, asks again (#1958). If the run of the installer stopped at a message
-     * which says what is missing, as Node.js for vscode-js-debug, this debug run checks the installation again (#2481).
+     * which says what is missing, as a tool that the debug adapter needs, this debug run checks the installation again
+     * (#2481).
      *
      * @param installer the installer of the debug adapter.
      * @param project   the project of the run configuration.

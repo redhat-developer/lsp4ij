@@ -50,6 +50,7 @@ import com.redhat.devtools.lsp4ij.installation.ServerInstallationStatus;
 import com.redhat.devtools.lsp4ij.installation.ServerInstaller;
 import com.redhat.devtools.lsp4ij.installation.ServerInstallerBase;
 import com.redhat.devtools.lsp4ij.installation.ServerNotInstalledException;
+import com.redhat.devtools.lsp4ij.installation.StartCheckFailedException;
 import com.redhat.devtools.lsp4ij.internal.CancellationSupport;
 import com.redhat.devtools.lsp4ij.internal.VirtualFileCancelChecker;
 import com.redhat.devtools.lsp4ij.internal.capabilities.ClientCapabilitiesFactory;
@@ -718,6 +719,9 @@ public class LanguageServerWrapper implements Disposable {
                                 serverDefinition.createConnectionProvider(initialProject, instanceRoot) :
                                 serverDefinition.createConnectionProvider(initialProject);
                         initializingContext.provider = provider;
+                        // Before the process starts, what its installer checks then, as the runtime that the language
+                        // server needs, in the directory where it starts (#2502)
+                        checkBeforeStart(provider);
                         initParams.setInitializationOptions(provider.getInitializationOptions(rootURI));
 
                         // Add error log
@@ -1069,7 +1073,9 @@ public class LanguageServerWrapper implements Disposable {
         boolean showNotification = errorNotification == null ||
                 errorNotification.getBalloon() == null ||
                 errorNotification.isExpired() ||
-                !errorNotification.getContent().equals(serverError.getMessage());
+                // The content which the notification of the same error has, as the HTML of what the installer checks
+                // before the start says (#2502)
+                !errorNotification.getContent().equals(CancellationSupport.getNotificationContent(serverError));
         if (showNotification) {
             // Close old error notification if needed
             if (errorNotification != null && !errorNotification.isExpired()) {
@@ -1083,6 +1089,39 @@ public class LanguageServerWrapper implements Disposable {
                 errorNotification = null;
                 notification.expire();
             }
+        }
+    }
+
+    /**
+     * Runs what the installer of this language server checks before each start of its process, as the {@code start} of
+     * its {@code installer.json}, which checks that the runtime that the language server needs runs in the directory
+     * where it starts (#2502). The start fails if it fails: the notification which says that the language server can't
+     * start shows what the installer says, with its actions, as one which sets a version of the runtime for the
+     * project, and then restarts the language server.
+     *
+     * @param provider the connection provider, which says the command and the directory of the start.
+     * @throws StartCheckFailedException if the check fails.
+     */
+    private void checkBeforeStart(@NotNull StreamConnectionProvider provider) throws StartCheckFailedException {
+        if (!(getClientFeatures().getServerInstaller() instanceof ServerInstallerBase installer)
+                || !installer.hasStartCheck()) {
+            return;
+        }
+        if (!(provider instanceof ServerProcessStart start)) {
+            // The connection provider of another plugin, which doesn't say how it starts the language server
+            LOGGER.info("The installer of '{}' checks before the start, but its connection provider doesn't say how it "
+                    + "starts the language server: the check doesn't run", serverDefinition.getDisplayName());
+            return;
+        }
+        String command = start.getStartCommand();
+        if (command == null) {
+            // LSP4IJ connects to a language server which runs already
+            return;
+        }
+        var failure = installer.checkStart(initialProject, command, start.getStartDirectory(),
+                start.getStartEnvironment(), this::restart);
+        if (failure != null) {
+            throw new StartCheckFailedException(failure);
         }
     }
 

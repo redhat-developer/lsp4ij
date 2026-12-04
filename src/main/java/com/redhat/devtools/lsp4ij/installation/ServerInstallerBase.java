@@ -17,6 +17,7 @@ import com.intellij.openapi.progress.util.ProgressIndicatorUtils;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Disposer;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
+import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
 import com.redhat.devtools.lsp4ij.internal.CancellationSupport;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
@@ -27,6 +28,7 @@ import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -263,7 +265,7 @@ public abstract class ServerInstallerBase implements ServerInstaller {
                     }
                     CancellationSupport.cancel(installFuture);
                 } catch (InstallerMessageShownException e) {
-                    // The installer showed what is missing, as Node.js for vscode-js-debug (#2481): the server isn't
+                    // The installer showed what is missing, as a tool that the server needs (#2481): the server isn't
                     // installed, and doesn't start until the user starts it again, which checks again, as after Not now
                     LOGGER.info("The server isn't installed: " + e.getMessage());
                     synchronized (ServerInstallerBase.this) {
@@ -813,6 +815,43 @@ public abstract class ServerInstallerBase implements ServerInstaller {
      * @return the {@link Project} for the installation.
      */
     protected abstract @Nullable Project getProject();
+
+    /**
+     * Returns true if this installer checks something before each start of its server, as a {@code start} in its
+     * {@code installer.json} that checks that the runtime which the server needs runs where it starts (#2502). The
+     * base installer checks nothing. A subclass which checks overrides both this and
+     * {@link #checkStart(Project, String, String, Map, Runnable)}, which runs only if this returns true.
+     *
+     * @return true if this installer checks something before each start of its server, and false otherwise.
+     */
+    @ApiStatus.Internal
+    public boolean hasStartCheck() {
+        return false;
+    }
+
+    /**
+     * Checks, before a start of the server, as a debug session or the start of a language server, what this installer
+     * checks then, in the directory where the server starts (#2502): the {@code start} of its {@code installer.json}.
+     * It runs the commands of the check, so not on the EDT. The base installer checks nothing.
+     *
+     * @param project        the project of the start.
+     * @param commandLine    the command which starts the server, or null if it is unknown.
+     * @param startDirectory the directory where the server starts, or null if it starts in the IDE's working
+     *                       directory, as a process without a directory of its own.
+     * @param environment    the environment of the process of the server, which the commands of the check run in, or
+     *                       null for the IDE's.
+     * @param startAgain     what starts the server again, once an action of the message of a failed check, as one which
+     *                       sets a version of the runtime for the project, fixed what made it fail, or null.
+     * @return why the server can't start, or null if it can.
+     */
+    @ApiStatus.Internal
+    public @Nullable InstallerContext.StartFailure checkStart(@Nullable Project project,
+                                                             @Nullable String commandLine,
+                                                             @Nullable String startDirectory,
+                                                             @Nullable Map<String, String> environment,
+                                                             @Nullable Runnable startAgain) {
+        return null;
+    }
 
     @Override
     public void registerConsoleProvider(@NotNull ConsoleProvider consoleProvider) {

@@ -14,6 +14,7 @@
 package com.redhat.devtools.lsp4ij.installation;
 
 import com.intellij.openapi.progress.ProgressIndicator;
+import com.intellij.openapi.project.Project;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerManager;
@@ -21,6 +22,7 @@ import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 
 /**
@@ -172,6 +174,22 @@ public abstract class DeclarativeLanguageServerInstaller extends LanguageServerI
             // installer that a user wrote prints a warning on its standard error. See hasRunFailed()
             setRunFailed(true);
         }
+    }
+
+    @Override
+    public boolean hasStartCheck() {
+        var serverInstallerDescriptor = getServerInstallerDescriptor();
+        return serverInstallerDescriptor != null && serverInstallerDescriptor.getStart() != null;
+    }
+
+    @Override
+    public @Nullable InstallerContext.StartFailure checkStart(@Nullable Project project,
+                                                             @Nullable String commandLine,
+                                                             @Nullable String startDirectory,
+                                                             @Nullable Map<String, String> environment,
+                                                             @Nullable Runnable startAgain) {
+        return ServerInstallerManager.checkStart(getServerInstallerDescriptor(), project, commandLine, startDirectory,
+                environment, startAgain, this::getConsoleProviders);
     }
 
     /**
