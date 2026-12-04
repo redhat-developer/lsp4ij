@@ -603,6 +603,11 @@
                 order="first, before wordCompletion"/>
         <completion.skip
                 implementation="com.redhat.devtools.lsp4ij.features.completion.LSPCompletionPreselectSkipper"/>
+        <!-- First: IntelliJ's filters would otherwise decide for the commit characters of a language server -->
+        <lookup.charFilter
+                id="LSPCompletionCharFilter"
+                order="first"
+                implementation="com.redhat.devtools.lsp4ij.features.completion.LSPCompletionCharFilter"/>
 
         <!-- LSP textDocument/inlineCompletion request support (LSP 3.18.0) -->
         <inline.completion.provider

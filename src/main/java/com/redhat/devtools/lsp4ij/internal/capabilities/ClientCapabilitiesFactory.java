@@ -206,6 +206,8 @@ public class ClientCapabilitiesFactory {
         completionItemCapabilities.setLabelDetailsSupport(Boolean.TRUE);
         completionItemCapabilities.setPreselectSupport(Boolean.TRUE);
         completionItemCapabilities.setInsertReplaceSupport(Boolean.TRUE);
+        // The commit characters of an item accept it, see LSPCompletionCharFilter
+        completionItemCapabilities.setCommitCharactersSupport(Boolean.TRUE);
         // A deprecated item is struck out, see LSPCompletionFeature
         completionItemCapabilities.setTagSupport(new CompletionItemTagSupportCapabilities(List.of(CompletionItemTag.Deprecated)));
         CompletionCapabilities completionCapabilities = new CompletionCapabilities(completionItemCapabilities);
@@ -214,10 +216,9 @@ public class ClientCapabilitiesFactory {
         completionCapabilities.setCompletionItemKind(new CompletionItemKindCapabilities(Arrays.asList(CompletionItemKind.values())));
         // A CompletionContext is sent with each request, see LSPCompletionSupport
         completionCapabilities.setContextSupport(Boolean.TRUE);
-        // The defaults of a completion list that LSPCompletionContributor applies to its items; not commitCharacters,
-        // which LSP4IJ doesn't support yet (#2235)
+        // The defaults of a completion list that LSPCompletionContributor applies to its items
         var completionListCapabilities = new CompletionListCapabilities(
-                List.of("editRange", "insertTextFormat", "insertTextMode", "data"));
+                List.of("editRange", "insertTextFormat", "insertTextMode", "data", "commitCharacters"));
         // The applyKind of a completion list (LSP 3.18), which merges the data and the commit characters of its items
         // with its defaults, see LSPCompletionContributor
         completionListCapabilities.setApplyKindSupport(Boolean.TRUE);

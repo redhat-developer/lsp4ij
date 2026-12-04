@@ -160,8 +160,22 @@ public class LSPCompletionProposal extends LookupElement implements Pointer<LSPC
         this.preselectSkipped = preselectSkipped;
     }
 
+    /**
+     * Returns true if typing the given character accepts this item when it is selected, and false otherwise.
+     *
+     * @param character the typed character.
+     * @return true if typing the given character accepts this item and false otherwise.
+     */
+    @ApiStatus.Internal
+    public boolean isCommitCharacter(char character) {
+        return completionFeature.isCommitCharacter(item, character, file);
+    }
+
     @Override
     public void handleInsert(@NotNull InsertionContext context) {
+        // Asked of the item as the completion gave it: its resolve can leave out the commit characters, as those of
+        // the defaults of its list
+        boolean ofLanguageServer = isCommitCharacter(context.getCompletionChar());
         updateCompletionItemFromResolved();
         Template template = null;
         if (item.getInsertTextFormat() == InsertTextFormat.Snippet) {
@@ -203,7 +217,8 @@ public class LSPCompletionProposal extends LookupElement implements Pointer<LSPC
         }
 
         // Just move to the first tab stop if there's a single invocation argument with no default value
-        if (shouldMoveToFirstTabStop(template)) {
+        boolean movedToTabStop = shouldMoveToFirstTabStop(template);
+        if (movedToTabStop) {
             int segmentOffset = template.getSegmentOffset(0);
             EditorModificationUtil.moveCaretRelatively(editor, -template.getTemplateText().length());
             EditorModificationUtil.moveCaretRelatively(editor, segmentOffset);
@@ -229,6 +244,33 @@ public class LSPCompletionProposal extends LookupElement implements Pointer<LSPC
         }
 
         applyLateAdditionalTextEdits(context.getDocument());
+
+        // The character which accepted the item, one of the language server or of IntelliJ, is typed after it. IntelliJ
+        // doesn't type it, as this item inserts itself (DIRECT_INSERTION). Not at a tab stop of a snippet, where it
+        // would be typed in the arguments. Nor a '(' of IntelliJ after an item which brings its own, as "foo()"
+        if (isTypedCharacter(context.getCompletionChar()) && !movedToTabStop && context.shouldAddCompletionChar()
+                && (ofLanguageServer || !isOpeningParenthesisOfItem(context.getCompletionChar()))) {
+            context.setTailOffset(context.getEditor().getCaretModel().getOffset());
+            CodeCompletionHandlerBase.addCompletionChar(context, this);
+        }
+    }
+
+    /**
+     * Returns true if the given completion character is a '(' and the inserted text of this item already has one.
+     */
+    private boolean isOpeningParenthesisOfItem(char completionChar) {
+        return completionChar == '(' && getInsertText().indexOf('(') != -1;
+    }
+
+    /**
+     * Returns true if the given completion character is one which the user typed, and false if it stands for a way to
+     * accept an item, as with Enter or Tab.
+     */
+    private static boolean isTypedCharacter(char completionChar) {
+        return completionChar != Lookup.AUTO_INSERT_SELECT_CHAR
+                && completionChar != Lookup.NORMAL_SELECT_CHAR
+                && completionChar != Lookup.REPLACE_SELECT_CHAR
+                && completionChar != Lookup.COMPLETE_STATEMENT_SELECT_CHAR;
     }
 
     /**

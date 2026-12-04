@@ -33,6 +33,7 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import javax.swing.*;
+import java.util.List;
 
 /**
  * LSP completion feature.
@@ -366,6 +367,35 @@ public class LSPCompletionFeature extends AbstractLSPDocumentFeature {
      */
     public boolean isPreselect(@NotNull CompletionItem item) {
         return Boolean.TRUE.equals(item.getPreselect());
+    }
+
+    /**
+     * Returns true if typing the given character accepts the given LSP completion item, when it is selected in a
+     * focused lookup, and false otherwise.
+     *
+     * <p>
+     * The commit characters are those of the item ({@link CompletionItem#getCommitCharacters()}, which holds
+     * {@code itemDefaults.commitCharacters} for an item without its own), or else, when it has none, the
+     * {@code allCommitCharacters} of the language server. IntelliJ's own commit characters, such as {@code .}, accept
+     * the item whatever this method returns. The character which accepts an item is typed after it, except in a snippet
+     * which starts a template or moves the caret to a tab stop, and a {@code (} which this method rejects, after an
+     * item whose text already has one.
+     * </p>
+     *
+     * @param item      the LSP completion item.
+     * @param character the typed character.
+     * @param file      the file.
+     * @return true if typing the given character accepts the item and false otherwise.
+     */
+    public boolean isCommitCharacter(@NotNull CompletionItem item,
+                                     char character,
+                                     @NotNull PsiFile file) {
+        String typed = String.valueOf(character);
+        List<String> commitCharacters = item.getCommitCharacters();
+        // An empty list is a list of its own: the item has no commit character
+        return commitCharacters != null
+                ? commitCharacters.contains(typed)
+                : getCompletionCapabilityRegistry().isAllCommitCharacter(file, typed);
     }
 
     /**
