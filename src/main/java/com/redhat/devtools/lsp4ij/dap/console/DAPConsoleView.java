@@ -27,7 +27,6 @@ import com.redhat.devtools.lsp4ij.console.actions.AutoFoldingAction;
 import com.redhat.devtools.lsp4ij.console.actions.LSPClearConsoleAction;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
-import org.jetbrains.annotations.TestOnly;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -44,7 +43,9 @@ public class DAPConsoleView extends ConsoleViewImpl {
     private final DAPOutputGroupFolding outputGroupFolding = new DAPOutputGroupFolding();
 
     private volatile @Nullable Consumer<String> inputHandler;
-    private volatile boolean socketTransport;
+    // Whether the standard output of the debug adapter's process is the channel of the DAP messages, which only the DAP
+    // client reads, as for a debug adapter that talks over its process's stdio
+    private volatile boolean stdioTransport;
 
     public DAPConsoleView(@NotNull Project project,
                           @NotNull GlobalSearchScope searchScope,
@@ -67,12 +68,21 @@ public class DAPConsoleView extends ConsoleViewImpl {
     /**
      * Sets that the debug adapter talks over a socket, so that its process output carries no DAP messages: it is the
      * adapter's own output, or the debugged program's, such as the output of the program that Delve runs, and the
-     * console prints it as it is, where a blank line or a line which starts with '{' is no DAP trace. Until then, the
-     * console hides the DAP messages, as the process output carries them for an adapter that talks over its process's
-     * stdio, also while the adapter starts, before its transport is chosen.
+     * console prints it as it is.
      */
     public void setSocketTransport() {
-        this.socketTransport = true;
+        this.stdioTransport = false;
+    }
+
+    /**
+     * Sets that the debug adapter talks over its process's stdio, so that the standard output of its process is the
+     * channel of the DAP messages, which only the DAP client reads: the console no longer prints it, as VS Code doesn't
+     * (#2494). The DAP client reads the standard output from now on, so what the debug adapter wrote before, while it
+     * started, is no DAP message, and stays in the console. The standard error of the process, LSP4IJ's own messages and
+     * the program's output, which the debug adapter sends with 'output' events, are printed as before.
+     */
+    public void setStdioTransport() {
+        this.stdioTransport = true;
     }
 
     private static class DAPConsoleState extends ConsoleState.NotStartedStated {
@@ -145,9 +155,10 @@ public class DAPConsoleView extends ConsoleViewImpl {
     }
 
     /**
-     * Prints text which is not the debug adapter's process output, such as the result of an evaluation typed in the
-     * console, which the filter of DAP traces in {@link #print(String, ConsoleViewContentType)} must not hide: a
-     * result can be a JSON object.
+     * Prints text which is not the debug adapter's process output, such as LSP4IJ's own messages, the output of DAP
+     * 'output' events and the result of an evaluation typed in the console, which
+     * {@link #print(String, ConsoleViewContentType)} must not take for the DAP messages of a debug adapter that talks
+     * over its process's stdio.
      *
      * @param text        the text.
      * @param contentType the console content type.
@@ -156,74 +167,22 @@ public class DAPConsoleView extends ConsoleViewImpl {
         super.print(text, contentType);
     }
 
+    /**
+     * Prints the given text, as the process output of the debug adapter which the console is attached to comes, except
+     * its standard output once the debug adapter talks over its process's stdio (see {@link #setStdioTransport()}):
+     * that is the channel of the DAP messages, which only the DAP client reads, whatever the trace setting. A message
+     * of any size arrives in pieces of the process output that don't follow the messages, so no piece of it is printed
+     * (#2494).
+     *
+     * @param text        the text.
+     * @param contentType the console content type.
+     */
     @Override
     public void print(@NotNull String text, @NotNull ConsoleViewContentType contentType) {
-        String applicableText = socketTransport ? text : getApplicableText(text, contentType);
-        if (applicableText != null) {
-            super.print(applicableText, contentType);
+        if (stdioTransport && contentType == ConsoleViewContentType.NORMAL_OUTPUT) {
+            return;
         }
-    }
-
-    @TestOnly
-    public static @Nullable String getApplicableText(@NotNull String text, @NotNull ConsoleViewContentType contentType) {
-        if (contentType != ConsoleViewContentType.NORMAL_OUTPUT) {
-            // 1) SYSTEM_OUTPUT:
-            //    -> node C:/Users/XXXX/.lsp4ij/dap/vscode-js-debug/js-debug/src/dapDebugServer.js 55125 127.0.0.1
-            //    -> [Trace - 14:15:26] Received notification 'output'
-
-            // 2) LOG_DEBUG_OUTPUT -> js-debug/launch
-
-            // 3) LOG_INFO_OUTPUT -> C:\Program Files\nodejs\node.exe --experimental-network-inspection .\foo.js
-
-            // 4) LOG_ERROR_OUTPUT -> "Uncaught SyntaxError foo.js:1...
-
-            // returns the original text.
-            return text;
-        }
-        // NORMAL_OUTPUT
-        // ex: Debug server listening at 127.0.0.1:55125 (must be displayed)
-        // At this
-        if (isContentLengthDapTrace(text)) {
-            // DAP traces from stdio (Content-Length)
-            return null;
-        }
-        if (text.startsWith("{")) {
-            // DAP traces from stdio (Json)
-            int offset = findLastCompleteJsonBlockEnd(text);
-            if (offset == -1) {
-                return text;
-            }
-            offset++;
-            String s =  text.length() > offset ? text.substring(offset) : null;
-            if (s != null && isContentLengthDapTrace(s)) {
-                return null;
-            }
-            return s;
-        }
-        return text;
-    }
-
-    private static boolean isContentLengthDapTrace(@NotNull String text) {
-        return text.startsWith("Content-Length:") || text.equals("\n");
-    }
-
-    private static int findLastCompleteJsonBlockEnd(@NotNull String text) {
-        int depth = 0;
-        int lastValidEnd = -1;
-        for (int i = 0; i < text.length(); i++) {
-            char c = text.charAt(i);
-            if (c == '{') {
-                depth++;
-            } else if (c == '}') {
-                depth--;
-                if (depth == 0) {
-                    lastValidEnd = i;
-                } else if (depth < 0) {
-                    depth = 0;
-                }
-            }
-        }
-        return lastValidEnd;
+        super.print(text, contentType);
     }
 
     @Override
