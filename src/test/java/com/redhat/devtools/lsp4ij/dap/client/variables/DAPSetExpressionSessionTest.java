@@ -344,6 +344,48 @@ public class DAPSetExpressionSessionTest extends HeavyPlatformTestCase {
         assertEquals("(...)", node.getRawValue());
     }
 
+    public void testSetValueOfALazyVariableOfAnEarlierStopDoesntAskForItsValue() throws Exception {
+        debug(new AnswerServer(true, false));
+        var size = local("size");
+        stopAgain();
+        server.variablesReferences.clear();
+
+        assertEquals("The editor starts empty", "", initialValueEditorText(size));
+        // The DAP server may have given the reference to another variable since, whose getter would run
+        assertFalse("The DAP server isn't asked for the value with the reference of an earlier stop",
+                variablesRequestsOtherThanLocals().contains(LAZY_REFERENCE));
+        assertEquals(DAPBundle.message("dap.variables.setValue.stale"), setValue(size, "4"));
+    }
+
+    public void testShowValueOfALazyVariableOfAnEarlierStopDoesntAskForItsValue() throws Exception {
+        debug(new AnswerServer(true, false));
+        var node = node(local("size"));
+        stopAgain();
+        server.variablesReferences.clear();
+
+        assertEquals(DAPBundle.message("dap.variables.lazy.stale"), showValueError(node));
+        assertFalse("The DAP server isn't asked for the value with the reference of an earlier stop",
+                variablesRequestsOtherThanLocals().contains(LAZY_REFERENCE));
+    }
+
+    public void testALazyVariableWhoseValueIsShownIsNotAskedForAgainOnceItsStopIsOver() throws Exception {
+        debug(new AnswerServer(true, false));
+        var frame = requireStopFrame();
+        resolve(node(local("size")));
+        stopAgain();
+        server.variablesReferences.clear();
+
+        // A value of the earlier stop which a tree shows again, as the variables of that stop list it
+        var size = new DAPValue(frame, AnswerServer.lazyVariable("size", "frame.size", LAZY_REFERENCE), LOCALS_REFERENCE,
+                List.of("Locals"));
+        var node = node(size);
+        PlatformTestUtil.waitWithEventsDispatching("the node shows the lazy variable",
+                () -> node.getFullValueEvaluator() != null || "3".equals(node.getRawValue()), BOUND_SECONDS);
+        assertEquals("The lazy variable shows its placeholder and the link", "(...)", node.getRawValue());
+        assertFalse("The DAP server isn't asked for the value with the reference of an earlier stop",
+                variablesRequestsOtherThanLocals().contains(LAZY_REFERENCE));
+    }
+
     public void testSetValueOfALazyVariableWhoseValueTheDAPServerDoesntGiveStartsEmpty() throws Exception {
         debug(new AnswerServer(true, false));
         server.lazyValueGiven = false;
@@ -798,6 +840,27 @@ public class DAPSetExpressionSessionTest extends HeavyPlatformTestCase {
     }
 
     /**
+     * Clicks the "Show value" link of the lazy variable which the given node shows, and returns the error which it
+     * reports, or null if it shows the value.
+     */
+    private static @Nullable String showValueError(@NotNull XValueNodeImpl node) {
+        PlatformTestUtil.waitWithEventsDispatching("the node shows the link of a lazy variable",
+                () -> node.getFullValueEvaluator() != null, BOUND_SECONDS);
+        var error = new CompletableFuture<@Nullable String>();
+        node.getFullValueEvaluator().startEvaluation((XFullValueEvaluationCallback) Proxy.newProxyInstance(
+                XFullValueEvaluationCallback.class.getClassLoader(), new Class<?>[]{XFullValueEvaluationCallback.class},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "evaluated" -> error.complete(null);
+                    case "errorOccurred" -> error.complete((String) args[0]);
+                    case "isObsolete" -> false;
+                    case "equals" -> proxy == args[0];
+                    case "hashCode" -> System.identityHashCode(proxy);
+                    default -> null;
+                }));
+        return PlatformTestUtil.waitForFuture(error, BOUND_SECONDS * 1000L);
+    }
+
+    /**
      * Returns whether "Set Value…" (F2) is enabled with the given node selected in a debugger tree.
      */
     private static boolean isSetValueEnabled(@NotNull XValueNodeImpl node) {
@@ -988,15 +1051,11 @@ public class DAPSetExpressionSessionTest extends HeavyPlatformTestCase {
             variablesReferences.add(args.getVariablesReference());
             var response = new VariablesResponse();
             response.setVariables(switch (args.getVariablesReference()) {
-                case LOCALS_REFERENCE -> {
-                    var lazy = new VariablePresentationHint();
-                    lazy.setLazy(true);
-                    yield new Variable[]{
-                            variable("answer", "41", "frame.answer", 0, null),
-                            variable("size", "(...)", "frame.size", LAZY_REFERENCE, lazy),
-                            variable("fixed", "(...)", "frame.fixed", LAZY_READ_ONLY_REFERENCE, lazy),
-                            variable("count", "(...)", null, LAZY_WITHOUT_EVALUATE_NAME_REFERENCE, lazy)};
-                }
+                case LOCALS_REFERENCE -> new Variable[]{
+                        variable("answer", "41", "frame.answer", 0, null),
+                        lazyVariable("size", "frame.size", LAZY_REFERENCE),
+                        lazyVariable("fixed", "frame.fixed", LAZY_READ_ONLY_REFERENCE),
+                        lazyVariable("count", null, LAZY_WITHOUT_EVALUATE_NAME_REFERENCE)};
                 case LAZY_REFERENCE -> lazyValueGiven ?
                         new Variable[]{variable("size", size, "this.size", 0, null)} : new Variable[0];
                 case LAZY_READ_ONLY_REFERENCE -> {
@@ -1009,6 +1068,17 @@ public class DAPSetExpressionSessionTest extends HeavyPlatformTestCase {
                 default -> new Variable[0];
             });
             return CompletableFuture.completedFuture(response);
+        }
+
+        /**
+         * Returns a lazy variable as the DAP server lists it in the locals, whose value the given variablesReference
+         * gives.
+         */
+        static @NotNull Variable lazyVariable(@NotNull String name, @Nullable String evaluateName,
+                                              int variablesReference) {
+            var lazy = new VariablePresentationHint();
+            lazy.setLazy(true);
+            return variable(name, "(...)", evaluateName, variablesReference, lazy);
         }
 
         private static @NotNull Variable variable(@NotNull String name, @NotNull String value,

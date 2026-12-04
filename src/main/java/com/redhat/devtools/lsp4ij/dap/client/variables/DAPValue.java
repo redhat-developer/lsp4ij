@@ -37,6 +37,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.Function;
 import java.util.stream.Stream;
 
 /**
@@ -145,10 +146,17 @@ public class DAPValue extends XNamedValue {
      */
     private synchronized @Nullable DAPLazyValueEvaluator getLazyValue() {
         if (lazyValue == null && DAPLazyValueEvaluator.isLazy(variable)) {
-            var server = getClient().getDebugProtocolServer();
+            DAPClient client = getClient();
+            var server = client.getDebugProtocolServer();
             if (server != null) {
+                // The 'variablesReference' of the lazy variable is valid only during the stop of its frame: the debug
+                // adapter may give it to another variable at the next stop, whose getter asking for it would run. The
+                // request is written under the lock of the epoch, on the calling thread, as LSP4J writes it
                 lazyValue = new DAPLazyValueEvaluator(server, variable.getVariablesReference(),
-                        getClient().getValueFormat(), this::showValue);
+                        client.getValueFormat(), this::showValue,
+                        request -> CompletableFuture.supplyAsync(() -> client.sendInExecutionEpoch(stackFrame, request,
+                                        DAPBundle.message("dap.variables.lazy.stale")), AppExecutorUtil.getAppExecutorService())
+                                .thenCompose(Function.identity()));
             }
         }
         return lazyValue;
