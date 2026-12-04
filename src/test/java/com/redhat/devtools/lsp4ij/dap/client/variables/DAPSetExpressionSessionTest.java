@@ -230,7 +230,6 @@ public class DAPSetExpressionSessionTest extends HeavyPlatformTestCase {
         var size = local("size");
         assertTrue(size.getModifier() instanceof DAPExpressionModifier);
         var node = node(size);
-        assertEquals("(...)", initialValueEditorText(size));
         resolve(node);
         assertEquals("The value of the lazy variable, rather than its placeholder", "3", initialValueEditorText(size));
     }
@@ -240,9 +239,52 @@ public class DAPSetExpressionSessionTest extends HeavyPlatformTestCase {
         var size = local("size");
         assertTrue(size.getModifier() instanceof DAPValueModifier);
         var node = node(size);
-        assertEquals("(...)", initialValueEditorText(size));
         resolve(node);
         assertEquals("The value of the lazy variable, rather than its placeholder", "3", initialValueEditorText(size));
+    }
+
+    public void testSetValueWithSetVariableOfALazyVariableWhoseValueIsNotShownStartsFromItsValue() throws Exception {
+        debug(new AnswerServer(true, false));
+        var size = local("size");
+        assertTrue(size.getModifier() instanceof DAPValueModifier);
+        var node = node(size);
+        PlatformTestUtil.waitWithEventsDispatching("the node shows the link of a lazy variable",
+                () -> node.getFullValueEvaluator() != null, BOUND_SECONDS);
+        assertEquals("(...)", node.getRawValue());
+
+        // As "Show value", "Set Value…" asks for the value first, rather than starting from the placeholder
+        assertEquals("The value of the lazy variable, rather than its placeholder", "3", initialValueEditorText(size));
+        assertEquals("3", size.getShownVariable().getValue());
+        PlatformTestUtil.waitWithEventsDispatching("the node shows the value which \"Set Value…\" starts from",
+                () -> "3".equals(node.getRawValue()), BOUND_SECONDS);
+        assertFalse("The \"Show value\" link is gone", node.getFullValueEvaluator().isEnabled());
+
+        assertNull("The value is set", setValue(size, "4"));
+        var args = server.setVariables.poll(BOUND_SECONDS, TimeUnit.SECONDS);
+        assertNotNull("The DAP server receives 'setVariable'", args);
+        assertEquals("size", args.getName());
+        assertEquals("4", args.getValue());
+    }
+
+    public void testSetValueWithSetExpressionOfALazyVariableWhoseValueIsNotShownStartsFromItsValue() throws Exception {
+        debug(new AnswerServer(false, true));
+        var size = local("size");
+        assertTrue(size.getModifier() instanceof DAPExpressionModifier);
+        node(size);
+
+        assertEquals("The value of the lazy variable, rather than its placeholder", "3", initialValueEditorText(size));
+        assertNull("The value is set", setValue(size, "4"));
+        var args = server.setExpressions.poll(BOUND_SECONDS, TimeUnit.SECONDS);
+        assertNotNull("The DAP server receives 'setExpression'", args);
+        assertEquals("The 'evaluateName' of the value is assigned to", "this.size", args.getExpression());
+    }
+
+    public void testSetValueOfALazyVariableWhoseValueTheDAPServerDoesntGiveStartsEmpty() throws Exception {
+        debug(new AnswerServer(true, false));
+        server.lazyValueGiven = false;
+        var size = local("size");
+
+        assertEquals("Not the placeholder of the lazy variable", "", initialValueEditorText(size));
     }
 
     public void testSetValueOfAnEvaluateResultAsksForTheValueInTheSessionsFormat() throws Exception {
@@ -772,6 +814,10 @@ public class DAPSetExpressionSessionTest extends HeavyPlatformTestCase {
         private volatile IDebugProtocolClient client;
         private volatile @Nullable VariablePresentationHint evaluateHint;
         private volatile int evaluateVariablesReference;
+        // The value which the getter of the lazy variable 'size' gives, which setting 'size' changes
+        private volatile String size = "3";
+        // Whether the DAP server gives the value of the lazy variables
+        private volatile boolean lazyValueGiven = true;
 
         AnswerServer(boolean supportsSetVariable, boolean supportsSetExpression) throws IOException {
             this.supportsSetVariable = supportsSetVariable;
@@ -886,7 +932,8 @@ public class DAPSetExpressionSessionTest extends HeavyPlatformTestCase {
                             variable("fixed", "(...)", "frame.fixed", LAZY_READ_ONLY_REFERENCE, lazy),
                             variable("count", "(...)", null, LAZY_WITHOUT_EVALUATE_NAME_REFERENCE, lazy)};
                 }
-                case LAZY_REFERENCE -> new Variable[]{variable("size", "3", "this.size", 0, null)};
+                case LAZY_REFERENCE -> lazyValueGiven ?
+                        new Variable[]{variable("size", size, "this.size", 0, null)} : new Variable[0];
                 case LAZY_READ_ONLY_REFERENCE -> {
                     var readOnly = new VariablePresentationHint();
                     readOnly.setAttributes(new String[]{VariablePresentationHintAttributes.READ_ONLY});
@@ -930,6 +977,9 @@ public class DAPSetExpressionSessionTest extends HeavyPlatformTestCase {
 
         @Override
         public CompletableFuture<SetVariableResponse> setVariable(SetVariableArguments args) {
+            if ("size".equals(args.getName())) {
+                size = args.getValue();
+            }
             setVariables.add(args);
             var response = new SetVariableResponse();
             response.setValue(args.getValue());
@@ -938,6 +988,9 @@ public class DAPSetExpressionSessionTest extends HeavyPlatformTestCase {
 
         @Override
         public CompletableFuture<SetExpressionResponse> setExpression(SetExpressionArguments args) {
+            if ("this.size".equals(args.getExpression())) {
+                size = args.getValue();
+            }
             setExpressions.add(args);
             return setExpressionAnswer.apply(args);
         }
