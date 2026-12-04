@@ -25,6 +25,7 @@ import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfigurationOptions;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -48,6 +49,7 @@ public class LaunchUtils {
     /**
      * The placeholder of the file to run or debug in the DAP parameters.
      */
+    @ApiStatus.Internal
     public static final String FILE_VARIABLE = "${file}";
 
     public enum VariableName {
@@ -95,21 +97,22 @@ public class LaunchUtils {
 
     /**
      * Returns the DAP parameters of the given configuration, with its placeholders replaced: {@code ${file}} and
-     * {@code ${workspaceFolder}} (see {@link #getFile(DAPRunConfigurationOptions, Project, VirtualFile)} and
+     * {@code ${workspaceFolder}} (see {@link #getFile(DAPRunConfigurationOptions, Project, String)} and
      * {@link #getWorkspaceFolder(String, Project)}), and the IntelliJ macros, such as {@code $FilePath$}.
      *
      * @param dapOptions   the options of the configuration.
      * @param project      the project, or null if it isn't known.
      * @param selectedFile the file which the IntelliJ macros of a file name, or null.
-     * @param editorFile   the file of the selected editor, which {@code ${file}} names when the configuration has no
-     *                     file, or null.
+     * @param editorFile   the path on disk of the file of the selected editor, which {@code ${file}} names when the
+     *                     configuration has no file (see {@link #getPathOnDisk(VirtualFile)}), or null.
      * @return the DAP parameters.
      */
+    @ApiStatus.Internal
     public static Map<String, Object> getDapParameters(
             @NotNull DAPRunConfigurationOptions dapOptions,
             @Nullable Project project,
             @Nullable VirtualFile selectedFile,
-            @Nullable VirtualFile editorFile) {
+            @Nullable String editorFile) {
 
         // The Debug Adapter doesn't know ~, nor the directory which a relative path is relative to
         LaunchContext context = new LaunchContext(getFile(dapOptions, project, editorFile),
@@ -181,40 +184,51 @@ public class LaunchUtils {
 
     /**
      * Returns the file which {@code ${file}} names in the DAP parameters: the file of the configuration if one is set,
-     * and otherwise, as in VS Code, the file of the selected editor, when it is on disk.
+     * and otherwise, as in VS Code, the file of the selected editor, when that file is on disk.
      *
      * @param dapOptions the options of the configuration.
      * @param project    the project, or null if it isn't known.
-     * @param editorFile the file of the selected editor, or null if there is none.
+     * @param editorFile the path on disk of the file of the selected editor (see {@link #getPathOnDisk(VirtualFile)}),
+     *                   or null if the selected editor shows no file on disk, or there is none.
      * @return the file which {@code ${file}} names, or null if there is none.
      */
+    @ApiStatus.Internal
     public static @Nullable String getFile(@NotNull DAPRunConfigurationOptions dapOptions,
                                            @Nullable Project project,
-                                           @Nullable VirtualFile editorFile) {
+                                           @Nullable String editorFile) {
         String file = dapOptions.getResolvedFile(project);
-        if (StringUtils.isNotBlank(file)) {
-            return file;
-        }
-        // Not a file of an archive, nor one which only the IDE has, as the disassembly of a debug session
-        return editorFile != null && LocalFileSystem.PROTOCOL.equals(editorFile.getFileSystem().getProtocol())
-                ? FileUtil.toSystemDependentName(editorFile.getPath())
+        return StringUtils.isNotBlank(file) ? file : editorFile;
+    }
+
+    /**
+     * Returns the path of the given file, as the debug adapter reads it, if the file is on disk: not a file of an
+     * archive, nor one which only the IDE has, as the disassembly of a debug session.
+     *
+     * @param file the file, as the one of the selected editor, or null.
+     * @return the path of the file on disk, or null if it isn't on disk.
+     */
+    @ApiStatus.Internal
+    public static @Nullable String getPathOnDisk(@Nullable VirtualFile file) {
+        return file != null && LocalFileSystem.PROTOCOL.equals(file.getFileSystem().getProtocol())
+                ? FileUtil.toSystemDependentName(file.getPath())
                 : null;
     }
 
     /**
      * Returns true if the DAP parameters of the given configuration use {@code ${file}} and nothing gives it a value:
-     * the configuration has no file, and no editor is selected (see
-     * {@link #getFile(DAPRunConfigurationOptions, Project, VirtualFile)}). The debug adapter would then get
-     * {@code ${file}} as it is.
+     * the configuration has no file, and the selected editor shows no file on disk (see
+     * {@link #getFile(DAPRunConfigurationOptions, Project, String)}). The debug adapter would then get {@code ${file}}
+     * as it is.
      *
      * @param dapOptions the options of the configuration.
      * @param project    the project, or null if it isn't known.
-     * @param editorFile the file of the selected editor, or null if there is none.
+     * @param editorFile the path on disk of the file of the selected editor, or null.
      * @return true if the DAP parameters use {@code ${file}} and nothing gives it a value, and false otherwise.
      */
+    @ApiStatus.Internal
     public static boolean isFileUnresolved(@NotNull DAPRunConfigurationOptions dapOptions,
                                            @Nullable Project project,
-                                           @Nullable VirtualFile editorFile) {
+                                           @Nullable String editorFile) {
         String parameters = dapOptions.getDapParameters();
         return parameters != null
                 && parameters.contains(FILE_VARIABLE)

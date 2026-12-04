@@ -89,6 +89,7 @@ import com.redhat.devtools.lsp4ij.dap.console.DAPOutputDecoder;
 import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptor;
+import com.redhat.devtools.lsp4ij.dap.descriptors.DefaultDebugAdapterDescriptor;
 import com.redhat.devtools.lsp4ij.dap.disassembly.DAPAlternativeSourceHandler;
 import com.redhat.devtools.lsp4ij.dap.disassembly.DisassemblyFile;
 import com.redhat.devtools.lsp4ij.dap.disassembly.breakpoints.DisassemblyBreakpointHandlerBase;
@@ -1603,7 +1604,7 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
     /**
      * Restarts the program in the same debug session, with the 'restart' request of the DAP server of the root
      * session, which ends or restarts the child sessions it started (#2108). The configuration is resolved again, as
-     * a new run resolves it.
+     * a new run resolves it, with the {@code ${file}} of the run.
      *
      * @return the future, completed once the DAP server has answered.
      */
@@ -1614,6 +1615,10 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
         }
         Map<String, Object> configuration;
         try {
+            if (serverDescriptor instanceof DefaultDebugAdapterDescriptor descriptor) {
+                // ${file} is the file of the run, which can't send ${file} as it is either
+                descriptor.checkFile();
+            }
             configuration = launchOrAttachArguments(dapState.getDAPParameters(), dapState.getDebugMode(), isDebug);
         } catch (Exception e) {
             print(DAPBundle.message("dap.session.restart.failed", e.getMessage()), ConsoleViewContentType.ERROR_OUTPUT);
