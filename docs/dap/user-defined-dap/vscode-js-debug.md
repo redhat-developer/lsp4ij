@@ -15,10 +15,13 @@ console.log(s);
 
 1. [Install Node.js](https://nodejs.org/en/download), which runs the DAP server. With a version manager such as
    [mise](https://mise.jdx.dev/) or [asdf](https://asdf-vm.com/), whose `node` takes its version from the directory,
-   set a Node.js version for the directory of the project, or a global one.
+   set a Node.js version for the directory of the project, or a global one. The DAP server runs in the working
+   directory of the run configuration, or else in the directory of its file: a version set for the directory of the
+   project applies there too, unless that directory sets another one.
 
 2. The installer of the template installs the DAP server the first time the DAP server starts: it checks that
-   `node --version` runs in the directory of the project, and says what is missing if it doesn't. It then downloads the
+   `node --version` runs in the directory of the project, and says what is missing if it doesn't. The debug session
+   then doesn't start, and the next one checks again. Once `node` runs, the installer downloads the
    `js-debug-dap-v*.tar.gz` asset of the latest [VSCode JS Debug release](https://github.com/microsoft/vscode-js-debug/releases)
    and extracts it into `$USER_HOME$/.lsp4ij/dap/vscode-js-debug`, so the DAP server is at
    `$USER_HOME$/.lsp4ij/dap/vscode-js-debug/js-debug/src/dapDebugServer.js`.
