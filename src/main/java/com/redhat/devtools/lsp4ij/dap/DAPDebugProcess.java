@@ -10,6 +10,7 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.dap;
 
+import com.google.gson.JsonParseException;
 import com.intellij.execution.ExecutionResult;
 import com.intellij.execution.filters.HyperlinkInfo;
 import com.intellij.execution.process.BaseProcessHandler;
@@ -120,6 +121,8 @@ import org.eclipse.lsp4j.debug.ThreadEventArguments;
 import org.eclipse.lsp4j.debug.services.IDebugProtocolServer;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import javax.swing.*;
 import java.io.IOException;
@@ -139,6 +142,8 @@ import java.util.stream.Stream;
  * Debug Adapter Protocol (DAP) debug process.
  */
 public class DAPDebugProcess extends XDebugProcess implements Disposable {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(DAPDebugProcess.class);
 
     /**
      * The exit code of the debugged program, which the debug adapter reports with the DAP 'exited' event. It is put on
@@ -272,13 +277,17 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
         String address = serverReadyFuture.getAddress();
         String taskTitle = getStartingServerTaskTitle(dapState.getFile(), dapState.getServerName(), address, port, dapState.getDebugMode());
         // Resolved here (not inside the background task) because it accesses DataContext, which requires a read action
-        Map<String, Object> resolvedParams;
+        Map<String, Object> resolvedParams = Map.of();
+        Exception unresolvedParams = null;
         try {
             resolvedParams = dapState.getDAPParameters();
         } catch (Exception e) {
-            resolvedParams = new HashMap<>();
+            unresolvedParams = e;
         }
         var dapParameters = resolvedParams;
+        // DAP parameters which can't be resolved, as ones which aren't valid JSON, end the session before it sends the
+        // launch or attach request, instead of sending it with none (#2499)
+        var dapParametersError = unresolvedParams;
         // Taken once, by the run that a 'terminated' event with 'restart' started
         Object restartData = takeRestartData(dapState.getEnvironment());
 
@@ -288,6 +297,14 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
             public void run(@NotNull ProgressIndicator indicator) {
                 advanceStatus(Status.STARTING);
                 print(taskTitle, ConsoleViewContentType.SYSTEM_OUTPUT);
+                if (dapParametersError != null) {
+                    LOGGER.warn("Cannot resolve the DAP parameters of '{}'", dapState.getServerName(), dapParametersError);
+                    print(DAPBundle.message("dap.session.parameters.unresolved", getErrorText(dapParametersError)),
+                            ConsoleViewContentType.ERROR_OUTPUT);
+                    // Ends the debug adapter which the run started, as the session ends
+                    stop();
+                    return;
+                }
 
                 // The Debug server is launched, create a DAP client and connect to the server when it is ready:
                 // - wait for socket port
@@ -1695,6 +1712,20 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
         var restartData = environment.getUserData(RESTART_DATA);
         environment.putUserData(RESTART_DATA, null);
         return restartData;
+    }
+
+    /**
+     * Returns the text of the error with which the DAP parameters of the run configuration can't be resolved: the
+     * message of the JSON parser for parameters which aren't valid JSON, as "Unterminated object at line 1 column 13",
+     * and else the message of the error, or its name when it has none.
+     *
+     * @param error the error with which the DAP parameters can't be resolved.
+     * @return the text of the error.
+     */
+    static @NotNull String getErrorText(@NotNull Throwable error) {
+        Throwable shown = error instanceof JsonParseException && error.getCause() != null ? error.getCause() : error;
+        String message = shown.getMessage();
+        return message != null && !message.isBlank() ? message : shown.getClass().getSimpleName();
     }
 
     /**
