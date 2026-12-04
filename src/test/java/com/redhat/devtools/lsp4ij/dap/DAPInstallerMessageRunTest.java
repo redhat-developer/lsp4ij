@@ -228,7 +228,10 @@ public class DAPInstallerMessageRunTest extends HeavyPlatformTestCase {
     private static @NotNull String text(@NotNull ConsoleViewImpl console) {
         // The console's editor exists once its component does
         console.getComponent();
-        console.flushDeferredText();
+        // The console shows what it got once its requests ran, in their order. Not flushDeferredText(): the installation
+        // clears the console from its background thread, which only queues the clear, and flushing the text printed
+        // after it ahead of the clear would let the clear remove that text later
+        console.waitAllRequests();
         var editor = console.getEditor();
         return editor != null ? editor.getDocument().getText() : "";
     }
