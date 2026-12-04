@@ -159,8 +159,13 @@ public class DAPEvaluationCancelSessionTest extends HeavyPlatformTestCase {
         configuration.setAttachAddress(InetAddress.getLoopbackAddress().getHostAddress());
         configuration.setAttachPort(String.valueOf(server.getPort()));
         configuration.setAttachConfiguration("{}");
-        ExecutionEnvironmentBuilder.create(getProject(), DefaultDebugExecutor.getDebugExecutorInstance(), configuration)
-                .buildAndExecute();
+        // The debug process connects to the DAP server in the background, as it does outside tests. Headless, its task
+        // would run inside the constructor of the debug process, and the stop which the server sends during
+        // configurationDone could reach the session before it has its debug process (a NullPointerException in
+        // XDebugSessionImpl.getDebugProcess, seen once on IntelliJ 2026.3)
+        PlatformTestUtil.withSystemProperty("intellij.progress.task.ignoreHeadless", "true", () ->
+                ExecutionEnvironmentBuilder.create(getProject(), DefaultDebugExecutor.getDebugExecutorInstance(), configuration)
+                        .buildAndExecute());
         PlatformTestUtil.waitWithEventsDispatching("the debug session is suspended where the program stopped", () -> {
             // no session tab is selected in tests, so there is no current session
             var sessions = XDebuggerManager.getInstance(getProject()).getDebugSessions();
