@@ -15,7 +15,9 @@ package com.redhat.devtools.lsp4ij.dap.installation;
 
 import com.intellij.openapi.progress.ProgressIndicator;
 import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
+import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.installation.InstallQuestion;
+import com.redhat.devtools.lsp4ij.installation.InstallerMessageShownException;
 import com.redhat.devtools.lsp4ij.installation.ServerInstallationStatus;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
@@ -155,6 +157,15 @@ public abstract class DeclarativeDebugAdapterServerInstaller extends DebugAdapte
      * Runs the declarative installation process using the {@link ServerInstallerManager}
      * in RUN mode.
      *
+     * <p>
+     * A run which fails goes on as one which succeeded, and the debug session starts, as a run can report a failure
+     * for a debug adapter that it installed, as when a command prints a warning on its standard error. A run which
+     * failed at a {@code showMessage} task, which showed the user what is missing, as Node.js for vscode-js-debug
+     * (#2481), didn't install the debug adapter: the installation then ends with an
+     * {@link InstallerMessageShownException}, so that the debug session doesn't start, and the next debug run checks
+     * the installation again.
+     * </p>
+     *
      * @param indicator the IntelliJ progress indicator
      * @throws Exception if the installation fails
      */
@@ -168,7 +179,17 @@ public abstract class DeclarativeDebugAdapterServerInstaller extends DebugAdapte
         // Once another installation into the same directory, which it waited for, installed the server, as with the
         // CSS and ESLint language servers, an installation that the check started isn't needed
         context.setCheckAgainAfterWaiting(isInstallingAfterFailedCheck());
-        ServerInstallerManager.getInstance().install(serverInstallerDescriptor, context);
+        setRunFailed(false);
+        if (!ServerInstallerManager.getInstance().install(serverInstallerDescriptor, context)) {
+            if (context.isMessageShown()) {
+                throw new InstallerMessageShownException(DAPBundle.message("dap.installer.message.shown", getServerName()));
+            }
+            // The run failed, as its output and its notification say. The installation ends as before, and the debug
+            // session starts: a run can report a failure for a debug adapter that it installed, as when a command prints
+            // a warning on its standard error. The next debug run checks the installation again (#2498), see
+            // checkAgainIfRunFailed()
+            setRunFailed(true);
+        }
     }
 
     /**

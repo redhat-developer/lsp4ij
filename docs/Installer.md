@@ -165,7 +165,9 @@ The installer also runs on request:
 * The links of the `Installer` tab of the LSP console run the JSON of the tab: `Check Installation` the `check`,
   `Run Installation` the `run`, and `Check / Run Installation` the `check` and then the `run`, also when the check
   passes. A link whose task the installer doesn't have runs nothing, and says that there is nothing to check or to
-  install. The `Installer` tab of the New Language Server dialog and of the settings page has no links.
+  install. A JSON which is empty, isn't valid or isn't an object runs nothing either, and the console of the tab and a
+  notification say what is wrong with it. The `Installer` tab of the New Language Server dialog and of the settings
+  page has no links.
 
 An installer without a `check` counts as installed, at the start of the language server and with `Install if Needed`,
 so only `Reinstall`, `Run Installation` and `Check / Run Installation` run its `run`.
@@ -176,7 +178,14 @@ installer for all of them.
 
 A debug adapter checks its installation before its first debug session in each IDE session, whatever
 `executeOnStartServer` says: a console, `DAP Debugger (initializing)`, shows the `check`, and the `run` if the check
-fails, and the debug session then starts. The `Installer` tab of the debug session has the links of the LSP console,
+fails, and the debug session then starts. When the `run` fails, as when a download fails, the debug session still
+starts, as a language server does. Since LSP4IJ 0.30.3, the next debug run then checks the installation again, and runs
+the `run` again if the check fails, instead of only in the next IDE session. A language server checks again at its
+first start in the next IDE session, as above, or with `Install if Needed`: the checks of the files that it serves
+don't run a failed installer again for each file. Since LSP4IJ 0.30.3 too, a `run` which fails at a
+[showMessage](#task-showmessage) without `actions`, which says what is missing, as the installer of vscode-js-debug says
+when `node` doesn't run, doesn't start the debug session: the debug adapter isn't installed, and the next debug session
+checks the installation again. The `Installer` tab of the debug session has the links of the LSP console,
 and, since LSP4IJ 0.30.2, its console shows the `check` from the start of the session, and the `run` if the check
 failed, until a link runs the installer again. Since LSP4IJ 0.30.2, the installer of a debug adapter runs for the project of the run
 configuration, so an `exec` task
@@ -265,8 +274,13 @@ server shows this one when `go` isn't installed:
 * `actions` (optional): an array of tasks, each an action of the notification, named by its `name`.
 
 Without `actions`, the task shows the message as an error and fails, and the installation shows no notification of
-its own. With `actions`, the task waits until the user clicks one of them, runs that task, and succeeds or fails as it
-does. A notification closed without a click ends the task, which then fails.
+its own. Since LSP4IJ 0.30.3, it also prints the message, as plain text with the URLs of its links, in the console of
+the installation and in the IDE's log, as the balloons of the group of its notification can be turned off. A `run` of
+the installer of a debug adapter which fails at it doesn't start the debug session, see
+[When the installer runs](#when-the-installer-runs).
+
+With `actions`, the task waits until the user clicks one of them, runs that task, and succeeds or fails as it does. A
+notification closed without a click ends the task, which then fails.
 
 ## Task exec
 

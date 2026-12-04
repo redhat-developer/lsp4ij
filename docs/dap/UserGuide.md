@@ -35,6 +35,12 @@ which the log pattern finds in the output of the DAP server, or, to attach, the 
 `Configuration` tab. Otherwise it talks to the DAP server over the standard input and output of its process. An attach
 that starts the DAP server (see [Attach](#attach)) connects to it as a launch does.
 
+A DAP server whose process exits by itself before it answered the `initialize` request, as vscode-js-debug when its
+`node` is a version manager's shim without a version for the directory, is reported as a DAP server which didn't start,
+in the console and in a balloon, with its exit code and the last lines of its error output, instead of
+`Disconnected successfully from the debug server.` A command which can't be run at all, as one without any `node`, fails
+the run before the debug session starts, with `Cannot run program`.
+
 ### Mappings tab
 
 The `Mappings` tab to specify the files which can be debugged to allow adding/removing breakpoints:
@@ -65,6 +71,10 @@ created from a file has no working directory, so its debug adapter runs in the d
 directory isn't on disk, as in an archive, it runs in the project's directory, and in a project whose directory isn't on
 disk, in the IDE's working directory.
 
+A configuration created from a file, with `Current File` in the run widget or `Debug` in the editor's context menu, gets
+from its DAP server what a configuration created in this dialog gets: the first launch and attach configuration that the
+DAP server's template gives, with the default one for a mode it gives none for, and its installer.
+
 In the `Working directory` and the `File`, a leading `~` is your home directory, as in `~/docs/ruby-test`, and an
 absolute path is used as it is. A relative `Working directory`, such as `.` or `src`, is relative to the project's
 directory. A relative `File` is relative to the `Working directory`, in which the debug adapter runs, and without one to
@@ -73,7 +83,8 @@ fields open IntelliJ's file chooser at the path in the field, or, when the field
 relative path in it is relative to. While you type, both fields suggest the files and folders, or only the folders for
 the `Working directory`, of the path you are typing, a relative path from that same directory. A `Working directory`
 that isn't an existing directory is shown as a warning in the run configuration: the run still starts, and the debug
-adapter then runs in the IDE's working directory.
+adapter then runs in the IDE's working directory. A `File` that doesn't exist is shown as a warning too, as the debug
+adapter can't run it.
 
 Since IntelliJ 2025.1, a plugin can set up the environment of a process for its working directory (the
 `commandLineEnvCustomizer` extension point), as the [mise](https://mise.jdx.dev/) plugin does from a `mise.toml`, or a
@@ -112,7 +123,11 @@ debug session (see [When the installer runs](../Installer.md#when-the-installer-
 `Installer` tab of the debug session has three links that run the installer again: `Check Installation`,
 `Run Installation` and `Check / Run Installation`. Its console shows the `check` from the start of the session, and the
 `run` if the check failed, with the directory, the `PATH` and the exit code of each command. When an installation fails,
-`Show Installer Tab` in its notification opens this tab.
+`Show Installer Tab` in its notification opens this tab. The `Installer` tab of the debug session has the installer
+which ran at the start of the session, the current installer of the DAP server, not the copy which the run
+configuration took when it was created. Without any installer, it says that the debug adapter has none, without the
+links. When the JSON of the installer is empty or
+isn't a JSON object, the links say so in the console of the tab and in a notification.
 
 ### IntelliJ macro expansion
 
@@ -154,7 +169,11 @@ Next to the IntelliJ macros, LSP4IJ replaces placeholders of its own:
   `DAP server listening at: ${address}:${port}`: the client connects to the address and the port that the DAP server
   writes in their place (see the [Go Delve example](./user-defined-dap/go-delve.md)).
 - `${file}`, in the `DAP parameters (JSON)` of the `Configuration` tab: the `File` of that tab, the one to run or
-  debug.
+  debug. Without a `File`, as in VS Code, the file of the selected editor when the run starts, if that file is on
+  disk: a file that only the IDE has, as one inside an archive, doesn't count. With neither, the run fails before the
+  debug adapter starts, instead of sending `${file}` as it is: select an editor of the file, saved on disk, or set the
+  `File`. A restart of the program in its debug session and a rerun use the file of the run, not the file of the
+  editor which is selected then, as the one where the program stopped.
 - `${workspaceFolder}`, in the `DAP parameters (JSON)`: the `Working directory` of the `Configuration` tab, and
   without one the project's directory. For a configuration created from a file, that is the project's directory, not
   the folder of the file, in which its debug adapter runs.
@@ -619,6 +638,12 @@ program's standard output and error:
   whose children the DAP server gives as you expand them, as long as the program hasn't stopped or resumed since the
   output: DAP keeps the value's references only until then, so the tree then says that the program has run, without
   asking the DAP server. Structured output without text, such as a line end alone, still gets the link.
+* **The DAP server's own process**: the console also shows what the process of the DAP server writes to its standard
+  error, and to its standard output while it starts, such as `Debug server listening at 127.0.0.1:55125`. A DAP server
+  that talks over a socket keeps its standard output in the console. A DAP server that talks over its process's
+  standard input and output, as debugpy's adapter does, writes the DAP messages there, which only the DAP client reads:
+  once the client talks to it, its standard output isn't shown, whatever the `Trace` setting, as in VS Code. The DAP
+  messages show only in the [traces](#dap-server-traces).
 
 ## Debugged process
 

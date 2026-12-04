@@ -19,6 +19,7 @@ import com.intellij.util.ExceptionUtil;
 import com.redhat.devtools.lsp4ij.installation.CommandLineUpdater;
 import com.redhat.devtools.lsp4ij.installation.ConsoleProvider;
 import com.redhat.devtools.lsp4ij.installation.download.Reporter;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
@@ -74,6 +75,8 @@ public class InstallerContext implements Reporter {
     private @Nullable Set<Runnable> onPostInstall;
 
     private boolean showNotification;
+    // Whether a showMessage task without actions failed, as when a tool that the server needs is missing
+    private volatile boolean messageShown;
     private boolean checkAgainAfterWaiting;
     // The name of the installer, which the log puts before each line
     private @Nullable String installerName;
@@ -415,6 +418,26 @@ public class InstallerContext implements Reporter {
 
     public boolean isShowNotification() {
         return showNotification;
+    }
+
+    /**
+     * Records that a {@code showMessage} task without actions failed: it showed the user a message which says why the
+     * installation can't go on, as a tool that the server needs which is missing.
+     */
+    @ApiStatus.Internal
+    public void setMessageShown() {
+        this.messageShown = true;
+    }
+
+    /**
+     * Returns true if a {@code showMessage} task without actions failed during this installation: it showed the user
+     * a message which says why the installation can't go on, as a tool that the server needs which is missing.
+     *
+     * @return true if a {@code showMessage} task without actions failed, and false otherwise.
+     */
+    @ApiStatus.Internal
+    public boolean isMessageShown() {
+        return messageShown;
     }
 
     /**

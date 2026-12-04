@@ -332,7 +332,9 @@ waits 500 milliseconds.
 
 The client connects with a socket when it knows a port: the port of `${port}`, the port of the `ServerReadyConfig`,
 or the port that the pattern found in the server's output. Otherwise it reads and writes the DAP messages through the
-standard output and input of the process that `startServer()` returned.
+standard output and input of the process that `startServer()` returned. The debug console then doesn't show that
+standard output, from the moment the client reads it: it carries the DAP messages only. The standard error of the
+process still shows.
 
 With a socket, the client tries each address of the host of the `ServerReadyConfig`, or of the address that the
 pattern found, in turn. Without an address, it tries both loopback addresses, `127.0.0.1` and then `::1`, so that it

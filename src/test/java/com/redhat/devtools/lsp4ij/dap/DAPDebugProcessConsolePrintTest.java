@@ -21,9 +21,11 @@ import java.net.ServerSocket;
 import java.util.List;
 
 /**
- * Verifies what the debug console prints past its filter of DAP traces, which hides the DAP messages in the process
- * output of a debug adapter that talks over stdio: the result of an evaluation typed in the console, and the process
- * output of a debug adapter that talks over a socket.
+ * Verifies what the debug console prints of the process output of a debug adapter, and of the debug session's own
+ * text: once a debug adapter talks over its process's stdio, the standard output of its process is the channel of the
+ * DAP messages, which the console doesn't print in any piece (#2494), while its standard error, the system output and
+ * the text of the debug session itself are printed; a debug adapter that talks over a socket keeps its standard output
+ * in the console.
  */
 public class DAPDebugProcessConsolePrintTest extends BasePlatformTestCase {
 
@@ -32,30 +34,59 @@ public class DAPDebugProcessConsolePrintTest extends BasePlatformTestCase {
     public void testAnEvaluationResultWhichIsAJsonObjectIsPrinted() throws IOException {
         var console = stdioConsole();
 
-        DAPDebugProcess.printOnConsole(console, JSON_RESULT, ConsoleViewContentType.NORMAL_OUTPUT, true);
-        console.flushDeferredText();
+        DAPDebugProcess.printOnConsole(console, JSON_RESULT, ConsoleViewContentType.NORMAL_OUTPUT);
 
-        assertEquals(JSON_RESULT, console.getEditor().getDocument().getText());
+        assertEquals(JSON_RESULT, text(console));
     }
 
-    public void testTheDebugAdaptersOutputWhichIsAJsonObjectIsFilteredAsADapTrace() throws IOException {
-        // What the filter is for: a DAP trace of a stdio adapter, which the result above must not be taken for
+    public void testNoPieceOfTheStandardOutputOfAStdioDebugAdapterIsPrinted() throws IOException {
+        // The pieces of the process output don't follow the DAP messages: a message larger than a read of the process
+        // output, or one that a read cuts, comes in pieces which neither start nor end with a message (#2494)
         var console = stdioConsole();
 
-        DAPDebugProcess.printOnConsole(console, JSON_RESULT, ConsoleViewContentType.NORMAL_OUTPUT, false);
-        console.flushDeferredText();
+        for (String piece : List.of(
+                "Content-Length: 46153\r\n\r\n",
+                "{\"seq\": 23, \"type\": \"response\", \"request_seq\": 11, \"success\": true, \"command\": \"variables\", ",
+                "\"body\": {\"variables\": [{\"name\": \"value_000\", \"value\": \"'item-xxx'\"}]}}",
+                "{\"seq\": 24, \"type\": \"event\"}Content-Length: 52\r\n\r\n{\"seq\": 25, \"type\": \"event\", \"event\": \"x\"}",
+                "\n",
+                "text outside of a DAP message\n")) {
+            // How the console prints the process output
+            console.print(piece, ConsoleViewContentType.NORMAL_OUTPUT);
+        }
 
-        assertEquals("", console.getEditor().getDocument().getText());
+        assertEquals("", text(console));
     }
 
-    public void testTheDebugAdaptersOutputIsFilteredUntilItsTransportIsChosen() {
-        // The transport is chosen once the adapter is ready, and a stdio adapter can write a DAP message before that
+    public void testTheStandardErrorAndTheSystemOutputOfAStdioDebugAdapterArePrinted() throws IOException {
+        var console = stdioConsole();
+
+        console.print("python -m debugpy.adapter\n", ConsoleViewContentType.SYSTEM_OUTPUT);
+        console.print("an error of the adapter\n", ConsoleViewContentType.ERROR_OUTPUT);
+
+        assertEquals("python -m debugpy.adapter\nan error of the adapter\n", text(console));
+    }
+
+    public void testTheTextOfTheDebugSessionIsPrintedWithAStdioDebugAdapter() throws IOException {
+        // LSP4IJ's own messages and the output of 'output' events, whatever their content type, are no process output
+        var console = stdioConsole();
+
+        DAPDebugProcess.printOnConsole(console, "program output", ConsoleViewContentType.LOG_INFO_OUTPUT);
+        DAPDebugProcess.printOnConsole(console, "\n", ConsoleViewContentType.NORMAL_OUTPUT);
+        DAPDebugProcess.printOnConsole(console, "Content-Length: 12\n", ConsoleViewContentType.NORMAL_OUTPUT);
+
+        assertEquals("program output\nContent-Length: 12\n", text(console));
+    }
+
+    public void testTheDebugAdaptersOutputIsPrintedUntilItsTransportIsChosen() {
+        // The DAP client reads the standard output of a stdio debug adapter only once its transport is chosen, and
+        // sends the first DAP message then: what a debug adapter writes while it starts is its own output, as the line
+        // from which the wait for a socket debug adapter takes its port
         var console = console();
 
-        console.print(JSON_RESULT, ConsoleViewContentType.NORMAL_OUTPUT);
-        console.flushDeferredText();
+        console.print("Debug server listening at 127.0.0.1:55125\n", ConsoleViewContentType.NORMAL_OUTPUT);
 
-        assertEquals("", console.getEditor().getDocument().getText());
+        assertEquals("Debug server listening at 127.0.0.1:55125\n", text(console));
     }
 
     public void testTheProcessOutputOfASocketDebugAdapterIsPrintedAsItIs() throws IOException {
@@ -71,9 +102,8 @@ public class DAPDebugProcessConsolePrintTest extends BasePlatformTestCase {
             // How the console prints the process output
             console.print(line, ConsoleViewContentType.NORMAL_OUTPUT);
         }
-        console.flushDeferredText();
 
-        assertEquals("a\n\nb\n{1 2}\n", console.getEditor().getDocument().getText());
+        assertEquals("a\n\nb\n{1 2}\n", text(console));
     }
 
     private DAPConsoleView stdioConsole() throws IOException {
@@ -88,5 +118,10 @@ public class DAPDebugProcessConsolePrintTest extends BasePlatformTestCase {
         // The console's editor exists once its component does
         console.getComponent();
         return console;
+    }
+
+    private static String text(DAPConsoleView console) {
+        console.flushDeferredText();
+        return console.getEditor().getDocument().getText();
     }
 }

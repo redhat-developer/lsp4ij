@@ -93,9 +93,16 @@ public abstract class ServerInstallerBase implements ServerInstaller {
 
     /**
      * The error with which the installation ended when the user answered Not now to the question which asks whether to
-     * install the server, until a reset (#1958).
+     * install the server (#1958), or when the installer showed what is missing (#2481), until a reset.
      */
     private volatile @Nullable ServerNotInstalledException declined;
+
+    /**
+     * Whether the last run of the installer failed, until a reset: its installation ended as one whose run succeeded,
+     * and the server starts, as a run can report a failure for a server that it installed, as when a command prints a
+     * warning on its standard error (#2498).
+     */
+    private volatile boolean runFailed;
 
     private final List<ConsoleProvider> consoleProviders;
 
@@ -255,6 +262,17 @@ public abstract class ServerInstallerBase implements ServerInstaller {
                         updateStatus(ServerInstallationStatus.NOT_INSTALLED);
                     }
                     CancellationSupport.cancel(installFuture);
+                } catch (InstallerMessageShownException e) {
+                    // The installer showed what is missing, as Node.js for vscode-js-debug (#2481): the server isn't
+                    // installed, and doesn't start until the user starts it again, which checks again, as after Not now
+                    LOGGER.info("The server isn't installed: " + e.getMessage());
+                    synchronized (ServerInstallerBase.this) {
+                        if (!isWithdrawn(installFuture)) {
+                            updateStatus(ServerInstallationStatus.NOT_INSTALLED);
+                            declined = e;
+                        }
+                    }
+                    installFuture.completeExceptionally(e);
                 } catch (Throwable e) {
                     LOGGER.warn("Error while installing the server", e);
                     if (!isWithdrawn(installFuture)) {
@@ -519,7 +537,8 @@ public abstract class ServerInstallerBase implements ServerInstaller {
      * whether to install the server is withdrawn while it waits for an answer, and the task of an installation which
      * runs is cancelled, which stops it at its next check of the cancellation; the task of the next installation waits
      * until it ended. It also forgets that the user answered
-     * Not now to that question, so that the next check of the installation at the start of the server asks again.
+     * Not now to that question, or that the installer said what is missing, so that the next check of the installation
+     * at the start of the server asks, or checks, again, and that the last run of the installer failed.
      */
     @Override
     public void reset() {
@@ -540,6 +559,7 @@ public abstract class ServerInstallerBase implements ServerInstaller {
             pendingQuestion = null;
             pendingInstallQuestion = null;
             declined = null;
+            runFailed = false;
             status = ServerInstallationStatus.NOT_INSTALLED;
             installFuture = null;
         }
@@ -570,11 +590,13 @@ public abstract class ServerInstallerBase implements ServerInstaller {
 
     /**
      * Returns true if the user answered Not now to the question which asks whether to install the server, as its
-     * installer installs it into the user's environment outside LSP4IJ, since the last reset (#1958): the server isn't
-     * installed, and doesn't start until the user installs it, or starts it, which asks again, see
+     * installer installs it into the user's environment outside LSP4IJ (#1958), or if the run of the installer stopped
+     * at a message which says what is missing ({@link InstallerMessageShownException}, #2481), since the last reset: the
+     * server isn't installed, and doesn't start until the user installs it, or starts it, which checks again, see
      * {@link #askAgainIfDeclined()}.
      *
-     * @return true if the user answered Not now to the question which asks whether to install the server.
+     * @return true if the user answered Not now to the question which asks whether to install the server, or the
+     * installer said what is missing.
      */
     @ApiStatus.Internal
     public boolean isInstallationDeclined() {
@@ -639,9 +661,11 @@ public abstract class ServerInstallerBase implements ServerInstaller {
 
     /**
      * Resets this installer if the user answered Not now to the question which asks whether to install the server, so
-     * that the next check of the installation asks again, as when the user starts the server (#1958).
+     * that the next check of the installation asks again, as when the user starts the server (#1958), or if the
+     * installer showed what is missing, so that the next check checks again (#2481).
      *
-     * @return true if the user had answered Not now, and this installer is reset, false otherwise.
+     * @return true if the user had answered Not now, or the installer showed what is missing, and this installer is
+     * reset, false otherwise.
      */
     @ApiStatus.Internal
     public boolean askAgainIfDeclined() {
@@ -651,6 +675,51 @@ public abstract class ServerInstallerBase implements ServerInstaller {
             }
         }
         // Without the monitor of this installer, as the restart of a language server, which holds its own, calls this
+        reset();
+        return true;
+    }
+
+    /**
+     * Records whether the run of the installer failed, as its output and its notification say. The installation still
+     * ends as one whose run succeeded, and the server starts, as a run can report a failure for a server that it
+     * installed, as when a command prints a warning on its standard error. See {@link #checkAgainIfRunFailed()}.
+     *
+     * @param runFailed true if the run of the installer failed, and false otherwise.
+     */
+    protected void setRunFailed(boolean runFailed) {
+        this.runFailed = runFailed;
+    }
+
+    /**
+     * Returns true if the last run of the installer failed, since the last reset. The installation then ended as one
+     * whose run succeeded, and the server started, but it isn't done: a user-defined language server checks its
+     * installation again at its first start in the next IDE session, and a debug adapter at its next debug run (see
+     * {@link #checkAgainIfRunFailed()}), and they run the installer again if the check fails.
+     *
+     * @return true if the last run of the installer failed.
+     */
+    protected boolean hasRunFailed() {
+        return runFailed;
+    }
+
+    /**
+     * Resets this installer if its last run failed and its installation ended, so that the next check of the
+     * installation checks again, and runs the installer again if the check fails, as at the next debug run of a debug
+     * adapter, which the user starts (#2498). The check is quick when the run installed the server anyway, as when it
+     * reported a failure for a warning on its standard error. Not for the checks of a language server for each of its
+     * files, which would run a failing installer again for each file.
+     *
+     * @return true if the last run failed, and this installer is reset, false otherwise.
+     */
+    @ApiStatus.Internal
+    public boolean checkAgainIfRunFailed() {
+        synchronized (this) {
+            var future = installFuture;
+            if (!runFailed || future == null || !future.isDone()) {
+                return false;
+            }
+        }
+        // Without the monitor of this installer, as askAgainIfDeclined() does
         reset();
         return true;
     }

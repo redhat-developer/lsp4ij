@@ -20,6 +20,7 @@ import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.util.Ref;
+import com.intellij.openapi.util.text.StringUtil;
 import com.redhat.devtools.lsp4ij.ServerMessageHandler;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
@@ -28,11 +29,20 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * TODO: Revisit this task
  */
 public class ShowMessageTask extends InstallerTask {
+
+    // A link, whose URL and text the plain text of a message keeps
+    private static final Pattern LINK = Pattern.compile("<a\\s[^>]*href\\s*=\\s*\"([^\"]*)\"[^>]*>(.*?)</a>",
+            Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+    // The end of a paragraph, or a line break, which starts a line of the plain text of a message
+    private static final Pattern LINE_BREAK = Pattern.compile("</p>|<br\\s*/?>", Pattern.CASE_INSENSITIVE);
 
     private final @NotNull List<InstallerTask> actions;
     private final @NotNull String content;
@@ -73,7 +83,11 @@ public class ShowMessageTask extends InstallerTask {
         Notifications.Bus.notify(notification, context.getProject());
 
         if (actions.isEmpty()) {
+            // Also in the console of the installation, and in the IDE's log: the balloon of the group of the messages
+            // of the language servers can be turned off, or go unseen
+            context.printError(title + ": " + toPlainText(content));
             context.setShowNotification(false);
+            context.setMessageShown();
             return false;
         }
 
@@ -98,5 +112,25 @@ public class ShowMessageTask extends InstallerTask {
             return stepAction.execute(context);
         }
         return false;
+    }
+
+    /**
+     * Returns the given message, in HTML, as plain text for a console: a paragraph or a line break starts a line, a
+     * link is its text followed by its URL in parentheses, and the other tags are dropped.
+     *
+     * @param html the message in HTML, as the {@code content} of the task gives it.
+     * @return the message as plain text.
+     */
+    static @NotNull String toPlainText(@NotNull String html) {
+        String text = LINK.matcher(html).replaceAll(link -> {
+            String label = StringUtil.removeHtmlTags(link.group(2)).trim();
+            String url = link.group(1);
+            return Matcher.quoteReplacement(label.equals(url) ? url : label + " (" + url + ")");
+        });
+        // Line by line, as removing the tags of a text makes its line ends spaces
+        return LINE_BREAK.splitAsStream(text)
+                .map(line -> StringUtil.unescapeXmlEntities(StringUtil.removeHtmlTags(line)).trim())
+                .filter(line -> !line.isEmpty())
+                .collect(Collectors.joining("\n"));
     }
 }

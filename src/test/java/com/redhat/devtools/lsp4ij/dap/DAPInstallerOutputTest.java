@@ -23,6 +23,7 @@ import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.UserDataHolderBase;
 import com.intellij.testFramework.HeavyPlatformTestCase;
 import com.intellij.testFramework.PlatformTestUtil;
+import com.intellij.ui.components.JBLabel;
 import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.UIUtil;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
@@ -90,6 +91,38 @@ public class DAPInstallerOutputTest extends HeavyPlatformTestCase {
         assertEquals("", installerTabText(null));
     }
 
+    public void testTheInstallerTabOfASessionOfADebugAdapterWithoutAnInstallerSaysThatItHasNone() throws Exception {
+        // As the debug runner starts a session of a user-defined debug adapter without an installer: its installer, which
+        // has nothing to check, never counts as installed, so the runner records what it prints, which is nothing
+        var server = new UserDefinedDebugAdapterServerDefinition("dap-installer-output-none-test", "Without installer",
+                "unused", List.of(), List.of());
+        ServerInstaller installer = server.getServerInstaller();
+        assertNotNull(installer);
+        var startConsole = TextConsoleBuilderFactory.getInstance().createBuilder(getProject()).getConsole();
+        Disposer.register(getTestRootDisposable(), startConsole);
+        var environment = new UserDataHolderBase();
+        installer.registerConsoleProvider(DAPInstallerOutput.record(startConsole, getProject(), environment));
+        assertEquals(ServerInstallationStatus.INSTALLED, check(installer));
+        var installerOutput = DAPInstallerOutput.of(environment);
+        assertNotNull("The start of the session recorded the output of the installer", installerOutput);
+
+        // The session starts, and its layout creates its Installer tab, with the installer which ran at its start
+        FormBuilder builder = FormBuilder.createFormBuilder();
+        var installerPanel = DAPDebugProcess.createInstallerTabPanel(builder, server.getInstallerConfiguration(),
+                NO_COMMAND, getProject(), installerOutput);
+        try {
+            // Not an installer {} with the links which check or run it, which say that it has nothing to check
+            assertNull("The Installer tab has no installer panel", installerPanel);
+            assertNull(UIUtil.findComponentOfType(builder.getPanel(), ConsoleViewImpl.class));
+            assertTrue(UIUtil.findComponentsOfType(builder.getPanel(), JBLabel.class).stream()
+                    .anyMatch(label -> label.getText().equals(DAPBundle.message("dap.installer.tab.no.installer"))));
+        } finally {
+            if (installerPanel != null) {
+                Disposer.dispose(installerPanel);
+            }
+        }
+    }
+
     public void testTheNotificationOfAFailedInstallationShowsTheInstallerTabAndTheLog() throws Exception {
         var notification = installUserDefined("Failing debug adapter", exec("Check", "exit:1"),
                 exec("Install", "installation-failed", "exit:2"));
@@ -153,16 +186,7 @@ public class DAPInstallerOutputTest extends HeavyPlatformTestCase {
      */
     private @NotNull String installerTabText(@Nullable DAPInstallerOutput installerOutput) {
         FormBuilder builder = FormBuilder.createFormBuilder();
-        var installerPanel = DAPDebugProcess.createInstallerPanel(builder, null, new CommandLineUpdater() {
-            @Override
-            public @Nullable String getCommandLine() {
-                return null;
-            }
-
-            @Override
-            public void setCommandLine(String commandLine) {
-            }
-        }, getProject(), installerOutput);
+        var installerPanel = DAPDebugProcess.createInstallerPanel(builder, null, NO_COMMAND, getProject(), installerOutput);
         Disposer.register(getTestRootDisposable(), installerPanel);
         var console = UIUtil.findComponentOfType(builder.getPanel(), ConsoleViewImpl.class);
         assertNotNull("The Installer tab has a console", console);
@@ -170,6 +194,17 @@ public class DAPInstallerOutputTest extends HeavyPlatformTestCase {
         console.flushDeferredText();
         return console.getText();
     }
+
+    private static final CommandLineUpdater NO_COMMAND = new CommandLineUpdater() {
+        @Override
+        public @Nullable String getCommandLine() {
+            return null;
+        }
+
+        @Override
+        public void setCommandLine(String commandLine) {
+        }
+    };
 
     private static @NotNull JsonObject installer(@NotNull String name, @NotNull JsonObject check,
                                                  @NotNull JsonObject run) {

@@ -100,7 +100,7 @@ public class DAPAttachStartsTheDebugAdapterSessionTest extends HeavyPlatformTest
      * the debug adapter until its pipe closes, which on Windows comes a moment after the process has ended; the threads
      * that read it would otherwise outlive the test, which fails it with a leaked thread.
      */
-    private static boolean isConnectionClosed() {
+    static boolean isConnectionClosed() {
         return Thread.getAllStackTraces().values().stream()
                 .flatMap(Arrays::stream)
                 .noneMatch(frame -> frame.getClassName().equals(DAPClient.class.getName())
@@ -111,7 +111,7 @@ public class DAPAttachStartsTheDebugAdapterSessionTest extends HeavyPlatformTest
      * Returns true when the given record of the debug adapter holds a whole line: the debug adapter creates the file
      * before it writes the line into it, so the file can exist and still be empty.
      */
-    private static boolean holdsALine(@NotNull Path record) {
+    static boolean holdsALine(@NotNull Path record) {
         try {
             return Files.exists(record) && Files.readString(record).endsWith("\n");
         } catch (IOException e) {
@@ -123,7 +123,7 @@ public class DAPAttachStartsTheDebugAdapterSessionTest extends HeavyPlatformTest
      * Returns the command that runs {@link StdioAttachAdapter} with the Java of this test, which records its requests
      * in the given file. Its class path holds only what the adapter needs, so that the command stays short.
      */
-    private static @NotNull String adapterCommand(@NotNull Path record) throws IOException {
+    static @NotNull String adapterCommand(@NotNull Path record) throws IOException {
         String java = javaExecutable();
         String classPath = Stream.of(StdioAttachAdapter.class, DSPLauncher.class, Launcher.class,
                         DebugMessageJsonHandler.class, Gson.class)

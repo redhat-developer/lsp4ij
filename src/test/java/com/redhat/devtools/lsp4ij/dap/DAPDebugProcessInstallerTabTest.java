@@ -15,16 +15,24 @@ import com.intellij.execution.configurations.ConfigurationType;
 import com.intellij.execution.executors.DefaultDebugExecutor;
 import com.intellij.execution.runners.ExecutionEnvironment;
 import com.intellij.execution.runners.ExecutionEnvironmentBuilder;
+import com.intellij.execution.impl.ConsoleViewImpl;
+import com.intellij.openapi.util.Disposer;
 import com.intellij.testFramework.LightPlatformTestCase;
+import com.intellij.ui.HyperlinkLabel;
+import com.intellij.ui.components.JBLabel;
+import com.intellij.util.ui.FormBuilder;
+import com.intellij.util.ui.UIUtil;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPCommandLineState;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfigurationOptions;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptor;
 import com.redhat.devtools.lsp4ij.dap.descriptors.DefaultDebugAdapterDescriptor;
 import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSettings;
+import com.redhat.devtools.lsp4ij.installation.CommandLineUpdater;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerManager;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.Arrays;
 import java.util.List;
@@ -33,7 +41,10 @@ import java.util.function.BiFunction;
 /**
  * The installer of the "Installer" tab of a debug session, as the one which runs when a debug session starts: its
  * {@code ${server.command}} is the command of the debug adapter which the debug session starts, and its
- * {@code configureServer} updates that command, of the debug adapter and of the run configuration.
+ * {@code configureServer} updates that command, of the debug adapter and of the run configuration. Its JSON is the
+ * installer which ran at the start of the session, the current one of the debug adapter, not the copy which the run
+ * configuration took when it was created, and without any installer the tab says so, without the links which check or
+ * run one (#2480).
  */
 public class DAPDebugProcessInstallerTabTest extends LightPlatformTestCase {
 
@@ -114,16 +125,119 @@ public class DAPDebugProcessInstallerTabTest extends LightPlatformTestCase {
         assertEquals("dlv dap", server.getCommandLine());
     }
 
+    public void testTheInstallerTabOfARunConfigurationWithoutAnInstallerHasTheInstallerOfItsDebugAdapter() throws Exception {
+        // As a run configuration created from a file before it got the installer of its debug adapter (#2482)
+        server.setInstallerConfiguration(INSTALLER);
+        runConfiguration.setInstallerConfiguration("");
+
+        assertEquals(INSTALLER, DAPDebugProcess.getInstallerTabConfiguration(userDefinedDapState()));
+    }
+
+    public void testTheInstallerTabHasTheInstallerWhichTheSessionRanNotTheOlderCopyOfItsRunConfiguration() throws Exception {
+        // The run configuration copied the installer of the debug adapter when it was created, in the dialog or from a
+        // file, and the installer of the debug adapter changed since
+        runConfiguration.setInstallerConfiguration("{\"name\": \"Installer when the run configuration was created\"}");
+        server.setInstallerConfiguration(INSTALLER);
+
+        String installerTab = DAPDebugProcess.getInstallerTabConfiguration(userDefinedDapState());
+
+        assertEquals(INSTALLER, installerTab);
+        // The installer which the debug runner runs at the start of the session
+        var started = server.getServerInstallerDescriptor();
+        assertNotNull(started);
+        assertEquals(started.getName(), ServerInstallerManager.getInstance().loadInstaller(installerTab).getName());
+    }
+
+    public void testADebugAdapterWithoutAnInstallerHasNoneInTheInstallerTabWhateverItsRunConfigurationHolds() throws Exception {
+        // The debug runner runs no installer at the start of the session
+        runConfiguration.setInstallerConfiguration("{\"name\": \"Installer when the run configuration was created\"}");
+        server.setInstallerConfiguration(null);
+
+        assertNull(DAPDebugProcess.getInstallerTabConfiguration(userDefinedDapState()));
+    }
+
+    public void testWithoutAnyInstallerTheInstallerTabHasNone() throws Exception {
+        runConfiguration.setInstallerConfiguration(null);
+
+        assertNull(DAPDebugProcess.getInstallerTabConfiguration(userDefinedDapState()));
+    }
+
+    public void testWithoutAUserDefinedDebugAdapterTheInstallerTabHasTheInstallerOfTheRunConfiguration() throws Exception {
+        String runConfigurationInstaller = "{\"name\": \"Installer of the run configuration\"}";
+        runConfiguration.setServerId("");
+        runConfiguration.setInstallerConfiguration(runConfigurationInstaller);
+
+        var dapState = dapState((options, environment) -> new DefaultDebugAdapterDescriptor(options, environment, "Run configuration"));
+
+        assertEquals(runConfigurationInstaller, DAPDebugProcess.getInstallerTabConfiguration(dapState));
+    }
+
+    public void testWithoutAnInstallerTheInstallerTabSaysSoWithoutItsLinks() {
+        FormBuilder builder = FormBuilder.createFormBuilder();
+
+        var installerPanel = DAPDebugProcess.createInstallerTabPanel(builder, null, NO_COMMAND, getProject(), null);
+
+        assertNull(installerPanel);
+        var panel = builder.getPanel();
+        assertTrue(UIUtil.findComponentsOfType(panel, JBLabel.class).stream()
+                .anyMatch(label -> label.getText().equals(DAPBundle.message("dap.installer.tab.no.installer"))));
+        assertEmpty(UIUtil.findComponentsOfType(panel, HyperlinkLabel.class));
+        assertNull(UIUtil.findComponentOfType(panel, ConsoleViewImpl.class));
+    }
+
+    public void testWithAnInstallerTheInstallerTabHasItsLinksAndItsConsole() {
+        FormBuilder builder = FormBuilder.createFormBuilder();
+
+        var installerPanel = DAPDebugProcess.createInstallerTabPanel(builder, INSTALLER, NO_COMMAND, getProject(), null);
+
+        assertNotNull(installerPanel);
+        try {
+            var panel = builder.getPanel();
+            // Check Installation, Run Installation, Check / Run Installation
+            assertSize(3, UIUtil.findComponentsOfType(panel, HyperlinkLabel.class));
+            assertNotNull(UIUtil.findComponentOfType(panel, ConsoleViewImpl.class));
+        } finally {
+            // Releases the editor of its console before the test checks that every editor is released
+            Disposer.dispose(installerPanel);
+        }
+    }
+
+    private static final CommandLineUpdater NO_COMMAND = new CommandLineUpdater() {
+        @Override
+        public @Nullable String getCommandLine() {
+            return null;
+        }
+
+        @Override
+        public void setCommandLine(String commandLine) {
+        }
+    };
+
     /**
-     * Runs the installer as the "Installer" tab of a debug session of the run configuration does, with its descriptor.
+     * Returns the state of a debug session of the run configuration with the user-defined debug adapter of the tests.
      */
-    private @NotNull InstallerContext runInstaller(@NotNull BiFunction<DAPRunConfigurationOptions, ExecutionEnvironment, DebugAdapterDescriptor> descriptor)
+    private @NotNull DAPCommandLineState userDefinedDapState() throws ExecutionException {
+        return dapState((options, environment) -> server.getFactory().createDebugAdapterDescriptor(options, environment));
+    }
+
+    /**
+     * Returns the state of a debug session of the run configuration, with the given descriptor.
+     */
+    private @NotNull DAPCommandLineState dapState(@NotNull BiFunction<DAPRunConfigurationOptions, ExecutionEnvironment, DebugAdapterDescriptor> descriptor)
             throws ExecutionException {
         var type = Arrays.stream(ConfigurationType.CONFIGURATION_TYPE_EP.getExtensions())
                 .filter(t -> t.getId().equals("DAPConfiguration")).findFirst().orElseThrow();
         var config = type.getConfigurationFactories()[0].createTemplateConfiguration(getProject());
         var environment = ExecutionEnvironmentBuilder.create(getProject(), DefaultDebugExecutor.getDebugExecutorInstance(), config).build();
-        var dapState = new DAPCommandLineState(descriptor.apply(runConfiguration, environment), runConfiguration, environment);
+        return new DAPCommandLineState(descriptor.apply(runConfiguration, environment), runConfiguration, environment);
+    }
+
+    /**
+     * Runs the installer as the "Installer" tab of a debug session of the run configuration does, with its descriptor.
+     */
+    private @NotNull InstallerContext runInstaller(@NotNull BiFunction<DAPRunConfigurationOptions, ExecutionEnvironment, DebugAdapterDescriptor> descriptor)
+            throws ExecutionException {
+        var dapState = dapState(descriptor);
 
         var context = new InstallerContext(getProject(), InstallerContext.InstallerAction.RUN);
         context.setShowNotification(false);

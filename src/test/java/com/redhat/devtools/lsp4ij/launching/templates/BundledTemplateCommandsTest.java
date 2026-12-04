@@ -240,7 +240,10 @@ public class BundledTemplateCommandsTest {
                 return;
             }
             var checkConfigure = onSuccess.getAsJsonObject("replaceTemplateCommand");
-            var download = installer.getAsJsonObject("run").getAsJsonObject("download");
+            var run = installer.getAsJsonObject("run");
+            // An exec of the run before its download checks a tool that the server needs, as node for vscode-js-debug
+            var exec = run.getAsJsonObject("exec");
+            var download = (exec != null ? exec.getAsJsonObject("onSuccess") : run).getAsJsonObject("download");
             var output = download.getAsJsonObject("output");
             var outputFile = output.getAsJsonObject("file");
             var downloadConfigure = download.getAsJsonObject("onSuccess").getAsJsonObject("configureServer");

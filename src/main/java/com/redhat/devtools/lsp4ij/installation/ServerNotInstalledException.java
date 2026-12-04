@@ -15,8 +15,10 @@ import org.jetbrains.annotations.NotNull;
 
 /**
  * The error of a server which doesn't start as it isn't installed: its installer installs it into the user's
- * environment outside LSP4IJ, and the user answered "Not now" when LSP4IJ asked whether to install it (#1958). Its
- * message says that the server isn't installed, and, for a language server or a debug adapter, how to install it. It
+ * environment outside LSP4IJ, and the user answered "Not now" when LSP4IJ asked whether to install it (#1958), or, for
+ * a debug adapter, the run of its installer stopped at a {@code showMessage} without actions, which says what is
+ * missing ({@link InstallerMessageShownException}, #2481). Its message says that the server isn't installed, and, for a
+ * language server or a debug adapter, how to install it. It
  * has no stack trace, which would say nothing more to the user, as the LSP
  * console shows the error of a language server with its stack trace.
  */

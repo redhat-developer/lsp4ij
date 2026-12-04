@@ -60,6 +60,7 @@ import org.eclipse.lsp4j.jsonrpc.messages.ResponseError;
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseMessage;
 
 import org.jetbrains.annotations.Nls;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.PropertyKey;
@@ -578,6 +579,18 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
     @NotNull
     Capabilities getCapabilities() {
         return adapterCapabilities.get();
+    }
+
+    /**
+     * Returns true once the debug adapter has answered the 'initialize' request with its capabilities: it has started,
+     * and it talks DAP.
+     *
+     * @return true once the debug adapter has answered the 'initialize' request, and false otherwise.
+     */
+    @ApiStatus.Internal
+    public boolean hasAnsweredInitialize() {
+        // Future.state(), which says it in one call, is Java 19, above the language level of LSP4IJ
+        return capabilitiesFuture.isDone() && !capabilitiesFuture.isCompletedExceptionally();
     }
 
     protected Launcher<? extends IDebugProtocolServer> createLauncher(UnaryOperator<MessageConsumer> wrapper,
