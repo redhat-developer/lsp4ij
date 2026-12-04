@@ -65,6 +65,10 @@ created from a file has no working directory, so its debug adapter runs in the d
 directory isn't on disk, as in an archive, it runs in the project's directory, and in a project whose directory isn't on
 disk, in the IDE's working directory.
 
+A configuration created from a file, with `Current File` in the run widget or `Debug` in the editor's context menu, gets
+from its DAP server what a configuration created in this dialog gets: the first launch and attach configuration that the
+DAP server's template gives, with the default one for a mode it gives none for, and its installer.
+
 In the `Working directory` and the `File`, a leading `~` is your home directory, as in `~/docs/ruby-test`, and an
 absolute path is used as it is. A relative `Working directory`, such as `.` or `src`, is relative to the project's
 directory. A relative `File` is relative to the `Working directory`, in which the debug adapter runs, and without one to

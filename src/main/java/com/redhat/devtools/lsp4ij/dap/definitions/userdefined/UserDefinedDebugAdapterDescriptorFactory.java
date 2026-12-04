@@ -16,6 +16,7 @@ import com.intellij.execution.runners.ExecutionEnvironment;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.redhat.devtools.lsp4ij.dap.DebugServerWaitStrategy;
+import com.redhat.devtools.lsp4ij.dap.LaunchConfiguration;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfiguration;
 import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptor;
 import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptorFactory;
@@ -24,6 +25,7 @@ import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.List;
 import java.util.stream.Stream;
 
 import static com.redhat.devtools.lsp4ij.dap.LaunchConfiguration.findAttachConfiguration;
@@ -45,10 +47,15 @@ public class UserDefinedDebugAdapterDescriptorFactory extends DebugAdapterDescri
                                         @NotNull Project project) {
         if (super.prepareConfiguration(configuration, file, project)) {
             if (configuration instanceof DAPRunConfiguration dapConfiguration) {
-                // Configuration
-                var launchConfiguration = findLaunchConfiguration(getLaunchConfigurations());
+                // Configuration: the first launch and attach configurations of the debug adapter, as a run configuration
+                // created in the dialog has them, and the defaults for a mode it has none for (#2482)
+                var launchConfiguration = orDefault(findLaunchConfiguration(getLaunchConfigurations()),
+                        findLaunchConfiguration(DEFAULT_LAUNCH_CONFIGURATIONS));
+                dapConfiguration.setLaunchConfigurationId(launchConfiguration != null ? launchConfiguration.getId() : "");
                 dapConfiguration.setLaunchConfiguration(launchConfiguration != null ? launchConfiguration.getContent() : "");
-                var attachConfiguration = findAttachConfiguration(getLaunchConfigurations());
+                var attachConfiguration = orDefault(findAttachConfiguration(getLaunchConfigurations()),
+                        findAttachConfiguration(DEFAULT_LAUNCH_CONFIGURATIONS));
+                dapConfiguration.setAttachConfigurationId(attachConfiguration != null ? attachConfiguration.getId() : "");
                 dapConfiguration.setAttachConfiguration(attachConfiguration != null ? attachConfiguration.getContent() : "");
 
                 var serverDefinition = getServerDefinition();
@@ -74,10 +81,33 @@ public class UserDefinedDebugAdapterDescriptorFactory extends DebugAdapterDescri
                 dapConfiguration.setAttachAddress(serverDefinition.getAttachAddress());
                 dapConfiguration.setAttachPort(serverDefinition.getAttachPort());
                 dapConfiguration.setAttachStartServer(serverDefinition.isAttachStartServer());
+
+                // Installer, which the "Installer" tab of its debug sessions shows, as a run configuration created in
+                // the dialog has it
+                dapConfiguration.setInstallerConfiguration(serverDefinition.getInstallerConfiguration());
             }
             return true;
         }
         return false;
+    }
+
+    /**
+     * Returns the launch and attach configurations of the debug adapter, as its template gives them, and the defaults
+     * when it has none.
+     *
+     * @return the launch and attach configurations of the debug adapter.
+     */
+    @Override
+    public @NotNull List<LaunchConfiguration> getLaunchConfigurations() {
+        List<LaunchConfiguration> launchConfigurations = getServerDefinition().getLaunchConfigurations();
+        return launchConfigurations != null && !launchConfigurations.isEmpty()
+                ? launchConfigurations
+                : super.getLaunchConfigurations();
+    }
+
+    private static @Nullable LaunchConfiguration orDefault(@Nullable LaunchConfiguration configuration,
+                                                           @Nullable LaunchConfiguration defaultConfiguration) {
+        return configuration != null ? configuration : defaultConfiguration;
     }
 
     @Override
