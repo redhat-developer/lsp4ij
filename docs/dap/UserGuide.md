@@ -38,8 +38,11 @@ that starts the DAP server (see [Attach](#attach)) connects to it as a launch do
 A DAP server whose process exits by itself before it answered the `initialize` request, as vscode-js-debug when its
 `node` is a version manager's shim without a version for the directory, is reported as a DAP server which didn't start,
 in the console and in a balloon, with its exit code and the last lines of its error output, instead of
-`Disconnected successfully from the debug server.` A command which can't be run at all, as one without any `node`, fails
-the run before the debug session starts, with `Cannot run program`.
+`Disconnected successfully from the debug server.` So is a DAP server which closes its connection before it answered,
+while its process goes on running for more than two seconds, or which LSP4IJ didn't start, as one that an attach
+connects to: the session says that it closed its connection, with the last lines of its error output, if it has one. A
+command which can't be run at all, as one without any `node`, fails the run before the debug session starts, with
+`Cannot run program`.
 
 ### Mappings tab
 

@@ -1583,8 +1583,11 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
 
     /**
      * Returns true once the connection to the DAP server has closed, or dispose() has cancelled it.
+     *
+     * @return true once the connection to the DAP server has closed, and false otherwise.
      */
-    private boolean isConnectionClosed() {
+    @ApiStatus.Internal
+    public boolean isConnectionClosed() {
         return debugProtocolFuture != null && debugProtocolFuture.isDone();
     }
 
