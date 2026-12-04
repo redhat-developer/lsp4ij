@@ -52,7 +52,10 @@ public class DAPPathFieldTest extends BasePlatformTestCase {
         editor = new DAPSettingsEditor(getProject());
         Disposer.register(getTestRootDisposable(), editor);
         editor.resetFrom(create());
-        directory = Files.createTempDirectory("dap-path-field");
+        // In the temporary directory of the test, whose path is canonical, as the VFS names the files and as a user
+        // types them. The temporary directory of the JVM can have another name: on Windows a short 8.3 name, such as
+        // C:\Users\RUNNER~1, which the VFS names with its long name, and IntelliJ's path completion then finds no file
+        directory = FileUtil.createTempDirectory("dap-path-field", null).toPath();
         Path created = directory;
         Disposer.register(getTestRootDisposable(), () -> FileUtil.delete(created.toFile()));
         Files.createDirectories(directory.resolve("sub"));
@@ -183,13 +186,20 @@ public class DAPPathFieldTest extends BasePlatformTestCase {
     }
 
     /**
-     * Gives the focus to the given field, as when the user clicks into it.
+     * Gives the focus to the given field and takes it away again, as when the user clicks into it and then elsewhere.
+     * The caret of the field starts blinking when the field gets the focus, with a Swing timer which only losing it
+     * stops: the field isn't shown, so nothing else would stop it.
      */
     private static void focus(@NotNull DAPPathField field) {
         var textField = field.getTextField();
-        var event = new FocusEvent(textField, FocusEvent.FOCUS_GAINED);
-        for (var listener : textField.getFocusListeners()) {
-            listener.focusGained(event);
+        var listeners = textField.getFocusListeners();
+        var gained = new FocusEvent(textField, FocusEvent.FOCUS_GAINED);
+        for (var listener : listeners) {
+            listener.focusGained(gained);
+        }
+        var lost = new FocusEvent(textField, FocusEvent.FOCUS_LOST);
+        for (var listener : listeners) {
+            listener.focusLost(lost);
         }
     }
 
