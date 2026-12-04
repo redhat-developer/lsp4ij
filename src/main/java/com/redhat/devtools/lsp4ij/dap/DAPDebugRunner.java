@@ -119,7 +119,7 @@ public class DAPDebugRunner extends AsyncProgramRunner<RunnerSettings> {
         final ServerInstaller installer = serverDefinition != null ? serverDefinition.getServerInstaller() : null;
 
         // If already installed or no installer required, run directly
-        if (installer == null || installer.getStatus() == ServerInstallationStatus.INSTALLED) {
+        if (isInstalled(installer)) {
             try {
                 return Promises.resolvedPromise(doExecute(env, dapState));
             } catch (Exception e) {
@@ -225,8 +225,6 @@ public class DAPDebugRunner extends AsyncProgramRunner<RunnerSettings> {
      * installer, which installs the debug adapter into the user's environment outside LSP4IJ, asked whether to install
      * it, this debug run, which the user started, asks again (#1958). If the run of the installer stopped at a message
      * which says what is missing, as Node.js for vscode-js-debug, this debug run checks the installation again (#2481).
-     * If the last run of the installer failed otherwise, as when a download failed, this debug run checks the
-     * installation again, and runs the installer again if the check fails (#2498).
      *
      * @param installer the installer of the debug adapter.
      * @param project   the project of the run configuration.
@@ -241,10 +239,26 @@ public class DAPDebugRunner extends AsyncProgramRunner<RunnerSettings> {
             // project which the user approved it for (#1958)
             debugAdapterInstaller.setProject(project);
         }
-        if (installer instanceof ServerInstallerBase installerBase && !installerBase.askAgainIfDeclined()) {
-            installerBase.checkAgainIfRunFailed();
+        if (installer instanceof ServerInstallerBase installerBase) {
+            installerBase.askAgainIfDeclined();
         }
         return installer.checkInstallation();
+    }
+
+    /**
+     * Returns true if a debug run starts its debug adapter without checking its installation first: the debug adapter
+     * has no installer, or its installer says that it is installed. After a failed run of the installer, as when a
+     * download failed, the installer says so too, as the debug session of that run started: this debug run then checks
+     * the installation again, and runs the installer again if the check fails (#2498).
+     *
+     * @param installer the installer of the debug adapter, or null if it has none.
+     * @return true if the debug run starts its debug adapter without checking its installation first.
+     */
+    static boolean isInstalled(@Nullable ServerInstaller installer) {
+        if (installer instanceof ServerInstallerBase installerBase) {
+            installerBase.checkAgainIfRunFailed();
+        }
+        return installer == null || installer.getStatus() == ServerInstallationStatus.INSTALLED;
     }
 
     /**

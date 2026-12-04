@@ -135,6 +135,10 @@ public class DAPFailedInstallerRunTest extends BasePlatformTestCase {
      * returns how it ended.
      */
     private @NotNull ServerInstallationStatus debugRun() throws Exception {
+        // As DAPDebugRunner.executeSaved decides: a debug adapter that counts as installed starts without its installer
+        if (DAPDebugRunner.isInstalled(installer)) {
+            return ServerInstallationStatus.INSTALLED;
+        }
         var installation = DAPDebugRunner.checkInstallation(installer, getProject());
         PlatformTestUtil.waitWithEventsDispatching("The installation must end", installation::isDone, TIMEOUT);
         return installation.get();
