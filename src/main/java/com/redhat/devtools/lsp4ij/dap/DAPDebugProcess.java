@@ -545,7 +545,8 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
      * debug adapter which {@code node} runs ends when {@code node} starts but fails (#2481), or null if it didn't. A debug
      * adapter which closed its connection before it answered, and whose process goes on running for longer than the
      * session waits for it to end, or which LSP4IJ didn't start, as one that an attach connects to, didn't start either:
-     * the message then says that it closed its connection (#2503). A debug adapter which ends after it has answered, as
+     * the message then says that it closed its connection before the debug session could start (#2503), which also
+     * fits a debug adapter that answered 'initialize' with an error before it closed it, whose error the console shows. A debug adapter which ends after it has answered, as
      * at the end of the program, or which the session asked to end, as the Stop button asks, is no failure to start.
      *
      * @return the message of a debug adapter which ended before it could start the debug session, or null.

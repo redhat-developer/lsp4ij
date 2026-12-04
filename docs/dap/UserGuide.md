@@ -40,7 +40,8 @@ A DAP server whose process exits by itself before it answered the `initialize` r
 in the console and in a balloon, with its exit code and the last lines of its error output, instead of
 `Disconnected successfully from the debug server.` So is a DAP server which closes its connection before it answered,
 while its process goes on running for more than two seconds, or which LSP4IJ didn't start, as one that an attach
-connects to: the session says that it closed its connection, with the last lines of its error output, if it has one. A
+connects to: the session says that it closed its connection before the debug session could start, with the last lines
+of its error output, if it has one. A
 command which can't be run at all, as one without any `node`, fails the run before the debug session starts, with
 `Cannot run program`.
 
