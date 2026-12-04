@@ -10,6 +10,7 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.dap;
 
+import com.intellij.execution.CantRunException;
 import com.intellij.execution.ExecutionException;
 import com.intellij.execution.ExecutionResult;
 import com.intellij.execution.configurations.RunProfile;
@@ -26,7 +27,6 @@ import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.application.TransactionGuard;
 import com.intellij.openapi.fileEditor.FileDocumentManager;
-import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.project.Project;
 import com.intellij.xdebugger.*;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPCommandLineState;
@@ -211,8 +211,11 @@ public class DAPDebugRunner extends AsyncProgramRunner<RunnerSettings> {
      * @param cause the error of the installation, which says that the debug adapter isn't installed.
      * @return the error with which the debug run ends.
      */
-    static @NotNull ProcessCanceledException withoutBalloon(@NotNull Throwable cause) {
-        return new ProcessCanceledException(cause);
+    static @NotNull ExecutionException withoutBalloon(@NotNull Throwable cause) {
+        // Which IntelliJ handles itself, without a balloon, since IntelliJ 2024.2 at least (ExecutionUtil.handleExecutionError)
+        var error = new CantRunException.CustomProcessedCantRunException();
+        error.initCause(cause);
+        return error;
     }
 
     /**
@@ -220,7 +223,8 @@ public class DAPDebugRunner extends AsyncProgramRunner<RunnerSettings> {
      * configuration: the commands of the installer run in the directory of the project, as those of the installer of a
      * language server, unless the installer gives a {@code workingDir} (#2295). If the user answered Not now when the
      * installer, which installs the debug adapter into the user's environment outside LSP4IJ, asked whether to install
-     * it, this debug run, which the user started, asks again (#1958).
+     * it, this debug run, which the user started, asks again (#1958). If the run of the installer stopped at a message
+     * which says what is missing, as Node.js for vscode-js-debug, this debug run checks the installation again (#2481).
      *
      * @param installer the installer of the debug adapter.
      * @param project   the project of the run configuration.

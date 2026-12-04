@@ -19,6 +19,7 @@ import com.intellij.util.ExceptionUtil;
 import com.redhat.devtools.lsp4ij.installation.CommandLineUpdater;
 import com.redhat.devtools.lsp4ij.installation.ConsoleProvider;
 import com.redhat.devtools.lsp4ij.installation.download.Reporter;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
@@ -423,6 +424,7 @@ public class InstallerContext implements Reporter {
      * Records that a {@code showMessage} task without actions failed: it showed the user a message which says why the
      * installation can't go on, as a tool that the server needs which is missing.
      */
+    @ApiStatus.Internal
     public void setMessageShown() {
         this.messageShown = true;
     }
@@ -433,6 +435,7 @@ public class InstallerContext implements Reporter {
      *
      * @return true if a {@code showMessage} task without actions failed, and false otherwise.
      */
+    @ApiStatus.Internal
     public boolean isMessageShown() {
         return messageShown;
     }
