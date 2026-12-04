@@ -580,6 +580,16 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
         return adapterCapabilities.get();
     }
 
+    /**
+     * Returns true once the debug adapter has answered the 'initialize' request with its capabilities: it has started,
+     * and it talks DAP.
+     *
+     * @return true once the debug adapter has answered the 'initialize' request, and false otherwise.
+     */
+    public boolean hasAnsweredInitialize() {
+        return capabilitiesFuture.isDone();
+    }
+
     protected Launcher<? extends IDebugProtocolServer> createLauncher(UnaryOperator<MessageConsumer> wrapper,
                                                                       InputStream in, OutputStream out,
                                                                       ExecutorService threadPool) {

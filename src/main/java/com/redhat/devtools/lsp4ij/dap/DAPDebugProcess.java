@@ -15,6 +15,7 @@ import com.intellij.execution.filters.HyperlinkInfo;
 import com.intellij.execution.process.ProcessEvent;
 import com.intellij.execution.process.ProcessHandler;
 import com.intellij.execution.process.ProcessListener;
+import com.intellij.execution.process.ProcessTerminatedListener;
 import com.intellij.execution.runners.ExecutionEnvironment;
 import com.intellij.execution.runners.ExecutionEnvironmentBuilder;
 import com.intellij.execution.runners.ExecutionUtil;
@@ -26,7 +27,9 @@ import com.intellij.execution.ui.RunnerLayoutUi;
 import com.intellij.execution.ui.layout.PlaceInGrid;
 import com.intellij.icons.AllIcons;
 import com.intellij.ide.actions.ShowLogAction;
+import com.intellij.notification.Notification;
 import com.intellij.notification.NotificationAction;
+import com.intellij.notification.NotificationType;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.actionSystem.ActionManager;
 import com.intellij.openapi.actionSystem.AnAction;
@@ -44,6 +47,7 @@ import com.intellij.openapi.progress.util.ProgressIndicatorUtils;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Key;
 import com.intellij.openapi.util.NlsContexts;
+import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.ui.AppUIUtil;
@@ -59,6 +63,7 @@ import com.intellij.xdebugger.breakpoints.XBreakpointHandler;
 import com.intellij.xdebugger.breakpoints.XBreakpointType;
 import com.intellij.xdebugger.breakpoints.XLineBreakpoint;
 import com.intellij.xdebugger.breakpoints.XLineBreakpointType;
+import com.redhat.devtools.lsp4ij.LSPNotificationConstants;
 import com.redhat.devtools.lsp4ij.dap.breakpoints.DAPBreakpointTypeBase;
 import com.redhat.devtools.lsp4ij.dap.breakpoints.DAPForwardedLineBreakpointHandler;
 import com.intellij.xdebugger.evaluation.XDebuggerEditorsProvider;
@@ -217,7 +222,10 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
     private volatile Status status;
     private final Object statusLock = new Object();
     private Supplier<TransportStreams> streamsSupplier;
-    private DAPClient parentClient;
+    // Set by the task which starts the debug session, and read by stop(), which another thread can run
+    private volatile DAPClient parentClient;
+    // Whether the debug adapter's process ended by itself, and what it wrote to its error output
+    private final @NotNull DAPAdapterExitListener adapterExit;
     private final @NotNull DAPValueFormat valueFormat = new DAPValueFormat();
     private volatile boolean stepOnlyCurrentThread;
     // Whether this session debugs, and not only runs, the program
@@ -253,6 +261,8 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
 
         // At this step, the DAP server process is launched (but we don't know if the process is started correctly)
         serverReadyFuture = DAPServerReadyTracker.getServerReadyTracker(getProcessHandler());
+        // Before the session tells the process that it has started, from when its output is read
+        this.adapterExit = DAPAdapterExitListener.attach(getProcessHandler());
         Integer port = serverReadyFuture.getPort();
         String address = serverReadyFuture.getAddress();
         String taskTitle = getStartingServerTaskTitle(dapState.getFile(), dapState.getServerName(), address, port, dapState.getDebugMode());
@@ -474,12 +484,19 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
         if (!markStopping()) {
             return;
         }
+        // Before the client is disposed: a debug adapter which ended by itself before it answered 'initialize'
+        String startFailure = getStartFailure();
         ApplicationManager.getApplication()
                 .executeOnPooledThread(() -> {
                     try {
                         dispose();
-                        print("Disconnected successfully from the debug server.",
-                                ConsoleViewContentType.SYSTEM_OUTPUT);
+                        if (startFailure != null) {
+                            print(startFailure, ConsoleViewContentType.ERROR_OUTPUT);
+                            notifyStartFailure(startFailure);
+                        } else {
+                            print("Disconnected successfully from the debug server.",
+                                    ConsoleViewContentType.SYSTEM_OUTPUT);
+                        }
                     } catch (Exception e) {
                         print("Disconnected exceptionally from the debug server: " + e.getMessage(),
                                 ConsoleViewContentType.ERROR_OUTPUT);
@@ -491,6 +508,50 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
                         status = Status.STOPPED;
                     }
                 });
+    }
+
+    /**
+     * Returns the message which says that the debug adapter ended by itself before it answered the 'initialize'
+     * request, so that the debug session never started, with its exit code and the end of its error output, as a
+     * debug adapter which {@code node} runs ends when {@code node} can't run (#2481), or null if it didn't. A debug
+     * adapter which ends after it has answered, as at the end of the program, or which the session asked to end, as
+     * the Stop button asks, is no failure to start.
+     *
+     * @return the message of a debug adapter which ended before it could start the debug session, or null.
+     */
+    private @Nullable String getStartFailure() {
+        DAPClient client = parentClient;
+        if (!adapterExit.hasEndedByItself() || (client != null && client.hasAnsweredInitialize())) {
+            return null;
+        }
+        Integer exitCode = getProcessHandler().getExitCode();
+        String exit = exitCode != null ? ProcessTerminatedListener.stringifyExitCode(exitCode) : "?";
+        String serverName = dapState.getServerName();
+        StringBuilder message = new StringBuilder(serverName != null
+                ? DAPBundle.message("dap.session.adapter.exited", serverName, exit)
+                : DAPBundle.message("dap.session.adapter.exited.unnamed", exit));
+        String errorOutput = adapterExit.getErrorOutputEnd();
+        if (!errorOutput.isEmpty()) {
+            message.append("\n")
+                    .append(DAPBundle.message("dap.session.adapter.exited.errorOutput"))
+                    .append("\n")
+                    .append(errorOutput);
+        }
+        return message.toString();
+    }
+
+    /**
+     * Shows the given message of a debug adapter which ended before it could start the debug session in a balloon, as
+     * the console of the session can be hidden behind the other tabs of the Debug tool window.
+     *
+     * @param message the message, which can have several lines.
+     */
+    private void notifyStartFailure(@NotNull String message) {
+        new Notification(LSPNotificationConstants.LSP4IJ_GENERAL_NOTIFICATIONS_ID,
+                DAPBundle.message("dap.session.adapter.exited.title"),
+                StringUtil.escapeXmlEntities(message).replace("\n", "<br>"),
+                NotificationType.ERROR)
+                .notify(getProject());
     }
 
     /**

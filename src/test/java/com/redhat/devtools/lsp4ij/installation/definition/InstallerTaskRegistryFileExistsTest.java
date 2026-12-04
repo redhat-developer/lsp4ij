@@ -307,7 +307,12 @@ public class InstallerTaskRegistryFileExistsTest {
 
     @Test
     public void testVscodeJsDebugInstallerJson() throws IOException {
-        assertTemplateInstaller("dap/vscode-js-debug", FileExistsTask.class, DownloadTask.class);
+        // vscode-js-debug runs on Node.js, which the run looks for first (#2481)
+        var descriptor = assertTemplateInstaller("dap/vscode-js-debug", FileExistsTask.class, ExecTask.class);
+        assertInstanceOf(DownloadTask.class, descriptor.getRun().getOnSuccess(),
+                "The run of vscode-js-debug should download it once node runs");
+        assertInstanceOf(ShowMessageTask.class, descriptor.getRun().getOnFail(),
+                "The run of vscode-js-debug should say that Node.js is missing");
     }
 
     @Test
@@ -949,14 +954,19 @@ public class InstallerTaskRegistryFileExistsTest {
                     Files.readString(Paths.get("src/main/resources/templates", templatePath, "installer.json")))
                     .getAsJsonObject();
             json.getAsJsonObject("properties").addProperty("serverDist", serverDist.toString().replace('\\', '/'));
-            JsonObject download = json.getAsJsonObject("run").getAsJsonObject("download");
+            JsonObject run = json.getAsJsonObject("run");
+            // An exec of the run before its download checks a tool that the server needs, as node for vscode-js-debug
+            JsonObject exec = run.getAsJsonObject("exec");
+            JsonObject download = (exec != null ? exec.getAsJsonObject("onSuccess") : run).getAsJsonObject("download");
             download.remove("github");
             download.remove("maven");
             download.addProperty("url", archive.toUri().toString());
             ServerInstallerDescriptor descriptor = createRegistry().loadInstaller(json.toString());
 
             List<String> commands = new ArrayList<>();
-            assertTrue(execute(descriptor, descriptor.getRun(), commands), "The download should install " + templatePath);
+            // The download, which the run starts once it has found the tool, which this test doesn't need
+            InstallerTask downloadTask = exec != null ? descriptor.getRun().getOnSuccess() : descriptor.getRun();
+            assertTrue(execute(descriptor, downloadTask, commands), "The download should install " + templatePath);
             String downloaded = commands.get(commands.size() - 1);
 
             commands.add(templateCommand(templatePath));

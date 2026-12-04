@@ -35,6 +35,10 @@ which the log pattern finds in the output of the DAP server, or, to attach, the 
 `Configuration` tab. Otherwise it talks to the DAP server over the standard input and output of its process. An attach
 that starts the DAP server (see [Attach](#attach)) connects to it as a launch does.
 
+A DAP server whose process exits by itself before it answered the `initialize` request, as one which `node` runs when
+`node` can't run, is reported as a DAP server which didn't start, in the console and in a balloon, with its exit code
+and the last lines of its error output, instead of `Disconnected successfully from the debug server.`
+
 ### Mappings tab
 
 The `Mappings` tab to specify the files which can be debugged to allow adding/removing breakpoints:

@@ -13,12 +13,18 @@ console.log(s);
 
 ## Configure DAP server
 
-1. [Install Node.js](https://nodejs.org/en/download), which runs the DAP server.
+1. [Install Node.js](https://nodejs.org/en/download), which runs the DAP server. With a version manager such as
+   [mise](https://mise.jdx.dev/) or [asdf](https://asdf-vm.com/), whose `node` takes its version from the directory,
+   set a Node.js version for the directory of the project, or a global one.
 
-2. The installer of the template installs the DAP server the first time the DAP server starts: it downloads the
+2. The installer of the template installs the DAP server the first time the DAP server starts: it checks that
+   `node --version` runs in the directory of the project, and says what is missing if it doesn't. It then downloads the
    `js-debug-dap-v*.tar.gz` asset of the latest [VSCode JS Debug release](https://github.com/microsoft/vscode-js-debug/releases)
    and extracts it into `$USER_HOME$/.lsp4ij/dap/vscode-js-debug`, so the DAP server is at
    `$USER_HOME$/.lsp4ij/dap/vscode-js-debug/js-debug/src/dapDebugServer.js`.
+
+   If `node` can't run when the debug session starts the DAP server, the session says that the DAP server exited
+   before it answered, with its exit code and the end of its error output, as `No version is set for shim: node`.
 
    To install it yourself, download that asset, extract the archive into any folder (e.g., `/home/path/to/dap`), and
    empty the `Installer` tab, so that LSP4IJ doesn't install the DAP server. The extracted folder should contain the
