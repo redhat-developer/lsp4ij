@@ -93,7 +93,7 @@ public abstract class ServerInstallerBase implements ServerInstaller {
 
     /**
      * The error with which the installation ended when the user answered Not now to the question which asks whether to
-     * install the server, until a reset (#1958).
+     * install the server (#1958), or when the installer showed what is missing (#2481), until a reset.
      */
     private volatile @Nullable ServerNotInstalledException declined;
 
@@ -255,6 +255,16 @@ public abstract class ServerInstallerBase implements ServerInstaller {
                         updateStatus(ServerInstallationStatus.NOT_INSTALLED);
                     }
                     CancellationSupport.cancel(installFuture);
+                } catch (InstallerMessageShownException e) {
+                    // The installer showed what is missing, as Node.js for vscode-js-debug (#2481): the server isn't
+                    // installed, and doesn't start until the user starts it again, which checks again, as after Not now
+                    synchronized (ServerInstallerBase.this) {
+                        if (!isWithdrawn(installFuture)) {
+                            updateStatus(ServerInstallationStatus.NOT_INSTALLED);
+                            declined = e;
+                        }
+                    }
+                    installFuture.completeExceptionally(e);
                 } catch (Throwable e) {
                     LOGGER.warn("Error while installing the server", e);
                     if (!isWithdrawn(installFuture)) {
@@ -639,9 +649,11 @@ public abstract class ServerInstallerBase implements ServerInstaller {
 
     /**
      * Resets this installer if the user answered Not now to the question which asks whether to install the server, so
-     * that the next check of the installation asks again, as when the user starts the server (#1958).
+     * that the next check of the installation asks again, as when the user starts the server (#1958), or if the
+     * installer showed what is missing, so that the next check checks again (#2481).
      *
-     * @return true if the user had answered Not now, and this installer is reset, false otherwise.
+     * @return true if the user had answered Not now, or the installer showed what is missing, and this installer is
+     * reset, false otherwise.
      */
     @ApiStatus.Internal
     public boolean askAgainIfDeclined() {
