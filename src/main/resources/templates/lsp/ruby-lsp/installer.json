@@ -21,5 +21,18 @@
       "ignoreStderr": true,
       "command": "gem install ruby-lsp"
     }
+  },
+  "start": {
+    "checkRuntime": {
+      "name": "Check that Ruby runs where ruby-lsp starts",
+      "runtime": "Ruby",
+      "url": "https://www.ruby-lang.org/en/downloads/",
+      "program": "ruby",
+      "command": "\"${runtime.program}\" --version",
+      "versionManagers": {
+        "mise": "ruby",
+        "asdf": "ruby"
+      }
+    }
   }
 }

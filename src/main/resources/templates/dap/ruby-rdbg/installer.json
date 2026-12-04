@@ -17,5 +17,18 @@
       "ignoreStderr": true,
       "command": "gem install debug"
     }
+  },
+  "start": {
+    "checkRuntime": {
+      "name": "Check that Ruby runs where ruby-rdbg starts",
+      "runtime": "Ruby",
+      "url": "https://www.ruby-lang.org/en/downloads/",
+      "program": "ruby",
+      "command": "\"${runtime.program}\" --version",
+      "versionManagers": {
+        "mise": "ruby",
+        "asdf": "ruby"
+      }
+    }
   }
 }

@@ -8,10 +8,8 @@
   "check": {
     "exec": {
       "name": "Check erlang runtime",
-      "command": {
-        "windows": "where escript",
-        "default": "which escript"
-      },
+      "command": "erl -version",
+      "ignoreStderr": true,
       "onSuccess": {
         "fileExists": {
           "name": "Check if erlang-ls is installed",
@@ -45,6 +43,18 @@
           "command": "escript \"${output.dir}/${output.file.name}\"",
           "update": true
         }
+      }
+    }
+  },
+  "start": {
+    "checkRuntime": {
+      "name": "Check that Erlang/OTP runs where erlang-ls starts",
+      "runtime": "Erlang/OTP",
+      "url": "https://www.erlang.org/downloads",
+      "command": "erl -version",
+      "versionManagers": {
+        "mise": "erlang",
+        "asdf": "erlang"
       }
     }
   }
