@@ -12,6 +12,7 @@ package com.redhat.devtools.lsp4ij.installation.definition;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 import com.redhat.devtools.lsp4ij.JSONUtils;
 import com.redhat.devtools.lsp4ij.internal.MinLsp4ijVersion;
@@ -97,13 +98,25 @@ public class InstallerTaskRegistry {
         }
     }
 
+    /**
+     * Returns the JSON object of the given installer, or throws an {@link IllegalArgumentException} which says what is
+     * wrong with it, which the "Installer" tab shows (#2480).
+     */
     private JsonObject loadJson(@NotNull String installerConfigurationContent) {
-        JsonElement installerConfiguration = JsonParser.parseReader(new StringReader(installerConfigurationContent));
+        if (installerConfigurationContent.isBlank()) {
+            throw new IllegalArgumentException("The installer configuration is empty.");
+        }
+        JsonElement installerConfiguration;
+        try {
+            installerConfiguration = JsonParser.parseReader(new StringReader(installerConfigurationContent));
+        } catch (JsonParseException e) {
+            throw new IllegalArgumentException("The installer configuration isn't valid JSON: "
+                    + (e.getCause() != null && e.getCause().getMessage() != null ? e.getCause().getMessage() : e.getMessage()), e);
+        }
         if (installerConfiguration.isJsonObject()) {
             return installerConfiguration.getAsJsonObject();
-        } else {
-            throw new RuntimeException("Invalid Json object");
         }
+        throw new IllegalArgumentException("The installer configuration isn't a JSON object.");
     }
 
     private void loadTask(@NotNull JsonObject json,
