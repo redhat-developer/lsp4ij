@@ -42,8 +42,9 @@ import java.util.function.BiFunction;
  * The installer of the "Installer" tab of a debug session, as the one which runs when a debug session starts: its
  * {@code ${server.command}} is the command of the debug adapter which the debug session starts, and its
  * {@code configureServer} updates that command, of the debug adapter and of the run configuration. Its JSON is the
- * installer of the run configuration, else the installer of the debug adapter, which ran at the start of the session, and
- * without any installer the tab says so, without the links which check or run one (#2480).
+ * installer which ran at the start of the session, the current one of the debug adapter, not the copy which the run
+ * configuration took when it was created, and without any installer the tab says so, without the links which check or
+ * run one (#2480).
  */
 public class DAPDebugProcessInstallerTabTest extends LightPlatformTestCase {
 
@@ -132,18 +133,43 @@ public class DAPDebugProcessInstallerTabTest extends LightPlatformTestCase {
         assertEquals(INSTALLER, DAPDebugProcess.getInstallerTabConfiguration(userDefinedDapState()));
     }
 
-    public void testTheInstallerTabHasTheInstallerOfItsRunConfiguration() throws Exception {
+    public void testTheInstallerTabHasTheInstallerWhichTheSessionRanNotTheOlderCopyOfItsRunConfiguration() throws Exception {
+        // The run configuration copied the installer of the debug adapter when it was created, in the dialog or from a
+        // file, and the installer of the debug adapter changed since
+        runConfiguration.setInstallerConfiguration("{\"name\": \"Installer when the run configuration was created\"}");
         server.setInstallerConfiguration(INSTALLER);
-        String runConfigurationInstaller = "{\"name\": \"Installer of the run configuration\"}";
-        runConfiguration.setInstallerConfiguration(runConfigurationInstaller);
 
-        assertEquals(runConfigurationInstaller, DAPDebugProcess.getInstallerTabConfiguration(userDefinedDapState()));
+        String installerTab = DAPDebugProcess.getInstallerTabConfiguration(userDefinedDapState());
+
+        assertEquals(INSTALLER, installerTab);
+        // The installer which the debug runner runs at the start of the session
+        var started = server.getServerInstallerDescriptor();
+        assertNotNull(started);
+        assertEquals(started.getName(), ServerInstallerManager.getInstance().loadInstaller(installerTab).getName());
+    }
+
+    public void testADebugAdapterWithoutAnInstallerHasNoneInTheInstallerTabWhateverItsRunConfigurationHolds() throws Exception {
+        // The debug runner runs no installer at the start of the session
+        runConfiguration.setInstallerConfiguration("{\"name\": \"Installer when the run configuration was created\"}");
+        server.setInstallerConfiguration(null);
+
+        assertNull(DAPDebugProcess.getInstallerTabConfiguration(userDefinedDapState()));
     }
 
     public void testWithoutAnyInstallerTheInstallerTabHasNone() throws Exception {
         runConfiguration.setInstallerConfiguration(null);
 
         assertNull(DAPDebugProcess.getInstallerTabConfiguration(userDefinedDapState()));
+    }
+
+    public void testWithoutAUserDefinedDebugAdapterTheInstallerTabHasTheInstallerOfTheRunConfiguration() throws Exception {
+        String runConfigurationInstaller = "{\"name\": \"Installer of the run configuration\"}";
+        runConfiguration.setServerId("");
+        runConfiguration.setInstallerConfiguration(runConfigurationInstaller);
+
+        var dapState = dapState((options, environment) -> new DefaultDebugAdapterDescriptor(options, environment, "Run configuration"));
+
+        assertEquals(runConfigurationInstaller, DAPDebugProcess.getInstallerTabConfiguration(dapState));
     }
 
     public void testWithoutAnInstallerTheInstallerTabSaysSoWithoutItsLinks() {

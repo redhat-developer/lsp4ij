@@ -1097,23 +1097,21 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
     }
 
     /**
-     * Returns the JSON of the installer of the "Installer" tab of the given debug session: the installer of its run
-     * configuration, else the one of its debug adapter, which the debug runner ran at the start of the session, as for a
-     * run configuration created from a file without an installer (#2480), or null if there is none.
+     * Returns the JSON of the installer of the "Installer" tab of the given debug session, or null if there is none:
+     * the installer which the debug runner ran at the start of the session, which is the current installer of its
+     * user-defined debug adapter. The copy of the installer which a run configuration takes when it is created, in the
+     * dialog or from a file, isn't run, and can be older or missing (#2480). Without a user-defined debug adapter, as for
+     * a debug adapter of an extension, it is the installer of the run configuration.
      *
      * @param dapState the state of the debug session.
      * @return the JSON of the installer of the "Installer" tab of the given debug session, or null.
      */
     static @Nullable String getInstallerTabConfiguration(@NotNull DAPCommandLineState dapState) {
-        String installerConfiguration = dapState.getInstallerConfiguration();
-        if (StringUtils.isNotBlank(installerConfiguration)) {
-            return installerConfiguration;
-        }
-        if (dapState.getServerDescriptor().getServerDefinition() instanceof UserDefinedDebugAdapterServerDefinition server
-                && StringUtils.isNotBlank(server.getInstallerConfiguration())) {
-            return server.getInstallerConfiguration();
-        }
-        return null;
+        String installerConfiguration =
+                dapState.getServerDescriptor().getServerDefinition() instanceof UserDefinedDebugAdapterServerDefinition server
+                        ? server.getInstallerConfiguration()
+                        : dapState.getInstallerConfiguration();
+        return StringUtils.isNotBlank(installerConfiguration) ? installerConfiguration : null;
     }
 
     /**
