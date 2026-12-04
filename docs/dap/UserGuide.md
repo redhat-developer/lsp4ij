@@ -116,9 +116,10 @@ debug session (see [When the installer runs](../Installer.md#when-the-installer-
 `Installer` tab of the debug session has three links that run the installer again: `Check Installation`,
 `Run Installation` and `Check / Run Installation`. Its console shows the `check` from the start of the session, and the
 `run` if the check failed, with the directory, the `PATH` and the exit code of each command. When an installation fails,
-`Show Installer Tab` in its notification opens this tab. The `Installer` tab of the debug session has the installer of
-the run configuration, and without one the installer of the DAP server, which ran at the start of the session. Without
-any installer, it says that the debug adapter has none, without the links. When the JSON of the installer is empty or
+`Show Installer Tab` in its notification opens this tab. The `Installer` tab of the debug session has the installer
+which ran at the start of the session, the current installer of the DAP server, not the copy which the run
+configuration took when it was created. Without any installer, it says that the debug adapter has none, without the
+links. When the JSON of the installer is empty or
 isn't a JSON object, the links say so in the console of the tab and in a notification.
 
 ### IntelliJ macro expansion
