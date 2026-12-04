@@ -403,6 +403,11 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
             // Without an address, both loopback addresses, as a DAP server which listens on localhost can have either
             return new TransportStreams.SocketTransportStreams(address, port);
         }
+        if (executionResult.getExecutionConsole() instanceof DAPConsoleView console) {
+            // The DAP messages go through the process's standard output, which the DAP client reads from now on: the
+            // console doesn't print them, before the client reads them, so that none leaks into it (#2494)
+            console.setStdioTransport();
+        }
         var processHandler = executionResult.getProcessHandler();
         DAPProcessListener processListener = new DAPProcessListener();
         processHandler.addProcessListener(processListener);
@@ -461,7 +466,7 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
                                     error.getCause() : error;
                             print(cause.getMessage(), ConsoleViewContentType.ERROR_OUTPUT);
                         } else if (result != null) {
-                            printText(result, ConsoleViewContentType.NORMAL_OUTPUT, true, true);
+                            printText(result, ConsoleViewContentType.NORMAL_OUTPUT, true);
                         }
                     });
         }
@@ -680,7 +685,7 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
      * @param type    the console content type.
      */
     public void print(@Nullable String message, @NotNull ConsoleViewContentType type) {
-        printText(message, type, true, false);
+        printText(message, type, true);
     }
 
     /**
@@ -692,7 +697,7 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
      * @param type   the console content type.
      */
     public void printOutput(@Nullable String output, @NotNull ConsoleViewContentType type) {
-        printText(output, type, false, false);
+        printText(output, type, false);
     }
 
     /**
@@ -855,42 +860,38 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
         return text.charAt(text.length() - 1) == '\n' ? text : text + "\n";
     }
 
-    /**
-     * @param unfiltered true for text which is not the debug adapter's process output, such as an evaluation's result,
-     *                   which the console's filter of DAP traces must not hide.
-     */
-    private void printText(@Nullable String message, @NotNull ConsoleViewContentType type, boolean ownMessage,
-                           boolean unfiltered) {
+    private void printText(@Nullable String message, @NotNull ConsoleViewContentType type, boolean ownMessage) {
         synchronized (consoleLock) {
             final String text = getConsoleText(message, ownMessage, consoleLineEnded);
             if (text == null) {
                 return;
             }
             consoleLineEnded = text.charAt(text.length() - 1) == '\n';
-            printOnEdt(text, type, unfiltered);
+            printOnEdt(text, type);
         }
     }
 
-    private void printOnEdt(@NotNull String text, @NotNull ConsoleViewContentType type, boolean unfiltered) {
+    private void printOnEdt(@NotNull String text, @NotNull ConsoleViewContentType type) {
         AppUIUtil.invokeOnEdt(() -> {
             var consoleView = getSession().getConsoleView();
             if (consoleView == null) {
                 return;
 
             }
-            printOnConsole(consoleView, text, type, unfiltered);
+            printOnConsole(consoleView, text, type);
         });
     }
 
     /**
-     * Prints the text on the console, past the filter of DAP traces of a {@link DAPConsoleView} when it is not the
-     * debug adapter's process output.
+     * Prints text of the debug session on the console: LSP4IJ's own messages, the output of 'output' events and the
+     * results of evaluations, none of which is the debug adapter's process output, so that a {@link DAPConsoleView}
+     * prints it also when it hides the standard output of a debug adapter that talks over its process's stdio, whose
+     * DAP messages it is (#2494).
      */
     static void printOnConsole(@NotNull ConsoleView consoleView,
                                @NotNull String text,
-                               @NotNull ConsoleViewContentType type,
-                               boolean unfiltered) {
-        if (unfiltered && consoleView instanceof DAPConsoleView dapConsoleView) {
+                               @NotNull ConsoleViewContentType type) {
+        if (consoleView instanceof DAPConsoleView dapConsoleView) {
             dapConsoleView.printUnfiltered(text, type);
         } else {
             consoleView.print(text, type);

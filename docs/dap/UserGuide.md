@@ -619,6 +619,12 @@ program's standard output and error:
   whose children the DAP server gives as you expand them, as long as the program hasn't stopped or resumed since the
   output: DAP keeps the value's references only until then, so the tree then says that the program has run, without
   asking the DAP server. Structured output without text, such as a line end alone, still gets the link.
+* **The DAP server's own process**: the console also shows what the process of the DAP server writes to its standard
+  error, and to its standard output while it starts, such as `Debug server listening at 127.0.0.1:55125`. A DAP server
+  that talks over a socket keeps its standard output in the console. A DAP server that talks over its process's
+  standard input and output, as debugpy's adapter does, writes the DAP messages there, which only the DAP client reads:
+  once the client talks to it, its standard output isn't shown, whatever the `Trace` setting, as in VS Code. The DAP
+  messages show only in the [traces](#dap-server-traces).
 
 ## Debugged process
 
