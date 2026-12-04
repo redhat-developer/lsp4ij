@@ -96,6 +96,10 @@ public class BundledDebugAdapterTemplatesTest extends BasePlatformTestCase {
         JsonObject installer = JsonParser.parseString(template.getInstallerConfiguration()).getAsJsonObject();
         JsonObject exec = installer.getAsJsonObject("run").getAsJsonObject("exec");
         assertEquals("node --version", exec.get("command").getAsString());
+        // A warning of a node which runs, on its standard error, doesn't fail the check, and the check waits for node
+        // to end: an exec which still runs at its timeout succeeds
+        assertTrue(exec.get("ignoreStderr").getAsBoolean());
+        assertFalse(exec.has("timeout"));
         String message = exec.getAsJsonObject("onFail").getAsJsonObject("showMessage").get("content").toString();
         assertTrue(message, message.contains("failed in the directory of the project, where the installer runs it"));
         assertTrue(message, message.contains("runs in the working directory of the run configuration, or else in the directory of its file"));
