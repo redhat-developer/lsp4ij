@@ -16,8 +16,9 @@ console.log(s);
 1. [Install Node.js](https://nodejs.org/en/download), which runs the DAP server. With a version manager such as
    [mise](https://mise.jdx.dev/) or [asdf](https://asdf-vm.com/), whose `node` takes its version from the directory,
    set a Node.js version for the directory of the project, or a global one. The DAP server runs in the working
-   directory of the run configuration, or else in the directory of its file: a version set for the directory of the
-   project applies there too, unless that directory sets another one.
+   directory of the run configuration, or else in the directory of its file. A version set for the directory of the
+   project applies there only when that directory is inside the project and sets no other one: for a working
+   directory outside the project, set a version for it, or a global one.
 
 2. The installer of the template installs the DAP server the first time the DAP server starts: it checks that
    `node --version` runs in the directory of the project, and says what is missing if it doesn't. The debug session
