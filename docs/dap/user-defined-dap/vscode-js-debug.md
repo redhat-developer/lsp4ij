@@ -29,6 +29,11 @@ console.log(s);
    If `node` can't run when the debug session starts the DAP server, the session says that the DAP server exited
    before it answered, with its exit code and the end of its error output, as `No version is set for shim: node`.
 
+   A debug adapter keeps its own copy of the installer of its template. One created from the template before LSP4IJ
+   0.30.3 has no check of `node`: it downloads the DAP server whether `node` runs or not. To get the check, create the
+   debug adapter again from the template (`Choose template...` in the `New Debug Adapter Server` dialog, see step 5),
+   or copy the `Installer` tab that the template gives there into the `Installer` tab of your debug adapter.
+
    To install it yourself, download that asset, extract the archive into any folder (e.g., `/home/path/to/dap`), and
    empty the `Installer` tab, so that LSP4IJ doesn't install the DAP server. The extracted folder should contain the
    DAP server at `/js-debug/src/dapDebugServer.js`.
