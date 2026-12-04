@@ -2,7 +2,7 @@
   "id": "candor-lsp",
   "name": "Candor Language Server",
   "programArgs": {
-    "windows": "cmd /C candor-lsp.cmd",
+    "windows": "candor-lsp.cmd",
     "default": "candor-lsp"
   },
   "fileTypeMappings": [
