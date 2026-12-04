@@ -20,6 +20,8 @@ import com.intellij.openapi.actionSystem.DataContext;
 import com.intellij.openapi.actionSystem.impl.SimpleDataContext;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.project.ProjectUtil;
+import com.intellij.openapi.util.io.FileUtil;
+import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfigurationOptions;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
@@ -42,6 +44,11 @@ import static com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtil
  * Launch utilities.
  */
 public class LaunchUtils {
+
+    /**
+     * The placeholder of the file to run or debug in the DAP parameters.
+     */
+    public static final String FILE_VARIABLE = "${file}";
 
     public enum VariableName {
         file,
@@ -83,9 +90,29 @@ public class LaunchUtils {
             @NotNull DAPRunConfigurationOptions dapOptions,
             @Nullable Project project,
             @Nullable VirtualFile selectedFile) {
+        return getDapParameters(dapOptions, project, selectedFile, null);
+    }
+
+    /**
+     * Returns the DAP parameters of the given configuration, with its placeholders replaced: {@code ${file}} and
+     * {@code ${workspaceFolder}} (see {@link #getFile(DAPRunConfigurationOptions, Project, VirtualFile)} and
+     * {@link #getWorkspaceFolder(String, Project)}), and the IntelliJ macros, such as {@code $FilePath$}.
+     *
+     * @param dapOptions   the options of the configuration.
+     * @param project      the project, or null if it isn't known.
+     * @param selectedFile the file which the IntelliJ macros of a file name, or null.
+     * @param editorFile   the file of the selected editor, which {@code ${file}} names when the configuration has no
+     *                     file, or null.
+     * @return the DAP parameters.
+     */
+    public static Map<String, Object> getDapParameters(
+            @NotNull DAPRunConfigurationOptions dapOptions,
+            @Nullable Project project,
+            @Nullable VirtualFile selectedFile,
+            @Nullable VirtualFile editorFile) {
 
         // The Debug Adapter doesn't know ~, nor the directory which a relative path is relative to
-        LaunchContext context = new LaunchContext(dapOptions.getResolvedFile(project),
+        LaunchContext context = new LaunchContext(getFile(dapOptions, project, editorFile),
                 getWorkspaceFolder(dapOptions.getResolvedWorkingDirectory(project), project));
 
         Map<String, Object> parameters =
@@ -150,6 +177,48 @@ public class LaunchUtils {
         }
 
         return value;
+    }
+
+    /**
+     * Returns the file which {@code ${file}} names in the DAP parameters: the file of the configuration if one is set,
+     * and otherwise, as in VS Code, the file of the selected editor, when it is on disk.
+     *
+     * @param dapOptions the options of the configuration.
+     * @param project    the project, or null if it isn't known.
+     * @param editorFile the file of the selected editor, or null if there is none.
+     * @return the file which {@code ${file}} names, or null if there is none.
+     */
+    public static @Nullable String getFile(@NotNull DAPRunConfigurationOptions dapOptions,
+                                           @Nullable Project project,
+                                           @Nullable VirtualFile editorFile) {
+        String file = dapOptions.getResolvedFile(project);
+        if (StringUtils.isNotBlank(file)) {
+            return file;
+        }
+        // Not a file of an archive, nor one which only the IDE has, as the disassembly of a debug session
+        return editorFile != null && LocalFileSystem.PROTOCOL.equals(editorFile.getFileSystem().getProtocol())
+                ? FileUtil.toSystemDependentName(editorFile.getPath())
+                : null;
+    }
+
+    /**
+     * Returns true if the DAP parameters of the given configuration use {@code ${file}} and nothing gives it a value:
+     * the configuration has no file, and no editor is selected (see
+     * {@link #getFile(DAPRunConfigurationOptions, Project, VirtualFile)}). The debug adapter would then get
+     * {@code ${file}} as it is.
+     *
+     * @param dapOptions the options of the configuration.
+     * @param project    the project, or null if it isn't known.
+     * @param editorFile the file of the selected editor, or null if there is none.
+     * @return true if the DAP parameters use {@code ${file}} and nothing gives it a value, and false otherwise.
+     */
+    public static boolean isFileUnresolved(@NotNull DAPRunConfigurationOptions dapOptions,
+                                           @Nullable Project project,
+                                           @Nullable VirtualFile editorFile) {
+        String parameters = dapOptions.getDapParameters();
+        return parameters != null
+                && parameters.contains(FILE_VARIABLE)
+                && getFile(dapOptions, project, editorFile) == null;
     }
 
     /**

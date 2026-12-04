@@ -38,7 +38,8 @@ import java.util.List;
  * parameters have no {@code port}, can never connect, so it is an error which names the field and how to fix it,
  * instead of an {@code IllegalArgumentException: port out of range:-1} in the console. A working directory which isn't a
  * directory, once {@code ~} is expanded and a relative path is resolved against the project's directory, is a warning,
- * with which the run still starts, instead of being dropped without a word.
+ * with which the run still starts, instead of being dropped without a word. So is a file which doesn't exist, which the
+ * debug adapter can't run (#2483).
  */
 public class DAPRunConfigurationCheckTest extends LightPlatformTestCase {
 
@@ -164,6 +165,48 @@ public class DAPRunConfigurationCheckTest extends LightPlatformTestCase {
 
         // The home directory
         configuration.setWorkingDirectory("~");
+        configuration.checkConfiguration();
+    }
+
+    public void testAFileWhichDoesNotExistIsAWarning() throws Exception {
+        var configuration = launch(create());
+        // As a typo, indexa.js for index.js
+        String missing = new File(createTempDirectory(), "indexa.js").getPath();
+        configuration.setFile(missing);
+
+        assertWarning(DAPBundle.message("dap.settings.editor.configuration.file.notFound", missing), configuration);
+    }
+
+    public void testTheWarningNamesTheResolvedFile() throws Exception {
+        var configuration = launch(create());
+        File workingDirectory = createTempDirectory();
+        configuration.setWorkingDirectory(workingDirectory.getPath());
+        configuration.setFile("indexa.js");
+
+        // A relative file is relative to the working directory, in which the debug adapter runs
+        assertWarning(DAPBundle.message("dap.settings.editor.configuration.file.notFound",
+                workingDirectory.toPath().resolve("indexa.js").normalize().toString()), configuration);
+    }
+
+    public void testAnExistingFileOrFolderOrNoneIsValid() throws Exception {
+        var configuration = launch(create());
+        configuration.setFile("");
+        configuration.checkConfiguration();
+
+        File directory = createTempDirectory();
+        configuration.setFile(Files.createFile(directory.toPath().resolve("index.js")).toString());
+        configuration.checkConfiguration();
+
+        // A folder to debug, as a Go package
+        configuration.setFile(directory.getPath());
+        configuration.checkConfiguration();
+    }
+
+    public void testAFileWithAMacroIsLeftToTheRun() throws RuntimeConfigurationException {
+        var configuration = launch(create());
+        // which the run expands
+        configuration.setFile("$FilePath$");
+
         configuration.checkConfiguration();
     }
 
