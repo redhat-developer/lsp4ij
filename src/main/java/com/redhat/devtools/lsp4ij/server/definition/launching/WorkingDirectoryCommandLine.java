@@ -12,6 +12,7 @@ package com.redhat.devtools.lsp4ij.server.definition.launching;
 
 import com.intellij.execution.Platform;
 import com.intellij.execution.configurations.GeneralCommandLine;
+import com.intellij.openapi.util.SystemInfo;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -31,7 +32,11 @@ import java.util.List;
  * customized for the process, so the customizers run once for each start, and the executable is the one of the
  * environment that the process gets.
  * <p>
- * A command line without a working directory, or whose executable is a path, starts as the platform starts it.
+ * On Windows, a name without one of the executable extensions of PATHEXT, as {@code gem} or {@code rdbg}, is looked up
+ * also without a working directory, with each of those extensions, see
+ * {@link CommandUtils#findInWindowsPath(String, String, String)}: Windows adds only {@code .exe} to a name that it looks
+ * up, so it doesn't find such a command when it is a {@code .bat} or a {@code .cmd} file. Any other command line without
+ * a working directory, or whose executable is a path, starts as the platform starts it.
  */
 @ApiStatus.Internal
 public class WorkingDirectoryCommandLine extends GeneralCommandLine {
@@ -55,12 +60,32 @@ public class WorkingDirectoryCommandLine extends GeneralCommandLine {
         return path != null ? path : CommandUtils.getVariable(getEffectiveEnvironment(), "PATH");
     }
 
+    /**
+     * Returns true if the executable is looked up as the process starts: with a working directory, in the environment
+     * that the process gets there, and on Windows, also without one, a name without one of the executable extensions
+     * of PATHEXT, which Windows doesn't find when it is a {@code .bat} or a {@code .cmd} file (#2475).
+     *
+     * @param executable           the executable of the command line.
+     * @param withWorkingDirectory true if the command line has a working directory.
+     * @param windows              true on Windows.
+     * @param pathExt              the PATHEXT of the environment, or null for the default executable extensions of
+     *                             Windows.
+     * @return true if the executable is looked up as the process starts and false otherwise.
+     */
+    static boolean isLookedUp(@NotNull String executable,
+                              boolean withWorkingDirectory,
+                              boolean windows,
+                              @Nullable String pathExt) {
+        return withWorkingDirectory || windows && !CommandUtils.hasWindowsExecutableExtension(executable, pathExt);
+    }
+
     @Override
     protected @NotNull Process createProcess(@NotNull ProcessBuilder processBuilder) throws IOException {
         processPath = CommandUtils.getVariable(processBuilder.environment(), "PATH");
         String name = CommandUtils.getExecutable(this);
-        if (getWorkDirectory() != null && name != null) {
-            // The environment of the process, which the platform has customized for its working directory
+        if (name != null && isLookedUp(name, getWorkDirectory() != null, SystemInfo.isWindows,
+                CommandUtils.getVariable(processBuilder.environment(), "PATHEXT"))) {
+            // The environment of the process, which the platform has customized for its working directory, if it has one
             File executable = CommandUtils.findExecutable(name, processBuilder.environment());
             if (executable != null) {
                 setExePath(executable.getPath());

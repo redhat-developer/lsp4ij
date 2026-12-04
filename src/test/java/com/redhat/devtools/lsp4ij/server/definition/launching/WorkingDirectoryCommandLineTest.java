@@ -15,6 +15,8 @@ import com.intellij.openapi.util.SystemInfo;
 import com.intellij.openapi.util.io.FileUtil;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 
 import java.io.File;
 import java.nio.file.Files;
@@ -64,6 +66,41 @@ public class WorkingDirectoryCommandLineTest {
                     .withWorkDirectory(directory.toFile());
 
             Assertions.assertEquals("an argument", CommandUtilsTest.run(commandLine));
+        } finally {
+            FileUtil.delete(directory.toFile());
+        }
+    }
+
+    @Test
+    public void testWhichExecutableIsLookedUpAsTheProcessStarts() {
+        String pathExt = ".COM;.EXE;.BAT;.CMD";
+        // With a working directory, any name, in the environment that the process gets there
+        Assertions.assertTrue(WorkingDirectoryCommandLine.isLookedUp("node", true, false, null));
+        Assertions.assertTrue(WorkingDirectoryCommandLine.isLookedUp("node.exe", true, true, pathExt));
+        // Without one, outside Windows, none: the platform looks it up
+        Assertions.assertFalse(WorkingDirectoryCommandLine.isLookedUp("gem", false, false, pathExt));
+        // On Windows, a name without an executable extension, which Windows doesn't find as a .bat or a .cmd file
+        Assertions.assertTrue(WorkingDirectoryCommandLine.isLookedUp("gem", false, true, pathExt));
+        Assertions.assertTrue(WorkingDirectoryCommandLine.isLookedUp("python3.12", false, true, pathExt));
+        Assertions.assertTrue(WorkingDirectoryCommandLine.isLookedUp("gem", false, true, null));
+        // and not a name with one, which Windows finds as it is
+        Assertions.assertFalse(WorkingDirectoryCommandLine.isLookedUp("gem.cmd", false, true, pathExt));
+        Assertions.assertFalse(WorkingDirectoryCommandLine.isLookedUp("node.EXE", false, true, null));
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    public void testOnWindowsABatchFileStartsByItsNameAlsoWithoutAWorkingDirectory() throws Exception {
+        Path directory = Files.createTempDirectory("tool-dir");
+        try {
+            // lsp4ij-tool.bat, which Windows doesn't find as lsp4ij-tool, since it adds only .exe to the name
+            Path tool = CommandUtilsTest.createTool(directory, "found");
+            GeneralCommandLine commandLine = new WorkingDirectoryCommandLine(List.of("lsp4ij-tool"))
+                    .withEnvironment("PATH", directory + File.pathSeparator + Objects.requireNonNullElse(System.getenv("PATH"), ""));
+            Assertions.assertNull(commandLine.getWorkDirectory());
+
+            Assertions.assertEquals("found", CommandUtilsTest.run(commandLine));
+            CommandUtilsTest.assertSameFile(tool, new File(commandLine.getExePath()));
         } finally {
             FileUtil.delete(directory.toFile());
         }
