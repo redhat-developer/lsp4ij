@@ -169,8 +169,9 @@ Next to the IntelliJ macros, LSP4IJ replaces placeholders of its own:
 - `${file}`, in the `DAP parameters (JSON)` of the `Configuration` tab: the `File` of that tab, the one to run or
   debug. Without a `File`, as in VS Code, the file of the selected editor when the run starts, if that file is on
   disk: a file that only the IDE has, as one inside an archive, doesn't count. With neither, the run fails before the
-  debug adapter starts, instead of sending `${file}` as it is: open the file, saved on disk, in an editor, or set the
-  `File`.
+  debug adapter starts, instead of sending `${file}` as it is: select an editor of the file, saved on disk, or set the
+  `File`. A restart of the program in its debug session and a rerun use the file of the run, not the file of the
+  editor which is selected then, as the one where the program stopped.
 - `${workspaceFolder}`, in the `DAP parameters (JSON)`: the `Working directory` of the `Configuration` tab, and
   without one the project's directory. For a configuration created from a file, that is the project's directory, not
   the folder of the file, in which its debug adapter runs.

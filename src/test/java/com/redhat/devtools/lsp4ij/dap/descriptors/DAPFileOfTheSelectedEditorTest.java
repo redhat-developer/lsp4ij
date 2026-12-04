@@ -13,6 +13,7 @@ package com.redhat.devtools.lsp4ij.dap.descriptors;
 import com.intellij.execution.ExecutionException;
 import com.intellij.execution.configurations.ConfigurationTypeUtil;
 import com.intellij.execution.executors.DefaultDebugExecutor;
+import com.intellij.execution.runners.ExecutionEnvironment;
 import com.intellij.execution.runners.ExecutionEnvironmentBuilder;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.io.FileUtil;
@@ -81,13 +82,55 @@ public class DAPFileOfTheSelectedEditorTest extends BasePlatformTestCase {
         myFixture.configureByText("index.js", "console.log('in memory');");
         var configuration = launch("");
 
-        assertTrue(LaunchUtils.isFileUnresolved(options(LAUNCH), getProject(), myFixture.getFile().getVirtualFile()));
+        assertNull(LaunchUtils.getPathOnDisk(myFixture.getFile().getVirtualFile()));
+        assertTrue(LaunchUtils.isFileUnresolved(options(LAUNCH), getProject(),
+                LaunchUtils.getPathOnDisk(myFixture.getFile().getVirtualFile())));
         try {
             descriptor(configuration).startServer(DebugMode.LAUNCH);
             fail("the run starts the debug adapter, which would get ${file} as it is");
         } catch (ExecutionException e) {
             assertEquals(DAPBundle.message("dap.launch.file.unresolved", "${file}"), e.getMessage());
         }
+    }
+
+    public void testARestartAndARerunResolveTheFileOfTheRunAndNotTheEditorWhichIsSelectedThen() throws Exception {
+        VirtualFile index = findOnDisk(createFileOnDisk("index.js"));
+        VirtualFile util = findOnDisk(createFileOnDisk("util.js"));
+        myFixture.openFileInEditor(index);
+        var configuration = launch("");
+        var environment = environment(configuration);
+        var descriptor = descriptor(environment);
+        String program = FileUtil.toSystemDependentName(index.getPath());
+        // As the run resolves it as it starts
+        descriptor.checkFile();
+        assertEquals(program, descriptor.getDapParameters().get("program"));
+
+        // The program stops in util.js, whose editor is then selected
+        myFixture.openFileInEditor(util);
+
+        assertEquals("a restart of the program in its debug session resolves the file of the run",
+                program, descriptor.getDapParameters().get("program"));
+        assertEquals("a rerun, which runs the environment again, resolves the file of the run",
+                program, descriptor(environment).getDapParameters().get("program"));
+        assertEquals("a run again which a 'terminated' event asks for, which copies the environment, resolves the file of the run",
+                program, descriptor(new ExecutionEnvironmentBuilder(environment).build()).getDapParameters().get("program"));
+        assertEquals("a new run resolves the file of the editor which is selected then",
+                FileUtil.toSystemDependentName(util.getPath()),
+                descriptor(environment(configuration)).getDapParameters().get("program"));
+    }
+
+    public void testARestartWhereTheSelectedEditorShowsNoFileOnDiskResolvesTheFileOfTheRun() throws Exception {
+        VirtualFile index = findOnDisk(createFileOnDisk("index.js"));
+        myFixture.openFileInEditor(index);
+        var environment = environment(launch(""));
+        var descriptor = descriptor(environment);
+        descriptor.checkFile();
+
+        // The program stops in a source which only the IDE has, as a disassembly or a source of the DAP server
+        myFixture.configureByText("source.js", "console.log('in memory');");
+
+        descriptor.checkFile();
+        assertEquals(FileUtil.toSystemDependentName(index.getPath()), descriptor.getDapParameters().get("program"));
     }
 
     public void testDapParametersWithoutTheFileNeedNoFile() {
@@ -126,10 +169,28 @@ public class DAPFileOfTheSelectedEditorTest extends BasePlatformTestCase {
      * Returns the descriptor with which a debug run of the given configuration starts its debug adapter.
      */
     private @NotNull DebugAdapterDescriptor descriptor(@NotNull DAPRunConfiguration configuration) {
+        return descriptor(environment(configuration));
+    }
+
+    /**
+     * Returns the environment of a new debug run of the given configuration.
+     */
+    private @NotNull ExecutionEnvironment environment(@NotNull DAPRunConfiguration configuration) {
         try {
-            var environment = ExecutionEnvironmentBuilder.create(getProject(), DefaultDebugExecutor.getDebugExecutorInstance(),
+            return ExecutionEnvironmentBuilder.create(getProject(), DefaultDebugExecutor.getDebugExecutorInstance(),
                     configuration).build();
-            return ((DAPCommandLineState) environment.getState()).getServerDescriptor();
+        } catch (ExecutionException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    /**
+     * Returns the descriptor with which a debug run of the given environment starts its debug adapter: each run of the
+     * environment, as a rerun, gets a state and a descriptor of its own.
+     */
+    private static @NotNull DefaultDebugAdapterDescriptor descriptor(@NotNull ExecutionEnvironment environment) {
+        try {
+            return (DefaultDebugAdapterDescriptor) ((DAPCommandLineState) environment.getState()).getServerDescriptor();
         } catch (ExecutionException e) {
             throw new AssertionError(e);
         }

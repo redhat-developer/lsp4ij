@@ -22,6 +22,7 @@ import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.fileTypes.FileType;
 import com.intellij.openapi.fileTypes.FileTypeManager;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.util.Key;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.dap.DebugMode;
@@ -150,17 +151,37 @@ public class DefaultDebugAdapterDescriptor extends DebugAdapterDescriptor {
     }
 
     /**
-     * Starts the Debug Adapter server, unless the DAP parameters use {@code ${file}} and nothing gives it a value: the
-     * configuration has no file, and no editor is selected. The run then fails before the Debug Adapter starts, as VS
-     * Code fails it, instead of sending {@code ${file}} as it is.
+     * The path on disk of the file of the selected editor, which {@code ${file}} names for a configuration without a
+     * file, as the run resolved it first. A restart of the program in its debug session, a rerun, and a run again which
+     * a 'terminated' event asks for, which copies the environment, resolve the same file, and not the file of the
+     * editor which is selected then, as one where the program stopped.
+     */
+    @ApiStatus.Internal
+    public static final Key<String> EDITOR_FILE = Key.create("lsp4ij.dap.editorFile");
+
+    /**
+     * Starts the Debug Adapter server, unless the DAP parameters use {@code ${file}} and nothing gives it a value (see
+     * {@link #checkFile()}).
      */
     @Override
     public ProcessHandler startServer(@NotNull DebugMode debugMode) throws ExecutionException {
+        checkFile();
+        return super.startServer(debugMode);
+    }
+
+    /**
+     * Checks that the DAP parameters can be resolved: when they use {@code ${file}}, the configuration has a file, or
+     * the selected editor shows a file on disk. Otherwise the run fails before the Debug Adapter starts, as VS Code
+     * fails it, instead of sending {@code ${file}} as it is.
+     *
+     * @throws ExecutionException if the DAP parameters use {@code ${file}} and nothing gives it a value.
+     */
+    @ApiStatus.Internal
+    public void checkFile() throws ExecutionException {
         if (options instanceof DAPRunConfigurationOptions dapOptions
                 && LaunchUtils.isFileUnresolved(dapOptions, environment.getProject(), getEditorFile())) {
             throw new ExecutionException(DAPBundle.message("dap.launch.file.unresolved", LaunchUtils.FILE_VARIABLE));
         }
-        return super.startServer(debugMode);
     }
 
     @NotNull
@@ -174,24 +195,42 @@ public class DefaultDebugAdapterDescriptor extends DebugAdapterDescriptor {
                     ? CommonDataKeys.VIRTUAL_FILE.getData(dataContext)
                     : null;
 
-            VirtualFile editorFile = getEditorFile();
             if (selectedFile == null) {
-                selectedFile = editorFile;
+                selectedFile = getSelectedEditorFile();
             }
 
             return LaunchUtils.getDapParameters(
-                    dapOptions, project, selectedFile, editorFile);
+                    dapOptions, project, selectedFile, getEditorFile());
         }
 
         return Collections.emptyMap();
     }
 
     /**
-     * Returns the file of the selected editor, which {@code ${file}} names when the configuration has no file.
+     * Returns the path on disk of the file of the selected editor, which {@code ${file}} names when the configuration
+     * has no file: the one which this run resolved first (see {@link #EDITOR_FILE}), or else the one of the editor
+     * which is selected now, which this run then keeps.
+     *
+     * @return the path on disk of the file of the selected editor, or null if the selected editor shows no file on
+     * disk, or there is none.
+     */
+    private @Nullable String getEditorFile() {
+        String editorFile = environment.getUserData(EDITOR_FILE);
+        if (editorFile == null) {
+            editorFile = LaunchUtils.getPathOnDisk(getSelectedEditorFile());
+            if (editorFile != null) {
+                environment.putUserData(EDITOR_FILE, editorFile);
+            }
+        }
+        return editorFile;
+    }
+
+    /**
+     * Returns the file of the selected editor.
      *
      * @return the file of the selected editor, or null if there is none.
      */
-    private @Nullable VirtualFile getEditorFile() {
+    private @Nullable VirtualFile getSelectedEditorFile() {
         VirtualFile[] selectedFiles = FileEditorManager.getInstance(environment.getProject()).getSelectedFiles();
         return selectedFiles.length > 0 ? selectedFiles[0] : null;
     }
