@@ -28,7 +28,7 @@
           "content": [
             "vscode-js-debug runs on <a href=\"https://nodejs.org/\">Node.js</a>, and <code>node --version</code> failed in the directory of the project, where the installer runs it.",
             "Install Node.js, and make sure that <code>node</code> is in your PATH. With a version manager such as <a href=\"https://mise.jdx.dev/\">mise</a> or <a href=\"https://asdf-vm.com/\">asdf</a>, whose <code>node</code> takes its version from the directory, set a Node.js version for the directory of the project, or a global one.",
-            "The debug adapter itself runs in the working directory of the run configuration, or else in the directory of its file. A Node.js version set for the directory of the project applies there only when that directory is inside the project and sets no other one: for a working directory outside the project, set a version for it, or a global one."
+            "The debug adapter itself runs in the working directory of the run configuration, or else in the directory of its File, or else, without a File, in the directory of the project. A Node.js version set for the directory of the project applies there only when that directory is inside the project and sets no other one: for a working directory outside the project, set a version for it, or a global one."
           ]
         }
       },

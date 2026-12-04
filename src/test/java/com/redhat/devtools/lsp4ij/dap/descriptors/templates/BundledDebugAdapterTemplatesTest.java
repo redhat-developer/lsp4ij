@@ -102,7 +102,8 @@ public class BundledDebugAdapterTemplatesTest extends BasePlatformTestCase {
         assertFalse(exec.has("timeout"));
         String message = exec.getAsJsonObject("onFail").getAsJsonObject("showMessage").get("content").toString();
         assertTrue(message, message.contains("failed in the directory of the project, where the installer runs it"));
-        assertTrue(message, message.contains("runs in the working directory of the run configuration, or else in the directory of its file"));
+        assertTrue(message, message.contains("runs in the working directory of the run configuration, or else in the "
+                + "directory of its File, or else, without a File, in the directory of the project"));
     }
 
     public void testDebugpyLaunchesThroughItsAdapterAndStillAttaches() {
