@@ -15,6 +15,11 @@ To enable [SysML v2](https://www.omg.org/spec/SysML/2.0/) and [KerML](https://ww
 
 If `sysml-lsp` is already on your PATH (for example after `go install github.com/Open-MBEE/OpenSysML/cmd/sysml-lsp@latest`), the installer detects it and keeps the `sysml-lsp --stdio` command as is.
 
+To install it yourself, download the `sysml-lsp` archive for your platform from the [releases page](https://github.com/Open-MBEE/OpenSysML/releases) and rename the extracted binary, as `sysml-lsp-linux-amd64`, to `sysml-lsp` (`sysml-lsp.exe` on Windows), or run the `go install` command above with a Go toolchain.
+Put `sysml-lsp` on your PATH, and close and reopen your IDE so that it picks up the updated PATH.
+If the installer already ran, the command is the absolute path of the binary it downloaded, which a restart doesn't
+change: set the command in the **Server** tab back to `sysml-lsp --stdio`, so that the server is taken from your PATH.
+
 ### Troubleshooting Installation
 
 If the installation fails or if you need another version of the language server, you can customize the installation settings in the **Installer** tab,

@@ -21,8 +21,10 @@ these files, of which only `template.json` is required. LSP4IJ ignores any other
 * `workspaceFolderSettings.json`: the JSON of the
   [`Workspace Folders` tab](./UserDefinedLanguageServer.md#workspace-folders-tab). LSP4IJ reads it with the template,
   and the New Language Server dialog gives it to the language server that it creates.
-* `README.md`: the instructions of the template, which the help button of the New Language Server dialog opens. The
-  dialog shows that button only for a template with a `README.md`.
+* `README.md` (optional): the instructions of a template imported from a folder, which the help button of the New
+  Language Server dialog shows. The dialog shows that button only for a template with a `README.md`. A bundled template
+  has none: its instructions are its page under `docs/user-defined-ls`, which the dialog links as
+  `Read the instructions`, see [`url`](#fields).
 
 ## How to Contribute a User-Defined Language Server Template
 
@@ -44,6 +46,10 @@ and want to share it with others, you can contribute it to the official template
 3. **Write the Documentation**  
    Provide documentation for your language server in the [`/docs/user-defined-ls`](https://github.com/redhat-developer/lsp4ij/tree/main/docs/user-defined-ls) folder.
   - Use existing docs as reference, for instance: [`/docs/user-defined-ls/typescript-language-server`](https://github.com/redhat-developer/lsp4ij/tree/main/docs/user-defined-ls/typescript-language-server.md).
+  - Name the page after the `id` of the template, or set the [`url`](#fields) of `template.json` to it: the
+    `Read the instructions` link of the New Language Server dialog opens it.
+  - This page is the only place of the instructions of a bundled template: if your template folder has a `README.md`,
+    move its content to the page, and leave the `README.md` out of the template folder.
 
 4. **Reference it**  
    Add your language server in the [`Default template`](https://github.com/redhat-developer/lsp4ij/blob/main/docs/UserDefinedLanguageServer.md#default-template).
@@ -52,7 +58,8 @@ and want to share it with others, you can contribute it to the official template
 
 - [ ] `template.json` contains a unique `id` and correct `programArgs`
 - [ ] Template is placed under `/templates/lsp/<your-language-server-name>`
-- [ ] Documentation is placed under `/docs/user-defined-ls/<your-language-server-name>.md`
+- [ ] Documentation is placed under `/docs/user-defined-ls/<your-language-server-name>.md`, named after the `id` of the template or set as its `url`
+- [ ] The template folder has no `README.md`: its instructions are its documentation page only
 - [ ] Template is listed in the [Default template](https://github.com/redhat-developer/lsp4ij/blob/main/docs/UserDefinedLanguageServer.md#default-template)
 - [ ] Pull Request includes only relevant files and follows the structure of existing examples
  
