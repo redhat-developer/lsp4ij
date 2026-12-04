@@ -10,7 +10,12 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.dap.settings.ui;
 
+import com.intellij.openapi.Disposable;
+import com.intellij.openapi.application.Application;
+import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.fileChooser.FileChooserDescriptor;
+import com.intellij.openapi.fileChooser.ex.FileTextFieldImpl;
+import com.intellij.openapi.fileChooser.ex.LocalFsFinder;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.TextBrowseFolderListener;
 import com.intellij.openapi.ui.TextFieldWithBrowseButton;
@@ -22,20 +27,27 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import javax.swing.JTextField;
+import java.awt.event.FocusAdapter;
+import java.awt.event.FocusEvent;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.util.Map;
 import java.util.function.Supplier;
 
 /**
  * A path field of the DAP run configuration, its {@code File} or its {@code Working directory}, which works from the
  * directory that a relative path in it is relative to, as the run configuration resolves the path
  * ({@link DAPRunConfigurationOptions#resolvePath}): its browse button opens IntelliJ's file chooser at the path, or at
- * that directory when the field is empty.
+ * that directory when the field is empty, and its path completion completes a relative path from that directory, and
+ * shows while the user types.
  */
 public class DAPPathField extends TextFieldWithBrowseButton {
 
     private final @NotNull FileChooserDescriptor descriptor;
     private final @NotNull Supplier<@Nullable String> directory;
+    // Finds the files of the path completion, a relative path from the directory, which it gets when the field gets
+    // the focus: the working directory, which a relative File is relative to, can only change in its own field
+    private final @NotNull LocalFsFinder finder = new LocalFsFinder();
 
     /**
      * Creates a path field.
@@ -61,6 +73,53 @@ public class DAPPathField extends TextFieldWithBrowseButton {
                 return DAPPathField.this.getInitialFile();
             }
         });
+        updateCompletionDirectory();
+        field.addFocusListener(new FocusAdapter() {
+            @Override
+            public void focusGained(FocusEvent e) {
+                updateCompletionDirectory();
+            }
+        });
+        installCompletion(field, descriptor);
+    }
+
+    /**
+     * Installs the path completion of the field, as IntelliJ installs its own, only in a UI: with the finder of this
+     * field, and shown while the user types. IntelliJ's own shows only once the user asked for it with Ctrl+Space.
+     */
+    private void installCompletion(@NotNull JTextField field, @NotNull FileChooserDescriptor descriptor) {
+        Application application = ApplicationManager.getApplication();
+        if (application == null || application.isUnitTestMode() || application.isHeadlessEnvironment()) {
+            return;
+        }
+        new FileTextFieldImpl(field, finder, new LocalFsFinder.FileChooserFilter(descriptor, true), Map.of(), null) {
+            {
+                myAutopopup = true;
+            }
+        };
+    }
+
+    /**
+     * Has the path completion complete a relative path from the directory which it is relative to, and not complete
+     * one when there is no such directory.
+     */
+    void updateCompletionDirectory() {
+        finder.withBaseDir(toAbsolutePath(getDirectory()));
+    }
+
+    /**
+     * Returns the finder of the files of the path completion.
+     *
+     * @return the finder of the files of the path completion.
+     */
+    @NotNull LocalFsFinder getCompletionFinder() {
+        return finder;
+    }
+
+    @Override
+    protected void installPathCompletion(FileChooserDescriptor fileChooserDescriptor, @Nullable Disposable parent) {
+        // IntelliJ's path completion completes a relative path from the user's home directory, and shows only once the
+        // user asked for it with Ctrl+Space: the constructor installs its own instead (installCompletion)
     }
 
     /**
@@ -113,13 +172,8 @@ public class DAPPathField extends TextFieldWithBrowseButton {
      * @return the file or its closest existing parent, or null if the path isn't absolute or none exists.
      */
     static @Nullable VirtualFile findClosestExisting(@NotNull String path) {
-        Path file;
-        try {
-            file = Path.of(path);
-        } catch (InvalidPathException e) {
-            return null;
-        }
-        if (!file.isAbsolute()) {
+        Path file = toAbsolutePath(path);
+        if (file == null) {
             return null;
         }
         for (Path each = file.normalize(); each != null; each = each.getParent()) {
@@ -129,5 +183,23 @@ public class DAPPathField extends TextFieldWithBrowseButton {
             }
         }
         return null;
+    }
+
+    /**
+     * Returns the given path if it is absolute.
+     *
+     * @param path the path, or null.
+     * @return the path, or null if it is null, blank or not absolute.
+     */
+    private static @Nullable Path toAbsolutePath(@Nullable String path) {
+        if (StringUtils.isBlank(path)) {
+            return null;
+        }
+        try {
+            Path file = Path.of(path);
+            return file.isAbsolute() ? file : null;
+        } catch (InvalidPathException e) {
+            return null;
+        }
     }
 }

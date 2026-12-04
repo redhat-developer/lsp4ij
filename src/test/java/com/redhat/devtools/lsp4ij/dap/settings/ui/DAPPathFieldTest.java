@@ -12,6 +12,9 @@ package com.redhat.devtools.lsp4ij.dap.settings.ui;
 
 import com.intellij.execution.RunManager;
 import com.intellij.execution.configurations.ConfigurationTypeUtil;
+import com.intellij.openapi.fileChooser.ex.FileLookup;
+import com.intellij.openapi.fileChooser.ex.FileTextFieldUtil;
+import com.intellij.openapi.fileChooser.ex.LocalFsFinder;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.io.FileUtil;
 import com.intellij.openapi.vfs.LocalFileSystem;
@@ -24,14 +27,19 @@ import com.redhat.devtools.lsp4ij.dap.configurations.DAPSettingsEditor;
 import org.jetbrains.annotations.NotNull;
 
 import javax.swing.JLabel;
+import java.awt.event.FocusEvent;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
 
 /**
  * Tests the {@code File} and {@code Working directory} fields of the DAP run configuration editor: their browse
  * buttons open IntelliJ's file chooser, not the native dialog of macOS and Windows, at the path in the field, resolved
  * as the run configuration resolves it, or at the directory which a relative path is relative to when the field is
- * empty: the working directory, or the project's directory.
+ * empty: the working directory, or the project's directory. Their path completion completes a relative path from that
+ * directory, not from the user's home directory. That it shows while the user types can't be tested here: as IntelliJ's
+ * own, it is installed only in a UI.
  */
 public class DAPPathFieldTest extends BasePlatformTestCase {
 
@@ -124,6 +132,78 @@ public class DAPPathFieldTest extends BasePlatformTestCase {
         assertEquals(directory.resolve("sub").resolve("index.js").toString(), DAPPathField.getInitialPath("sub/index.js", base));
         // without a directory, a relative path has nowhere to open
         assertNull(DAPPathField.findClosestExisting("sub/index.js"));
+    }
+
+    public void testARelativeFileCompletesFromTheWorkingDirectory() {
+        workingDirectory().setText(directory.toString());
+        focus(file());
+
+        String separator = file().getCompletionFinder().getSeparator();
+        assertEquals(List.of("sub"), complete(file(), "su"));
+        assertEquals(List.of("index.js"), complete(file(), "sub" + separator + "in"));
+    }
+
+    public void testWithoutAWorkingDirectoryARelativeFileCompletesFromTheProjectDirectory() {
+        String projectDirectory = getProject().getBasePath();
+        assertNotNull(projectDirectory);
+        focus(file());
+
+        assertEquals(Path.of(projectDirectory).resolve("index.js").toAbsolutePath().toString(),
+                file().getCompletionFinder().normalize("index.js"));
+    }
+
+    public void testTheFileCompletesFromTheWorkingDirectoryOfTheMomentItGetsTheFocus() {
+        focus(file());
+        workingDirectory().setText(directory.toString());
+        // the user moves from the Working directory to the File
+        focus(file());
+
+        assertEquals(List.of("sub"), complete(file(), "su"));
+    }
+
+    public void testARelativeWorkingDirectoryCompletesFoldersFromTheProjectDirectory() {
+        String projectDirectory = getProject().getBasePath();
+        assertNotNull(projectDirectory);
+        focus(workingDirectory());
+
+        assertEquals(Path.of(projectDirectory).resolve("sub").toAbsolutePath().toString(),
+                workingDirectory().getCompletionFinder().normalize("sub"));
+        // folders only
+        String separator = workingDirectory().getCompletionFinder().getSeparator();
+        assertEquals(List.of("sub"), complete(workingDirectory(), directory + separator + "su"));
+        assertEquals(List.of(), complete(workingDirectory(), directory + separator + "sub" + separator + "in"));
+    }
+
+    public void testAnAbsolutePathCompletesAsItIs() {
+        workingDirectory().setText(directory.resolve("sub").toString());
+        focus(file());
+
+        String separator = file().getCompletionFinder().getSeparator();
+        assertEquals(List.of("sub"), complete(file(), directory + separator + "su"));
+    }
+
+    /**
+     * Gives the focus to the given field, as when the user clicks into it.
+     */
+    private static void focus(@NotNull DAPPathField field) {
+        var textField = field.getTextField();
+        var event = new FocusEvent(textField, FocusEvent.FOCUS_GAINED);
+        for (var listener : textField.getFocusListeners()) {
+            listener.focusGained(event);
+        }
+    }
+
+    /**
+     * Returns the names which the path completion of the given field suggests for the given text, as IntelliJ's
+     * completion popup of the field computes them.
+     */
+    private static @NotNull List<String> complete(@NotNull DAPPathField field, @NotNull String typed) {
+        LocalFsFinder finder = field.getCompletionFinder();
+        var filter = new LocalFsFinder.FileChooserFilter(field.getFileChooserDescriptor(), true);
+        return FileTextFieldUtil.processCompletion(typed, finder, filter, Map.of(), null).variants.stream()
+                .map(FileLookup.LookupFile::getName)
+                .sorted()
+                .toList();
     }
 
     private static @NotNull VirtualFile find(@NotNull Path path) {
