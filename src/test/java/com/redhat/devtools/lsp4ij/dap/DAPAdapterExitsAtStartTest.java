@@ -10,6 +10,7 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.dap;
 
+import com.google.gson.Gson;
 import com.intellij.execution.RunManager;
 import com.intellij.execution.configurations.ConfigurationType;
 import com.intellij.execution.executors.DefaultDebugExecutor;
@@ -18,6 +19,7 @@ import com.intellij.execution.runners.ExecutionEnvironmentBuilder;
 import com.intellij.notification.Notification;
 import com.intellij.notification.Notifications;
 import com.intellij.openapi.application.PathManager;
+import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.testFramework.HeavyPlatformTestCase;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.xdebugger.XDebugProcess;
@@ -26,19 +28,29 @@ import com.intellij.xdebugger.XDebuggerManager;
 import com.intellij.xdebugger.XDebuggerManagerListener;
 import com.redhat.devtools.lsp4ij.dap.client.DAPClient;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfiguration;
+import org.eclipse.lsp4j.debug.launch.DSPLauncher;
+import org.eclipse.lsp4j.jsonrpc.Launcher;
+import org.eclipse.lsp4j.jsonrpc.debug.json.DebugMessageJsonHandler;
 import org.jetbrains.annotations.NotNull;
 
+import java.io.File;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * A debug adapter whose process ends by itself before it answered the 'initialize' request, as one which {@code node}
  * runs when {@code node} can't run, is reported as a debug adapter which didn't start, in the console and in a
  * balloon, with its exit code and the end of its error output, and not as "Disconnected successfully from the debug
- * server." (#2481). A debug adapter which the Stop button ends while the session starts is no failure.
+ * server." (#2481): one whose process the session runs as its command, one which talks over a socket and closes its
+ * connection a moment before its process ends, and one which talks over its standard streams. A debug adapter which
+ * the Stop button ends while the session starts, and one which ends after it answered 'initialize', as with a short
+ * program, are no failure.
  */
 public class DAPAdapterExitsAtStartTest extends HeavyPlatformTestCase {
 
@@ -85,37 +97,41 @@ public class DAPAdapterExitsAtStartTest extends HeavyPlatformTestCase {
     }
 
     public void testADebugAdapterWhichEndsBeforeItAnsweredInitializeDidNotStart() throws Exception {
-        // As the Java of this test without the class it runs, which exits with code 1 and says why on its error output
-        debug(quote(javaExecutable()) + " -cp " + quote(getTempDir().createDir().toString()) + " NoSuchDebugAdapter");
+        // As the Java of this test without the class it runs, which exits with code 1 and says why on its error output,
+        // in the language of the JVM, which names the class whatever the language
+        debug(quote(javaExecutable()) + " -cp " + quote(getTempDir().createDir().toString()) + " NoSuchDebugAdapter", true);
 
-        PlatformTestUtil.waitWithEventsDispatching(() -> "the console says that the debug adapter did not start, not:\n"
-                        + getConsoleText(),
-                () -> getConsoleText().contains("exited with code 1 before it answered the 'initialize' request"),
-                BOUND_SECONDS);
-        String console = getConsoleText();
-        assertTrue("the console names the debug adapter: " + console,
-                console.contains(DAPBundle.message("dap.session.adapter.exited", "exits-at-start", "1")));
-        String errorOutput = DAPBundle.message("dap.session.adapter.exited.errorOutput") + "\n";
-        assertTrue("the console shows the end of the error output of the debug adapter: " + console,
-                console.contains(errorOutput));
-        assertTrue("the end of the error output is what the debug adapter wrote on it: " + console,
-                console.substring(console.indexOf(errorOutput)).contains("Could not find or load main class NoSuchDebugAdapter"));
-        assertFalse("a debug adapter which did not start is not disconnected successfully: " + console,
-                console.contains(DISCONNECTED));
+        assertTheDebugAdapterDidNotStart("NoSuchDebugAdapter");
+    }
 
-        PlatformTestUtil.waitWithEventsDispatching("a balloon says that the debug adapter did not start",
-                () -> notifications.stream().anyMatch(DAPAdapterExitsAtStartTest::isStartFailure), BOUND_SECONDS);
-        Notification balloon = notifications.stream().filter(DAPAdapterExitsAtStartTest::isStartFailure).findFirst().orElseThrow();
-        assertTrue("the balloon names the debug adapter and its exit code: " + balloon.getContent(),
-                balloon.getContent().contains("exits-at-start") && balloon.getContent().contains("exited with code 1"));
-        assertTrue("the balloon shows the end of the error output: " + balloon.getContent(),
-                balloon.getContent().contains("Could not find or load main class NoSuchDebugAdapter"));
+    public void testASocketDebugAdapterWhichClosesItsConnectionAndThenEndsBeforeItAnsweredInitializeDidNotStart()
+            throws Exception {
+        // The session stops as the connection closes, before IntelliJ has seen the process end
+        debug(javaCommand(SocketExitAdapter.class), true);
+
+        assertTheDebugAdapterDidNotStart(SocketExitAdapter.ERROR);
+    }
+
+    public void testAStdioDebugAdapterWhichEndsBeforeItAnsweredInitializeDidNotStart() throws Exception {
+        debug(javaCommand(StdioExitAdapter.class), false);
+
+        assertTheDebugAdapterDidNotStart(StdioExitAdapter.ERROR);
+    }
+
+    public void testADebugAdapterWhichAnsweredInitializeAndThenEndsIsDisconnected() throws Exception {
+        // As a debug adapter which ends with a short program
+        debug(javaCommand(InitializeThenExitAdapter.class), false);
+
+        PlatformTestUtil.waitWithEventsDispatching(() -> "the console says that the session is disconnected, not:\n"
+                + getConsoleText(), () -> getConsoleText().contains(DISCONNECTED), BOUND_SECONDS);
+        assertFalse("a debug adapter which answered 'initialize' did start: " + getConsoleText(),
+                getConsoleText().contains(startFailure("0")));
+        assertFalse("no balloon says that the debug adapter did not start",
+                notifications.stream().anyMatch(DAPAdapterExitsAtStartTest::isStartFailure));
     }
 
     public void testADebugAdapterWhichTheStopButtonEndsWhileTheSessionStartsIsDisconnected() throws Exception {
-        String classPath = PathManager.getJarPathForClass(SilentDebugAdapter.class);
-        assertNotNull("the folder of the classes of the tests", classPath);
-        debug(quote(javaExecutable()) + " -cp " + quote(classPath) + " " + SilentDebugAdapter.class.getName());
+        debug(javaCommand(SilentDebugAdapter.class), true);
         PlatformTestUtil.waitWithEventsDispatching("the debug adapter runs",
                 () -> session.get() != null && session.get().getDebugProcess().getProcessHandler().isStartNotified(),
                 BOUND_SECONDS);
@@ -126,31 +142,83 @@ public class DAPAdapterExitsAtStartTest extends HeavyPlatformTestCase {
         PlatformTestUtil.waitWithEventsDispatching(() -> "the console says that the session is disconnected, not:\n"
                 + getConsoleText(), () -> getConsoleText().contains(DISCONNECTED), BOUND_SECONDS);
         assertFalse("a debug adapter which the Stop button ends did start: " + getConsoleText(),
-                getConsoleText().contains("before it answered the 'initialize' request"));
+                getConsoleText().contains(DAPBundle.message("dap.session.adapter.exited.errorOutput")));
         assertFalse("no balloon says that the debug adapter did not start",
                 notifications.stream().anyMatch(DAPAdapterExitsAtStartTest::isStartFailure));
     }
 
     /**
-     * Debugs a launch configuration whose debug adapter runs the given command with a free port, and which waits for
-     * the debug adapter to write that it listens on it, as the vscode-js-debug template does.
+     * Asserts that the console and a balloon say that the debug adapter, which exited with 1, did not start, with the
+     * end of its error output, which has the given text, and that the console doesn't say that it disconnected.
      */
-    private void debug(@NotNull String command) throws Exception {
+    private void assertTheDebugAdapterDidNotStart(@NotNull String errorOutputText) {
+        String startFailure = startFailure("1");
+        PlatformTestUtil.waitWithEventsDispatching(() -> "the console says that the debug adapter did not start, not:\n"
+                + getConsoleText(), () -> getConsoleText().contains(startFailure), BOUND_SECONDS);
+        String console = getConsoleText();
+        String errorOutput = DAPBundle.message("dap.session.adapter.exited.errorOutput") + "\n";
+        assertTrue("the console shows the end of the error output of the debug adapter: " + console,
+                console.contains(startFailure + "\n" + errorOutput));
+        assertTrue("the end of the error output is what the debug adapter wrote on it: " + console,
+                console.substring(console.indexOf(errorOutput)).contains(errorOutputText));
+        assertFalse("a debug adapter which did not start is not disconnected successfully: " + console,
+                console.contains(DISCONNECTED));
+
+        PlatformTestUtil.waitWithEventsDispatching("a balloon says that the debug adapter did not start",
+                () -> notifications.stream().anyMatch(DAPAdapterExitsAtStartTest::isStartFailure), BOUND_SECONDS);
+        Notification balloon = notifications.stream().filter(DAPAdapterExitsAtStartTest::isStartFailure).findFirst().orElseThrow();
+        assertTrue("the balloon says that the debug adapter exited with 1: " + balloon.getContent(),
+                balloon.getContent().contains(StringUtil.escapeXmlEntities(startFailure)));
+        assertTrue("the balloon shows the end of the error output: " + balloon.getContent(),
+                balloon.getContent().contains(StringUtil.escapeXmlEntities(errorOutputText)));
+    }
+
+    /**
+     * Returns the message which says that the debug adapter of the tests exited with the given code before the session
+     * started.
+     */
+    private static @NotNull String startFailure(@NotNull String exitCode) {
+        return DAPBundle.message("dap.session.adapter.exited", "exits-at-start", exitCode);
+    }
+
+    /**
+     * Debugs a launch configuration whose debug adapter runs the given command. With a trace, the command gets a free
+     * port, and the session waits for the debug adapter to write that it listens on it, as the vscode-js-debug template
+     * does; without one, the debug adapter talks over its standard streams.
+     */
+    private void debug(@NotNull String command, boolean trace) throws Exception {
         var type = Arrays.stream(ConfigurationType.CONFIGURATION_TYPE_EP.getExtensions())
                 .filter(t -> t.getId().equals("DAPConfiguration")).findFirst().orElseThrow();
         var settings = RunManager.getInstance(getProject()).createConfiguration("exits-at-start", type.getConfigurationFactories()[0]);
         var configuration = (DAPRunConfiguration) settings.getConfiguration();
         configuration.setServerName("exits-at-start");
         configuration.setDebugMode(DebugMode.LAUNCH);
-        configuration.setCommand(command + " ${port}");
-        configuration.setDebugServerWaitStrategy(DebugServerWaitStrategy.TRACE);
-        configuration.setDebugServerReadyPattern("Debug server listening at ");
+        if (trace) {
+            configuration.setCommand(command + " ${port}");
+            configuration.setDebugServerWaitStrategy(DebugServerWaitStrategy.TRACE);
+            configuration.setDebugServerReadyPattern("Debug server listening at ");
+        } else {
+            configuration.setCommand(command);
+        }
         configuration.setLaunchConfiguration("{\"request\": \"launch\"}");
 
         // the debug process connects to the debug adapter in the background, as it does outside tests
         PlatformTestUtil.withSystemProperty("intellij.progress.task.ignoreHeadless", "true", () ->
                 ExecutionEnvironmentBuilder.create(getProject(), DefaultDebugExecutor.getDebugExecutorInstance(), configuration)
                         .buildAndExecute());
+    }
+
+    /**
+     * Returns the command that runs the given debug adapter of the tests with the Java of this test. Its class path
+     * holds only what the debug adapter needs, so that the command stays short.
+     */
+    private static @NotNull String javaCommand(@NotNull Class<?> adapter) {
+        String classPath = Stream.of(adapter, DSPLauncher.class, Launcher.class, DebugMessageJsonHandler.class, Gson.class)
+                .map(PathManager::getJarPathForClass)
+                .filter(Objects::nonNull)
+                .distinct()
+                .collect(Collectors.joining(File.pathSeparator));
+        return quote(javaExecutable()) + " -cp " + quote(classPath) + " " + adapter.getName();
     }
 
     private static boolean isStartFailure(@NotNull Notification notification) {

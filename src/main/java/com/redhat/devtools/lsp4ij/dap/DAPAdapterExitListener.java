@@ -22,7 +22,7 @@ import java.util.List;
 
 /**
  * Watches the process of a debug adapter, so that a debug adapter which ends by itself before it could start a debug
- * session, as one which can't start because {@code node} can't run, is reported with its exit code and the end of its
+ * session, as vscode-js-debug when its {@code node} starts but fails, is reported with its exit code and the end of its
  * error output (#2481): whether the process ended by itself, and not because it was asked to end, as the Stop button
  * of the debug session asks, and the last lines that it wrote to its error output.
  */
@@ -45,7 +45,8 @@ final class DAPAdapterExitListener implements ProcessListener {
     }
 
     /**
-     * Watches the given process of a debug adapter, from before it is started, so that none of its output is missed.
+     * Watches the given process of a debug adapter, from before the debug session tells its process handler that it
+     * has started ({@code startNotify}), from when its output is read, so that none of its output is missed.
      *
      * @param processHandler the process handler of the debug adapter.
      * @return the listener.
@@ -76,6 +77,16 @@ final class DAPAdapterExitListener implements ProcessListener {
         if (processHandler instanceof BaseProcessHandler<?> handler && handler.getProcess().isAlive()) {
             askedToEnd = true;
         }
+    }
+
+    /**
+     * Returns true if something asked the process of the debug adapter to end while it ran, as the Stop button of the
+     * debug session does.
+     *
+     * @return true if the process was asked to end, and false otherwise.
+     */
+    boolean isAskedToEnd() {
+        return askedToEnd;
     }
 
     /**

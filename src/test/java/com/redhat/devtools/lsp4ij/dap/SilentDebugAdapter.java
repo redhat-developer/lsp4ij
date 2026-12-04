@@ -13,8 +13,9 @@ package com.redhat.devtools.lsp4ij.dap;
 import java.io.IOException;
 
 /**
- * A debug adapter, run in a process of its own by {@link DAPAdapterExitsAtStartTest}, which reads the requests of the
- * client on its standard input and answers none of them, until it is ended: a debug session with it never starts.
+ * A debug adapter, run in a process of its own by {@link DAPAdapterExitsAtStartTest}, which never writes the line which
+ * the debug session waits for before it connects, so that the session never connects to it. It runs until it is ended,
+ * reading its standard input, which only its end closes.
  */
 public final class SilentDebugAdapter {
 
