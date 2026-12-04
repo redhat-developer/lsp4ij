@@ -85,6 +85,18 @@ final class DAPInstallerOutput {
     }
 
     /**
+     * Returns true if the installer printed nothing at the start of the debug session, as one without anything to
+     * check, which a debug adapter without an installer has.
+     *
+     * @return true if the installer printed nothing at the start of the debug session.
+     */
+    boolean isEmpty() {
+        synchronized (printed) {
+            return printed.isEmpty();
+        }
+    }
+
+    /**
      * Prints what the installer printed into the console of the given {@code Installer} tab.
      *
      * @param installerPanel the panel of the {@code Installer} tab.

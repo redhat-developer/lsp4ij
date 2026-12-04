@@ -1116,8 +1116,10 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
 
     /**
      * Fills the given builder of the "Installer" tab of a debug session, and returns its installer panel, which the
-     * caller disposes. Without an installer, and without what one printed at the start of the session, the tab says
-     * that the debug adapter has no installer, without the links which check or run one, and null is returned (#2480).
+     * caller disposes. Without an installer, and without anything that one printed at the start of the session, the tab
+     * says that the debug adapter has no installer, without the links which check or run one, and null is returned
+     * (#2480). The start of a session of a debug adapter without an installer records an output too, but an empty one:
+     * its installer has nothing to check, and prints nothing.
      *
      * @param builder                the builder of the tab.
      * @param installerConfiguration the JSON of the installer, or null.
@@ -1131,7 +1133,7 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
                                                             @NotNull CommandLineUpdater commandLineUpdater,
                                                             @NotNull Project project,
                                                             @Nullable DAPInstallerOutput installerOutput) {
-        if (StringUtils.isBlank(installerConfiguration) && installerOutput == null) {
+        if (StringUtils.isBlank(installerConfiguration) && (installerOutput == null || installerOutput.isEmpty())) {
             builder.addComponent(new JBLabel(DAPBundle.message("dap.installer.tab.no.installer")));
             builder.addComponentFillVertically(new JPanel(), 0);
             return null;
