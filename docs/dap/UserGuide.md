@@ -167,8 +167,9 @@ Next to the IntelliJ macros, LSP4IJ replaces placeholders of its own:
   `DAP server listening at: ${address}:${port}`: the client connects to the address and the port that the DAP server
   writes in their place (see the [Go Delve example](./user-defined-dap/go-delve.md)).
 - `${file}`, in the `DAP parameters (JSON)` of the `Configuration` tab: the `File` of that tab, the one to run or
-  debug. Without a `File`, as in VS Code, the file of the selected editor when the run starts. With neither, the run
-  fails before the debug adapter starts, instead of sending `${file}` as it is: open the file in an editor, or set the
+  debug. Without a `File`, as in VS Code, the file of the selected editor when the run starts, if that file is on
+  disk: a file that only the IDE has, as one inside an archive, doesn't count. With neither, the run fails before the
+  debug adapter starts, instead of sending `${file}` as it is: open the file, saved on disk, in an editor, or set the
   `File`.
 - `${workspaceFolder}`, in the `DAP parameters (JSON)`: the `Working directory` of the `Configuration` tab, and
   without one the project's directory. For a configuration created from a file, that is the project's directory, not
