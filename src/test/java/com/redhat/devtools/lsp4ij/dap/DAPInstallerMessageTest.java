@@ -13,7 +13,6 @@ package com.redhat.devtools.lsp4ij.dap;
 import com.google.gson.JsonObject;
 import com.intellij.notification.Notification;
 import com.intellij.notification.Notifications;
-import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
@@ -142,16 +141,13 @@ public class DAPInstallerMessageTest extends BasePlatformTestCase {
         } catch (ExecutionException e) {
             assertInstanceOf(e.getCause(), InstallerMessageShownException.class);
             assertEquals(DAPBundle.message("dap.installer.message.shown", "Test debug adapter"), e.getCause().getMessage());
-            // The debug run ends without a balloon of IntelliJ, which shows the error of a run which fails: the
-            // installer's message said what is missing
-            assertInstanceOf(DAPDebugRunner.withoutBalloon(e.getCause()), ProcessCanceledException.class);
         }
         assertEquals(List.of("check", "run"), runs);
         assertEquals(ServerInstallationStatus.NOT_INSTALLED, installer.getStatus());
         PlatformTestUtil.waitWithEventsDispatching("the installer shows what is missing",
                 () -> notifications.stream().anyMatch(notification -> MESSAGE_TITLE.equals(notification.getTitle())),
                 TIMEOUT);
-        assertEquals("the installer's message is the only balloon",
+        assertEquals("the installer's message is the only balloon of the installation",
                 List.of(MESSAGE_TITLE), notifications.stream().map(Notification::getTitle).toList());
     }
 

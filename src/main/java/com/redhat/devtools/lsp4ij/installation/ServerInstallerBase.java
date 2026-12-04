@@ -258,6 +258,7 @@ public abstract class ServerInstallerBase implements ServerInstaller {
                 } catch (InstallerMessageShownException e) {
                     // The installer showed what is missing, as Node.js for vscode-js-debug (#2481): the server isn't
                     // installed, and doesn't start until the user starts it again, which checks again, as after Not now
+                    LOGGER.info("The server isn't installed: " + e.getMessage());
                     synchronized (ServerInstallerBase.this) {
                         if (!isWithdrawn(installFuture)) {
                             updateStatus(ServerInstallationStatus.NOT_INSTALLED);
@@ -529,7 +530,8 @@ public abstract class ServerInstallerBase implements ServerInstaller {
      * whether to install the server is withdrawn while it waits for an answer, and the task of an installation which
      * runs is cancelled, which stops it at its next check of the cancellation; the task of the next installation waits
      * until it ended. It also forgets that the user answered
-     * Not now to that question, so that the next check of the installation at the start of the server asks again.
+     * Not now to that question, or that the installer said what is missing, so that the next check of the installation
+     * at the start of the server asks, or checks, again.
      */
     @Override
     public void reset() {
@@ -580,11 +582,13 @@ public abstract class ServerInstallerBase implements ServerInstaller {
 
     /**
      * Returns true if the user answered Not now to the question which asks whether to install the server, as its
-     * installer installs it into the user's environment outside LSP4IJ, since the last reset (#1958): the server isn't
-     * installed, and doesn't start until the user installs it, or starts it, which asks again, see
+     * installer installs it into the user's environment outside LSP4IJ (#1958), or if the run of the installer stopped
+     * at a message which says what is missing ({@link InstallerMessageShownException}, #2481), since the last reset: the
+     * server isn't installed, and doesn't start until the user installs it, or starts it, which checks again, see
      * {@link #askAgainIfDeclined()}.
      *
-     * @return true if the user answered Not now to the question which asks whether to install the server.
+     * @return true if the user answered Not now to the question which asks whether to install the server, or the
+     * installer said what is missing.
      */
     @ApiStatus.Internal
     public boolean isInstallationDeclined() {

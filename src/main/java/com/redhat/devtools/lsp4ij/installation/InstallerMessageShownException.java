@@ -10,14 +10,16 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.installation;
 
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 
 /**
- * The error of a server which isn't installed as the run of its installer failed at a {@code showMessage} task, which
- * showed the user what is missing, as Node.js for vscode-js-debug (#2481). The server doesn't start, and nothing else
- * needs to say why: the message of the installer did.
+ * The error of a debug adapter which isn't installed as the run of its installer failed at a {@code showMessage} task
+ * without actions, which showed the user what is missing, as Node.js for vscode-js-debug (#2481). The debug session
+ * doesn't start, and no balloon other than the message of the installer needs to say why.
  */
-public class InstallerMessageShownException extends ServerNotInstalledException {
+@ApiStatus.Internal
+public final class InstallerMessageShownException extends ServerNotInstalledException {
 
     /**
      * Creates the error of a server whose installer showed what is missing.
