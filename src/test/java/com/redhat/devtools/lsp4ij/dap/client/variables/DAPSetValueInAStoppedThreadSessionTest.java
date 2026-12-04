@@ -187,8 +187,9 @@ public class DAPSetValueInAStoppedThreadSessionTest extends HeavyPlatformTestCas
         // DAP server may give the references of the new stop, the same numbers, to other values
         var earlierStop = session.getSuspendContext();
         server.stop(WORKER, true);
-        PlatformTestUtil.waitWithEventsDispatching("the session is suspended where the worker stopped", () ->
-                session.getSuspendContext() != earlierStop && currentFrameId() == WORKER_FRAME, BOUND_SECONDS);
+        PlatformTestUtil.waitWithEventsDispatching(() -> "the session is suspended where the worker stopped; "
+                        + describeSuspension(),
+                () -> session.getSuspendContext() != earlierStop && isSuspendedAt(WORKER_FRAME), BOUND_SECONDS);
 
         assertEquals(DAPBundle.message("dap.variables.setValue.stale"), setValue(answer, "42"));
         assertEquals(DAPBundle.message("dap.variables.setValue.stale"), setValue(count, "6"));
@@ -261,6 +262,41 @@ public class DAPSetValueInAStoppedThreadSessionTest extends HeavyPlatformTestCas
 
     private int currentFrameId() {
         return session.getCurrentStackFrame() instanceof DAPStackFrame frame ? frame.getFrameId() : -1;
+    }
+
+    /**
+     * Returns the frame of the stop where the session is suspended: the top frame of the active stack of its suspend
+     * context, which suspends the session there, rather than its current frame, which IntelliJ's Frames view can set
+     * meanwhile, on the EDT, to a frame of the stop before, as the session doesn't check that the frame is one of its
+     * stop (XDebugSessionImpl.setCurrentStackFrame).
+     */
+    private int stopFrameId() {
+        var context = session.getSuspendContext();
+        var stack = context != null ? context.getActiveExecutionStack() : null;
+        return stack != null && stack.getTopFrame() instanceof DAPStackFrame frame ? frame.getFrameId() : -1;
+    }
+
+    /**
+     * Returns whether the session is suspended at the stop whose top frame is the given one ({@link #stopFrameId()}).
+     * Not its current frame, which the Frames view can leave at a frame of the stop before (#2460): the 'continued'
+     * event of a thread makes IntelliJ build the views of the stop again, and the Frames view can select a frame of that
+     * stop once the session has made the top frame of the next stop its current frame.
+     */
+    private boolean isSuspendedAt(int frameId) {
+        return session.isSuspended() && stopFrameId() == frameId;
+    }
+
+    /**
+     * Describes where the session is, for the message of a wait which fails: whether it is suspended, the top frame of
+     * the stop where it is, and its current frame.
+     */
+    private @NotNull String describeSuspension() {
+        return "the session is " + (session.isSuspended() ? "" : "not ") + "suspended, at a stop whose top frame is "
+                + frameName(stopFrameId()) + ", and its current frame is " + frameName(currentFrameId());
+    }
+
+    private static @NotNull String frameName(int frameId) {
+        return frameId != -1 ? "the frame " + frameId : "none";
     }
 
     /**

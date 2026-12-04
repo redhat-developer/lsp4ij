@@ -391,7 +391,9 @@ public class DAPReverseDebuggingSessionTest extends HeavyPlatformTestCase {
 
     /**
      * Starts debugging, attached to a new {@link ReversingServer}, with the debug adapter of the given id, or the
-     * default one, and waits for the program to stop.
+     * default one, and waits for the session to be suspended where the program first stopped, and for IntelliJ to have
+     * told the listeners of the session that it paused there, so that a listener which the test adds from then on
+     * isn't told of that pause.
      */
     private void debug(boolean supportsStepBack, boolean refusesReverseContinue, @Nullable String serverId) throws Exception {
         server = new ReversingServer(supportsStepBack, refusesReverseContinue);
@@ -410,12 +412,28 @@ public class DAPReverseDebuggingSessionTest extends HeavyPlatformTestCase {
         PlatformTestUtil.withSystemProperty("intellij.progress.task.ignoreHeadless", "true", () ->
                 ExecutionEnvironmentBuilder.create(getProject(), DefaultDebugExecutor.getDebugExecutorInstance(), configuration)
                         .buildAndExecute());
-        PlatformTestUtil.waitWithEventsDispatching("the program stops", () -> {
+        PlatformTestUtil.waitWithEventsDispatching("the session starts, and the DAP server is configured", () -> {
             // no session tab is selected in tests, so there is no current session
             var sessions = XDebuggerManager.getInstance(getProject()).getDebugSessions();
             session = sessions.length == 1 ? sessions[0] : null;
-            return session != null && session.isSuspended() && currentFrameId() == 1;
+            return session != null && server.configured;
         }, BOUND_SECONDS);
+        // IntelliJ tells the listeners of the session that it paused only after the session shows the stop, on the
+        // thread which suspended it: a listener which a test adds once the stop shows may still be told of it, as of a
+        // newer pause. So the program first stops once a listener of the session is there, and the test goes on once
+        // IntelliJ has told it: a listener added from then on isn't told of that pause
+        var firstPause = new CompletableFuture<Void>();
+        session.addSessionListener(new XDebugSessionListener() {
+            @Override
+            public void sessionPaused() {
+                firstPause.complete(null);
+            }
+        }, getTestRootDisposable());
+        server.stop(StoppedEventArgumentsReason.PAUSE);
+        PlatformTestUtil.waitWithEventsDispatching(() -> "the program stops, the session is suspended where it stopped, "
+                        + "in the frame 1, and IntelliJ has told the listeners of the session that it paused there; "
+                        + "IntelliJ has " + (firstPause.isDone() ? "" : "not ") + "told them, and " + describeSuspension(),
+                () -> firstPause.isDone() && isSuspendedAt(1), BOUND_SECONDS);
     }
 
     /**
@@ -446,8 +464,33 @@ public class DAPReverseDebuggingSessionTest extends HeavyPlatformTestCase {
      * Waits until the session is suspended in the frame of the given stop of the program, counted from 1.
      */
     private void waitUntilStoppedAt(int stop, @NotNull String where) {
-        PlatformTestUtil.waitWithEventsDispatching("the session is suspended " + where + ", in the frame " + stop,
-                () -> session.isSuspended() && currentFrameId() == stop, BOUND_SECONDS);
+        PlatformTestUtil.waitWithEventsDispatching(() -> "the session is suspended " + where + ", in the frame " + stop
+                + "; " + describeSuspension(), () -> isSuspendedAt(stop), BOUND_SECONDS);
+    }
+
+    /**
+     * Returns whether the session is suspended at the given stop of the program, counted from 1: at the stop whose top
+     * frame is the frame of that stop ({@link #stopFrameId()}). Not its current frame, which the Frames view can leave
+     * at a frame of the stop before (#2460): the Frames view selects that frame on the EDT, and when it does so once the
+     * session has made the top frame of the next stop its current frame, but before the session tells the Frames view
+     * that it paused there, the Frames view takes the stack of the stop before as the one to show
+     * (XFramesView.processSessionEvent), and doesn't select the top frame of the next stop.
+     */
+    private boolean isSuspendedAt(int stop) {
+        return session.isSuspended() && stopFrameId() == stop;
+    }
+
+    /**
+     * Describes where the session is, for the message of a wait which fails: whether it is suspended, the top frame of
+     * the stop where it is, and its current frame.
+     */
+    private @NotNull String describeSuspension() {
+        return "the session is " + (session.isSuspended() ? "" : "not ") + "suspended, at a stop whose top frame is "
+                + frameName(stopFrameId()) + ", and its current frame is " + frameName(currentFrameId());
+    }
+
+    private static @NotNull String frameName(int frameId) {
+        return frameId != -1 ? "the frame " + frameId : "none";
     }
 
     /**
@@ -485,9 +528,10 @@ public class DAPReverseDebuggingSessionTest extends HeavyPlatformTestCase {
     }
 
     /**
-     * A DAP server of a program with one thread, which the test stops. At its n-th stop, counted from 1, the thread is
-     * in the frame n. It supports single thread execution requests, and, when asked to, announces that it supports
-     * stepping back once the configuration is done, as CodeLLDB and Delve announce it once the program runs on rr.
+     * A DAP server of a program with one thread, which the test stops, first once the configuration is done. At its
+     * n-th stop, counted from 1, the thread is in the frame n. It supports single thread execution requests, and, when
+     * asked to, announces that it supports stepping back once the configuration is done, as CodeLLDB and Delve announce
+     * it once the program runs on rr.
      */
     private static class ReversingServer implements IDebugProtocolServer {
 
@@ -500,6 +544,9 @@ public class DAPReverseDebuggingSessionTest extends HeavyPlatformTestCase {
         // The answers to Reverse Continue which the DAP server holds, in the order of the requests
         private final LinkedBlockingQueue<CompletableFuture<Void>> heldAnswers = new LinkedBlockingQueue<>();
         private volatile IDebugProtocolClient client;
+        // Set once the configuration is done, and the DAP server announced that it supports stepping back if it does:
+        // the program first stops when the test says
+        private volatile boolean configured;
         // Set by the test: the DAP server answers Reverse Continue only when the test says so (answer())
         volatile boolean holdsAnswers;
         // Set by the test: the DAP server sends the 'stopped' event of Reverse Continue before it answers, which DAP
@@ -578,7 +625,7 @@ public class DAPReverseDebuggingSessionTest extends HeavyPlatformTestCase {
                     event.setCapabilities(capabilities);
                     client.capabilities(event);
                 }
-                stop(StoppedEventArgumentsReason.PAUSE);
+                configured = true;
             });
         }
 

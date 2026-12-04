@@ -12,6 +12,7 @@ package com.redhat.devtools.lsp4ij.internal.capabilities;
 
 import org.eclipse.lsp4j.ClientCapabilities;
 import org.eclipse.lsp4j.CodeActionKind;
+import org.eclipse.lsp4j.CodeActionTag;
 import org.eclipse.lsp4j.CompletionItemKind;
 import org.eclipse.lsp4j.CompletionItemTag;
 import org.eclipse.lsp4j.PrepareSupportDefaultBehavior;
@@ -69,6 +70,11 @@ class ClientCapabilitiesFactoryTest {
     }
 
     @Test
+    void theApplyKindOfACompletionListIsAnnounced() {
+        assertTrue(CAPABILITIES.getTextDocument().getCompletion().getCompletionList().getApplyKindSupport());
+    }
+
+    @Test
     void theContextOfSignatureHelpIsAnnounced() {
         assertTrue(CAPABILITIES.getTextDocument().getSignatureHelp().getContextSupport());
     }
@@ -90,6 +96,11 @@ class ClientCapabilitiesFactoryTest {
     }
 
     @Test
+    void relativePatternsOfDocumentFiltersAreAnnounced() {
+        assertTrue(CAPABILITIES.getTextDocument().getFilters().getRelativePatternSupport());
+    }
+
+    @Test
     void theResolveOfTheCommandOfACodeLensIsAnnounced() {
         assertEquals(List.of("command"),
                 CAPABILITIES.getTextDocument().getCodeLens().getResolveSupport().getProperties());
@@ -103,5 +114,21 @@ class ClientCapabilitiesFactoryTest {
                 .getCodeActionKind()
                 .getValueSet();
         assertTrue(kinds.contains(CodeActionKind.RefactorMove));
+    }
+
+    @Test
+    void theDocumentationOfCodeActionKindsIsAnnounced() {
+        assertTrue(CAPABILITIES.getTextDocument().getCodeAction().getDocumentationSupport());
+    }
+
+    @Test
+    void theLLMGeneratedTagOfCodeActionsIsAnnounced() {
+        assertEquals(List.of(CodeActionTag.LLMGenerated),
+                CAPABILITIES.getTextDocument().getCodeAction().getTagSupport().getValueSet());
+    }
+
+    @Test
+    void markupMessagesInDiagnosticsAreAnnounced() {
+        assertTrue(CAPABILITIES.getTextDocument().getDiagnostic().getMarkupMessageSupport());
     }
 }

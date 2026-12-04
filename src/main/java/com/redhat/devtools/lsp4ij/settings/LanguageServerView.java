@@ -214,7 +214,7 @@ public class LanguageServerView implements Disposable {
     }
 
     private boolean isProjectScopeModified(LanguageServerSettings.LanguageServerDefinitionSettings settings) {
-        if (isDebugPortAndSuspendModified(settings)) {
+        if (isDebugPortAndSuspendModified(settings) || isProjectConfigurationModified(settings)) {
             return true;
         }
         if (settings == null) {
@@ -246,6 +246,28 @@ public class LanguageServerView implements Disposable {
         }
         return !(isEquals(this.getDebugPort(), settings.getDebugPort())
                 && this.isDebugSuspend() == settings.isDebugSuspend());
+    }
+
+    /**
+     * Returns true if the configuration of the project differs from the given settings, an empty one and none being
+     * the same. A page without its editor, as the page of the default project, is never modified by it.
+     *
+     * @param settings the project settings of the language server, or null if it has none.
+     * @return true if the configuration of the project differs from the given settings and false otherwise.
+     */
+    private boolean isProjectConfigurationModified(@Nullable LanguageServerSettings.LanguageServerDefinitionSettings settings) {
+        if (languageServerPanel.getProjectConfigurationContent() == null) {
+            return false;
+        }
+        return !Objects.equals(getProjectConfigurationContent(),
+                toProjectConfigurationContent(settings != null ? settings.getConfigurationContent() : null));
+    }
+
+    /**
+     * Returns the given configuration of a project, or null if it is empty: an empty configuration is none.
+     */
+    private static @Nullable String toProjectConfigurationContent(@Nullable String content) {
+        return StringUtils.isBlank(content) ? null : content;
     }
 
     /**
@@ -298,6 +320,7 @@ public class LanguageServerView implements Disposable {
         final ServerTrace serverTrace = projectSettings != null && projectSettings.getServerTrace() != null ? projectSettings.getServerTrace() : ServerTrace.off;
         this.setReportErrorKind(errorReportingKind);
         this.setServerTrace(serverTrace);
+        this.setProjectConfigurationContent(projectSettings != null ? projectSettings.getConfigurationContent() : null);
 
         GlobalLanguageServerSettings.LanguageServerDefinitionSettings globalSettings = GlobalLanguageServerSettings.getInstance()
                 .getLanguageServerSettings(languageServerId);
@@ -466,17 +489,20 @@ public class LanguageServerView implements Disposable {
         ProjectLanguageServerSettings.LanguageServerDefinitionSettings projectSettings = new ProjectLanguageServerSettings.LanguageServerDefinitionSettings();
         projectSettings.setServerTrace(getServerTrace());
         projectSettings.setErrorReportingKind(getReportErrorKind());
+        var storedSettings = ProjectLanguageServerSettings.getInstance(project)
+                .getLanguageServerSettings(languageServerId);
         if (isShowDebugPortAndSuspend()) {
             projectSettings.setDebugPort(getDebugPort());
             projectSettings.setDebugSuspend(isDebugSuspend());
-        } else {
+        } else if (storedSettings != null) {
             // The page doesn't show them, so it keeps what is stored
-            var storedSettings = ProjectLanguageServerSettings.getInstance(project)
-                    .getLanguageServerSettings(languageServerId);
-            if (storedSettings != null) {
-                projectSettings.setDebugPort(storedSettings.getDebugPort());
-                projectSettings.setDebugSuspend(storedSettings.isDebugSuspend());
-            }
+            projectSettings.setDebugPort(storedSettings.getDebugPort());
+            projectSettings.setDebugSuspend(storedSettings.isDebugSuspend());
+        }
+        // The configuration of the project: an empty one clears it, and a page without its editor, as the page of the
+        // default project, keeps it with null
+        if (languageServerPanel.getProjectConfigurationContent() != null) {
+            projectSettings.setConfigurationContent(Objects.requireNonNullElse(getProjectConfigurationContent(), ""));
         }
 
         // Update contribute settings
@@ -529,7 +555,7 @@ public class LanguageServerView implements Disposable {
                     // Settings has changed, fire the event
                     ProjectLanguageServerSettings
                             .getInstance(project)
-                            .handleChanged(projectSettingsChangedEvent);
+                            .handleChanged(withoutConfigurationToldBy(projectSettingsChangedEvent, globalSettingsChangedEvent));
                 }
                 if (globalSettingsChangedEvent != null) {
                     // Settings has changed, fire the event
@@ -545,6 +571,36 @@ public class LanguageServerView implements Disposable {
                 applyEnablement(true, enabledInAllProjects, enabledInThisProject);
             }
         }
+    }
+
+    /**
+     * Returns the given event of the settings of the project, without its change of the configuration if the given
+     * event of the settings of all projects tells it: the language servers of this project listen to both, and the
+     * settings which they are sent merge both configurations, so that they are sent once.
+     *
+     * @param projectEvent the event of the settings of the project.
+     * @param globalEvent  the event of the settings of all projects, or null if they didn't change.
+     * @return the event of the settings of the project to fire.
+     */
+    private static @NotNull LanguageServerSettingsListener.LanguageServerSettingsChangedEvent withoutConfigurationToldBy(
+            @NotNull LanguageServerSettingsListener.LanguageServerSettingsChangedEvent projectEvent,
+            @Nullable LanguageServerSettingsListener.LanguageServerSettingsChangedEvent globalEvent) {
+        if (!projectEvent.configurationContentChanged() || globalEvent == null
+                || !(globalEvent.configurationContentChanged() || globalEvent.expandConfigurationChanged())) {
+            return projectEvent;
+        }
+        return new LanguageServerSettingsListener.LanguageServerSettingsChangedEvent(projectEvent.languageServerId(),
+                projectEvent.settings(),
+                false,
+                projectEvent.expandConfigurationChanged(),
+                projectEvent.configurationSchemaContentChanged(),
+                projectEvent.initializationOptionsContentChanged(),
+                projectEvent.experimentalContentChanged(),
+                projectEvent.debugPortChanged(),
+                projectEvent.debugSuspendChanged(),
+                projectEvent.errorReportingKindChanged(),
+                projectEvent.serverTraceChanged(),
+                projectEvent.workspaceFolderStrategyConfigurationChanged());
     }
 
     /**
@@ -684,6 +740,8 @@ public class LanguageServerView implements Disposable {
 
         // Configuration tab configuration
         configuration.setShowServerConfiguration(settingsContributor != null && settingsContributor.getServerConfigurationContributor() != null);
+        // "Settings for New Projects" edit the default project, which has no configuration of its own
+        configuration.setShowProjectConfiguration(!project.isDefault());
         configuration.setShowServerInitializationOptions(settingsContributor != null && settingsContributor.getServerInitializationOptionsContributor() != null);
         configuration.setShowServerExperimental(settingsContributor != null && settingsContributor.getServerExperimentalContributor() != null);
         configuration.setShowClientConfiguration(isUserDefined);
@@ -862,6 +920,27 @@ public class LanguageServerView implements Disposable {
 
     public void setConfigurationContent(@Nullable String configurationContent) {
         languageServerPanel.setConfigurationContent(configurationContent);
+    }
+
+    /**
+     * Returns the configuration of the language server for this project, which is merged over the configuration of all
+     * projects, as the Configuration tab shows it. Apply saves it in the settings of the project,
+     * {@code .idea/LanguageServersSettings.xml}, which a team that commits {@code .idea} shares.
+     *
+     * @return the configuration of this project, or null if it is empty or if the page doesn't show it: the page of the
+     * default project, or of a language server without a configuration.
+     */
+    public @Nullable String getProjectConfigurationContent() {
+        return toProjectConfigurationContent(languageServerPanel.getProjectConfigurationContent());
+    }
+
+    /**
+     * Shows the configuration of the language server for this project in the Configuration tab, if the page shows it.
+     *
+     * @param projectConfigurationContent the configuration of this project, or null if it has none.
+     */
+    public void setProjectConfigurationContent(@Nullable String projectConfigurationContent) {
+        languageServerPanel.setProjectConfigurationContent(projectConfigurationContent);
     }
 
     public boolean isExpandConfiguration() {

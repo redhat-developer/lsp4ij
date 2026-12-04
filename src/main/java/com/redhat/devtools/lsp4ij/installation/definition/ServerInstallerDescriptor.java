@@ -32,6 +32,36 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public class ServerInstallerDescriptor {
 
+    /**
+     * Where an installer installs its server, as the {@code scope} of its {@code installer.json} says (#1958).
+     */
+    public enum Scope {
+
+        /**
+         * The installer installs its server for LSP4IJ alone, as into {@code ~/.lsp4ij}: it runs without asking. This
+         * is the scope of an installer without {@code scope}, or with {@code "scope": "lsp4ij"}.
+         */
+        LSP4IJ,
+
+        /**
+         * The installer installs its server into the user's environment outside LSP4IJ, as {@code go install},
+         * {@code gem install} or {@code pip install} do: LSP4IJ asks the user before it runs it by itself. This is the
+         * scope of an installer with {@code "scope": "global"}, or with a scope that LSP4IJ doesn't know, which it
+         * treats as the one which asks.
+         */
+        GLOBAL;
+
+        /**
+         * Returns the scope which the given value of the {@code scope} of an {@code installer.json} says.
+         *
+         * @param scope the value of {@code scope}, or null when the installer has none.
+         * @return {@link #LSP4IJ} for no value or {@code "lsp4ij"}, and {@link #GLOBAL} otherwise.
+         */
+        public static @NotNull Scope of(@Nullable String scope) {
+            return scope == null || "lsp4ij".equalsIgnoreCase(scope.trim()) ? LSP4IJ : GLOBAL;
+        }
+    }
+
     private final @NotNull String name;
     private final boolean executeOnStartServer;
     private final @NotNull InstallerTaskRegistry installerTaskRegistry;
@@ -39,6 +69,7 @@ public class ServerInstallerDescriptor {
     private @Nullable InstallerTask check;
     private @Nullable InstallerTask run;
     private @Nullable String minLsp4ijVersion;
+    private @NotNull Scope scope = Scope.LSP4IJ;
     // Whether the start of a server reported that this installer needs a newer LSP4IJ
     private final AtomicBoolean newerLsp4ijReported = new AtomicBoolean();
 
@@ -99,6 +130,26 @@ public class ServerInstallerDescriptor {
 
     public void setMinLsp4ijVersion(@Nullable String minLsp4ijVersion) {
         this.minLsp4ijVersion = minLsp4ijVersion;
+    }
+
+    /**
+     * Returns where the installer installs its server, as the {@code scope} of the {@code installer.json} says:
+     * {@link Scope#GLOBAL} when it installs into the user's environment outside LSP4IJ, so that LSP4IJ asks the user
+     * before it runs it by itself (#1958), and {@link Scope#LSP4IJ} otherwise.
+     *
+     * @return where the installer installs its server.
+     */
+    public @NotNull Scope getScope() {
+        return scope;
+    }
+
+    /**
+     * Sets where the installer installs its server.
+     *
+     * @param scope where the installer installs its server.
+     */
+    public void setScope(@NotNull Scope scope) {
+        this.scope = scope;
     }
 
     /**

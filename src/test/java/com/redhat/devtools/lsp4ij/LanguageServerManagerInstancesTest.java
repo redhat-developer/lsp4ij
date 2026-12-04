@@ -186,6 +186,23 @@ public class LanguageServerManagerInstancesTest extends LSPCodeInsightFixtureTes
         }
     }
 
+    public void testTheStartedLanguageServersOfTheIdAreTheInstancesThatRunTheOldestFirst() throws Exception {
+        var a = serverOf(file("a/one.instances"));
+        var b = serverOf(file("b/one.instances"));
+        var c = serverOf(file("c/one.instances"));
+        stop(b);
+
+        var servers = manager.getStartedLanguageServers(ID);
+
+        assertEquals(List.of(a, c), servers.stream().map(LanguageServerItem::getServerWrapper).toList());
+        for (var server : servers) {
+            assertNotNull(server.getServer());
+        }
+        // The stopped instance isn't started again, and no instance is created
+        assertEquals(ServerStatus.stopped, b.getServerStatus());
+        assertEquals(List.of(a, b, c), instances());
+    }
+
     public void testStartWithARootStartsOnlyThatInstance() throws Exception {
         var a = serverOf(file("a/one.instances"));
         var b = serverOf(file("b/one.instances"));
@@ -512,7 +529,7 @@ public class LanguageServerManagerInstancesTest extends LSPCodeInsightFixtureTes
 
         move(file, myFixture.getTempDirFixture().findOrCreateDir("b"));
 
-        var instance = waitForTheInstanceConnectedTo(file);
+        var instance = waitForTheInstanceConnectedTo(file, rootOf("b"));
         assertEquals("b", instance.getInstanceRoot().getName());
         assertFalse(a.isConnectedTo(a.toUri(file)));
     }
@@ -523,7 +540,7 @@ public class LanguageServerManagerInstancesTest extends LSPCodeInsightFixtureTes
 
         move(file, myFixture.getTempDirFixture().findOrCreateDir("b"));
 
-        assertEquals("b", waitForTheInstanceConnectedTo(file).getInstanceRoot().getName());
+        assertEquals("b", waitForTheInstanceConnectedTo(file, rootOf("b")).getInstanceRoot().getName());
         // As when the last editor of its last document closes
         waitForStatus(a, ServerStatus.stopped);
     }
@@ -632,7 +649,7 @@ public class LanguageServerManagerInstancesTest extends LSPCodeInsightFixtureTes
         // The installer of b starts the definition once its check ends, as LanguageServerInstallerBase does
         endCheck(checkOf("b"));
 
-        assertEquals("b", waitForTheInstanceConnectedTo(inB.getVirtualFile()).getInstanceRoot().getName());
+        assertEquals("b", waitForTheInstanceConnectedTo(inB.getVirtualFile(), rootOf("b")).getInstanceRoot().getName());
         dispatchAll();
         assertFalse("The instance of c must not start before its installer has checked the installation",
                 c.getServerStatus() == ServerStatus.starting || c.getServerStatus() == ServerStatus.started);
@@ -647,7 +664,7 @@ public class LanguageServerManagerInstancesTest extends LSPCodeInsightFixtureTes
 
         endCheck(checkOfC);
 
-        assertSame(c, waitForTheInstanceConnectedTo(inC.getVirtualFile()));
+        assertSame(c, waitForTheInstanceConnectedTo(inC.getVirtualFile(), rootOf("c")));
         assertEquals("Each installer must check the installation once", 2, definition.checks.size());
     }
 
@@ -659,7 +676,7 @@ public class LanguageServerManagerInstancesTest extends LSPCodeInsightFixtureTes
 
         move(file, myFixture.getTempDirFixture().findOrCreateDir("b"));
 
-        assertEquals("b", waitForTheInstanceConnectedTo(file).getInstanceRoot().getName());
+        assertEquals("b", waitForTheInstanceConnectedTo(file, rootOf("b")).getInstanceRoot().getName());
         assertFalse(a.isConnectedTo(a.toUri(file)));
     }
 
@@ -730,7 +747,7 @@ public class LanguageServerManagerInstancesTest extends LSPCodeInsightFixtureTes
             move(file, bDirectory);
 
             PlatformTestUtil.waitWithEventsDispatching("The file must move again", () -> cDirectory.equals(file.getParent()), TIMEOUT);
-            var instance = waitForTheInstanceConnectedTo(file);
+            var instance = waitForTheInstanceConnectedTo(file, rootOf("c"));
             assertEquals("c", instance.getInstanceRoot().getName());
             // A request without a file, as for the workspace symbols, would start an instance that stays for the
             // place that the file left before it was connected
@@ -785,7 +802,7 @@ public class LanguageServerManagerInstancesTest extends LSPCodeInsightFixtureTes
 
         move(file.getParent(), myFixture.getTempDirFixture().findOrCreateDir("y"));
 
-        var instance = waitForTheInstanceConnectedTo(file);
+        var instance = waitForTheInstanceConnectedTo(file, rootOf("y/a"));
         assertNotSame(old, instance);
         assertFalse(oldRoot.equals(instance.getInstanceRoot().getUri()));
         assertEquals(rootOf("y/a").getUri(), instance.getInstanceRoot().getUri());
@@ -845,7 +862,7 @@ public class LanguageServerManagerInstancesTest extends LSPCodeInsightFixtureTes
                 new Diagnostic(new Range(new Position(0, 0), new Position(0, 4)), "again from a"))));
 
         waitFor(moved);
-        assertEquals("b", waitForTheInstanceConnectedTo(file).getInstanceRoot().getName());
+        assertEquals("b", waitForTheInstanceConnectedTo(file, rootOf("b")).getInstanceRoot().getName());
         PlatformTestUtil.waitWithEventsDispatching("The diagnostics of instance b must be shown",
                 () -> shownDiagnostics(file).contains("from b"), TIMEOUT);
         dispatchAll();
@@ -896,7 +913,7 @@ public class LanguageServerManagerInstancesTest extends LSPCodeInsightFixtureTes
         EdtTestUtil.runInEdtAndWait(() -> WriteCommandAction.writeCommandAction(myFixture.getProject())
                 .run(() -> file.rename(this, "renamed.instances")));
 
-        assertSame(a, waitForTheInstanceConnectedTo(file));
+        assertSame(a, waitForTheInstanceConnectedTo(file, rootOf("a")));
     }
 
     /**
@@ -973,12 +990,29 @@ public class LanguageServerManagerInstancesTest extends LSPCodeInsightFixtureTes
         return null;
     }
 
-    private @NotNull LanguageServerWrapper waitForTheInstanceConnectedTo(@NotNull VirtualFile file) {
-        PlatformTestUtil.waitWithEventsDispatching("The moved file must be connected to an instance",
-                () -> instanceConnectedTo(file) != null, TIMEOUT);
+    /**
+     * Waits until the given file is connected to the instance of the given root, and to no other instance, and returns
+     * that instance. During a move, the instance that the file leaves keeps it, at its new URI, until the instance of its
+     * new place has it (#2095): a wait for any instance connected to the file can find that one.
+     */
+    private @NotNull LanguageServerWrapper waitForTheInstanceConnectedTo(@NotNull VirtualFile file,
+                                                                         @NotNull WorkspaceFolder root) {
+        PlatformTestUtil.waitWithEventsDispatching(() -> "The moved file must be connected to the instance of "
+                        + root.getUri() + " only, but the instances which have it are those of " + rootsConnectedTo(file),
+                () -> rootsConnectedTo(file).equals(List.of(root.getUri())), TIMEOUT);
         var instance = instanceConnectedTo(file);
         assertNotNull(instance);
         return instance;
+    }
+
+    /**
+     * Returns the URIs of the roots of the instances which the given file is connected to.
+     */
+    private @NotNull List<String> rootsConnectedTo(@NotNull VirtualFile file) {
+        return instances().stream()
+                .filter(instance -> instance.isConnectedTo(instance.toUri(file)))
+                .map(instance -> instance.getInstanceRoot() != null ? instance.getInstanceRoot().getUri() : "no root")
+                .toList();
     }
 
     /**

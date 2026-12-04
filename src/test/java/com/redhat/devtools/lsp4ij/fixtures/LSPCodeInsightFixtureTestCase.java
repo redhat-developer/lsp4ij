@@ -14,6 +14,7 @@ import com.intellij.codeInsight.daemon.DaemonCodeAnalyzer;
 import com.intellij.codeInsight.daemon.impl.DaemonCodeAnalyzerImpl;
 import com.intellij.openapi.project.Project;
 import com.intellij.psi.PsiFile;
+import com.intellij.testFramework.IndexingTestUtil;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.UsefulTestCase;
 import com.intellij.testFramework.fixtures.IdeaProjectTestFixture;
@@ -22,6 +23,7 @@ import com.intellij.testFramework.fixtures.TestFixtureBuilder;
 import com.redhat.devtools.lsp4ij.LanguageServerItem;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
+import com.redhat.devtools.lsp4ij.client.indexing.ProjectIndexingManager;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServer;
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServerDefinition;
@@ -50,6 +52,12 @@ public abstract class LSPCodeInsightFixtureTestCase extends UsefulTestCase {
      * to the mock language server once it has started, or the daemon.
      */
     protected static final int IN_MEMORY_TIMEOUT_SECONDS = 10;
+
+    /**
+     * The bound, in seconds, of a wait for the IDE to end the indexing of the files of a test, which a slow headless
+     * runner may still do once a language server has started.
+     */
+    protected static final int INDEXING_TIMEOUT_SECONDS = 30;
 
     private final String[] fileNamePatterns;
     private String languageId;
@@ -148,6 +156,20 @@ public abstract class LSPCodeInsightFixtureTestCase extends UsefulTestCase {
             throw new AssertionError("The wait for the start of the language servers of " + pathOf(file)
                     + " was interrupted", e);
         }
+    }
+
+    /**
+     * Waits until the IDE indexes no project, as LSP4IJ sees it. While any open project indexes
+     * ({@link ProjectIndexingManager#isIndexingAll()}), features such as the Structure view, the breadcrumbs and the
+     * folding give nothing, and a slow machine may still index the file of a test once its language server has
+     * started.
+     *
+     * @param project the project of the test.
+     */
+    protected static void waitUntilIndexingEnds(@NotNull Project project) {
+        IndexingTestUtil.waitUntilIndexesAreReady(project);
+        PlatformTestUtil.waitWithEventsDispatching("the IDE must stop indexing",
+                () -> !ProjectIndexingManager.isIndexingAll(), INDEXING_TIMEOUT_SECONDS);
     }
 
     private static @NotNull String pathOf(@NotNull PsiFile file) {

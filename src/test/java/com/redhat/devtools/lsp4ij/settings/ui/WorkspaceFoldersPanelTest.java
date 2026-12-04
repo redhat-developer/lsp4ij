@@ -8,7 +8,10 @@
 package com.redhat.devtools.lsp4ij.settings.ui;
 
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.project.BaseProjectDirectories;
+import com.intellij.openapi.project.BaseProjectDirectoriesListener;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.roots.ModuleRootManager;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.io.FileUtil;
 import com.intellij.openapi.vfs.LocalFileSystem;
@@ -35,7 +38,10 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -49,10 +55,26 @@ public class WorkspaceFoldersPanelTest extends BasePlatformTestCase {
     private static final int TIMEOUT = 60;
 
     private WorkspaceFoldersPanel panel;
+    /**
+     * The content roots that the test added, which the end of the test removes if the test hasn't, as when it failed
+     * before it could.
+     */
+    private final List<VirtualFile> contentRoots = new ArrayList<>();
+    /**
+     * The content roots that the test added which became base directories of the light project, whose removal IntelliJ
+     * tells the listeners of.
+     */
+    private final Set<VirtualFile> baseDirectoryRoots = ConcurrentHashMap.newKeySet();
+    /**
+     * The base directories whose removal IntelliJ told the listeners of.
+     */
+    private final Set<VirtualFile> removedBaseDirectories = ConcurrentHashMap.newKeySet();
 
     @Override
     protected void setUp() throws Exception {
         super.setUp();
+        getProject().getMessageBus().connect(getTestRootDisposable()).subscribe(BaseProjectDirectories.Companion.getTOPIC(),
+                (BaseProjectDirectoriesListener) (project, diff) -> removedBaseDirectories.addAll(diff.getRemoved()));
         panel = new WorkspaceFoldersPanel(getProject(), new ConfigurableWorkspaceFolderStrategy());
         waitForThePreview();
     }
@@ -61,9 +83,29 @@ public class WorkspaceFoldersPanelTest extends BasePlatformTestCase {
     protected void tearDown() throws Exception {
         try {
             Disposer.dispose(panel);
+            removeTheRoots();
         } finally {
             super.tearDown();
         }
+    }
+
+    /**
+     * Removes the content roots that the test added and are still there, and waits until IntelliJ has told the listeners
+     * of the base directories of the project that each of those roots which became a base directory is no longer one.
+     * The light project is kept for the next test, and IntelliJ computes its base directories from its content roots in
+     * the background: a change that it tells once the end of the test has disposed the light project temporarily fails,
+     * and IntelliJ then stops computing them for the rest of the JVM. A later test whose preview takes the base
+     * directories, as the root type PROJECT_BASE does, then has no folder for its root. A root that never became a base
+     * directory is removed without a wait, as IntelliJ tells nothing of it.
+     */
+    private void removeTheRoots() {
+        var remaining = Arrays.asList(ModuleRootManager.getInstance(getModule()).getContentRoots());
+        contentRoots.stream()
+                .filter(remaining::contains)
+                .forEach(root -> PsiTestUtil.removeContentEntry(getModule(), root));
+        PlatformTestUtil.waitWithEventsDispatching(() -> "IntelliJ must tell that the base directories of the project "
+                        + "no longer have " + baseDirectoryRoots + ", but it told so only of " + removedBaseDirectories,
+                () -> removedBaseDirectories.containsAll(baseDirectoryRoots), TIMEOUT);
     }
 
     public void testEachRootIsAnInstance() throws IOException {
@@ -399,10 +441,16 @@ public class WorkspaceFoldersPanelTest extends BasePlatformTestCase {
         return rows;
     }
 
+    /**
+     * Returns a new directory, which is a source root of the project, and which the test removes itself. The end of the
+     * test removes it if the test couldn't, as when this fails.
+     */
     private @NotNull VirtualFile localSourceRoot() throws IOException {
         var root = localFile(localDirectory());
         PsiTestUtil.addContentRoot(getModule(), root);
+        contentRoots.add(root);
         PsiTestUtil.addSourceRoot(getModule(), root);
+        waitUntilBaseDirectory(root);
         return root;
     }
 
@@ -413,8 +461,22 @@ public class WorkspaceFoldersPanelTest extends BasePlatformTestCase {
     private @NotNull VirtualFile localContentRoot() throws IOException {
         var root = localFile(localDirectory());
         PsiTestUtil.addContentRoot(getModule(), root);
-        Disposer.register(getTestRootDisposable(), () -> PsiTestUtil.removeContentEntry(getModule(), root));
+        contentRoots.add(root);
+        waitUntilBaseDirectory(root);
         return root;
+    }
+
+    /**
+     * Waits until the given content root is one of the base directories of the project, which the workspace folders of
+     * the root type PROJECT_BASE, the default, are: IntelliJ computes them from the content roots in the background, so a
+     * preview computed at once may not have the root yet. Once it is one, its removal is a change that IntelliJ tells
+     * ({@link #removeTheRoots()}).
+     */
+    private void waitUntilBaseDirectory(@NotNull VirtualFile root) {
+        PlatformTestUtil.waitWithEventsDispatching(() -> "the base directories of the project must have " + root.getPath()
+                        + ", not only " + BaseProjectDirectories.Companion.getBaseDirectories(getProject()),
+                () -> BaseProjectDirectories.Companion.getBaseDirectories(getProject()).contains(root), TIMEOUT);
+        baseDirectoryRoots.add(root);
     }
 
     private @NotNull VirtualFile localFileOutsideOfTheProject() throws IOException {

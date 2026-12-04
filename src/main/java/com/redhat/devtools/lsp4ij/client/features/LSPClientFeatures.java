@@ -14,8 +14,10 @@ import com.intellij.openapi.Disposable;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiFile;
+import com.redhat.devtools.lsp4ij.DocumentContentSynchronizer;
 import com.redhat.devtools.lsp4ij.LSPRequestConstants;
 import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
+import com.redhat.devtools.lsp4ij.OpenedDocument;
 import com.redhat.devtools.lsp4ij.ServerStatus;
 import com.redhat.devtools.lsp4ij.features.documentContent.DocumentContentFile;
 import com.redhat.devtools.lsp4ij.features.documentContent.DocumentContentProvider;
@@ -35,6 +37,10 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.net.URI;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.atomic.AtomicReference;
@@ -161,8 +167,10 @@ public class LSPClientFeatures implements Disposable, FileUriSupport {
             ServerInstallationStatus status;
             try {
                 status = check.getNow(null);
-            } catch (CompletionException e) {
-                // The installation failed: the language server stays off until it is installed
+            } catch (CompletionException | CancellationException e) {
+                // The installation failed, the user answered Not now to the question of an installer which installs
+                // into the user's environment, or a reset cancelled the installation, as a reinstall does (#1958): the
+                // language server stays off until it is installed
                 status = ServerInstallationStatus.NOT_INSTALLED;
             }
             if (status == ServerInstallationStatus.INSTALLED) {
@@ -480,6 +488,64 @@ public class LSPClientFeatures implements Disposable, FileUriSupport {
     @Nullable
     public final LanguageServer getLanguageServer() {
         return getServerWrapper().getLanguageServer();
+    }
+
+    /**
+     * Returns the document of the given file that is opened with this language server, and null if the file isn't
+     * opened with it. The file is mapped to its URI as the language server knows it, with
+     * {@link #getFileUri(VirtualFile)}, or the default URI when that gives none. This only looks the document up: it
+     * never opens or connects the file, and never starts the language server.
+     * <p>
+     * The {@link OpenedDocument#getSynchronizer() synchronizer} of the document sends its edits to the language server:
+     * a request of your own which must see the latest edit is sent once
+     * {@code getDidOpenFuture().thenCompose(server -> flushPendingChanges())} completes, see
+     * {@link DocumentContentSynchronizer#flushPendingChanges()}.
+     * </p>
+     *
+     * @param file the file.
+     * @return the document of the given file that is opened with this language server, and null otherwise.
+     */
+    @Nullable
+    public final OpenedDocument getOpenedDocument(@NotNull VirtualFile file) {
+        var serverWrapper = getServerWrapper();
+        return serverWrapper != null ? serverWrapper.getOpenedDocument(serverWrapper.toUri(file)) : null;
+    }
+
+    /**
+     * Returns the document of the given URI that is opened with this language server, and null if no document with
+     * that URI is opened with it. The URI must be the one that the language server knows the document by, as
+     * {@link #getFileUri(VirtualFile)} gives it. This only looks the document up: it never opens or connects a file,
+     * and never starts the language server.
+     *
+     * @param fileUri the URI of the document.
+     * @return the document of the given URI that is opened with this language server, and null otherwise.
+     * @see #getOpenedDocument(VirtualFile)
+     */
+    @Nullable
+    public final OpenedDocument getOpenedDocument(@NotNull URI fileUri) {
+        var serverWrapper = getServerWrapper();
+        return serverWrapper != null ? serverWrapper.getOpenedDocument(fileUri) : null;
+    }
+
+    /**
+     * Returns the documents that are opened with this language server.
+     * <p>
+     * The collection is a snapshot, taken when this is called, which can't be modified: it can be iterated while
+     * documents connect and disconnect, which doesn't change it. A document that connects later isn't in it, and a
+     * document in it can be closed meanwhile, which {@link #getOpenedDocument(VirtualFile)} then tells. A document
+     * whose {@link OpenedDocument#getSynchronizer() synchronizer} is null only keeps the diagnostics that the language
+     * server published for a file open in an editor, which isn't connected to it.
+     * </p>
+     *
+     * @return a snapshot of the documents that are opened with this language server.
+     */
+    @NotNull
+    public final Collection<OpenedDocument> getOpenedDocuments() {
+        var serverWrapper = getServerWrapper();
+        // The wrapper gives a copy of its documents
+        return serverWrapper != null
+                ? Collections.unmodifiableCollection(serverWrapper.getOpenedDocuments())
+                : List.of();
     }
 
     /**

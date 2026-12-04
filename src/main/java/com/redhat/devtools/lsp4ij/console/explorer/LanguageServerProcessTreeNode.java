@@ -237,6 +237,9 @@ public class LanguageServerProcessTreeNode extends DefaultMutableTreeNode {
                 yield AllIcons.Actions.Suspend;
             }
             case installed -> AllIcons.Actions.Install;
+            // Nothing runs: the language server waits to be installed, as when the user answered Not now to the
+            // question of its installer (#1958)
+            case not_installed -> AllIcons.General.Warning;
             default -> RUNNING_ICON;
         };
     }

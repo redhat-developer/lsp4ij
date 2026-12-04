@@ -10,8 +10,12 @@ package com.redhat.devtools.lsp4ij.features.semanticTokens.viewProvider;
 import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.psi.PsiElement;
 import com.intellij.psi.PsiFile;
+import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.util.ui.UIUtil;
+import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
+import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
+import com.redhat.devtools.lsp4ij.ServerStatus;
 import com.redhat.devtools.lsp4ij.fixtures.LSPSemanticTokensFileViewProviderFixtureTestCase;
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServer;
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServerDefinition;
@@ -26,6 +30,7 @@ import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.List;
+import java.util.stream.Stream;
 
 /**
  * Tests the text which {@link LSPSemanticTokenDocumentationProvider} gives to the Ctrl+hover hint. The hint passes it
@@ -123,7 +128,7 @@ public class LSPSemanticTokenDocumentationProviderTest extends LSPSemanticTokens
 
     public void testMarkdownAndPlainTextOfTwoLanguageServers() {
         PsiFile file = openFile();
-        addSecondServer(new Hover(new MarkupContent(MarkupKind.PLAINTEXT, "First line\nSecond line")));
+        addSecondServer(file, new Hover(new MarkupContent(MarkupKind.PLAINTEXT, "First line\nSecond line")));
 
         String hintText = getHintText(file, new Hover(new MarkupContent(MarkupKind.MARKDOWN, MARKDOWN_WITH_TABLE)));
 
@@ -136,7 +141,7 @@ public class LSPSemanticTokenDocumentationProviderTest extends LSPSemanticTokens
 
     public void testPlainTextOfTwoLanguageServers() {
         PsiFile file = openFile();
-        addSecondServer(new Hover(new MarkupContent(MarkupKind.PLAINTEXT, "Third line\nFourth line")));
+        addSecondServer(file, new Hover(new MarkupContent(MarkupKind.PLAINTEXT, "Third line\nFourth line")));
 
         String hintText = getHintText(file, new Hover(new MarkupContent(MarkupKind.PLAINTEXT, "First line\nSecond line")));
 
@@ -153,7 +158,7 @@ public class LSPSemanticTokenDocumentationProviderTest extends LSPSemanticTokens
         assertFalse(before, before.contains("Third line"));
 
         // The hover of the file at the same offset, unchanged, isn't given again once a language server is added (#2207)
-        addSecondServer(new Hover(new MarkupContent(MarkupKind.PLAINTEXT, "Third line\nFourth line")));
+        addSecondServer(file, new Hover(new MarkupContent(MarkupKind.PLAINTEXT, "Third line\nFourth line")));
 
         String body = UIUtil.getHtmlBody(getHintText(file, hover));
         assertTrue(body, body.contains("First line<br>Second line"));
@@ -169,10 +174,37 @@ public class LSPSemanticTokenDocumentationProviderTest extends LSPSemanticTokens
         assertEquals("First line<br>Second line", UIUtil.getHtmlBody(hintText));
     }
 
-    private void addSecondServer(@NotNull Hover hover) {
+    /**
+     * Adds a second language server for the open file, which answers with the given hover, and waits until it has
+     * started and has the file. Its start runs in the background: a hover asked before gets only the hover of the first
+     * language server.
+     */
+    private void addSecondServer(@NotNull PsiFile file, @NotNull Hover hover) {
         secondServer = new MockLanguageServerDefinition("second-server", false);
         secondServer.getServer().setHover(hover);
         registerSecondServer();
+        // As a feature of the file asks for its language servers, which starts the second one for it
+        LanguageServiceAccessor.getInstance(file.getProject()).getLanguageServers(file, null, null);
+        PlatformTestUtil.waitWithEventsDispatching(() -> "the second language server must start and have the file open: "
+                        + describeTheSecondServer(file), () -> theSecondServerHas(file), SERVER_START_TIMEOUT_SECONDS);
+    }
+
+    private boolean theSecondServerHas(@NotNull PsiFile file) {
+        return secondServerInstances().anyMatch(server -> server.getServerStatus() == ServerStatus.started
+                && server.isConnectedTo(server.toUri(file.getVirtualFile())));
+    }
+
+    private @NotNull String describeTheSecondServer(@NotNull PsiFile file) {
+        var states = secondServerInstances()
+                .map(server -> server.getServerStatus() + (server.isConnectedTo(server.toUri(file.getVirtualFile()))
+                        ? ", with the file" : ", without the file"))
+                .toList();
+        return states.isEmpty() ? "it has no instance" : String.join("; ", states);
+    }
+
+    private @NotNull Stream<LanguageServerWrapper> secondServerInstances() {
+        return LanguageServiceAccessor.getInstance(myFixture.getProject()).getStartedServers().stream()
+                .filter(server -> server.getServerDefinition() == secondServer);
     }
 
     /**
@@ -196,6 +228,8 @@ public class LSPSemanticTokenDocumentationProviderTest extends LSPSemanticTokens
     }
 
     private static @NotNull String getHintText(@NotNull PsiFile file, @NotNull Hover hover) {
+        // No hover is asked for while the IDE indexes, as after the registration of a language server
+        waitUntilIndexingEnds(file.getProject());
         MockLanguageServer.INSTANCE.setHover(hover);
         PsiElement element = file.findElementAt(TEST_FILE_BODY.indexOf("foo"));
         assertInstanceOf(element, LSPSemanticTokenPsiElement.class);

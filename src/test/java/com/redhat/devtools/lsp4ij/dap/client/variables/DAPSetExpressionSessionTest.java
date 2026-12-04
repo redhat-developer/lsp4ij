@@ -30,6 +30,7 @@ import com.intellij.xdebugger.evaluation.XDebuggerEvaluator;
 import com.intellij.xdebugger.frame.XCompositeNode;
 import com.intellij.xdebugger.frame.XDebuggerTreeNodeHyperlink;
 import com.intellij.xdebugger.frame.XFullValueEvaluator.XFullValueEvaluationCallback;
+import com.intellij.xdebugger.frame.XSuspendContext;
 import com.intellij.xdebugger.frame.XValue;
 import com.intellij.xdebugger.frame.XValueChildrenList;
 import com.intellij.xdebugger.frame.XValueContainer;
@@ -514,21 +515,54 @@ public class DAPSetExpressionSessionTest extends HeavyPlatformTestCase {
      */
     private void stopAgain() {
         var stopped = session.getSuspendContext();
-        var frame = session.getCurrentStackFrame();
+        var frame = stopFrame();
         server.stop();
-        // The session takes the new suspend context before it makes a frame of it the current one: until then, the
-        // current frame is still the one of the earlier stop, whose values are out of date
-        PlatformTestUtil.waitWithEventsDispatching("the program stops again", () ->
-                session.getSuspendContext() != stopped
-                        && session.getCurrentStackFrame() instanceof DAPStackFrame current && current != frame,
-                BOUND_SECONDS);
+        // The new stop has a suspend context of its own, whose top frame is a frame of its own, though the DAP server
+        // gives it the same id. Not the current frame, which the Frames view can leave at the frame of the earlier stop,
+        // whose values are out of date (#2460)
+        PlatformTestUtil.waitWithEventsDispatching(() -> "the program stops again; " + describeSuspension(stopped),
+                () -> {
+                    var top = stopFrame();
+                    return session.isSuspended() && session.getSuspendContext() != stopped && top != null && top != frame;
+                }, BOUND_SECONDS);
     }
 
     /**
-     * Returns the value of the given expression, evaluated in the stopped frame.
+     * Returns the frame of the stop where the session is suspended: the top frame of the active stack of its suspend
+     * context, which suspends the session there, rather than its current frame, which IntelliJ's Frames view can set
+     * meanwhile, on the EDT, to a frame of the stop before, as the session doesn't check that the frame is one of its
+     * stop (XDebugSessionImpl.setCurrentStackFrame).
+     */
+    private @Nullable DAPStackFrame stopFrame() {
+        var context = session.getSuspendContext();
+        var stack = context != null ? context.getActiveExecutionStack() : null;
+        return stack != null && stack.getTopFrame() instanceof DAPStackFrame frame ? frame : null;
+    }
+
+    private @NotNull DAPStackFrame requireStopFrame() {
+        var frame = stopFrame();
+        assertNotNull("The session is suspended at a stop with a frame", frame);
+        return frame;
+    }
+
+    /**
+     * Describes where the session is, for the message of a wait which fails: whether it is suspended, whether at the
+     * given earlier stop, and whether its current frame is the top frame of its stop.
+     */
+    private @NotNull String describeSuspension(@Nullable XSuspendContext earlierStop) {
+        var context = session.getSuspendContext();
+        return "the session is " + (session.isSuspended() ? "" : "not ") + "suspended, "
+                + (context == null ? "without a stop" : context == earlierStop ? "at the earlier stop" : "at a new stop")
+                + ", whose top frame is " + (stopFrame() != null ? "" : "not ") + "there, and its current frame is "
+                + (session.getCurrentStackFrame() == null ? "none"
+                : session.getCurrentStackFrame() == stopFrame() ? "that top frame" : "another frame");
+    }
+
+    /**
+     * Returns the value of the given expression, evaluated in the top frame of the stop.
      */
     private @NotNull DAPValue evaluate(@NotNull String expression) throws InterruptedException {
-        var evaluator = session.getCurrentStackFrame().getEvaluator();
+        var evaluator = requireStopFrame().getEvaluator();
         assertNotNull(evaluator);
         var result = new CompletableFuture<XValue>();
         evaluator.evaluate(expression, new XDebuggerEvaluator.XEvaluationCallback() {
@@ -581,10 +615,10 @@ public class DAPSetExpressionSessionTest extends HeavyPlatformTestCase {
     }
 
     /**
-     * Returns the DAP value of the given name in the locals of the stopped frame, as the Variables view gets it.
+     * Returns the DAP value of the given name in the locals of the top frame of the stop, as the Variables view gets it.
      */
     private @NotNull DAPValue local(@NotNull String name) {
-        XValueContainer locals = children(session.getCurrentStackFrame()).getBottomGroups().get(0);
+        XValueContainer locals = children(requireStopFrame()).getBottomGroups().get(0);
         var children = children(locals);
         return (DAPValue) IntStream.range(0, children.size())
                 .filter(i -> children.getName(i).equals(name))
@@ -633,7 +667,7 @@ public class DAPSetExpressionSessionTest extends HeavyPlatformTestCase {
     }
 
     private @NotNull DAPClient client() {
-        return ((DAPStackFrame) session.getCurrentStackFrame()).getClient();
+        return requireStopFrame().getClient();
     }
 
     /**

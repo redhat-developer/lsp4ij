@@ -130,6 +130,18 @@ public abstract class DeclarativeLanguageServerInstaller extends LanguageServerI
     }
 
     /**
+     * Returns the question to ask before the language server is installed by itself, at its start, when its
+     * {@code installer.json} says {@code "scope": "global"}, as it installs the language server into the user's
+     * environment outside LSP4IJ, and null otherwise (#1958).
+     *
+     * @return the question to ask before the language server is installed by itself, or null.
+     */
+    @Override
+    protected @Nullable InstallQuestion getInstallQuestion() {
+        return InstallQuestion.of(getServerInstallerDescriptor(), getServerName(), getProject());
+    }
+
+    /**
      * Determines whether the installer should be executed on language server startup.
      *
      * @param serverInstallerDescriptor the installer descriptor to inspect

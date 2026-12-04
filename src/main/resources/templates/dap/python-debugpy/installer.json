@@ -1,6 +1,7 @@
 {
   "id": "python-debugpy",
   "name": "debugpy",
+  "scope": "global",
   "check": {
     "exec": {
       "name": "Check if debugpy is installed",

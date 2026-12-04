@@ -13,6 +13,7 @@ package com.redhat.devtools.lsp4ij.dap.installation;
 import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.project.Project;
 import com.redhat.devtools.lsp4ij.*;
+import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.installation.ServerInstallerBase;
 import org.jetbrains.annotations.NotNull;
@@ -77,6 +78,11 @@ public abstract class DebugAdapterServerInstallerBase extends ServerInstallerBas
     protected @NotNull String getServerName() {
         var serverDefinition = getServerDefinition();
         return serverDefinition != null ? serverDefinition.getDisplayName() : "";
+    }
+
+    @Override
+    protected @NotNull String getNotInstalledMessage() {
+        return DAPBundle.message("dap.installer.not.installed", getServerName());
     }
 
     /**

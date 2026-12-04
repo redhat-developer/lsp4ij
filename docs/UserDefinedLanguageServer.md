@@ -241,6 +241,12 @@ Here are configuration sample with the [typescript-language-server](https://gith
 A property set to `null` in `Configuration` or `Initialization Options` reaches the language server as `null`, so that
 it can reset that setting to its default.
 
+Once the language server is created, its settings page and the LSP console also have a `Configuration` for this
+project, which is merged over the `Configuration` of all projects, see
+[Configuration of a project](./UserGuide.md#configuration-of-a-project). A user-defined language server has an id of
+its own in each IDE, so its configuration of a project applies in your IDE only, even in the shared settings of the
+project.
+
 LSP4IJ must be able to read the JSON fields: `Configuration`, `Initialization Options` and `Experimental` in the
 `Server` tab of the `Configuration` tab, the configuration in its `Client` tab, and the JSON of the `Installer` and
 `Workspace Folders` tabs. It reads them leniently, so comments (`//`, `/* */` and `#`), unquoted names and
@@ -500,9 +506,8 @@ and potential configuration.
 * [WGSL Analyzer](./user-defined-ls/wgsl-analyzer.md)
 * [Zig Language Server (ZLS)](./user-defined-ls/zls.md)
 
-If the template directory contains a `README.md` file, you can open the instructions by pressing the help icon: the
-dialog shows that button only for a template with a `README.md`. The `Server` tab also links the page of the template,
-its [`url`](./UserDefinedLanguageServerTemplate.md#fields), as `Read the instructions`.
+The `Server` tab links the page of the template, its [`url`](./UserDefinedLanguageServerTemplate.md#fields), as
+`Read the instructions`. That page holds the instructions of a default template, which has no `README.md`.
 
 #### Custom template
 
@@ -511,7 +516,8 @@ the file system to load a custom language server template,
 these templates can be pre-filled with server name, command, mappings and potential configuration.
 
 The selected directory contents should match the [custom template structure](#custom-template-structure).
-If the template directory contains a `README.md` file, you can open the instructions by pressing the help icon.
+If the template directory contains a `README.md` file, you can open the instructions by pressing the help icon: the
+dialog shows that button only for a template with a `README.md`.
 
 Custom templates can be created by [exporting templates](#exporting-templates).
 
