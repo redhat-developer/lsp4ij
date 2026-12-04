@@ -172,6 +172,17 @@ directory with a space:
 }
 ```
 
+The split has no other rule, so a command can't express everything that a shell can:
+
+* There is no escape: a `"` can't be part of an argument, also not as `\"`. `foo "a\"b"` gives `foo` and `a\b`, and
+  `sh -c "node \"/a b/x.js\""` doesn't give `sh` the command `node "/a b/x.js"`.
+* Single quotes are kept as they are, and don't keep spaces: `node '/a b/x.js'` gives `node`, `'/a` and `b/x.js'`.
+* An argument loses the spaces at its start and end, and an empty one, as `""`, is left out: `foo --prefix ""` gives
+  `foo` and `--prefix`.
+
+The `command` of an installer's [`exec`](./Installer.md#task-exec) task can also be an array of its arguments, which
+has none of these limits.
+
 Don't start the command with `sh -c` or `cmd /c` unless it needs shell syntax, see
 [Environment variables](./UserDefinedLanguageServer.md#environment-variables). The command can also take the
 placeholders `${instanceRoot}` and `${port}`, see [Macro syntax](./UserDefinedLanguageServer.md#macro-syntax), and the
