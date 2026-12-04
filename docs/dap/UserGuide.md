@@ -35,9 +35,11 @@ which the log pattern finds in the output of the DAP server, or, to attach, the 
 `Configuration` tab. Otherwise it talks to the DAP server over the standard input and output of its process. An attach
 that starts the DAP server (see [Attach](#attach)) connects to it as a launch does.
 
-A DAP server whose process exits by itself before it answered the `initialize` request, as one which `node` runs when
-`node` can't run, is reported as a DAP server which didn't start, in the console and in a balloon, with its exit code
-and the last lines of its error output, instead of `Disconnected successfully from the debug server.`
+A DAP server whose process exits by itself before it answered the `initialize` request, as vscode-js-debug when its
+`node` is a version manager's shim without a version for the directory, is reported as a DAP server which didn't start,
+in the console and in a balloon, with its exit code and the last lines of its error output, instead of
+`Disconnected successfully from the debug server.` A command which can't be run at all, as one without any `node`, fails
+the run before the debug session starts, with `Cannot run program`.
 
 ### Mappings tab
 

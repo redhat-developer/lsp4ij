@@ -16,7 +16,8 @@ console.log(s);
 1. [Install Node.js](https://nodejs.org/en/download), which runs the DAP server. With a version manager such as
    [mise](https://mise.jdx.dev/) or [asdf](https://asdf-vm.com/), whose `node` takes its version from the directory,
    set a Node.js version for the directory of the project, or a global one. The DAP server runs in the working
-   directory of the run configuration, or else in the directory of its file. A version set for the directory of the
+   directory of the run configuration, or else in the directory of its `File`, or else, without a `File`, in the
+   directory of the project. A version set for the directory of the
    project applies there only when that directory is inside the project and sets no other one: for a working
    directory outside the project, set a version for it, or a global one.
 
@@ -27,8 +28,10 @@ console.log(s);
    and extracts it into `$USER_HOME$/.lsp4ij/dap/vscode-js-debug`, so the DAP server is at
    `$USER_HOME$/.lsp4ij/dap/vscode-js-debug/js-debug/src/dapDebugServer.js`.
 
-   If `node` can't run when the debug session starts the DAP server, the session says that the DAP server exited
-   before it answered, with its exit code and the end of its error output, as `No version is set for shim: node`.
+   If `node` starts but fails when the debug session starts the DAP server, as a version manager's shim without a
+   version for the directory does, the session says that the DAP server exited before it answered, with its exit code
+   and the end of its error output, as `No version is set for shim: node`. Without any `node` to start, the run fails
+   before the debug session starts, with `Cannot run program "node"`.
 
    A debug adapter keeps its own copy of the installer of its template. One created from the template before LSP4IJ
    0.30.3 has no check of `node`: it downloads the DAP server whether `node` runs or not. To get the check, create the
