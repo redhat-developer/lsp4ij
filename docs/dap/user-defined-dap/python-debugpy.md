@@ -70,7 +70,7 @@ you need to select `Trace` with `verbose`.
 
 ## Configure file mappings
 
-To allows settings breakpoints to Python files, you need configure mappings in the `Mappings` tab.
+To debug Python files and set breakpoints in them, you need to configure mappings in the `Mappings` tab.
 As you have selected `Python - Debugpy` server, it will automatically populate the file mappings like this:
 
 ![File mappings](../images/python-debugpy/file_mappings.png)

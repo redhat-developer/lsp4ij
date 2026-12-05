@@ -47,7 +47,7 @@ command which can't be run at all, as one without any `node`, fails the run befo
 
 ### Mappings tab
 
-The `Mappings` tab to specify the files which can be debugged to allow adding/removing breakpoints:
+The `Mappings` tab specifies the files which can be debugged with this DAP server, and in which breakpoints can be added:
 
 ![DAP Configuration Type/Mappings](./images/DAP_config_type_mappings.png)
 
