@@ -19,6 +19,7 @@ import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.project.Project;
 import com.intellij.util.EnvironmentUtil;
 import com.intellij.util.ExceptionUtil;
+import com.intellij.util.containers.ContainerUtil;
 import com.redhat.devtools.lsp4ij.ServerMessageHandler;
 import com.redhat.devtools.lsp4ij.installation.CommandLineUpdater;
 import com.redhat.devtools.lsp4ij.installation.ConsoleProvider;
@@ -391,10 +392,12 @@ public class InstallerContext implements Reporter {
      */
     @ApiStatus.Internal
     public @NotNull String redact(@NotNull String text) {
-        String redacted = SecretRedactor.redact(text, EnvironmentUtil.getEnvironmentMap());
-        Map<String, String> commandEnvironment = environment;
-        // The environment of the server, which the commands of a start run in, can have secrets of its own (#2502)
-        return commandEnvironment != null ? SecretRedactor.redact(redacted, commandEnvironment) : redacted;
+        Map<String, String> ideEnvironment = EnvironmentUtil.getEnvironmentMap();
+        Map<String, String> commandEnvironment = ContainerUtil.notNullize(environment);
+        // The environment of the server, which the commands of a start run in, can have secrets of its own (#2502).
+        // Both are redacted in one pass: a secret of the IDE which is a part of one of the server would otherwise
+        // leave the rest of that one in the log
+        return SecretRedactor.redact(text, ideEnvironment, commandEnvironment);
     }
 
     /**
