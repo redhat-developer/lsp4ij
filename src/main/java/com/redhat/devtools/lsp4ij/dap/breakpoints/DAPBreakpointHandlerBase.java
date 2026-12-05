@@ -157,12 +157,23 @@ public abstract class DAPBreakpointHandlerBase<B extends XBreakpoint<?>> extends
      * As a DAP logpoint, the debug adapter logs them without stopping, with the expression in braces to be
      * interpolated. A debug adapter which doesn't support logpoints ignores the message and stops: the client then
      * evaluates the expression, logs and resumes.
+     * <p>
+     * A breakpoint which logs what a logpoint can't is not sent as a logpoint: the debug adapter stops, and IntelliJ
+     * logs and resumes. That is a breakpoint which logs its stack trace, as a logpoint never stops, and one whose
+     * "Evaluate and log" expression contains braces, as DAP interpolates the text in braces and defines no escaping.
      *
      * @param breakpoint the IntelliJ breakpoint.
      * @return the DAP log message of a breakpoint which doesn't suspend, and null otherwise.
      */
     static @Nullable String getLogMessage(@NotNull XBreakpoint<?> breakpoint) {
-        if (breakpoint.getSuspendPolicy() != SuspendPolicy.NONE) {
+        if (breakpoint.getSuspendPolicy() != SuspendPolicy.NONE || breakpoint.isLogStack()) {
+            return null;
+        }
+        XExpression logExpression = breakpoint.getLogExpressionObject();
+        String expression = logExpression != null && StringUtils.isNotBlank(logExpression.getExpression())
+                ? logExpression.getExpression()
+                : null;
+        if (expression != null && (expression.indexOf('{') != -1 || expression.indexOf('}') != -1)) {
             return null;
         }
         List<String> parts = new ArrayList<>();
@@ -170,16 +181,16 @@ public abstract class DAPBreakpointHandlerBase<B extends XBreakpoint<?>> extends
         if (breakpoint.isLogMessage() && sourcePosition != null) {
             parts.add("Breakpoint reached at " + sourcePosition.getFile().getName() + ":" + getLineNumber(sourcePosition));
         }
-        XExpression logExpression = breakpoint.getLogExpressionObject();
-        if (logExpression != null && StringUtils.isNotBlank(logExpression.getExpression())) {
-            parts.add("{" + logExpression.getExpression() + "}");
+        if (expression != null) {
+            parts.add("{" + expression + "}");
         }
         return parts.isEmpty() ? null : String.join("\n", parts);
     }
 
     /**
      * Returns true if the given breakpoint is sent as a logpoint, which a debug adapter that supports logpoints logs
-     * without stopping: a breakpoint which doesn't suspend, and logs a message or the value of an expression.
+     * without stopping: a breakpoint which doesn't suspend, logs a message or the value of an expression, and logs
+     * nothing that a logpoint can't (see {@link #getLogMessage}).
      *
      * @param breakpoint the IntelliJ breakpoint.
      * @return true if the breakpoint is sent as a logpoint, and false otherwise.
