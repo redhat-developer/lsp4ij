@@ -10,11 +10,15 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.installation.definition;
 
+import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.util.EnvironmentUtil;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
@@ -87,19 +91,14 @@ public final class SecretRedactor {
     /**
      * Returns the given line with {@link #REDACTED} instead of each value in it which can be a secret.
      *
-     * @param line        a line that an installer prints.
-     * @param environment the environment variables of the commands of the installer, whose values are secrets when
-     *                    their name says so, as {@code GITHUB_TOKEN}.
+     * @param line         a line that an installer prints.
+     * @param environments the environment variables of the commands of the installer, as the IDE's and the one of the
+     *                     server, whose values are secrets when their name says so, as {@code GITHUB_TOKEN}.
      * @return the line without its values which can be secrets.
      */
-    static @NotNull String redact(@NotNull String line, @NotNull Map<String, String> environment) {
-        String redacted = line;
-        for (var variable : environment.entrySet()) {
-            String value = variable.getValue() != null ? variable.getValue().strip() : "";
-            if (value.length() >= MIN_SECRET_LENGTH && SECRET_VARIABLE.matcher(variable.getKey()).find()) {
-                redacted = redacted.replace(value, REDACTED);
-            }
-        }
+    @SafeVarargs
+    static @NotNull String redact(@NotNull String line, @NotNull Map<String, String>... environments) {
+        String redacted = redactValues(line, secretValues(environments));
         redacted = AUTHORIZATION.matcher(redacted).replaceAll("$1" + REDACTED);
         redacted = BEARER.matcher(redacted).replaceAll("$1" + REDACTED);
         redacted = URL_USER_INFO.matcher(redacted).replaceAll("$1" + REDACTED + "@");
@@ -107,5 +106,47 @@ public final class SecretRedactor {
         redacted = OPTION.matcher(redacted).replaceAll("$1" + REDACTED);
         redacted = QUERY_PARAMETER.matcher(redacted).replaceAll("$1" + REDACTED);
         return GITHUB_TOKEN.matcher(redacted).replaceAll(REDACTED);
+    }
+
+    @SafeVarargs
+    private static @NotNull Set<String> secretValues(@NotNull Map<String, String>... environments) {
+        Set<String> values = new HashSet<>();
+        for (var environment : environments) {
+            for (var variable : environment.entrySet()) {
+                String value = StringUtil.notNullize(variable.getValue()).strip();
+                if (value.length() >= MIN_SECRET_LENGTH && SECRET_VARIABLE.matcher(variable.getKey()).find()) {
+                    values.add(value);
+                }
+            }
+        }
+        return values;
+    }
+
+    // Replaces each run of the line which one or more of the values cover with one REDACTED. The values are found in
+    // the line as it is: replacing one value first could cut another which overlaps it, and leave the rest of that one
+    private static @NotNull String redactValues(@NotNull String line, @NotNull Set<String> values) {
+        if (values.isEmpty()) {
+            return line;
+        }
+        boolean[] secret = new boolean[line.length()];
+        boolean found = false;
+        for (String value : values) {
+            for (int start = line.indexOf(value); start >= 0; start = line.indexOf(value, start + 1)) {
+                Arrays.fill(secret, start, start + value.length(), true);
+                found = true;
+            }
+        }
+        if (!found) {
+            return line;
+        }
+        StringBuilder redacted = new StringBuilder(line.length());
+        for (int i = 0; i < line.length(); i++) {
+            if (!secret[i]) {
+                redacted.append(line.charAt(i));
+            } else if (i == 0 || !secret[i - 1]) {
+                redacted.append(REDACTED);
+            }
+        }
+        return redacted.toString();
     }
 }
