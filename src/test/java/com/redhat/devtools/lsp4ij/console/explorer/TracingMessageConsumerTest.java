@@ -18,6 +18,8 @@ import org.eclipse.lsp4j.jsonrpc.json.StreamMessageConsumer;
 import org.eclipse.lsp4j.jsonrpc.messages.Message;
 import org.eclipse.lsp4j.jsonrpc.messages.MessageIssue;
 import org.eclipse.lsp4j.jsonrpc.messages.RequestMessage;
+import org.eclipse.lsp4j.jsonrpc.messages.ResponseError;
+import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode;
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseMessage;
 import org.junit.jupiter.api.Test;
 
@@ -113,6 +115,19 @@ class TracingMessageConsumerTest {
         // LSP4J didn't keep the params, which the trace doesn't show as null
         assertFalse(request.contains("Params"), request);
         assertTrue(response.contains("Sending response 'workspace/applyEdit - (5)'."), response);
+    }
+
+    @Test
+    void theVerboseTraceOfASentErrorResponseShowsItsError() {
+        trace(request("4", "workspace/unknown", null), RECEIVING, ServerTrace.verbose);
+        var response = response("4");
+        response.setError(new ResponseError(ResponseErrorCode.MethodNotFound, "Unsupported request method: workspace/unknown", null));
+
+        String trace = trace(response, SENDING, ServerTrace.verbose);
+
+        assertTrue(trace.contains("Sending response 'workspace/unknown - (4)'."), trace);
+        assertTrue(trace.contains("No response returned.\nError: {"), trace);
+        assertTrue(trace.contains("Unsupported request method: workspace/unknown"), trace);
     }
 
     @Test

@@ -196,7 +196,8 @@ public class TracingMessageConsumer {
             }
             Object result = responseMessage.getResult();
             String resultJson = toJsonString(result);
-            String resultTrace = getResultTrace(resultJson, null);
+            String errorJson = toJsonString(responseMessage.getError());
+            String resultTrace = getResultTrace(resultJson, errorJson);
             String format =
                     "[Trace - %s] Sending response '%s - (%s)'. Processing request took %sms\n%s\n\n\n";
             return String.format(format, date, method, id, latencyMillis, resultTrace);
