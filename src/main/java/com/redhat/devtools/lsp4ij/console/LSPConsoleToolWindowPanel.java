@@ -43,6 +43,7 @@ import com.intellij.util.ui.JBUI;
 import com.redhat.devtools.lsp4ij.LSP4IJWebsiteUrlConstants;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
+import com.redhat.devtools.lsp4ij.LanguageServerWrapper.LSPTraceMessage;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.console.actions.ApplyLanguageServerSettingsAction;
 import com.redhat.devtools.lsp4ij.console.actions.ResetLanguageServerSettingsAction;
@@ -61,6 +62,7 @@ import com.redhat.devtools.lsp4ij.settings.LanguageServerEnablementListener;
 import org.eclipse.lsp4j.MessageParams;
 import org.eclipse.lsp4j.MessageType;
 import org.eclipse.lsp4j.WorkspaceFolder;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.TestOnly;
@@ -71,8 +73,10 @@ import java.awt.*;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.function.Consumer;
+import java.util.stream.IntStream;
 
 import static com.redhat.devtools.lsp4ij.internal.ApplicationUtils.invokeLaterIfNeeded;
 
@@ -109,6 +113,17 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
         splitter.setFirstComponent(left);
         splitter.setSecondComponent(right);
         return splitter;
+    }
+
+    // The tabs of the console of a process node
+    private static final int TRACES_TAB = 0;
+    private static final int LOGS_TAB = 1;
+    private static final int ERRORS_TAB = 2;
+
+    // The title of a tab, with the number of its entries when it has some, as "Traces (12)"
+    private static @NotNull String getTabTitle(@NotNull String key, int count) {
+        String title = LanguageServerBundle.message(key);
+        return count > 0 ? LanguageServerBundle.message("lsp.console.tabs.title.count", title, count) : title;
     }
 
     private static ConsoleViewContentType getContentType(@Nullable MessageType type) {
@@ -185,7 +200,7 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
     public static void showLog(@NotNull LanguageServerDefinition serverDefinition,
                                @NotNull MessageParams params,
                                @NotNull Project project) {
-        invokeOnPanel(project, panel -> panel.showLog(params, serverDefinition));
+        invokeOnPanel(project, panel -> panel.showLog(params, params.getType() == MessageType.Error, serverDefinition));
     }
 
     /**
@@ -196,7 +211,22 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
      */
     public static void showLog(@NotNull LanguageServerWrapper languageServer,
                                @NotNull MessageParams params) {
-        invokeOnPanel(languageServer.getProject(), panel -> panel.showLog(params, languageServer));
+        showLog(languageServer, params, params.getType() == MessageType.Error);
+    }
+
+    /**
+     * Show the given message parameters in the tab "Logs" of the LSP console of the given language server, and in its
+     * tab "Errors" too if they are an error.
+     *
+     * @param languageServer the language server.
+     * @param params         the message parameters.
+     * @param error          true if the message is an error, which the tab "Errors" shows too.
+     */
+    @ApiStatus.Internal
+    public static void showLog(@NotNull LanguageServerWrapper languageServer,
+                               @NotNull MessageParams params,
+                               boolean error) {
+        invokeOnPanel(languageServer.getProject(), panel -> panel.showLog(params, error, languageServer));
     }
 
     /**
@@ -268,6 +298,33 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
     @Nullable ConsoleView getLogsConsoleView(@NotNull LanguageServerProcessTreeNode processTreeNode) {
         var consoleOrErrorPanel = consoles.getValue(processTreeNode, true);
         return consoleOrErrorPanel != null ? consoleOrErrorPanel.logsConsoleView : null;
+    }
+
+    /**
+     * Returns the view of the tab "Errors" of the given process node.
+     *
+     * @param processTreeNode the process node.
+     * @return the view of the tab "Errors" of the given process node.
+     */
+    @TestOnly
+    @Nullable ConsoleView getErrorsConsoleView(@NotNull LanguageServerProcessTreeNode processTreeNode) {
+        var consoleOrErrorPanel = consoles.getValue(processTreeNode, true);
+        return consoleOrErrorPanel != null ? consoleOrErrorPanel.errorsConsoleView : null;
+    }
+
+    /**
+     * Returns the titles of the tabs of the given process node.
+     *
+     * @param processTreeNode the process node.
+     * @return the titles of the tabs of the given process node.
+     */
+    @TestOnly
+    @NotNull List<String> getTabTitles(@NotNull LanguageServerProcessTreeNode processTreeNode) {
+        var consoleOrErrorPanel = consoles.getValue(processTreeNode, true);
+        var tabbedPane = consoleOrErrorPanel != null ? consoleOrErrorPanel.tabbedPane : null;
+        return tabbedPane != null ?
+                IntStream.range(0, tabbedPane.getTabCount()).mapToObj(tabbedPane::getTitleAt).toList() :
+                List.of();
     }
 
     /**
@@ -559,6 +616,26 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
         }
     }
 
+    /**
+     * Shows the given LSP traces in the tab "Traces" of the given process node, and those of errors in its tab "Errors"
+     * too.
+     *
+     * @param processTreeNode the process node.
+     * @param traces          the LSP traces, oldest first.
+     */
+    @ApiStatus.Internal
+    public void showTraces(@NotNull LanguageServerProcessTreeNode processTreeNode,
+                           @NotNull List<LSPTraceMessage> traces) {
+        // A late message must not bring back the panel of a node that is gone
+        if (isDisposed() || !isInTree(processTreeNode)) {
+            return;
+        }
+        var consoleOrErrorPanel = consoles.getValue(processTreeNode, true);
+        if (consoleOrErrorPanel != null) {
+            consoleOrErrorPanel.showTraces(traces);
+        }
+    }
+
     public void showError(@NotNull LanguageServerProcessTreeNode processTreeNode, Throwable exception) {
         if (isDisposed() || !isInTree(processTreeNode)) {
             return;
@@ -570,6 +647,7 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
     }
 
     private void showLog(@NotNull MessageParams params,
+                         boolean error,
                          @NotNull LanguageServerDefinition serverDefinition) {
         if (isDisposed()) {
             return;
@@ -578,10 +656,11 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
         if (serverNode == null) {
             return;
         }
-        showLog(params, serverNode.getActiveProcessTreeNode());
+        showLog(params, error, serverNode.getActiveProcessTreeNode());
     }
 
     private void showLog(@NotNull MessageParams params,
+                         boolean error,
                          @NotNull LanguageServerWrapper languageServer) {
         if (isDisposed()) {
             return;
@@ -590,17 +669,18 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
         if (serverNode == null) {
             return;
         }
-        showLog(params, serverNode.findProcessTreeNode(languageServer));
+        showLog(params, error, serverNode.findProcessTreeNode(languageServer));
     }
 
     private void showLog(@NotNull MessageParams params,
+                         boolean error,
                          @Nullable LanguageServerProcessTreeNode processTreeNode) {
         if (processTreeNode == null) {
             return;
         }
         var consoleOrErrorPanel = consoles.getValue(processTreeNode, true);
         if (consoleOrErrorPanel != null) {
-            consoleOrErrorPanel.showLog(params);
+            consoleOrErrorPanel.showLog(params, error);
         }
     }
 
@@ -713,6 +793,14 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
         private LanguageServerView detailView;
         private ConsoleView tracesConsoleView;
         private ConsoleView logsConsoleView;
+        private ConsoleView errorsConsoleView;
+        // The number of LSP traces, log messages and errors that each tab got since it was cleared last, which its
+        // title shows. They change on the EDT only
+        private int traceCount;
+        private int logCount;
+        private int errorCount;
+        // true while an update of the titles of the tabs waits to run
+        private boolean titlesUpdatePending;
 
         public ConsoleContentPanel(@NotNull DefaultMutableTreeNode key) {
             if (key instanceof LanguageServerTreeNode) {
@@ -745,6 +833,18 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
                 Disposer.register(LSPConsoleToolWindowPanel.this, logsConsoleView);
                 tabbedPane.add(LanguageServerBundle.message("lsp.console.tabs.logs.title"), logsConsoleView.getComponent());
                 configureConsoleToolbar(logsConsoleView);
+
+                // The errors among the traces and the logs, and the exceptions. Without folding: a trace folds up to
+                // the next one, which would hide a log or an exception after it
+                errorsConsoleView = createConsoleView(false, serverDefinition, project);
+                Disposer.register(LSPConsoleToolWindowPanel.this, errorsConsoleView);
+                tabbedPane.add(LanguageServerBundle.message("lsp.console.tabs.errors.title"), errorsConsoleView.getComponent());
+                configureConsoleToolbar(errorsConsoleView);
+
+                // Clearing a tab sets its number back to 0
+                onClear(tracesConsoleView, () -> traceCount = 0);
+                onClear(logsConsoleView, () -> logCount = 0);
+                onClear(errorsConsoleView, () -> errorCount = 0);
 
                 showConsole();
             }
@@ -795,10 +895,30 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
         }
 
         public void showTrace(@NotNull String message) {
+            showTraces(List.of(new LSPTraceMessage(message, false)));
+        }
+
+        public void showTraces(@NotNull List<LSPTraceMessage> traces) {
             if (tracesConsoleView == null) {
                 return;
             }
-            tracesConsoleView.print(message, ConsoleViewContentType.SYSTEM_OUTPUT);
+            StringBuilder text = new StringBuilder();
+            StringBuilder errors = new StringBuilder();
+            int errorsInTraces = 0;
+            for (LSPTraceMessage trace : traces) {
+                text.append(trace.text());
+                if (trace.error()) {
+                    errors.append(trace.text());
+                    errorsInTraces++;
+                }
+            }
+            tracesConsoleView.print(text.toString(), ConsoleViewContentType.SYSTEM_OUTPUT);
+            traceCount += traces.size();
+            if (errorsInTraces > 0) {
+                errorsConsoleView.print(errors.toString(), ConsoleViewContentType.SYSTEM_OUTPUT);
+                errorCount += errorsInTraces;
+            }
+            scheduleTitlesUpdate();
         }
 
         public void showError(@Nullable Throwable exception) {
@@ -807,9 +927,12 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
             }
             String stacktrace = getStackTrace(exception);
             tracesConsoleView.print(stacktrace, ConsoleViewContentType.ERROR_OUTPUT);
+            errorsConsoleView.print(stacktrace, ConsoleViewContentType.ERROR_OUTPUT);
+            errorCount++;
+            scheduleTitlesUpdate();
         }
 
-        public void showLog(@NotNull MessageParams params) {
+        public void showLog(@NotNull MessageParams params, boolean error) {
             if (logsConsoleView == null) {
                 return;
             }
@@ -817,13 +940,45 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
             String message = params.getMessage();
             message = message + "\n";
             logsConsoleView.print(message, contentType);
+            logCount++;
+            if (error) {
+                errorsConsoleView.print(message, contentType);
+                errorCount++;
+            }
+            scheduleTitlesUpdate();
         }
 
         public void selectLogTab() {
             // Select "Console" tab
             showConsole();
             // Select "Log" tab
-            tabbedPane.setSelectedIndex(1);
+            tabbedPane.setSelectedIndex(LOGS_TAB);
+        }
+
+        private void onClear(@NotNull ConsoleView consoleView, @NotNull Runnable resetCount) {
+            if (consoleView instanceof LSPConsoleViewBase lspConsoleView) {
+                lspConsoleView.addClearListener(() -> invokeLaterIfNeeded(() -> {
+                    resetCount.run();
+                    scheduleTitlesUpdate();
+                }));
+            }
+        }
+
+        // Updates the titles after the messages which already wait on the EDT, so that many messages in a row, as
+        // verbose traces, update them once
+        private void scheduleTitlesUpdate() {
+            if (titlesUpdatePending) {
+                return;
+            }
+            titlesUpdatePending = true;
+            ApplicationManager.getApplication().invokeLater(() -> {
+                titlesUpdatePending = false;
+                if (tabbedPane != null && !LSPConsoleToolWindowPanel.this.isDisposed()) {
+                    tabbedPane.setTitleAt(TRACES_TAB, getTabTitle("lsp.console.tabs.traces.title", traceCount));
+                    tabbedPane.setTitleAt(LOGS_TAB, getTabTitle("lsp.console.tabs.logs.title", logCount));
+                    tabbedPane.setTitleAt(ERRORS_TAB, getTabTitle("lsp.console.tabs.errors.title", errorCount));
+                }
+            }, ModalityState.any());
         }
 
         @Override
@@ -861,6 +1016,9 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
             }
             if (logsConsoleView != null) {
                 logsConsoleView.dispose();
+            }
+            if (errorsConsoleView != null) {
+                errorsConsoleView.dispose();
             }
         }
 

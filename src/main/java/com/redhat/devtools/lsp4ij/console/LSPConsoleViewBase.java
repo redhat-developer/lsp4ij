@@ -19,6 +19,7 @@ import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.editor.actions.ScrollToTheEndToolbarAction;
 import com.intellij.openapi.project.Project;
 import com.intellij.psi.search.GlobalSearchScope;
+import com.intellij.util.containers.ContainerUtil;
 import com.redhat.devtools.lsp4ij.console.actions.LSPClearConsoleAction;
 import org.jetbrains.annotations.NotNull;
 
@@ -30,11 +31,31 @@ import java.util.List;
  */
 public class LSPConsoleViewBase extends ConsoleViewImpl {
 
+    private final List<Runnable> clearListeners = ContainerUtil.createLockFreeCopyOnWriteList();
+
     public LSPConsoleViewBase(@NotNull Project project,
                               @NotNull GlobalSearchScope searchScope,
                               boolean viewer,
                               boolean usePredefinedMessageFilter) {
         super(project, searchScope, viewer, usePredefinedMessageFilter);
+    }
+
+    /**
+     * Adds a listener which runs each time the console is cleared, as by the action Clear All.
+     *
+     * @param listener the listener.
+     */
+    public void addClearListener(@NotNull Runnable listener) {
+        clearListeners.add(listener);
+    }
+
+    @Override
+    public void clear() {
+        super.clear();
+        // null while the constructor of ConsoleViewImpl runs, if it clears the console
+        if (clearListeners != null) {
+            clearListeners.forEach(Runnable::run);
+        }
     }
 
     @Override

@@ -44,6 +44,19 @@ If the language server logs messages via [window/logMessage](https://microsoft.g
 
 ![LSP console Logs](./images/LSPConsole_Logs.png) 
 
+The `Errors` tab gathers the errors of the other tabs:
+
+* the responses with an error, and the messages that LSP4J can't parse, from the traces, so only when the trace level
+  isn't `off`. The answer to a request that was cancelled (`RequestCancelled`, `ServerCancelled`) or whose document
+  changed (`ContentModified`) is no error: requests are cancelled all the time while you type.
+* the messages of type `Error` that the language server logs with `window/logMessage`. What its process writes to its
+  standard error shows in red in the `Logs` tab only, since a language server that talks LSP over its standard output
+  logs everything there.
+* the exceptions of the language server, such as the one that kept it from starting.
+
+Each tab shows how many traces, log messages or errors it got, as `Traces (12)`. Clearing a tab sets its number back
+to 0.
+
 When a language server is started, several actions are available, like stopping the language server or copying the command starting the language server :
 
 ![LSP console actions](./images/LSPConsoleActions.png)
