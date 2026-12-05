@@ -23,6 +23,7 @@ import org.eclipse.lsp4j.Range;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
@@ -195,6 +196,35 @@ public class LSPLinkedEditingRangeSynchronizerTest extends LSPCodeInsightFixture
         assertTrue(LSPLinkedEditingRangeSynchronizer.isWord("a".repeat(256), Pattern.compile("a+")));
         assertTrue("a nested repeated group, which recurses for each repetition, stays within the stack",
                 LSPLinkedEditingRangeSynchronizer.isWord("a".repeat(256), Pattern.compile("((a|b)|(c|d))+")));
+    }
+
+    public void testAWordPatternIsCompiledOnce() {
+        Pattern wordPattern = LSPLinkedEditingRangeSynchronizer.toWordPattern("[a-z]+-compiled-once");
+        assertEquals("[a-z]+-compiled-once", wordPattern.pattern());
+        assertSame(wordPattern, LSPLinkedEditingRangeSynchronizer.toWordPattern("[a-z]+-compiled-once"));
+    }
+
+    public void testAWordPatternWhichDoesNotCompileIsTheDefaultOne() {
+        Pattern defaultWordPattern = LSPLinkedEditingRangeSynchronizer.toWordPattern(null);
+        assertSame(defaultWordPattern, LSPLinkedEditingRangeSynchronizer.toWordPattern("[a-z"));
+        assertSame(defaultWordPattern, LSPLinkedEditingRangeSynchronizer.toWordPattern("[a-z"));
+        assertSame(defaultWordPattern, LSPLinkedEditingRangeSynchronizer.toWordPattern(""));
+    }
+
+    public void testTheWordPatternUsedLeastRecentlyIsCompiledAgainWhenTheCacheIsFull() {
+        // word patterns which no other test, nor an earlier run of this one, has put in the cache
+        String prefix = "[a-z]+-" + UUID.randomUUID() + "-";
+        Pattern kept = LSPLinkedEditingRangeSynchronizer.toWordPattern(prefix + "kept");
+        Pattern dropped = LSPLinkedEditingRangeSynchronizer.toWordPattern(prefix + "dropped");
+        for (int i = 1; i < LSPLinkedEditingRangeSynchronizer.WORD_PATTERN_CACHE_SIZE; i++) {
+            // the kept one is used again each time, so the dropped one is the one used least recently
+            assertSame(kept, LSPLinkedEditingRangeSynchronizer.toWordPattern(prefix + "kept"));
+            LSPLinkedEditingRangeSynchronizer.toWordPattern(prefix + i);
+        }
+        assertSame(kept, LSPLinkedEditingRangeSynchronizer.toWordPattern(prefix + "kept"));
+        Pattern compiledAgain = LSPLinkedEditingRangeSynchronizer.toWordPattern(prefix + "dropped");
+        assertNotSame(dropped, compiledAgain);
+        assertEquals(prefix + "dropped", compiledAgain.pattern());
     }
 
     public void testTheRangesAreAskedForAgainWhenOneCaretIsLeft() throws Exception {
