@@ -51,8 +51,11 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
@@ -88,6 +91,20 @@ public final class LSPLinkedEditingRangeSynchronizer implements CaretListener, D
 
     // The word pattern of the ranges when the language server gives none: VS Code's default word definition
     private static final Pattern DEFAULT_WORD_PATTERN = Pattern.compile("(-?\\d*\\.\\d\\w*)|([^`~!@#$%^&*()\\-=+\\[{\\]}\\\\|;:'\",.<>/?\\s]+)");
+
+    // The most word patterns which are kept compiled. A language server gives one word pattern, or a few
+    static final int WORD_PATTERN_CACHE_SIZE = 16;
+
+    // The word patterns of the language servers, compiled, which each answer would compile again otherwise (#2510). The
+    // one used least recently goes when the cache is full. A word pattern which doesn't compile is kept as the default
+    // one, so that its warning is logged once
+    private static final Map<String, Pattern> WORD_PATTERNS = Collections.synchronizedMap(
+            new LinkedHashMap<String, Pattern>(WORD_PATTERN_CACHE_SIZE, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, Pattern> eldest) {
+                    return size() > WORD_PATTERN_CACHE_SIZE;
+                }
+            });
 
     private final @NotNull Editor editor;
     private final @NotNull Project project;
@@ -389,10 +406,14 @@ public final class LSPLinkedEditingRangeSynchronizer implements CaretListener, D
      * Returns the word pattern which the language server gives, or VS Code's default word definition when it gives
      * none or one which doesn't compile.
      */
-    private static @NotNull Pattern toWordPattern(@Nullable String wordPattern) {
+    static @NotNull Pattern toWordPattern(@Nullable String wordPattern) {
         if (wordPattern == null || wordPattern.isEmpty()) {
             return DEFAULT_WORD_PATTERN;
         }
+        return WORD_PATTERNS.computeIfAbsent(wordPattern, LSPLinkedEditingRangeSynchronizer::compileWordPattern);
+    }
+
+    private static @NotNull Pattern compileWordPattern(@NotNull String wordPattern) {
         try {
             return Pattern.compile(wordPattern);
         } catch (PatternSyntaxException e) {
