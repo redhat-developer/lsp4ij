@@ -25,6 +25,7 @@ import com.intellij.ui.AnimatedIcon;
 import com.intellij.ui.PopupHandler;
 import com.intellij.ui.treeStructure.Tree;
 import com.intellij.util.concurrency.AppExecutorUtil;
+import com.redhat.devtools.lsp4ij.LanguageServerWrapper.LSPTraceMessage;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
 import com.redhat.devtools.lsp4ij.ServerStatus;
@@ -393,6 +394,19 @@ public class LanguageServerExplorer extends SimpleToolWindowPanel implements Dis
 
     public void showTrace(LanguageServerProcessTreeNode processTreeNode, String message) {
         panel.showTrace(processTreeNode, message);
+    }
+
+    /**
+     * Shows the given LSP traces in the tab "Traces" of the given process node, and those of errors in its tab "Errors"
+     * too.
+     *
+     * @param processTreeNode the process node.
+     * @param traces          the LSP traces, oldest first.
+     */
+    @ApiStatus.Internal
+    public void showTraces(@NotNull LanguageServerProcessTreeNode processTreeNode,
+                           @NotNull List<LSPTraceMessage> traces) {
+        panel.showTraces(processTreeNode, traces);
     }
 
     public void showError(LanguageServerProcessTreeNode processTreeNode, Throwable exception) {

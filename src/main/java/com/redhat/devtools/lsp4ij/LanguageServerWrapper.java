@@ -71,6 +71,7 @@ import org.eclipse.lsp4j.jsonrpc.messages.Message;
 import org.eclipse.lsp4j.jsonrpc.messages.MessageIssue;
 import org.eclipse.lsp4j.jsonrpc.messages.NotificationMessage;
 import org.eclipse.lsp4j.jsonrpc.messages.RequestMessage;
+import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode;
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseMessage;
 import org.eclipse.lsp4j.jsonrpc.json.MessageJsonHandler;
 import org.eclipse.lsp4j.jsonrpc.json.StreamMessageConsumer;
@@ -728,7 +729,7 @@ public class LanguageServerWrapper implements Disposable {
                         provider.addLogErrorHandler(new LanguageServerLogErrorHandler() {
                             @Override
                             public void logError(String error) {
-                                ServerMessageHandler.logMessage(LanguageServerWrapper.this, new MessageParams(MessageType.Error, error));
+                                ServerMessageHandler.logStandardError(LanguageServerWrapper.this, error);
                             }
 
                             @Override
@@ -3309,7 +3310,7 @@ public class LanguageServerWrapper implements Disposable {
 
     /**
      * Removes the oldest LSP trace that the LSP console hasn't shown yet, and returns its message, or null if there is
-     * none.
+     * none. The message says whether the trace is of an error, which the tab "Errors" of the LSP console shows too.
      * <p>
      * The LSP console and {@link #addTrace(Message, MessageConsumer)} remove and read the traces one at a time, so
      * that the trace of a request is read before the trace of its response, which then shows the method and the
@@ -3318,7 +3319,7 @@ public class LanguageServerWrapper implements Disposable {
      * @return the message of the oldest LSP trace that the LSP console hasn't shown yet, or null.
      */
     @ApiStatus.Internal
-    public @Nullable String pollTraceMessage() {
+    public @Nullable LSPTraceMessage pollTraceMessage() {
         synchronized (traceLock) {
             var traces = this.traces;
             LSPTrace trace = traces != null ? traces.poll() : null;
@@ -3326,7 +3327,7 @@ public class LanguageServerWrapper implements Disposable {
                 return null;
             }
             traceCount.decrementAndGet();
-            return trace.toMessage();
+            return new LSPTraceMessage(trace.toMessage(), trace.isError());
         }
     }
 
@@ -3877,6 +3878,36 @@ public class LanguageServerWrapper implements Disposable {
                     tracing.log(message, messageConsumer, serverTrace, time) :
                     tracing.logIssues(message, issues, serverTrace, time);
         }
+
+        /**
+         * Returns true if the trace is of an error: a response with an error, or a message which LSP4J couldn't parse.
+         * The answer to a request which was cancelled, or whose document changed, is no error: requests are cancelled
+         * all the time while the user types.
+         *
+         * @return true if the trace is of an error.
+         */
+        public boolean isError() {
+            if (!issues.isEmpty()) {
+                return true;
+            }
+            if (!(message instanceof ResponseMessage response) || response.getError() == null) {
+                return false;
+            }
+            int code = response.getError().getCode();
+            return code != ResponseErrorCode.RequestCancelled.getValue()
+                    && code != ResponseErrorCode.ServerCancelled.getValue()
+                    && code != ResponseErrorCode.ContentModified.getValue();
+        }
+    }
+
+    /**
+     * The message of an LSP trace, as the LSP console shows it.
+     *
+     * @param text  the message.
+     * @param error true if the trace is of an error, as {@link LSPTrace#isError()} says.
+     */
+    @ApiStatus.Internal
+    public record LSPTraceMessage(@NotNull String text, boolean error) {
     }
 
     private class InitializingContext {

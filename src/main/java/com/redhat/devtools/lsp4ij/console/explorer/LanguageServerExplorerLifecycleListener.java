@@ -14,6 +14,7 @@
 package com.redhat.devtools.lsp4ij.console.explorer;
 
 import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
+import com.redhat.devtools.lsp4ij.LanguageServerWrapper.LSPTraceMessage;
 import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
 import com.redhat.devtools.lsp4ij.ServerStatus;
 import com.redhat.devtools.lsp4ij.lifecycle.LanguageServerLifecycleListener;
@@ -22,6 +23,9 @@ import org.eclipse.lsp4j.jsonrpc.messages.Message;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+
+import java.util.ArrayList;
+import java.util.List;
 
 import static com.redhat.devtools.lsp4ij.internal.ApplicationUtils.invokeLaterIfNeeded;
 
@@ -101,17 +105,16 @@ public class LanguageServerExplorerLifecycleListener implements LanguageServerLi
             // Get cached LSP traces
             if (!languageServer.hasTraces()) return;
 
-            // There are some LSP traces to display in the LSP console
-            StringBuilder batch = new StringBuilder();
-            String trace;
-            // Merge LSP traces in one String
+            // There are some LSP traces to display in the LSP console, which shows them at once
+            List<LSPTraceMessage> batch = new ArrayList<>();
+            LSPTraceMessage trace;
             while ((trace = languageServer.pollTraceMessage()) != null) {
-                batch.append(trace);
+                batch.add(trace);
             }
 
             // Flush logs in the UI Thread
             if (!batch.isEmpty()) {
-                invokeLaterIfNeeded(() -> showTrace(processTreeNode, batch.toString()));
+                invokeLaterIfNeeded(() -> showTraces(processTreeNode, batch));
             }
         }, TRACE_FLUSH_DELAY_MS);
     }
@@ -251,11 +254,11 @@ public class LanguageServerExplorerLifecycleListener implements LanguageServerLi
         }
     }
 
-    private void showTrace(LanguageServerProcessTreeNode processTreeNode, String message) {
+    private void showTraces(LanguageServerProcessTreeNode processTreeNode, List<LSPTraceMessage> traces) {
         if (explorer.isDisposed()) {
             return;
         }
-        explorer.showTrace(processTreeNode, message);
+        explorer.showTraces(processTreeNode, traces);
     }
 
     private void showError(LanguageServerProcessTreeNode processTreeNode, Throwable exception) {

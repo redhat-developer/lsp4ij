@@ -34,6 +34,7 @@ import com.redhat.devtools.lsp4ij.internal.CancellationSupport;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import org.eclipse.lsp4j.*;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -81,6 +82,20 @@ public class ServerMessageHandler {
     public static void logMessage(@NotNull LanguageServerWrapper languageServer,
                                   @NotNull MessageParams params) {
         LSPConsoleToolWindowPanel.showLog(languageServer, params);
+    }
+
+    /**
+     * Shows a line that the process of the given language server wrote to its standard error in the Log tab of its LSP
+     * console, as an error, but not in its Errors tab: a language server which talks LSP over its standard output logs
+     * everything there.
+     *
+     * @param languageServer the language server.
+     * @param line           the line.
+     */
+    @ApiStatus.Internal
+    public static void logStandardError(@NotNull LanguageServerWrapper languageServer,
+                                        @NotNull String line) {
+        LSPConsoleToolWindowPanel.showLog(languageServer, new MessageParams(MessageType.Error, line), false);
     }
 
     /**
