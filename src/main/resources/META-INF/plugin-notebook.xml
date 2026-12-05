@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<idea-plugin>
+    <!-- Loaded when the notebook plugin is there. The implementation needs its API of IntelliJ 2026.2: see
+         NotebookSupport, which asks for the service only from build 262 on -->
+    <extensions defaultExtensionNs="com.intellij">
+        <applicationService serviceInterface="com.redhat.devtools.lsp4ij.internal.notebook.NotebookCellsProvider"
+                            serviceImplementation="com.redhat.devtools.lsp4ij.internal.notebook.impl.IDENotebookCellsProvider"/>
+    </extensions>
+</idea-plugin>

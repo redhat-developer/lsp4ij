@@ -59,6 +59,17 @@ public final class MockLanguageServer implements LanguageServer {
 
 	private final List<String> notifications = new CopyOnWriteArrayList<>();
 
+	// The parameters of the notebookDocument/* notifications received
+	private final List<Object> notebookNotifications = new CopyOnWriteArrayList<>();
+
+	public List<Object> getNotebookNotifications() {
+		return notebookNotifications;
+	}
+
+	public void publishDiagnostics(PublishDiagnosticsParams params) {
+		remoteProxies.forEach(client -> client.publishDiagnostics(params));
+	}
+
 	public static void reset() {
 		INSTANCE = new MockLanguageServer(MockLanguageServer::defaultServerCapabilities);
 	}
@@ -395,22 +406,22 @@ public final class MockLanguageServer implements LanguageServer {
 		return new NotebookDocumentService() {
 			@Override
 			public void didSave(DidSaveNotebookDocumentParams params) {
-				// No-op
+				notebookNotifications.add(params);
 			}
 
 			@Override
 			public void didOpen(DidOpenNotebookDocumentParams params) {
-				// No-op
+				notebookNotifications.add(params);
 			}
 
 			@Override
 			public void didClose(DidCloseNotebookDocumentParams params) {
-				// No-op
+				notebookNotifications.add(params);
 			}
 
 			@Override
 			public void didChange(DidChangeNotebookDocumentParams params) {
-				// No-op
+				notebookNotifications.add(params);
 			}
 		};
 	}

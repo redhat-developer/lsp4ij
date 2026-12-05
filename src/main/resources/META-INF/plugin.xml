@@ -450,6 +450,7 @@
     <!-- The Problems view, whose Project Errors lists the errors of language servers: part of the platform up to 2026.2,
          and from 2026.3 a bundled plugin of its own, whose classes LSP4IJ sees only by depending on it -->
     <depends optional="true" config-file="plugin-problems-view.xml">com.intellij.problemsView</depends>
+    <depends optional="true" config-file="plugin-notebook.xml">com.intellij.notebooks.core</depends>
     <depends optional="true" config-file="plugin-textmate.xml">org.jetbrains.plugins.textmate</depends>
     <depends optional="true" config-file="plugin-json.xml">com.intellij.modules.json</depends>
     <depends optional="true" config-file="plugin-terminal.xml">org.jetbrains.plugins.terminal</depends>

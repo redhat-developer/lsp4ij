@@ -54,6 +54,7 @@ import com.redhat.devtools.lsp4ij.installation.StartCheckFailedException;
 import com.redhat.devtools.lsp4ij.internal.CancellationSupport;
 import com.redhat.devtools.lsp4ij.internal.VirtualFileCancelChecker;
 import com.redhat.devtools.lsp4ij.internal.capabilities.ClientCapabilitiesFactory;
+import com.redhat.devtools.lsp4ij.internal.notebook.NotebookSupport;
 import com.redhat.devtools.lsp4ij.internal.editor.EditorFeatureManager;
 import com.redhat.devtools.lsp4ij.internal.editor.EditorFeatureType;
 import com.redhat.devtools.lsp4ij.lifecycle.LanguageServerLifecycleManager;
@@ -1839,6 +1840,51 @@ public class LanguageServerWrapper implements Disposable {
                                                                           @NotNull LSPFileConnectionInfo connectionInfo) {
         return new DocumentContentSynchronizer(this, fileUri, file, document,
                 connectionInfo.documentText(), connectionInfo.documentModificationStamp(), connectionInfo.languageId());
+    }
+
+    // The capabilities of the server if it is initialized, without starting it
+    @Nullable ServerCapabilities getServerCapabilitiesIfReady() {
+        return serverCapabilities;
+    }
+
+    /**
+     * Passes the diagnostics published for a notebook cell to the notebook which has the cell.
+     *
+     * @param params the diagnostics of a cell.
+     */
+    @ApiStatus.Internal
+    public void publishNotebookCellDiagnostics(@NotNull PublishDiagnosticsParams params) {
+        for (var openedDocument : getOpenedDocuments()) {
+            var synchronizer = openedDocument.getSynchronizer();
+            if (synchronizer != null && synchronizer.publishCellDiagnostics(params)) {
+                return;
+            }
+        }
+    }
+
+    // Replaces the published diagnostics of the document of the notebook synchronizer with those of its cells
+    void updateNotebookDiagnostics(@NotNull DocumentContentSynchronizer synchronizer,
+                                   @NotNull List<Diagnostic> diagnostics) {
+        for (var entry : openedDocuments.entrySet()) {
+            if (entry.getValue().getSynchronizer() == synchronizer) {
+                updateDiagnostics(entry.getValue().getFile(), entry.getKey(),
+                        LSPDocumentBase.PUBLISH_DIAGNOSTIC_IDENTIFIER, diagnostics, null);
+                return;
+            }
+        }
+    }
+
+    // Whether the file is synchronized with this language server as a notebook, which it then doesn't have as a text
+    // document
+    boolean isSynchronizedAsNotebook(@NotNull VirtualFile file) {
+        if (!NotebookSupport.isNotebookFile(file)) {
+            // Asked for every file of every feature request: the URI of other files isn't worth computing
+            return false;
+        }
+        URI uri = toUri(file);
+        var openedDocument = uri != null ? openedDocuments.get(uri) : null;
+        var synchronizer = openedDocument != null ? openedDocument.getSynchronizer() : null;
+        return synchronizer != null && synchronizer.isNotebookDocument();
     }
 
     public @NotNull TextDocumentSyncOptions getSyncOptions() {

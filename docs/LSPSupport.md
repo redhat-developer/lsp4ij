@@ -46,7 +46,17 @@ of a call or type hierarchy about an item that a language server gave, as its in
 file: they are sent to the language servers which run for the file of the item, as a language server can answer a
 request about a file that isn't open.
  
-Notebooks are not supported.
+## Notebook Document Synchronization
+
+Jupyter notebooks (`.ipynb`) are synchronized as [notebook documents](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#notebookDocument_synchronization) with IntelliJ 2026.2 or later and its notebook editor (Jupyter plugin):
+
+ * ✅ `notebookDocument/didOpen`, `didChange`, `didSave` and `didClose`.
+ * ✅ `textDocument/publishDiagnostics` for the cells.
+ * ❌ Other language features in cells, and pull diagnostics for cells.
+
+A language server gets a notebook when its mappings match the `.ipynb` file (for instance with the file name pattern `*.ipynb`) and its `notebookDocumentSync` selects the notebook. It then doesn't get the file as a text document.
+
+LSP4IJ shows the diagnostics that a server publishes for the cells, and pulls none for them. A server which stops publishing when the client supports pull diagnostics then shows none: with basedpyright, set `{"disablePullDiagnostics": true}` in the initialization options of the server.
  
 ## Language Features
 

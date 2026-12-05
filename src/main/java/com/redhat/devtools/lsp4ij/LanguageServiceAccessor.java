@@ -776,7 +776,9 @@ public class LanguageServiceAccessor implements Disposable {
                                                     }
                                                     return CompletableFuture.completedFuture(null);
                                                 }).thenAccept(server -> {
-                                                    if (server != null) {
+                                                    // A server that has the file as a notebook gets no
+                                                    // request about it as a text document
+                                                    if (server != null && !wrapper.isSynchronizedAsNotebook(file)) {
                                                         servers.add(new LanguageServerItem(server, wrapper));
                                                     }
                                                 })

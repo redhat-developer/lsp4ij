@@ -1,0 +1,4 @@
+// The notebook module is compiled against IntelliJ 2026.2, the first release with a public notebook API, and its
+// classes are loaded only from 2026.2 on (NotebookSupport). Older IDEs don't have the classes it refers to.
+com.redhat.devtools.lsp4ij:Access to unresolved class com\.intellij\.notebooks\.jupyter\.core\.jupyter\.CellType.*
+com.redhat.devtools.lsp4ij:Package 'com\.intellij\.notebooks\.visualization' is not found.*

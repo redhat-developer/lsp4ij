@@ -123,6 +123,11 @@ dependencies {
         exclude(group = "com.google.code.gson", module = "gson")
     }
 
+    // The cells of the IDE's notebooks, read with the API of IntelliJ 2026.2: see notebook/build.gradle.kts
+    intellijPlatform {
+        pluginComposedModule(implementation(project(":notebook")))
+    }
+
     implementation("com.vladsch.flexmark:flexmark:$flexmarkVersion")
     implementation("com.vladsch.flexmark:flexmark-ext-tables:$flexmarkVersion")
     implementation("com.vladsch.flexmark:flexmark-ext-autolink:$flexmarkVersion")
@@ -216,6 +221,8 @@ intellijPlatform {
         // MISSING_DEPENDENCIES also fails for unavailable optional="true" dependencies; see https://youtrack.jetbrains.com/issue/MP-2974.
         failureLevel = listOf(INVALID_PLUGIN, COMPATIBILITY_PROBLEMS)
         verificationReportsFormats = listOf(MARKDOWN, PLAIN)
+        // The references of the notebook module to API that IDEs before 2026.2 don't have
+        ignoredProblemsFile = layout.projectDirectory.file("verifier-ignored-problems.txt")
         ides {
             // A pull request is verified against the IDEs that IJ.yml names, the oldest and the newest release, where
             // an API goes missing or is removed; main, against every release since the oldest, and the current EAP
