@@ -17,8 +17,10 @@ import org.jetbrains.annotations.NotNull;
 
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -56,7 +58,7 @@ public final class SecretRedactor {
     private static final Pattern BEARER = Pattern.compile("(?i)\\b(bearer\\s+)[A-Za-z0-9\\-._~+/]+=*");
 
     // The user and the password of a URL, as https://user:password@host or https://token@host
-    private static final Pattern URL_USER_INFO = Pattern.compile("(?i)\\b([a-z][a-z0-9+.\\-]*://)[^\\s/?#@'\"]+@");
+    private static final Pattern URL_USER_INFO = Pattern.compile("(?i)\\b([a-z][a-z0-9+.\\-]*://)[^\\s/?#@'\"]+(?=@)");
 
     // name=value whose name ends with a secret word: GITHUB_TOKEN=..., --password=..., ?access_token=..., _authToken = ...,
     // and a property of an installer as InstallerContext logs it, ${api.token}=...
@@ -73,6 +75,10 @@ public final class SecretRedactor {
     // A GitHub token, as ghp_..., or a fine-grained one, as github_pat_...
     private static final Pattern GITHUB_TOKEN =
             Pattern.compile("\\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\\b");
+
+    // The first group of each pattern, if it has one, is the name before the value, which the log keeps
+    private static final List<Pattern> PATTERNS =
+            List.of(AUTHORIZATION, BEARER, URL_USER_INFO, ASSIGNMENT, OPTION, QUERY_PARAMETER, GITHUB_TOKEN);
 
     private SecretRedactor() {
     }
@@ -98,14 +104,25 @@ public final class SecretRedactor {
      */
     @SafeVarargs
     static @NotNull String redact(@NotNull String line, @NotNull Map<String, String>... environments) {
-        String redacted = redactValues(line, secretValues(environments));
-        redacted = AUTHORIZATION.matcher(redacted).replaceAll("$1" + REDACTED);
-        redacted = BEARER.matcher(redacted).replaceAll("$1" + REDACTED);
-        redacted = URL_USER_INFO.matcher(redacted).replaceAll("$1" + REDACTED + "@");
-        redacted = ASSIGNMENT.matcher(redacted).replaceAll("$1" + REDACTED);
-        redacted = OPTION.matcher(redacted).replaceAll("$1" + REDACTED);
-        redacted = QUERY_PARAMETER.matcher(redacted).replaceAll("$1" + REDACTED);
-        return GITHUB_TOKEN.matcher(redacted).replaceAll(REDACTED);
+        // Each secret is found in the line as it is, before any is replaced: replacing one first could cut another
+        // which overlaps it, or the name of an option before its value, and leave the rest of that one in the log
+        boolean[] secret = new boolean[line.length()];
+        boolean found = false;
+        for (String value : secretValues(environments)) {
+            for (int start = line.indexOf(value); start >= 0; start = line.indexOf(value, start + 1)) {
+                Arrays.fill(secret, start, start + value.length(), true);
+                found = true;
+            }
+        }
+        for (Pattern pattern : PATTERNS) {
+            Matcher matcher = pattern.matcher(line);
+            while (matcher.find()) {
+                int start = matcher.groupCount() > 0 ? matcher.end(1) : matcher.start();
+                Arrays.fill(secret, start, matcher.end(), true);
+                found = true;
+            }
+        }
+        return found ? replaceSecrets(line, secret) : line;
     }
 
     @SafeVarargs
@@ -122,23 +139,8 @@ public final class SecretRedactor {
         return values;
     }
 
-    // Replaces each run of the line which one or more of the values cover with one REDACTED. The values are found in
-    // the line as it is: replacing one value first could cut another which overlaps it, and leave the rest of that one
-    private static @NotNull String redactValues(@NotNull String line, @NotNull Set<String> values) {
-        if (values.isEmpty()) {
-            return line;
-        }
-        boolean[] secret = new boolean[line.length()];
-        boolean found = false;
-        for (String value : values) {
-            for (int start = line.indexOf(value); start >= 0; start = line.indexOf(value, start + 1)) {
-                Arrays.fill(secret, start, start + value.length(), true);
-                found = true;
-            }
-        }
-        if (!found) {
-            return line;
-        }
+    // Replaces each run of the characters of the line which one or more secrets cover with one REDACTED
+    private static @NotNull String replaceSecrets(@NotNull String line, boolean @NotNull [] secret) {
         StringBuilder redacted = new StringBuilder(line.length());
         for (int i = 0; i < line.length(); i++) {
             if (!secret[i]) {

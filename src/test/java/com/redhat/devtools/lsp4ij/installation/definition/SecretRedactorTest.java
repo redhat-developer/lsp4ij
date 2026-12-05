@@ -113,6 +113,19 @@ public class SecretRedactorTest {
     }
 
     @Test
+    public void testTheValueOfAnOptionIsRedactedWhenItsNameIsTheSecretOfAnEnvironment() {
+        // Replacing the secret of the environment first hid the name of the option, so its value reached the log
+        var environment = Map.of("SERVER_PASSWORD", "password");
+        assertEquals("tool --<redacted> <redacted>",
+                SecretRedactor.redact("tool --password " + SECRET, Map.of(), environment));
+        assertEquals("tool --<redacted> <redacted>",
+                SecretRedactor.redact("tool --password " + SECRET, environment, Map.of()));
+        // A secret which covers the name and the start of the value of an assignment: no part of the value is left
+        assertEquals("GITHUB_<redacted> npm install", SecretRedactor.redact("GITHUB_TOKEN=" + SECRET + " npm install",
+                Map.of("IDE_TOKEN", "TOKEN=" + SECRET.substring(0, 4))));
+    }
+
+    @Test
     public void testALineWithoutASecretIsUnchanged() {
         for (String line : new String[]{
                 "> Loading GitHub releases: https://api.github.com/repos/owner/repo/releases?per_page=100 "
