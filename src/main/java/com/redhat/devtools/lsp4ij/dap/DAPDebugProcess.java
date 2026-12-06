@@ -340,6 +340,12 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
                             parameters.put("__restart", restartData);
                         }
                         parentClient = serverDescriptor.createClient(DAPDebugProcess.this, parameters, isDebug, debugMode, serverTrace, null);
+                        if (isStopping()) {
+                            // Stopped while the client was created: the dispose() of the stop may have run before
+                            // there was a client to end, and nothing else would end it (#2509)
+                            parentClient.dispose();
+                            return;
+                        }
                         connectToServerFuture = parentClient.connectToServer(indicator);
 
                         // Wait for DAP client is connecting to the DAP server...

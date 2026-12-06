@@ -109,6 +109,9 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
 
     private static final int MAX_EXCEPTION_HINT_STACK_LINES = 10;
     private static final long EXCEPTION_INFO_TIMEOUT_SECONDS = 1;
+    // How long terminate() waits for the debug adapter to answer 'terminate' or 'disconnect' before it disposes the
+    // client all the same; VS Code waits as long for the answer to 'disconnect'
+    private static final long END_ANSWER_TIMEOUT_MILLIS = 2000;
     /**
      * Any events we receive from the adapter that require further contact with the
      * adapter needs to be farmed off to another thread as the events arrive at the
@@ -1668,10 +1671,10 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
         boolean shouldSendTerminateRequest = !sentTerminateRequest
                 && isSupportsTerminateRequest()
                 && debugMode == DebugMode.LAUNCH;
+        CompletableFuture<?> answer;
         if (shouldSendTerminateRequest) {
             sentTerminateRequest = true;
-            server.terminate(new TerminateArguments())
-                    .thenRunAsync(this::dispose);
+            answer = server.terminate(new TerminateArguments());
         } else {
             final var arguments = new DisconnectArguments();
             // Here we don't set terminateDebuggee to true otherwise, the debuggee (ex: debugpy) is terminated.
@@ -1687,9 +1690,13 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
             // arguments.setTerminateDebuggee(true);
             // TODO: manage this 'terminateDebuggee' with an UI settings
             // to provide the capability to terminate the debuggee when user click on stop button.
-            server.disconnect(arguments)
-                    .thenRunAsync(this::dispose);
+            answer = server.disconnect(arguments);
         }
+        // Disposed once the debug adapter answers, answers with an error, or doesn't answer in time: otherwise the
+        // client would wait for its connection to close, which a debug adapter that goes on running never closes, as
+        // one which the kill of its process didn't end (#2509)
+        answer.orTimeout(END_ANSWER_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
+                .whenCompleteAsync((result, error) -> dispose());
     }
 
     /**
