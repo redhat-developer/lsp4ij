@@ -39,6 +39,11 @@ public class ServerAddedWithOpenFilesTest extends UsefulTestCase {
     // IntelliJ counts the read actions of each place only while more than 100 wait in all
     private static final int READ_ACTIONS_OF_OTHER_COMPONENTS = 101;
 
+    // IntelliJ tells places apart by the first 10 frames of their stacks. The read actions of the other components come
+    // from as many places, at most 11 from each, which IntelliJ allows: then none of them is reported, even when other
+    // read actions of the JVM already wait, so that IntelliJ starts counting before they are all submitted
+    private static final int PLACES_OF_OTHER_COMPONENTS = 10;
+
     private LSPCodeInsightTestFixture fixture;
     private MockLanguageServerDefinition definition;
 
@@ -82,8 +87,7 @@ public class ServerAddedWithOpenFilesTest extends UsefulTestCase {
         // the other components of the IDE submitted wait for it
         WriteAction.run(() -> {
             for (int i = 0; i < READ_ACTIONS_OF_OTHER_COMPONENTS; i++) {
-                readActionsOfOtherComponents.add(ReadAction.nonBlocking(() -> null)
-                        .submit(AppExecutorUtil.getAppExecutorService()));
+                readActionsOfOtherComponents.add(submitFromPlace(i % PLACES_OF_OTHER_COMPONENTS));
             }
             LanguageServersRegistry.getInstance().addServerDefinition(project, definition,
                     List.of(ServerMappingSettings.createFileNamePatternsMappingSettings(List.of("*.added"), null)));
@@ -94,5 +98,18 @@ public class ServerAddedWithOpenFilesTest extends UsefulTestCase {
         var accessor = LanguageServiceAccessor.getInstance(project);
         PlatformTestUtil.waitWithEventsDispatching("each open file must be connected to the added language server",
                 () -> files.stream().allMatch(accessor::isConnected), 10);
+    }
+
+    /**
+     * Submits a read action of another component from the given place: the call nests as many times more, so that the
+     * first 10 frames of its stack differ from those of the other places.
+     *
+     * @param place the place, from 0 to {@link #PLACES_OF_OTHER_COMPONENTS} - 1.
+     * @return the read action.
+     */
+    private static CancellablePromise<Object> submitFromPlace(int place) {
+        return place == 0
+                ? ReadAction.nonBlocking(() -> null).submit(AppExecutorUtil.getAppExecutorService())
+                : submitFromPlace(place - 1);
     }
 }
