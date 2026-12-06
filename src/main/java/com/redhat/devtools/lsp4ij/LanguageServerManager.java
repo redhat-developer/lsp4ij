@@ -15,7 +15,9 @@ import com.intellij.openapi.diagnostic.ControlFlowException;
 import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vfs.VirtualFile;
+import com.intellij.psi.PsiFile;
 import com.intellij.util.concurrency.AppExecutorUtil;
+import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures;
 import com.redhat.devtools.lsp4ij.installation.ServerInstallationContext;
 import com.redhat.devtools.lsp4ij.server.LanguageServerException;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
@@ -34,6 +36,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Predicate;
 
 public class LanguageServerManager {
 
@@ -584,6 +587,37 @@ public class LanguageServerManager {
                     sorted.sort(Comparator.comparingInt(server -> order.indexOf(server.getServerWrapper())));
                     return sorted;
                 });
+    }
+
+    /**
+     * Returns the initialized language servers of the given file which the filters accept, with the file connected to
+     * each of them, as the features of LSP4IJ get them: for a feature that a plugin implements itself, such as a
+     * {@code FormattingService}, a rename handler or an import optimizer, whose requests must reach a language server
+     * that has the current text of the file.
+     * <ul>
+     * <li>The language servers whose mappings match the file are started if needed, and the file's document is opened
+     * with each of them, with its unsaved text, also when no editor shows the file.</li>
+     * <li>When the caller can read the file, which includes a write action, the edits of the file which weren't sent
+     * yet are sent now, so that a request made after them reaches the language server after them.</li>
+     * <li>A language server whose client features aren't enabled for the file, see
+     * {@link LSPClientFeatures#isEnabled(VirtualFile)}, is left out, and so is one that fails to start or to connect
+     * the file, unless all are: the future then completes exceptionally with the failure of the first.</li>
+     * </ul>
+     * Unlike {@link #getLanguageServer(String, VirtualFile)}, this connects the file.
+     *
+     * @param file                       the file.
+     * @param beforeStartingServerFilter the filter of the client features of each matched language server, before it
+     *                                   is started, or null for all: a language server that it rejects isn't started.
+     * @param afterStartingServerFilter  the filter of the client features of each language server once it is
+     *                                   initialized, for example on its server capabilities, or null for all.
+     * @return the initialized language servers of the file which the filters accept, each with the file connected.
+     */
+    @ApiStatus.Experimental
+    public CompletableFuture<@NotNull List<LanguageServerItem>> getLanguageServers(@NotNull PsiFile file,
+                                                                                   @Nullable Predicate<LSPClientFeatures> beforeStartingServerFilter,
+                                                                                   @Nullable Predicate<LSPClientFeatures> afterStartingServerFilter) {
+        return LanguageServiceAccessor.getInstance(project)
+                .getLanguageServers(file, beforeStartingServerFilter, afterStartingServerFilter);
     }
 
     /**

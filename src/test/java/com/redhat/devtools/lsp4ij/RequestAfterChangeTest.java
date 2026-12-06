@@ -45,6 +45,19 @@ public class RequestAfterChangeTest extends LSPCodeInsightFixtureTestCase {
         assertHoverFollowsChange(file, () -> WriteAction.compute(() -> accessor.getLanguageServers(file, null, null)));
     }
 
+    public void testARequestToTheLanguageServersOfTheManagerWaitsForTheChangeMadeBeforeIt() throws Exception {
+        var file = myFixture.configureByText("main.foo", "");
+        var manager = LanguageServerManager.getInstance(myFixture.getProject());
+        assertHoverFollowsChange(file, () -> manager.getLanguageServers(file, null, null));
+    }
+
+    public void testARequestToTheLanguageServersOfTheManagerFromAWriteActionWaitsForTheChangeMadeBeforeIt() throws Exception {
+        var file = myFixture.configureByText("main.foo", "");
+        var manager = LanguageServerManager.getInstance(myFixture.getProject());
+        // As when Actions on Save format the file, under the write lock
+        assertHoverFollowsChange(file, () -> WriteAction.compute(() -> manager.getLanguageServers(file, null, null)));
+    }
+
     /**
      * Types a character while the wrapper still dispatches an earlier notification, then requests a hover
      * for the file, and checks that the hover reaches the server after the didChange.
