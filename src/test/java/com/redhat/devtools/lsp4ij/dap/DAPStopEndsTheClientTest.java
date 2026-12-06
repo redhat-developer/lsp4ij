@@ -17,6 +17,7 @@ import com.intellij.execution.executors.DefaultDebugExecutor;
 import com.intellij.execution.impl.ConsoleViewImpl;
 import com.intellij.execution.runners.ExecutionEnvironment;
 import com.intellij.execution.runners.ExecutionEnvironmentBuilder;
+import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.testFramework.HeavyPlatformTestCase;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.xdebugger.XDebugSession;
@@ -44,12 +45,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 /**
  * Stopping a debug session ends its DAP client, also when the debug adapter doesn't answer and goes on running, and
- * when the session stops while its client is being created (#2509). Otherwise a thread of the client waits for good
- * for a connection which the debug adapter never closes.
+ * when the session stops while its client is being created or connected (#2509). Otherwise a thread of the client, or
+ * the task which starts the session, waits for good for a debug adapter which never answers or closes its connection.
  */
 public class DAPStopEndsTheClientTest extends HeavyPlatformTestCase {
 
@@ -65,13 +69,14 @@ public class DAPStopEndsTheClientTest extends HeavyPlatformTestCase {
     @Override
     protected void tearDown() throws Exception {
         try {
-            if (serverDefinition != null) {
-                // lets a client which a test held back be created, so that the debug process doesn't wait for it
-                serverDefinition.mayCreateClient.complete(null);
-                DebugAdapterManager.getInstance().removeDebugAdapterServer(serverDefinition);
-            }
             if (session != null && !session.isStopped()) {
                 session.stop();
+            }
+            if (serverDefinition != null) {
+                // lets a client which a test held back go on, so that the debug process doesn't wait for it
+                serverDefinition.mayCreateClient.complete(null);
+                serverDefinition.mayFinishConnecting.complete(null);
+                DebugAdapterManager.getInstance().removeDebugAdapterServer(serverDefinition);
             }
             if (server != null) {
                 server.close();
@@ -82,7 +87,7 @@ public class DAPStopEndsTheClientTest extends HeavyPlatformTestCase {
     }
 
     public void testStoppingASessionWhoseDebugAdapterDoesNotAnswerEndsItsClient() throws Exception {
-        debug(true);
+        debug(true, true);
         PlatformTestUtil.waitWithEventsDispatching("the client sends 'initialize'",
                 () -> server.hasRead("\"initialize\""), BOUND_SECONDS);
 
@@ -94,38 +99,65 @@ public class DAPStopEndsTheClientTest extends HeavyPlatformTestCase {
         PlatformTestUtil.waitWithEventsDispatching("the client ends all the same",
                 serverDefinition.clientDisposed::isDone, BOUND_SECONDS);
         PlatformTestUtil.waitWithEventsDispatching("the connection to the debug adapter closes",
-                () -> server.hasClosedTheConnectionWhichRead("\"disconnect\""), BOUND_SECONDS);
+                () -> server.hasClosedAConnectionWhichRead("\"disconnect\""), BOUND_SECONDS);
     }
 
     public void testStoppingASessionWhileItsClientIsCreatedEndsTheClient() throws Exception {
-        debug(false);
+        debug(false, true);
         PlatformTestUtil.waitWithEventsDispatching("the debug process creates its client",
                 serverDefinition.creatingClient::isDone, BOUND_SECONDS);
 
         session.stop();
         // The stop ends the debug process before it has a client
-        PlatformTestUtil.waitWithEventsDispatching(() -> "the stop ends the debug process, but the console shows:\n"
-                        + getConsoleText(),
-                () -> getConsoleText().contains("Disconnected successfully from the debug server."), BOUND_SECONDS);
+        waitForConsoleLine("Disconnected successfully from the debug server.");
         serverDefinition.mayCreateClient.complete(null);
 
-        PlatformTestUtil.waitWithEventsDispatching("the client which the debug process created meanwhile ends",
+        PlatformTestUtil.waitWithEventsDispatching(() -> "the client which the debug process created meanwhile ends, "
+                        + "but the console shows:\n" + getConsoleText(),
                 serverDefinition.clientDisposed::isDone, BOUND_SECONDS);
+        // Everything the client sent has been read once its connection closed
+        PlatformTestUtil.waitWithEventsDispatching("the connection to the debug adapter closes",
+                () -> server.hasClosedAConnectionWhichRead(""), BOUND_SECONDS);
         assertFalse("the client doesn't start the session", server.hasRead("\"initialize\""));
+    }
+
+    public void testStoppingASessionWhileItsClientConnectsEndsTheStart() throws Exception {
+        debug(true, false);
+        PlatformTestUtil.waitWithEventsDispatching("the client connects, and sends 'initialize'",
+                () -> serverDefinition.connecting.isDone() && server.hasRead("\"initialize\""), BOUND_SECONDS);
+
+        session.stop();
+        // The stop ends the debug process before it has the future of the connection
+        waitForConsoleLine("Disconnected successfully from the debug server.");
+        serverDefinition.mayFinishConnecting.complete(null);
+
+        // The debug adapter never answers 'initialize': the task which starts the session waits for that answer until
+        // the future is cancelled
+        PlatformTestUtil.waitWithEventsDispatching(() -> "the start of the session ends, but the console shows:\n"
+                        + getConsoleText(),
+                () -> serverDefinition.connecting.join().isCancelled(), BOUND_SECONDS);
+        PlatformTestUtil.waitWithEventsDispatching("the client ends",
+                serverDefinition.clientDisposed::isDone, BOUND_SECONDS);
     }
 
     /**
      * Starts debugging, attached to a new {@link SilentDebugAdapterServer} with the client of a new
      * {@link StopTestServerDefinition}, and waits for the session.
      *
-     * @param createClient true to create the client of the session at once, and false to hold it back until the test
-     *                     completes {@link StopTestServerDefinition#mayCreateClient}.
+     * @param createClient     true to create the client of the session at once, and false to hold it back until the
+     *                         test completes {@link StopTestServerDefinition#mayCreateClient}.
+     * @param finishConnecting true to let the client finish connecting at once, and false to hold it back, once it
+     *                         has sent 'initialize', until the test completes
+     *                         {@link StopTestServerDefinition#mayFinishConnecting}.
      */
-    private void debug(boolean createClient) throws Exception {
+    private void debug(boolean createClient, boolean finishConnecting) throws Exception {
         server = new SilentDebugAdapterServer();
         serverDefinition = new StopTestServerDefinition();
         if (createClient) {
             serverDefinition.mayCreateClient.complete(null);
+        }
+        if (finishConnecting) {
+            serverDefinition.mayFinishConnecting.complete(null);
         }
         DebugAdapterManager.getInstance().addDebugAdapterServerWithoutNotification(serverDefinition);
         var type = Arrays.stream(ConfigurationType.CONFIGURATION_TYPE_EP.getExtensions())
@@ -149,6 +181,11 @@ public class DAPStopEndsTheClientTest extends HeavyPlatformTestCase {
         }, BOUND_SECONDS);
     }
 
+    private void waitForConsoleLine(@NotNull String line) {
+        PlatformTestUtil.waitWithEventsDispatching(() -> "the console shows \"" + line + "\", not:\n" + getConsoleText(),
+                () -> getConsoleText().contains(line), BOUND_SECONDS);
+    }
+
     private @NotNull String getConsoleText() {
         var console = (ConsoleViewImpl) session.getConsoleView();
         if (console == null) {
@@ -169,15 +206,19 @@ public class DAPStopEndsTheClientTest extends HeavyPlatformTestCase {
 
         private final ServerSocket serverSocket;
         private final List<Connection> connections = new CopyOnWriteArrayList<>();
+        // Threads of its own for its blocking accept and reads: on the common pool they could take all its threads, as
+        // on a runner with 3 processors, and a task of the client on that pool would never run
+        private final ExecutorService threads = Executors.newCachedThreadPool();
+        private final Future<?> accepting;
 
         SilentDebugAdapterServer() throws IOException {
             serverSocket = new ServerSocket(0, 1, InetAddress.getLoopbackAddress());
-            CompletableFuture.runAsync(() -> {
+            accepting = threads.submit(() -> {
                 try {
                     while (true) {
                         var connection = new Connection(serverSocket.accept());
                         connections.add(connection);
-                        CompletableFuture.runAsync(connection::readUntilClosed);
+                        threads.execute(connection::readUntilClosed);
                     }
                 } catch (IOException e) {
                     // closed by the test
@@ -193,19 +234,23 @@ public class DAPStopEndsTheClientTest extends HeavyPlatformTestCase {
             return connections.stream().anyMatch(connection -> connection.read().contains(text));
         }
 
-        boolean hasClosedTheConnectionWhichRead(@NotNull String text) {
-            return connections.stream().anyMatch(connection -> connection.read().contains(text) && connection.closed.isDone());
+        boolean hasClosedAConnectionWhichRead(@NotNull String text) {
+            return connections.stream().anyMatch(connection -> connection.closed.isDone() && connection.read().contains(text));
         }
 
-        void close() throws IOException {
+        void close() throws Exception {
             serverSocket.close();
+            // No connection is accepted once the accept loop has ended, so that each one is closed below
+            accepting.get(BOUND_SECONDS, TimeUnit.SECONDS);
             for (Connection connection : connections) {
                 connection.socket.close();
             }
+            threads.shutdown();
+            assertTrue("the threads of the debug adapter end", threads.awaitTermination(BOUND_SECONDS, TimeUnit.SECONDS));
         }
 
         /**
-         * A connection of a client, or of the check that the port is open, which connects and closes at once.
+         * A connection of a client.
          */
         private static class Connection {
 
@@ -243,13 +288,17 @@ public class DAPStopEndsTheClientTest extends HeavyPlatformTestCase {
     }
 
     /**
-     * A debug adapter whose client tells when the debug process creates it and when it is disposed, and which the
-     * debug process creates only once the test lets it.
+     * A debug adapter definition whose client says when the debug process starts to create it, when it has sent
+     * 'initialize', with the future of its answer, and when it is disposed. The debug process gets the client only
+     * once the test completes {@link #mayCreateClient}, and the client returns from connectToServer only once the test
+     * completes {@link #mayFinishConnecting}.
      */
     private static class StopTestServerDefinition extends DebugAdapterServerDefinition {
 
         private final CompletableFuture<Void> creatingClient = new CompletableFuture<>();
         private final CompletableFuture<Void> mayCreateClient = new CompletableFuture<>();
+        private final CompletableFuture<CompletableFuture<Void>> connecting = new CompletableFuture<>();
+        private final CompletableFuture<Void> mayFinishConnecting = new CompletableFuture<>();
         private final CompletableFuture<Void> clientDisposed = new CompletableFuture<>();
 
         StopTestServerDefinition() {
@@ -273,6 +322,14 @@ public class DAPStopEndsTheClientTest extends HeavyPlatformTestCase {
                             creatingClient.complete(null);
                             mayCreateClient.orTimeout(BOUND_SECONDS, TimeUnit.SECONDS).join();
                             return new DAPClient(debugProcess, dapParameters, isDebug, debugMode, serverTrace, parentClient) {
+                                @Override
+                                public @NotNull CompletableFuture<Void> connectToServer(@NotNull ProgressIndicator indicator) {
+                                    var initialized = super.connectToServer(indicator);
+                                    connecting.complete(initialized);
+                                    mayFinishConnecting.orTimeout(BOUND_SECONDS, TimeUnit.SECONDS).join();
+                                    return initialized;
+                                }
+
                                 @Override
                                 public void dispose() {
                                     super.dispose();

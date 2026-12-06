@@ -86,6 +86,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
@@ -1556,7 +1557,8 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
      * Ends this session when its connection closes without a 'terminated' event, as when the debug adapter crashed or
      * was killed, or when the socket of a child session dropped: otherwise the session would count as alive for good,
      * and keep the debug process running and the breakpoints it bound shown as verified. When the client is ending the
-     * session itself, it disposes the client instead, since the answer which terminate() waits for won't come.
+     * session itself, it disposes the client at once, since the answer which terminate() waits for won't come, rather
+     * than after terminate()'s timeout.
      *
      * @param listening the future of the message loop, which ends when the connection closes.
      */
@@ -1571,8 +1573,8 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
                 // Cancelled by dispose(), or the connection failed: it is gone either way
             }
             if (isEnding()) {
-                // terminate() disposes the client once the DAP server answers 'terminate' or 'disconnect', which it
-                // can't do now: the debug adapter exited or crashed meanwhile
+                // terminate() disposes the client once the DAP server answers 'terminate' or 'disconnect', or after
+                // END_ANSWER_TIMEOUT_MILLIS: the debug adapter exited or crashed meanwhile, so no answer will come
                 dispose();
                 return;
             }
@@ -1627,7 +1629,6 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
         if (transportStreams != null) {
             transportStreams.close();
         }
-        RunInTerminalManager.getInstance(getProject()).releaseClientTerminals(this);
         progressManager.dispose();
         threadPool.shutdown();
         for (DAPClient child : childrenClient) {
@@ -1635,6 +1636,12 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
         }
         for (DAPClient child : terminatedChildren) {
             child.dispose();
+        }
+        // Last, and not for a closed project, whose services can't be had: terminate() may dispose the client after
+        // its project closed, as when its debug adapter doesn't answer
+        Project project = getProject();
+        if (!project.isDisposed()) {
+            RunInTerminalManager.getInstance(project).releaseClientTerminals(this);
         }
     }
 
@@ -1658,12 +1665,15 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
      * Debuggee attached: If the debuggee has been 'attached' initially, the
      * development tool issues a disconnect request. This should detach the debugger
      * from the debuggee but will allow it to continue."
+     * <p>
+     * Unlike the guidelines, the client is disposed once the debug adapter answers the request, answers it with an
+     * error, or hasn't answered it after {@code END_ANSWER_TIMEOUT_MILLIS}.
      */
     public void terminate() {
         ending = true;
         IDebugProtocolServer server = getDebugProtocolServer();
         if (server == null || isConnectionClosed()) {
-            // A request over a closed connection would never be answered, and the client never disposed
+            // Not connected yet, or a closed connection, which would never answer: disposed at once
             dispose();
             return;
         }
@@ -1692,11 +1702,32 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
             // to provide the capability to terminate the debuggee when user click on stop button.
             answer = server.disconnect(arguments);
         }
+        String request = shouldSendTerminateRequest ? "terminate" : "disconnect";
         // Disposed once the debug adapter answers, answers with an error, or doesn't answer in time: otherwise the
-        // client would wait for its connection to close, which a debug adapter that goes on running never closes, as
-        // one which the kill of its process didn't end (#2509)
+        // client would wait for its connection to close, which a debug adapter that goes on running never closes
+        // (#2509). On the application pool, as the common pool may have no thread free for it
         answer.orTimeout(END_ANSWER_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
-                .whenCompleteAsync((result, error) -> dispose());
+                .whenCompleteAsync((result, error) -> {
+                    // Once the connection closed, the end is the expected one, and endWhenTheConnectionCloses has
+                    // disposed the client already
+                    if (error != null && !isConnectionClosed()) {
+                        Throwable cause = error instanceof CompletionException && error.getCause() != null
+                                ? error.getCause()
+                                : error;
+                        if (cause instanceof TimeoutException) {
+                            LOGGER.warn("The debug adapter of '{}' didn't answer '{}' within {} ms: its client ends all the same",
+                                    getConfigName(), request, END_ANSWER_TIMEOUT_MILLIS);
+                        } else {
+                            LOGGER.warn("The debug adapter of '{}' answered '{}' with an error: its client ends all the same",
+                                    getConfigName(), request, cause);
+                        }
+                    }
+                    try {
+                        dispose();
+                    } catch (RuntimeException e) {
+                        LOGGER.warn("Cannot dispose the DAP client of '{}'", getConfigName(), e);
+                    }
+                }, AppExecutorUtil.getAppExecutorService());
     }
 
     /**
