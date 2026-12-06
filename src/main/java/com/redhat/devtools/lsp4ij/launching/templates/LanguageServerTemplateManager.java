@@ -216,19 +216,22 @@ public class LanguageServerTemplateManager extends ServerTemplateManager<Languag
         ZipOutputStream zos = new ZipOutputStream(baos);
 
         for (LanguageServerDefinition lsDefinition : lsDefinitions) {
+            if (!(lsDefinition instanceof UserDefinedLanguageServerDefinition userDefined)) {
+                continue;
+            }
             Gson gson = new GsonBuilder()
                     .registerTypeAdapter(UserDefinedLanguageServerDefinition.class, new LanguageServerDefinitionSerializer())
                     .setPrettyPrinting()
                     .create();
-            String template = gson.toJson(lsDefinition);
-            String initializationOptions = ((UserDefinedLanguageServerDefinition) lsDefinition).getDefaultInitializationOptionsContent();
-            String experimental = ((UserDefinedLanguageServerDefinition) lsDefinition).getDefaultExperimentalContent();
-            String settings = ((UserDefinedLanguageServerDefinition) lsDefinition).getDefaultConfigurationContent();
-            String settingsSchema = ((UserDefinedLanguageServerDefinition) lsDefinition).getDefaultConfigurationSchemaContent();
-            String clientSettings = ((UserDefinedLanguageServerDefinition) lsDefinition).getClientConfigurationContent();
-            String installerSettings = ((UserDefinedLanguageServerDefinition) lsDefinition).getInstallerConfigurationContent();
-            String workspaceFolderSettings = ((UserDefinedLanguageServerDefinition) lsDefinition).getWorkspaceFolderStrategyConfiguration();
-            lsName = lsDefinition.getDisplayName();
+            String template = gson.toJson(userDefined);
+            String initializationOptions = userDefined.getDefaultInitializationOptionsContent();
+            String experimental = userDefined.getDefaultExperimentalContent();
+            String settings = userDefined.getDefaultConfigurationContent();
+            String settingsSchema = userDefined.getDefaultConfigurationSchemaContent();
+            String clientSettings = userDefined.getClientConfigurationContent();
+            String installerSettings = userDefined.getInstallerConfigurationContent();
+            String workspaceFolderSettings = userDefined.getWorkspaceFolderStrategyConfiguration();
+            lsName = userDefined.getDisplayName();
 
             writeToZip(TEMPLATE_FILE_NAME, template, zos);
             writeToZip(INITIALIZATION_OPTIONS_FILE_NAME, initializationOptions, zos);

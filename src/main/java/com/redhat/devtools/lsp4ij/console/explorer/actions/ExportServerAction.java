@@ -19,16 +19,23 @@ import com.intellij.openapi.actionSystem.ActionUpdateThread;
 import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.fileChooser.*;
+import com.intellij.openapi.project.DumbAware;
+import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.openapi.vfs.VirtualFileWrapper;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateManager;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
+import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.TestOnly;
 
+import javax.swing.Icon;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.function.Supplier;
 
 import static com.redhat.devtools.lsp4ij.LSPNotificationConstants.LSP4IJ_GENERAL_NOTIFICATIONS_ID;
 
@@ -36,38 +43,124 @@ import static com.redhat.devtools.lsp4ij.LSPNotificationConstants.LSP4IJ_GENERAL
 /**
  * Export one or more language servers to a zip file.
  */
-public class ExportServerAction extends AnAction {
-    private final List<LanguageServerDefinition> languageServerDefinitions;
+public class ExportServerAction extends AnAction implements DumbAware {
+    private final @NotNull Supplier<? extends @NotNull List<LanguageServerDefinition>> definitionsSupplier;
+    private final boolean dynamicPresentation;
+    private final @NotNull ActionUpdateThread updateThread;
 
     public ExportServerAction(@NotNull List<LanguageServerDefinition> languageServerDefinitions) {
-        this.languageServerDefinitions = languageServerDefinitions;
-        if (this.languageServerDefinitions.size() == 1) {
-            getTemplatePresentation().setText(LanguageServerBundle.message("action.lsp.console.explorer.export.server.text"));
-            getTemplatePresentation().setDescription(LanguageServerBundle.message("action.lsp.console.explorer.export.server.description"));
-        } else {
-            getTemplatePresentation().setText(LanguageServerBundle.message("action.lsp.console.explorer.export.servers.text"));
-            getTemplatePresentation().setDescription(LanguageServerBundle.message("action.lsp.console.explorer.export.servers.description"));
-        }
+        this.definitionsSupplier = () -> languageServerDefinitions;
+        this.dynamicPresentation = false;
+        this.updateThread = ActionUpdateThread.BGT;
+        updateTextAndDescription(languageServerDefinitions.size() <= 1,
+                getTemplatePresentation()::setText,
+                getTemplatePresentation()::setDescription);
         getTemplatePresentation().setIcon(AllIcons.ToolbarDecorator.Export);
+    }
+
+    @ApiStatus.Internal
+    public ExportServerAction(@NotNull Supplier<? extends @NotNull List<LanguageServerDefinition>> definitionsSupplier,
+                              @NotNull ActionUpdateThread updateThread) {
+        this.definitionsSupplier = definitionsSupplier;
+        this.dynamicPresentation = true;
+        this.updateThread = updateThread;
+        updateTextAndDescription(true,
+                getTemplatePresentation()::setText,
+                getTemplatePresentation()::setDescription);
+        getTemplatePresentation().setIcon(AllIcons.ToolbarDecorator.Export);
+    }
+
+    @ApiStatus.Internal
+    public ExportServerAction(@NotNull Supplier<? extends @NotNull List<LanguageServerDefinition>> definitionsSupplier,
+                              @NotNull String text,
+                              @NotNull String description,
+                              @NotNull Icon icon,
+                              @NotNull ActionUpdateThread updateThread) {
+        this.definitionsSupplier = definitionsSupplier;
+        this.dynamicPresentation = false;
+        this.updateThread = updateThread;
+        getTemplatePresentation().setText(text);
+        getTemplatePresentation().setDescription(description);
+        getTemplatePresentation().setIcon(icon);
+    }
+
+    private static void updateTextAndDescription(boolean single,
+                                                 @NotNull java.util.function.Consumer<String> setText,
+                                                 @NotNull java.util.function.Consumer<String> setDescription) {
+        if (single) {
+            setText.accept(LanguageServerBundle.message("action.lsp.console.explorer.export.server.text"));
+            setDescription.accept(LanguageServerBundle.message("action.lsp.console.explorer.export.server.description"));
+        } else {
+            setText.accept(LanguageServerBundle.message("action.lsp.console.explorer.export.servers.text"));
+            setDescription.accept(LanguageServerBundle.message("action.lsp.console.explorer.export.servers.description"));
+        }
+    }
+
+    private @NotNull List<LanguageServerDefinition> getExportableDefinitions() {
+        return definitionsSupplier.get().stream()
+                .filter(UserDefinedLanguageServerDefinition.class::isInstance)
+                .toList();
+    }
+
+    @Override
+    public void update(@NotNull AnActionEvent e) {
+        Project project = e.getProject();
+        if (project != null && project.isDisposed()) {
+            e.getPresentation().setEnabled(false);
+            return;
+        }
+        List<LanguageServerDefinition> exportable = getExportableDefinitions();
+        e.getPresentation().setEnabled(!exportable.isEmpty());
+        if (dynamicPresentation) {
+            updateTextAndDescription(exportable.size() <= 1,
+                    e.getPresentation()::setText,
+                    e.getPresentation()::setDescription);
+        }
     }
 
     @Override
     public void actionPerformed(@NotNull AnActionEvent e) {
+        Project project = e.getProject();
+        if (project != null && project.isDisposed()) {
+            return;
+        }
+        List<LanguageServerDefinition> exportable = getExportableDefinitions();
+        if (exportable.isEmpty()) {
+            return;
+        }
         FileChooserFactory fileChooserFactory = FileChooserFactory.getInstance();
         FileSaverDescriptor fileSaverDescriptor = new FileSaverDescriptor(
                 LanguageServerBundle.message("action.lsp.console.explorer.export.servers.zip.save.title"), LanguageServerBundle.message("action.lsp.console.explorer.export.servers.zip.save.description"), "zip");
-        FileSaverDialog fileSaverDialog = fileChooserFactory.createSaveFileDialog(fileSaverDescriptor, e.getProject());
+        FileSaverDialog fileSaverDialog = fileChooserFactory.createSaveFileDialog(fileSaverDescriptor, project);
 
         String currentDate = getCurrentDate();
         VirtualFileWrapper fileWrapper = fileSaverDialog.save("lsp4ij-export" + currentDate + ".zip");
         if (fileWrapper != null) {
             VirtualFile exportZip = fileWrapper.getVirtualFile(true);
             if (exportZip != null) {
-                int exportedLsCount = LanguageServerTemplateManager.getInstance().exportLsTemplates(exportZip, languageServerDefinitions);
-                Notification notification = getNotification(exportedLsCount);
-                Notifications.Bus.notify(notification);
+                exportToZip(exportZip, exportable);
             }
         }
+    }
+
+    @TestOnly
+    public int exportToZip(@NotNull VirtualFile exportZip) {
+        return exportToZip(exportZip, getExportableDefinitions());
+    }
+
+    @ApiStatus.Internal
+    public static int exportToZip(@NotNull VirtualFile exportZip,
+                                  @NotNull List<? extends LanguageServerDefinition> definitions) {
+        List<LanguageServerDefinition> exportable = definitions.stream()
+                .filter(UserDefinedLanguageServerDefinition.class::isInstance)
+                .map(LanguageServerDefinition.class::cast)
+                .toList();
+        int exportedLsCount = exportable.isEmpty()
+                ? 0
+                : LanguageServerTemplateManager.getInstance().exportLsTemplates(exportZip, exportable);
+        Notification notification = getNotification(exportedLsCount);
+        Notifications.Bus.notify(notification);
+        return exportedLsCount;
     }
 
     /**
@@ -99,6 +192,6 @@ public class ExportServerAction extends AnAction {
 
     @Override
     public @NotNull ActionUpdateThread getActionUpdateThread() {
-        return ActionUpdateThread.BGT;
+        return updateThread;
     }
 }

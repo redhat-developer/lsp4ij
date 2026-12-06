@@ -81,7 +81,9 @@ public class UserDefinedLanguageServerDefinition extends LanguageServerDefinitio
 
     private String clientConfigurationContent;
     private ClientConfigurationSettings clientConfiguration;
+    private final Object serverInstallerDescriptorLock = new Object();
     private @Nullable ServerInstallerDescriptor serverInstallerDescriptor;
+    private boolean serverInstallerDescriptorLoaded;
     private String installerConfigurationContent;
     private String workspaceFolderStrategyConfiguration;
     private @NotNull UserDefinedTransport transport = UserDefinedTransport.STDIO;
@@ -453,8 +455,11 @@ public class UserDefinedLanguageServerDefinition extends LanguageServerDefinitio
     }
 
     public void setInstallerConfigurationContent(String installerConfigurationContent) {
-        this.installerConfigurationContent = installerConfigurationContent;
-        this.serverInstallerDescriptor = null;
+        synchronized (serverInstallerDescriptorLock) {
+            this.installerConfigurationContent = installerConfigurationContent;
+            this.serverInstallerDescriptor = null;
+            this.serverInstallerDescriptorLoaded = false;
+        }
     }
 
     public String getWorkspaceFolderStrategyConfiguration() {
@@ -480,14 +485,19 @@ public class UserDefinedLanguageServerDefinition extends LanguageServerDefinitio
 
     @Nullable
     public ServerInstallerDescriptor getServerInstallerDescriptor() {
-        if ((serverInstallerDescriptor == null) && (installerConfigurationContent != null) && !installerConfigurationContent.isBlank()) {
-            try {
-                serverInstallerDescriptor = ServerInstallerManager.getInstance().loadInstaller(installerConfigurationContent);
-            } catch (Exception e) {
-                // Do nothing
+        synchronized (serverInstallerDescriptorLock) {
+            if (!serverInstallerDescriptorLoaded) {
+                serverInstallerDescriptorLoaded = true;
+                if ((installerConfigurationContent != null) && !installerConfigurationContent.isBlank()) {
+                    try {
+                        serverInstallerDescriptor = ServerInstallerManager.getInstance().loadInstaller(installerConfigurationContent);
+                    } catch (Exception e) {
+                        // Do nothing
+                    }
+                }
             }
+            return serverInstallerDescriptor;
         }
-        return serverInstallerDescriptor;
     }
 
     @Override

@@ -37,6 +37,7 @@ import com.redhat.devtools.lsp4ij.server.definition.launching.TransportSupport;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
 import com.redhat.devtools.lsp4ij.settings.ui.LanguageServerPanel;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.TestOnly;
@@ -219,27 +220,65 @@ public class NewLanguageServerDialog extends DialogWrapper {
     }
 
     private void importTemplate() {
+        var template = chooseAndImportTemplate(project);
+        if (template != null) {
+            loadFromTemplate(template);
+        }
+    }
+
+    /**
+     * Prompts the user to choose a template folder.
+     *
+     * @param project the project, or null.
+     * @return the chosen template folder, or null if cancelled.
+     */
+    @ApiStatus.Internal
+    public static @Nullable VirtualFile chooseTemplateFolder(@Nullable Project project) {
         FileChooserDescriptor fileChooserDescriptor = new FileChooserDescriptor(false, true,
                 false, false, false, false);
         fileChooserDescriptor.setTitle(LanguageServerBundle.message("new.language.server.dialog.export.template.title"));
         fileChooserDescriptor.setDescription(LanguageServerBundle.message("new.language.server.dialog.export.template.description"));
-
-        VirtualFile virtualFile = FileChooser.chooseFile(fileChooserDescriptor, project, null);
-        if (virtualFile != null) {
-            try {
-                var template = LanguageServerTemplateManager.getInstance().importServerTemplate(virtualFile);
-                if (template != null) {
-                    loadFromTemplate(template);
-                } else {
-                    showImportErrorNotification(LanguageServerBundle.message("new.language.server.dialog.import.template.error.description"));
-                }
-            } catch (IOException ex) {
-                showImportErrorNotification(ex.getLocalizedMessage());
-            }
-        }
+        return FileChooser.chooseFile(fileChooserDescriptor, project, null);
     }
 
-    private void showImportErrorNotification(String message) {
+    /**
+     * Prompts the user to choose a template folder and imports it using {@link LanguageServerTemplateManager},
+     * displaying the standard error notification if import fails.
+     *
+     * @param project the project, or null.
+     * @return the imported template, or null if cancelled or import failed.
+     */
+    @ApiStatus.Internal
+    public static @Nullable LanguageServerTemplate chooseAndImportTemplate(@Nullable Project project) {
+        VirtualFile virtualFile = chooseTemplateFolder(project);
+        return importTemplate(virtualFile);
+    }
+
+    /**
+     * Imports a template from the given folder, returning null quietly when {@code virtualFile} is null (chooser
+     * cancelled) and displaying the standard error notification if import fails.
+     *
+     * @param virtualFile the template directory, or null when cancelled.
+     * @return the imported template, or null if cancelled or import failed.
+     */
+    @ApiStatus.Internal
+    public static @Nullable LanguageServerTemplate importTemplate(@Nullable VirtualFile virtualFile) {
+        if (virtualFile == null) {
+            return null;
+        }
+        try {
+            var template = LanguageServerTemplateManager.getInstance().importServerTemplate(virtualFile);
+            if (template != null) {
+                return template;
+            }
+            showImportErrorNotification(LanguageServerBundle.message("new.language.server.dialog.import.template.error.description"));
+        } catch (IOException ex) {
+            showImportErrorNotification(ex.getLocalizedMessage());
+        }
+        return null;
+    }
+
+    private static void showImportErrorNotification(String message) {
         Notification notification = new Notification(LSP4IJ_GENERAL_NOTIFICATIONS_ID,
                 LanguageServerBundle.message("new.language.server.dialog.import.template.error.title"),
                 message, NotificationType.ERROR);
