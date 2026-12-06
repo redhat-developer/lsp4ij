@@ -226,7 +226,8 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
     // Reset Frame
     private final @NotNull DAPDropFrameHandler dropFrameHandler;
 
-    private @Nullable CompletableFuture<Void> connectToServerFuture;
+    // Volatile, as the start task checks whether the process is stopping after it sets it (#2509)
+    private volatile @Nullable CompletableFuture<Void> connectToServerFuture;
     private volatile Status status;
     private final Object statusLock = new Object();
     private Supplier<TransportStreams> streamsSupplier;
@@ -340,13 +341,22 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
                             parameters.put("__restart", restartData);
                         }
                         parentClient = serverDescriptor.createClient(DAPDebugProcess.this, parameters, isDebug, debugMode, serverTrace, null);
+                        // Stopped since the wait for the server ended: the dispose() of the stop may have run before
+                        // there was a client to end, and nothing else would end it (#2509). parentClient is set before
+                        // this check, and stop() marks the process stopping before its dispose() reads parentClient,
+                        // both volatile: so the check or that dispose() ends the client, or both, which is harmless
                         if (isStopping()) {
-                            // Stopped while the client was created: the dispose() of the stop may have run before
-                            // there was a client to end, and nothing else would end it (#2509)
                             parentClient.dispose();
                             return;
                         }
                         connectToServerFuture = parentClient.connectToServer(indicator);
+                        // Stopped while the client connected: the dispose() of the stop may have run before this
+                        // future was set, and then nothing would cancel it, and this task would wait for good for an
+                        // answer to 'initialize' (#2509). The same ordering as above holds
+                        if (isStopping()) {
+                            CancellationSupport.cancel(connectToServerFuture);
+                            return;
+                        }
 
                         // Wait for DAP client is connecting to the DAP server...
                         ProgressIndicatorUtils.awaitWithCheckCanceled(connectToServerFuture);
