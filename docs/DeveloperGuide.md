@@ -724,6 +724,34 @@ The list is empty when the language server isn't started, which includes while i
 has the given id. For a language server with [several instances](#several-language-server-instances), it has each
 instance that is started, in the order in which they were created.
 
+### Get the language servers of a file
+
+A feature that your plugin implements itself, instead of through LSP4IJ, such as a `FormattingService`, a rename handler
+or an import optimizer, needs the language servers of a file as LSP4IJ's own features get them: started, and with the
+file connected, so that its requests reach a language server that has the current text. `getLanguageServers(PsiFile, …)`
+gives them:
+
+```java
+LanguageServerManager.getInstance(project)
+        .getLanguageServers(psiFile,
+                // Before a language server starts: one that this rejects isn't started
+                clientFeatures -> clientFeatures.getServerDefinition().getId().equals("myLanguageServerId"),
+                // Once it is initialized, for example on its server capabilities
+                clientFeatures -> clientFeatures.getFormattingFeature().isSupported(psiFile))
+        .thenAccept(languageServerItems -> {
+            for (LanguageServerItem languageServerItem : languageServerItems) {
+                // The file is connected: send your request with languageServerItem.getServer()
+            }
+        });
+```
+
+The language servers whose mappings match the file start if needed, and the file is opened with each of them, with its
+unsaved text, also when no editor shows it. Called while the file can be read, which includes a write action, as when
+Actions on Save format the file, it first sends the edits of the file that weren't sent yet, so that your request
+reaches the language server after them. Either filter can be null, to accept all. Unlike
+`getLanguageServer(String, VirtualFile)`, which gives the language server of a file without connecting it, this
+connects the file.
+
 ### Install language server
 
 Installs the language server using the given [`ServerInstallationContext`](https://github.com/redhat-developer/lsp4ij/blob/main/src/main/java/com/redhat/devtools/lsp4ij/installation/ServerInstallationContext.java).  
