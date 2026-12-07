@@ -1091,7 +1091,7 @@
                 displayType="BALLOON"/>
 
         <notificationGroup
-                id="LSP/Language Server startup errors"
+                id="LSP4IJ language server start errors"
                 displayType="STICKY_BALLOON"/>
 
         <notificationGroup

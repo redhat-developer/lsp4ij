@@ -58,6 +58,27 @@ public class LanguageServerErrorReportingTest extends LSPCodeInsightFixtureTestC
         assertEquals(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID, notifications.get(0).getGroupId());
     }
 
+    public void testRequestErrorUsesItsWindowShowMessageNotificationGroup() throws Exception {
+        var languageServer = languageServerOf("main.foo");
+        var notifications = new CopyOnWriteArrayList<Notification>();
+        myFixture.getProject().getMessageBus().connect(getTestRootDisposable()).subscribe(Notifications.TOPIC, new Notifications() {
+            @Override
+            public void notify(@NotNull Notification notification) {
+                notifications.add(notification);
+            }
+        });
+
+        new CancellationSupport().execute(CompletableFuture.failedFuture(new ResponseErrorException(
+                new ResponseError(ResponseErrorCode.InternalError, "The server failed", null))),
+                languageServer, "textDocument/hover");
+
+        var reported = notifications.stream()
+                .filter(notification -> "textDocument/hover".equals(notification.getSubtitle()))
+                .toList();
+        assertSize(1, reported);
+        assertEquals(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID, reported.get(0).getGroupId());
+    }
+
     public void testAnErrorReportedInTheLogIsAWarningAndNoIdeError() throws Exception {
         var languageServer = languageServerOf("main.foo");
         var settings = new ProjectLanguageServerSettings.LanguageServerDefinitionSettings();

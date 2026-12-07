@@ -25,6 +25,7 @@ import com.redhat.devtools.lsp4ij.LanguageServerManager;
 import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
+import com.redhat.devtools.lsp4ij.LSPNotificationConstants;
 import com.redhat.devtools.lsp4ij.ServerStatus;
 import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
@@ -488,6 +489,7 @@ public class GlobalInstallerQuestionTest extends BasePlatformTestCase {
         var notification = notInstalledNotifications().get(0);
         assertEquals("Cannot start server", notification.getSubtitle());
         assertEquals(SERVER_NAME, notification.getTitle());
+        assertEquals(LSPNotificationConstants.LANGUAGE_SERVER_START_ERRORS_ID, notification.getGroupId());
         assertEquals(ServerStatus.not_installed, languageServer.getServerStatus());
 
         // A feature which asks for the language server, as for a file, doesn't start it, nor counts a restart

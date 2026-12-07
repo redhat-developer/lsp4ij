@@ -28,7 +28,7 @@ public class LSPNotificationConstants {
 
     public static final String LSP4IJ_GENERAL_NOTIFICATIONS_ID = "LSP4IJ general notifications";
 
-    public static final String LANGUAGE_SERVER_STARTUP_ERRORS_ID = "LSP/Language Server startup errors";
+    public static final String LANGUAGE_SERVER_START_ERRORS_ID = "LSP4IJ language server start errors";
 
     private LSPNotificationConstants() {
 

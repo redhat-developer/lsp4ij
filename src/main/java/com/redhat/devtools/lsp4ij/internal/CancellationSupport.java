@@ -254,12 +254,20 @@ public class CancellationSupport implements CancelChecker {
                 ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID);
     }
 
+    /**
+     * Shows an error which prevents a language server from starting in its own notification group.
+     *
+     * @param languageServer the language server which couldn't start.
+     * @param subtitle       the notification subtitle.
+     * @param error          the error which prevented the start.
+     * @return the shown notification.
+     */
     @ApiStatus.Internal
     public static Notification showNotificationStartError(@NotNull LanguageServerWrapper languageServer,
                                                           @Nullable String subtitle,
                                                           @NotNull Exception error) {
         return showNotificationError(languageServer, subtitle, error,
-                LSPNotificationConstants.LANGUAGE_SERVER_STARTUP_ERRORS_ID);
+                LSPNotificationConstants.LANGUAGE_SERVER_START_ERRORS_ID);
     }
 
     private static Notification showNotificationError(@NotNull LanguageServerWrapper languageServer,
@@ -296,7 +304,7 @@ public class CancellationSupport implements CancelChecker {
     public static Notification showNotificationDisabled(@NotNull LanguageServerWrapper languageServer,
                                                         @NotNull Exception error,
                                                         int failedStarts) {
-        Notification notification = new Notification(LSPNotificationConstants.LANGUAGE_SERVER_STARTUP_ERRORS_ID,
+        Notification notification = new Notification(LSPNotificationConstants.LANGUAGE_SERVER_START_ERRORS_ID,
                 getLanguageServerName(languageServer),
                 Objects.requireNonNullElse(getNotificationContent(error), ""),
                 NotificationType.ERROR);
