@@ -36,13 +36,16 @@ import com.intellij.openapi.ui.LoadingDecorator;
 import com.intellij.ui.CardLayoutPanel;
 import com.intellij.ui.HyperlinkLabel;
 import com.intellij.ui.OnePixelSplitter;
+import com.intellij.ui.SimpleTextAttributes;
 import com.intellij.ui.components.JBLabel;
 import com.intellij.ui.components.JBPanel;
+import com.intellij.ui.components.JBPanelWithEmptyText;
 import com.intellij.ui.components.JBScrollPane;
 import com.intellij.ui.components.JBTabbedPane;
 import com.intellij.util.concurrency.AppExecutorUtil;
 import com.intellij.util.messages.MessageBusConnection;
 import com.intellij.util.ui.JBUI;
+import com.intellij.util.ui.StatusText;
 import com.redhat.devtools.lsp4ij.LSP4IJWebsiteUrlConstants;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
@@ -74,6 +77,7 @@ import org.jetbrains.annotations.TestOnly;
 import javax.swing.*;
 import javax.swing.tree.DefaultMutableTreeNode;
 import java.awt.*;
+import java.awt.event.ActionListener;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.util.HashSet;
@@ -327,15 +331,27 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
     }
 
     /**
-     * Returns the link of the tab "Traces" of the given process node which turns the trace on.
+     * Returns the text which the tab "Traces" of the given process node shows while the trace is off.
      *
      * @param processTreeNode the process node.
-     * @return the link, or null if the process node has no console panel.
+     * @return the text, or null if the process node has no console panel.
      */
     @TestOnly
-    @Nullable HyperlinkLabel getEnableTraceLink(@NotNull LanguageServerProcessTreeNode processTreeNode) {
+    @Nullable StatusText getTraceOffText(@NotNull LanguageServerProcessTreeNode processTreeNode) {
         var consoleOrErrorPanel = consoles.getValue(processTreeNode, true);
-        return consoleOrErrorPanel != null ? consoleOrErrorPanel.enableTraceLink : null;
+        return consoleOrErrorPanel != null ? consoleOrErrorPanel.traceOffText : null;
+    }
+
+    /**
+     * Returns what the link of the tab "Traces" of the given process node, which turns the trace on, does.
+     *
+     * @param processTreeNode the process node.
+     * @return the action of the link, or null if the process node has no console panel.
+     */
+    @TestOnly
+    @Nullable ActionListener getEnableTraceAction(@NotNull LanguageServerProcessTreeNode processTreeNode) {
+        var consoleOrErrorPanel = consoles.getValue(processTreeNode, true);
+        return consoleOrErrorPanel != null ? consoleOrErrorPanel.enableTraceAction : null;
     }
 
     /**
@@ -846,7 +862,8 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
         private LanguageServerView detailView;
         private ConsoleView tracesConsoleView;
         private JPanel tracesPanel;
-        private HyperlinkLabel enableTraceLink;
+        private StatusText traceOffText;
+        private ActionListener enableTraceAction;
         private boolean traceOffShown;
         private ConsoleView logsConsoleView;
         private ConsoleView errorsConsoleView;
@@ -1049,20 +1066,21 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
         }
 
         /**
-         * Creates what the tab "Traces" shows while the trace of the given language server is off: that it is off, and a
-         * link which turns it on, at the verbose level.
+         * Creates what the tab "Traces" shows while the trace of the given language server is off: one sentence, in the
+         * middle of the tab as the empty text of a view, that it is off, with a link which turns it on, at the verbose
+         * level (#2534).
          *
          * @param languageServer the language server of this panel.
          * @return the panel.
          */
         private @NotNull JPanel createTraceOffPanel(@NotNull LanguageServerWrapper languageServer) {
-            var panel = new JBPanel<>();
-            panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
-            panel.setBorder(JBUI.Borders.empty(10));
-            panel.add(new JBLabel(LanguageServerBundle.message("lsp.console.traces.off.text")));
-            enableTraceLink = new HyperlinkLabel(LanguageServerBundle.message("lsp.console.traces.off.enable.text"));
-            enableTraceLink.addHyperlinkListener(e -> enableTrace(languageServer));
-            panel.add(enableTraceLink);
+            var panel = new JBPanelWithEmptyText();
+            traceOffText = panel.getEmptyText();
+            enableTraceAction = e -> enableTrace(languageServer);
+            traceOffText.setText(LanguageServerBundle.message("lsp.console.traces.off.text") + " ")
+                    .appendText(LanguageServerBundle.message("lsp.console.traces.off.enable.text"),
+                            SimpleTextAttributes.LINK_PLAIN_ATTRIBUTES, enableTraceAction)
+                    .appendText(" " + LanguageServerBundle.message("lsp.console.traces.off.enable.purpose"));
             return panel;
         }
 
