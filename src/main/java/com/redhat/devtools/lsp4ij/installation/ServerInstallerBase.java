@@ -106,6 +106,8 @@ public abstract class ServerInstallerBase implements ServerInstaller {
      */
     private volatile boolean runFailed;
 
+    private volatile @Nullable ServerInstallationContext activeInstallationContext;
+
     private final List<ConsoleProvider> consoleProviders;
 
     public ServerInstallerBase() {
@@ -190,7 +192,7 @@ public abstract class ServerInstallerBase implements ServerInstaller {
         }
         // Without the monitor of this installer, which the task takes at its start and at its end, as the one before it
         // which it may wait for does: the thread which starts a task can run it, or wait for its end, as in the tests
-        runInBackground(installFuture, indicator -> {
+        runInBackground(context, installFuture, indicator -> {
             if (status == ServerInstallationStatus.NOT_INSTALLED) {
                 progressCheckingServerInstalled(indicator);
                 updateStatus(ServerInstallationStatus.CHECKING_INSTALLED);
@@ -226,7 +228,8 @@ public abstract class ServerInstallerBase implements ServerInstaller {
      * Runs the given part of the installation in a background task, with a progress bar in the status bar, and ends
      * the given installation as the part fails or is cancelled.
      */
-    private void runInBackground(@NotNull CompletableFuture<ServerInstallationStatus> installFuture,
+    private void runInBackground(@NotNull ServerInstallationContext context,
+                                 @NotNull CompletableFuture<ServerInstallationStatus> installFuture,
                                  @NotNull InstallationPart part) {
         ProgressManager.getInstance().run(new Task.Backgroundable(getProject(), getInstallationTaskTitle(), canBeCancelled()) {
             @Override
@@ -246,6 +249,7 @@ public abstract class ServerInstallerBase implements ServerInstaller {
                             .toList();
                     runningTasks.add(task);
                 }
+                activeInstallationContext = context;
                 try {
                     waitForTheEndOf(others, taskIndicator);
                     var indicator = new PrintableProgressIndicator(taskIndicator) {
@@ -283,6 +287,7 @@ public abstract class ServerInstallerBase implements ServerInstaller {
                     }
                     installFuture.completeExceptionally(e);
                 } finally {
+                    activeInstallationContext = null;
                     synchronized (ServerInstallerBase.this) {
                         runningTasks.remove(task);
                     }
@@ -435,7 +440,7 @@ public abstract class ServerInstallerBase implements ServerInstaller {
             }
             if (installNow) {
                 // Unless a reset came since the answer, see runInBackground
-                runInBackground(installFuture, indicator -> installServer(context, installFuture, indicator));
+                runInBackground(context, installFuture, indicator -> installServer(context, installFuture, indicator));
             } else if (notInstalled != null) {
                 installFuture.completeExceptionally(notInstalled);
                 if (declined == notInstalled) {
@@ -469,6 +474,10 @@ public abstract class ServerInstallerBase implements ServerInstaller {
             pendingQuestion = null;
             pendingInstallQuestion = null;
         }
+    }
+
+    protected @Nullable ServerInstallationContext getActiveInstallationContext() {
+        return activeInstallationContext;
     }
 
     protected void updateStatus(@NotNull ServerInstallationStatus status) {

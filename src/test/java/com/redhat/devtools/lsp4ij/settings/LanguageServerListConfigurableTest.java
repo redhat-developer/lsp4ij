@@ -7,39 +7,58 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.settings;
 
+import com.google.gson.JsonParser;
 import com.intellij.notification.Notification;
 import com.intellij.notification.NotificationType;
 import com.intellij.notification.Notifications;
 import com.intellij.openapi.actionSystem.ActionGroup;
+import com.intellij.openapi.actionSystem.ActionManager;
 import com.intellij.openapi.actionSystem.ActionToolbar;
 import com.intellij.openapi.actionSystem.ActionUpdateThread;
 import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.DataContext;
+import com.intellij.openapi.actionSystem.PlatformDataKeys;
 import com.intellij.openapi.actionSystem.Presentation;
 import com.intellij.openapi.actionSystem.Separator;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.command.WriteCommandAction;
+import com.intellij.openapi.diagnostic.ControlFlowException;
+import com.intellij.openapi.fileChooser.FileChooserDescriptor;
+import com.intellij.openapi.fileChooser.FileChooserDialog;
+import com.intellij.openapi.fileChooser.FileChooserFactory;
+import com.intellij.openapi.fileChooser.FileSaverDescriptor;
+import com.intellij.openapi.fileChooser.FileSaverDialog;
+import com.intellij.openapi.fileChooser.impl.FileChooserFactoryImpl;
 import com.intellij.openapi.ide.CopyPasteManager;
+import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.DialogWrapper;
 import com.intellij.openapi.ui.MasterDetailsComponent;
+import com.intellij.openapi.ui.Messages;
+import com.intellij.openapi.ui.TestDialog;
+import com.intellij.openapi.ui.TestDialogManager;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
+import com.intellij.openapi.vfs.VirtualFileWrapper;
 import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess;
 import com.intellij.testFramework.PlatformTestUtil;
+import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.testFramework.TestActionEvent;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.intellij.ui.components.JBTextField;
 import com.intellij.ui.treeStructure.Tree;
 import com.intellij.util.ui.UIUtil;
+import com.redhat.devtools.lsp4ij.LSPNotificationConstants;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
+import com.redhat.devtools.lsp4ij.ServerMessageHandler;
 import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures;
 import com.redhat.devtools.lsp4ij.console.explorer.LanguageServerProcessTreeNode;
 import com.redhat.devtools.lsp4ij.console.explorer.actions.CopyStartServerCommandAction;
 import com.redhat.devtools.lsp4ij.console.explorer.actions.ExportServerAction;
 import com.redhat.devtools.lsp4ij.console.explorer.actions.InstallServerAction;
+import com.redhat.devtools.lsp4ij.console.explorer.actions.ReinstallServerAction;
 import com.redhat.devtools.lsp4ij.installation.ConsoleProvider;
 import com.redhat.devtools.lsp4ij.installation.ServerInstallationContext;
 import com.redhat.devtools.lsp4ij.installation.ServerInstallationStatus;
@@ -55,12 +74,14 @@ import com.redhat.devtools.lsp4ij.settings.ui.CommandLineWidget;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.tree.DefaultMutableTreeNode;
 import javax.swing.tree.DefaultTreeModel;
 import javax.swing.tree.TreePath;
 import java.awt.Component;
 import java.awt.datatransfer.DataFlavor;
+import java.awt.event.MouseEvent;
 import java.io.File;
 import java.io.IOException;
 import java.lang.reflect.Proxy;
@@ -76,6 +97,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.zip.ZipFile;
 
 /**
@@ -84,6 +106,7 @@ import java.util.zip.ZipFile;
 public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
 
     private static final String TEST_INSTALLER_TASK = "settingsConfigurableTestTask";
+    private static final String TEST_INSTALLER_PCE_TASK = "settingsConfigurablePceTestTask";
 
     private static final String VALID_INSTALLER = validInstallerJson("Test Installer");
 
@@ -134,6 +157,7 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
             }
             addedDefinitions.clear();
             ServerInstallerManager.getInstance().unregisterFactory(TEST_INSTALLER_TASK);
+            ServerInstallerManager.getInstance().unregisterFactory(TEST_INSTALLER_PCE_TASK);
         } catch (Throwable e) {
             addSuppressedException(e);
         } finally {
@@ -148,21 +172,31 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
         assertEquals(expectedActionTexts(), nonSeparatorTexts(toolbarActions));
         assertEquals(expectedActionTexts(), nonSeparatorTexts(popupActions));
 
-        // Actions that read myTree selection in update() must run on EDT
+        // Actions that read myTree selection or configurable modified state in update() must run on EDT
         assertEquals(ActionUpdateThread.EDT, actionByText(toolbarActions, "language.server.action.remove").getActionUpdateThread());
         assertEquals(ActionUpdateThread.EDT, actionByText(toolbarActions, "action.lsp.console.explorer.export.server.text").getActionUpdateThread());
+        assertEquals(ActionUpdateThread.EDT, actionByText(toolbarActions, "language.server.action.export.all").getActionUpdateThread());
         assertEquals(ActionUpdateThread.EDT, actionByText(toolbarActions, "action.lsp.console.explorer.install.server.text").getActionUpdateThread());
         assertEquals(ActionUpdateThread.EDT, actionByText(toolbarActions, "action.lsp.console.explorer.reinstall.server.text").getActionUpdateThread());
-        assertEquals(ActionUpdateThread.EDT, actionByText(toolbarActions, "action.lsp.console.explorer.copy.command.text").getActionUpdateThread());
+        assertEquals(ActionUpdateThread.EDT, actionByText(toolbarActions, "language.server.action.copy.command.text").getActionUpdateThread());
+
+        // Distinct labels/descriptions for configured vs running copy command actions
+        AnAction settingsCopy = actionByText(toolbarActions, "language.server.action.copy.command.text");
+        AnAction consoleCopy = ActionManager.getInstance().getAction(CopyStartServerCommandAction.ACTION_ID);
+        assertNotNull(consoleCopy);
+        assertEquals("Copy Configured Start Command", settingsCopy.getTemplatePresentation().getText());
+        assertEquals("Copy Start Command", consoleCopy.getTemplatePresentation().getText());
+        assertFalse(consoleCopy.getTemplatePresentation().getText().equals(settingsCopy.getTemplatePresentation().getText()));
+        assertFalse(consoleCopy.getTemplatePresentation().getDescription().equals(settingsCopy.getTemplatePresentation().getDescription()));
 
         // Actions that do not touch Swing components in update() stay on BGT
         assertEquals(ActionUpdateThread.BGT, actionByText(toolbarActions, "language.server.action.add").getActionUpdateThread());
         assertEquals(ActionUpdateThread.BGT, actionByText(toolbarActions, "language.server.action.import").getActionUpdateThread());
-        assertEquals(ActionUpdateThread.BGT, actionByText(toolbarActions, "language.server.action.export.all").getActionUpdateThread());
     }
 
     public void testExportSingleAndMultipleSelectedAndExportAllUsingActionSuppliers() throws Exception {
-        List<Notification> notifications = captureNotifications();
+        String exportTitle = LanguageServerBundle.message("action.lsp.console.explorer.export.servers.notification.title");
+        List<Notification> notifications = captureNotifications(LSPNotificationConstants.LSP4IJ_GENERAL_NOTIFICATIONS_ID, exportTitle);
         var user1 = addUserDefined("Export User 1", "node server1.js --stdio", null);
         var user2 = addUserDefined("Export User 2", "node server2.js --stdio", null);
         var builtIn = addBuiltIn("Built-in Server", false);
@@ -213,14 +247,119 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
         Set<String> mixedZipEntries = assertExportActionZipEntries(exportSelected, 1, Set.of("Export User 1/template.json"));
         assertFalse(mixedZipEntries.stream().anyMatch(name -> name.startsWith(builtIn.getDisplayName() + "/")));
 
-        // Export All: exports all eligible user-defined servers via its own supplier and skips built-in definitions
-        Set<String> allZipEntries = assertExportActionZipEntries(exportAll, 2,
+        // Export All: exports all user-defined servers currently in registry without assuming exact count 2
+        int expectedUserCount = (int) LanguageServersRegistry.getInstance().getServerDefinitions().stream()
+                .filter(UserDefinedLanguageServerDefinition.class::isInstance)
+                .count();
+        assertTrue(expectedUserCount >= 2);
+        Set<String> allZipEntries = assertExportActionZipEntries(exportAll, expectedUserCount,
                 Set.of("Export User 1/template.json", "Export User 2/template.json"));
         assertFalse(allZipEntries.stream().anyMatch(name -> name.startsWith(builtIn.getDisplayName() + "/")));
     }
 
+    public void testExportHandlesDuplicateNamesNullFileCreationAndFailureCleanupViaActionPerformed() throws Exception {
+        String exportTitle = LanguageServerBundle.message("action.lsp.console.explorer.export.servers.notification.title");
+        List<Notification> notifications = captureNotifications(LSPNotificationConstants.LSP4IJ_GENERAL_NOTIFICATIONS_ID, exportTitle);
+        List<FeedbackRecord> settingsFeedback = new CopyOnWriteArrayList<>();
+        configurable.setFeedbackObserver((anchor, notification) -> settingsFeedback.add(new FeedbackRecord(anchor, notification)));
+
+        addUserDefined("Duplicate Server", "dup-ls-1 --stdio", null);
+        addUserDefined("Duplicate Server", "dup-ls-2 --stdio", null);
+        var userSingle = addUserDefined("Unique Export", "unique-ls --stdio", null);
+        configurable.reset();
+        selectDefinitions(userSingle);
+
+        ExportServerAction exportAll = (ExportServerAction) actionByText(toolbarActions, "language.server.action.export.all");
+        ExportServerAction exportSelected = (ExportServerAction) actionByText(toolbarActions, "action.lsp.console.explorer.export.server.text");
+
+        JButton anchorButton = new JButton("Export");
+        Path tempDir = Files.createTempDirectory("lsp4ij-export-action-test");
+        tempDir.toFile().deleteOnExit();
+        VfsRootAccess.allowRootAccess(getTestRootDisposable(), tempDir.toAbsolutePath().toString());
+
+        Path dupZipPath = tempDir.resolve("dup-export.zip");
+        dupZipPath.toFile().deleteOnExit();
+        Path blockingFile = tempDir.resolve("blocking-file");
+        Files.writeString(blockingFile, "not a directory", StandardCharsets.UTF_8);
+        blockingFile.toFile().deleteOnExit();
+        Path uncreatableZipPath = blockingFile.resolve("cannot-create.zip");
+        Path failZipPath = tempDir.resolve("failed-export.zip");
+        failZipPath.toFile().deleteOnExit();
+
+        AtomicInteger scenario = new AtomicInteger(0);
+        replaceFileChooserFactory(new FakeChooserConfig() {
+            @Override
+            VirtualFileWrapper save(@NotNull FileSaverDescriptor descriptor) {
+                return switch (scenario.get()) {
+                    case 0 -> null;
+                    case 1 -> new VirtualFileWrapper(dupZipPath.toFile());
+                    case 2 -> new VirtualFileWrapper(uncreatableZipPath.toFile());
+                    case 3 -> new VirtualFileWrapper(failZipPath.toFile());
+                    default -> null;
+                };
+            }
+        });
+
+        // 0. Cancelled save chooser -> no feedback or file
+        scenario.set(0);
+        performWithComponent(exportSelected, anchorButton);
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        assertTrue(notifications.isEmpty());
+        assertTrue(settingsFeedback.isEmpty());
+
+        // 1. Duplicate server display names -> deterministic unique ZIP folders while preserving template displayName
+        scenario.set(1);
+        configurable.setServerDefinitionsSupplier(() -> LanguageServersRegistry.getInstance().getServerDefinitions().stream()
+                .filter(d -> "Duplicate Server".equals(d.getDisplayName()))
+                .toList());
+        performWithComponent(exportAll, anchorButton);
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        assertEquals(1, settingsFeedback.size());
+        assertSame(anchorButton, settingsFeedback.get(0).anchor());
+        assertEquals(NotificationType.INFORMATION, settingsFeedback.get(0).notification().getType());
+        assertEquals(LanguageServerBundle.message("action.lsp.console.explorer.export.servers.notification.message.multi", 2),
+                settingsFeedback.get(0).notification().getContent());
+        try (ZipFile zipFile = new ZipFile(dupZipPath.toFile())) {
+            assertNotNull(zipFile.getEntry("Duplicate Server/template.json"));
+            assertNotNull(zipFile.getEntry("Duplicate Server (2)/template.json"));
+            String firstTemplate = new String(zipFile.getInputStream(zipFile.getEntry("Duplicate Server/template.json")).readAllBytes(), StandardCharsets.UTF_8);
+            String secondTemplate = new String(zipFile.getInputStream(zipFile.getEntry("Duplicate Server (2)/template.json")).readAllBytes(), StandardCharsets.UTF_8);
+            assertEquals("Duplicate Server", JsonParser.parseString(firstTemplate).getAsJsonObject().get("name").getAsString());
+            assertEquals("Duplicate Server", JsonParser.parseString(secondTemplate).getAsJsonObject().get("name").getAsString());
+        }
+
+        // 2. VirtualFileWrapper.getVirtualFile(true) returns null -> visible error feedback anchored to event component
+        scenario.set(2);
+        performWithComponent(exportSelected, anchorButton);
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        assertEquals(2, settingsFeedback.size());
+        assertSame(anchorButton, settingsFeedback.get(1).anchor());
+        assertEquals(NotificationType.ERROR, settingsFeedback.get(1).notification().getType());
+        assertTrue(settingsFeedback.get(1).notification().getContent().contains("cannot-create.zip"));
+
+        // 3. Export failure after VirtualFileWrapper.getVirtualFile(true) -> visible error with cause & empty zip deleted
+        scenario.set(3);
+        var failingDef = new UserDefinedLanguageServerDefinition(
+                UUID.randomUUID().toString(), null, "Failing Export", null, null,
+                "fail-ls --stdio", null, Map.of(), false, null, false, null, null, null, null, null, null) {
+            @Override
+            public String getDefaultInitializationOptionsContent() {
+                throw new IllegalStateException("Simulated export serialization error");
+            }
+        };
+        configurable.setServerDefinitionsSupplier(() -> List.of(failingDef));
+        performWithComponent(exportAll, anchorButton);
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        assertEquals(3, settingsFeedback.size());
+        assertSame(anchorButton, settingsFeedback.get(2).anchor());
+        assertEquals(NotificationType.ERROR, settingsFeedback.get(2).notification().getType());
+        assertTrue(settingsFeedback.get(2).notification().getContent().contains("Simulated export serialization error"));
+        assertFalse("Empty zip must be deleted after failed export", Files.exists(failZipPath));
+    }
+
     public void testExportAllDisabledWhenNoUserDefinedServersExist() throws Exception {
-        List<Notification> notifications = captureNotifications();
+        String exportTitle = LanguageServerBundle.message("action.lsp.console.explorer.export.servers.notification.title");
+        List<Notification> notifications = captureNotifications(LSPNotificationConstants.LSP4IJ_GENERAL_NOTIFICATIONS_ID, exportTitle);
         var builtIn = addBuiltIn("Only Built-in", false);
         configurable.reset();
         configurable.setServerDefinitionsSupplier(() -> List.of(builtIn));
@@ -233,18 +372,34 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
     }
 
     public void testImportChooserCancellationReturnsQuietlyWithoutDialogOrNotification() {
-        List<Notification> notifications = captureNotifications();
-        int countBefore = LanguageServersRegistry.getInstance().getServerDefinitions().size();
+        List<Notification> notifications = captureNotifications(null, null);
+        List<String> shownDialogs = new CopyOnWriteArrayList<>();
+        TestDialog previous = TestDialogManager.setTestDialog(message -> {
+            shownDialogs.add(message);
+            return Messages.OK;
+        });
+        try {
+            int countBefore = LanguageServersRegistry.getInstance().getServerDefinitions().size();
 
-        configurable.setTemplateFolderChooser(() -> null);
-        AnAction importAction = actionByText(toolbarActions, "language.server.action.import");
-        assertTrue(update(importAction).isEnabled());
-        perform(importAction);
-        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+            // Real chooser path on importAction when cancelled (via fake FileChooserFactory)
+            replaceFileChooserFactory(new FakeChooserConfig() {
+                @Override
+                VirtualFile[] choose(@NotNull FileChooserDescriptor descriptor) {
+                    return VirtualFile.EMPTY_ARRAY;
+                }
+            });
+            AnAction importAction = actionByText(toolbarActions, "language.server.action.import");
+            assertTrue(update(importAction).isEnabled());
+            perform(importAction);
+            PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
 
-        assertNull(configurable.createImportedServerDialog(null));
-        assertTrue("Cancelling chooser must not notify an error", notifications.isEmpty());
-        assertEquals(countBefore, LanguageServersRegistry.getInstance().getServerDefinitions().size());
+            assertNull(configurable.createImportedServerDialog(null));
+            assertTrue("Cancelling chooser must not show an error dialog", shownDialogs.isEmpty());
+            assertTrue("Cancelling chooser must not notify an error", notifications.isEmpty());
+            assertEquals(countBefore, LanguageServersRegistry.getInstance().getServerDefinitions().size());
+        } finally {
+            TestDialogManager.setTestDialog(previous);
+        }
     }
 
     public void testImportPopulatesDialogAndRequiresConfirmationBeforeCreatingDefinition() {
@@ -292,45 +447,128 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
     }
 
     public void testImportInvalidAndUnsupportedVersionTemplatesShowErrorNotification() throws Exception {
-        List<Notification> notifications = captureNotifications();
-        int countBefore = LanguageServersRegistry.getInstance().getServerDefinitions().size();
+        List<String> errorDialogs = new CopyOnWriteArrayList<>();
+        TestDialog previous = TestDialogManager.setTestDialog(message -> {
+            errorDialogs.add(message);
+            return Messages.OK;
+        });
+        try {
+            int countBefore = LanguageServersRegistry.getInstance().getServerDefinitions().size();
 
-        // Invalid template.json
-        File invalidTemplateDir = new File("src/test/resources/templates/test_template4");
-        VfsRootAccess.allowRootAccess(getTestRootDisposable(), invalidTemplateDir.getAbsolutePath());
-        VirtualFile invalidVf = LocalFileSystem.getInstance().refreshAndFindFileByIoFile(invalidTemplateDir);
-        assertNotNull(invalidVf);
+            // Directory missing template.json -> visible error dialog explaining extracted folder requirement
+            File missingTemplateDir = new File("src/test/resources/templates/test_template2");
+            VfsRootAccess.allowRootAccess(getTestRootDisposable(), missingTemplateDir.getAbsolutePath());
+            VirtualFile missingTemplateVf = LocalFileSystem.getInstance().refreshAndFindFileByIoFile(missingTemplateDir);
+            assertNotNull(missingTemplateVf);
 
-        assertNull(configurable.createImportedServerDialog(invalidVf));
+            assertNull(configurable.createImportedServerDialog(missingTemplateVf));
+            assertEquals(1, errorDialogs.size());
+            assertTrue(errorDialogs.get(0).contains("template.json"));
+            assertTrue(errorDialogs.get(0).contains(".zip"));
+
+            // Invalid template.json
+            File invalidTemplateDir = new File("src/test/resources/templates/test_template4");
+            VfsRootAccess.allowRootAccess(getTestRootDisposable(), invalidTemplateDir.getAbsolutePath());
+            VirtualFile invalidVf = LocalFileSystem.getInstance().refreshAndFindFileByIoFile(invalidTemplateDir);
+            assertNotNull(invalidVf);
+
+            assertNull(configurable.createImportedServerDialog(invalidVf));
+            assertEquals(2, errorDialogs.size());
+            assertTrue(errorDialogs.get(1).contains("template.json"));
+
+            // Unsupported minLsp4ijVersion
+            Path newerDir = Files.createTempDirectory("lsp4ij-newer-template");
+            newerDir.toFile().deleteOnExit();
+            Path templateJson = newerDir.resolve("template.json");
+            Files.writeString(templateJson, """
+                    {
+                      "id": "newer-template",
+                      "name": "Newer Server",
+                      "minLsp4ijVersion": "999.0.0",
+                      "programArgs": {"default": "newer-ls --stdio"}
+                    }""", StandardCharsets.UTF_8);
+            templateJson.toFile().deleteOnExit();
+            VfsRootAccess.allowRootAccess(getTestRootDisposable(), newerDir.toAbsolutePath().toString());
+            VirtualFile newerVf = LocalFileSystem.getInstance().refreshAndFindFileByIoFile(newerDir.toFile());
+            assertNotNull(newerVf);
+
+            assertNull(configurable.createImportedServerDialog(newerVf));
+            assertEquals(3, errorDialogs.size());
+            assertTrue(errorDialogs.get(2).contains("999.0.0"));
+            assertEquals(countBefore, LanguageServersRegistry.getInstance().getServerDefinitions().size());
+        } finally {
+            TestDialogManager.setTestDialog(previous);
+        }
+    }
+
+    public void testPerServerAndExportAllActionsDisabledWhileModifiedAndUpdateOnApplyOrReset() throws Exception {
+        CopyStartServerCommandAction.copyToClipboard("sentinel-before-edit");
+        var userEdited = addUserDefined("Modified Test 1", "initial-cmd --stdio", VALID_INSTALLER);
+        var userOther = addUserDefined("Modified Test 2", "other-cmd --stdio", null);
+        configurable.reset();
+        configurable.selectNodeAndInitializeDetails(userEdited);
+
+        AnAction exportSelected = actionByText(toolbarActions, "action.lsp.console.explorer.export.server.text");
+        AnAction exportAll = actionByText(toolbarActions, "language.server.action.export.all");
+        AnAction installAction = actionByText(toolbarActions, "action.lsp.console.explorer.install.server.text");
+        AnAction reinstallAction = actionByText(toolbarActions, "action.lsp.console.explorer.reinstall.server.text");
+        AnAction copyAction = actionByText(toolbarActions, "language.server.action.copy.command.text");
+
+        // Initially unmodified -> all 5 actions enabled
+        assertTrue(update(exportSelected).isEnabled());
+        assertTrue(update(exportAll).isEnabled());
+        assertTrue(update(installAction).isEnabled());
+        assertTrue(update(reinstallAction).isEnabled());
+        assertTrue(update(copyAction).isEnabled());
+
+        // Edit the CommandLineWidget in the selected details panel without applying
+        CommandLineWidget commandWidget = UIUtil.findComponentOfType(configurable.getDetails().getComponent(), CommandLineWidget.class);
+        assertNotNull(commandWidget);
+        commandWidget.setText("edited-cmd --stdio");
+        assertTrue(configurable.isModified());
+
+        String applyFirstText = LanguageServerBundle.message("language.server.action.apply.changes.first");
+        for (AnAction action : List.of(exportSelected, exportAll, installAction, reinstallAction, copyAction)) {
+            Presentation presentation = update(action);
+            assertFalse("Action must be disabled while modified: " + action.getTemplatePresentation().getText(),
+                    presentation.isEnabled());
+            assertEquals(applyFirstText, presentation.getDescription());
+        }
+        perform(copyAction);
+        assertEquals("sentinel-before-edit", clipboardText());
+
+        // Switching to another unmodified user-defined node keeps Export All disabled because node 1 has pending edits
+        configurable.selectNodeAndInitializeDetails(userOther);
+        assertTrue(update(exportSelected).isEnabled());
+        Presentation exportAllWithOtherSelected = update(exportAll);
+        assertFalse(exportAllWithOtherSelected.isEnabled());
+        assertEquals(applyFirstText, exportAllWithOtherSelected.getDescription());
+
+        // Apply changes -> actions re-enable, normal descriptions return, and Copy copies the new command
+        configurable.selectNodeAndInitializeDetails(userEdited);
+        configurable.apply();
+        assertFalse(configurable.isModified());
+        assertTrue(update(exportSelected).isEnabled());
+        assertTrue(update(exportAll).isEnabled());
+        assertTrue(update(installAction).isEnabled());
+        assertTrue(update(reinstallAction).isEnabled());
+        Presentation afterApplyCopy = update(copyAction);
+        assertTrue(afterApplyCopy.isEnabled());
+        assertEquals(LanguageServerBundle.message("language.server.action.copy.command.description"),
+                afterApplyCopy.getDescription());
+        perform(copyAction);
+        assertEquals("edited-cmd --stdio", clipboardText());
+
+        // Edit again then reset -> re-enables and uses the applied value
+        commandWidget.setText("abandoned-edit --stdio");
+        assertFalse(update(copyAction).isEnabled());
+        configurable.reset();
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
-        assertEquals(1, notifications.size());
-        assertEquals(NotificationType.ERROR, notifications.get(0).getType());
-        assertEquals(LanguageServerBundle.message("new.language.server.dialog.import.template.error.title"),
-                notifications.get(0).getTitle());
-
-        // Unsupported minLsp4ijVersion
-        Path newerDir = Files.createTempDirectory("lsp4ij-newer-template");
-        newerDir.toFile().deleteOnExit();
-        Path templateJson = newerDir.resolve("template.json");
-        Files.writeString(templateJson, """
-                {
-                  "id": "newer-template",
-                  "name": "Newer Server",
-                  "minLsp4ijVersion": "999.0.0",
-                  "programArgs": {"default": "newer-ls --stdio"}
-                }""", StandardCharsets.UTF_8);
-        templateJson.toFile().deleteOnExit();
-        VfsRootAccess.allowRootAccess(getTestRootDisposable(), newerDir.toAbsolutePath().toString());
-        VirtualFile newerVf = LocalFileSystem.getInstance().refreshAndFindFileByIoFile(newerDir.toFile());
-        assertNotNull(newerVf);
-
-        assertNull(configurable.createImportedServerDialog(newerVf));
-        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
-        assertEquals(2, notifications.size());
-        assertEquals(NotificationType.ERROR, notifications.get(1).getType());
-        assertEquals(LanguageServerBundle.message("new.language.server.dialog.import.template.error.title"),
-                notifications.get(1).getTitle());
-        assertEquals(countBefore, LanguageServersRegistry.getInstance().getServerDefinitions().size());
+        configurable.selectNodeAndInitializeDetails(userEdited);
+        assertTrue(update(copyAction).isEnabled());
+        assertTrue(update(exportAll).isEnabled());
+        perform(copyAction);
+        assertEquals("edited-cmd --stdio", clipboardText());
     }
 
     public void testInstallerActionsAvailabilityCachingAndExecution() {
@@ -356,6 +594,21 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
         var userEmptyJsonInstaller = addUserDefined("User Empty Installer", "user-ls2 --stdio", "{}");
 
         var userInvalidInstaller = addUserDefined("User Invalid Installer", "user-ls-invalid --stdio", "{invalid");
+        var userUnsupportedTaskInstaller = addUserDefined("User Unsupported Installer", "user-ls-unknown --stdio",
+                """
+                {
+                  "name": "Unsupported Task Installer",
+                  "check": { "unknownTask": {} },
+                  "run": { "unknownTask": {} }
+                }""");
+        var userNewerLsp4ijInstaller = addUserDefined("User Newer LSP4IJ Installer", "user-ls-newer --stdio",
+                """
+                {
+                  "name": "Newer LSP4IJ Installer",
+                  "minLsp4ijVersion": "999.0.0",
+                  "check": { "unknownTask": {} },
+                  "run": { "unknownTask": {} }
+                }""");
 
         String installName = "Install Test Installer";
         String reinstallName = "Reinstall Test Installer";
@@ -364,6 +617,10 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
         var userWithReinstaller = addUserDefined("User With Reinstaller", "user-ls4 --stdio",
                 validInstallerJson(reinstallName));
         configurable.reset();
+
+        List<FeedbackRecord> settingsFeedback = new CopyOnWriteArrayList<>();
+        configurable.setFeedbackObserver((anchor, notification) -> settingsFeedback.add(new FeedbackRecord(anchor, notification)));
+        JButton installButton = new JButton("Install");
 
         AnAction installAction = actionByText(toolbarActions, "action.lsp.console.explorer.install.server.text");
         AnAction reinstallAction = actionByText(toolbarActions, "action.lsp.console.explorer.reinstall.server.text");
@@ -381,7 +638,7 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
         perform(reinstallAction);
         assertTrue(recordingInstaller.contexts.isEmpty());
 
-        // User-defined without installer / empty "{}" / invalid JSON -> disabled
+        // User-defined without installer or empty "{}" -> disabled
         selectDefinitions(userWithoutInstaller);
         assertFalse(update(installAction).isEnabled());
         assertFalse(update(reinstallAction).isEnabled());
@@ -390,17 +647,40 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
         assertFalse(update(installAction).isEnabled());
         assertFalse(update(reinstallAction).isEnabled());
 
+        // Non-blank invalid JSON stays enabled so installer reports parse failure via visible settings feedback
         selectDefinitions(userInvalidInstaller);
-        assertFalse(update(installAction).isEnabled());
-        assertFalse(update(reinstallAction).isEnabled());
-        assertFalse(update(installAction).isEnabled());
-        assertNull(userInvalidInstaller.getServerInstallerDescriptor());
-        assertNull(userInvalidInstaller.getServerInstallerDescriptor());
-
-        // Verify invalid descriptor cache resets when installer content changes
-        userInvalidInstaller.setInstallerConfigurationContent(VALID_INSTALLER);
         assertTrue(update(installAction).isEnabled());
         assertTrue(update(reinstallAction).isEnabled());
+        assertNull(userInvalidInstaller.getServerInstallerDescriptor());
+        performWithComponent(installAction, installButton);
+        PlatformTestUtil.waitWithEventsDispatching("Invalid installer must report Install error feedback",
+                () -> settingsFeedback.size() == 1, 10);
+        assertSame(installButton, settingsFeedback.get(0).anchor());
+        assertEquals(NotificationType.ERROR, settingsFeedback.get(0).notification().getType());
+        assertEquals("Install error", settingsFeedback.get(0).notification().getTitle());
+        assertEquals(ServerInstallationStatus.NOT_INSTALLED, userInvalidInstaller.getServerInstaller().getStatus());
+
+        // Unsupported task type stays enabled and reports "Nothing to install" visibly
+        selectDefinitions(userUnsupportedTaskInstaller);
+        assertTrue(update(installAction).isEnabled());
+        assertTrue(update(reinstallAction).isEnabled());
+        performWithComponent(reinstallAction, installButton);
+        PlatformTestUtil.waitWithEventsDispatching("Unsupported task installer must report Nothing to install",
+                () -> settingsFeedback.size() == 2, 10);
+        assertSame(installButton, settingsFeedback.get(1).anchor());
+        assertEquals(NotificationType.WARNING, settingsFeedback.get(1).notification().getType());
+        assertTrue(settingsFeedback.get(1).notification().getTitle().contains("Nothing to install"));
+
+        // Unsupported minLsp4ijVersion stays enabled and reports version incompatibility visibly
+        selectDefinitions(userNewerLsp4ijInstaller);
+        assertTrue(update(installAction).isEnabled());
+        assertTrue(update(reinstallAction).isEnabled());
+        performWithComponent(installAction, installButton);
+        PlatformTestUtil.waitWithEventsDispatching("Newer minLsp4ijVersion installer must report incompatibility",
+                () -> settingsFeedback.size() == 3, 10);
+        assertSame(installButton, settingsFeedback.get(2).anchor());
+        assertEquals(NotificationType.ERROR, settingsFeedback.get(2).notification().getType());
+        assertTrue(settingsFeedback.get(2).notification().getTitle().contains("needs a newer LSP4IJ"));
 
         // Multiple selection -> disabled
         selectDefinitions(builtInWithInstaller, userWithInstaller);
@@ -429,28 +709,140 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
         assertTrue(recordingInstaller.contexts.get(1).isForceInstall());
         assertFalse(recordingInstaller.contexts.get(1).isStartServerAfterInstallation());
 
-        // User-defined with valid installer -> enabled and executes install & reinstall tasks
-        // Use independent user-defined server definitions so each action drives its own ServerInstallerBase
-        // lifecycle without racing on a shared installer future in synchronous test execution.
+        // User-defined with valid installer -> enabled, executes install/reinstall, and delivers visible settings feedback
         selectDefinitions(userWithInstaller);
         assertTrue(update(installAction).isEnabled());
         assertTrue(update(reinstallAction).isEnabled());
 
-        perform(installAction);
+        performWithComponent(installAction, installButton);
         PlatformTestUtil.waitWithEventsDispatching("User-defined Install if Needed must execute check then run",
                 () -> List.of("check", "run").equals(tasksByInstaller.get(installName))
-                        && userWithInstaller.getServerInstaller().getStatus() == ServerInstallationStatus.INSTALLED,
+                        && userWithInstaller.getServerInstaller().getStatus() == ServerInstallationStatus.INSTALLED
+                        && settingsFeedback.size() == 4,
                 10);
+        assertSame(installButton, settingsFeedback.get(3).anchor());
+        assertEquals(NotificationType.INFORMATION, settingsFeedback.get(3).notification().getType());
 
         selectDefinitions(userWithReinstaller);
         assertTrue(update(installAction).isEnabled());
         assertTrue(update(reinstallAction).isEnabled());
 
-        perform(reinstallAction);
+        performWithComponent(reinstallAction, installButton);
         PlatformTestUtil.waitWithEventsDispatching("User-defined Reinstall must skip check and execute run",
                 () -> List.of("run").equals(tasksByInstaller.get(reinstallName))
-                        && userWithReinstaller.getServerInstaller().getStatus() == ServerInstallationStatus.INSTALLED,
+                        && userWithReinstaller.getServerInstaller().getStatus() == ServerInstallationStatus.INSTALLED
+                        && settingsFeedback.size() == 5,
                 10);
+        assertSame(installButton, settingsFeedback.get(4).anchor());
+        assertEquals(NotificationType.INFORMATION, settingsFeedback.get(4).notification().getType());
+    }
+
+    public void testInstallerDescriptorCacheTransitionsAndControlFlowCancellation() {
+        var userDef = addUserDefined("Installer Cache Test", "cache-ls --stdio", "{invalid");
+
+        // invalid -> valid
+        assertNull(userDef.getServerInstallerDescriptor());
+        assertNull(userDef.getServerInstallerDescriptor());
+        userDef.setInstallerConfigurationContent(VALID_INSTALLER);
+        assertNotNull(userDef.getServerInstallerDescriptor());
+
+        // valid -> blank
+        userDef.setInstallerConfigurationContent("   ");
+        assertNull(userDef.getServerInstallerDescriptor());
+        userDef.setInstallerConfigurationContent(VALID_INSTALLER);
+        assertNotNull(userDef.getServerInstallerDescriptor());
+
+        // valid -> invalid
+        userDef.setInstallerConfigurationContent("{invalid");
+        assertNull(userDef.getServerInstallerDescriptor());
+
+        // ProcessCanceledException / ControlFlowException must be rethrown and must NOT poison the cache
+        AtomicInteger attempts = new AtomicInteger(0);
+        ServerInstallerManager.getInstance().registerFactory(TEST_INSTALLER_PCE_TASK, (json, descriptor) -> {
+            int attempt = attempts.incrementAndGet();
+            if (attempt == 1) {
+                throw new ProcessCanceledException();
+            }
+            if (attempt == 2) {
+                throw new TestControlFlowException();
+            }
+            return new InstallerTask(null, "recovered", null, null, descriptor) {
+                @Override
+                public boolean run(@NotNull InstallerContext context) {
+                    return true;
+                }
+            };
+        });
+        String retryableJson = """
+                {
+                  "name": "Retryable Installer",
+                  "run": {
+                    "settingsConfigurablePceTestTask": {}
+                  }
+                }""";
+        userDef.setInstallerConfigurationContent(retryableJson);
+
+        assertThrows(ProcessCanceledException.class, userDef::getServerInstallerDescriptor);
+        assertThrows(TestControlFlowException.class, userDef::getServerInstallerDescriptor);
+        var recovered = userDef.getServerInstallerDescriptor();
+        assertNotNull("Cache must remain retryable after cancellation/control-flow exceptions", recovered);
+        assertEquals("Retryable Installer", recovered.getName());
+        assertEquals(3, attempts.get());
+    }
+
+    public void testConsoleActionConstructorsMixedEmptyAndReinstallForceInstall() throws Exception {
+        String exportTitle = LanguageServerBundle.message("action.lsp.console.explorer.export.servers.notification.title");
+        List<Notification> notifications = captureNotifications(LSPNotificationConstants.LSP4IJ_GENERAL_NOTIFICATIONS_ID, exportTitle);
+        var userDef = addUserDefined("Console Ctor User", "console-ls --stdio", null);
+        var builtInWithoutInstaller = addBuiltIn("Console BuiltIn NoInstaller", false);
+        var recordingInstaller = new RecordingServerInstaller();
+        var builtInWithInstaller = addBuiltIn("Console BuiltIn Installer", recordingInstaller);
+
+        // ExportServerAction(List): empty & built-in-only disabled
+        ExportServerAction emptyExport = new ExportServerAction(List.of());
+        assertFalse(update(emptyExport).isEnabled());
+        Path emptyZipPath = Files.createTempFile("lsp4ij-empty-console", ".zip");
+        try {
+            VfsRootAccess.allowRootAccess(getTestRootDisposable(), emptyZipPath.getParent().toAbsolutePath().toString());
+            VirtualFile emptyZipVf = LocalFileSystem.getInstance().refreshAndFindFileByIoFile(emptyZipPath.toFile());
+            assertNotNull(emptyZipVf);
+            assertEquals(0, emptyExport.exportToZip(emptyZipVf));
+        } finally {
+            Files.deleteIfExists(emptyZipPath);
+        }
+
+        ExportServerAction builtInExport = new ExportServerAction(List.of(builtInWithoutInstaller));
+        assertFalse(update(builtInExport).isEnabled());
+
+        // ExportServerAction(List): mixed selection exports user-defined only and keeps plural label for size 2
+        ExportServerAction mixedExport = new ExportServerAction(List.of(userDef, builtInWithoutInstaller));
+        assertTrue(update(mixedExport).isEnabled());
+        Set<String> mixedEntries = assertExportActionZipEntries(mixedExport, 1, Set.of("Console Ctor User/template.json"));
+        assertFalse(mixedEntries.stream().anyMatch(n -> n.startsWith(builtInWithoutInstaller.getDisplayName() + "/")));
+        assertEquals(NotificationType.INFORMATION, lastNotification(notifications).getType());
+
+        // InstallServerAction(def, project) & ReinstallServerAction(def, project)
+        InstallServerAction consoleInstallDisabled = new InstallServerAction(builtInWithoutInstaller, getProject());
+        ReinstallServerAction consoleReinstallDisabled = new ReinstallServerAction(builtInWithoutInstaller, getProject());
+        assertFalse(update(consoleInstallDisabled).isEnabled());
+        assertFalse(update(consoleReinstallDisabled).isEnabled());
+
+        InstallServerAction consoleInstall = new InstallServerAction(builtInWithInstaller, getProject());
+        ReinstallServerAction consoleReinstall = new ReinstallServerAction(builtInWithInstaller, getProject());
+        assertTrue(update(consoleInstall).isEnabled());
+        assertTrue(update(consoleReinstall).isEnabled());
+
+        perform(consoleInstall);
+        PlatformTestUtil.waitWithEventsDispatching("Console InstallServerAction context expected",
+                () -> recordingInstaller.contexts.size() == 1, 10);
+        perform(consoleReinstall);
+        PlatformTestUtil.waitWithEventsDispatching("Console ReinstallServerAction context expected",
+                () -> recordingInstaller.contexts.size() == 2, 10);
+
+        assertFalse(recordingInstaller.contexts.get(0).isForceInstall());
+        assertFalse(recordingInstaller.contexts.get(0).isStartServerAfterInstallation());
+        assertTrue(recordingInstaller.contexts.get(1).isForceInstall());
+        assertFalse(recordingInstaller.contexts.get(1).isStartServerAfterInstallation());
     }
 
     public void testSettingsActionsRespectDisposedProject() {
@@ -507,7 +899,7 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
         userFixedPortCmd.setTransport(new UserDefinedTransport(UserDefinedTransport.Mode.START_AND_CONNECT, null, 4389));
         configurable.reset();
 
-        AnAction copyAction = actionByText(toolbarActions, "action.lsp.console.explorer.copy.command.text");
+        AnAction copyAction = actionByText(toolbarActions, "language.server.action.copy.command.text");
 
         // Disabled selections must not modify clipboard
         clearSelection();
@@ -609,12 +1001,19 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
         assertNotNull(LanguageServersRegistry.getInstance().getServerDefinition(builtIn.getId()));
     }
 
-    private @NotNull List<Notification> captureNotifications() {
+    private @NotNull List<Notification> captureNotifications(@Nullable String expectedGroupId,
+                                                           @Nullable String expectedTitle) {
         List<Notification> notifications = new CopyOnWriteArrayList<>();
         ApplicationManager.getApplication().getMessageBus().connect(getTestRootDisposable())
                 .subscribe(Notifications.TOPIC, new Notifications() {
                     @Override
                     public void notify(@NotNull Notification notification) {
+                        if (expectedGroupId != null && !expectedGroupId.equals(notification.getGroupId())) {
+                            return;
+                        }
+                        if (expectedTitle != null && !expectedTitle.equals(notification.getTitle())) {
+                            return;
+                        }
                         notifications.add(notification);
                     }
                 });
@@ -743,6 +1142,43 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
         action.actionPerformed(event);
     }
 
+    private void performWithComponent(@NotNull AnAction action, @NotNull Component component) {
+        DataContext context = dataId -> PlatformDataKeys.CONTEXT_COMPONENT.is(dataId) ? component : null;
+        var inputEvent = new MouseEvent(component, MouseEvent.MOUSE_CLICKED, System.currentTimeMillis(), 0, 1, 1, 1, false);
+        var event = TestActionEvent.createTestEvent(action, context, inputEvent);
+        action.actionPerformed(event);
+    }
+
+    private void replaceFileChooserFactory(@NotNull FakeChooserConfig config) {
+        FileChooserFactory fakeFactory = new FileChooserFactoryImpl() {
+            @Override
+            public @NotNull FileSaverDialog createSaveFileDialog(@NotNull FileSaverDescriptor descriptor, @Nullable Project project) {
+                return new FileSaverDialog() {
+                    @Override
+                    public @Nullable VirtualFileWrapper save(@Nullable VirtualFile baseDir, @Nullable String filename) {
+                        return config.save(descriptor);
+                    }
+
+                    @Override
+                    public @Nullable VirtualFileWrapper save(@Nullable Path baseDir, @Nullable String filename) {
+                        return config.save(descriptor);
+                    }
+                };
+            }
+
+            @Override
+            public @NotNull FileChooserDialog createFileChooser(@NotNull FileChooserDescriptor descriptor, @Nullable Project project, @Nullable Component parent) {
+                return new FileChooserDialog() {
+                    @Override
+                    public VirtualFile @NotNull [] choose(@Nullable Project p, VirtualFile @NotNull ... toSelect) {
+                        return config.choose(descriptor);
+                    }
+                };
+            }
+        };
+        ServiceContainerUtil.replaceService(ApplicationManager.getApplication(), FileChooserFactory.class, fakeFactory, getTestRootDisposable());
+    }
+
     private @NotNull Set<String> assertExportActionZipEntries(@NotNull ExportServerAction exportAction,
                                                               int expectedCount,
                                                               @NotNull Set<String> expectedEntries) throws IOException {
@@ -779,7 +1215,7 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
                 LanguageServerBundle.message("language.server.action.export.all"),
                 LanguageServerBundle.message("action.lsp.console.explorer.install.server.text"),
                 LanguageServerBundle.message("action.lsp.console.explorer.reinstall.server.text"),
-                LanguageServerBundle.message("action.lsp.console.explorer.copy.command.text")
+                LanguageServerBundle.message("language.server.action.copy.command.text")
         );
     }
 
@@ -822,6 +1258,22 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
                     }
                     return null;
                 });
+    }
+
+    private record FeedbackRecord(@Nullable Component anchor, @NotNull Notification notification) {
+    }
+
+    private static class FakeChooserConfig {
+        @Nullable VirtualFileWrapper save(@NotNull FileSaverDescriptor descriptor) {
+            return null;
+        }
+
+        VirtualFile @NotNull [] choose(@NotNull FileChooserDescriptor descriptor) {
+            return VirtualFile.EMPTY_ARRAY;
+        }
+    }
+
+    private static final class TestControlFlowException extends RuntimeException implements ControlFlowException {
     }
 
     private static final class RecordingServerInstaller implements ServerInstaller {

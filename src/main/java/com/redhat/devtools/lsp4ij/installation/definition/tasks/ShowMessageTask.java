@@ -95,6 +95,10 @@ public class ShowMessageTask extends InstallerTask {
             });
         }
         Notifications.Bus.notify(notification, context.getProject());
+        var listener = context.getNotificationListener();
+        if (listener != null) {
+            listener.accept(notification);
+        }
 
         if (actions.isEmpty()) {
             // Also in the console of the installation, and in the IDE's log: the balloon of the group of the messages

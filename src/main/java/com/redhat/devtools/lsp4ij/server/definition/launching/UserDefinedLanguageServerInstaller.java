@@ -13,7 +13,11 @@
  *******************************************************************************/
 package com.redhat.devtools.lsp4ij.server.definition.launching;
 
+import com.intellij.notification.Notification;
+import com.intellij.notification.NotificationType;
+import com.intellij.notification.Notifications;
 import com.intellij.openapi.progress.ProgressIndicator;
+import com.redhat.devtools.lsp4ij.ServerMessageHandler;
 import com.redhat.devtools.lsp4ij.installation.DeclarativeLanguageServerInstaller;
 import com.redhat.devtools.lsp4ij.installation.ServerInstallationStatus;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
@@ -101,6 +105,53 @@ public class UserDefinedLanguageServerInstaller extends DeclarativeLanguageServe
     protected @Nullable ServerInstallerDescriptor getServerInstallerDescriptor() {
         var serverDefinition = getUserDefinedLanguageServerDefinition();
         return serverDefinition != null ? serverDefinition.getServerInstallerDescriptor() : null;
+    }
+
+    @Override
+    protected boolean checkServerInstalled(@NotNull ProgressIndicator indicator) throws Exception {
+        var descriptor = requireDescriptorOrReportError();
+        if (descriptor == null) {
+            return true;
+        }
+        if (descriptor.getCheck() == null && descriptor.getRun() == null
+                && descriptor.checkMinLsp4ijVersion() == null) {
+            // No recognized tasks: proceed to install() so ServerInstallerManager reports "Nothing to install".
+            return false;
+        }
+        return super.checkServerInstalled(indicator);
+    }
+
+    @Override
+    protected void install(@NotNull ProgressIndicator indicator) throws Exception {
+        var descriptor = requireDescriptorOrReportError();
+        if (descriptor == null) {
+            return;
+        }
+        super.install(indicator);
+    }
+
+    private @Nullable ServerInstallerDescriptor requireDescriptorOrReportError() {
+        var serverDefinition = getUserDefinedLanguageServerDefinition();
+        if (serverDefinition == null) {
+            return null;
+        }
+        var descriptor = serverDefinition.getServerInstallerDescriptor();
+        if (descriptor == null) {
+            String error = serverDefinition.getServerInstallerDescriptorError();
+            if (error != null) {
+                var notification = new Notification(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID,
+                        "Install error",
+                        error,
+                        NotificationType.ERROR);
+                Notifications.Bus.notify(notification, getProject());
+                var activeContext = getActiveInstallationContext();
+                if (activeContext != null && activeContext.getNotificationListener() != null) {
+                    activeContext.getNotificationListener().accept(notification);
+                }
+                throw new IllegalStateException(error);
+            }
+        }
+        return descriptor;
     }
 
     /**

@@ -13,6 +13,7 @@
  *******************************************************************************/
 package com.redhat.devtools.lsp4ij.console.explorer.actions;
 
+import com.intellij.notification.Notification;
 import com.intellij.openapi.actionSystem.ActionUpdateThread;
 import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
@@ -25,6 +26,7 @@ import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.function.BiConsumer;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 
@@ -38,6 +40,8 @@ public abstract class InstallServerActionBase extends AnAction implements DumbAw
     private final @NotNull ActionUpdateThread updateThread;
     private final @NotNull Project project;
     private final @NotNull ServerInstallationContext context;
+    private @Nullable BiConsumer<@NotNull AnActionEvent, @NotNull Notification> feedbackHandler;
+    private @Nullable Supplier<@Nullable String> disabledReasonSupplier;
 
     public InstallServerActionBase(@NotNull ServerInstallationContext context,
                                    @NotNull LanguageServerDefinition serverDefinition,
@@ -59,12 +63,31 @@ public abstract class InstallServerActionBase extends AnAction implements DumbAw
         this.project = project;
     }
 
+    @ApiStatus.Internal
+    public void setFeedbackHandler(@Nullable BiConsumer<@NotNull AnActionEvent, @NotNull Notification> feedbackHandler) {
+        this.feedbackHandler = feedbackHandler;
+    }
+
+    @ApiStatus.Internal
+    public void setDisabledReasonSupplier(@Nullable Supplier<@Nullable String> disabledReasonSupplier) {
+        this.disabledReasonSupplier = disabledReasonSupplier;
+    }
+
     @Override
     public void update(@NotNull AnActionEvent e) {
+        e.getPresentation().setDescription(getTemplatePresentation().getDescription());
+        if (project.isDisposed()) {
+            e.getPresentation().setEnabled(false);
+            return;
+        }
+        String disabledReason = disabledReasonSupplier != null ? disabledReasonSupplier.get() : null;
+        if (disabledReason != null) {
+            e.getPresentation().setEnabled(false);
+            e.getPresentation().setDescription(disabledReason);
+            return;
+        }
         LanguageServerDefinition serverDefinition = serverDefinitionSupplier.get();
-        boolean enabled = !project.isDisposed()
-                && serverDefinition != null
-                && canInstall.test(serverDefinition);
+        boolean enabled = serverDefinition != null && canInstall.test(serverDefinition);
         e.getPresentation().setEnabled(enabled);
     }
 
@@ -78,11 +101,20 @@ public abstract class InstallServerActionBase extends AnAction implements DumbAw
         if (project.isDisposed()) {
             return;
         }
+        if (disabledReasonSupplier != null && disabledReasonSupplier.get() != null) {
+            return;
+        }
         LanguageServerDefinition serverDefinition = serverDefinitionSupplier.get();
         if (serverDefinition == null || !canInstall.test(serverDefinition)) {
             return;
         }
+        ServerInstallationContext invocationContext = new ServerInstallationContext()
+                .setForceInstall(context.isForceInstall())
+                .setStartServerAfterInstallation(context.isStartServerAfterInstallation());
+        if (feedbackHandler != null) {
+            invocationContext.setNotificationListener(notification -> feedbackHandler.accept(anActionEvent, notification));
+        }
         LanguageServerManager.getInstance(project)
-                .install(serverDefinition, context);
+                .install(serverDefinition, invocationContext);
     }
 }

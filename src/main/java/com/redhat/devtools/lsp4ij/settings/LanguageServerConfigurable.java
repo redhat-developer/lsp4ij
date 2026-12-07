@@ -83,17 +83,21 @@ public class LanguageServerConfigurable extends NamedConfigurable<LanguageServer
 
     @Override
     public boolean isModified() {
-        return myView.isModified();
+        return myView != null && myView.isModified();
     }
 
     @Override
     public void apply() throws ConfigurationException {
-        myView.apply();
+        if (myView != null) {
+            myView.apply();
+        }
     }
 
     @Override
     public void reset() {
-        myView.reset();
+        if (myView != null) {
+            myView.reset();
+        }
     }
 
     @Override

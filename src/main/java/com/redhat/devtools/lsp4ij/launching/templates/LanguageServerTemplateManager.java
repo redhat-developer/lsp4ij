@@ -16,10 +16,12 @@ import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.util.Computable;
 import com.intellij.openapi.vfs.VfsUtilCore;
 import com.intellij.openapi.vfs.VirtualFile;
+import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.templates.ServerTemplateManager;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
@@ -30,8 +32,10 @@ import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.AbstractMap.SimpleEntry;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -46,7 +50,9 @@ public class LanguageServerTemplateManager extends ServerTemplateManager<Languag
 
     private static final String TEMPLATES_DIR = "templates/lsp";
 
-    private String lsName;
+    @ApiStatus.Internal
+    public record ExportResult(int exportedCount, @Nullable String errorMessage) {
+    }
 
     public static LanguageServerTemplateManager getInstance() {
         return ApplicationManager.getApplication().getService(LanguageServerTemplateManager.class);
@@ -137,7 +143,7 @@ public class LanguageServerTemplateManager extends ServerTemplateManager<Languag
 
         if (templateJson == null) {
             // Don't continue, if no template.json is found
-            throw new FileNotFoundException("template.json is required");
+            throw new FileNotFoundException(LanguageServerBundle.message("new.language.server.dialog.import.folder.missing.template"));
         }
         if (settingsJson == null) {
             settingsJson = "{}";
@@ -192,14 +198,26 @@ public class LanguageServerTemplateManager extends ServerTemplateManager<Languag
      * @param lsDefinitions to export
      */
     public int exportLsTemplates(@NotNull VirtualFile exportZip, @NotNull List<LanguageServerDefinition> lsDefinitions) {
-        return ApplicationManager.getApplication().runWriteAction((Computable<Integer>) () -> {
+        return exportLsTemplatesWithResult(exportZip, lsDefinitions).exportedCount();
+    }
+
+    /**
+     * Exports one or more language server templates to a zip file, returning count and any failure reason.
+     */
+    @ApiStatus.Internal
+    public @NotNull ExportResult exportLsTemplatesWithResult(@NotNull VirtualFile exportZip,
+                                                             @NotNull List<LanguageServerDefinition> lsDefinitions) {
+        return ApplicationManager.getApplication().runWriteAction((Computable<ExportResult>) () -> {
             try {
                 SimpleEntry<Integer, byte[]> result = createZipFromLanguageServers(lsDefinitions);
+                if (result.getKey() <= 0) {
+                    return new ExportResult(0, null);
+                }
                 exportZip.setBinaryContent(result.getValue());
-                return result.getKey();
-            } catch (IOException ex) {
+                return new ExportResult(result.getKey(), null);
+            } catch (IOException | RuntimeException ex) {
                 LOGGER.warn(ex.getLocalizedMessage(), ex);
-                return 0;
+                return new ExportResult(0, Objects.requireNonNullElse(ex.getLocalizedMessage(), ex.toString()));
             }
         });
     }
@@ -211,57 +229,82 @@ public class LanguageServerTemplateManager extends ServerTemplateManager<Languag
      * @throws IOException if an IO error occurs when writing to the zip file
      */
     private SimpleEntry<Integer, byte[]> createZipFromLanguageServers(@NotNull List<LanguageServerDefinition> lsDefinitions) throws IOException {
-        Integer count = 0;
+        int count = 0;
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
-        ZipOutputStream zos = new ZipOutputStream(baos);
+        try (ZipOutputStream zos = new ZipOutputStream(baos)) {
+            Set<String> usedFolderNames = new HashSet<>();
+            for (LanguageServerDefinition lsDefinition : lsDefinitions) {
+                if (!(lsDefinition instanceof UserDefinedLanguageServerDefinition userDefined)) {
+                    continue;
+                }
+                Gson gson = new GsonBuilder()
+                        .registerTypeAdapter(UserDefinedLanguageServerDefinition.class, new LanguageServerDefinitionSerializer())
+                        .setPrettyPrinting()
+                        .create();
+                String template = gson.toJson(userDefined);
+                String initializationOptions = userDefined.getDefaultInitializationOptionsContent();
+                String experimental = userDefined.getDefaultExperimentalContent();
+                String settings = userDefined.getDefaultConfigurationContent();
+                String settingsSchema = userDefined.getDefaultConfigurationSchemaContent();
+                String clientSettings = userDefined.getClientConfigurationContent();
+                String installerSettings = userDefined.getInstallerConfigurationContent();
+                String workspaceFolderSettings = userDefined.getWorkspaceFolderStrategyConfiguration();
+                String entryFolderName = allocateUniqueFolderName(userDefined.getDisplayName(), usedFolderNames);
 
-        for (LanguageServerDefinition lsDefinition : lsDefinitions) {
-            if (!(lsDefinition instanceof UserDefinedLanguageServerDefinition userDefined)) {
-                continue;
+                writeToZip(entryFolderName, TEMPLATE_FILE_NAME, template, zos);
+                writeToZip(entryFolderName, INITIALIZATION_OPTIONS_FILE_NAME, initializationOptions, zos);
+                writeToZip(entryFolderName, EXPERIMENTAL_FILE_NAME, experimental, zos);
+                writeToZip(entryFolderName, SETTINGS_FILE_NAME, settings, zos);
+                writeToZip(entryFolderName, SETTINGS_SCHEMA_FILE_NAME, settingsSchema, zos);
+                writeToZip(entryFolderName, CLIENT_SETTINGS_FILE_NAME, clientSettings, zos);
+                writeToZip(entryFolderName, INSTALLER_FILE_NAME, installerSettings, zos);
+                writeToZip(entryFolderName, WORKSPACE_FOLDER_SETTINGS_FILE_NAME, workspaceFolderSettings, zos);
+                count++;
             }
-            Gson gson = new GsonBuilder()
-                    .registerTypeAdapter(UserDefinedLanguageServerDefinition.class, new LanguageServerDefinitionSerializer())
-                    .setPrettyPrinting()
-                    .create();
-            String template = gson.toJson(userDefined);
-            String initializationOptions = userDefined.getDefaultInitializationOptionsContent();
-            String experimental = userDefined.getDefaultExperimentalContent();
-            String settings = userDefined.getDefaultConfigurationContent();
-            String settingsSchema = userDefined.getDefaultConfigurationSchemaContent();
-            String clientSettings = userDefined.getClientConfigurationContent();
-            String installerSettings = userDefined.getInstallerConfigurationContent();
-            String workspaceFolderSettings = userDefined.getWorkspaceFolderStrategyConfiguration();
-            lsName = userDefined.getDisplayName();
-
-            writeToZip(TEMPLATE_FILE_NAME, template, zos);
-            writeToZip(INITIALIZATION_OPTIONS_FILE_NAME, initializationOptions, zos);
-            writeToZip(EXPERIMENTAL_FILE_NAME, experimental, zos);
-            writeToZip(SETTINGS_FILE_NAME, settings, zos);
-            writeToZip(SETTINGS_SCHEMA_FILE_NAME, settingsSchema, zos);
-            writeToZip(CLIENT_SETTINGS_FILE_NAME, clientSettings, zos);
-            writeToZip(INSTALLER_FILE_NAME, installerSettings, zos);
-            writeToZip(WORKSPACE_FOLDER_SETTINGS_FILE_NAME, workspaceFolderSettings, zos);
-            zos.closeEntry();
-            count++;
         }
-
-        zos.close();
         return new SimpleEntry<>(count, baos.toByteArray());
+    }
+
+    private static @NotNull String allocateUniqueFolderName(@Nullable String displayName,
+                                                            @NotNull Set<String> usedFolderNames) {
+        String baseName = sanitizeZipFolderName(displayName);
+        String candidate = baseName;
+        int suffix = 2;
+        while (!usedFolderNames.add(candidate)) {
+            candidate = baseName + " (" + suffix + ")";
+            suffix++;
+        }
+        return candidate;
+    }
+
+    private static @NotNull String sanitizeZipFolderName(@Nullable String displayName) {
+        if (StringUtils.isBlank(displayName)) {
+            return "language-server";
+        }
+        String sanitized = displayName.trim().replace('/', '_').replace('\\', '_');
+        if (sanitized.isBlank() || ".".equals(sanitized) || "..".equals(sanitized)) {
+            return "language-server";
+        }
+        return sanitized;
     }
 
     /**
      * Writes a file (name + content) to a zip output stream
      *
-     * @param filename name of the file to write
-     * @param content  file content
-     * @param zos      to write the file to
+     * @param folderName zip directory name for this server
+     * @param filename   name of the file to write
+     * @param content    file content
+     * @param zos        to write the file to
      */
-    private void writeToZip(String filename, String content, ZipOutputStream zos) throws IOException {
+    private void writeToZip(@NotNull String folderName,
+                            @NotNull String filename,
+                            @Nullable String content,
+                            @NotNull ZipOutputStream zos) throws IOException {
         if (StringUtils.isBlank(content)) {
             content = "{}";
         }
 
-        ZipEntry entry = new ZipEntry(lsName + "/" + filename);
+        ZipEntry entry = new ZipEntry(folderName + "/" + filename);
         zos.putNextEntry(entry);
         zos.write(content.getBytes(StandardCharsets.UTF_8));
         zos.closeEntry();

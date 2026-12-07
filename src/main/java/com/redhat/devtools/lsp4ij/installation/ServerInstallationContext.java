@@ -10,7 +10,12 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.installation;
 
+import com.intellij.notification.Notification;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
+
+import java.util.function.Consumer;
 
 /**
  * Context information used during the installation process of a server.
@@ -23,6 +28,7 @@ public class ServerInstallationContext {
     private boolean forceInstall;
     private boolean startServerAfterInstallation;
     private boolean askBeforeGlobalInstall;
+    private @Nullable Consumer<@NotNull Notification> notificationListener;
 
     /**
      * Creates a new {@code ServerInstallationContext} with default settings:
@@ -103,6 +109,23 @@ public class ServerInstallationContext {
      */
     public @NotNull ServerInstallationContext setAskBeforeGlobalInstall(boolean askBeforeGlobalInstall) {
         this.askBeforeGlobalInstall = askBeforeGlobalInstall;
+        return this;
+    }
+
+    /**
+     * Returns an optional listener notified alongside IDE notifications produced during installation.
+     */
+    @ApiStatus.Internal
+    public @Nullable Consumer<@NotNull Notification> getNotificationListener() {
+        return notificationListener;
+    }
+
+    /**
+     * Sets an optional listener notified alongside IDE notifications produced during installation.
+     */
+    @ApiStatus.Internal
+    public @NotNull ServerInstallationContext setNotificationListener(@Nullable Consumer<@NotNull Notification> notificationListener) {
+        this.notificationListener = notificationListener;
         return this;
     }
 }

@@ -29,12 +29,15 @@ import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.TestOnly;
 
 import javax.swing.Icon;
+import java.io.IOException;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.function.BiConsumer;
 import java.util.function.Supplier;
 
 import static com.redhat.devtools.lsp4ij.LSPNotificationConstants.LSP4IJ_GENERAL_NOTIFICATIONS_ID;
@@ -47,11 +50,14 @@ public class ExportServerAction extends AnAction implements DumbAware {
     private final @NotNull Supplier<? extends @NotNull List<LanguageServerDefinition>> definitionsSupplier;
     private final boolean dynamicPresentation;
     private final @NotNull ActionUpdateThread updateThread;
+    private final @Nullable BiConsumer<@NotNull AnActionEvent, @NotNull Notification> feedbackHandler;
+    private @Nullable Supplier<@Nullable String> disabledReasonSupplier;
 
     public ExportServerAction(@NotNull List<LanguageServerDefinition> languageServerDefinitions) {
         this.definitionsSupplier = () -> languageServerDefinitions;
         this.dynamicPresentation = false;
         this.updateThread = ActionUpdateThread.BGT;
+        this.feedbackHandler = null;
         updateTextAndDescription(languageServerDefinitions.size() <= 1,
                 getTemplatePresentation()::setText,
                 getTemplatePresentation()::setDescription);
@@ -60,10 +66,12 @@ public class ExportServerAction extends AnAction implements DumbAware {
 
     @ApiStatus.Internal
     public ExportServerAction(@NotNull Supplier<? extends @NotNull List<LanguageServerDefinition>> definitionsSupplier,
-                              @NotNull ActionUpdateThread updateThread) {
+                              @NotNull ActionUpdateThread updateThread,
+                              @Nullable BiConsumer<@NotNull AnActionEvent, @NotNull Notification> feedbackHandler) {
         this.definitionsSupplier = definitionsSupplier;
         this.dynamicPresentation = true;
         this.updateThread = updateThread;
+        this.feedbackHandler = feedbackHandler;
         updateTextAndDescription(true,
                 getTemplatePresentation()::setText,
                 getTemplatePresentation()::setDescription);
@@ -75,10 +83,12 @@ public class ExportServerAction extends AnAction implements DumbAware {
                               @NotNull String text,
                               @NotNull String description,
                               @NotNull Icon icon,
-                              @NotNull ActionUpdateThread updateThread) {
+                              @NotNull ActionUpdateThread updateThread,
+                              @Nullable BiConsumer<@NotNull AnActionEvent, @NotNull Notification> feedbackHandler) {
         this.definitionsSupplier = definitionsSupplier;
         this.dynamicPresentation = false;
         this.updateThread = updateThread;
+        this.feedbackHandler = feedbackHandler;
         getTemplatePresentation().setText(text);
         getTemplatePresentation().setDescription(description);
         getTemplatePresentation().setIcon(icon);
@@ -102,6 +112,11 @@ public class ExportServerAction extends AnAction implements DumbAware {
                 .toList();
     }
 
+    @ApiStatus.Internal
+    public void setDisabledReasonSupplier(@Nullable Supplier<@Nullable String> disabledReasonSupplier) {
+        this.disabledReasonSupplier = disabledReasonSupplier;
+    }
+
     @Override
     public void update(@NotNull AnActionEvent e) {
         Project project = e.getProject();
@@ -110,18 +125,29 @@ public class ExportServerAction extends AnAction implements DumbAware {
             return;
         }
         List<LanguageServerDefinition> exportable = getExportableDefinitions();
-        e.getPresentation().setEnabled(!exportable.isEmpty());
         if (dynamicPresentation) {
             updateTextAndDescription(exportable.size() <= 1,
                     e.getPresentation()::setText,
                     e.getPresentation()::setDescription);
+        } else {
+            e.getPresentation().setDescription(getTemplatePresentation().getDescription());
         }
+        String disabledReason = disabledReasonSupplier != null ? disabledReasonSupplier.get() : null;
+        if (disabledReason != null) {
+            e.getPresentation().setEnabled(false);
+            e.getPresentation().setDescription(disabledReason);
+            return;
+        }
+        e.getPresentation().setEnabled(!exportable.isEmpty());
     }
 
     @Override
     public void actionPerformed(@NotNull AnActionEvent e) {
         Project project = e.getProject();
         if (project != null && project.isDisposed()) {
+            return;
+        }
+        if (disabledReasonSupplier != null && disabledReasonSupplier.get() != null) {
             return;
         }
         List<LanguageServerDefinition> exportable = getExportableDefinitions();
@@ -136,11 +162,45 @@ public class ExportServerAction extends AnAction implements DumbAware {
         String currentDate = getCurrentDate();
         VirtualFileWrapper fileWrapper = fileSaverDialog.save("lsp4ij-export" + currentDate + ".zip");
         if (fileWrapper != null) {
+            boolean existedBefore = fileWrapper.getFile().exists();
             VirtualFile exportZip = fileWrapper.getVirtualFile(true);
-            if (exportZip != null) {
-                exportToZip(exportZip, exportable);
+            if (exportZip == null) {
+                Notification notification = createErrorNotification(
+                        LanguageServerBundle.message("action.lsp.console.explorer.export.servers.notification.message.create.failed",
+                                fileWrapper.getFile().getAbsolutePath()));
+                notifyResult(e, project, notification);
+                return;
             }
+            Notification notification = exportToZipWithNotification(exportZip, exportable);
+            if (notification.getType() == NotificationType.ERROR && !existedBefore) {
+                deleteEmptyExportFile(exportZip);
+            }
+            notifyResult(e, project, notification);
         }
+    }
+
+    private void notifyResult(@NotNull AnActionEvent e,
+                              @Nullable Project project,
+                              @NotNull Notification notification) {
+        Notifications.Bus.notify(notification, project);
+        if (feedbackHandler != null) {
+            feedbackHandler.accept(e, notification);
+        }
+    }
+
+    private static void deleteEmptyExportFile(@NotNull VirtualFile exportZip) {
+        if (exportZip.getLength() != 0) {
+            return;
+        }
+        com.intellij.openapi.application.ApplicationManager.getApplication().runWriteAction(() -> {
+            try {
+                if (exportZip.exists() && exportZip.getLength() == 0) {
+                    exportZip.delete(ExportServerAction.class);
+                }
+            } catch (IOException ignored) {
+                // Best-effort cleanup of empty placeholder zip
+            }
+        });
     }
 
     @TestOnly
@@ -151,30 +211,50 @@ public class ExportServerAction extends AnAction implements DumbAware {
     @ApiStatus.Internal
     public static int exportToZip(@NotNull VirtualFile exportZip,
                                   @NotNull List<? extends LanguageServerDefinition> definitions) {
+        var result = executeExportToZip(exportZip, definitions);
+        Notification notification = getNotification(result.exportedCount(), result.errorMessage());
+        Notifications.Bus.notify(notification);
+        return result.exportedCount();
+    }
+
+    private static @NotNull Notification exportToZipWithNotification(@NotNull VirtualFile exportZip,
+                                                                     @NotNull List<? extends LanguageServerDefinition> definitions) {
+        var result = executeExportToZip(exportZip, definitions);
+        return getNotification(result.exportedCount(), result.errorMessage());
+    }
+
+    private static @NotNull LanguageServerTemplateManager.ExportResult executeExportToZip(
+            @NotNull VirtualFile exportZip,
+            @NotNull List<? extends LanguageServerDefinition> definitions) {
         List<LanguageServerDefinition> exportable = definitions.stream()
                 .filter(UserDefinedLanguageServerDefinition.class::isInstance)
                 .map(LanguageServerDefinition.class::cast)
                 .toList();
-        int exportedLsCount = exportable.isEmpty()
-                ? 0
-                : LanguageServerTemplateManager.getInstance().exportLsTemplates(exportZip, exportable);
-        Notification notification = getNotification(exportedLsCount);
-        Notifications.Bus.notify(notification);
-        return exportedLsCount;
+        return exportable.isEmpty()
+                ? new LanguageServerTemplateManager.ExportResult(0, null)
+                : LanguageServerTemplateManager.getInstance().exportLsTemplatesWithResult(exportZip, exportable);
+    }
+
+    private static @NotNull Notification createErrorNotification(@NotNull String content) {
+        String title = LanguageServerBundle.message("action.lsp.console.explorer.export.servers.notification.title");
+        return new Notification(LSP4IJ_GENERAL_NOTIFICATIONS_ID, title, content, NotificationType.ERROR);
     }
 
     /**
      * Creates a notification for ls export
      * @param exportedLsCount count of language servers that were exported.
      *                        Zero means that there was an error in the export process.
+     * @param errorMessage    optional failure cause when {@code exportedLsCount == 0}.
      * @return notification with the correct type and content
      */
-    private static @NotNull Notification getNotification(int exportedLsCount) {
+    private static @NotNull Notification getNotification(int exportedLsCount, @Nullable String errorMessage) {
         String title = LanguageServerBundle.message("action.lsp.console.explorer.export.servers.notification.title");
         String content;
         NotificationType type = NotificationType.INFORMATION;
         if (exportedLsCount == 0) {
-            content = LanguageServerBundle.message("action.lsp.console.explorer.export.servers.notification.message.error");
+            content = errorMessage != null && !errorMessage.isBlank()
+                    ? LanguageServerBundle.message("action.lsp.console.explorer.export.servers.notification.message.error.reason", errorMessage)
+                    : LanguageServerBundle.message("action.lsp.console.explorer.export.servers.notification.message.error");
             type = NotificationType.ERROR;
         } else if (exportedLsCount == 1) {
             content = LanguageServerBundle.message("action.lsp.console.explorer.export.servers.notification.message.single");

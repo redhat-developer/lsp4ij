@@ -14,6 +14,7 @@
 package com.redhat.devtools.lsp4ij.server.definition.launching;
 
 import com.google.gson.annotations.SerializedName;
+import com.intellij.openapi.diagnostic.ControlFlowException;
 import com.intellij.openapi.project.Project;
 import com.redhat.devtools.lsp4ij.JSONUtils;
 import com.redhat.devtools.lsp4ij.LSPIJUtils;
@@ -44,6 +45,8 @@ import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.CancellationException;
 
 import static com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils.createCommandLine;
 import static com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils.resolveCommandLine;
@@ -83,6 +86,7 @@ public class UserDefinedLanguageServerDefinition extends LanguageServerDefinitio
     private ClientConfigurationSettings clientConfiguration;
     private final Object serverInstallerDescriptorLock = new Object();
     private @Nullable ServerInstallerDescriptor serverInstallerDescriptor;
+    private @Nullable String serverInstallerDescriptorError;
     private boolean serverInstallerDescriptorLoaded;
     private String installerConfigurationContent;
     private String workspaceFolderStrategyConfiguration;
@@ -458,6 +462,7 @@ public class UserDefinedLanguageServerDefinition extends LanguageServerDefinitio
         synchronized (serverInstallerDescriptorLock) {
             this.installerConfigurationContent = installerConfigurationContent;
             this.serverInstallerDescriptor = null;
+            this.serverInstallerDescriptorError = null;
             this.serverInstallerDescriptorLoaded = false;
         }
     }
@@ -487,16 +492,35 @@ public class UserDefinedLanguageServerDefinition extends LanguageServerDefinitio
     public ServerInstallerDescriptor getServerInstallerDescriptor() {
         synchronized (serverInstallerDescriptorLock) {
             if (!serverInstallerDescriptorLoaded) {
-                serverInstallerDescriptorLoaded = true;
                 if ((installerConfigurationContent != null) && !installerConfigurationContent.isBlank()) {
                     try {
                         serverInstallerDescriptor = ServerInstallerManager.getInstance().loadInstaller(installerConfigurationContent);
-                    } catch (Exception e) {
-                        // Do nothing
+                        serverInstallerDescriptorError = null;
+                        serverInstallerDescriptorLoaded = true;
+                    } catch (RuntimeException e) {
+                        if (e instanceof ControlFlowException || e instanceof CancellationException) {
+                            throw e;
+                        }
+                        LOGGER.warn("Error while parsing JSON installer configuration for the language server '{}'", getId(), e);
+                        serverInstallerDescriptor = null;
+                        serverInstallerDescriptorError = Objects.requireNonNullElse(e.getLocalizedMessage(), e.toString());
+                        serverInstallerDescriptorLoaded = true;
                     }
+                } else {
+                    serverInstallerDescriptor = null;
+                    serverInstallerDescriptorError = null;
+                    serverInstallerDescriptorLoaded = true;
                 }
             }
             return serverInstallerDescriptor;
+        }
+    }
+
+    @Nullable
+    String getServerInstallerDescriptorError() {
+        synchronized (serverInstallerDescriptorLock) {
+            getServerInstallerDescriptor();
+            return serverInstallerDescriptorError;
         }
     }
 

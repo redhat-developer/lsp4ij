@@ -165,9 +165,9 @@ installation is checked at the first start of the language server in each IDE se
 
 The installer also runs on request:
 
-* `Install if Needed`, in the context menu of the language server in the Language Servers view of the LSP console,
+* `Install if Needed`, in the context menu of the language server in the Language Servers view of the LSP console, or in the toolbar and context menu of `Settings | Languages & Frameworks | Language Servers (LSP4IJ)`,
   runs the `check`, and the `run` if the check fails.
-* `Reinstall`, in the same menu, runs the `run` without the `check`, as to get the latest version.
+* `Reinstall`, in the same menus, runs the `run` without the `check`, as to get the latest version. On the settings page, both actions are available once pending edits to the selected server are applied.
 * The links of the `Installer` tab of the LSP console run the JSON of the tab: `Check Installation` the `check`,
   `Run Installation` the `run`, and `Check / Run Installation` the `check` and then the `run`, also when the check
   passes. A link whose task the installer doesn't have runs nothing, and says that there is nothing to check or to

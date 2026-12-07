@@ -214,6 +214,14 @@ public class ServerInstallerManager extends InstallerTaskRegistry implements Dis
         };
     }
 
+    private static void notify(@NotNull Notification notification, @NotNull InstallerContext context) {
+        Notifications.Bus.notify(notification, context.getProject());
+        var listener = context.getNotificationListener();
+        if (listener != null) {
+            listener.accept(notification);
+        }
+    }
+
     private static void notifyNothingToExecute(@NotNull String name, @NotNull InstallerContext context) {
         boolean check = context.getAction() == InstallerContext.InstallerAction.CHECK;
         String task = check ? "check" : "run";
@@ -224,7 +232,7 @@ public class ServerInstallerManager extends InstallerTaskRegistry implements Dis
                 (check ? "Nothing to check for <code>" : "Nothing to install for <code>") + name + "</code>.",
                 "The installer has no <code>" + task + "</code>.",
                 NotificationType.WARNING);
-        Notifications.Bus.notify(notification, context.getProject());
+        notify(notification, context);
     }
 
     /**
@@ -240,10 +248,10 @@ public class ServerInstallerManager extends InstallerTaskRegistry implements Dis
         context.printError(refusal, true);
         context.log(Level.WARNING, refusal);
         if (notify) {
-            Notifications.Bus.notify(new Notification(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID,
+            notify(new Notification(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID,
                     "<code>" + installerDescriptor.getName() + "</code> needs a newer LSP4IJ.",
                     refusal,
-                    NotificationType.ERROR), context.getProject());
+                    NotificationType.ERROR), context);
         }
     }
 
@@ -283,6 +291,10 @@ public class ServerInstallerManager extends InstallerTaskRegistry implements Dis
         if (refusal != null) {
             // Neither the check nor the run, which this LSP4IJ would misread (#2090)
             refuse(installerDescriptor, refusal, context, context.isShowNotification());
+            return false;
+        }
+        if (!hasTaskToExecute(installerDescriptor, context.getAction()) && context.isShowNotification()) {
+            notifyNothingToExecute(installerDescriptor.getName(), context);
             return false;
         }
         context.log(Level.INFO, switch (context.getAction()) {
@@ -333,7 +345,7 @@ public class ServerInstallerManager extends InstallerTaskRegistry implements Dis
                 : (hasError ? "the installation failed" : "the installation completed successfully"));
         if (context.isShowNotification()) {
             Notification notification = getNotification(installerDescriptor.getName(), context, hasError);
-            Notifications.Bus.notify(notification, context.getProject());
+            notify(notification, context);
         }
         return !hasError;
     }
