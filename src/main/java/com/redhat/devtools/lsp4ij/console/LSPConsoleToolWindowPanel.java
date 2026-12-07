@@ -13,9 +13,12 @@
  *******************************************************************************/
 package com.redhat.devtools.lsp4ij.console;
 
+import com.intellij.execution.impl.ConsoleViewImpl;
 import com.intellij.execution.ui.ConsoleView;
 import com.intellij.execution.ui.ConsoleViewContentType;
 import com.intellij.ide.BrowserUtil;
+import com.intellij.openapi.editor.event.DocumentEvent;
+import com.intellij.openapi.editor.event.DocumentListener;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.actionSystem.ActionManager;
 import com.intellij.openapi.actionSystem.ActionToolbar;
@@ -56,6 +59,7 @@ import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinitionList
 import com.redhat.devtools.lsp4ij.settings.GlobalLanguageServerSettings;
 import com.redhat.devtools.lsp4ij.settings.LanguageServerListConfigurable;
 import com.redhat.devtools.lsp4ij.settings.ProjectLanguageServerSettings;
+import com.redhat.devtools.lsp4ij.settings.ServerTrace;
 import com.redhat.devtools.lsp4ij.settings.LanguageServerView;
 import com.redhat.devtools.lsp4ij.settings.LanguageServerSettingsListener;
 import com.redhat.devtools.lsp4ij.settings.LanguageServerEnablementListener;
@@ -182,6 +186,27 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
         languageServerView.reset();
     }
 
+    /**
+     * Sets the Trace setting of the given language server to verbose for its project, as the link of an empty tab
+     * "Traces" does: the language server is told with <code>$/setTrace</code>, and the console shows its messages from
+     * then on.
+     *
+     * @param languageServer the language server.
+     */
+    private static void enableTrace(@NotNull LanguageServerWrapper languageServer) {
+        var project = languageServer.getProject();
+        if (project.isDisposed()) {
+            return;
+        }
+        var settings = ProjectLanguageServerSettings.getInstance(project);
+        var languageServerId = languageServer.getServerDefinition().getId();
+        // From a copy of the stored settings: updateSettings takes some of their fields as given
+        var existing = settings.getLanguageServerSettings(languageServerId);
+        var newSettings = existing != null ? existing.copy() : new ProjectLanguageServerSettings.LanguageServerDefinitionSettings();
+        newSettings.setServerTrace(ServerTrace.verbose);
+        settings.updateSettings(languageServerId, newSettings);
+    }
+
     private static ConsoleView createConsoleView(boolean withFolding,
                                                  @NotNull LanguageServerDefinition serverDefinition,
                                                  @NotNull Project project) {
@@ -286,6 +311,31 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
     @Nullable ConsoleView getTracesConsoleView(@NotNull LanguageServerProcessTreeNode processTreeNode) {
         var consoleOrErrorPanel = consoles.getValue(processTreeNode, true);
         return consoleOrErrorPanel != null ? consoleOrErrorPanel.tracesConsoleView : null;
+    }
+
+    /**
+     * Returns true if the tab "Traces" of the given process node says that the trace is off, rather than showing its
+     * console.
+     *
+     * @param processTreeNode the process node.
+     * @return true if the tab "Traces" of the given process node says that the trace is off.
+     */
+    @TestOnly
+    boolean isTraceOffShown(@NotNull LanguageServerProcessTreeNode processTreeNode) {
+        var consoleOrErrorPanel = consoles.getValue(processTreeNode, true);
+        return consoleOrErrorPanel != null && consoleOrErrorPanel.traceOffShown;
+    }
+
+    /**
+     * Returns the link of the tab "Traces" of the given process node which turns the trace on.
+     *
+     * @param processTreeNode the process node.
+     * @return the link, or null if the process node has no console panel.
+     */
+    @TestOnly
+    @Nullable HyperlinkLabel getEnableTraceLink(@NotNull LanguageServerProcessTreeNode processTreeNode) {
+        var consoleOrErrorPanel = consoles.getValue(processTreeNode, true);
+        return consoleOrErrorPanel != null ? consoleOrErrorPanel.enableTraceLink : null;
     }
 
     /**
@@ -786,12 +836,18 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
 
         private static final String NAME_VIEW_DETAIL = "detail";
         private static final String NAME_VIEW_CONSOLE = "console";
+        // The cards of the tab "Traces": its console, or what says that the trace is off, with a link which turns it on
+        private static final String NAME_TRACES_CONSOLE = "tracesConsole";
+        private static final String NAME_TRACES_OFF = "tracesOff";
         private final Set<LanguageServerSettingsListener> settingsChangeListeners = new HashSet<LanguageServerSettingsListener>();
         private final Set<LanguageServerDefinitionListener> serverDefinitionListeners = new HashSet<>();
         private @Nullable MessageBusConnection enablementConnection;
         private JBTabbedPane tabbedPane;
         private LanguageServerView detailView;
         private ConsoleView tracesConsoleView;
+        private JPanel tracesPanel;
+        private HyperlinkLabel enableTraceLink;
+        private boolean traceOffShown;
         private ConsoleView logsConsoleView;
         private ConsoleView errorsConsoleView;
         // The number of LSP traces, log messages and errors that each tab got since it was cleared last, which its
@@ -815,11 +871,34 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
                 tabbedPane = new JBTabbedPane();
                 add(tabbedPane, NAME_VIEW_CONSOLE);
 
-                var serverDefinition = ((LanguageServerProcessTreeNode) key).getLanguageServer().getServerDefinition();
+                var languageServer = ((LanguageServerProcessTreeNode) key).getLanguageServer();
+                var serverDefinition = languageServer.getServerDefinition();
                 tracesConsoleView = createConsoleView(true, serverDefinition, project);
                 Disposer.register(LSPConsoleToolWindowPanel.this, tracesConsoleView);
-                tabbedPane.add(LanguageServerBundle.message("lsp.console.tabs.traces.title"), tracesConsoleView.getComponent());
+                // While the trace of the language server is off, its empty tab "Traces" says so, with a link which
+                // turns it on (#2527)
+                tracesPanel = new JPanel(new CardLayout());
+                tracesPanel.add(tracesConsoleView.getComponent(), NAME_TRACES_CONSOLE);
+                tracesPanel.add(createTraceOffPanel(languageServer), NAME_TRACES_OFF);
+                tabbedPane.add(LanguageServerBundle.message("lsp.console.tabs.traces.title"), tracesPanel);
                 configureConsoleToolbar(tracesConsoleView);
+                // The console shows once the trace is on, or once something prints in it, as an installation does
+                if (tracesConsoleView instanceof ConsoleViewImpl consoleViewImpl && consoleViewImpl.getEditor() != null) {
+                    consoleViewImpl.getEditor().getDocument().addDocumentListener(new DocumentListener() {
+                        @Override
+                        public void documentChanged(@NotNull DocumentEvent event) {
+                            updateTracesCard(languageServer);
+                        }
+                    }, tracesConsoleView);
+                }
+                LanguageServerSettingsListener traceListener = event -> {
+                    if (event.serverTraceChanged() && event.languageServerId().equals(serverDefinition.getId())) {
+                        invokeLaterIfNeeded(() -> updateTracesCard(languageServer));
+                    }
+                };
+                ProjectLanguageServerSettings.getInstance(project).addSettingsListener(traceListener);
+                settingsChangeListeners.add(traceListener);
+                updateTracesCard(languageServer);
 
                 var serverInstaller = serverDefinition.getServerInstaller();
                 if (serverInstaller != null) {
@@ -953,6 +1032,38 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
             showConsole();
             // Select "Log" tab
             tabbedPane.setSelectedIndex(LOGS_TAB);
+        }
+
+        /**
+         * Shows, in the tab "Traces", what says that the trace of the given language server is off while it is off and
+         * its console is empty, and the console otherwise.
+         *
+         * @param languageServer the language server of this panel.
+         */
+        private void updateTracesCard(@NotNull LanguageServerWrapper languageServer) {
+            if (tracesPanel == null || LSPConsoleToolWindowPanel.this.isDisposed() || project.isDisposed()) {
+                return;
+            }
+            traceOffShown = languageServer.getServerTrace() == ServerTrace.off && tracesConsoleView.getContentSize() == 0;
+            ((CardLayout) tracesPanel.getLayout()).show(tracesPanel, traceOffShown ? NAME_TRACES_OFF : NAME_TRACES_CONSOLE);
+        }
+
+        /**
+         * Creates what the tab "Traces" shows while the trace of the given language server is off: that it is off, and a
+         * link which turns it on, at the verbose level.
+         *
+         * @param languageServer the language server of this panel.
+         * @return the panel.
+         */
+        private @NotNull JPanel createTraceOffPanel(@NotNull LanguageServerWrapper languageServer) {
+            var panel = new JBPanel<>();
+            panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
+            panel.setBorder(JBUI.Borders.empty(10));
+            panel.add(new JBLabel(LanguageServerBundle.message("lsp.console.traces.off.text")));
+            enableTraceLink = new HyperlinkLabel(LanguageServerBundle.message("lsp.console.traces.off.enable.text"));
+            enableTraceLink.addHyperlinkListener(e -> enableTrace(languageServer));
+            panel.add(enableTraceLink);
+            return panel;
         }
 
         private void onClear(@NotNull ConsoleView consoleView, @NotNull Runnable resetCount) {

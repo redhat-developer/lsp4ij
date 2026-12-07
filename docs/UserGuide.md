@@ -25,6 +25,9 @@ The state of the servers is visible, stop and restart is available with a right-
 
 ![LSP console trace settings](./images/LSPConsoleSettings.png)
 
+While the trace of a language server is off, its empty `Traces` tab says so, with an `Enable trace` link, which sets
+its trace to verbose.
+
 The communication details between the IDE and the language servers are seen in the "LSP consoles" pane. 
 In verbose mode, the messages can be expanded for more details:
 
