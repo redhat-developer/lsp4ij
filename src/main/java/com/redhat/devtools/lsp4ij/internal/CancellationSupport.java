@@ -21,6 +21,7 @@ import com.intellij.openapi.project.Project;
 import com.intellij.util.ConcurrencyUtil;
 import com.intellij.util.ExceptionUtil;
 import com.redhat.devtools.lsp4ij.LSP4IJWebsiteUrlConstants;
+import com.redhat.devtools.lsp4ij.LSPNotificationConstants;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServerItem;
 import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
@@ -217,10 +218,26 @@ public class CancellationSupport implements CancelChecker {
     public static Notification showNotificationError(@NotNull LanguageServerWrapper languageServer,
                                                      @Nullable String subtitle,
                                                      @NotNull Exception error) {
+        return showNotificationError(languageServer, subtitle, error,
+                ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID);
+    }
+
+    @ApiStatus.Internal
+    public static Notification showNotificationStartError(@NotNull LanguageServerWrapper languageServer,
+                                                          @Nullable String subtitle,
+                                                          @NotNull Exception error) {
+        return showNotificationError(languageServer, subtitle, error,
+                LSPNotificationConstants.LANGUAGE_SERVER_STARTUP_ERRORS_ID);
+    }
+
+    private static Notification showNotificationError(@NotNull LanguageServerWrapper languageServer,
+                                                      @Nullable String subtitle,
+                                                      @NotNull Exception error,
+                                                      @NotNull String groupId) {
         var languageServerDefinition = languageServer.getServerDefinition();
         var project = languageServer.getProject();
         String content = error.getMessage();
-        Notification notification = new Notification(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID,
+        Notification notification = new Notification(groupId,
                 getLanguageServerName(languageServer),
                 content,
                 NotificationType.ERROR);
@@ -247,7 +264,7 @@ public class CancellationSupport implements CancelChecker {
     public static Notification showNotificationDisabled(@NotNull LanguageServerWrapper languageServer,
                                                         @NotNull Exception error,
                                                         int failedStarts) {
-        Notification notification = new Notification(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID,
+        Notification notification = new Notification(LSPNotificationConstants.LANGUAGE_SERVER_STARTUP_ERRORS_ID,
                 getLanguageServerName(languageServer),
                 error.getMessage(),
                 NotificationType.ERROR);

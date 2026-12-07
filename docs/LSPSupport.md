@@ -791,6 +791,8 @@ You can change the notification behavior of `LSP/window/showMessage` by using th
 
 ![window/showMessage Notification](./images/lsp-support/window_showMessage_Notification.png)
 
+Language server startup errors use the separate `LSP/Language Server startup errors` notification group, which is sticky by default and can be configured independently in `Settings | Appearance & Behavior | Notifications`.
+
 ### Show Message Request
 
 [window/showMessageRequest](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#window_showMessageRequest) is supported.

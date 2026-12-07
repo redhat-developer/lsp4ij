@@ -96,7 +96,6 @@ import java.util.function.UnaryOperator;
 import static com.redhat.devtools.lsp4ij.LSPIJUtils.findResourceFor;
 import static com.redhat.devtools.lsp4ij.features.diagnostics.LSPDiagnosticUtils.clearProblem;
 import static com.redhat.devtools.lsp4ij.internal.ApplicationUtils.runCancellableReadAction;
-import static com.redhat.devtools.lsp4ij.internal.CancellationSupport.showNotificationError;
 import static com.redhat.devtools.lsp4ij.internal.IntelliJPlatformUtils.getClientInfo;
 
 /**
@@ -1056,7 +1055,7 @@ public class LanguageServerWrapper implements Disposable {
                 errorNotification.expire();
             }
             // Show start server error notification.
-            var notification = showNotificationError(this, "Cannot start server", serverError);
+            var notification = CancellationSupport.showNotificationStartError(this, "Cannot start server", serverError);
             errorNotification = notification;
             if (isDisposed()) {
                 // A dispose while it was shown didn't see it, and its actions would keep this language server

@@ -7,11 +7,16 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.internal;
 
+import com.intellij.notification.Notification;
+import com.intellij.notification.Notifications;
 import com.redhat.devtools.lsp4ij.LanguageServerItem;
 import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
+import com.redhat.devtools.lsp4ij.ServerMessageHandler;
 import com.redhat.devtools.lsp4ij.fixtures.LSPCodeInsightFixtureTestCase;
 import com.redhat.devtools.lsp4ij.settings.ErrorReportingKind;
 import com.redhat.devtools.lsp4ij.settings.ProjectLanguageServerSettings;
+import org.eclipse.lsp4j.MessageParams;
+import org.eclipse.lsp4j.MessageType;
 import org.eclipse.lsp4j.jsonrpc.ResponseErrorException;
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseError;
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode;
@@ -36,6 +41,21 @@ public class LanguageServerErrorReportingTest extends LSPCodeInsightFixtureTestC
 
     public LanguageServerErrorReportingTest() {
         super("*.foo");
+    }
+
+    public void testWindowShowMessageUsesItsNotificationGroup() {
+        var notifications = new CopyOnWriteArrayList<Notification>();
+        myFixture.getProject().getMessageBus().connect(getTestRootDisposable()).subscribe(Notifications.TOPIC, new Notifications() {
+            @Override
+            public void notify(@NotNull Notification notification) {
+                notifications.add(notification);
+            }
+        });
+
+        ServerMessageHandler.showMessage("Server", new MessageParams(MessageType.Info, "Message"), myFixture.getProject());
+
+        assertEquals(1, notifications.size());
+        assertEquals(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID, notifications.get(0).getGroupId());
     }
 
     public void testAnErrorReportedInTheLogIsAWarningAndNoIdeError() throws Exception {

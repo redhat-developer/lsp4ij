@@ -10,6 +10,8 @@ package com.redhat.devtools.lsp4ij.features;
 import com.intellij.codeInsight.hints.InlayHintsSink;
 import com.intellij.codeInsight.hints.NoSettings;
 import com.intellij.notification.Notification;
+import com.intellij.notification.NotificationDisplayType;
+import com.intellij.notification.NotificationGroupManager;
 import com.intellij.notification.Notifications;
 import com.intellij.openapi.editor.EditorFactory;
 import com.intellij.openapi.editor.ScrollingModel;
@@ -29,6 +31,7 @@ import com.redhat.devtools.lsp4ij.LanguageServerItem;
 import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
+import com.redhat.devtools.lsp4ij.LSPNotificationConstants;
 import com.redhat.devtools.lsp4ij.features.codeLens.CodeLensDataResult;
 import com.redhat.devtools.lsp4ij.features.codeLens.LSPCodeLensEditorFactoryListener;
 import com.redhat.devtools.lsp4ij.features.codeLens.LSPCodeLensSupport;
@@ -149,6 +152,16 @@ public class ServerStartFailureTest extends UsefulTestCase {
                 () -> notifications.stream().anyMatch(notification ->
                         "Cannot start server".equals(notification.getSubtitle())
                                 && "Cannot run program \"missing\"".equals(notification.getContent())), 60);
+        Notification startFailure = notifications.stream()
+                .filter(notification -> "Cannot start server".equals(notification.getSubtitle())
+                        && "Cannot run program \"missing\"".equals(notification.getContent()))
+                .findFirst()
+                .orElseThrow();
+        assertEquals(LSPNotificationConstants.LANGUAGE_SERVER_STARTUP_ERRORS_ID, startFailure.getGroupId());
+        assertEquals(NotificationDisplayType.STICKY_BALLOON,
+                NotificationGroupManager.getInstance()
+                        .getNotificationGroup(LSPNotificationConstants.LANGUAGE_SERVER_STARTUP_ERRORS_ID)
+                        .getDisplayType());
         assertServerCannotStart(file.getProject());
         assertEquals("the start failure, which is reported, must not be logged again", List.of(), warnings(logged));
     }

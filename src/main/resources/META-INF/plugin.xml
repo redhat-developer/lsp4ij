@@ -1039,6 +1039,10 @@
                 displayType="BALLOON"/>
 
         <notificationGroup
+                id="LSP/Language Server startup errors"
+                displayType="STICKY_BALLOON"/>
+
+        <notificationGroup
                 id="LSP/window/showMessageRequest"
                 displayType="STICKY_BALLOON"/>
 
