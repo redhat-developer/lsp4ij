@@ -323,14 +323,15 @@ public class LanguageServerProcessTreeNode extends DefaultMutableTreeNode {
         }
         var commandLine = languageServer.getCurrentProcessCommandLine();
         if (commandLine != null && !commandLine.isEmpty()) {
-            sb.append("<br/><b>Command:</b> <code>");
+            // As text, as the other lines: IntelliJ styles <code> with the colors of the editor, which a tooltip of
+            // another background, as the dark one of a light theme, can't be read on (#2532)
+            sb.append("<br/><b>Command:</b> ");
             for (int i = 0; i < commandLine.size(); i++) {
                 if (i > 0) {
                     sb.append(" ");
                 }
                 sb.append(escapeHtml(commandLine.get(i)));
             }
-            sb.append("</code>");
         }
         Throwable error = languageServer.getServerError();
         if (error != null && error.getMessage() != null) {
