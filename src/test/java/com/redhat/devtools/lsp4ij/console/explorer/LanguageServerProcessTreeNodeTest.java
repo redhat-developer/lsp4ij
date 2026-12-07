@@ -23,6 +23,7 @@ import com.redhat.devtools.lsp4ij.server.CannotStartProcessException;
 import org.eclipse.lsp4j.WorkspaceFolder;
 
 import javax.swing.JTree;
+import java.util.List;
 import javax.swing.tree.DefaultTreeModel;
 import java.time.Clock;
 import java.time.LocalDate;
@@ -312,5 +313,28 @@ public class LanguageServerProcessTreeNodeTest extends LightPlatformTestCase {
         var method = LanguageServerWrapper.class.getDeclaredMethod(methodName);
         method.setAccessible(true);
         method.invoke(wrapper);
+    }
+
+    /**
+     * The command of the tooltip of a process is text, as its other lines: IntelliJ styles a {@code <code>} element with
+     * the colors of the editor, which can't be read on a tooltip of another background (#2532).
+     */
+    public void testTheCommandOfTheTooltipIsText() {
+        var definition = new MockLanguageServerDefinition("test-server", false);
+        var wrapper = new LanguageServerWrapper(getProject(), definition) {
+            @Override
+            public List<String> getCurrentProcessCommandLine() {
+                return List.of("java", "-cp", "a.jar;b.jar", "org.example.Launcher", "-Dvalue=<a&b>");
+            }
+        };
+        var parent = new LanguageServerTreeNode(definition, getProject());
+        var node = new LanguageServerProcessTreeNode(wrapper, new DefaultTreeModel(parent));
+        parent.add(node);
+
+        String tooltip = node.getToolTipText();
+
+        assertNotNull(tooltip);
+        assertTrue(tooltip, tooltip.contains("<b>Command:</b> java -cp a.jar;b.jar org.example.Launcher -Dvalue=&lt;a&amp;b&gt;"));
+        assertFalse(tooltip, tooltip.contains("<code>"));
     }
 }
