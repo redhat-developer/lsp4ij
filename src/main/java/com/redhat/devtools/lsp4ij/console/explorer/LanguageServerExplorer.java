@@ -72,15 +72,23 @@ public class LanguageServerExplorer extends SimpleToolWindowPanel implements Dis
 
         @Override
         public void handleAdded(@NotNull LanguageServerDefinitionListener.LanguageServerAddedEvent event) {
-            // Some server definitions has been added, add them from the explorer
+            // Some server definitions has been added, add those the explorer doesn't show yet: the language servers
+            // of a plugin installed without a restart come with an event for each open project (#2530)
             DefaultTreeModel treeModel = (DefaultTreeModel) tree.getModel();
             DefaultMutableTreeNode root = (DefaultMutableTreeNode) treeModel.getRoot();
+            LanguageServerTreeNode added = null;
             for (var serverDefinition : event.serverDefinitions) {
-                root.add(new LanguageServerTreeNode(serverDefinition, getProject()));
+                if (findNodeForServer(serverDefinition) == null) {
+                    added = new LanguageServerTreeNode(serverDefinition, getProject());
+                    root.add(added);
+                }
+            }
+            if (added == null) {
+                return;
             }
             treeModel.reload(root);
             // Select the new language server node
-            selectAndExpand((DefaultMutableTreeNode) root.getChildAt(root.getChildCount() - 1));
+            selectAndExpand(added);
             panel.updateEmptyState();
         }
 
@@ -462,9 +470,12 @@ public class LanguageServerExplorer extends SimpleToolWindowPanel implements Dis
                 return;
             }
 
-            // Update tree model with definitions
+            // Update tree model with definitions, but those which were added while they loaded, which have their node
+            // already (#2530)
             DefaultTreeModel treeModel = (DefaultTreeModel) tree.getModel();
-            serverNodes.forEach(treeRoot::add);
+            serverNodes.stream()
+                    .filter(node -> findNodeForServer(node.getServerDefinition()) == null)
+                    .forEach(treeRoot::add);
             treeModel.reload(treeRoot);
 
             // Hide loading spinner immediately after tree is updated
