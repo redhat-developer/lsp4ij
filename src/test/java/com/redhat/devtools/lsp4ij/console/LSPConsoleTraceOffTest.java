@@ -15,6 +15,8 @@ import com.intellij.execution.ui.ConsoleViewContentType;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.testFramework.PlatformTestUtil;
+import com.intellij.ui.SimpleTextAttributes;
+import com.intellij.util.ui.StatusText;
 import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
@@ -30,6 +32,7 @@ import org.eclipse.lsp4j.MessageType;
 import org.eclipse.lsp4j.services.LanguageClient;
 import org.jetbrains.annotations.NotNull;
 
+import java.awt.event.ActionEvent;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
@@ -81,9 +84,15 @@ public class LSPConsoleTraceOffTest extends LSPCodeInsightFixtureTestCase {
         PlatformTestUtil.waitWithEventsDispatching("the tab Traces says that the trace is off",
                 () -> panel.isTraceOffShown(processNode), 10);
 
-        var link = panel.getEnableTraceLink(processNode);
-        assertNotNull(link);
-        link.doClick();
+        // One sentence, in the middle of the tab, whose link turns the trace on (#2534)
+        var text = panel.getTraceOffText(processNode);
+        assertNotNull(text);
+        assertEquals("The trace of this language server is off. Enable trace to show its messages here.",
+                text.getComponent().getCharSequence(false).toString());
+        var action = panel.getEnableTraceAction(processNode);
+        assertNotNull(action);
+        assertLink(text, "Enable trace");
+        action.actionPerformed(new ActionEvent(text.getComponent(), ActionEvent.ACTION_PERFORMED, "Enable trace"));
 
         assertEquals(ServerTrace.verbose, languageServer.getServerTrace());
         // At once, as the setting changes: not only once a trace prints, as the one of $/setTrace, which tells the
@@ -144,5 +153,19 @@ public class LSPConsoleTraceOffTest extends LSPCodeInsightFixtureTestCase {
             traces[0] = ((ConsoleViewImpl) view).getText();
             return traces[0].contains(text);
         }, 10);
+    }
+
+    /**
+     * Checks that the given text has a fragment with the given words, shown as a link.
+     */
+    private static void assertLink(@NotNull StatusText text, @NotNull String words) {
+        for (var fragments = text.getComponent().iterator(); fragments.hasNext(); ) {
+            fragments.next();
+            if (words.equals(fragments.getFragment())) {
+                assertEquals("\"" + words + "\" is a link", SimpleTextAttributes.LINK_PLAIN_ATTRIBUTES, fragments.getTextAttributes());
+                return;
+            }
+        }
+        fail("No \"" + words + "\" in: " + text.getComponent().getCharSequence(false));
     }
 }
