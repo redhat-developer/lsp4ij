@@ -13,12 +13,35 @@ console.log(s);
 
 ## Configure DAP server
 
-1. [Install Node.js](https://nodejs.org/en/download), which runs the DAP server.
+1. [Install Node.js](https://nodejs.org/en/download), which runs the DAP server. With a version manager such as
+   [mise](https://mise.jdx.dev/) or [asdf](https://asdf-vm.com/), whose `node` takes its version from the directory,
+   set a Node.js version for the directory of the project, or a global one. The DAP server runs in the working
+   directory of the run configuration, or else in the directory of its `File`, or else, without a `File`, in the
+   directory of the project. A version set for the directory of the
+   project applies there only when that directory is inside the project and sets no other one: for a working
+   directory outside the project, set a version for it, or a global one.
 
 2. The installer of the template installs the DAP server the first time the DAP server starts: it downloads the
    `js-debug-dap-v*.tar.gz` asset of the latest [VSCode JS Debug release](https://github.com/microsoft/vscode-js-debug/releases)
    and extracts it into `$USER_HOME$/.lsp4ij/dap/vscode-js-debug`, so the DAP server is at
    `$USER_HOME$/.lsp4ij/dap/vscode-js-debug/js-debug/src/dapDebugServer.js`.
+
+   Before each debug session, the installer checks that the `node` of the command of the DAP server runs where the DAP
+   server starts: `node --version` runs in the working directory of the run configuration, or else in the directory of
+   its `File`, or else in the directory of the project (see
+   [Before each start](../../Installer.md#before-each-start)). If it doesn't, the debug session doesn't start, and a
+   balloon says which command failed in which directory. When that `node` is a shim of mise or asdf, and the debug
+   session starts in the project, the balloon offers to set the newest Node.js version that the version manager has
+   installed for the project, with `mise use` or `asdf set`, and then runs the configuration again.
+
+   If `node` runs there but the DAP server still fails as it starts, the session says that the DAP server exited
+   before it answered, with its exit code and the end of its error output.
+
+   A debug adapter keeps its own copy of the installer of its template. One created from the template before LSP4IJ
+   0.30.3 has no `start`: its debug sessions start without checking `node`, and fail as the DAP server exits. To get the
+   check, create the debug adapter again from the template (`Choose template...` in the `New Debug Adapter Server`
+   dialog, see step 5), or copy the `Installer` tab that the template gives there into the `Installer` tab of your debug
+   adapter.
 
    To install it yourself, download that asset, extract the archive into any folder (e.g., `/home/path/to/dap`), and
    empty the `Installer` tab, so that LSP4IJ doesn't install the DAP server. The extracted folder should contain the

@@ -24,7 +24,9 @@ import org.jetbrains.annotations.Nullable;
 
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.logging.Level;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -136,6 +138,22 @@ public class InstallerLogTest extends BasePlatformTestCase {
                     "FINE Installer 'Test server': Authorization: <redacted>",
                     "FINE Installer 'Test server': https://<redacted>@example.com/server.zip",
                     "FINE Installer 'Test server': <redacted>")));
+        }
+    }
+
+    public void testASecretOfTheEnvironmentOfTheServerIsNeverLogged() {
+        // Before a start, the commands run in the environment of the server, whose variables can have secrets of their
+        // own, as those of a run configuration (#2502)
+        String secret = "server-environment-secret-0123456789";
+        var context = new InstallerContext(null, InstallerContext.InstallerAction.START);
+        context.setInstallerName("Test server");
+        context.setEnvironment(Map.of("MY_SERVER_TOKEN", secret));
+
+        try (var log = new LogRecorder()) {
+            context.log(Level.WARNING, "the server got " + secret);
+
+            assertFalse("The log must not have the secret: " + log.output(), log.output().contains(secret));
+            assertTrue(log.output(), log.lines().contains("WARNING Installer 'Test server': the server got <redacted>"));
         }
     }
 

@@ -24,6 +24,9 @@ import com.intellij.codeInsight.template.TemplateManager;
 import com.intellij.codeInsight.template.impl.Variable;
 import com.intellij.model.Pointer;
 import com.intellij.model.Symbol;
+import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.application.ModalityState;
+import com.intellij.openapi.command.WriteCommandAction;
 import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.editor.EditorModificationUtil;
@@ -52,12 +55,16 @@ import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Contract;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.TestOnly;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.*;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import static com.redhat.devtools.lsp4ij.features.completion.snippet.LspSnippetVariableConstants.*;
 import static com.redhat.devtools.lsp4ij.features.documentation.LSPDocumentationHelper.convertToHtml;
@@ -91,6 +98,24 @@ public class LSPCompletionProposal extends LookupElement implements Pointer<LSPC
     private final Editor editor;
 
     private volatile CompletableFuture<CompletionItem> resolvedCompletionItemFuture;
+
+    // How long the insertion of the item waits on the EDT for its 'completionItem/resolve' (#2434)
+    private static final long RESOLVE_ON_APPLY_MILLIS = 250;
+    private static volatile long resolveOnApplyMillis = RESOLVE_ON_APPLY_MILLIS;
+
+    // True once the insertion of the item has waited for its 'completionItem/resolve', which it does once
+    private boolean resolveWaitedOnApply;
+
+    // The additional text edits that the 'completionItem/resolve' of the item brings once the item is inserted, if it
+    // didn't answer in time: where the main edit of the item started, and the text before it then
+    private @Nullable LateAdditionalTextEdits lateAdditionalTextEdits;
+
+    // Done once the additional text edits of a resolve which answered after the insertion are applied or dropped
+    private volatile @Nullable CompletableFuture<Void> lateAdditionalTextEditsDone;
+
+    private record LateAdditionalTextEdits(@NotNull Position mainEditStart, int mainEditStartOffset,
+                                           @NotNull CharSequence textBefore) {
+    }
 
     // true when another item of the same completion result is preselected by the language server
     // and this one is not: the lookup must not select it (see LSPCompletionPreselectSkipper)
@@ -135,8 +160,22 @@ public class LSPCompletionProposal extends LookupElement implements Pointer<LSPC
         this.preselectSkipped = preselectSkipped;
     }
 
+    /**
+     * Returns true if typing the given character accepts this item when it is selected, and false otherwise.
+     *
+     * @param character the typed character.
+     * @return true if typing the given character accepts this item and false otherwise.
+     */
+    @ApiStatus.Internal
+    public boolean isCommitCharacter(char character) {
+        return completionFeature.isCommitCharacter(item, character, file);
+    }
+
     @Override
     public void handleInsert(@NotNull InsertionContext context) {
+        // Asked of the item as the completion gave it: its resolve can leave out the commit characters, as those of
+        // the defaults of its list
+        boolean ofLanguageServer = isCommitCharacter(context.getCompletionChar());
         updateCompletionItemFromResolved();
         Template template = null;
         if (item.getInsertTextFormat() == InsertTextFormat.Snippet) {
@@ -178,7 +217,8 @@ public class LSPCompletionProposal extends LookupElement implements Pointer<LSPC
         }
 
         // Just move to the first tab stop if there's a single invocation argument with no default value
-        if (shouldMoveToFirstTabStop(template)) {
+        boolean movedToTabStop = shouldMoveToFirstTabStop(template);
+        if (movedToTabStop) {
             int segmentOffset = template.getSegmentOffset(0);
             EditorModificationUtil.moveCaretRelatively(editor, -template.getTemplateText().length());
             EditorModificationUtil.moveCaretRelatively(editor, segmentOffset);
@@ -202,6 +242,102 @@ public class LSPCompletionProposal extends LookupElement implements Pointer<LSPC
                 popupController.autoPopupParameterInfo(editor, null);
             }
         }
+
+        applyLateAdditionalTextEdits(context.getDocument());
+
+        // The character which accepted the item, one of the language server or of IntelliJ, is typed after it. IntelliJ
+        // doesn't type it, as this item inserts itself (DIRECT_INSERTION). Not at a tab stop of a snippet, where it
+        // would be typed in the arguments. Nor a '(' of IntelliJ after an item which brings its own, as "foo()"
+        if (isTypedCharacter(context.getCompletionChar()) && !movedToTabStop && context.shouldAddCompletionChar()
+                && (ofLanguageServer || !isOpeningParenthesisOfItem(context.getCompletionChar()))) {
+            context.setTailOffset(context.getEditor().getCaretModel().getOffset());
+            CodeCompletionHandlerBase.addCompletionChar(context, this);
+        }
+    }
+
+    /**
+     * Returns true if the given completion character is a '(' and the inserted text of this item already has one.
+     */
+    private boolean isOpeningParenthesisOfItem(char completionChar) {
+        return completionChar == '(' && getInsertText().indexOf('(') != -1;
+    }
+
+    /**
+     * Returns true if the given completion character is one which the user typed, and false if it stands for a way to
+     * accept an item, as with Enter or Tab.
+     */
+    private static boolean isTypedCharacter(char completionChar) {
+        return completionChar != Lookup.AUTO_INSERT_SELECT_CHAR
+                && completionChar != Lookup.NORMAL_SELECT_CHAR
+                && completionChar != Lookup.REPLACE_SELECT_CHAR
+                && completionChar != Lookup.COMPLETE_STATEMENT_SELECT_CHAR;
+    }
+
+    /**
+     * Applies the additional text edits that the 'completionItem/resolve' of the item brings once it answers, if it
+     * didn't answer while the item was inserted (#2434), as auto-imports: in a command of their own, if each one ends
+     * before the main edit of the item, and the text before it hasn't changed since, so that they apply where the
+     * language server meant. Otherwise they are dropped.
+     */
+    private void applyLateAdditionalTextEdits(@NotNull Document document) {
+        var late = lateAdditionalTextEdits;
+        lateAdditionalTextEdits = null;
+        var future = resolvedCompletionItemFuture;
+        if (late == null || future == null) {
+            return;
+        }
+        var done = new CompletableFuture<Void>();
+        lateAdditionalTextEditsDone = done;
+        future.whenComplete((resolved, error) -> {
+            List<TextEdit> edits = error == null && resolved != null ? resolved.getAdditionalTextEdits() : null;
+            if (edits == null || edits.isEmpty()) {
+                done.complete(null);
+                return;
+            }
+            ApplicationManager.getApplication().invokeLater(() -> {
+                try {
+                    applyLateAdditionalTextEdits(edits, late, document);
+                } finally {
+                    done.complete(null);
+                }
+            }, ModalityState.defaultModalityState());
+        });
+    }
+
+    /**
+     * Applies the given additional text edits, which a resolve brought after the insertion of the item, if each one
+     * ends before the main edit of the item, and the text before it hasn't changed since.
+     */
+    private void applyLateAdditionalTextEdits(@NotNull List<TextEdit> edits,
+                                              @NotNull LateAdditionalTextEdits late,
+                                              @NotNull Document document) {
+        if (editor.isDisposed() || file.getProject().isDisposed()) {
+            return;
+        }
+        boolean beforeMainEdit = edits.stream().allMatch(edit -> !isAfter(edit.getRange().getEnd(), late.mainEditStart()));
+        boolean textBeforeUnchanged = document.getTextLength() >= late.mainEditStartOffset()
+                && StringUtil.equals(document.getImmutableCharSequence().subSequence(0, late.mainEditStartOffset()), late.textBefore());
+        if (!beforeMainEdit || !textBeforeUnchanged) {
+            LOGGER.debug("The additional text edits of a completion item resolved after its insertion are dropped: {}",
+                    !beforeMainEdit ? "one is after the main edit" : "the text before the main edit has changed");
+            return;
+        }
+        WriteCommandAction.runWriteCommandAction(file.getProject(), "Additional Text Edits of Completion", null,
+                () -> LSPIJUtils.applyEdits(editor, document, edits));
+    }
+
+    /**
+     * Returns the future done once the additional text edits of a resolve which answered after the insertion of the
+     * item are applied or dropped, and null if the insertion left none to come.
+     */
+    @TestOnly
+    public @Nullable CompletableFuture<Void> getLateAdditionalTextEditsDone() {
+        return lateAdditionalTextEditsDone;
+    }
+
+    private static boolean isAfter(@NotNull Position position, @NotNull Position other) {
+        return position.getLine() > other.getLine()
+                || (position.getLine() == other.getLine() && position.getCharacter() > other.getCharacter());
     }
 
     private void updateCompletionItemFromResolved() {
@@ -209,7 +345,7 @@ public class LSPCompletionProposal extends LookupElement implements Pointer<LSPC
                 !completionFeature.shouldResolveOnApply(item, file)) {
             return;
         }
-        CompletionItem resolved = getResolvedCompletionItem();
+        CompletionItem resolved = getResolvedCompletionItemToApply();
         if (resolved == null) {
             return;
         }
@@ -422,11 +558,20 @@ public class LSPCompletionProposal extends LookupElement implements Pointer<LSPC
             }
 
             List<TextEdit> additionalEdits = item.getAdditionalTextEdits();
-            if ((additionalEdits == null || additionalEdits.isEmpty()) && completionContext.isResolveCompletionSupported()) {
-                // The LSP completion item 'additionalEdits' is not filled, try to resolve it.
-                CompletionItem resolved = getResolvedCompletionItem();
+            if ((additionalEdits == null || additionalEdits.isEmpty()) && completionContext.isResolveCompletionSupported()
+                    && completionFeature.shouldResolveOnApply(item, file)) {
+                // The LSP completion item 'additionalEdits' is not filled, try to resolve it, unless the client says
+                // that the item is inserted unresolved, as for a language server which resolves only documentation
+                CompletionItem resolved = getResolvedCompletionItemToApply();
                 if (resolved != null) {
                     additionalEdits = resolved.getAdditionalTextEdits();
+                } else {
+                    // Apply the additional text edits that it brings once it answers, where the main edit starts now,
+                    // also if it answered just now: those of a resolve which failed, or answered nothing, are none
+                    Position start = textEdit.getRange().getStart();
+                    int startOffset = LSPIJUtils.toOffset(start, document);
+                    lateAdditionalTextEdits = new LateAdditionalTextEdits(new Position(start.getLine(), start.getCharacter()),
+                            startOffset, document.getImmutableCharSequence().subSequence(0, startOffset));
                 }
             }
             if (additionalEdits != null && !additionalEdits.isEmpty()) {
@@ -556,6 +701,41 @@ public class LSPCompletionProposal extends LookupElement implements Pointer<LSPC
             return future.getNow(null);
         }
         return null;
+    }
+
+    /**
+     * Returns the resolved completion item to insert, and null if the language server hasn't answered its
+     * 'completionItem/resolve' within {@value #RESOLVE_ON_APPLY_MILLIS} ms, or has failed. The insertion runs on the
+     * EDT, which a slow resolve would freeze for as long as the language server takes (#2434): it waits once, and the
+     * item is otherwise inserted as it is, the additional text edits that its resolve brings later applied once they
+     * come (see {@link #applyLateAdditionalTextEdits(Document)}).
+     *
+     * @return the resolved completion item to insert, and null otherwise.
+     */
+    private @Nullable CompletionItem getResolvedCompletionItemToApply() {
+        var future = getResolvedCompletionItemFuture();
+        if (!resolveWaitedOnApply) {
+            resolveWaitedOnApply = true;
+            try {
+                future.get(resolveOnApplyMillis, TimeUnit.MILLISECONDS);
+            } catch (TimeoutException | ExecutionException | CancellationException e) {
+                // Not answered in time, or failed: CancellationSupport has reported the failure
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        return isDoneNormally(future) ? future.getNow(null) : null;
+    }
+
+    /**
+     * Sets how long the insertion of a completion item waits for its 'completionItem/resolve', or the default with a
+     * negative value.
+     *
+     * @param millis the bound in milliseconds, or a negative value for the default.
+     */
+    @TestOnly
+    public static void setResolveOnApplyMillis(long millis) {
+        resolveOnApplyMillis = millis >= 0 ? millis : RESOLVE_ON_APPLY_MILLIS;
     }
 
     /**

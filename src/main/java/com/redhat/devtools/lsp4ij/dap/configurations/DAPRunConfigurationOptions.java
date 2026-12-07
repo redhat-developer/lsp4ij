@@ -156,10 +156,22 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
      * @return the file to run with, or null or blank if none is set.
      */
     public @Nullable String getResolvedFile(@Nullable Project project) {
-        String workingDirectory = getResolvedWorkingDirectory(project);
-        return resolvePath(getFile(), StringUtils.isNotBlank(workingDirectory)
-                ? workingDirectory
-                : project != null ? project.getBasePath() : null);
+        String projectDirectory = project != null ? project.getBasePath() : null;
+        return resolvePath(getFile(), getFileDirectory(getWorkingDirectory(), projectDirectory));
+    }
+
+    /**
+     * Returns the directory which a relative file is relative to: the given working directory, resolved as
+     * {@link #getResolvedWorkingDirectory(Project)} resolves it, when one is set, and otherwise the project's directory.
+     *
+     * @param workingDirectory the working directory as it is stored, or null.
+     * @param projectDirectory the project's directory, or null if it isn't known.
+     * @return the directory which a relative file is relative to, or null if there is none.
+     */
+    public static @Nullable String getFileDirectory(@Nullable String workingDirectory,
+                                                    @Nullable String projectDirectory) {
+        String resolvedWorkingDirectory = resolvePath(workingDirectory, projectDirectory);
+        return StringUtils.isNotBlank(resolvedWorkingDirectory) ? resolvedWorkingDirectory : projectDirectory;
     }
 
     /**
@@ -173,7 +185,7 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
      *                  then stays as it is.
      * @return the path to run with, or the given one if it is null or blank, or isn't a path of this system.
      */
-    private static @Nullable String resolvePath(@Nullable String path, @Nullable String directory) {
+    public static @Nullable String resolvePath(@Nullable String path, @Nullable String directory) {
         if (path == null || StringUtils.isBlank(path) || FileUtil.isAbsolute(path)
                 || path.charAt(0) == '/' || path.charAt(0) == '\\') {
             return path;

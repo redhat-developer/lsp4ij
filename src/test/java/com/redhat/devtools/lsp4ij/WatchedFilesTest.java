@@ -67,8 +67,7 @@ public class WatchedFilesTest extends LSPCodeInsightFixtureTestCase {
         PlatformTestUtil.waitWithEventsDispatching("the server must be told of the created file",
                 () -> received(before, FileChangeType.Created), 10);
 
-        wrapper.restart();
-        connect(file);
+        restartAndConnect(wrapper, file);
         // the restarted server has registered no watcher
         var after = myFixture.addFileToProject("after.txt", "").getVirtualFile().toNioPath();
         // sent after the file event, and received after it, since notifications keep their order
@@ -86,8 +85,7 @@ public class WatchedFilesTest extends LSPCodeInsightFixtureTestCase {
         var file = myFixture.configureByText("main.foo", "");
         var wrapper = connect(file);
         var stoppedClient = MockLanguageServerDefinition.getLastLanguageClient();
-        wrapper.restart();
-        connect(file);
+        restartAndConnect(wrapper, file);
 
         // the registration of the stopped server reaches its client only now, as JSON-RPC delivers it
         var options = new DidChangeWatchedFilesRegistrationOptions(List.of(watcher(file.getVirtualFile().getParent().toNioPath(), "**/*.txt")));
@@ -108,6 +106,21 @@ public class WatchedFilesTest extends LSPCodeInsightFixtureTestCase {
     private LanguageServerWrapper connect(PsiFile file) throws Exception {
         return LanguageServiceAccessor.getInstance(myFixture.getProject())
                 .getLanguageServers(file, null, null).get(30, TimeUnit.SECONDS).get(0).getServerWrapper();
+    }
+
+    /**
+     * Restarts the given language server of the given file, and waits until the restarted language server has started
+     * and has the file again. The restart stops the language server first, in the background: a lookup of the language
+     * servers of the file meanwhile finds none.
+     */
+    private void restartAndConnect(LanguageServerWrapper wrapper, PsiFile file) throws Exception {
+        wrapper.restart();
+        var uri = wrapper.toUri(file.getVirtualFile());
+        PlatformTestUtil.waitWithEventsDispatching(() -> "the restarted language server must start and have the file again, "
+                        + "but it is " + wrapper.getServerStatus() + (wrapper.isConnectedTo(uri) ? ", with" : ", without")
+                        + " the file", () -> wrapper.getServerStatus() == ServerStatus.started && wrapper.isConnectedTo(uri),
+                SERVER_START_TIMEOUT_SECONDS);
+        assertSame("the restarted language server of the file", wrapper, connect(file));
     }
 
     private static FileSystemWatcher watcher(Path directory, String pattern) {

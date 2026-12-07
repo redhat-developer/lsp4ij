@@ -172,7 +172,9 @@ public class LanguageServerProcessTreeNode extends DefaultMutableTreeNode {
             return serverStatus.name();
         }
         if (!isEnabled()) {
+            // Unless the user switched it off in its settings since
             return languageServer.isDisabledByFailedStarts()
+                    && !languageServer.getServerDefinition().isDisabledInSettings(languageServer.getProject())
                     ? getDisabledByFailedStartsText(languageServer)
                     : "disabled";
         }
@@ -235,6 +237,9 @@ public class LanguageServerProcessTreeNode extends DefaultMutableTreeNode {
                 yield AllIcons.Actions.Suspend;
             }
             case installed -> AllIcons.Actions.Install;
+            // Nothing runs: the language server waits to be installed, as when the user answered Not now to the
+            // question of its installer (#1958)
+            case not_installed -> AllIcons.General.Warning;
             default -> RUNNING_ICON;
         };
     }

@@ -73,6 +73,37 @@
         }
       }
     },
+    "codeLens": {
+      "type": "object",
+      "title": "Code lens feature configuration",
+      "additionalProperties": false,
+      "properties": {
+        "position": {
+          "type": "string",
+          "enum": [
+            "top",
+            "right"
+          ],
+          "title": "Position of the code lenses",
+          "description": "Where the code lenses show: 'top', on a line of their own above their line, or 'right', at the end of their line, which doesn't push the code down. A position chosen for the code lenses of LSP in the Code Vision settings comes first.",
+          "default": "top"
+        }
+      }
+    },
+    "inlayHint": {
+      "type": "object",
+      "title": "Inlay hint feature configuration",
+      "additionalProperties": false,
+      "properties": {
+        "maximumLength": {
+          "type": "integer",
+          "minimum": 0,
+          "title": "Maximum length of the inlay hints of a line",
+          "description": "The maximum length of the inlay hints of a line, all together, as VS Code's editor.inlayHints.maximumLength: the hint which goes over it is cut with an ellipsis, and the next hints of the line aren't shown. 0 for no limit.",
+          "default": 0
+        }
+      }
+    },
     "breadcrumbs": {
       "type": "object",
       "title": "Breadcrumbs feature configuration",
@@ -150,6 +181,11 @@
               }
             }
           }
+        },
+        "augmentsSyntaxTokens": {
+          "type": "boolean",
+          "title": "Augments syntax tokens",
+          "description": "Whether the semantic tokens of the language server color the files on top of their own syntax highlighting, which the client capability 'augmentsSyntaxTokens' tells the language server, so that it can leave out the tokens which add nothing to it, as keywords, strings and comments. By default true when each file association of the language server is to a language or a file type with its own syntax highlighting, as TextMate gives, and unset otherwise."
         },
         "customTokenModifiers": {
           "type": "array",

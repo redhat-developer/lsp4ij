@@ -23,6 +23,7 @@ import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiFile;
 import com.redhat.devtools.lsp4ij.LSPIJUtils;
 import com.redhat.devtools.lsp4ij.features.diagnostics.SeverityMapping;
+import com.redhat.devtools.lsp4ij.features.documentation.MarkdownConverter;
 import com.redhat.devtools.lsp4ij.hint.LSPNavigationLinkHandler;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.server.capabilities.DiagnosticCapabilityRegistry;
@@ -176,10 +177,10 @@ public class LSPDiagnosticFeature extends AbstractLSPDocumentFeature {
     }
 
     /**
-     * Returns the message of the given diagnostic.
+     * Returns the message of the given diagnostic as plain text. A Markdown message is converted to plain text.
      *
      * @param diagnostic the LSP diagnostic.
-     * @return the message of the given diagnostic.
+     * @return the message of the given diagnostic as plain text.
      */
     @NotNull
     public String getMessage(@NotNull Diagnostic diagnostic) {
@@ -191,11 +192,18 @@ public class LSPDiagnosticFeature extends AbstractLSPDocumentFeature {
             return message.getLeft();
         }
         // MarkupContent
-        return message.getRight().getValue();
+        MarkupContent content = message.getRight();
+        if (!MarkupKind.MARKDOWN.equals(content.getKind())) {
+            return content.getValue();
+        }
+        String html = MarkdownConverter.getInstance(getProject()).toHtml(content.getValue());
+        String text = StringUtil.removeHtmlTags(html);
+        return StringUtil.unescapeXmlEntities(text).strip();
     }
 
     /**
-     * Returns the annotation tooltip from the given LSP diagnostic.
+     * Returns the annotation tooltip from the given LSP diagnostic. A Markdown message is converted to HTML
+     * directly, without calling {@link #getMessage(Diagnostic)}.
      *
      * @param diagnostic the LSP diagnostic.
      * @return the annotation tooltip from the given LSP diagnostic.
@@ -204,7 +212,15 @@ public class LSPDiagnosticFeature extends AbstractLSPDocumentFeature {
     public String getTooltip(@NotNull Diagnostic diagnostic) {
         // message
         StringBuilder tooltip = new StringBuilder("<html>");
-        tooltip.append(StringUtil.escapeXmlEntities(getMessage(diagnostic)));
+        var diagnosticMessage = diagnostic.getMessage();
+        if (diagnosticMessage != null && diagnosticMessage.isRight()
+                && MarkupKind.MARKDOWN.equals(diagnosticMessage.getRight().getKind())) {
+            // Markdown message: the tooltip can show its HTML
+            String html = MarkdownConverter.getInstance(getProject()).toHtml(diagnosticMessage.getRight().getValue());
+            tooltip.append(unwrapSingleParagraph(html));
+        } else {
+            tooltip.append(StringUtil.escapeXmlEntities(getMessage(diagnostic)));
+        }
         // source
         tooltip.append("<span style=\"font: italic;\"> ");
         String source = diagnostic.getSource();
@@ -243,6 +259,19 @@ public class LSPDiagnosticFeature extends AbstractLSPDocumentFeature {
         }
         tooltip.append("</span></html>");
         return tooltip.toString();
+    }
+
+    /**
+     * Returns the given HTML without its paragraph tags if it is a single paragraph, so that the source of the
+     * diagnostic stays on the line of a one paragraph message, as it does for a plain text message.
+     */
+    @NotNull
+    private static String unwrapSingleParagraph(@NotNull String html) {
+        String trimmed = html.strip();
+        if (trimmed.startsWith("<p>") && trimmed.indexOf("</p>") == trimmed.length() - "</p>".length()) {
+            return trimmed.substring("<p>".length(), trimmed.length() - "</p>".length());
+        }
+        return trimmed;
     }
 
     @NotNull

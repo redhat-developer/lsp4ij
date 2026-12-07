@@ -69,7 +69,13 @@ public class DAPTemplateManager extends ServerTemplateManager<DAPTemplate> {
     @Override
     @Nullable
     public DAPTemplate importServerTemplate(@NotNull VirtualFile templateFolder) throws IOException {
-        return createDapTemplate(templateFolder);
+        DAPTemplate template = createDapTemplate(templateFolder);
+        // A template which needs a newer LSP4IJ, which would misread it, is refused (#2090)
+        String refusal = template != null ? template.checkMinLsp4ijVersion() : null;
+        if (refusal != null) {
+            throw new IOException(refusal);
+        }
+        return template;
     }
 
     /**

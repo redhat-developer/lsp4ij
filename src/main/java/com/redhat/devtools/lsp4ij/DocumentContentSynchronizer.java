@@ -48,6 +48,17 @@ import static com.redhat.devtools.lsp4ij.internal.ApplicationUtils.runCancellabl
 /**
  * Synchronize IntelliJ document (open, content changed, close, save)
  * with LSP notifications (didOpen, didChanged, didClose, didSave).
+ * <p>
+ * A plugin reaches the synchronizer of a document of its language server with {@link OpenedDocument#getSynchronizer()}.
+ * To send a request of its own which must see the latest edit of the document, it sends the request once
+ * {@code getDidOpenFuture().thenCompose(server -> flushPendingChanges())} completes: the language server then has the
+ * didOpen of the document and the didChange of every edit made before {@link #flushPendingChanges()} ran, and reads the
+ * request after them.
+ * </p>
+ * <p>
+ * A synchronizer belongs to one connection of its document: a different synchronizer for the same URI means that the
+ * document was closed and opened again, see {@link OpenedDocument#getSynchronizer()}.
+ * </p>
  */
 public class DocumentContentSynchronizer implements DocumentListener, Disposable {
 
@@ -139,6 +150,23 @@ public class DocumentContentSynchronizer implements DocumentListener, Disposable
         debouncePullDiagnosticsAlarm = new Alarm(Alarm.ThreadToUse.POOLED_THREAD, diagnosticLifetime);
     }
 
+    /**
+     * Returns the future of the didOpen of the document, which completes with the language server once the didOpen,
+     * and the changes made before it, have been dispatched to the language server.
+     * <p>
+     * The first call sends the didOpen, unless the connection of the document already did, and later calls return the
+     * same future, so the didOpen is sent once. If the language server doesn't want didOpen and didClose, nothing is
+     * sent, and the future is that of the initialized language server. Outside unit-test mode, the future completes a
+     * short pause after the didOpen is dispatched, which leaves the language server time to read the document before
+     * other requests.
+     * </p>
+     * <p>
+     * The future fails for a document that was closed before its didOpen was sent, with a
+     * {@link CancellationException}, and if the language server couldn't start.
+     * </p>
+     *
+     * @return the future of the didOpen of the document.
+     */
     public @NotNull CompletableFuture<LanguageServer> getDidOpenFuture() {
         if (didOpenFuture != null) {
             return didOpenFuture;
@@ -284,6 +312,21 @@ public class DocumentContentSynchronizer implements DocumentListener, Disposable
      * the didOpen is followed by the pending changes, and the future completes once both are dispatched.
      * <p>
      * Cancelling the returned future doesn't cancel the notifications, or make them look dispatched.
+     * <p>
+     * Guarantee: once the returned future completes, the notifications with every edit made to the document before
+     * this call have been handed to the connection of the language server, which writes its messages in order. A
+     * request sent after that, as in
+     * {@code getDidOpenFuture().thenCompose(server -> flushPendingChanges()).thenCompose(unused -> request)}, reaches
+     * the language server after them, so it is answered for the text that the document had when this was called. An
+     * edit made after this call isn't covered: flush again for it. "Dispatched" doesn't mean that the language server
+     * has processed the notifications, only that it reads them before the request.
+     * </p>
+     * <p>
+     * Threads: this may be called from any thread, and doesn't wait for the language server. Sending the pending
+     * changes reads the document: a thread with read access, as the UI thread or one in a read or write action, sends
+     * them at once; another thread takes a short, cancellable read action, so it can wait for a running write action
+     * to end. Do not call it while holding a lock that a write action can wait for.
+     * </p>
      *
      * @return a CompletableFuture that completes when all didChange notifications have been dispatched
      */
@@ -605,7 +648,7 @@ public class DocumentContentSynchronizer implements DocumentListener, Disposable
     }
 
     /**
-     * Returns the document.
+     * Returns the IntelliJ document whose changes this synchronizer sends to the language server.
      *
      * @return the document.
      */

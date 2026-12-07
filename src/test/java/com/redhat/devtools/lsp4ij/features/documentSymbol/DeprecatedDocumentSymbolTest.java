@@ -8,18 +8,23 @@
 package com.redhat.devtools.lsp4ij.features.documentSymbol;
 
 import com.intellij.openapi.editor.colors.CodeInsightColors;
+import com.intellij.testFramework.IndexingTestUtil;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.util.ui.tree.TreeUtil;
+import com.redhat.devtools.lsp4ij.LSPFileSupport;
+import com.redhat.devtools.lsp4ij.client.indexing.ProjectIndexingManager;
 import com.redhat.devtools.lsp4ij.features.documentSymbol.LSPDocumentSymbolStructureViewModel.LSPDocumentSymbolViewElement;
 import com.redhat.devtools.lsp4ij.fixtures.LSPCodeInsightFixtureTestCase;
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServer;
 import org.eclipse.lsp4j.DocumentSymbol;
+import org.eclipse.lsp4j.DocumentSymbolParams;
 import org.eclipse.lsp4j.Location;
 import org.eclipse.lsp4j.Position;
 import org.eclipse.lsp4j.Range;
 import org.eclipse.lsp4j.SymbolInformation;
 import org.eclipse.lsp4j.SymbolKind;
 import org.eclipse.lsp4j.SymbolTag;
+import org.eclipse.lsp4j.TextDocumentIdentifier;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.ArrayList;
@@ -90,9 +95,19 @@ public class DeprecatedDocumentSymbolTest extends LSPCodeInsightFixtureTestCase 
 
     /**
      * Returns the document symbols which the Structure view shows, in order, each followed by "struck out" if its
-     * presentation has the attributes of a deprecated symbol.
+     * presentation has the attributes of a deprecated symbol. The view is built once the language server's document
+     * symbols are there: its model shows none while the IDE indexes, nor before the symbols arrive, which a slow machine
+     * may still wait for when the view is built.
      */
     private @NotNull List<String> structureView() {
+        IndexingTestUtil.waitUntilIndexesAreReady(myFixture.getProject());
+        PlatformTestUtil.waitWithEventsDispatching("the IDE must stop indexing",
+                () -> !ProjectIndexingManager.isIndexingAll(), 30);
+        var symbols = LSPFileSupport.getSupport(myFixture.getFile())
+                .getDocumentSymbolSupport()
+                .getDocumentSymbols(new DocumentSymbolParams(new TextDocumentIdentifier()));
+        PlatformTestUtil.waitWithEventsDispatching("the language server must send the document symbols",
+                symbols::isDone, 30);
         var nodes = new ArrayList<String>();
         myFixture.testStructureView(component -> {
             var tree = component.getTree();

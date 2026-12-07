@@ -5,6 +5,12 @@
   "properties": {
     "id": { "type": "string" },
     "name": { "type": "string" },
+    "scope": {
+      "description": "Where the installer installs the server. \"global\" for an installer which installs it into the user's environment outside LSP4IJ, as with go install, gem install or pip install: before it installs the server by itself, as at the first start of the server, LSP4IJ asks the user, with the commands of its run. \"lsp4ij\", the default, for an installer which installs it for LSP4IJ alone, as into ~/.lsp4ij: it installs the server without asking. Since LSP4IJ 0.30.3; an earlier version ignores it, and installs without asking.",
+      "type": "string",
+      "enum": ["lsp4ij", "global"],
+      "default": "lsp4ij"
+    },
     "steps": {
       "type": "array",
       "items": {
@@ -15,7 +21,8 @@
           { "$ref": "#/definitions/initialize" },
           { "$ref": "#/definitions/showMessage" },
           { "$ref": "#/definitions/configureServer" },
-          { "$ref": "#/definitions/replaceTemplateCommand" }
+          { "$ref": "#/definitions/replaceTemplateCommand" },
+          { "$ref": "#/definitions/setInput" }
         ]
       }
     }
@@ -47,7 +54,8 @@
             "onSuccess": {
               "anyOf": [
                 { "$ref": "#/definitions/replaceTemplateCommand" },
-                { "$ref": "#/definitions/configureServer" }
+                { "$ref": "#/definitions/configureServer" },
+                { "$ref": "#/definitions/setInput" }
               ]
             }
           },
@@ -183,6 +191,24 @@
             }
           },
           "required": ["templateCommand", "command"]
+        }
+      }
+    },
+    "setInput": {
+      "type": "object",
+      "properties": {
+        "setInput": {
+          "type": "object",
+          "description": "Sets inputs of the command of the server, which the command takes as ${input:id}, instead of the whole command: each key other than name, id, onFail and onSuccess is the id of an input which the template of the server declares, and its value, by OS, the value of the input, with the properties of the tasks before it, as ${output.dir} and ${output.file.name} of a download. The changes which the user made to the command stay.",
+          "properties": {
+            "name": { "type": "string" }
+          },
+          "additionalProperties": {
+            "anyOf": [
+              { "type": "string" },
+              { "type": "object" }
+            ]
+          }
         }
       }
     },

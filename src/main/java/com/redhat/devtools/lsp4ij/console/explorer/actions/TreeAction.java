@@ -44,7 +44,7 @@ public abstract class TreeAction extends AnAction {
      * @param e the action event.
      * @return the language server tree and null otherwise.
      */
-    private @Nullable Tree getTree(AnActionEvent e) {
+    protected static @Nullable Tree getTree(@NotNull AnActionEvent e) {
         Component component = e.getData(PlatformDataKeys.CONTEXT_COMPONENT);
         if (component instanceof Tree) {
             return (Tree) component;

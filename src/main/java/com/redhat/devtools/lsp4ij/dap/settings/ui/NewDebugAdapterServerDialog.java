@@ -11,12 +11,16 @@
 package com.redhat.devtools.lsp4ij.dap.settings.ui;
 
 import com.google.common.collect.Streams;
+import com.intellij.notification.Notification;
+import com.intellij.notification.NotificationType;
+import com.intellij.notification.Notifications;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.DialogWrapper;
 import com.intellij.openapi.ui.ValidationInfo;
 import com.intellij.ui.DocumentAdapter;
 import com.intellij.ui.HyperlinkLabel;
 import com.intellij.util.ui.FormBuilder;
+import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
@@ -33,6 +37,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+
+import static com.redhat.devtools.lsp4ij.LSPNotificationConstants.LSP4IJ_GENERAL_NOTIFICATIONS_ID;
 
 /**
  * New Debug Adapter Server dialog.
@@ -99,6 +105,14 @@ public class NewDebugAdapterServerDialog extends DialogWrapper {
     }
 
     private void loadFromTemplate(DAPTemplate template) {
+        // A template which needs a newer LSP4IJ, which would misread it, isn't loaded (#2090)
+        String refusal = template.checkMinLsp4ijVersion();
+        if (refusal != null) {
+            Notifications.Bus.notify(new Notification(LSP4IJ_GENERAL_NOTIFICATIONS_ID,
+                    LanguageServerBundle.message("new.server.dialog.template.needs.newer.lsp4ij.title"),
+                    refusal, NotificationType.ERROR));
+            return;
+        }
         // Update name
         var serverName = this.debugAdapterServerPanel.getServerNameField();
         serverName.setText(template.getName() != null ? template.getName() : "");

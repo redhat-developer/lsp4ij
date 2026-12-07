@@ -1,0 +1,356 @@
+/*******************************************************************************
+ * Copyright (c) 2026 Red Hat, Inc.
+ * Distributed under license by Red Hat, Inc. All rights reserved.
+ * This program is made available under the terms of the
+ * Eclipse Public License v2.0 which accompanies this distribution,
+ * and is available at https://www.eclipse.org/legal/epl-v20.html
+ *
+ * Contributors:
+ * Red Hat, Inc. - initial API and implementation
+ ******************************************************************************/
+package com.redhat.devtools.lsp4ij.installation.definition.tasks;
+
+import com.google.gson.JsonElement;
+import com.google.gson.JsonParseException;
+import com.google.gson.JsonParser;
+import com.intellij.execution.ExecutionException;
+import com.intellij.execution.configurations.GeneralCommandLine;
+import com.intellij.execution.configurations.PathEnvironmentVariableUtil;
+import com.intellij.execution.process.CapturingProcessHandler;
+import com.intellij.execution.process.ProcessOutput;
+import com.intellij.openapi.util.SystemInfo;
+import com.intellij.util.SystemProperties;
+import com.intellij.util.text.VersionComparatorUtil;
+import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.VisibleForTesting;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * A version manager, mise or asdf, whose shim of a tool, as {@code node}, runs the version of the tool that the
+ * directory where it runs sets, and fails in a directory which sets none (#2501). When the program that a
+ * {@code checkRuntime} task runs is one of its shims, the message of the failed check offers to set a version of the
+ * tool for the project, with the version manager: the newest version that the version manager has installed.
+ */
+enum RuntimeVersionManager {
+
+    MISE("mise", "mise", "MISE_DATA_DIR", "https://mise.jdx.dev/"),
+    ASDF("asdf", ".asdf", "ASDF_DATA_DIR", "https://asdf-vm.com/");
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(RuntimeVersionManager.class);
+    // The name of a distribution before its version, as temurin- in asdf-java's temurin-21.0.1+12.0.LTS
+    private static final Pattern DISTRIBUTION = Pattern.compile("^\\D*?-(?=\\d)");
+    // How long a command of the version manager may run, as one which lists the installed versions
+    private static final int TIMEOUT_MILLIS = 30_000;
+    private static final Pattern VERSION = Pattern.compile("(\\d+)\\.(\\d+)");
+
+    private final @NotNull String id;
+    private final @NotNull String dataDirName;
+    private final @NotNull String dataDirVariable;
+    private final @NotNull String url;
+
+    RuntimeVersionManager(@NotNull String id,
+                          @NotNull String dataDirName,
+                          @NotNull String dataDirVariable,
+                          @NotNull String url) {
+        this.id = id;
+        this.dataDirName = dataDirName;
+        this.dataDirVariable = dataDirVariable;
+        this.url = url;
+    }
+
+    /**
+     * Returns the name of the version manager, which is also the name of its program, and its key in the
+     * {@code versionManagers} of a {@code checkRuntime} task.
+     *
+     * @return the name of the version manager.
+     */
+    @NotNull String getId() {
+        return id;
+    }
+
+    /**
+     * Returns the URL of the documentation of the version manager.
+     *
+     * @return the URL of the documentation of the version manager.
+     */
+    @NotNull String getUrl() {
+        return url;
+    }
+
+    /**
+     * Returns the version manager whose shim the given file is, or null if it is no shim: a shim is in the
+     * {@code shims} directory of the data directory of its version manager, which its environment variable gives, as
+     * {@code MISE_DATA_DIR}, or else whose name is the default one, as {@code ~/.local/share/mise} or {@code ~/.asdf}.
+     *
+     * @param program     the file of the program, as the PATH finds it.
+     * @param environment the environment, which has the data directories of the version managers that set one.
+     * @return the version manager whose shim the program is, or null.
+     */
+    static @Nullable RuntimeVersionManager ofShim(@NotNull Path program, @NotNull Map<String, String> environment) {
+        Path shims = program.toAbsolutePath().normalize().getParent();
+        if (shims == null || shims.getFileName() == null || !"shims".equals(shims.getFileName().toString())) {
+            return null;
+        }
+        Path dataDir = shims.getParent();
+        if (dataDir == null || dataDir.getFileName() == null) {
+            return null;
+        }
+        for (var manager : values()) {
+            // Windows ignores the case of the name of a variable, which the environment of a process keeps
+            String configured = CommandUtils.getVariable(environment, manager.dataDirVariable);
+            if (configured != null && !configured.isBlank() && samePath(dataDir, configured)) {
+                return manager;
+            }
+        }
+        String name = dataDir.getFileName().toString();
+        return Arrays.stream(values())
+                .filter(manager -> manager.dataDirName.equals(name))
+                .findFirst()
+                .orElse(null);
+    }
+
+    private static boolean samePath(@NotNull Path path, @NotNull String other) {
+        try {
+            return path.equals(Path.of(other).toAbsolutePath().normalize());
+        } catch (InvalidPathException e) {
+            return false;
+        }
+    }
+
+    /**
+     * Returns the file of the given program which the PATH of the given environment finds, which can run, with the
+     * executable extensions of Windows, or the program itself when it is a path, or null when none is found.
+     *
+     * @param program     the program, as {@code node} or the path of a {@code node}.
+     * @param environment the environment.
+     * @return the file of the program, or null.
+     */
+    static @Nullable Path findProgram(@NotNull String program, @NotNull Map<String, String> environment) {
+        try {
+            if (program.contains("/") || program.contains("\\")) {
+                Path path = Path.of(program);
+                return Files.isRegularFile(path) ? path : null;
+            }
+            List<String> names = new ArrayList<>(List.of(program));
+            if (SystemInfo.isWindows) {
+                String pathExt = Objects.requireNonNullElse(CommandUtils.getVariable(environment, "PATHEXT"),
+                        ".COM;.EXE;.BAT;.CMD");
+                Arrays.stream(pathExt.split(";"))
+                        .filter(extension -> !extension.isBlank())
+                        .forEach(extension -> names.add(program + extension.toLowerCase()));
+            }
+            // As Path on Windows, whose environment of a process keeps the case of the name of a variable
+            String path = CommandUtils.getVariable(environment, "PATH");
+            if (path == null) {
+                return null;
+            }
+            for (String directory : PathEnvironmentVariableUtil.getPathDirs(path)) {
+                for (String name : names) {
+                    Path candidate = Path.of(directory, name);
+                    // As the lookup of a command does: a file which can't run isn't the program
+                    if (Files.isRegularFile(candidate) && (SystemInfo.isWindows || Files.isExecutable(candidate))) {
+                        return candidate;
+                    }
+                }
+            }
+        } catch (InvalidPathException e) {
+            // A PATH entry or a program which is no path
+        }
+        return null;
+    }
+
+    /**
+     * Returns the program of this version manager, which the PATH of the given environment finds, or else the one in
+     * the directory where its installer puts it, or null when none is found.
+     *
+     * @param environment the environment.
+     * @return the program of this version manager, or null.
+     */
+    @Nullable Path findExecutable(@NotNull Map<String, String> environment) {
+        Path executable = findProgram(id, environment);
+        if (executable != null) {
+            return executable;
+        }
+        String home = SystemProperties.getUserHome();
+        Path installed = switch (this) {
+            case MISE -> Path.of(home, ".local", "bin", SystemInfo.isWindows ? "mise.exe" : "mise");
+            case ASDF -> Path.of(home, ".asdf", "bin", "asdf");
+        };
+        return Files.isRegularFile(installed) ? installed : null;
+    }
+
+    /**
+     * Returns the versions of the given tool which this version manager has installed, as its command lists them in
+     * the given directory, or an empty list when it lists none or fails.
+     *
+     * @param executable  the program of this version manager.
+     * @param tool        the name of the tool for this version manager, as {@code node} for mise and {@code nodejs}
+     *                    for asdf.
+     * @param directory   the directory where the command runs.
+     * @param environment the environment of the command.
+     * @return the installed versions of the tool.
+     */
+    @NotNull List<String> installedVersions(@NotNull Path executable,
+                                            @NotNull String tool,
+                                            @NotNull Path directory,
+                                            @NotNull Map<String, String> environment) {
+        var output = run(this == MISE
+                        ? List.of(executable.toString(), "ls", "--installed", "--json", tool)
+                        : List.of(executable.toString(), "list", tool),
+                directory, environment);
+        if (output == null) {
+            return List.of();
+        }
+        if (output.isTimeout() || output.getExitCode() != 0) {
+            // As a mise config which isn't trusted, or a plugin of asdf which fails: no action can set a version then
+            LOGGER.info(id + " didn't list the versions of " + tool + " in " + directory + ": "
+                    + (output.isTimeout() ? "it didn't end in time" : "it exited with " + output.getExitCode()));
+            return List.of();
+        }
+        return this == MISE ? parseMiseVersions(output.getStdout(), tool) : parseAsdfVersions(output.getStdout());
+    }
+
+    /**
+     * Returns the command which sets the given version of the given tool for the directory where it runs: mise's
+     * {@code mise use node@22.11.0}, which writes it in the {@code mise.toml} of the directory, or asdf's
+     * {@code asdf set nodejs 22.11.0}, which writes it in its {@code .tool-versions}, or {@code asdf local} before
+     * asdf 0.16, which has no {@code set}.
+     *
+     * @param executable  the program of this version manager.
+     * @param tool        the name of the tool for this version manager.
+     * @param version     the version.
+     * @param directory   the directory where the command runs, which asks asdf for its version.
+     * @param environment the environment of the command.
+     * @return the command which sets the version.
+     */
+    @NotNull List<String> useCommand(@NotNull Path executable,
+                                     @NotNull String tool,
+                                     @NotNull String version,
+                                     @NotNull Path directory,
+                                     @NotNull Map<String, String> environment) {
+        if (this == MISE) {
+            return List.of(executable.toString(), "use", tool + "@" + version);
+        }
+        var output = run(List.of(executable.toString(), "--version"), directory, environment);
+        boolean hasSet = output == null || hasAsdfSet(output.getStdout());
+        return List.of(executable.toString(), hasSet ? "set" : "local", tool, version);
+    }
+
+    /**
+     * Returns true if the given output of {@code asdf --version} is of asdf 0.16 or later, which sets a version with
+     * {@code asdf set}, as {@code asdf version 0.16.7}, and false if it is of an older asdf, which does it with
+     * {@code asdf local}, as {@code v0.14.1-f00f759}. An output without a version is taken for a newer asdf.
+     *
+     * @param versionOutput the output of {@code asdf --version}.
+     * @return true if asdf has {@code asdf set}.
+     */
+    @VisibleForTesting
+    static boolean hasAsdfSet(@NotNull String versionOutput) {
+        Matcher version = VERSION.matcher(versionOutput);
+        if (!version.find()) {
+            return true;
+        }
+        int major = Integer.parseInt(version.group(1));
+        int minor = Integer.parseInt(version.group(2));
+        return major > 0 || minor >= 16;
+    }
+
+    /**
+     * Returns the versions in the given output of {@code mise ls --installed --json <tool>}: an array of objects
+     * with a {@code version}, or an object which has that array under the name of the tool.
+     *
+     * @param json the output.
+     * @param tool the name of the tool.
+     * @return the versions, empty if the output has none or isn't such JSON.
+     */
+    @VisibleForTesting
+    static @NotNull List<String> parseMiseVersions(@NotNull String json, @NotNull String tool) {
+        JsonElement installed;
+        try {
+            installed = JsonParser.parseString(json);
+        } catch (JsonParseException e) {
+            LOGGER.info("mise listed the versions of " + tool + " in a JSON which can't be read: " + e.getMessage());
+            return List.of();
+        }
+        if (installed.isJsonObject()) {
+            installed = installed.getAsJsonObject().get(tool);
+        }
+        if (installed == null || !installed.isJsonArray()) {
+            return List.of();
+        }
+        List<String> versions = new ArrayList<>();
+        for (JsonElement element : installed.getAsJsonArray()) {
+            JsonElement version = element.isJsonObject() ? element.getAsJsonObject().get("version") : null;
+            if (version != null && version.isJsonPrimitive()) {
+                versions.add(version.getAsString());
+            }
+        }
+        return versions;
+    }
+
+    /**
+     * Returns the versions in the given output of {@code asdf list <tool>}: one per line, the current one marked with
+     * {@code *}, as {@code 22.11.0}, or a name with a version, as asdf-java's {@code temurin-21.0.1+12.0.LTS}. A line
+     * with a space is none, as {@code No versions installed}.
+     *
+     * @param output the output.
+     * @return the versions, empty if it has none.
+     */
+    @VisibleForTesting
+    static @NotNull List<String> parseAsdfVersions(@NotNull String output) {
+        return output.lines()
+                .map(line -> line.trim().replaceFirst("^\\*", "").trim())
+                .filter(line -> !line.isEmpty() && !line.contains(" ") && !"system".equals(line))
+                .toList();
+    }
+
+    /**
+     * Returns the newest of the given versions, or null if there is none: by the version after the name of its
+     * distribution, as {@code 21.0.1+12.0.LTS} of asdf-java's {@code temurin-21.0.1+12.0.LTS}, so that a Java 8 of
+     * one distribution isn't newer than a Java 21 of another one by its name, and then by its name.
+     *
+     * @param versions the versions.
+     * @return the newest version, or null.
+     */
+    static @Nullable String newest(@NotNull List<String> versions) {
+        return versions.stream()
+                .max(Comparator.<String, String>comparing(version -> DISTRIBUTION.matcher(version).replaceFirst(""),
+                                VersionComparatorUtil::compare)
+                        .thenComparing(VersionComparatorUtil::compare))
+                .orElse(null);
+    }
+
+    /**
+     * Runs the given command in the given directory, and returns its output, or null if it couldn't run.
+     */
+    static @Nullable ProcessOutput run(@NotNull List<String> command,
+                                       @NotNull Path directory,
+                                       @NotNull Map<String, String> environment) {
+        var commandLine = new GeneralCommandLine(command)
+                .withEnvironment(environment)
+                .withCharset(StandardCharsets.UTF_8)
+                .withWorkingDirectory(directory);
+        try {
+            return new CapturingProcessHandler(commandLine).runProcess(TIMEOUT_MILLIS);
+        } catch (ExecutionException e) {
+            LOGGER.info("'" + String.join(" ", command) + "' couldn't run in " + directory + ": " + e.getMessage());
+            return null;
+        }
+    }
+}

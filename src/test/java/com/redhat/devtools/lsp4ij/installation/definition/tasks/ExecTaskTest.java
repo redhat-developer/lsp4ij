@@ -198,6 +198,16 @@ public class ExecTaskTest {
         }
     }
 
+    @Test
+    public void testTheCommandGetsThePropertiesOfTheInstaller() {
+        // As ${serverDist} in the command of the roslyn-language-server installer, or ${server.command.program} (#2502)
+        var context = new InstallerContext(null, InstallerContext.InstallerAction.RUN);
+        context.putProperty("javaProgram", ProcessHandle.current().info().command().orElseThrow());
+        var task = new ExecTask(null, "run", null, null, List.of("${javaProgram}", "-version"), null, null, true, descriptor());
+
+        assertTrue(task.run(context), "the command runs the Java which the property names");
+    }
+
     private static @NotNull ServerInstallerDescriptor descriptor() {
         return new ServerInstallerDescriptor("test", false, new InstallerTaskRegistry());
     }

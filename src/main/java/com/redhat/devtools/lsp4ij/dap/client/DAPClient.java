@@ -12,6 +12,7 @@ package com.redhat.devtools.lsp4ij.dap.client;
 
 import com.google.gson.JsonNull;
 import com.google.gson.JsonPrimitive;
+import com.intellij.openapi.util.Disposer;
 import com.intellij.codeInsight.hint.HintManager;
 import com.intellij.codeInsight.hint.HintManagerImpl;
 import com.intellij.codeInsight.hint.HintUtil;
@@ -38,6 +39,7 @@ import com.redhat.devtools.lsp4ij.dap.DAPDebugProcess;
 import com.redhat.devtools.lsp4ij.dap.DebugMode;
 import com.redhat.devtools.lsp4ij.dap.TransportStreams;
 import com.redhat.devtools.lsp4ij.dap.breakpoints.BreakpointInternalSupport;
+import com.redhat.devtools.lsp4ij.dap.breakpoints.DAPBreakpointHandlerBase;
 import com.redhat.devtools.lsp4ij.dap.breakpoints.DAPDataBreakpointHandler;
 import com.redhat.devtools.lsp4ij.dap.client.variables.DAPValueFormat;
 import com.redhat.devtools.lsp4ij.dap.console.DAPOutputDecoder;
@@ -58,6 +60,7 @@ import org.eclipse.lsp4j.jsonrpc.messages.ResponseError;
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseMessage;
 
 import org.jetbrains.annotations.Nls;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.PropertyKey;
@@ -83,13 +86,16 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
+import java.util.stream.Stream;
 
 import static com.intellij.codeInsight.hint.HintManagerImpl.getHintPosition;
 
@@ -104,6 +110,9 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
 
     private static final int MAX_EXCEPTION_HINT_STACK_LINES = 10;
     private static final long EXCEPTION_INFO_TIMEOUT_SECONDS = 1;
+    // How long terminate() waits for the debug adapter to answer 'terminate' or 'disconnect' before it disposes the
+    // client all the same; VS Code waits as long for the answer to 'disconnect'
+    private static final long END_ANSWER_TIMEOUT_MILLIS = 2000;
     /**
      * Any events we receive from the adapter that require further contact with the
      * adapter needs to be farmed off to another thread as the events arrive at the
@@ -161,6 +170,10 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
     private final @NotNull ServerTrace serverTrace;
     private Future<Void> debugProtocolFuture;
     private IDebugProtocolServer debugProtocolServer;
+    // The listeners of the 'memory' events of the debug adapter (#2112)
+    private final List<Consumer<MemoryEventArguments>> memoryListeners = new CopyOnWriteArrayList<>();
+    // The listeners of the 'invalidated' events of the debug adapter, as the Memory view (#2112)
+    private final List<Consumer<InvalidatedEventArguments>> invalidatedListeners = new CopyOnWriteArrayList<>();
     // Sends the requests which LSP4J's typed arguments can't carry, as 'restart' with the configuration
     private volatile @Nullable RemoteEndpoint remoteEndpoint;
     private @NotNull
@@ -572,6 +585,18 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
         return adapterCapabilities.get();
     }
 
+    /**
+     * Returns true once the debug adapter has answered the 'initialize' request with its capabilities: it has started,
+     * and it talks DAP.
+     *
+     * @return true once the debug adapter has answered the 'initialize' request, and false otherwise.
+     */
+    @ApiStatus.Internal
+    public boolean hasAnsweredInitialize() {
+        // Future.state(), which says it in one call, is Java 19, above the language level of LSP4IJ
+        return capabilitiesFuture.isDone() && !capabilitiesFuture.isCompletedExceptionally();
+    }
+
     protected Launcher<? extends IDebugProtocolServer> createLauncher(UnaryOperator<MessageConsumer> wrapper,
                                                                       InputStream in, OutputStream out,
                                                                       ExecutorService threadPool) {
@@ -873,13 +898,16 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
         StackFrame topFrame = frames[0];
         DAPSuspendContext context = createSuspendContext(stopEpoch, threadRunStatesVersion, threads, stoppedThread, frames);
         var breakpointHandler = debugProcess.getBreakpointHandler();
-        XBreakpoint<?> breakpoint = getStopBreakpoint(args, id -> debugProcess.findBreakpointById(server, id), () -> breakpointHandler.findBreakpoint(server, topFrame));
-        if (breakpoint != null) {
+        List<XBreakpoint<?>> reached = getStopBreakpoints(args, id -> debugProcess.findBreakpointsById(server, id),
+                () -> breakpointHandler.findBreakpoints(server, topFrame), this::isLoggedByTheDebugAdapter);
+        if (!reached.isEmpty()) {
+            // The breakpoint which decides whether the session suspends
+            XBreakpoint<?> breakpoint = reached.get(reached.size() - 1);
             Boolean singleThread = singleThreadResumed ? Boolean.TRUE : null;
             boolean reverse = reverseResumed;
             // Set once the program is resumed at a breakpoint which doesn't suspend
             var resuming = new AtomicReference<@Nullable Resuming>();
-            breakpointReached(getSession(), sessionChanges, server, breakpoint, context, topFrame.getId(),
+            breakpointsReached(getSession(), sessionChanges, server, reached, context, topFrame.getId(),
                     stoppedThread.getId(), singleThread, reverse,
                     () -> resuming.set(beforeResuming(stoppedThread.getId(), singleThread)), continued)
                     .exceptionally(error -> {
@@ -1003,11 +1031,59 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
     }
 
     /**
-     * Returns the IntelliJ breakpoint which stopped the program, and null if none did. When the debug adapter names
-     * the breakpoints which stopped the program, one which suspends is preferred, and a breakpoint which is not an
-     * IntelliJ breakpoint, such as the temporary breakpoint of "Run to Cursor", keeps the program stopped: the program
-     * is resumed only when each breakpoint which stopped it doesn't suspend. When it names none, the breakpoint is the
-     * one on the line where the program stopped.
+     * Returns the IntelliJ breakpoints which stopped the program, which the session is told of: those which don't
+     * suspend first, so that each logs, and then the one which decides whether the session suspends, one which
+     * suspends if there is one (#2426). Empty if no IntelliJ breakpoint stopped the program.
+     * <p>
+     * When the debug adapter names the breakpoints which stopped the program, they are the breakpoints with those ids,
+     * and a breakpoint which is not an IntelliJ breakpoint, such as the temporary breakpoint of "Run to Cursor", keeps
+     * the program stopped: the program is resumed only when each breakpoint which stopped it doesn't suspend. When it
+     * names none, they are the breakpoints on the line where the program stopped, but those which the debug adapter
+     * logs itself without stopping: one of them didn't stop the program.
+     *
+     * @param args                    the stopped event.
+     * @param breakpointsById         returns the IntelliJ breakpoints of a DAP breakpoint id, empty if there are none.
+     * @param breakpointsOnLine       returns the IntelliJ breakpoints on the line where the program stopped.
+     * @param loggedByTheDebugAdapter whether the debug adapter logs a breakpoint itself, without stopping at it.
+     * @return the IntelliJ breakpoints which stopped the program, the one which decides last.
+     */
+    static @NotNull List<XBreakpoint<?>> getStopBreakpoints(@NotNull StoppedEventArguments args,
+                                                            @NotNull Function<Integer, ? extends Collection<? extends XBreakpoint<?>>> breakpointsById,
+                                                            @NotNull Supplier<? extends Collection<? extends XBreakpoint<?>>> breakpointsOnLine,
+                                                            @NotNull Predicate<XBreakpoint<?>> loggedByTheDebugAdapter) {
+        if (!isBreakpointStop(args)) {
+            return List.of();
+        }
+        Set<XBreakpoint<?>> stopBreakpoints = new LinkedHashSet<>();
+        boolean otherBreakpoint = false;
+        Integer[] hitBreakpointIds = args.getHitBreakpointIds();
+        if (hitBreakpointIds == null || hitBreakpointIds.length == 0) {
+            breakpointsOnLine.get().stream()
+                    .filter(breakpoint -> !loggedByTheDebugAdapter.test(breakpoint))
+                    .forEach(stopBreakpoints::add);
+        } else {
+            for (Integer id : hitBreakpointIds) {
+                var withId = breakpointsById.apply(id);
+                otherBreakpoint |= withId.isEmpty();
+                stopBreakpoints.addAll(withId);
+            }
+        }
+        var suspending = stopBreakpoints.stream()
+                .filter(breakpoint -> breakpoint.getSuspendPolicy() != SuspendPolicy.NONE)
+                .findFirst();
+        if (suspending.isEmpty() && otherBreakpoint) {
+            return List.of();
+        }
+        List<XBreakpoint<?>> reached = new ArrayList<>(stopBreakpoints.stream()
+                .filter(breakpoint -> breakpoint.getSuspendPolicy() == SuspendPolicy.NONE)
+                .toList());
+        suspending.ifPresent(reached::add);
+        return reached;
+    }
+
+    /**
+     * Returns the IntelliJ breakpoint which decides whether the session suspends at a stop, as
+     * {@link #getStopBreakpoints} gives it, and null if no IntelliJ breakpoint stopped the program.
      *
      * @param args             the stopped event.
      * @param breakpointsById  returns the IntelliJ breakpoint of a DAP breakpoint id, and null if there is none.
@@ -1015,29 +1091,24 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
      *                         is none.
      * @return the IntelliJ breakpoint which stopped the program, and null if none did.
      */
+    @TestOnly
     static @Nullable XBreakpoint<?> getStopBreakpoint(@NotNull StoppedEventArguments args,
                                                       @NotNull Function<Integer, ? extends @Nullable XBreakpoint<?>> breakpointsById,
                                                       @NotNull Supplier<? extends @Nullable XBreakpoint<?>> breakpointOnLine) {
-        if (!isBreakpointStop(args)) {
-            return null;
-        }
-        Integer[] hitBreakpointIds = args.getHitBreakpointIds();
-        if (hitBreakpointIds == null || hitBreakpointIds.length == 0) {
-            return breakpointOnLine.get();
-        }
-        XBreakpoint<?> stopBreakpoint = null;
-        boolean otherBreakpoint = false;
-        for (Integer id : hitBreakpointIds) {
-            XBreakpoint<?> breakpoint = breakpointsById.apply(id);
-            if (breakpoint == null) {
-                otherBreakpoint = true;
-            } else if (breakpoint.getSuspendPolicy() != SuspendPolicy.NONE) {
-                return breakpoint;
-            } else if (stopBreakpoint == null) {
-                stopBreakpoint = breakpoint;
-            }
-        }
-        return otherBreakpoint ? null : stopBreakpoint;
+        List<XBreakpoint<?>> reached = getStopBreakpoints(args,
+                id -> Stream.ofNullable(breakpointsById.apply(id)).toList(),
+                () -> Stream.ofNullable(breakpointOnLine.get()).toList(),
+                breakpoint -> false);
+        return reached.isEmpty() ? null : reached.get(reached.size() - 1);
+    }
+
+    /**
+     * Returns true if the debug adapter logs the given breakpoint itself, without stopping at it: a breakpoint which
+     * doesn't suspend is sent as a logpoint, which a debug adapter that supports logpoints logs.
+     */
+    private boolean isLoggedByTheDebugAdapter(@NotNull XBreakpoint<?> breakpoint) {
+        return Boolean.TRUE.equals(getCapabilities().getSupportsLogPoints())
+                && DAPBreakpointHandlerBase.isSentAsLogpoint(breakpoint);
     }
 
     /**
@@ -1268,17 +1339,47 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
                                                                boolean reverse,
                                                                @NotNull Runnable resuming,
                                                                @NotNull BooleanSupplier continued) {
-        return evaluateLogExpression(server, breakpoint, frameId)
-                .thenComposeAsync(logged -> {
+        return breakpointsReached(session, sessionChanges, server, List.of(breakpoint), context, frameId, threadId,
+                singleThread, reverse, resuming, continued);
+    }
+
+    /**
+     * Tells the session that the program stopped at the given breakpoints, those of {@link #getStopBreakpoints}, as
+     * {@link #breakpointReached(XDebugSession, DAPSessionChanges, IDebugProtocolServer, XBreakpoint, XSuspendContext, int, int, Boolean, boolean, Runnable, BooleanSupplier)}
+     * does for one: each with the value of its "Evaluate and log" expression, in order, until one suspends the session,
+     * so that each breakpoint which doesn't suspend logs (#2426). The program is resumed once if none suspends.
+     *
+     * @param breakpoints the IntelliJ breakpoints where the program stopped, the one which decides whether the session
+     *                    suspends last.
+     * @see #breakpointReached(XDebugSession, DAPSessionChanges, IDebugProtocolServer, XBreakpoint, XSuspendContext, int, int, Boolean, boolean, Runnable, BooleanSupplier)
+     */
+    static CompletableFuture<@Nullable Void> breakpointsReached(@NotNull XDebugSession session,
+                                                                @NotNull DAPSessionChanges sessionChanges,
+                                                                @NotNull IDebugProtocolServer server,
+                                                                @NotNull List<? extends XBreakpoint<?>> breakpoints,
+                                                                @NotNull XSuspendContext context,
+                                                                int frameId,
+                                                                int threadId,
+                                                                @Nullable Boolean singleThread,
+                                                                boolean reverse,
+                                                                @NotNull Runnable resuming,
+                                                                @NotNull BooleanSupplier continued) {
+        List<CompletableFuture<@Nullable String>> logs = breakpoints.stream()
+                .map(breakpoint -> evaluateLogExpression(server, breakpoint, frameId))
+                .toList();
+        return CompletableFuture.allOf(logs.toArray(new CompletableFuture<?>[0]))
+                .thenComposeAsync(evaluated -> {
                     if (continued.getAsBoolean()) {
-                        // The thread continued while the log expression was evaluated
+                        // The thread continued while the log expressions were evaluated
                         return CompletableFuture.completedFuture(null);
                     }
-                    if (session.breakpointReached(breakpoint, logged, context)) {
-                        resumeIfContinued(session, context, continued);
-                        return CompletableFuture.completedFuture(null);
+                    for (int i = 0; i < breakpoints.size(); i++) {
+                        if (session.breakpointReached(breakpoints.get(i), logs.get(i).join(), context)) {
+                            resumeIfContinued(session, context, continued);
+                            return CompletableFuture.completedFuture(null);
+                        }
                     }
-                    // The breakpoint doesn't suspend: resume the program, in the direction it ran
+                    // No breakpoint suspends: resume the program, in the direction it ran
                     resuming.run();
                     if (reverse) {
                         return reverseContinue(server, threadId, singleThread);
@@ -1456,7 +1557,8 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
      * Ends this session when its connection closes without a 'terminated' event, as when the debug adapter crashed or
      * was killed, or when the socket of a child session dropped: otherwise the session would count as alive for good,
      * and keep the debug process running and the breakpoints it bound shown as verified. When the client is ending the
-     * session itself, it disposes the client instead, since the answer which terminate() waits for won't come.
+     * session itself, it disposes the client at once, since the answer which terminate() waits for won't come, rather
+     * than after terminate()'s timeout.
      *
      * @param listening the future of the message loop, which ends when the connection closes.
      */
@@ -1471,8 +1573,8 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
                 // Cancelled by dispose(), or the connection failed: it is gone either way
             }
             if (isEnding()) {
-                // terminate() disposes the client once the DAP server answers 'terminate' or 'disconnect', which it
-                // can't do now: the debug adapter exited or crashed meanwhile
+                // terminate() disposes the client once the DAP server answers 'terminate' or 'disconnect', or after
+                // END_ANSWER_TIMEOUT_MILLIS: the debug adapter exited or crashed meanwhile, so no answer will come
                 dispose();
                 return;
             }
@@ -1486,8 +1588,11 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
 
     /**
      * Returns true once the connection to the DAP server has closed, or dispose() has cancelled it.
+     *
+     * @return true once the connection to the DAP server has closed, and false otherwise.
      */
-    private boolean isConnectionClosed() {
+    @ApiStatus.Internal
+    public boolean isConnectionClosed() {
         return debugProtocolFuture != null && debugProtocolFuture.isDone();
     }
 
@@ -1524,7 +1629,6 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
         if (transportStreams != null) {
             transportStreams.close();
         }
-        RunInTerminalManager.getInstance(getProject()).releaseClientTerminals(this);
         progressManager.dispose();
         threadPool.shutdown();
         for (DAPClient child : childrenClient) {
@@ -1532,6 +1636,12 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
         }
         for (DAPClient child : terminatedChildren) {
             child.dispose();
+        }
+        // Last, and not for a closed project, whose services can't be had: terminate() may dispose the client after
+        // its project closed, as when its debug adapter doesn't answer
+        Project project = getProject();
+        if (!project.isDisposed()) {
+            RunInTerminalManager.getInstance(project).releaseClientTerminals(this);
         }
     }
 
@@ -1555,12 +1665,15 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
      * Debuggee attached: If the debuggee has been 'attached' initially, the
      * development tool issues a disconnect request. This should detach the debugger
      * from the debuggee but will allow it to continue."
+     * <p>
+     * Unlike the guidelines, the client is disposed once the debug adapter answers the request, answers it with an
+     * error, or hasn't answered it after {@code END_ANSWER_TIMEOUT_MILLIS}.
      */
     public void terminate() {
         ending = true;
         IDebugProtocolServer server = getDebugProtocolServer();
         if (server == null || isConnectionClosed()) {
-            // A request over a closed connection would never be answered, and the client never disposed
+            // Not connected yet, or a closed connection, which would never answer: disposed at once
             dispose();
             return;
         }
@@ -1568,10 +1681,10 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
         boolean shouldSendTerminateRequest = !sentTerminateRequest
                 && isSupportsTerminateRequest()
                 && debugMode == DebugMode.LAUNCH;
+        CompletableFuture<?> answer;
         if (shouldSendTerminateRequest) {
             sentTerminateRequest = true;
-            server.terminate(new TerminateArguments())
-                    .thenRunAsync(this::dispose);
+            answer = server.terminate(new TerminateArguments());
         } else {
             final var arguments = new DisconnectArguments();
             // Here we don't set terminateDebuggee to true otherwise, the debuggee (ex: debugpy) is terminated.
@@ -1587,9 +1700,34 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
             // arguments.setTerminateDebuggee(true);
             // TODO: manage this 'terminateDebuggee' with an UI settings
             // to provide the capability to terminate the debuggee when user click on stop button.
-            server.disconnect(arguments)
-                    .thenRunAsync(this::dispose);
+            answer = server.disconnect(arguments);
         }
+        String request = shouldSendTerminateRequest ? "terminate" : "disconnect";
+        // Disposed once the debug adapter answers, answers with an error, or doesn't answer in time: otherwise the
+        // client would wait for its connection to close, which a debug adapter that goes on running never closes
+        // (#2509). On the application pool, as the common pool may have no thread free for it
+        answer.orTimeout(END_ANSWER_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
+                .whenCompleteAsync((result, error) -> {
+                    // Once the connection closed, the end is the expected one, and endWhenTheConnectionCloses has
+                    // disposed the client already
+                    if (error != null && !isConnectionClosed()) {
+                        Throwable cause = error instanceof CompletionException && error.getCause() != null
+                                ? error.getCause()
+                                : error;
+                        if (cause instanceof TimeoutException) {
+                            LOGGER.warn("The debug adapter of '{}' didn't answer '{}' within {} ms: its client ends all the same",
+                                    getConfigName(), request, END_ANSWER_TIMEOUT_MILLIS);
+                        } else {
+                            LOGGER.warn("The debug adapter of '{}' answered '{}' with an error: its client ends all the same",
+                                    getConfigName(), request, cause);
+                        }
+                    }
+                    try {
+                        dispose();
+                    } catch (RuntimeException e) {
+                        LOGGER.warn("Cannot dispose the DAP client of '{}'", getConfigName(), e);
+                    }
+                }, AppExecutorUtil.getAppExecutorService());
     }
 
     /**
@@ -2669,6 +2807,25 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
     @Override
     public void invalidated(InvalidatedEventArguments args) {
         invalidated(getSession(), args, () -> getThreads(true), this::reloadStackFrames);
+        for (var listener : invalidatedListeners) {
+            try {
+                listener.accept(args);
+            } catch (RuntimeException e) {
+                LOGGER.warn("Error while handling a DAP invalidated event", e);
+            }
+        }
+    }
+
+    /**
+     * Gives the 'invalidated' events of the debug adapter to the given listener, until the given parent is disposed.
+     * The listener is called on the thread of the event.
+     *
+     * @param listener the listener.
+     * @param parent   the disposable whose disposal removes the listener.
+     */
+    public void addInvalidatedListener(@NotNull Consumer<InvalidatedEventArguments> listener, @NotNull Disposable parent) {
+        invalidatedListeners.add(listener);
+        Disposer.register(parent, () -> invalidatedListeners.remove(listener));
     }
 
     /**
@@ -2724,7 +2881,99 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
                 .toArray(CompletableFuture[]::new));
     }
 
+    // Memory (#2112)
+
+    /**
+     * Reads the given number of bytes of memory at the given offset from the given memory reference, with the
+     * 'readMemory' request. Cancelling the future cancels the request, with the 'cancel' request when the debug adapter
+     * supports it.
+     *
+     * @param memoryReference the memory reference, as a variable or an evaluated expression gives it.
+     * @param offset          the offset in bytes from the memory reference, which may be negative.
+     * @param count           the number of bytes to read.
+     * @return the answer of the debug adapter, or a future which fails when the client is not connected.
+     */
+    public @NotNull CompletableFuture<ReadMemoryResponse> readMemory(@NotNull String memoryReference, int offset, int count) {
+        var server = getDebugProtocolServer();
+        if (server == null) {
+            return CompletableFuture.failedFuture(new IllegalStateException("The debug adapter is not connected."));
+        }
+        var args = new ReadMemoryArguments();
+        args.setMemoryReference(memoryReference);
+        args.setOffset(offset);
+        args.setCount(count);
+        return server.readMemory(args);
+    }
+
+    /**
+     * Writes the given bytes of memory at the given offset from the given memory reference, with the 'writeMemory'
+     * request.
+     *
+     * @param memoryReference the memory reference, as a variable or an evaluated expression gives it.
+     * @param offset          the offset in bytes from the memory reference, which may be negative.
+     * @param data            the bytes to write.
+     * @param allowPartial    true to let the debug adapter write the bytes up to the first one it cannot write, and
+     *                        false to have it write all the bytes or none.
+     * @return the answer of the debug adapter, or a future which fails when the client is not connected.
+     */
+    public @NotNull CompletableFuture<WriteMemoryResponse> writeMemory(@NotNull String memoryReference,
+                                                                       int offset,
+                                                                       byte @NotNull [] data,
+                                                                       boolean allowPartial) {
+        var server = getDebugProtocolServer();
+        if (server == null) {
+            return CompletableFuture.failedFuture(new IllegalStateException("The debug adapter is not connected."));
+        }
+        var args = new WriteMemoryArguments();
+        args.setMemoryReference(memoryReference);
+        args.setOffset(offset);
+        args.setData(Base64.getEncoder().encodeToString(data));
+        args.setAllowPartial(allowPartial);
+        return server.writeMemory(args);
+    }
+
+    /**
+     * Gives the 'memory' events of the debug adapter, which say which memory changed, as after 'setVariable', to the
+     * given listener, until the given parent is disposed. The listener is called on the thread of the event.
+     *
+     * @param listener the listener.
+     * @param parent   the disposable whose disposal removes the listener.
+     */
+    public void addMemoryListener(@NotNull Consumer<MemoryEventArguments> listener, @NotNull Disposable parent) {
+        memoryListeners.add(listener);
+        Disposer.register(parent, () -> memoryListeners.remove(listener));
+    }
+
+    @Override
+    public void memory(MemoryEventArguments args) {
+        for (var listener : memoryListeners) {
+            try {
+                listener.accept(args);
+            } catch (RuntimeException e) {
+                LOGGER.warn("Error while handling a DAP memory event", e);
+            }
+        }
+    }
+
     // Capabilities
+
+    /**
+     * Returns true if the debug adapter supports the 'readMemory' request, as its capabilities say now.
+     *
+     * @return true if the debug adapter supports the 'readMemory' request and false otherwise.
+     */
+    public boolean isSupportsReadMemoryRequest() {
+        return Boolean.TRUE.equals(getCapabilities().getSupportsReadMemoryRequest());
+    }
+
+    /**
+     * Returns true if the debug adapter supports the 'writeMemory' request, as its capabilities say now.
+     *
+     * @return true if the debug adapter supports the 'writeMemory' request and false otherwise.
+     */
+    public boolean isSupportsWriteMemoryRequest() {
+        return Boolean.TRUE.equals(getCapabilities().getSupportsWriteMemoryRequest());
+    }
 
     /**
      * Returns true if the debug adapter supports the 'terminate' request and false otherwise.

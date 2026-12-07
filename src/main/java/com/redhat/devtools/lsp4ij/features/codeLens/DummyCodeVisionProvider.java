@@ -37,21 +37,37 @@ public class DummyCodeVisionProvider implements CodeVisionProvider {
 
     private final String id;
     private final List<CodeVisionRelativeOrdering> relativeOrderings;
+    private final @NotNull CodeVisionAnchorKind anchor;
 
     public DummyCodeVisionProvider(int index) {
-        id =DummyCodeVisionProviderFactory.generateProviderId(index);
-        // Keep the proper order of LSP CodeLens
-        relativeOrderings = List.of(new CodeVisionRelativeOrdering.CodeVisionRelativeOrderingAfter(getPreviousProviderId(index)));
+        this(LSPCodeLensProvider.LSP_CODE_LENS_PROVIDER_ID, index, CodeVisionAnchorKind.Top);
     }
 
-    private static String getPreviousProviderId(int index) {
-        return index == 0 ? LSPCodeLensProvider.LSP_CODE_LENS_PROVIDER_ID : LSPCodeLensProvider.LSP_CODE_LENS_PROVIDER_ID + (index - 1);
+    /**
+     * Creates the provider of the code lenses of a line after the first, of the given base id and anchor: the
+     * provider whose id is the base id itself with the index -1, which shows the first code lens of a line, and the one
+     * of the code lens after the first with the given index otherwise.
+     *
+     * @param baseId the id of the provider of the first code lens of a line.
+     * @param index  the index of the code lens after the first of a line, or -1 for the first one.
+     * @param anchor where the code lenses of the provider show by default.
+     */
+    DummyCodeVisionProvider(@NotNull String baseId, int index, @NotNull CodeVisionAnchorKind anchor) {
+        this.id = index == -1 ? baseId : DummyCodeVisionProviderFactory.generateProviderId(baseId, index);
+        // Keep the proper order of LSP CodeLens
+        this.relativeOrderings = index == -1 ? List.of() :
+                List.of(new CodeVisionRelativeOrdering.CodeVisionRelativeOrderingAfter(getPreviousProviderId(baseId, index)));
+        this.anchor = anchor;
+    }
+
+    private static String getPreviousProviderId(@NotNull String baseId, int index) {
+        return index == 0 ? baseId : baseId + (index - 1);
     }
 
     @NotNull
     @Override
     public CodeVisionAnchorKind getDefaultAnchor() {
-        return CodeVisionAnchorKind.Top;
+        return anchor;
     }
 
     @NotNull

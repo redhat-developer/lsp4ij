@@ -34,6 +34,7 @@ import com.intellij.testFramework.TestActionEvent;
 import com.intellij.xdebugger.XDebugSession;
 import com.intellij.xdebugger.XDebugSessionListener;
 import com.intellij.xdebugger.XDebuggerManager;
+import com.intellij.xdebugger.frame.XStackFrame;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager;
 import com.redhat.devtools.lsp4ij.dap.DebugMode;
@@ -70,6 +71,7 @@ import org.eclipse.lsp4j.jsonrpc.ResponseErrorException;
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseError;
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
 import java.net.InetAddress;
@@ -321,9 +323,36 @@ public class DAPJumpToCursorSessionTest extends HeavyPlatformTestCase {
      * line, 1-based.
      */
     private void waitUntilStoppedAt(int stop, int line, @NotNull String where) {
-        PlatformTestUtil.waitWithEventsDispatching("the session is suspended " + where + ", in the frame " + stop + " at the line " + line,
-                () -> session.isSuspended() && session.getCurrentStackFrame() instanceof DAPStackFrame frame
+        PlatformTestUtil.waitWithEventsDispatching(() -> "the session is suspended " + where + ", in the frame " + stop
+                        + " at the line " + line + "; " + describeSuspension(),
+                () -> session.isSuspended() && stopFrame() instanceof DAPStackFrame frame
                         && frame.getFrameId() == stop && frame.getStackFrame().getLine() == line, BOUND_SECONDS);
+    }
+
+    /**
+     * Returns the frame of the stop where the session is suspended: the top frame of the active stack of its suspend
+     * context, rather than its current frame, which the Frames view can leave at a frame of the stop before, when it
+     * selects that frame between the moment the session makes the top frame of the next stop its current frame and the
+     * moment it tells the Frames view that it paused there (#2460).
+     */
+    private @Nullable XStackFrame stopFrame() {
+        var context = session.getSuspendContext();
+        var stack = context != null ? context.getActiveExecutionStack() : null;
+        return stack != null ? stack.getTopFrame() : null;
+    }
+
+    /**
+     * Describes where the session is, for the message of a wait which fails: whether it is suspended, the top frame of
+     * the stop where it is, and its current frame.
+     */
+    private @NotNull String describeSuspension() {
+        return "the session is " + (session.isSuspended() ? "" : "not ") + "suspended, at a stop whose top frame is "
+                + frameName(stopFrame()) + ", and its current frame is " + frameName(session.getCurrentStackFrame());
+    }
+
+    private static @NotNull String frameName(@Nullable XStackFrame frame) {
+        return frame instanceof DAPStackFrame dapFrame ?
+                "the frame " + dapFrame.getFrameId() + " at the line " + dapFrame.getStackFrame().getLine() : "none";
     }
 
     /**

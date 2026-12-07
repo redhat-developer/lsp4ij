@@ -22,12 +22,14 @@ public class ServerInstallationContext {
 
     private boolean forceInstall;
     private boolean startServerAfterInstallation;
+    private boolean askBeforeGlobalInstall;
 
     /**
      * Creates a new {@code ServerInstallationContext} with default settings:
      * <ul>
      *     <li>{@code forceInstall} set to {@code false}</li>
      *     <li>{@code startServerAfterInstallation} set to {@code true}</li>
+     *     <li>{@code askBeforeGlobalInstall} set to {@code false}</li>
      * </ul>
      */
     public ServerInstallationContext() {
@@ -75,6 +77,32 @@ public class ServerInstallationContext {
      */
     public @NotNull ServerInstallationContext setStartServerAfterInstallation(boolean startServerAfterInstallation) {
         this.startServerAfterInstallation = startServerAfterInstallation;
+        return this;
+    }
+
+    /**
+     * Returns whether an installer which installs its server into the user's environment outside LSP4IJ, one with
+     * {@code "scope": "global"}, asks the user before it installs the server, once its check found the server not
+     * installed (#1958): as when the start of the server checks the installation, which the user didn't ask for. An
+     * installation which the user asked for, as with the Install and Reinstall actions of the LSP console, doesn't ask.
+     *
+     * @return {@code true} if an installer with {@code "scope": "global"} asks before it installs the server,
+     * {@code false} otherwise.
+     */
+    public boolean isAskBeforeGlobalInstall() {
+        return askBeforeGlobalInstall;
+    }
+
+    /**
+     * Sets whether an installer which installs its server into the user's environment outside LSP4IJ, one with
+     * {@code "scope": "global"}, asks the user before it installs the server.
+     *
+     * @param askBeforeGlobalInstall {@code true} to ask before such an installer installs the server, {@code false}
+     *                               otherwise.
+     * @return this {@code ServerInstallationContext} instance for chaining.
+     */
+    public @NotNull ServerInstallationContext setAskBeforeGlobalInstall(boolean askBeforeGlobalInstall) {
+        this.askBeforeGlobalInstall = askBeforeGlobalInstall;
         return this;
     }
 }

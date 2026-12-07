@@ -15,6 +15,7 @@ package com.redhat.devtools.lsp4ij.console.explorer;
 
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.actionSystem.*;
+import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.project.Project;
@@ -24,6 +25,7 @@ import com.intellij.ui.AnimatedIcon;
 import com.intellij.ui.PopupHandler;
 import com.intellij.ui.treeStructure.Tree;
 import com.intellij.util.concurrency.AppExecutorUtil;
+import com.redhat.devtools.lsp4ij.LanguageServerWrapper.LSPTraceMessage;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
 import com.redhat.devtools.lsp4ij.ServerStatus;
@@ -34,8 +36,12 @@ import com.redhat.devtools.lsp4ij.lifecycle.LanguageServerLifecycleManager;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinitionListener;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
+import com.redhat.devtools.lsp4ij.settings.LanguageServerEnablement;
+import com.redhat.devtools.lsp4ij.settings.LanguageServerEnablementListener;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.VisibleForTesting;
 
 import javax.swing.ToolTipManager;
 import javax.swing.event.TreeSelectionListener;
@@ -46,6 +52,8 @@ import javax.swing.tree.TreePath;
 import java.awt.*;
 import java.util.*;
 import java.util.List;
+
+import static com.redhat.devtools.lsp4ij.internal.ApplicationUtils.invokeLaterIfNeeded;
 
 /**
  * Language server explorer which shows language servers and their process.
@@ -157,6 +165,35 @@ public class LanguageServerExplorer extends SimpleToolWindowPanel implements Dis
         LanguageServerLifecycleManager.getInstance(panel.getProject())
                 .addLanguageServerLifecycleListener(listener);
         LanguageServersRegistry.getInstance().addLanguageServerDefinitionListener(definitionListener);
+        // A language server switched off or on in its settings shows so, also when it has no instance to refresh it
+        ApplicationManager.getApplication().getMessageBus().connect(this)
+                .subscribe(LanguageServerEnablementListener.TOPIC, (languageServerId, project, enabled) -> {
+                    if (project == null || project == getProject()) {
+                        invokeLaterIfNeeded(() -> refreshServerNode(languageServerId));
+                    }
+                });
+    }
+
+    /**
+     * Shows again the node of the language server with the given id and its process nodes, as after it was switched
+     * off or on in its settings.
+     */
+    private void refreshServerNode(@NotNull String languageServerId) {
+        if (isDisposed()) {
+            return;
+        }
+        DefaultMutableTreeNode root = (DefaultMutableTreeNode) getTreeModel().getRoot();
+        for (int i = 0; i < root.getChildCount(); i++) {
+            if (root.getChildAt(i) instanceof LanguageServerTreeNode serverNode
+                    && serverNode.getServerDefinition().getId().equals(languageServerId)) {
+                for (int j = 0; j < serverNode.getChildCount(); j++) {
+                    if (serverNode.getChildAt(j) instanceof LanguageServerProcessTreeNode processTreeNode) {
+                        processTreeNode.refresh();
+                    }
+                }
+                getTreeModel().nodeChanged(serverNode);
+            }
+        }
     }
 
     private void onLanguageServerSelected(LanguageServerTreeNode treeNode) {
@@ -197,15 +234,7 @@ public class LanguageServerExplorer extends SimpleToolWindowPanel implements Dis
                 if (isDisposed()) {
                     return;
                 }
-                final TreePath[] paths = tree.getSelectionPaths();
-                DefaultActionGroup group =  new DefaultActionGroup();
-                if (paths == null || paths.length ==0) {
-                    group.add(new OpenLanguageServerDialogAction(getProject()));
-                } else if (paths.length == 1) {
-                    handleSingleSelection(comp, x, y, group);
-                } else {
-                    handleMultipleSelections(comp, x, y, paths, group);
-                }
+                DefaultActionGroup group = createPopupActionGroup();
                 if (group.getChildrenCount() > 0) {
                     ActionPopupMenu menu = ActionManager.getInstance().createActionPopupMenu(ActionPlaces.TOOLWINDOW_POPUP, group);
                     menu.getComponent().show(comp, x, y);
@@ -222,9 +251,29 @@ public class LanguageServerExplorer extends SimpleToolWindowPanel implements Dis
     }
 
     /**
+     * Creates the actions of the context menu of the selected nodes.
+     *
+     * @return the actions of the context menu of the selected nodes.
+     */
+    @ApiStatus.Internal
+    @VisibleForTesting
+    public @NotNull DefaultActionGroup createPopupActionGroup() {
+        final TreePath[] paths = tree.getSelectionPaths();
+        DefaultActionGroup group = new DefaultActionGroup();
+        if (paths == null || paths.length == 0) {
+            group.add(new OpenLanguageServerDialogAction(getProject()));
+        } else if (paths.length == 1) {
+            handleSingleSelection(group);
+        } else {
+            handleMultipleSelections(paths, group);
+        }
+        return group;
+    }
+
+    /**
      * Handle case when only one object is selected.
      */
-    private void handleSingleSelection(Component comp, int x, int y, DefaultActionGroup group) {
+    private void handleSingleSelection(DefaultActionGroup group) {
         final TreePath path = tree.getSelectionPath();
         if (path != null) {
             Object node = path.getLastPathComponent();
@@ -233,8 +282,11 @@ public class LanguageServerExplorer extends SimpleToolWindowPanel implements Dis
                 LanguageServerDefinition languageServerDefinition = serverTreeNode.getServerDefinition();
                 if (serverTreeNode.isDisabled(getProject())) {
                     group.add(ActionManager.getInstance().getAction(EnableAndStartServerAction.ACTION_ID));
-                    group.addSeparator();
                 }
+                if (LanguageServerEnablement.canUserDisable(languageServerDefinition, getProject())) {
+                    group.add(ActionManager.getInstance().getAction(DisableServerAction.GROUP_ID));
+                }
+                group.addSeparator();
                 if (languageServerDefinition instanceof UserDefinedLanguageServerDefinition) {
                     group.add(new DeleteServerAction(languageServerDefinition));
                     group.add(new EditServerAction(languageServerDefinition));
@@ -273,11 +325,18 @@ public class LanguageServerExplorer extends SimpleToolWindowPanel implements Dis
                         case stopping:
                         case stopped:
                         case installed:
+                        // Not installed, as when the user answered Not now to the question of its installer, which a
+                        // restart asks again (#1958)
+                        case not_installed:
                             // Restart language server action
                             AnAction restartServerAction = ActionManager.getInstance().getAction(RestartServerAction.ACTION_ID);
                             group.add(restartServerAction);
                             break;
                     }
+                }
+                // It switches the whole language server off, as on its own node
+                if (LanguageServerEnablement.canUserDisable(serverWrapper.getServerDefinition(), getProject())) {
+                    group.add(ActionManager.getInstance().getAction(DisableServerAction.GROUP_ID));
                 }
 
                 if (serverStatus != ServerStatus.starting &&
@@ -300,7 +359,7 @@ public class LanguageServerExplorer extends SimpleToolWindowPanel implements Dis
     /**
      * Handle selection when multiple objects are selected. Enables exporting multiple servers
      */
-    private void handleMultipleSelections(Component comp, int x, int y, TreePath[] paths, DefaultActionGroup group) {
+    private void handleMultipleSelections(TreePath[] paths, DefaultActionGroup group) {
         List<LanguageServerDefinition> languageServerDefinitions = new ArrayList<>();
         for (TreePath path : paths) {
             Object node = path.getLastPathComponent();
@@ -310,7 +369,7 @@ public class LanguageServerExplorer extends SimpleToolWindowPanel implements Dis
         }
         if (languageServerDefinitions.isEmpty() || languageServerDefinitions.size() == 1) {
             // Fallback to single selection if no multiple language servers were selected
-            handleSingleSelection(comp, x, y, group);
+            handleSingleSelection(group);
         }
         group.add(new ExportServerAction(languageServerDefinitions));
 
@@ -335,6 +394,19 @@ public class LanguageServerExplorer extends SimpleToolWindowPanel implements Dis
 
     public void showTrace(LanguageServerProcessTreeNode processTreeNode, String message) {
         panel.showTrace(processTreeNode, message);
+    }
+
+    /**
+     * Shows the given LSP traces in the tab "Traces" of the given process node, and those of errors in its tab "Errors"
+     * too.
+     *
+     * @param processTreeNode the process node.
+     * @param traces          the LSP traces, oldest first.
+     */
+    @ApiStatus.Internal
+    public void showTraces(@NotNull LanguageServerProcessTreeNode processTreeNode,
+                           @NotNull List<LSPTraceMessage> traces) {
+        panel.showTraces(processTreeNode, traces);
     }
 
     public void showError(LanguageServerProcessTreeNode processTreeNode, Throwable exception) {

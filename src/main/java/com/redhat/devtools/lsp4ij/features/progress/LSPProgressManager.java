@@ -10,6 +10,7 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.features.progress;
 
+import java.util.function.Consumer;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.progress.ProgressIndicator;
@@ -35,6 +36,8 @@ import java.util.function.Function;
 public class LSPProgressManager implements Disposable {
 
     private final Map<String /* token */ , LSPProgressInfo> progressMap;
+    // The consumers of the partial results of the requests which LSP4IJ sent with a partial result token, by token (#2244)
+    private final Map<String /* token */ , Consumer<Object>> partialResults = new ConcurrentHashMap<>();
     private LanguageServer languageServer;
     private LanguageServerWrapper languageServerWrapper;
     private boolean disposed;
@@ -170,8 +173,12 @@ public class LSPProgressManager implements Disposable {
         }
         var value = params.getValue();
         if (value.isRight()) {
-            // TODO: Partial Result Progress
+            // Partial Result Progress, of a request which LSP4IJ sent with a partial result token (#2244)
             // https://microsoft.github.io/language-server-protocol/specifications/specification-current/#partialResults
+            var consumer = partialResults.get(getToken(params.getToken()));
+            if (consumer != null) {
+                consumer.accept(value.getRight());
+            }
             return;
         }
 
@@ -220,6 +227,28 @@ public class LSPProgressManager implements Disposable {
                 progress.decrementBeginCount();
             }
         }
+    }
+
+    /**
+     * Gives the partial results that the language server reports on the given partial result token of a request, with
+     * {@code $/progress}, to the given consumer, until {@link #unregisterPartialResults(String)}. The consumer gets the
+     * value of each notification as the JSON-RPC message has it, in the order of the notifications, and before the
+     * answer to the request.
+     *
+     * @param token    the partial result token of the request.
+     * @param consumer the consumer of the partial results.
+     */
+    public void registerPartialResults(@NotNull String token, @NotNull Consumer<Object> consumer) {
+        partialResults.put(token, consumer);
+    }
+
+    /**
+     * Stops giving the partial results of the given token to its consumer.
+     *
+     * @param token the partial result token of the request.
+     */
+    public void unregisterPartialResults(@NotNull String token) {
+        partialResults.remove(token);
     }
 
     @NotNull

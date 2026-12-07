@@ -38,5 +38,18 @@
         }
       }
     }
+  },
+  "start": {
+    "checkRuntime": {
+      "name": "Check that Node.js runs where vscode-js-debug starts",
+      "runtime": "Node.js",
+      "url": "https://nodejs.org/",
+      "program": ["node", "nodejs"],
+      "command": "\"${runtime.program}\" --version",
+      "versionManagers": {
+        "mise": "node",
+        "asdf": "nodejs"
+      }
+    }
   }
 }

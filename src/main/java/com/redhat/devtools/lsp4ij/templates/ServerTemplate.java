@@ -14,8 +14,10 @@ import com.intellij.execution.configuration.EnvironmentVariablesData;
 import com.intellij.lang.Language;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.SystemInfo;
+import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.redhat.devtools.lsp4ij.LSPIJUtils;
+import com.redhat.devtools.lsp4ij.internal.MinLsp4ijVersion;
 import com.redhat.devtools.lsp4ij.server.definition.ServerFileNamePatternMapping;
 import com.redhat.devtools.lsp4ij.server.definition.ServerFileTypeMapping;
 import com.redhat.devtools.lsp4ij.server.definition.ServerLanguageMapping;
@@ -80,6 +82,7 @@ public abstract class ServerTemplate {
     private List<ServerMappingSettings> languageMappings;
 
     private String installerConfiguration;
+    private @Nullable String minLsp4ijVersion;
     private List<ServerMapping> serverMappings;
     private boolean dev;
 
@@ -180,6 +183,38 @@ public abstract class ServerTemplate {
             this.fileTypeMappings = new ArrayList<>();
         }
         this.fileTypeMappings.add(s);
+    }
+
+    // ---------- Minimum version of LSP4IJ (#2090)
+
+    /**
+     * Returns the minimum version of LSP4IJ that the {@code template.json} says, {@code minLsp4ijVersion}, or null when
+     * it says none.
+     *
+     * @return the minimum version of LSP4IJ of the template, or null.
+     */
+    public @Nullable String getMinLsp4ijVersion() {
+        return minLsp4ijVersion;
+    }
+
+    public void setMinLsp4ijVersion(@Nullable String minLsp4ijVersion) {
+        this.minLsp4ijVersion = minLsp4ijVersion;
+    }
+
+    /**
+     * Returns the message which refuses the template when the running LSP4IJ is older than the minimum version that
+     * its {@code template.json} or its {@code installer.json} says, as it would misread what it doesn't know, or null
+     * otherwise, as for a template without a minimum (#2090).
+     *
+     * @return the message which refuses the template, or null.
+     */
+    public @Nullable String checkMinLsp4ijVersion() {
+        String template = name != null ? "the template \"" + name + "\"" : "this template";
+        String refusal = MinLsp4ijVersion.check(minLsp4ijVersion, StringUtil.capitalize(template));
+        if (refusal != null) {
+            return refusal;
+        }
+        return MinLsp4ijVersion.check(MinLsp4ijVersion.read(installerConfiguration), "The installer of " + template);
     }
 
     // ---------- Commons Methods for installation

@@ -12,8 +12,10 @@ package com.redhat.devtools.lsp4ij.installation.definition;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 import com.redhat.devtools.lsp4ij.JSONUtils;
+import com.redhat.devtools.lsp4ij.internal.MinLsp4ijVersion;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -31,6 +33,8 @@ public class InstallerTaskRegistry {
     private static final @NotNull String INSTALLER_PROPERTIES_JSON_PROPERTY = "properties";
     private static final @NotNull String INSTALLER_CHECK_JSON_PROPERTY = "check";
     private static final @NotNull String INSTALLER_RUN_JSON_PROPERTY = "run";
+    private static final @NotNull String INSTALLER_START_JSON_PROPERTY = "start";
+    private static final @NotNull String INSTALLER_SCOPE_JSON_PROPERTY = "scope";
     private static final @NotNull String TASK_REF_JSON_PROPERTY = "ref";
 
 
@@ -57,9 +61,18 @@ public class InstallerTaskRegistry {
         String name = JSONUtils.getString(json, INSTALLER_NAME_JSON_PROPERTY);
         boolean executeOnStartServer = JSONUtils.getBoolean(json, INSTALLER_EXECUTE_ON_START_SERVER_JSON_PROPERTY);
         ServerInstallerDescriptor serverInstallerDescriptor = new ServerInstallerDescriptor(name != null ? name : "Untitled", executeOnStartServer,this);
+        // The minimum version of LSP4IJ, which an older LSP4IJ refuses the installer for (#2090)
+        serverInstallerDescriptor.setMinLsp4ijVersion(MinLsp4ijVersion.read(json));
+        // Whether the installer installs into the user's environment outside LSP4IJ, which LSP4IJ asks before (#1958). A
+        // scope which isn't a string, as ["global"], is one which LSP4IJ doesn't know: it asks
+        var scope = json.get(INSTALLER_SCOPE_JSON_PROPERTY);
+        serverInstallerDescriptor.setScope(ServerInstallerDescriptor.Scope.of(scope == null || scope.isJsonNull()
+                ? null
+                : scope.isJsonPrimitive() && scope.getAsJsonPrimitive().isString() ? scope.getAsString() : ""));
         loadProperties(json, serverInstallerDescriptor);
         loadTask(json, INSTALLER_CHECK_JSON_PROPERTY, serverInstallerDescriptor);
         loadTask(json, INSTALLER_RUN_JSON_PROPERTY, serverInstallerDescriptor);
+        loadTask(json, INSTALLER_START_JSON_PROPERTY, serverInstallerDescriptor);
         return serverInstallerDescriptor;
     }
 
@@ -87,13 +100,25 @@ public class InstallerTaskRegistry {
         }
     }
 
+    /**
+     * Returns the JSON object of the given installer, or throws an {@link IllegalArgumentException} which says what is
+     * wrong with it, which the "Installer" tab shows (#2480).
+     */
     private JsonObject loadJson(@NotNull String installerConfigurationContent) {
-        JsonElement installerConfiguration = JsonParser.parseReader(new StringReader(installerConfigurationContent));
+        if (installerConfigurationContent.isBlank()) {
+            throw new IllegalArgumentException("The installer configuration is empty.");
+        }
+        JsonElement installerConfiguration;
+        try {
+            installerConfiguration = JsonParser.parseReader(new StringReader(installerConfigurationContent));
+        } catch (JsonParseException e) {
+            throw new IllegalArgumentException("The installer configuration isn't valid JSON: "
+                    + (e.getCause() != null && e.getCause().getMessage() != null ? e.getCause().getMessage() : e.getMessage()), e);
+        }
         if (installerConfiguration.isJsonObject()) {
             return installerConfiguration.getAsJsonObject();
-        } else {
-            throw new RuntimeException("Invalid Json object");
         }
+        throw new IllegalArgumentException("The installer configuration isn't a JSON object.");
     }
 
     private void loadTask(@NotNull JsonObject json,
@@ -109,10 +134,10 @@ public class InstallerTaskRegistry {
                 installerTask = loadTask(taskObject, serverInstallerDescriptor);
             }
             if (installerTask != null) {
-                if (INSTALLER_RUN_JSON_PROPERTY.equals(name)) {
-                    serverInstallerDescriptor.setRun(installerTask);
-                } else {
-                    serverInstallerDescriptor.setCheck(installerTask);
+                switch (name) {
+                    case INSTALLER_RUN_JSON_PROPERTY -> serverInstallerDescriptor.setRun(installerTask);
+                    case INSTALLER_START_JSON_PROPERTY -> serverInstallerDescriptor.setStart(installerTask);
+                    default -> serverInstallerDescriptor.setCheck(installerTask);
                 }
             }
         }

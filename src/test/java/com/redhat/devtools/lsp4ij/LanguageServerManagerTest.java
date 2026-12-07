@@ -10,6 +10,9 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij;
 
+import com.intellij.openapi.application.ReadAction;
+import com.intellij.openapi.command.WriteCommandAction;
+import com.intellij.openapi.fileEditor.FileDocumentManager;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.UsefulTestCase;
 import com.intellij.testFramework.fixtures.IdeaProjectTestFixture;
@@ -20,8 +23,11 @@ import com.redhat.devtools.lsp4ij.fixtures.LSPTestFixtureFactory;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServer;
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServerDefinition;
+import org.eclipse.lsp4j.DidOpenTextDocumentParams;
 
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Test for {@link LanguageServerManager}.
@@ -71,6 +77,100 @@ public class LanguageServerManagerTest extends UsefulTestCase {
         manager.start(serverDefinition.getId(), forceStartOptions);
         asserServerStatus(ServerStatus.started, manager, serverDefinition);
         assertTrue(serverDefinition.isEnabled(myFixture.getProject()));
+    }
+
+    public void testTheStartedLanguageServersStartNone() {
+        var manager = LanguageServerManager.getInstance(myFixture.getProject());
+
+        assertEmpty(manager.getStartedLanguageServers(serverDefinition.getId()));
+
+        // Neither created nor started, so it has no process
+        assertEmpty(languageServersOf(serverDefinition));
+        assertEquals(ServerStatus.none, manager.getServerStatus(serverDefinition.getId()));
+    }
+
+    public void testTheStartedLanguageServerIsTheOneThatRuns() {
+        var manager = LanguageServerManager.getInstance(myFixture.getProject());
+        manager.start(serverDefinition.getId(), new LanguageServerManager.StartOptions().setForceStart(true));
+        asserServerStatus(ServerStatus.started, manager, serverDefinition);
+
+        var servers = manager.getStartedLanguageServers(serverDefinition.getId());
+
+        assertSize(1, servers);
+        assertEquals(languageServersOf(serverDefinition), List.of(servers.get(0).getServerWrapper()));
+        assertNotNull(servers.get(0).getServer());
+        assertSame(servers.get(0).getServerWrapper().getLanguageServer(), servers.get(0).getServer());
+    }
+
+    public void testAStoppedLanguageServerIsNotStarted() {
+        var manager = LanguageServerManager.getInstance(myFixture.getProject());
+        manager.start(serverDefinition.getId(), new LanguageServerManager.StartOptions().setForceStart(true));
+        asserServerStatus(ServerStatus.started, manager, serverDefinition);
+        assertSize(1, manager.getStartedLanguageServers(serverDefinition.getId()));
+        manager.stop(serverDefinition.getId(), new LanguageServerManager.StopOptions().setWillDisable(false));
+        asserServerStatus(ServerStatus.stopped, manager, serverDefinition);
+
+        assertEmpty(manager.getStartedLanguageServers(serverDefinition.getId()));
+
+        // Not started again
+        assertEquals(ServerStatus.stopped, manager.getServerStatus(serverDefinition.getId()));
+    }
+
+    public void testAnUnknownIdHasNoStartedLanguageServer() {
+        var manager = LanguageServerManager.getInstance(myFixture.getProject());
+        // Another language server runs
+        manager.start(serverDefinition.getId(), new LanguageServerManager.StartOptions().setForceStart(true));
+        asserServerStatus(ServerStatus.started, manager, serverDefinition);
+
+        assertEmpty(manager.getStartedLanguageServers("unknown-language-server"));
+    }
+
+    public void testTheLanguageServersOfAFileHaveItConnectedWithItsUnsavedText() throws Exception {
+        var project = myFixture.getProject();
+        // No editor shows the file
+        var file = myFixture.addFileToProject("unsaved.foo", "saved");
+        var document = FileDocumentManager.getInstance().getDocument(file.getVirtualFile());
+        WriteCommandAction.runWriteCommandAction(project, () -> document.setText("unsaved"));
+        var opened = new CompletableFuture<DidOpenTextDocumentParams>();
+        MockLanguageServer.INSTANCE.getTextDocumentService().setDidOpenCallback(opened,
+                params -> params.getTextDocument().getUri().endsWith("/unsaved.foo"));
+
+        var servers = ReadAction.compute(() -> LanguageServerManager.getInstance(project)
+                .getLanguageServers(file, null, null)).get(10, TimeUnit.SECONDS);
+
+        assertSize(1, servers);
+        assertEquals(languageServersOf(serverDefinition), List.of(servers.get(0).getServerWrapper()));
+        assertNotNull("the file must be connected", servers.get(0).getOpenedDocument(file.getVirtualFile()));
+        assertEquals("unsaved", opened.get(10, TimeUnit.SECONDS).getTextDocument().getText());
+    }
+
+    public void testALanguageServerThatTheFilterBeforeItsStartRejectsIsNotStarted() throws Exception {
+        var project = myFixture.getProject();
+        var file = myFixture.addFileToProject("rejected.foo", "");
+
+        var servers = ReadAction.compute(() -> LanguageServerManager.getInstance(project)
+                .getLanguageServers(file, clientFeatures -> false, null)).get(10, TimeUnit.SECONDS);
+
+        assertEmpty(servers);
+        assertEmpty(languageServersOf(serverDefinition));
+    }
+
+    public void testALanguageServerThatTheFilterAfterItsStartRejectsIsStartedButNotGiven() throws Exception {
+        var project = myFixture.getProject();
+        var file = myFixture.addFileToProject("rejected.foo", "");
+
+        var servers = ReadAction.compute(() -> LanguageServerManager.getInstance(project)
+                .getLanguageServers(file, null, clientFeatures -> false)).get(10, TimeUnit.SECONDS);
+
+        assertEmpty(servers);
+        asserServerStatus(ServerStatus.started, LanguageServerManager.getInstance(project), serverDefinition);
+    }
+
+    private List<LanguageServerWrapper> languageServersOf(MockLanguageServerDefinition serverDefinition) {
+        return LanguageServiceAccessor.getInstance(myFixture.getProject()).getStartedServers()
+                .stream()
+                .filter(server -> server.getServerDefinition() == serverDefinition)
+                .toList();
     }
 
     /**

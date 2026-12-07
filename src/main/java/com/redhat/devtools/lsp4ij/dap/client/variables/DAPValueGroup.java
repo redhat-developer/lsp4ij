@@ -78,7 +78,8 @@ public class DAPValueGroup extends XValueGroup {
         } else {
             XValueChildrenList children = new XValueChildrenList();
             for (Variable variable : variables) {
-                children.add(variable.getName(), new DAPValue(stackFrame, variable, getParentVariablesReference()));
+                children.add(variable.getName(),
+                        new DAPValue(stackFrame, variable, getParentVariablesReference(), List.of(getName())));
             }
             node.addChildren(children, true);
         }

@@ -1,10 +1,23 @@
 {
   "id": "luau-lsp",
   "name": "Luau Language Server",
+  "minLsp4ijVersion": "0.30.3",
   "programArgs": {
-    "windows": "\"$USER_HOME$/.lsp4ij/lsp/luau-lsp/luau-lsp.exe\" lsp",
-    "default": "\"$USER_HOME$/.lsp4ij/lsp/luau-lsp/luau-lsp\" lsp"
+    "windows": "\"$USER_HOME$/.lsp4ij/lsp/luau-lsp/luau-lsp.exe\" lsp \"--definitions=${input:definitions}\" \"--docs=${input:docs}\"",
+    "default": "\"$USER_HOME$/.lsp4ij/lsp/luau-lsp/luau-lsp\" lsp \"--definitions=${input:definitions}\" \"--docs=${input:docs}\""
   },
+  "inputs": [
+    {
+      "id": "definitions",
+      "description": "Path to a type definitions file, such as globalTypes.d.luau",
+      "optional": true
+    },
+    {
+      "id": "docs",
+      "description": "Path to a documentation file, such as en-us.json",
+      "optional": true
+    }
+  ],
   "expandConfiguration": true,
   "fileTypeMappings": [
     {

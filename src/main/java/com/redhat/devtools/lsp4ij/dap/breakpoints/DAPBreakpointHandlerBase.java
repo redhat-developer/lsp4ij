@@ -157,12 +157,23 @@ public abstract class DAPBreakpointHandlerBase<B extends XBreakpoint<?>> extends
      * As a DAP logpoint, the debug adapter logs them without stopping, with the expression in braces to be
      * interpolated. A debug adapter which doesn't support logpoints ignores the message and stops: the client then
      * evaluates the expression, logs and resumes.
+     * <p>
+     * A breakpoint which logs what a logpoint can't is not sent as a logpoint: the debug adapter stops, and IntelliJ
+     * logs and resumes. That is a breakpoint which logs its stack trace, as a logpoint never stops, and one whose
+     * "Evaluate and log" expression contains braces, as DAP interpolates the text in braces and defines no escaping.
      *
      * @param breakpoint the IntelliJ breakpoint.
      * @return the DAP log message of a breakpoint which doesn't suspend, and null otherwise.
      */
     static @Nullable String getLogMessage(@NotNull XBreakpoint<?> breakpoint) {
-        if (breakpoint.getSuspendPolicy() != SuspendPolicy.NONE) {
+        if (breakpoint.getSuspendPolicy() != SuspendPolicy.NONE || breakpoint.isLogStack()) {
+            return null;
+        }
+        XExpression logExpression = breakpoint.getLogExpressionObject();
+        String expression = logExpression != null && StringUtils.isNotBlank(logExpression.getExpression())
+                ? logExpression.getExpression()
+                : null;
+        if (expression != null && (expression.indexOf('{') != -1 || expression.indexOf('}') != -1)) {
             return null;
         }
         List<String> parts = new ArrayList<>();
@@ -170,11 +181,22 @@ public abstract class DAPBreakpointHandlerBase<B extends XBreakpoint<?>> extends
         if (breakpoint.isLogMessage() && sourcePosition != null) {
             parts.add("Breakpoint reached at " + sourcePosition.getFile().getName() + ":" + getLineNumber(sourcePosition));
         }
-        XExpression logExpression = breakpoint.getLogExpressionObject();
-        if (logExpression != null && StringUtils.isNotBlank(logExpression.getExpression())) {
-            parts.add("{" + logExpression.getExpression() + "}");
+        if (expression != null) {
+            parts.add("{" + expression + "}");
         }
         return parts.isEmpty() ? null : String.join("\n", parts);
+    }
+
+    /**
+     * Returns true if the given breakpoint is sent as a logpoint, which a debug adapter that supports logpoints logs
+     * without stopping: a breakpoint which doesn't suspend, logs a message or the value of an expression, and logs
+     * nothing that a logpoint can't (see {@link #getLogMessage}).
+     *
+     * @param breakpoint the IntelliJ breakpoint.
+     * @return true if the breakpoint is sent as a logpoint, and false otherwise.
+     */
+    public static boolean isSentAsLogpoint(@NotNull XBreakpoint<?> breakpoint) {
+        return getLogMessage(breakpoint) != null;
     }
 
     private static @NotNull Source toDAPSource(@NotNull XSourcePosition sourcePosition) {
@@ -496,7 +518,8 @@ public abstract class DAPBreakpointHandlerBase<B extends XBreakpoint<?>> extends
      * 'setBreakpoints' response or a 'changed' breakpoint event, and by its IntelliJ line while it reported none: a
      * debug adapter can move a breakpoint to another line, as debugpy moves a breakpoint on a blank line or a comment
      * to the line before. A breakpoint which it moved away from the line is not returned. When several breakpoints
-     * are on the line, one which was not moved is returned first.
+     * are on the line, one which suspends is returned first, as the program stopped where it suspends (#2426), and
+     * then in the order of {@link #findBreakpoints(IDebugProtocolServer, StackFrame)}.
      *
      * @param debugProtocolServer the DAP server which stopped, or null to compare by the line which any DAP server
      *                            reported.
@@ -506,18 +529,37 @@ public abstract class DAPBreakpointHandlerBase<B extends XBreakpoint<?>> extends
     @Nullable
     public B findBreakpoint(@Nullable IDebugProtocolServer debugProtocolServer,
                             @NotNull StackFrame stackFrame) {
+        List<B> onLine = findBreakpoints(debugProtocolServer, stackFrame);
+        return onLine.stream()
+                .filter(breakpoint -> breakpoint.getSuspendPolicy() != SuspendPolicy.NONE)
+                .findFirst()
+                .orElse(onLine.isEmpty() ? null : onLine.get(0));
+    }
+
+    /**
+     * Returns the IntelliJ breakpoints on the line of the given DAP stack frame, as the given DAP server installed
+     * them, compared by line as {@link #findBreakpoint(IDebugProtocolServer, StackFrame)} does: the one on the location
+     * where the program stopped first (#2110), then those on the whole line, those on another location of the line,
+     * and those which the DAP server moved to the line.
+     *
+     * @param debugProtocolServer the DAP server which stopped, or null to compare by the line which any DAP server
+     *                            reported.
+     * @param stackFrame          the DAP stack frame.
+     * @return the IntelliJ breakpoints on the line of the given DAP stack frame, in that order.
+     */
+    public @NotNull List<B> findBreakpoints(@Nullable IDebugProtocolServer debugProtocolServer,
+                                            @NotNull StackFrame stackFrame) {
         Source source = stackFrame.getSource();
         Path filePath = source != null ? getValidFilePath(source) : null;
         if (filePath == null) {
-            return null;
+            return List.of();
         }
         int lineNumber = stackFrame.getLine();
         Set<LineLocation> dapBreakpointLines = getDAPBreakpointLines();
-        B movedBreakpoint = null;
-        // A breakpoint on the whole line, and one on another location of the line, returned in that order when none is
-        // at the column of the frame
-        B wholeLineBreakpoint = null;
-        B lineBreakpoint = null;
+        List<B> atColumn = new ArrayList<>();
+        List<B> wholeLine = new ArrayList<>();
+        List<B> otherColumn = new ArrayList<>();
+        List<B> moved = new ArrayList<>();
         for (B breakpoint : breakpoints) {
             XSourcePosition breakpointPosition = breakpoint.getSourcePosition();
             if (breakpointPosition == null || isShadowed(breakpoint, dapBreakpointLines)
@@ -529,25 +571,23 @@ public abstract class DAPBreakpointHandlerBase<B extends XBreakpoint<?>> extends
             Collection<Integer> installedLines = getBreakpointLines(debugProtocolServer, breakpoint);
             boolean onInstalledLine = installedLines.isEmpty() || installedLines.contains(lineNumber);
             if (onIntelliJLine && onInstalledLine) {
-                // Of the breakpoints on the line, the one on the location where the program stopped (#2110), whatever
-                // the order of the breakpoints
                 int column = getColumn(breakpoint);
                 if (column > 0 && column == stackFrame.getColumn()) {
-                    return breakpoint;
+                    atColumn.add(breakpoint);
+                } else if (column == 0) {
+                    wholeLine.add(breakpoint);
+                } else {
+                    otherColumn.add(breakpoint);
                 }
-                if (column == 0 && wholeLineBreakpoint == null) {
-                    wholeLineBreakpoint = breakpoint;
-                } else if (column > 0 && lineBreakpoint == null) {
-                    lineBreakpoint = breakpoint;
-                }
-            } else if (!installedLines.isEmpty() && installedLines.contains(lineNumber) && movedBreakpoint == null) {
-                movedBreakpoint = breakpoint;
+            } else if (!installedLines.isEmpty() && installedLines.contains(lineNumber)) {
+                moved.add(breakpoint);
             }
         }
-        if (wholeLineBreakpoint != null) {
-            return wholeLineBreakpoint;
-        }
-        return lineBreakpoint != null ? lineBreakpoint : movedBreakpoint;
+        List<B> onLine = new ArrayList<>(atColumn);
+        onLine.addAll(wholeLine);
+        onLine.addAll(otherColumn);
+        onLine.addAll(moved);
+        return onLine;
     }
 
     /**

@@ -24,7 +24,9 @@ if __name__ == "__main__":
    `debugpy package` for the Python that the template's check and launch command use, before you start your program
    with debugpy as [below](#configure-the-python-file-to-rundebug-with-attach). The installer of the template runs this
    command too when debugpy is missing, but only when a debug session starts, which is after you started your program
-   with debugpy. It needs `python3` (`python` on Windows) on the PATH of your IDE.
+   with debugpy, and once you choose **Install** when LSP4IJ asks, as it installs debugpy into your Python (see
+   [Installers which install outside LSP4IJ](../../Installer.md#installers-which-install-outside-lsp4ij)). It needs
+   `python3` (`python` on Windows) on the PATH of your IDE.
 
 3. Create a test file named `test.py` with a simple Python script that includes a `main()` function printing `"hello world"`
 
@@ -68,7 +70,7 @@ you need to select `Trace` with `verbose`.
 
 ## Configure file mappings
 
-To allows settings breakpoints to Python files, you need configure mappings in the `Mappings` tab.
+To set breakpoints in Python files and debug them from the editor, you need to configure mappings in the `Mappings` tab.
 As you have selected `Python - Debugpy` server, it will automatically populate the file mappings like this:
 
 ![File mappings](../images/python-debugpy/file_mappings.png)

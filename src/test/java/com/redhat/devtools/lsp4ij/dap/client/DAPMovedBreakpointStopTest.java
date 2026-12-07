@@ -9,6 +9,7 @@ import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.testFramework.HeavyPlatformTestCase;
 import com.intellij.xdebugger.XDebugSession;
 import com.intellij.xdebugger.XDebuggerManager;
+import com.intellij.xdebugger.breakpoints.SuspendPolicy;
 import com.intellij.xdebugger.breakpoints.XBreakpoint;
 import com.intellij.xdebugger.breakpoints.XLineBreakpoint;
 import com.redhat.devtools.lsp4ij.dap.breakpoints.DAPBreakpointHandlerBase;
@@ -22,8 +23,10 @@ import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Function;
 
 /**
@@ -41,6 +44,9 @@ public class DAPMovedBreakpointStopTest extends HeavyPlatformTestCase {
                 for i in range(3):
                     total += i
             """;
+
+    /** The breakpoints which the session was told are invalid. */
+    private final List<Object> invalidBreakpoints = new CopyOnWriteArrayList<>();
 
     private Path dir;
     private VirtualFile file;
@@ -220,6 +226,65 @@ public class DAPMovedBreakpointStopTest extends HeavyPlatformTestCase {
         }
     }
 
+    /** Line 2 only logs, and the suspending breakpoint of line 3 is moved to line 2: the stop is at the latter. */
+    public void testSuspendingBreakpointWinsOverALoggingOneWhichWasNotMoved() throws Exception {
+        assertSuspendingBreakpointWins(2, 3, true);
+    }
+
+    /** Both are moved to line 2, the logging one first in the list. */
+    public void testSuspendingBreakpointWinsWhenBothWereMoved() throws Exception {
+        assertSuspendingBreakpointWins(3, 4, true);
+    }
+
+    /** As above in the other order, which passes today: the result depends on the order. */
+    public void testSuspendingBreakpointWinsWhenBothWereMovedInTheOtherOrder() throws Exception {
+        assertSuspendingBreakpointWins(3, 4, false);
+    }
+
+    private void assertSuspendingBreakpointWins(int loggingLine, int suspendingLine, boolean loggingFirst) throws Exception {
+        var logging = breakpoint(loggingLine);
+        logging.setSuspendPolicy(SuspendPolicy.NONE);
+        var suspending = breakpoint(suspendingLine);
+        var handler = handler();
+        try {
+            handler.registerBreakpoint(loggingFirst ? logging : suspending);
+            handler.registerBreakpoint(loggingFirst ? suspending : logging);
+            var server = server(lines -> 2);
+            handler.initialize(server, new Capabilities()).join();
+
+            assertSame(suspending, stopBreakpoint(handler, server, frame(2)));
+        } finally {
+            handler.dispose();
+        }
+    }
+
+    /** The debug adapter gives two breakpoints the same id: a 'changed' event with that id updates both. */
+    public void testChangedBreakpointEventUpdatesEachBreakpointWithTheId() throws Exception {
+        var handler = handler();
+        try {
+            handler.registerBreakpoint(breakpoint(2));
+            handler.registerBreakpoint(breakpoint(5));
+            var server = serverAnswering(arguments -> {
+                var response = new SetBreakpointsResponse();
+                response.setBreakpoints(Arrays.stream(arguments.getBreakpoints())
+                        .map(sourceBreakpoint -> response(sourceBreakpoint.getLine()).getBreakpoints()[0])
+                        .toArray(Breakpoint[]::new));
+                return CompletableFuture.completedFuture(response);
+            });
+            handler.initialize(server, new Capabilities()).join();
+            invalidBreakpoints.clear();
+
+            // The id which response() gives each breakpoint
+            var changed = new Breakpoint();
+            changed.setId(3);
+            changed.setVerified(false);
+            handler.updateBreakpoint(server, changed, null);
+            assertEquals(2, invalidBreakpoints.size());
+        } finally {
+            handler.dispose();
+        }
+    }
+
     // Line numbers are 1-based, as in DAP
     private XLineBreakpoint<DAPBreakpointProperties> breakpoint(int line) {
         return WriteAction.compute(() -> XDebuggerManager.getInstance(getProject()).getBreakpointManager()
@@ -325,7 +390,12 @@ public class DAPMovedBreakpointStopTest extends HeavyPlatformTestCase {
                 return true;
             }
         };
-        var session = (XDebugSession) Proxy.newProxyInstance(XDebugSession.class.getClassLoader(), new Class<?>[]{XDebugSession.class}, (p, m, a) -> null);
+        var session = (XDebugSession) Proxy.newProxyInstance(XDebugSession.class.getClassLoader(), new Class<?>[]{XDebugSession.class}, (p, m, a) -> {
+            if (m.getName().equals("setBreakpointInvalid")) {
+                invalidBreakpoints.add(a[0]);
+            }
+            return null;
+        });
         return new DAPBreakpointHandlerBase<>(DAPBreakpointType.class, session, descriptor, getProject()) {
         };
     }

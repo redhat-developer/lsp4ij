@@ -21,8 +21,10 @@ these files, of which only `template.json` is required. LSP4IJ ignores any other
 * `workspaceFolderSettings.json`: the JSON of the
   [`Workspace Folders` tab](./UserDefinedLanguageServer.md#workspace-folders-tab). LSP4IJ reads it with the template,
   and the New Language Server dialog gives it to the language server that it creates.
-* `README.md`: the instructions of the template, which the help button of the New Language Server dialog opens. The
-  dialog shows that button only for a template with a `README.md`.
+* `README.md` (optional): the instructions of a template imported from a folder, which the help button of the New
+  Language Server dialog shows. The dialog shows that button only for a template with a `README.md`. A bundled template
+  has none: its instructions are its page under `docs/user-defined-ls`, which the dialog links as
+  `Read the instructions`, see [`url`](#fields).
 
 ## How to Contribute a User-Defined Language Server Template
 
@@ -44,6 +46,10 @@ and want to share it with others, you can contribute it to the official template
 3. **Write the Documentation**  
    Provide documentation for your language server in the [`/docs/user-defined-ls`](https://github.com/redhat-developer/lsp4ij/tree/main/docs/user-defined-ls) folder.
   - Use existing docs as reference, for instance: [`/docs/user-defined-ls/typescript-language-server`](https://github.com/redhat-developer/lsp4ij/tree/main/docs/user-defined-ls/typescript-language-server.md).
+  - Name the page after the `id` of the template, or set the [`url`](#fields) of `template.json` to it: the
+    `Read the instructions` link of the New Language Server dialog opens it.
+  - This page is the only place of the instructions of a bundled template: if your template folder has a `README.md`,
+    move its content to the page, and leave the `README.md` out of the template folder.
 
 4. **Reference it**  
    Add your language server in the [`Default template`](https://github.com/redhat-developer/lsp4ij/blob/main/docs/UserDefinedLanguageServer.md#default-template).
@@ -52,7 +58,8 @@ and want to share it with others, you can contribute it to the official template
 
 - [ ] `template.json` contains a unique `id` and correct `programArgs`
 - [ ] Template is placed under `/templates/lsp/<your-language-server-name>`
-- [ ] Documentation is placed under `/docs/user-defined-ls/<your-language-server-name>.md`
+- [ ] Documentation is placed under `/docs/user-defined-ls/<your-language-server-name>.md`, named after the `id` of the template or set as its `url`
+- [ ] The template folder has no `README.md`: its instructions are its documentation page only
 - [ ] Template is listed in the [Default template](https://github.com/redhat-developer/lsp4ij/blob/main/docs/UserDefinedLanguageServer.md#default-template)
 - [ ] Pull Request includes only relevant files and follows the structure of existing examples
  
@@ -62,6 +69,7 @@ The template descriptor (`template.json`) is a JSON file used to define:
 
 * the server ID and name
 * the command to start the server
+* the inputs of the command, which the user or the installer fills in (optional)
 * the socket of a language server which doesn't talk LSP over its standard input and output (optional)
 * the transports which the language server supports (optional)
 * the file type mappings
@@ -76,7 +84,7 @@ All its fields are listed in [Fields](#fields).
   "name": "TypeScript Language Server",
   "programArgs": {
     "default": "typescript-language-server --stdio",
-    "windows": "cmd /C typescript-language-server.cmd --stdio"
+    "windows": "typescript-language-server.cmd --stdio"
   },
   "transports": [
     {
@@ -129,6 +137,7 @@ This language server talks LSP over its standard input and output only, so the t
 | `url`                 | the page of the instructions, which the `Server` tab links as `Read the instructions`                                                                                                                                                                                  | `https://github.com/redhat-developer/lsp4ij/tree/main/docs/user-defined-ls/<id>.md`                            |
 | `dev`                 | `true` lists the template only when the IDE runs with `idea.plugin.in.sandbox.mode`, as `runIde` does                                                                                                                                                                  | `false`                                                                                                        |
 | `programArgs`         | the command which starts the language server, by OS, see [Command](#command). Required.                                                                                                                                                                                | none                                                                                                           |
+| `inputs`              | the values which the command takes as `${input:id}`, which the user or the installer fills in, see [Inputs](#inputs)                                                                                                                                                   | none                                                                                                           |
 | `workingDir`          | the working directory, which the New Language Server dialog gives the language server it creates. An [exported](./UserDefinedLanguageServer.md#exporting-templates) language server writes it.                                                                         | none: the language server runs in the project's directory, or in the root of each instance                    |
 | `env`                 | the environment variables of the `Server` tab: `variables`, an object of names and values, and `includeSystemEnvironmentVariables`, `true` to pass the IDE's environment variables too                                                                                 | without `env`, no variables, and the IDE's are passed; `includeSystemEnvironmentVariables` is `false` when `env` doesn't set it |
 | `fileTypeMappings`    | the files of the language server: each entry has a `fileType`, with the `name` of an IntelliJ file type, file name `patterns`, or both, and the `languageId` of the files                                                                                              | none                                                                                                           |
@@ -138,6 +147,7 @@ This language server talks LSP over its standard input and output only, so the t
 | `expandConfiguration` | `true` checks `Expand JSON when configuration is sent to the server`: a name with dots in the `Configuration`, as `"css.validate": true`, is sent as nested objects, `{"css": {"validate": true}}`                                                                      | `false`                                                                                                        |
 | `disablePromotionFor` | plugin ids: while one of these plugins is installed, the banner which suggests the template for a file it supports doesn't show, as the Clojure LSP template does for `com.github.clojure-lsp`                                                                         | none                                                                                                           |
 | `promotable`          | `false`: the banner which suggests templates for a file never suggests this one, as for the discontinued erlang-ls. The New Language Server dialog still lists it. LSP4IJ 0.30.1 and earlier don't know the field, and still suggest it                                 | `true`                                                                                                         |
+| `minLsp4ijVersion`    | the earliest version of LSP4IJ which reads the template, as `"0.31.0"`: an earlier LSP4IJ, from 0.30.3 on, neither imports it nor creates a language server from it. See [A minimum version of LSP4IJ](./Installer.md#a-minimum-version-of-lsp4ij)                     | none: every version reads the template                                                                         |
 
 A `fileType` with both a `name` and `patterns` gives two mappings, one for the file type and one for the patterns,
 with the same `languageId`. The banner shows only in a file which IntelliJ opens as plain text, with TextMate, or with a
@@ -162,9 +172,75 @@ directory with a space:
 }
 ```
 
+The split has no other rule, so a command can't express everything that a shell can:
+
+* There is no escape: a `"` can't be part of an argument, also not as `\"`. `foo "a\"b"` gives `foo` and `a\b`, and
+  `sh -c "node \"/a b/x.js\""` doesn't give `sh` the command `node "/a b/x.js"`.
+* Single quotes are kept as they are, and don't keep spaces: `node '/a b/x.js'` gives `node`, `'/a` and `b/x.js'`.
+* An argument loses the spaces at its start and end, and an empty one, as `""`, is left out: `foo --prefix ""` gives
+  `foo` and `--prefix`.
+
+The `command` of an installer's [`exec`](./Installer.md#task-exec) task can also be an array of its arguments, which
+has none of these limits.
+
 Don't start the command with `sh -c` or `cmd /c` unless it needs shell syntax, see
 [Environment variables](./UserDefinedLanguageServer.md#environment-variables). The command can also take the
-placeholders `${instanceRoot}` and `${port}`, see [Macro syntax](./UserDefinedLanguageServer.md#macro-syntax).
+placeholders `${instanceRoot}` and `${port}`, see [Macro syntax](./UserDefinedLanguageServer.md#macro-syntax), and the
+[inputs](#inputs) of the template, as `${input:id}`.
+
+#### Inputs
+
+**Since LSP4IJ 0.30.3.** A value of the command which only the user knows, as the path of a file of their project, or
+which the installer sets, as the path of the JAR that it downloaded, is an input. The template declares it once in
+`inputs`, and the command takes it as `${input:id}`, as VS Code's
+[input variables](https://code.visualstudio.com/docs/reference/variables-reference#_input-variables) do:
+
+```json
+{
+  "programArgs": {
+    "default": "java -jar \"${input:installpath}\" \"--definitions=${input:definitions}\""
+  },
+  "inputs": [
+    { "id": "installpath", "description": "Path to the camel-lsp-server JAR", "filledBy": "installer" },
+    { "id": "definitions", "description": "Path to globalTypes.d.luau", "optional": true }
+  ]
+}
+```
+
+| Field         | Value                                                                                                                                                                  | Default              |
+|---------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------|----------------------|
+| `id`          | the id of the input, which the command takes as `${input:id}`. Required, and unique in the template                                                                    | none                 |
+| `description` | what the input is, as the `Server` tab shows it, such as `Path to globalTypes.d.luau`. Required                                                                        | none                 |
+| `optional`    | `true`: the language server starts without the input. While the input is empty, the argument which takes it is left out, as `"--definitions=${input:definitions}"`     | `false`              |
+| `filledBy`    | `installer`: the [`setInput`](./Installer.md#task-setinput) task of the installer sets the input, which the user can still change                                      | the user fills it in |
+
+The values are plain text, which can have macros, such as `$USER_HOME$`. LSP4IJ replaces each `${input:id}` with its
+value when it starts the language server, before it expands the macros of the command, and then splits the command
+into its arguments, as in [Command](#command):
+
+* An argument is the text between two spaces outside double quotes. An optional input which is empty leaves out the
+  whole argument which takes it, with its double quotes. Put an input whose value may have spaces, as a path, in
+  double quotes, so that its value stays one argument. In `sh -c "..."`, the part in double quotes is one argument, so
+  an optional input in it would leave out all of it.
+* A language server whose command takes a required input which is empty, also one that the installer sets and hasn't
+  set yet, isn't started: the notification and the LSP console say which input to fill in. The same for an
+  `${input:id}` which the language server has no input for.
+
+The `Server` tab shows the inputs in a table below the command, with what each is and its value, which the user
+edits, and the line below the command shows the command with the values. A required input which the command takes is
+an error while it is empty, `Fill in: <description>`: the New Language Server dialog keeps `OK` disabled, and the
+settings refuse `Apply`. An input which the installer sets may stay empty there: the installer fills it in when it
+runs, at the first start of the language server.
+
+What LSP4IJ can't use in `inputs` is shown as a warning in the New Language Server dialog, which says what LSP4IJ does
+instead: an input without an `id`, which is ignored, an `id` that an input before it has, a missing `description`, for
+which the id is shown, a `filledBy` other than `installer`, which leaves the input to the user, and an `${input:id}` in
+`programArgs` which the template doesn't declare.
+
+LSP4IJ 0.30.2 and earlier don't know `inputs`, and give the language server `${input:id}` as it is: a template with
+inputs needs `"minLsp4ijVersion": "0.30.3"`, see [A minimum version of LSP4IJ](./Installer.md#a-minimum-version-of-lsp4ij).
+The template of the [Luau Language Server](./user-defined-ls/luau-lsp.md) has two optional inputs, for its type
+definitions and its documentation.
 
 #### Socket
 

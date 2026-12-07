@@ -1,6 +1,7 @@
 {
   "id": "jq-lsp",
   "name": "JQ Language Server",
+  "scope": "global",
   "executeOnStartServer": false,
   "check": {
     "exec": {
@@ -15,10 +16,8 @@
       "onFail": {
         "exec": {
           "name": "Check Go runtime",
-          "command": {
-            "windows": "where go",
-            "default": "which go"
-          },
+          "command": "go version",
+          "ignoreStderr": true,
           "onSuccess": {
             "exec": {
               "name": "Trying current command",

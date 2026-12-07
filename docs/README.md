@@ -121,9 +121,10 @@ its debug adapter.
   or debug adapter is installed and installs it, with its tasks (`exec`, `download`, `initialize`, ...), and what an
   earlier version of LSP4IJ does with a task it doesn't know.
 
-A template can also have a `README.md` in its folder, under
-[`src/main/resources/templates`](https://github.com/redhat-developer/lsp4ij/tree/main/src/main/resources/templates).
-The New Language Server dialog shows it with its help icon: it isn't part of these manuals.
+A template imported from a folder can also have a `README.md` in that folder, which the New Language Server dialog
+shows with its help icon. A template bundled in
+[`src/main/resources/templates`](https://github.com/redhat-developer/lsp4ij/tree/main/src/main/resources/templates)
+has none: its instructions are its page above.
 
 ## Developing a plugin with LSP4IJ
 

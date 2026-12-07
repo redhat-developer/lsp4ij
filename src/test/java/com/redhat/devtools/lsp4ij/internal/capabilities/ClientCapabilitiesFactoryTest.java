@@ -11,6 +11,8 @@
 package com.redhat.devtools.lsp4ij.internal.capabilities;
 
 import org.eclipse.lsp4j.ClientCapabilities;
+import org.eclipse.lsp4j.CodeActionKind;
+import org.eclipse.lsp4j.CodeActionTag;
 import org.eclipse.lsp4j.CompletionItemKind;
 import org.eclipse.lsp4j.CompletionItemTag;
 import org.eclipse.lsp4j.PrepareSupportDefaultBehavior;
@@ -62,8 +64,14 @@ class ClientCapabilitiesFactoryTest {
         assertEquals(Arrays.asList(CompletionItemKind.values()), completion.getCompletionItemKind().getValueSet());
         assertEquals(25, completion.getCompletionItemKind().getValueSet().size());
         assertTrue(completion.getContextSupport());
-        assertEquals(List.of("editRange", "insertTextFormat", "insertTextMode", "data"),
+        assertEquals(List.of("editRange", "insertTextFormat", "insertTextMode", "data", "commitCharacters"),
                 completion.getCompletionList().getItemDefaults());
+        assertTrue(completion.getCompletionItem().getCommitCharactersSupport());
+    }
+
+    @Test
+    void theApplyKindOfACompletionListIsAnnounced() {
+        assertTrue(CAPABILITIES.getTextDocument().getCompletion().getCompletionList().getApplyKindSupport());
     }
 
     @Test
@@ -88,8 +96,39 @@ class ClientCapabilitiesFactoryTest {
     }
 
     @Test
+    void relativePatternsOfDocumentFiltersAreAnnounced() {
+        assertTrue(CAPABILITIES.getTextDocument().getFilters().getRelativePatternSupport());
+    }
+
+    @Test
     void theResolveOfTheCommandOfACodeLensIsAnnounced() {
         assertEquals(List.of("command"),
                 CAPABILITIES.getTextDocument().getCodeLens().getResolveSupport().getProperties());
+    }
+
+    @Test
+    void theRefactorMoveCodeActionKindIsAnnounced() {
+        var kinds = CAPABILITIES.getTextDocument()
+                .getCodeAction()
+                .getCodeActionLiteralSupport()
+                .getCodeActionKind()
+                .getValueSet();
+        assertTrue(kinds.contains(CodeActionKind.RefactorMove));
+    }
+
+    @Test
+    void theDocumentationOfCodeActionKindsIsAnnounced() {
+        assertTrue(CAPABILITIES.getTextDocument().getCodeAction().getDocumentationSupport());
+    }
+
+    @Test
+    void theLLMGeneratedTagOfCodeActionsIsAnnounced() {
+        assertEquals(List.of(CodeActionTag.LLMGenerated),
+                CAPABILITIES.getTextDocument().getCodeAction().getTagSupport().getValueSet());
+    }
+
+    @Test
+    void markupMessagesInDiagnosticsAreAnnounced() {
+        assertTrue(CAPABILITIES.getTextDocument().getDiagnostic().getMarkupMessageSupport());
     }
 }

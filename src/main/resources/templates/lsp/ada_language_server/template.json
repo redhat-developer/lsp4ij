@@ -1,6 +1,7 @@
 {
   "id": "ada_language_server",
   "name": "Ada Language Server",
+  "url": "https://github.com/redhat-developer/lsp4ij/tree/main/docs/user-defined-ls/ada-language-server.md",
   "programArgs": {
     "windows": "\"${BASE_DIR}/ada_language_server.exe\"",
     "default": "\"${BASE_DIR}/ada_language_server\""

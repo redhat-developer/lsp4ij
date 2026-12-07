@@ -37,6 +37,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -69,6 +70,45 @@ public class DAPClientBreakpointReachedTest {
         assertEquals(List.of(7), continued);
         assertEquals(Collections.singletonList(null), continuedSingleThread, "every thread resumes");
         assertEquals(List.of(0), resumings, "the client is told that the program resumes before 'continue' is sent");
+    }
+
+    @Test
+    void eachBreakpointOfAStopLogsAndTheLastDecidesWhetherTheSessionSuspends() {
+        var server = server(CompletableFuture.completedFuture(result("21")));
+        var logs = breakpoint("n");
+        var suspends = breakpoint("m");
+        var told = new ArrayList<Object>();
+        var session = proxy(XDebugSession.class, (method, args) -> {
+            if (method.equals("breakpointReached")) {
+                told.add(args[0]);
+                logged.add((String) args[1]);
+                return args[0] == suspends;
+            }
+            throw new AssertionError(method);
+        });
+
+        // Two breakpoints of one stop, as on one line (#2426)
+        DAPClient.breakpointsReached(session, sessionChanges, server, List.of(logs, suspends), new XSuspendContext() {
+        }, 3, 7, null, false, this::resuming, () -> false).join();
+
+        assertEquals(2, told.size(), "the session is told of each breakpoint");
+        assertSame(logs, told.get(0));
+        assertSame(suspends, told.get(1));
+        assertEquals(List.of("n in frame 3", "m in frame 3"), evaluated);
+        assertEquals(List.of("21", "21"), logged);
+        assertTrue(continued.isEmpty(), "the session suspends at the last one: " + continued);
+    }
+
+    @Test
+    void resumesOnceWhenNoneOfTheBreakpointsOfAStopSuspends() {
+        var server = server(CompletableFuture.completedFuture(result("21")));
+
+        DAPClient.breakpointsReached(session(false), sessionChanges, server, List.of(breakpoint("n"), breakpoint("m")),
+                new XSuspendContext() {
+                }, 3, 7, null, false, this::resuming, () -> false).join();
+
+        assertEquals(List.of("21", "21"), logged);
+        assertEquals(List.of(7), continued);
     }
 
     @Test

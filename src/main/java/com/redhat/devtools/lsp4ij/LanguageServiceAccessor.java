@@ -61,6 +61,7 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArraySet;
+import java.util.concurrent.ExecutorService;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
@@ -76,6 +77,12 @@ import java.util.stream.Collectors;
 public class LanguageServiceAccessor implements Disposable {
     private static final Logger LOGGER = LoggerFactory.getLogger(LanguageServiceAccessor.class);
     private static final Predicate<LanguageServerWrapper> ACCEPT_ALL_SERVERS = server -> true;
+    // The open files connect to a language server which is added, started, enabled or restarted here, one read action
+    // per file, rather than on the application pool itself: IntelliJ reports a place that has more than 10 read actions
+    // waiting there at once, as when a plugin which brings language servers is installed without a restart, and adds
+    // them under a write action while many files are open (#2520)
+    private static final ExecutorService OPEN_FILES_EXECUTOR = AppExecutorUtil.createBoundedApplicationPoolExecutor(
+            "LSP4IJ open files connection", Runtime.getRuntime().availableProcessors());
 
     private final Project project;
     private final SimpleModificationTracker modificationTracker = new SimpleModificationTracker();
@@ -518,7 +525,7 @@ public class LanguageServiceAccessor implements Disposable {
                                             .refreshEditorFeature(file, EditorFeatureType.ALL, true, new PsiFileCancelChecker(file));
                                 }))
                 .coalesceBy(this, file)
-                .submit(AppExecutorUtil.getAppExecutorService())
+                .submit(OPEN_FILES_EXECUTOR)
                 .onSuccess(sent -> sent.whenComplete((unused, error) -> connected.complete(null)))
                 .onError(error -> connected.complete(null));
         return connected;

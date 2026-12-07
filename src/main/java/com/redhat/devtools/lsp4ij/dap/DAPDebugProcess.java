@@ -10,11 +10,14 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.dap;
 
+import com.google.gson.JsonParseException;
 import com.intellij.execution.ExecutionResult;
 import com.intellij.execution.filters.HyperlinkInfo;
+import com.intellij.execution.process.BaseProcessHandler;
 import com.intellij.execution.process.ProcessEvent;
 import com.intellij.execution.process.ProcessHandler;
 import com.intellij.execution.process.ProcessListener;
+import com.intellij.execution.process.ProcessTerminatedListener;
 import com.intellij.execution.runners.ExecutionEnvironment;
 import com.intellij.execution.runners.ExecutionEnvironmentBuilder;
 import com.intellij.execution.runners.ExecutionUtil;
@@ -26,7 +29,9 @@ import com.intellij.execution.ui.RunnerLayoutUi;
 import com.intellij.execution.ui.layout.PlaceInGrid;
 import com.intellij.icons.AllIcons;
 import com.intellij.ide.actions.ShowLogAction;
+import com.intellij.notification.Notification;
 import com.intellij.notification.NotificationAction;
+import com.intellij.notification.NotificationType;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.actionSystem.ActionManager;
 import com.intellij.openapi.actionSystem.AnAction;
@@ -42,11 +47,14 @@ import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.progress.Task;
 import com.intellij.openapi.progress.util.ProgressIndicatorUtils;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.Key;
 import com.intellij.openapi.util.NlsContexts;
+import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.ui.AppUIUtil;
+import com.intellij.ui.components.JBLabel;
 import com.intellij.ui.content.Content;
 import com.intellij.util.ui.FormBuilder;
 import com.intellij.xdebugger.XDebugProcess;
@@ -58,6 +66,7 @@ import com.intellij.xdebugger.breakpoints.XBreakpointHandler;
 import com.intellij.xdebugger.breakpoints.XBreakpointType;
 import com.intellij.xdebugger.breakpoints.XLineBreakpoint;
 import com.intellij.xdebugger.breakpoints.XLineBreakpointType;
+import com.redhat.devtools.lsp4ij.LSPNotificationConstants;
 import com.redhat.devtools.lsp4ij.dap.breakpoints.DAPBreakpointTypeBase;
 import com.redhat.devtools.lsp4ij.dap.breakpoints.DAPForwardedLineBreakpointHandler;
 import com.intellij.xdebugger.evaluation.XDebuggerEditorsProvider;
@@ -83,6 +92,7 @@ import com.redhat.devtools.lsp4ij.dap.console.DAPOutputDecoder;
 import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptor;
+import com.redhat.devtools.lsp4ij.dap.descriptors.DefaultDebugAdapterDescriptor;
 import com.redhat.devtools.lsp4ij.dap.disassembly.DAPAlternativeSourceHandler;
 import com.redhat.devtools.lsp4ij.dap.disassembly.DisassemblyFile;
 import com.redhat.devtools.lsp4ij.dap.disassembly.breakpoints.DisassemblyBreakpointHandlerBase;
@@ -112,6 +122,8 @@ import org.eclipse.lsp4j.debug.ThreadEventArguments;
 import org.eclipse.lsp4j.debug.services.IDebugProtocolServer;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import javax.swing.*;
 import java.io.IOException;
@@ -125,11 +137,14 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 
 /**
  * Debug Adapter Protocol (DAP) debug process.
  */
 public class DAPDebugProcess extends XDebugProcess implements Disposable {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(DAPDebugProcess.class);
 
     /**
      * The exit code of the debugged program, which the debug adapter reports with the DAP 'exited' event. It is put on
@@ -211,11 +226,18 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
     // Reset Frame
     private final @NotNull DAPDropFrameHandler dropFrameHandler;
 
-    private @Nullable CompletableFuture<Void> connectToServerFuture;
+    // Volatile, as the start task checks whether the process is stopping after it sets it (#2509)
+    private volatile @Nullable CompletableFuture<Void> connectToServerFuture;
     private volatile Status status;
     private final Object statusLock = new Object();
     private Supplier<TransportStreams> streamsSupplier;
-    private DAPClient parentClient;
+    // Set by the task which starts the debug session, and read by stop(), which another thread can run
+    private volatile DAPClient parentClient;
+    // Whether the debug adapter's process ended by itself, and what it wrote to its error output
+    private final @NotNull DAPAdapterExitListener adapterExit;
+    // How long a debug session which stops before its debug adapter answered 'initialize' waits for the process of the
+    // debug adapter to end, as one which closed its connection as it ended
+    private static final long START_FAILURE_WAIT_MILLIS = 2000;
     private final @NotNull DAPValueFormat valueFormat = new DAPValueFormat();
     private volatile boolean stepOnlyCurrentThread;
     // Whether this session debugs, and not only runs, the program
@@ -251,17 +273,23 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
 
         // At this step, the DAP server process is launched (but we don't know if the process is started correctly)
         serverReadyFuture = DAPServerReadyTracker.getServerReadyTracker(getProcessHandler());
+        // Before the session tells the process that it has started, from when its output is read
+        this.adapterExit = DAPAdapterExitListener.attach(getProcessHandler());
         Integer port = serverReadyFuture.getPort();
         String address = serverReadyFuture.getAddress();
         String taskTitle = getStartingServerTaskTitle(dapState.getFile(), dapState.getServerName(), address, port, dapState.getDebugMode());
         // Resolved here (not inside the background task) because it accesses DataContext, which requires a read action
-        Map<String, Object> resolvedParams;
+        Map<String, Object> resolvedParams = Map.of();
+        Exception unresolvedParams = null;
         try {
             resolvedParams = dapState.getDAPParameters();
         } catch (Exception e) {
-            resolvedParams = new HashMap<>();
+            unresolvedParams = e;
         }
         var dapParameters = resolvedParams;
+        // DAP parameters which can't be resolved, as ones which aren't valid JSON, end the session before it sends the
+        // launch or attach request, instead of sending it with none (#2499)
+        var dapParametersError = unresolvedParams;
         // Taken once, by the run that a 'terminated' event with 'restart' started
         Object restartData = takeRestartData(dapState.getEnvironment());
 
@@ -271,6 +299,14 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
             public void run(@NotNull ProgressIndicator indicator) {
                 advanceStatus(Status.STARTING);
                 print(taskTitle, ConsoleViewContentType.SYSTEM_OUTPUT);
+                if (dapParametersError != null) {
+                    LOGGER.warn("Cannot resolve the DAP parameters of '{}'", dapState.getServerName(), dapParametersError);
+                    print(DAPBundle.message("dap.session.parameters.unresolved", getErrorText(dapParametersError)),
+                            ConsoleViewContentType.ERROR_OUTPUT);
+                    // Ends the debug adapter which the run started, as the session ends
+                    stop();
+                    return;
+                }
 
                 // The Debug server is launched, create a DAP client and connect to the server when it is ready:
                 // - wait for socket port
@@ -305,7 +341,22 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
                             parameters.put("__restart", restartData);
                         }
                         parentClient = serverDescriptor.createClient(DAPDebugProcess.this, parameters, isDebug, debugMode, serverTrace, null);
+                        // Stopped since the wait for the server ended: the dispose() of the stop may have run before
+                        // there was a client to end, and nothing else would end it (#2509). parentClient is set before
+                        // this check, and stop() marks the process stopping before its dispose() reads parentClient,
+                        // both volatile: so the check or that dispose() ends the client, or both, which is harmless
+                        if (isStopping()) {
+                            parentClient.dispose();
+                            return;
+                        }
                         connectToServerFuture = parentClient.connectToServer(indicator);
+                        // Stopped while the client connected: the dispose() of the stop may have run before this
+                        // future was set, and then nothing would cancel it, and this task would wait for good for an
+                        // answer to 'initialize' (#2509). The same ordering as above holds
+                        if (isStopping()) {
+                            CancellationSupport.cancel(connectToServerFuture);
+                            return;
+                        }
 
                         // Wait for DAP client is connecting to the DAP server...
                         ProgressIndicatorUtils.awaitWithCheckCanceled(connectToServerFuture);
@@ -402,6 +453,11 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
             // Without an address, both loopback addresses, as a DAP server which listens on localhost can have either
             return new TransportStreams.SocketTransportStreams(address, port);
         }
+        if (executionResult.getExecutionConsole() instanceof DAPConsoleView console) {
+            // The DAP messages go through the process's standard output, which the DAP client reads from now on: the
+            // console doesn't print them, before the client reads them, so that none leaks into it (#2494)
+            console.setStdioTransport();
+        }
         var processHandler = executionResult.getProcessHandler();
         DAPProcessListener processListener = new DAPProcessListener();
         processHandler.addProcessListener(processListener);
@@ -460,7 +516,7 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
                                     error.getCause() : error;
                             print(cause.getMessage(), ConsoleViewContentType.ERROR_OUTPUT);
                         } else if (result != null) {
-                            printText(result, ConsoleViewContentType.NORMAL_OUTPUT, true, true);
+                            printText(result, ConsoleViewContentType.NORMAL_OUTPUT, true);
                         }
                     });
         }
@@ -475,9 +531,18 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
         ApplicationManager.getApplication()
                 .executeOnPooledThread(() -> {
                     try {
+                        // Before the client is disposed, which ends the debug adapter: one which ended by itself before
+                        // it answered 'initialize' didn't start. In this thread, as it may wait for the process to end
+                        String startFailure = getStartFailure();
+                        if (startFailure != null) {
+                            print(startFailure, ConsoleViewContentType.ERROR_OUTPUT);
+                            notifyStartFailure(startFailure);
+                        }
                         dispose();
-                        print("Disconnected successfully from the debug server.",
-                                ConsoleViewContentType.SYSTEM_OUTPUT);
+                        if (startFailure == null) {
+                            print("Disconnected successfully from the debug server.",
+                                    ConsoleViewContentType.SYSTEM_OUTPUT);
+                        }
                     } catch (Exception e) {
                         print("Disconnected exceptionally from the debug server: " + e.getMessage(),
                                 ConsoleViewContentType.ERROR_OUTPUT);
@@ -489,6 +554,75 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
                         status = Status.STOPPED;
                     }
                 });
+    }
+
+    /**
+     * Returns the message which says that the debug adapter ended by itself before it answered the 'initialize'
+     * request, so that the debug session never started, with its exit code and the end of its error output, as a
+     * debug adapter which {@code node} runs ends when {@code node} starts but fails (#2481), or null if it didn't. A debug
+     * adapter which closed its connection before it answered, and whose process goes on running for longer than the
+     * session waits for it to end, or which LSP4IJ didn't start, as one that an attach connects to, didn't start either:
+     * the message then says that it closed its connection before the debug session could start (#2503), which also
+     * fits a debug adapter that answered 'initialize' with an error before it closed it, whose error the console shows. A debug adapter which ends after it has answered, as
+     * at the end of the program, or which the session asked to end, as the Stop button asks, is no failure to start.
+     *
+     * @return the message of a debug adapter which ended before it could start the debug session, or null.
+     */
+    private @Nullable String getStartFailure() {
+        DAPClient client = parentClient;
+        if (client != null && client.hasAnsweredInitialize()) {
+            return null;
+        }
+        var processHandler = getProcessHandler();
+        if (processHandler instanceof BaseProcessHandler<?> && !processHandler.isProcessTerminated()
+                && !adapterExit.isAskedToEnd()) {
+            // A debug adapter which talks over a socket closes its connection as its process ends: the session can
+            // stop as its connection closes, before IntelliJ has seen the process end, with its exit code and the end
+            // of its error output. Its process may even look alive still, as one which ends hasn't been reaped yet
+            processHandler.waitFor(START_FAILURE_WAIT_MILLIS);
+        }
+        boolean endedByItself = adapterExit.hasEndedByItself();
+        // The session stops as the connection closes, and the Stop button stops it while the connection is open
+        boolean closedItsConnection = !endedByItself && client != null && client.isConnectionClosed()
+                && !adapterExit.isAskedToEnd();
+        if (!endedByItself && !closedItsConnection) {
+            return null;
+        }
+        String serverName = dapState.getServerName();
+        StringBuilder message;
+        if (endedByItself) {
+            Integer exitCode = getProcessHandler().getExitCode();
+            String exit = exitCode != null ? ProcessTerminatedListener.stringifyExitCode(exitCode) : "?";
+            message = new StringBuilder(serverName != null
+                    ? DAPBundle.message("dap.session.adapter.exited", serverName, exit)
+                    : DAPBundle.message("dap.session.adapter.exited.unnamed", exit));
+        } else {
+            message = new StringBuilder(serverName != null
+                    ? DAPBundle.message("dap.session.adapter.closed", serverName)
+                    : DAPBundle.message("dap.session.adapter.closed.unnamed"));
+        }
+        String errorOutput = adapterExit.getErrorOutputEnd();
+        if (!errorOutput.isEmpty()) {
+            message.append("\n")
+                    .append(DAPBundle.message("dap.session.adapter.exited.errorOutput"))
+                    .append("\n")
+                    .append(errorOutput);
+        }
+        return message.toString();
+    }
+
+    /**
+     * Shows the given message of a debug adapter which ended before it could start the debug session in a balloon, as
+     * the console of the session can be hidden behind the other tabs of the Debug tool window.
+     *
+     * @param message the message, which can have several lines.
+     */
+    private void notifyStartFailure(@NotNull String message) {
+        new Notification(LSPNotificationConstants.LSP4IJ_GENERAL_NOTIFICATIONS_ID,
+                DAPBundle.message("dap.session.adapter.exited.title"),
+                StringUtil.escapeXmlEntities(message).replace("\n", "<br>"),
+                NotificationType.ERROR)
+                .notify(getProject());
     }
 
     /**
@@ -679,7 +813,7 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
      * @param type    the console content type.
      */
     public void print(@Nullable String message, @NotNull ConsoleViewContentType type) {
-        printText(message, type, true, false);
+        printText(message, type, true);
     }
 
     /**
@@ -691,7 +825,7 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
      * @param type   the console content type.
      */
     public void printOutput(@Nullable String output, @NotNull ConsoleViewContentType type) {
-        printText(output, type, false, false);
+        printText(output, type, false);
     }
 
     /**
@@ -854,42 +988,38 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
         return text.charAt(text.length() - 1) == '\n' ? text : text + "\n";
     }
 
-    /**
-     * @param unfiltered true for text which is not the debug adapter's process output, such as an evaluation's result,
-     *                   which the console's filter of DAP traces must not hide.
-     */
-    private void printText(@Nullable String message, @NotNull ConsoleViewContentType type, boolean ownMessage,
-                           boolean unfiltered) {
+    private void printText(@Nullable String message, @NotNull ConsoleViewContentType type, boolean ownMessage) {
         synchronized (consoleLock) {
             final String text = getConsoleText(message, ownMessage, consoleLineEnded);
             if (text == null) {
                 return;
             }
             consoleLineEnded = text.charAt(text.length() - 1) == '\n';
-            printOnEdt(text, type, unfiltered);
+            printOnEdt(text, type);
         }
     }
 
-    private void printOnEdt(@NotNull String text, @NotNull ConsoleViewContentType type, boolean unfiltered) {
+    private void printOnEdt(@NotNull String text, @NotNull ConsoleViewContentType type) {
         AppUIUtil.invokeOnEdt(() -> {
             var consoleView = getSession().getConsoleView();
             if (consoleView == null) {
                 return;
 
             }
-            printOnConsole(consoleView, text, type, unfiltered);
+            printOnConsole(consoleView, text, type);
         });
     }
 
     /**
-     * Prints the text on the console, past the filter of DAP traces of a {@link DAPConsoleView} when it is not the
-     * debug adapter's process output.
+     * Prints text of the debug session on the console: LSP4IJ's own messages, the output of 'output' events and the
+     * results of evaluations, none of which is the debug adapter's process output, so that a {@link DAPConsoleView}
+     * prints it also when it hides the standard output of a debug adapter that talks over its process's stdio, whose
+     * DAP messages it is (#2494).
      */
     static void printOnConsole(@NotNull ConsoleView consoleView,
                                @NotNull String text,
-                               @NotNull ConsoleViewContentType type,
-                               boolean unfiltered) {
-        if (unfiltered && consoleView instanceof DAPConsoleView dapConsoleView) {
+                               @NotNull ConsoleViewContentType type) {
+        if (consoleView instanceof DAPConsoleView dapConsoleView) {
             dapConsoleView.printUnfiltered(text, type);
         } else {
             consoleView.print(text, type);
@@ -944,6 +1074,24 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
             breakpoint = functionBreakpointHandler.findBreakpointById(debugProtocolServer, id);
         }
         return breakpoint != null ? breakpoint : dataBreakpointHandler.findBreakpointById(debugProtocolServer, id);
+    }
+
+    /**
+     * Returns the IntelliJ breakpoints, line, function and data breakpoints, to which the given DAP server gave the
+     * given DAP breakpoint id: a debug adapter can give several breakpoints the same id, as when it collapses them to
+     * one instruction (#2426).
+     *
+     * @param debugProtocolServer the DAP server which names the breakpoints.
+     * @param id                  the DAP breakpoint id.
+     * @return the IntelliJ breakpoints with the DAP breakpoint id, empty if there are none.
+     */
+    public @NotNull List<XBreakpoint<?>> findBreakpointsById(@NotNull IDebugProtocolServer debugProtocolServer,
+                                                             @Nullable Integer id) {
+        return Stream.of(breakpointHandler.findBreakpointsById(debugProtocolServer, id),
+                        functionBreakpointHandler.findBreakpointsById(debugProtocolServer, id),
+                        dataBreakpointHandler.findBreakpointsById(debugProtocolServer, id))
+                .<XBreakpoint<?>>flatMap(List::stream)
+                .toList();
     }
 
     /**
@@ -1077,6 +1225,51 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
     }
 
     /**
+     * Returns the JSON of the installer of the "Installer" tab of the given debug session, or null if there is none:
+     * the installer which the debug runner ran at the start of the session, which is the current installer of its
+     * user-defined debug adapter. The copy of the installer which a run configuration takes when it is created, in the
+     * dialog or from a file, isn't run, and can be older or missing (#2480). Without a user-defined debug adapter, as for
+     * a debug adapter of an extension, it is the installer of the run configuration.
+     *
+     * @param dapState the state of the debug session.
+     * @return the JSON of the installer of the "Installer" tab of the given debug session, or null.
+     */
+    static @Nullable String getInstallerTabConfiguration(@NotNull DAPCommandLineState dapState) {
+        String installerConfiguration =
+                dapState.getServerDescriptor().getServerDefinition() instanceof UserDefinedDebugAdapterServerDefinition server
+                        ? server.getInstallerConfiguration()
+                        : dapState.getInstallerConfiguration();
+        return StringUtils.isNotBlank(installerConfiguration) ? installerConfiguration : null;
+    }
+
+    /**
+     * Fills the given builder of the "Installer" tab of a debug session, and returns its installer panel, which the
+     * caller disposes. Without an installer, and without anything that one printed at the start of the session, the tab
+     * says that the debug adapter has no installer, without the links which check or run one, and null is returned
+     * (#2480). The start of a session of a debug adapter without an installer records an output too, but an empty one:
+     * its installer has nothing to check, and prints nothing.
+     *
+     * @param builder                the builder of the tab.
+     * @param installerConfiguration the JSON of the installer, or null.
+     * @param commandLineUpdater     the command line updater of the installer of the tab.
+     * @param project                the project of the debug session.
+     * @param installerOutput        what the installer printed at the start of the session, or null.
+     * @return the installer panel of the tab, or null without an installer.
+     */
+    static @Nullable InstallerPanel createInstallerTabPanel(@NotNull FormBuilder builder,
+                                                            @Nullable String installerConfiguration,
+                                                            @NotNull CommandLineUpdater commandLineUpdater,
+                                                            @NotNull Project project,
+                                                            @Nullable DAPInstallerOutput installerOutput) {
+        if (StringUtils.isBlank(installerConfiguration) && (installerOutput == null || installerOutput.isEmpty())) {
+            builder.addComponent(new JBLabel(DAPBundle.message("dap.installer.tab.no.installer")));
+            builder.addComponentFillVertically(new JPanel(), 0);
+            return null;
+        }
+        return createInstallerPanel(builder, installerConfiguration, commandLineUpdater, project, installerOutput);
+    }
+
+    /**
      * Returns the action of the notification which says that the installation of the given debug adapter failed,
      * which shows the "Installer" tab of its last debug session in the given project, with what the installer printed
      * at the start of the session (#2296), or, without such a session, the IDE's log.
@@ -1140,7 +1333,7 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
                                                                  @NotNull Project project,
                                                                  @Nullable DAPInstallerOutput installerOutput) {
                 FormBuilder builder = FormBuilder.createFormBuilder();
-                var installerPanel = createInstallerPanel(builder, installerConfiguration, commandLineUpdater, project,
+                var installerPanel = createInstallerTabPanel(builder, installerConfiguration, commandLineUpdater, project,
                         installerOutput);
                 Content customTab = ui.createContent(
                         "dap-installer-tab",
@@ -1149,8 +1342,10 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
                         AllIcons.Actions.Install,
                         null
                 );
-                // Disposes the console of the tab with the tab
-                customTab.setDisposer(installerPanel);
+                if (installerPanel != null) {
+                    // Disposes the console of the tab with the tab
+                    customTab.setDisposer(installerPanel);
+                }
                 ui.addContent(customTab);
                 return customTab;
             }
@@ -1175,7 +1370,7 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
 
                 if (serverDescriptor.isShowInstallerTab()) {
                     // Register the "Installer" tab, which shows what the installer printed at the start of the session
-                    String installerConfiguration = DAPDebugProcess.this.dapState.getInstallerConfiguration();
+                    String installerConfiguration = getInstallerTabConfiguration(DAPDebugProcess.this.dapState);
                     var project = DAPDebugProcess.this.getProject();
                     var commandLineUpdater = createInstallerCommandLineUpdater(DAPDebugProcess.this.dapState);
                     installerContent = resisterInstallerTab(ui, installerConfiguration, commandLineUpdater, project,
@@ -1474,7 +1669,7 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
     /**
      * Restarts the program in the same debug session, with the 'restart' request of the DAP server of the root
      * session, which ends or restarts the child sessions it started (#2108). The configuration is resolved again, as
-     * a new run resolves it.
+     * a new run resolves it, with the {@code ${file}} of the run.
      *
      * @return the future, completed once the DAP server has answered.
      */
@@ -1485,6 +1680,10 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
         }
         Map<String, Object> configuration;
         try {
+            if (serverDescriptor instanceof DefaultDebugAdapterDescriptor descriptor) {
+                // ${file} is the file of the run, which can't send ${file} as it is either
+                descriptor.checkFile();
+            }
             configuration = launchOrAttachArguments(dapState.getDAPParameters(), dapState.getDebugMode(), isDebug);
         } catch (Exception e) {
             print(DAPBundle.message("dap.session.restart.failed", e.getMessage()), ConsoleViewContentType.ERROR_OUTPUT);
@@ -1544,6 +1743,20 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
         var restartData = environment.getUserData(RESTART_DATA);
         environment.putUserData(RESTART_DATA, null);
         return restartData;
+    }
+
+    /**
+     * Returns the text of the error with which the DAP parameters of the run configuration can't be resolved: the
+     * message of the JSON parser for parameters which aren't valid JSON, as "Unterminated object at line 1 column 13",
+     * and else the message of the error, or its name when it has none.
+     *
+     * @param error the error with which the DAP parameters can't be resolved.
+     * @return the text of the error.
+     */
+    static @NotNull String getErrorText(@NotNull Throwable error) {
+        Throwable shown = error instanceof JsonParseException && error.getCause() != null ? error.getCause() : error;
+        String message = shown.getMessage();
+        return message != null && !message.isBlank() ? message : shown.getClass().getSimpleName();
     }
 
     /**
@@ -1619,7 +1832,9 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
         functionBreakpointHandler.dispose();
         dataBreakpointHandler.dispose();
         disassemblyBreakpointHandler.dispose();
-        getAlternativeSourceHandler().dispose();
+        // the handler is in the tree of the Disposer, since it is the parent of its message bus connection: dispose it
+        // through the Disposer, which takes it out of that tree
+        Disposer.dispose(alternativeSourceHandler);
         var disassemblyFile = getDisassemblyFile();
         if (disassemblyFile != null) {
             disassemblyFile.dispose();

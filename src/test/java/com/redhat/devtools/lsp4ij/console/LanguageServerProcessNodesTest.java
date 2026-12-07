@@ -59,10 +59,15 @@ import org.eclipse.lsp4j.MessageParams;
 import org.eclipse.lsp4j.MessageType;
 import org.eclipse.lsp4j.WorkspaceFolder;
 import org.eclipse.lsp4j.jsonrpc.MessageConsumer;
+import org.eclipse.lsp4j.jsonrpc.RemoteEndpoint;
 import org.eclipse.lsp4j.jsonrpc.json.MessageJsonHandler;
 import org.eclipse.lsp4j.jsonrpc.json.StreamMessageConsumer;
 import org.eclipse.lsp4j.jsonrpc.messages.Message;
 import org.eclipse.lsp4j.jsonrpc.messages.NotificationMessage;
+import org.eclipse.lsp4j.jsonrpc.messages.ResponseError;
+import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode;
+import org.eclipse.lsp4j.jsonrpc.messages.ResponseMessage;
+import org.eclipse.lsp4j.jsonrpc.services.GenericEndpoint;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -560,6 +565,65 @@ public class LanguageServerProcessNodesTest extends LSPCodeInsightFixtureTestCas
 
         assertEquals("", logOf(first));
         assertEquals("Log of the second\n", logOf(second));
+    }
+
+    public void testTheTabsOfAProcessNodeShowHowManyTracesLogsAndErrorsTheyGot() {
+        startBoth();
+        var node = processNode(second);
+        assertEquals(List.of("Traces", "Logs", "Errors"), panel.getTabTitles(node));
+        var settings = ProjectLanguageServerSettings.getInstance(project);
+        settings.updateSettings(definition.getId(),
+                new LanguageServerSettings.LanguageServerDefinitionSettings().setServerTrace(ServerTrace.verbose));
+        try {
+            var notification = new NotificationMessage();
+            notification.setMethod("test/notification");
+            var errorResponse = new ResponseMessage();
+            errorResponse.setId("1");
+            errorResponse.setError(new ResponseError(ResponseErrorCode.MethodNotFound, "Unhandled method test/request", null));
+            var received = new RemoteEndpoint(message -> {}, new GenericEndpoint(new Object()));
+            var lifecycleManager = LanguageServerLifecycleManager.getInstance(project);
+
+            // The answer to a cancelled request is no error: requests are cancelled all the time while the user types
+            var cancelledResponse = new ResponseMessage();
+            cancelledResponse.setId("2");
+            cancelledResponse.setError(new ResponseError(ResponseErrorCode.RequestCancelled, "The request was cancelled", null));
+
+            lifecycleManager.logLSPMessage(notification, received, second);
+            lifecycleManager.logLSPMessage(errorResponse, received, second);
+            lifecycleManager.logLSPMessage(cancelledResponse, received, second);
+
+            PlatformTestUtil.waitWithEventsDispatching("The tabs must count the traces and the error among them",
+                    () -> panel.getTabTitles(node).equals(List.of("Traces (3)", "Logs", "Errors (1)")), TIMEOUT);
+            String errors = textOf(panel.getErrorsConsoleView(node));
+            assertTrue(errors, errors.contains("Unhandled method test/request"));
+            assertFalse(errors, errors.contains("test/notification"));
+            assertFalse(errors, errors.contains("The request was cancelled"));
+        } finally {
+            settings.updateSettings(definition.getId(),
+                    new LanguageServerSettings.LanguageServerDefinitionSettings().setServerTrace(ServerTrace.off));
+        }
+
+        ServerMessageHandler.logMessage(second, new MessageParams(MessageType.Info, "An info of the second"));
+        ServerMessageHandler.logMessage(second, new MessageParams(MessageType.Error, "An error of the second"));
+        LanguageServerLifecycleManager.getInstance(project).onError(second, new Exception("An exception of the second"));
+        // A language server which talks LSP over its standard output logs everything to its standard error
+        ServerMessageHandler.logStandardError(second, "A line of the standard error of the second");
+
+        PlatformTestUtil.waitWithEventsDispatching("The tabs must count the logs, the error log and the exception",
+                () -> panel.getTabTitles(node).equals(List.of("Traces (3)", "Logs (3)", "Errors (3)")), TIMEOUT);
+        String errors = textOf(panel.getErrorsConsoleView(node));
+        assertTrue(errors, errors.contains("An error of the second"));
+        assertTrue(errors, errors.contains("An exception of the second"));
+        assertFalse(errors, errors.contains("An info of the second"));
+        assertFalse(errors, errors.contains("A line of the standard error of the second"));
+        assertTrue(logOf(second).contains("A line of the standard error of the second"));
+        assertEquals(List.of("Traces", "Logs", "Errors"), panel.getTabTitles(processNode(first)));
+
+        // Clearing a tab sets its number back to 0. The console clears its text later than the title changes
+        panel.getErrorsConsoleView(node).clear();
+        PlatformTestUtil.waitWithEventsDispatching("Clear must empty the tab Errors and set its number back to 0",
+                () -> panel.getTabTitles(node).equals(List.of("Traces (3)", "Logs (3)", "Errors"))
+                        && textOf(panel.getErrorsConsoleView(node)).isEmpty(), TIMEOUT);
     }
 
     public void testALanguageClientLogsToTheProcessNodeOfItsLanguageServer() {

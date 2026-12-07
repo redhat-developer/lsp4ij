@@ -2,8 +2,9 @@
 
 You can use [Cpp Language Server](https://github.com/CppCXY/cpp_ls) (`cpp_ls`) to get `C`, `C++` and `CUDA` support:
 
-* **no build system is required**: a `compile_commands.json` is used for exact per-file flags when it exists,
-  and a `.cppls.toml` file in the workspace root can name the language standard, the include paths and the defines;
+* **no clangd, no libclang and no build system are required**: the parser, the preprocessor and the index are part
+  of the server, a `compile_commands.json` is used for exact per-file flags when it exists, and a `.cppls.toml` file
+  in the workspace root can name the language standard, the include paths and the defines;
 * completion, hover, signature help, definition, references, rename, call hierarchy, workspace symbols, inlay hints,
   semantic tokens, folding, selection ranges, formatting and diagnostics are provided by the server.
 
@@ -43,8 +44,8 @@ You can use [Cpp Language Server](https://github.com/CppCXY/cpp_ls) (`cpp_ls`) t
    set the command in the `Server` tab to the extracted executable.
 
    > The installer selects the `-glibc.2.17` assets on Linux, since they run on every distribution which provides
-   > glibc 2.17 or newer. On a musl based distribution (Alpine), download `cpp_ls-linux-musl.tar.gz` yourself, and
-   > set the command to the extracted `cpp_ls` executable.
+   > glibc 2.17 or newer; `cpp_ls-linux-x64.tar.gz` is the x64 build for a recent glibc. On a musl based distribution
+   > (Alpine), download `cpp_ls-linux-musl.tar.gz` yourself, and set the command to the extracted `cpp_ls` executable.
 
 3. **Optional**: customize the `Mappings` tab. The template maps:
 

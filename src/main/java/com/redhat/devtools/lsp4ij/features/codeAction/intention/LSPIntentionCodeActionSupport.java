@@ -144,10 +144,11 @@ public class LSPIntentionCodeActionSupport extends AbstractLSPDocumentFeatureSup
                         // textDocument/codeAction may return null
                         return Collections.emptyList();
                     }
-                    return codeActions.stream()
+                    var shown = codeActions.stream()
                             .filter(LSPIntentionCodeActionSupport::isValidCodeAction)
-                            .map(codeAction -> new CodeActionData(codeAction, languageServer))
                             .toList();
+                    // Followed by the "Learn more" entry of the documentation that the server gives for their kind
+                    return CodeActionData.withDocumentation(shown, languageServer);
                 });
     }
 

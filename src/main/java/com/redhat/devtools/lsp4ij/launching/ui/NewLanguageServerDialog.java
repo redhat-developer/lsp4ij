@@ -116,6 +116,11 @@ public class NewLanguageServerDialog extends DialogWrapper {
             public void setCommandLine(String commandLine) {
                 ApplicationManager.getApplication().invokeLater(() -> setInstalledCommandLine(commandLine));
             }
+
+            @Override
+            public boolean setInput(@NotNull String id, @NotNull String value) {
+                return setInstalledInput(id, value);
+            }
         });
 
         // Add validation
@@ -124,6 +129,8 @@ public class NewLanguageServerDialog extends DialogWrapper {
         if (commandLine != null) {
             addValidator(commandLine);
         }
+        // A value of an input, which is in a table, not a text field
+        this.languageServerPanel.addValidationListener(super::initValidation);
 
         JPanel panel = new JPanel(new BorderLayout());
         panel.add(builder.getPanel(), BorderLayout.CENTER);
@@ -142,6 +149,24 @@ public class NewLanguageServerDialog extends DialogWrapper {
         languageServerPanel.setCommandLine(commandLine);
         var supportedTransports = currentTemplate != null ? currentTemplate.getSupportedTransports() : List.<TransportSupport>of();
         languageServerPanel.setTransport(languageServerPanel.getTransport().forInstalledCommand(commandLine, supportedTransports));
+    }
+
+    /**
+     * Sets the value of an input of the command, as an installer does with its {@code setInput} task, and leaves the
+     * command as it is (#2368). The installer runs off the event dispatch thread, so the value shows a moment later;
+     * whether the command has the input is known at once, from the inputs of the template, which the installer can't
+     * change.
+     *
+     * @param id    the id of the input.
+     * @param value the value of the input.
+     * @return true if the command has an input of that id, and false otherwise.
+     */
+    boolean setInstalledInput(@NotNull String id, @NotNull String value) {
+        if (languageServerPanel.getInputs().stream().noneMatch(input -> input.id().equals(id))) {
+            return false;
+        }
+        ApplicationManager.getApplication().invokeLater(() -> languageServerPanel.setInputValue(id, value));
+        return true;
     }
 
     private UIConfiguration createUIConfiguration() {
@@ -267,6 +292,14 @@ public class NewLanguageServerDialog extends DialogWrapper {
     }
 
     public void loadFromTemplate(@NotNull LanguageServerTemplate template) {
+        // A template which needs a newer LSP4IJ, which would misread it, isn't loaded (#2090)
+        String refusal = template.checkMinLsp4ijVersion();
+        if (refusal != null) {
+            Notifications.Bus.notify(new Notification(LSP4IJ_GENERAL_NOTIFICATIONS_ID,
+                    LanguageServerBundle.message("new.server.dialog.template.needs.newer.lsp4ij.title"),
+                    refusal, NotificationType.ERROR));
+            return;
+        }
         this.currentTemplate = template;
         // Update name
         var serverName = this.languageServerPanel.getServerName();
@@ -282,6 +315,7 @@ public class NewLanguageServerDialog extends DialogWrapper {
         languageServerPanel.setEnvData(template.getEnvData());
         languageServerPanel.setTransport(getTransport(template));
         languageServerPanel.setSupportedTransports(template.getSupportedTransports());
+        languageServerPanel.setInputs(template.getInputs(), Map.of());
         templateProblems = template.getProblems();
 
         // Update mappings
@@ -399,6 +433,8 @@ public class NewLanguageServerDialog extends DialogWrapper {
                 workspaceFolderStrategyConfiguration != null ? workspaceFolderStrategyConfiguration : "");
         definition.setUrl(this.languageServerPanel.getServerUrl());
         definition.setTransport(this.languageServerPanel.getTransport());
+        definition.setInputs(this.languageServerPanel.getInputs());
+        definition.setInputValues(this.languageServerPanel.getInputValues());
         LanguageServersRegistry.getInstance().addServerDefinition(project, definition, mappingSettings);
     }
 

@@ -10,6 +10,7 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij;
 
+import com.redhat.devtools.lsp4ij.features.progress.LSPWorkDoneProgress;
 import com.google.common.util.concurrent.ThreadFactoryBuilder;
 import com.google.gson.JsonObject;
 import com.intellij.notification.Notification;
@@ -47,6 +48,9 @@ import com.redhat.devtools.lsp4ij.features.files.operations.FileOperationsManage
 import com.redhat.devtools.lsp4ij.installation.ServerInstallationContext;
 import com.redhat.devtools.lsp4ij.installation.ServerInstallationStatus;
 import com.redhat.devtools.lsp4ij.installation.ServerInstaller;
+import com.redhat.devtools.lsp4ij.installation.ServerInstallerBase;
+import com.redhat.devtools.lsp4ij.installation.ServerNotInstalledException;
+import com.redhat.devtools.lsp4ij.installation.StartCheckFailedException;
 import com.redhat.devtools.lsp4ij.internal.CancellationSupport;
 import com.redhat.devtools.lsp4ij.internal.VirtualFileCancelChecker;
 import com.redhat.devtools.lsp4ij.internal.capabilities.ClientCapabilitiesFactory;
@@ -67,6 +71,7 @@ import org.eclipse.lsp4j.jsonrpc.messages.Message;
 import org.eclipse.lsp4j.jsonrpc.messages.MessageIssue;
 import org.eclipse.lsp4j.jsonrpc.messages.NotificationMessage;
 import org.eclipse.lsp4j.jsonrpc.messages.RequestMessage;
+import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode;
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseMessage;
 import org.eclipse.lsp4j.jsonrpc.json.MessageJsonHandler;
 import org.eclipse.lsp4j.jsonrpc.json.StreamMessageConsumer;
@@ -412,7 +417,8 @@ public class LanguageServerWrapper implements Disposable {
     /**
      * Stops the language server and removes the code vision, inlay hints and folding of its open editors, as
      * {@link #stopAndDisable()} does, without switching it off: for a stop of its definition, which switches the
-     * definition off instead.
+     * definition off instead, and for a definition that the user switched off in its settings, which keep it off, see
+     * {@link LanguageServerManager#stopAndRefreshEditorFeature(LanguageServerDefinition)}.
      */
     synchronized void stopAndRefreshEditorFeature() {
         stopAndRefreshEditorFeature(true, false);
@@ -502,6 +508,11 @@ public class LanguageServerWrapper implements Disposable {
             numberOfRestartAttempts = 0;
             serverError = null;
             setEnabled(true);
+            if (askAgainToInstall()) {
+                // The installer starts the language server once the user installs it
+                reconnected.run();
+                return;
+            }
             if (serverStatus != ServerStatus.installed && serverStatus != ServerStatus.installing) {
                 stop();
             }
@@ -533,7 +544,12 @@ public class LanguageServerWrapper implements Disposable {
     }
 
     public boolean isEnabled() {
-        return !isDisposed() && !instanceDisabled && serverDefinition.isEnabled(initialProject);
+        // The settings apart: a definition whose isEnabled doesn't ask them must not start a language server which the
+        // user switched off there
+        return !isDisposed()
+                && !instanceDisabled
+                && !serverDefinition.isDisabledInSettings(initialProject)
+                && serverDefinition.isEnabled(initialProject);
     }
 
     /**
@@ -581,6 +597,12 @@ public class LanguageServerWrapper implements Disposable {
             // server is not enabled either, and never starts again: nothing would stop the connection it created,
             // and no one would read what it answered. getInitializedServer() and connect() then give no language
             // server, as for one that cannot start.
+            return;
+        }
+        if (isWaitingForTheUserToInstall()) {
+            // Its installer, which installs it into the user's environment outside LSP4IJ, waits for the answer to its
+            // question, or the user answered Not now (#1958): it doesn't start, and no restart counts, as the installer
+            // starts it once installed, and it said why when the user answered. A restart asks again
             return;
         }
         // Switched on, as by its settings, since too many failed starts switched it off
@@ -697,13 +719,16 @@ public class LanguageServerWrapper implements Disposable {
                                 serverDefinition.createConnectionProvider(initialProject, instanceRoot) :
                                 serverDefinition.createConnectionProvider(initialProject);
                         initializingContext.provider = provider;
+                        // Before the process starts, what its installer checks then, as the runtime that the language
+                        // server needs, in the directory where it starts (#2502)
+                        checkBeforeStart(provider);
                         initParams.setInitializationOptions(provider.getInitializationOptions(rootURI));
 
                         // Add error log
                         provider.addLogErrorHandler(new LanguageServerLogErrorHandler() {
                             @Override
                             public void logError(String error) {
-                                ServerMessageHandler.logMessage(LanguageServerWrapper.this, new MessageParams(MessageType.Error, error));
+                                ServerMessageHandler.logStandardError(LanguageServerWrapper.this, error);
                             }
 
                             @Override
@@ -1048,7 +1073,9 @@ public class LanguageServerWrapper implements Disposable {
         boolean showNotification = errorNotification == null ||
                 errorNotification.getBalloon() == null ||
                 errorNotification.isExpired() ||
-                !errorNotification.getContent().equals(serverError.getMessage());
+                // The content which the notification of the same error has, as the HTML of what the installer checks
+                // before the start says (#2502)
+                !errorNotification.getContent().equals(CancellationSupport.getNotificationContent(serverError));
         if (showNotification) {
             // Close old error notification if needed
             if (errorNotification != null && !errorNotification.isExpired()) {
@@ -1063,6 +1090,104 @@ public class LanguageServerWrapper implements Disposable {
                 notification.expire();
             }
         }
+    }
+
+    /**
+     * Runs what the installer of this language server checks before each start of its process, as the {@code start} of
+     * its {@code installer.json}, which checks that the runtime that the language server needs runs in the directory
+     * where it starts (#2502). The start fails if it fails: the notification which says that the language server can't
+     * start shows what the installer says, with its actions, as one which sets a version of the runtime for the
+     * project, and then restarts the language server.
+     *
+     * @param provider the connection provider, which says the command and the directory of the start.
+     * @throws StartCheckFailedException if the check fails.
+     */
+    private void checkBeforeStart(@NotNull StreamConnectionProvider provider) throws StartCheckFailedException {
+        if (!(getClientFeatures().getServerInstaller() instanceof ServerInstallerBase installer)
+                || !installer.hasStartCheck()) {
+            return;
+        }
+        if (!(provider instanceof ServerProcessStart start)) {
+            // The connection provider of another plugin, which doesn't say how it starts the language server
+            LOGGER.info("The installer of '{}' checks before the start, but its connection provider doesn't say how it "
+                    + "starts the language server: the check doesn't run", serverDefinition.getDisplayName());
+            return;
+        }
+        String command = start.getStartCommand();
+        if (command == null) {
+            // LSP4IJ connects to a language server which runs already
+            return;
+        }
+        var failure = installer.checkStart(initialProject, command, start.getStartDirectory(),
+                start.getStartEnvironment(), this::restart);
+        if (failure != null) {
+            throw new StartCheckFailedException(failure);
+        }
+    }
+
+    /**
+     * Returns true if the installer of this language server, which installs it into the user's environment outside
+     * LSP4IJ, waits for the answer to its question whether to install it, or if the user answered Not now, and false
+     * otherwise (#1958).
+     */
+    boolean isWaitingForTheUserToInstall() {
+        return getClientFeatures().getServerInstaller() instanceof ServerInstallerBase installer
+                && (installer.isAskingToInstall() || installer.isInstallationDeclined());
+    }
+
+    /**
+     * Asks the user again whether to install this language server, if the user answered Not now to the question of its
+     * installer, which installs it into the user's environment outside LSP4IJ, as a restart, which the user asks for,
+     * does: the installer then starts the language server once it installed it (#1958). While the question waits for
+     * its answer, it asks it again, as the user may have lost it, as with a balloon which closed before it could see
+     * that.
+     *
+     * @return true if it asks again, and false otherwise.
+     */
+    private boolean askAgainToInstall() {
+        if (!(getClientFeatures().getServerInstaller() instanceof ServerInstallerBase installer)) {
+            return false;
+        }
+        if (installer.askAgainIfAsking()) {
+            // Without the monitor of this language server: what depends on the installation which waits for the
+            // answer runs as it's cancelled, as the start of the other instances of a language server
+            return true;
+        }
+        if (!installer.askAgainIfDeclined()) {
+            return false;
+        }
+        if (errorNotification != null && !errorNotification.isExpired()) {
+            // The notification which said that it isn't installed
+            errorNotification.expire();
+        }
+        installer.checkInstallation();
+        return true;
+    }
+
+    /**
+     * Reports that this language server isn't installed, as the user answered Not now to the question of its
+     * installer, which installs it into the user's environment outside LSP4IJ (#1958): the "Cannot start server"
+     * notification and the LSP console show the given error, which says how to install it, as for a start which fails.
+     * No start was attempted, so no restart counts.
+     *
+     * @param error the error which says that the language server isn't installed, and how to install it.
+     */
+    @ApiStatus.Internal
+    public void reportNotInstalled(@NotNull ServerNotInstalledException error) {
+        if (isDisposed()) {
+            return;
+        }
+        if (errorNotification != null && !errorNotification.isExpired()) {
+            errorNotification.expire();
+        }
+        var notification = CancellationSupport.showNotificationStartError(this, "Cannot start server", error);
+        // A start which succeeds, or a dispose, expires it
+        errorNotification = notification;
+        if (isDisposed()) {
+            errorNotification = null;
+            notification.expire();
+        }
+        getLanguageServerLifecycleManager().onError(this, error);
     }
 
     /**
@@ -1087,7 +1212,13 @@ public class LanguageServerWrapper implements Disposable {
         var provider = initializingContext.provider;
         initParams.setCapabilities(ClientCapabilitiesFactory
                 .create(provider.getExperimentalFeaturesPOJO()));
+        initParams.getCapabilities().getTextDocument().getSemanticTokens()
+                .setAugmentsSyntaxTokens(getClientFeatures().getSemanticTokensFeature().getAugmentsSyntaxTokens());
         initParams.setClientInfo(getClientInfo());
+        // A token for the progress of the start, as VS Code sends one, which a language server such as clojure-lsp
+        // reports its start on (#2244): LSPProgressManager shows it as a background task. The initializeParams hook of
+        // the client features can replace or remove it.
+        initParams.setWorkDoneToken(LSPWorkDoneProgress.newToken());
         initParams.setTrace(getInitialTrace(provider.getTrace(rootURI)));
 
         var folders = getClientFeatures()
@@ -2182,6 +2313,16 @@ public class LanguageServerWrapper implements Disposable {
     }
 
     /**
+     * Returns the language client of the language server once it has started, and null otherwise.
+     *
+     * @return the language client of the language server, or null.
+     */
+    @ApiStatus.Internal
+    public @Nullable LanguageClientImpl getLanguageClient() {
+        return languageClient;
+    }
+
+    /**
      * Registers the capabilities that the server of the given client asks for, unless that client's connection has
      * stopped.
      *
@@ -2680,8 +2821,9 @@ public class LanguageServerWrapper implements Disposable {
 
     /**
      * Returns true if too many failed starts switched this language server off, see
-     * {@link #getMaxNumberOfRestartAttempts()}, and it is still off. A stop which switches it off, or a definition which
-     * is switched off, gives false.
+     * {@link #getMaxNumberOfRestartAttempts()}, and it is still off. A stop which switches it off gives false. It stays
+     * true when the user switches its definition off in its settings since, which keeps it off too: the callers which
+     * say why it is off check {@link LanguageServerDefinition#isDisabledInSettings(Project)} first.
      *
      * @return true if too many failed starts switched this language server off.
      */
@@ -3167,7 +3309,7 @@ public class LanguageServerWrapper implements Disposable {
 
     /**
      * Removes the oldest LSP trace that the LSP console hasn't shown yet, and returns its message, or null if there is
-     * none.
+     * none. The message says whether the trace is of an error, which the tab "Errors" of the LSP console shows too.
      * <p>
      * The LSP console and {@link #addTrace(Message, MessageConsumer)} remove and read the traces one at a time, so
      * that the trace of a request is read before the trace of its response, which then shows the method and the
@@ -3176,7 +3318,7 @@ public class LanguageServerWrapper implements Disposable {
      * @return the message of the oldest LSP trace that the LSP console hasn't shown yet, or null.
      */
     @ApiStatus.Internal
-    public @Nullable String pollTraceMessage() {
+    public @Nullable LSPTraceMessage pollTraceMessage() {
         synchronized (traceLock) {
             var traces = this.traces;
             LSPTrace trace = traces != null ? traces.poll() : null;
@@ -3184,7 +3326,7 @@ public class LanguageServerWrapper implements Disposable {
                 return null;
             }
             traceCount.decrementAndGet();
-            return trace.toMessage();
+            return new LSPTraceMessage(trace.toMessage(), trace.isError());
         }
     }
 
@@ -3285,8 +3427,11 @@ public class LanguageServerWrapper implements Disposable {
         // Get the configured server installer, if any
         var serverInstaller = getClientFeatures().getServerInstaller();
         if (serverInstaller != null) {
-            // Determine whether the server was already running before installation
-            boolean wasStarted = getServerStatus() == ServerStatus.starting || getServerStatus() == ServerStatus.started;
+            // Determine whether the server was already running before installation, or would have, as when its installer
+            // waits for the user to say whether to install it, or the user answered Not now (#1958): it starts once
+            // installed, as the user installs it from the LSP console as the "isn't installed" error says
+            boolean wasStarted = getServerStatus() == ServerStatus.starting || getServerStatus() == ServerStatus.started
+                    || isWaitingForTheUserToInstall();
 
             // Stop the current language server if it's running
             return stop()
@@ -3732,6 +3877,36 @@ public class LanguageServerWrapper implements Disposable {
                     tracing.log(message, messageConsumer, serverTrace, time) :
                     tracing.logIssues(message, issues, serverTrace, time);
         }
+
+        /**
+         * Returns true if the trace is of an error: a response with an error, or a message which LSP4J couldn't parse.
+         * The answer to a request which was cancelled, or whose document changed, is no error: requests are cancelled
+         * all the time while the user types.
+         *
+         * @return true if the trace is of an error.
+         */
+        public boolean isError() {
+            if (!issues.isEmpty()) {
+                return true;
+            }
+            if (!(message instanceof ResponseMessage response) || response.getError() == null) {
+                return false;
+            }
+            int code = response.getError().getCode();
+            return code != ResponseErrorCode.RequestCancelled.getValue()
+                    && code != ResponseErrorCode.ServerCancelled.getValue()
+                    && code != ResponseErrorCode.ContentModified.getValue();
+        }
+    }
+
+    /**
+     * The message of an LSP trace, as the LSP console shows it.
+     *
+     * @param text  the message.
+     * @param error true if the trace is of an error, as {@link LSPTrace#isError()} says.
+     */
+    @ApiStatus.Internal
+    public record LSPTraceMessage(@NotNull String text, boolean error) {
     }
 
     private class InitializingContext {

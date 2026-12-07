@@ -167,6 +167,9 @@ public class LSPUsagesManager {
             case References -> {
                 return "no.usage.type.references";
             }
+            case Supertypes -> {
+                return "no.usage.type.supertypes";
+            }
         }
         return null;
     }

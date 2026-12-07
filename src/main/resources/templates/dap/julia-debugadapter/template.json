@@ -1,6 +1,7 @@
 {
   "id": "julia-debugadapter",
   "name": "Julia",
+  "url": "https://github.com/redhat-developer/lsp4ij/tree/main/docs/dap/user-defined-dap/julia.md",
   "launch": {
     "default": "julia $PROJECT_DIR$/server.jl ${port}"
   },

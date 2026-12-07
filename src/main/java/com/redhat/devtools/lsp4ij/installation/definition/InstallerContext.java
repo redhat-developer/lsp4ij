@@ -11,14 +11,21 @@
 package com.redhat.devtools.lsp4ij.installation.definition;
 
 import com.intellij.execution.ui.ConsoleViewContentType;
+import com.intellij.notification.Notification;
+import com.intellij.notification.NotificationListener;
+import com.intellij.notification.NotificationType;
 import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.project.Project;
 import com.intellij.util.EnvironmentUtil;
 import com.intellij.util.ExceptionUtil;
+import com.intellij.util.containers.ContainerUtil;
+import com.redhat.devtools.lsp4ij.ServerMessageHandler;
 import com.redhat.devtools.lsp4ij.installation.CommandLineUpdater;
 import com.redhat.devtools.lsp4ij.installation.ConsoleProvider;
+import com.redhat.devtools.lsp4ij.installation.definition.tasks.ShowMessageTask;
 import com.redhat.devtools.lsp4ij.installation.download.Reporter;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
@@ -59,7 +66,84 @@ public class InstallerContext implements Reporter {
      */
     public static record InstallationStatus(String message, Level level) {}
 
+    /**
+     * Says why a task of the {@code start} of an installer failed, which runs before a start of the server, as a
+     * runtime that the server needs which doesn't run where the server starts (#2502). The start reports it rather
+     * than the task: a language server in the notification which says that it can't start, which a failed start
+     * again doesn't show anew, and a debug session in a notification of its own.
+     *
+     * @param title   the title of the message, in HTML, whose text from the installer is escaped.
+     * @param content the message, in HTML.
+     * @param actions the actions which can fix it, as one which sets a version of the runtime for the project.
+     */
+    @ApiStatus.Internal
+    public record StartFailure(@NotNull String title, @NotNull String content, @NotNull List<AnAction> actions) {
+
+        public StartFailure {
+            actions = List.copyOf(actions);
+        }
+
+        /**
+         * Returns the title as text.
+         *
+         * @return the title as text.
+         */
+        public @NotNull String getPlainTitle() {
+            return ShowMessageTask.toPlainText(title);
+        }
+
+        /**
+         * Returns the title and the message as text, for the console and the log.
+         *
+         * @return the title and the message as text.
+         */
+        public @NotNull String getPlainText() {
+            return getPlainTitle() + "\n" + ShowMessageTask.toPlainText(content);
+        }
+
+        /**
+         * Returns the title, in bold, and the message, in HTML, as one notification which has other content shows
+         * them, as the one which says that a language server can't start.
+         *
+         * @return the title and the message, in HTML.
+         */
+        public @NotNull String toHtml() {
+            // A message which isn't a paragraph starts on a line of its own
+            return "<b>" + title + "</b>" + (content.startsWith("<p>") ? "" : "<br>") + content;
+        }
+
+        /**
+         * Returns an error notification with the title, the message, whose links open, and the actions.
+         *
+         * @return the notification, which isn't shown yet.
+         */
+        public @NotNull Notification createNotification() {
+            var notification = new Notification(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID, title, content,
+                    NotificationType.ERROR);
+            notification.setListener(NotificationListener.URL_OPENING_LISTENER);
+            actions.forEach(notification::addAction);
+            return notification;
+        }
+    }
+
     private static final Logger LOGGER = LoggerFactory.getLogger(InstallerContext.class);
+
+    /**
+     * The property of the command of the server, {@code ${server.command}}.
+     */
+    public static final String SERVER_COMMAND_PROPERTY = "server.command";
+
+    /**
+     * The property of the program of the command of the server, {@code ${server.command.program}}: its first argument, as
+     * {@code node} or the path of a {@code node}, without its quotes (#2502).
+     */
+    public static final String SERVER_COMMAND_PROGRAM_PROPERTY = "server.command.program";
+
+    /**
+     * The property of the directory where the server starts, {@code ${server.workingDir}}, which the tasks of the
+     * {@code start} of an installer have (#2502).
+     */
+    public static final String SERVER_WORKING_DIR_PROPERTY = "server.workingDir";
 
     private final @Nullable Project project;
     private final @NotNull InstallerAction action;
@@ -74,11 +158,19 @@ public class InstallerContext implements Reporter {
     private @Nullable Set<Runnable> onPostInstall;
 
     private boolean showNotification;
+    // Whether a showMessage task without actions failed, as when a tool that the server needs is missing
+    private volatile boolean messageShown;
     private boolean checkAgainAfterWaiting;
     // The name of the installer, which the log puts before each line
     private @Nullable String installerName;
     // The actions of the notification which says that the installation failed, before the one which shows the log
     private final @NotNull List<AnAction> failureNotificationActions = new ArrayList<>();
+    // Why a task of the start of the server failed, for the start to report it
+    private volatile @Nullable StartFailure startFailure;
+    // Starts the server again, as once an action of the message of a failed start fixed what made it fail
+    private @Nullable Runnable startAgain;
+    // The environment of the server, which the commands of a start run in, or null for the IDE's
+    private @Nullable Map<String, String> environment;
 
     /**
      * Constructs a new {@code InstallerContext}.
@@ -289,6 +381,26 @@ public class InstallerContext implements Reporter {
     }
 
     /**
+     * Returns the given text without its values which can be secrets, as {@link #log(Level, String)} writes it: those
+     * which {@link SecretRedactor} recognises, among them the values of the IDE's environment variables whose name
+     * says that they hold a secret, and those of the environment of the commands, as the one of the server before a
+     * start (#2502). A text which the log gets cut is redacted whole first, since a secret which the cut splits can't
+     * be recognised any more.
+     *
+     * @param text a text that the IDE's log gets, as the output of a command.
+     * @return the text without its values which can be secrets.
+     */
+    @ApiStatus.Internal
+    public @NotNull String redact(@NotNull String text) {
+        Map<String, String> ideEnvironment = EnvironmentUtil.getEnvironmentMap();
+        Map<String, String> commandEnvironment = ContainerUtil.notNullize(environment);
+        // The environment of the server, which the commands of a start run in, can have secrets of its own (#2502).
+        // Both are redacted in one pass: a secret of the IDE which is a part of one of the server would otherwise
+        // leave the rest of that one in the log
+        return SecretRedactor.redact(text, ideEnvironment, commandEnvironment);
+    }
+
+    /**
      * Writes the given message to the IDE's log at the given level, after the name of the installer, without its
      * values which can be secrets, as {@link #print(String, ConsoleViewContentType, Level)} says, but not to the
      * consoles, as a line for the log only, which says how a task ended.
@@ -310,8 +422,7 @@ public class InstallerContext implements Reporter {
         if (line.isEmpty()) {
             return;
         }
-        String logged = (installerName != null ? "Installer '" + installerName + "': " : "Installer: ")
-                + SecretRedactor.redact(line, EnvironmentUtil.getEnvironmentMap());
+        String logged = (installerName != null ? "Installer '" + installerName + "': " : "Installer: ") + redact(line);
         if (warning) {
             LOGGER.warn("{}", logged);
         } else if (info) {
@@ -418,6 +529,28 @@ public class InstallerContext implements Reporter {
     }
 
     /**
+     * Records that a task showed the user a message which says why the installation can't go on, as a tool that the
+     * server needs which is missing: a {@code showMessage} task without actions, or a {@code checkRuntime} whose runtime
+     * doesn't run.
+     */
+    @ApiStatus.Internal
+    public void setMessageShown() {
+        this.messageShown = true;
+    }
+
+    /**
+     * Returns true if a task showed the user a message during this installation which says why it can't go on, as a
+     * tool that the server needs which is missing: a {@code showMessage} task without actions, or a
+     * {@code checkRuntime} whose runtime doesn't run.
+     *
+     * @return true if a task showed such a message, and false otherwise.
+     */
+    @ApiStatus.Internal
+    public boolean isMessageShown() {
+        return messageShown;
+    }
+
+    /**
      * Returns true if an exec task which waited for another one to leave its working directory runs the check of the
      * installer again, and doesn't run its command if the check then passes, as when the other one installed the
      * server; and false otherwise, as when the installation is forced.
@@ -459,6 +592,73 @@ public class InstallerContext implements Reporter {
     }
 
     /**
+     * Records why a task of the {@code start} of the installer failed, for the start of the server to report it
+     * (#2502). When {@link #getAction()} is {@link InstallerAction#START}, a task which says why it failed, as a
+     * {@code checkRuntime} or a {@code showMessage}, records it instead of showing a notification.
+     *
+     * @param startFailure why the task failed.
+     */
+    @ApiStatus.Internal
+    public void setStartFailure(@NotNull StartFailure startFailure) {
+        this.startFailure = startFailure;
+    }
+
+    /**
+     * Returns why a task of the {@code start} of the installer failed, or null if none recorded it.
+     *
+     * @return why a task of the {@code start} failed, or null.
+     */
+    @ApiStatus.Internal
+    public @Nullable StartFailure getStartFailure() {
+        return startFailure;
+    }
+
+    /**
+     * Sets what starts the server again, as the debug session or the language server whose start the {@code start} of
+     * the installer checks, once an action of the message of a failed start fixed what made it fail.
+     *
+     * @param startAgain what starts the server again, or null.
+     */
+    @ApiStatus.Internal
+    public void setStartAgain(@Nullable Runnable startAgain) {
+        this.startAgain = startAgain;
+    }
+
+    /**
+     * Returns what starts the server again, or null if nothing does, as in an installation.
+     *
+     * @return what starts the server again, or null.
+     */
+    @ApiStatus.Internal
+    public @Nullable Runnable getStartAgain() {
+        return startAgain;
+    }
+
+    /**
+     * Sets the environment in which the commands of the tasks run, as the environment of the process of the server,
+     * which the {@code start} of an installer checks: the environment variables of the run configuration of a debug
+     * adapter, or of a language server, over those of the IDE (#2502).
+     *
+     * @param environment the environment, or null for the IDE's.
+     */
+    @ApiStatus.Internal
+    public void setEnvironment(@Nullable Map<String, String> environment) {
+        this.environment = environment != null ? Map.copyOf(environment) : null;
+    }
+
+    /**
+     * Returns the environment in which the commands of the tasks run: the one which {@link #setEnvironment(Map)} set,
+     * or else the IDE's.
+     *
+     * @return the environment of the commands.
+     */
+    @ApiStatus.Internal
+    public @NotNull Map<String, String> getEnvironment() {
+        Map<String, String> environment = this.environment;
+        return environment != null ? environment : EnvironmentUtil.getEnvironmentMap();
+    }
+
+    /**
      * Represents the type of action to perform during installation.
      */
     public static enum InstallerAction {
@@ -469,6 +669,12 @@ public class InstallerContext implements Reporter {
         RUN,
 
         /** Performs both a check and the installation. */
-        CHECK_AND_RUN
+        CHECK_AND_RUN,
+
+        /**
+         * Runs the {@code start} task of the installer, before a start of the server, in the directory where the
+         * server starts (#2502).
+         */
+        START
     }
 }

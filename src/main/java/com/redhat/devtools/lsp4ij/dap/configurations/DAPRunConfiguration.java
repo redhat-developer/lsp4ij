@@ -16,6 +16,7 @@ import com.intellij.execution.configurations.*;
 import com.intellij.openapi.options.SettingsEditor;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.InvalidDataException;
+import com.intellij.openapi.util.io.FileUtil;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.dap.DebugMode;
@@ -299,6 +300,24 @@ public class DAPRunConfiguration extends DAPRunConfigurationBase<DAPRunConfigura
         }
         checkAttachPort();
         checkWorkingDirectory();
+        checkFile();
+    }
+
+    /**
+     * Reports a file which, with {@code ~} expanded and a relative path resolved as the run resolves it, doesn't exist,
+     * as a warning, with which the run still starts, as before: a debug adapter which gets it, as {@code ${file}},
+     * can't run it. A file with a {@code $}, as an IntelliJ macro, is left to the run, which expands it, and so is a
+     * relative path which no directory resolves.
+     *
+     * @throws RuntimeConfigurationWarning if the file is set and doesn't exist.
+     */
+    private void checkFile() throws RuntimeConfigurationWarning {
+        String file = getOptions().getResolvedFile(getProject());
+        if (StringUtils.isNotBlank(file) && file.indexOf('$') == -1 && FileUtil.isAbsolute(file)
+                && !new File(file).exists()) {
+            throw new RuntimeConfigurationWarning(
+                    DAPBundle.message("dap.settings.editor.configuration.file.notFound", file));
+        }
     }
 
     /**

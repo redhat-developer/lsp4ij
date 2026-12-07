@@ -113,6 +113,36 @@ public class DAPLazyValueEvaluatorTest extends LightPlatformTestCase {
         assertFalse(evaluator.isEnabled());
     }
 
+    public void testSetValueAndAClickShareTheRequest() {
+        var value = variable("size", "3", 0, false);
+        var answer = new CompletableFuture<VariablesResponse>();
+        var evaluator = new DAPLazyValueEvaluator(server(answer), 12, null, resolved::add);
+
+        // "Set Value…" asks for the value to start from, and the user clicks the link meanwhile
+        var request = evaluator.request();
+        evaluator.startEvaluation(callback());
+        answer.complete(response(value));
+
+        assertEquals(value, request.join());
+        assertEquals("getting the value may run code: it is asked for once", List.of(12), asked);
+        assertEquals("the value is shown once", List.of(value), resolved);
+        assertEquals(List.of("3"), evaluated);
+        assertFalse(evaluator.isEnabled());
+    }
+
+    public void testTheValueIsShownBeforeTheRequestCompletes() {
+        var value = variable("size", "3", 0, false);
+        var answer = new CompletableFuture<VariablesResponse>();
+        var evaluator = new DAPLazyValueEvaluator(server(answer), 12, null, resolved::add);
+        var shownFirst = new ArrayList<Boolean>();
+        var request = evaluator.request().thenApply(variable -> shownFirst.add(resolved.contains(variable)));
+
+        answer.complete(response(value));
+
+        assertTrue(request.join());
+        assertEquals(List.of(true), shownFirst);
+    }
+
     private static Variable variable(String name, String value, int reference, boolean lazy) {
         var variable = new Variable();
         variable.setName(name);

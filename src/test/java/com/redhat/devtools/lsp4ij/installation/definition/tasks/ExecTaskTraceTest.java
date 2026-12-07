@@ -28,6 +28,7 @@ import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -66,7 +67,8 @@ public class ExecTaskTraceTest extends BasePlatformTestCase {
             trace.assertPrinted("Exit code: 0");
             // The log
             trace.assertLogged(LOGGED + "the command exited with 0, in " + directory + ": " + commandText);
-            trace.assertLogged(LOGGED + "the PATH of the command: " + ExecTask.loggedPath(path));
+            trace.assertLogged(LOGGED + "the PATH of the command: "
+                    + ExecTask.loggedPath(path, new InstallerContext(null, InstallerContext.InstallerAction.RUN)));
             trace.assertNoOutputAtInfo();
             assertTrue("The output is logged at DEBUG: " + trace.log.output(), trace.log.lines().stream()
                     .anyMatch(line -> line.startsWith("FINE Installer 'Test server': version-1.2.3")));
@@ -82,12 +84,38 @@ public class ExecTaskTraceTest extends BasePlatformTestCase {
         String path = "x".repeat(ExecTask.maxLoggedLength() / 2 - 10) + File.pathSeparator + token + File.pathSeparator
                 + "y".repeat(ExecTask.maxLoggedLength());
 
-        String logged = ExecTask.loggedPath(path);
+        var context = new InstallerContext(null, InstallerContext.InstallerAction.RUN);
+        String logged = ExecTask.loggedPath(path, context);
 
         // The cut can split the <redacted> which replaced the token, but no part of the token itself is left
         assertFalse("No part of the token is logged: " + logged, logged.contains("ghp_") || logged.contains("AAAAA"));
         assertTrue("The PATH is cut: " + logged.length(), logged.length() < path.length());
-        assertEquals("none", ExecTask.loggedPath(null));
+        assertEquals("none", ExecTask.loggedPath(null, context));
+
+        // Nor of a secret of the environment of the server, which the redaction recognises only whole (#2502)
+        String secret = "server-environment-secret-0123456789";
+        var start = new InstallerContext(null, InstallerContext.InstallerAction.START);
+        start.setEnvironment(Map.of("MY_SERVER_TOKEN", secret));
+        String serverLogged = ExecTask.loggedPath("x".repeat(ExecTask.maxLoggedLength() / 2 - 10) + File.pathSeparator
+                + secret + File.pathSeparator + "y".repeat(ExecTask.maxLoggedLength()), start);
+        assertFalse("No part of the secret is logged: " + serverLogged, serverLogged.contains("server-env"));
+    }
+
+    public void testTheOutputIsLoggedWithoutASecretOfTheEnvironmentOfTheServerWhichTheCutWouldSplit() {
+        // Before a start, the commands run in the environment of the server, whose secrets the log recognises only
+        // whole: one which starts just before the end of the start that the cut keeps (#2502)
+        String secret = "server-environment-secret-0123456789";
+        String output = "x".repeat(ExecTask.maxLoggedLength() / 2 - 10) + secret + "y".repeat(ExecTask.maxLoggedLength());
+        var context = new InstallerContext(null, InstallerContext.InstallerAction.START);
+        context.setEnvironment(Map.of("MY_SERVER_TOKEN", secret));
+
+        try (var log = new LogRecorder()) {
+            ExecTask.logOutput("standard output", output, context);
+
+            // The cut can split the <redacted> which replaced the secret, but no part of the secret itself is left
+            assertFalse("No part of the secret is logged: " + log.output(), log.output().contains("server-env"));
+            assertTrue("The output is cut: " + log.output(), log.output().contains(" characters left out ...]"));
+        }
     }
 
     public void testTheLoggedLengthIsTheSystemPropertyOrElseTheEnvironmentVariableOrElse4000() {

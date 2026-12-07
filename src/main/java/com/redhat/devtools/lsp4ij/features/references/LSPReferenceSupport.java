@@ -10,6 +10,8 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.features.references;
 
+import org.eclipse.lsp4j.ReferenceParams;
+import com.redhat.devtools.lsp4ij.features.progress.LSPWorkDoneProgress;
 import com.intellij.psi.PsiFile;
 import com.redhat.devtools.lsp4ij.LSPRequestConstants;
 import com.redhat.devtools.lsp4ij.LanguageServerItem;
@@ -115,9 +117,12 @@ public class LSPReferenceSupport extends AbstractLSPDocumentFeatureSupport<LSPRe
                                                                      @NotNull CancellationSupport cancellationSupport) {
         // Update textDocument Uri with custom file Uri if needed
         updateTextDocumentUri(params.getTextDocument(), file, languageServer);
+        // With a token of its own for its progress when the language server reports it (#2244)
         var request = languageServer
                 .getTextDocumentService()
-                .references(params);
+                .references(LSPWorkDoneProgress.withToken(
+                        LSPWorkDoneProgress.isReported(languageServer.getServerCapabilities().getReferencesProvider()),
+                        params, () -> new ReferenceParams(params.getTextDocument(), params.getPosition(), params.getContext())));
         return cancellationSupport.execute(request, languageServer, LSPRequestConstants.TEXT_DOCUMENT_REFERENCES)
                 .thenApplyAsync(locations -> {
                     if (!isDoneNormally(request)) {

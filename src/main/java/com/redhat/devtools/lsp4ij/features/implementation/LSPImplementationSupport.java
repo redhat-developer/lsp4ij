@@ -10,6 +10,8 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.features.implementation;
 
+import org.eclipse.lsp4j.ImplementationParams;
+import com.redhat.devtools.lsp4ij.features.progress.LSPWorkDoneProgress;
 import com.intellij.psi.PsiFile;
 import com.redhat.devtools.lsp4ij.LSPIJUtils;
 import com.redhat.devtools.lsp4ij.LSPRequestConstants;
@@ -117,9 +119,12 @@ public class LSPImplementationSupport extends AbstractLSPDocumentFeatureSupport<
                                                                           @NotNull CancellationSupport cancellationSupport) {
         // Update textDocument Uri with custom file Uri if needed
         updateTextDocumentUri(params.getTextDocument(), file, languageServer);
+        // With a token of its own for its progress when the language server reports it (#2244)
         var request = languageServer
                 .getTextDocumentService()
-                .implementation(params);
+                .implementation(LSPWorkDoneProgress.withToken(
+                        LSPWorkDoneProgress.isReported(languageServer.getServerCapabilities().getImplementationProvider()),
+                        params, () -> new ImplementationParams(params.getTextDocument(), params.getPosition())));
         return cancellationSupport.execute(request, languageServer, LSPRequestConstants.TEXT_DOCUMENT_IMPLEMENTATION)
                 // null when the language server hasn't answered: CancellationSupport has reported its error, if any,
                 // and completed with null instead

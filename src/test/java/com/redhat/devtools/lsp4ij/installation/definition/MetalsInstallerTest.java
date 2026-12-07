@@ -82,7 +82,7 @@ public class MetalsInstallerTest {
         installTheLauncher();
 
         assertTrue(check("mac", Set.of("coursier")), "The check should find the Metals that coursier installed: " + ran);
-        assertEquals(List.of(TEMPLATE_COMMAND, "which cs", "which coursier"), ran);
+        assertEquals(List.of(TEMPLATE_COMMAND, "cs --version", "coursier --version"), ran);
         assertEquals(List.of(), messages);
     }
 
@@ -91,7 +91,7 @@ public class MetalsInstallerTest {
         installTheLauncher();
 
         assertTrue(check("mac", Set.of("cs")), "The check should find the Metals that cs installed: " + ran);
-        assertEquals(List.of(TEMPLATE_COMMAND, "which cs"), ran);
+        assertEquals(List.of(TEMPLATE_COMMAND, "cs --version"), ran);
     }
 
     @Test
@@ -103,14 +103,14 @@ public class MetalsInstallerTest {
     @Test
     public void testTheRunInstallsMetalsWithCoursierWithoutCs() throws IOException {
         assertTrue(run("mac", Set.of("coursier")), "The run should install Metals with coursier: " + ran);
-        assertEquals(List.of("which cs", "coursier install metals --install-dir ."), ran);
+        assertEquals(List.of("cs --version", "coursier install metals --install-dir ."), ran);
         assertEquals(List.of(HOST_LAUNCHER), commands);
     }
 
     @Test
     public void testTheRunInstallsMetalsWithCsWhenItIsThere() throws IOException {
         assertTrue(run("mac", Set.of("cs", "coursier")), "The run should install Metals with cs: " + ran);
-        assertEquals(List.of("which cs", "cs install metals --install-dir ."), ran);
+        assertEquals(List.of("cs --version", "cs install metals --install-dir ."), ran);
         assertEquals(List.of(HOST_LAUNCHER), commands);
     }
 
@@ -119,11 +119,11 @@ public class MetalsInstallerTest {
         installTheLauncher();
 
         assertTrue(check("windows", Set.of("coursier")), "The check should find the Metals that coursier installed: " + ran);
-        assertEquals(List.of(TEMPLATE_COMMAND, "where cs", "where coursier"), ran);
+        assertEquals(List.of(TEMPLATE_COMMAND, "cs --version", "coursier --version"), ran);
         ran.clear();
         assertTrue(run("windows", Set.of("coursier")), "The run should install Metals with coursier: " + ran);
-        // cmd runs coursier.bat
-        assertEquals(List.of("where cs", "cmd /C coursier install metals --install-dir ."), ran);
+        // Without cmd /C: the step has a working directory, where LSP4IJ looks coursier up as Windows does, as coursier.bat
+        assertEquals(List.of("cs --version", "coursier install metals --install-dir ."), ran);
     }
 
     @Test
@@ -216,7 +216,7 @@ public class MetalsInstallerTest {
 
     /**
      * An exec task which records its command, for the given OS, and succeeds for {@code which} or {@code where} of a
-     * command on the PATH, and for a command on the PATH, as {@code cmd /C coursier}. The current command of the
+     * command on the PATH, and for a command on the PATH, as {@code coursier}. The current command of the
      * server, the Metals launcher, never starts.
      */
     private final class FakeExecTaskFactory extends InstallerTaskFactoryBase {
@@ -241,7 +241,7 @@ public class MetalsInstallerTest {
                     String resolved = context.resolveValues(command);
                     ran.add(resolved);
                     List<String> words = List.of(resolved.split(" "));
-                    String program = words.get(0).equals("cmd") ? words.get(2) : words.get(0);
+                    String program = words.get(0);
                     if (program.equals("which") || program.equals("where")) {
                         return onThePath.contains(words.get(1));
                     }

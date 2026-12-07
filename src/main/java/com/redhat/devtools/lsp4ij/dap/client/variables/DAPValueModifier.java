@@ -59,6 +59,8 @@ public class DAPValueModifier extends XValueModifier {
                     variable.setType(setVariableResponse.getType());
                     // The new value has its own location, if any, as in VS Code
                     variable.setValueLocationReference(setVariableResponse.getValueLocationReference());
+                    // And its own memory, as after 'setExpression' (#2112)
+                    variable.setMemoryReference(setVariableResponse.getMemoryReference());
                     callback.valueModified();
                 })
                 .exceptionally(error -> {
@@ -71,6 +73,12 @@ public class DAPValueModifier extends XValueModifier {
     public @Nullable String getInitialValueEditorText() {
         // The value shown, rather than the placeholder of a lazy variable whose value the user asked for
         return value.getShownVariable().getValue();
+    }
+
+    @Override
+    public void calculateInitialValueEditorText(@NotNull XInitialValueCallback callback) {
+        // The value of a lazy variable is asked for first, rather than starting from its placeholder
+        value.calculateInitialValueEditorText(callback);
     }
 
 }

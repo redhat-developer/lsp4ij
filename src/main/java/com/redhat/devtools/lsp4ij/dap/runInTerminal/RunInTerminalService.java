@@ -79,4 +79,16 @@ public interface RunInTerminalService {
      * @param client the DAP client whose terminals should be released
      */
     void releaseClientTerminals(@NotNull DAPClient client);
+
+    /**
+     * Returns true when the debug adapter asks for the arguments of the given request to be interpreted by the shell
+     * of the terminal ({@code argsCanBeInterpretedByShell}): they are then given to the shell as they are, unquoted, so
+     * that its redirections, variables and globs work, and quoted otherwise.
+     *
+     * @param args the {@link RunInTerminalRequestArguments} of the request.
+     * @return true when the arguments of the request are given to the shell as they are.
+     */
+    static boolean isArgsInterpretedByShell(@NotNull RunInTerminalRequestArguments args) {
+        return Boolean.TRUE.equals(args.getArgsCanBeInterpretedByShell());
+    }
 }

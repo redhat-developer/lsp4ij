@@ -15,10 +15,8 @@
       "onFail": {
         "exec": {
           "name": "Checking dart",
-          "command": {
-            "windows": "where dart",
-            "default": "which dart"
-          },
+          "command": "dart --version",
+          "ignoreStderr": true,
           "onFail": {
             "showMessage": {
               "name": "Dart SDK not found",
@@ -37,6 +35,19 @@
       "name": "Configure Dart-LSP server command",
       "command": "dart language-server",
       "update": true
+    }
+  },
+  "start": {
+    "checkRuntime": {
+      "name": "Check that Dart runs where dart-lsp starts",
+      "runtime": "Dart",
+      "url": "https://dart.dev/get-dart",
+      "program": "dart",
+      "command": "\"${runtime.program}\" --version",
+      "versionManagers": {
+        "mise": "dart",
+        "asdf": "dart"
+      }
     }
   }
 }

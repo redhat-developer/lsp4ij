@@ -16,6 +16,14 @@ trace of a language server follows its Trace setting in the LSP console, as VS C
 `$/setTrace` sends it again when it changes. The `$/logTrace` of the language server shows in the `Logs` tab of its LSP
 console, as `[Trace - HH:mm:ss] message`, with its `verbose` details on the lines below.
 
+A language server can register a language feature dynamically with
+[client/registerCapability](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#client_registerCapability),
+for the documents of its `documentSelector`, those that one of its document filters selects. A document filter selects a
+document by its language, its URI scheme and a pattern: the document must match each of them that the filter sets. When
+the language server mapping gives no language id, the language of a filter doesn't exclude a document, as before
+LSP4IJ 0.7.0. A glob pattern matches the whole path of the file. A `RelativePattern` (LSP 3.18) matches the path of a file
+under its `baseUri`, a workspace folder or a URI, relative to that base, and no file outside it.
+
 ## Text Document Synchronization
 
 Current state of [Text Document Synchronization](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_synchronization) support:
@@ -412,10 +420,25 @@ before it, and once the typed text filters it out, the first item is selected, a
 client feature can turn it off
 (see [LSP Completion Feature](./LSPApi.md#lsp-completion-feature)).
 
+A language server can give commit characters, which accept the selected item: those of the item (`commitCharacters`),
+which `itemDefaults.commitCharacters` gives to the items of a list that have none, or else the `allCommitCharacters` of
+the server. They add to the characters on which IntelliJ accepts an item, such as `.` or `(`, and never remove any. The
+character which accepts an item, of the server or of IntelliJ, is typed after it. A character accepts an item only
+when the list is focused, as when it is opened with the completion shortcut. An item inserted as a snippet which starts
+a template, or moves the caret to a tab stop, doesn't type the character. A `(` which isn't a commit character of the
+server isn't typed after an item whose text already has one, as `foo()`. A client feature can change the commit
+characters (see [LSP Completion Feature](./LSPApi.md#lsp-completion-feature)).
+
 The client declares `insertReplaceSupport`, so a language server can answer an item with an `InsertReplaceEdit`, which
 has two ranges: `insert` stops at the caret and `replace` covers the whole word. With the caret in `foo|Bar`, the item
 `fooBaz` gives `fooBazBar` when it is accepted with Enter, which inserts it, and `fooBaz` when it is accepted with Tab,
 which replaces the word. An item with a plain `TextEdit` is applied as the language server gave it, with either key.
+
+The defaults of a completion list (`itemDefaults`) apply to each item which doesn't have the value: its edit range, its
+insert text format and mode, its `data` and its commit characters. The `data` and the commit characters of an item
+replace the defaults, unless the `applyKind` of the list (LSP 3.18) asks to merge them: the commit characters are then
+the union of both, and the fields of the item's `data` object replace those of the default `data` object, without
+merging their nested fields. The `completionItem/resolve` of an item sends its merged `data`.
 
 Here is an example with the [Qute language server](https://github.com/redhat-developer/quarkus-ls/tree/master/qute.ls) showing method completion:
 
@@ -583,6 +606,10 @@ Here is an example with the [Qute language server](https://github.com/redhat-dev
 
 ![textDocument/publishDiagnostics](./images/lsp-support/textDocument_publishDiagnostics.png)
 
+The message of a diagnostic can be Markdown: LSP4IJ announces `textDocument.diagnostic.markupMessageSupport`, which
+guards the messages of published and [pulled](#pull-diagnostics) diagnostics alike. The tooltip renders the Markdown,
+and the places which show plain text, like the Project Errors of the Problems window, show it without the markup.
+
 ### Pull Diagnostics
 
 [textDocument/diagnostic](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_pullDiagnostics) 
@@ -640,6 +667,16 @@ LSP4IJ declares the `isPreferredSupport` and `disabledSupport` client capabiliti
 
  * A code action which the language server marks as preferred (`isPreferred`) has a high priority, so that IntelliJ lists it before the other quick fixes of the same diagnostic, or before the other intentions of the language server.
  * A disabled code action (`disabled`) stays in the list. Choosing it shows the reason given by the language server, and neither its edit nor its command is applied.
+
+LSP4IJ also declares the kinds of code actions that it names, `refactor.move` among them. Code action kinds are hierarchical: the intention action family name of a sub-kind, such as `refactor.move.newFile`, is the name of its nearest parent kind that LSP4IJ knows.
+
+LSP4IJ declares the `documentationSupport` client capability (LSP 3.18): a language server can give documentation for kinds of code actions (`CodeActionOptions.documentation`), in its capabilities or in a code action registration, each with a command that shows it. LSP4IJ shows it as a "Learn more" entry after the quick fixes or the intentions of the language server, as VS Code does:
+
+ * The entry shows the documentation of the first code action whose kind is documented, or a sub-kind of a documented kind. Of the documented kinds that contain it, the most specific is shown: for `refactor.extract.function`, the documentation of `refactor.extract` rather than that of `refactor`.
+ * At most one entry is shown for the code actions of a language server, as LSP says.
+ * Its text is the title of the command, or "Learn more about" its kind when the command has no title. Choosing it executes the command.
+
+LSP4IJ declares the `tagSupport` client capability with the `LLMGenerated` tag (LSP 3.18): the text of a code action that the language server tags as generated by an LLM ends with "(AI-generated)", in the quick fixes and in the intentions. It is applied as any other code action, and its family name, which the intention settings and statistics use, stays that of its kind.
 
 ### Rename
 
@@ -1075,6 +1112,25 @@ If you use another language, you will have to declare `typeHierarchyProvider` wi
 ```
 
 After setting the cursor position in a file, you can view the Type Hierarchy using the `Navigate / Type Hierarchy` menu (or `Ctrl+H`).
+
+#### Go to Super
+
+[typeHierarchy/supertypes](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#typeHierarchy_supertypes)
+also implements `Navigate / Super Method` (`Ctrl+U`, `Cmd+U` on macOS) with the `codeInsight.gotoSuper` extension point:
+it goes from the type at the cursor to its supertypes, which the language server gives for the items of
+`textDocument/prepareTypeHierarchy` at the cursor. A single supertype is opened at once, and several are shown in a
+popup. LSP4IJ registers it with
+[LSPGoToSuperHandler](https://github.com/redhat-developer/lsp4ij/blob/main/src/main/java/com/redhat/devtools/lsp4ij/features/typeHierarchy/LSPGoToSuperHandler.java)
+for `TEXT` and `textmate` languages. If you use another language, you will have to declare it with your language:
+
+```xml
+<codeInsight.gotoSuper
+        language="YourLanguage"
+        implementationClass="com.redhat.devtools.lsp4ij.features.typeHierarchy.LSPGoToSuperHandler" />
+```
+
+The type hierarchy of LSP has types only: a language server gives no supertypes for a method, so Go to Super doesn't go
+to the method that a method overrides.
 
 ### Did Change Watched Files
 

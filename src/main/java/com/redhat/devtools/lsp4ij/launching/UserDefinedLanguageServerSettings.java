@@ -64,6 +64,13 @@ public class UserDefinedLanguageServerSettings implements PersistentStateCompone
         state.myState.values().forEach(settings -> {
             settings.setCommandLine(CommandUtils.collapsePathMacros(settings.getCommandLine()));
             settings.setWorkingDir(CommandUtils.collapsePathMacros(settings.getWorkingDir()));
+            // And the values of the inputs of the command, as a path which the installer gave (#2368)
+            var inputValues = settings.getInputValues();
+            if (!inputValues.isEmpty()) {
+                Map<String, String> collapsed = new HashMap<>();
+                inputValues.forEach((id, value) -> collapsed.put(id, CommandUtils.collapsePathMacros(value)));
+                settings.setInputValues(collapsed);
+            }
         });
         myState = state;
     }
@@ -149,6 +156,13 @@ public class UserDefinedLanguageServerSettings implements PersistentStateCompone
 
         @XCollection(elementTypes = ServerMappingSettings.class)
         private List<ServerMappingSettings> mappings;
+
+        // The inputs of the command, as its template declares them, and their values, by id (#2368). Null without
+        // inputs, so that the settings of a language server without inputs stay as they were
+        @XCollection(elementTypes = UserDefinedInputSettings.class)
+        private List<UserDefinedInputSettings> inputs;
+
+        private Map<String, String> inputValues;
 
         public String getServerId() {
             return serverId;
@@ -278,6 +292,43 @@ public class UserDefinedLanguageServerSettings implements PersistentStateCompone
          */
         public void setIncludeSystemEnvironmentVariables(boolean includeSystemEnvironmentVariables) {
             this.includeSystemEnvironmentVariables = includeSystemEnvironmentVariables;
+        }
+
+        /**
+         * Returns the inputs of the command, which it takes as {@code ${input:id}}.
+         *
+         * @return the inputs of the command, empty if it has none.
+         */
+        public @NotNull List<UserDefinedInputSettings> getInputs() {
+            return inputs != null ? inputs : Collections.emptyList();
+        }
+
+        /**
+         * Sets the inputs of the command.
+         *
+         * @param inputs the inputs of the command, or null if it has none.
+         */
+        public void setInputs(@Nullable List<UserDefinedInputSettings> inputs) {
+            this.inputs = inputs != null && !inputs.isEmpty() ? inputs : null;
+        }
+
+        /**
+         * Returns the values of the inputs of the command, by their id.
+         *
+         * @return the values of the inputs, by their id, empty if none has a value.
+         */
+        public @NotNull Map<String, String> getInputValues() {
+            return inputValues != null ? inputValues : Collections.emptyMap();
+        }
+
+        /**
+         * Sets the values of the inputs of the command, by their id.
+         *
+         * @param inputValues the values of the inputs, by their id, or null if none has a value.
+         */
+        public void setInputValues(@Nullable Map<String, String> inputValues) {
+            // Sorted, so that the settings save the values in the same order each time
+            this.inputValues = inputValues != null && !inputValues.isEmpty() ? new TreeMap<>(inputValues) : null;
         }
 
         public List<ServerMappingSettings> getMappings() {

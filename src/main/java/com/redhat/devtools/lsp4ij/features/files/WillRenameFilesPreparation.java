@@ -7,12 +7,16 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.features.files;
 
+import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.components.Service;
+import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiElement;
 import com.intellij.refactoring.listeners.RefactoringEventData;
 import com.intellij.refactoring.listeners.RefactoringEventListener;
+import com.intellij.util.containers.MultiMap;
+import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -116,6 +120,45 @@ public final class WillRenameFilesPreparation {
         // Send all the requests before waiting for any of their responses
         servers.forEach(server -> server.getFileListener().sendWillRenameFiles(renames));
         servers.forEach(server -> server.getFileListener().awaitWillRenameFiles());
+    }
+
+    /**
+     * Sends the {@code workspace/willRenameFiles} requests for the renames planned by the refactoring invoked on the
+     * given elements, as {@link #sendAndAwait(List)} does, while the refactoring detects its conflicts, and adds a
+     * conflict for each language server that answers with an error: the server could not make the edit that the
+     * renames and moves need, and the conflicts dialog asks whether to go on without it, before any file changes
+     * (#2436). The requests are then not sent again before the write action of the refactoring.
+     *
+     * @param elements  the elements the refactoring was invoked on
+     * @param conflicts the conflicts of the refactoring
+     */
+    void detectConflicts(@NotNull List<PsiElement> elements, @NotNull MultiMap<PsiElement, String> conflicts) {
+        if (elements.isEmpty()) {
+            return;
+        }
+        if (ApplicationManager.getApplication().isDispatchThread()) {
+            // A rename detects its conflicts on the EDT, which must not wait for the language servers
+            ProgressManager.getInstance().runProcessWithProgressSynchronously(() -> sendAndAwait(elements),
+                    LanguageServerBundle.message("lsp.files.willRenameFiles.progress"), false, project);
+        } else {
+            sendAndAwait(elements);
+        }
+        for (var server : LanguageServiceAccessor.getInstance(project).getStartedServers()) {
+            var fileListener = server.getFileListener();
+            for (var error : fileListener.takeWillRenameFilesErrors()) {
+                conflicts.putValue(elements.get(0), LanguageServerBundle.message("lsp.files.willRenameFiles.refused",
+                        fileListener.getServerName(), error.getMessage()));
+            }
+        }
+    }
+
+    /**
+     * Reports the errors with which language servers answered the {@code workspace/willRenameFiles} requests of a
+     * refactoring that nothing can stop anymore, and which its conflicts didn't show.
+     */
+    void reportErrors() {
+        LanguageServiceAccessor.getInstance(project).getStartedServers()
+                .forEach(server -> server.getFileListener().reportWillRenameFilesErrors());
     }
 
     private void clear() {

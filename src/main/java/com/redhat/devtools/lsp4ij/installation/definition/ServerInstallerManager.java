@@ -22,13 +22,24 @@ import com.intellij.openapi.extensions.PluginDescriptor;
 import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.progress.Task;
+import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Disposer;
+import com.intellij.openapi.util.text.StringUtil;
 import com.redhat.devtools.lsp4ij.ServerMessageHandler;
+import com.redhat.devtools.lsp4ij.installation.ConsoleProvider;
 import com.redhat.devtools.lsp4ij.installation.PrintableProgressIndicator;
+import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Supplier;
 import java.util.logging.Level;
 
 /**
@@ -148,6 +159,12 @@ public class ServerInstallerManager extends InstallerTaskRegistry implements Dis
         final var serverInstallerDescriptor = loadInstaller(installerConfigurationContent);
         String installerName = serverInstallerDescriptor.getName();
         context.setInstallerName(installerName);
+        String refusal = serverInstallerDescriptor.checkMinLsp4ijVersion();
+        if (refusal != null) {
+            // Before its tasks, which an installer that needs a newer LSP4IJ may have of a type unknown here (#2090)
+            refuse(serverInstallerDescriptor, refusal, context, true);
+            return;
+        }
         if (!hasTaskToExecute(serverInstallerDescriptor, context.getAction())) {
             // Else the installation would do nothing, and report that it completed successfully (#1229)
             notifyNothingToExecute(installerName, context);
@@ -158,6 +175,8 @@ public class ServerInstallerManager extends InstallerTaskRegistry implements Dis
             case CHECK -> title.append("Checking '");
             case RUN -> title.append("Running '");
             case CHECK_AND_RUN -> title.append("Checking and running '");
+            // A start runs with start(), before the start of the server, which waits for it
+            case START -> throw new IllegalArgumentException("A start isn't an installation");
         }
         title.append(installerName);
         title.append("' installation...");
@@ -179,7 +198,7 @@ public class ServerInstallerManager extends InstallerTaskRegistry implements Dis
 
     /**
      * Returns true if the given installer declares the task that the given action is for: {@code check} for a check,
-     * and {@code run} for a run, with or without a check before it.
+     * {@code run} for a run, with or without a check before it, and {@code start} for a start.
      *
      * @param installerDescriptor the installer.
      * @param action              the action.
@@ -190,6 +209,7 @@ public class ServerInstallerManager extends InstallerTaskRegistry implements Dis
         return switch (action) {
             case CHECK -> installerDescriptor.getCheck() != null;
             case RUN, CHECK_AND_RUN -> installerDescriptor.getRun() != null;
+            case START -> installerDescriptor.getStart() != null;
         };
     }
 
@@ -206,17 +226,73 @@ public class ServerInstallerManager extends InstallerTaskRegistry implements Dis
         Notifications.Bus.notify(notification, context.getProject());
     }
 
+    /**
+     * Refuses the given installer, which needs a newer LSP4IJ, which would misread it (#2090): its console and the log
+     * say why, and a notification, if the given flag says so.
+     */
+    private static void refuse(@NotNull ServerInstallerDescriptor installerDescriptor,
+                               @NotNull String refusal,
+                               @NotNull InstallerContext context,
+                               boolean notify) {
+        context.clear();
+        context.print(installerDescriptor.getName());
+        context.printError(refusal, true);
+        context.log(Level.WARNING, refusal);
+        if (notify) {
+            Notifications.Bus.notify(new Notification(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID,
+                    "<code>" + installerDescriptor.getName() + "</code> needs a newer LSP4IJ.",
+                    refusal,
+                    NotificationType.ERROR), context.getProject());
+        }
+    }
+
+    /**
+     * Returns true when the given installer needs a newer LSP4IJ, which would misread it (#2090). A server whose
+     * installer is executed at its start then counts it as not checkable, as a server without an installer, rather
+     * than as installed or not: the server starts as it is, without the check or the run of its installer. Its first
+     * start reports why, with a notification.
+     *
+     * @param installerDescriptor the installer of the server.
+     * @param project             the project of the server, or null.
+     * @return true when the installer needs a newer LSP4IJ.
+     */
+    public boolean isNotCheckable(@NotNull ServerInstallerDescriptor installerDescriptor, @Nullable Project project) {
+        String refusal = installerDescriptor.checkMinLsp4ijVersion();
+        if (refusal == null) {
+            return false;
+        }
+        LOGGER.warn("{} The server starts without the check and the run of its installer.", refusal);
+        if (installerDescriptor.markNewerLsp4ijReported()) {
+            Notifications.Bus.notify(new Notification(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID,
+                    "The installation of <code>" + installerDescriptor.getName() + "</code> isn't checked.",
+                    refusal + " The server starts without the check and the run of its installer.",
+                    NotificationType.WARNING), project);
+        }
+        return true;
+    }
+
     public boolean install(@NotNull ServerInstallerDescriptor installerDescriptor,
                            @NotNull InstallerContext context) {
+        if (context.getAction() == InstallerContext.InstallerAction.START) {
+            var commandUpdater = context.getCommandLineUpdater();
+            return start(installerDescriptor, commandUpdater != null ? commandUpdater.getCommandLine() : null, null, context);
+        }
         context.setInstallerName(installerDescriptor.getName());
+        String refusal = installerDescriptor.checkMinLsp4ijVersion();
+        if (refusal != null) {
+            // Neither the check nor the run, which this LSP4IJ would misread (#2090)
+            refuse(installerDescriptor, refusal, context, context.isShowNotification());
+            return false;
+        }
         context.log(Level.INFO, switch (context.getAction()) {
             case CHECK -> "checking the installation";
             case RUN -> "running the installation";
             case CHECK_AND_RUN -> "checking and running the installation";
+            case START -> throw new IllegalStateException("A start runs with start()");
         });
         var commandUpdater = context.getCommandLineUpdater();
         if (commandUpdater != null) {
-            context.putProperty("server.command", commandUpdater.getCommandLine());
+            putCommand(commandUpdater.getCommandLine(), context);
         }
         var properties = installerDescriptor.getProperties();
         var entrySet = properties.entrySet();
@@ -259,6 +335,132 @@ public class ServerInstallerManager extends InstallerTaskRegistry implements Dis
             Notifications.Bus.notify(notification, context.getProject());
         }
         return !hasError;
+    }
+
+    /**
+     * Runs the {@code start} task of the given installer before a start of its server, as a debug session or the start
+     * of a language server, in the directory where the server starts (#2502). The task has the properties of the
+     * installer, {@code ${server.command}}, the command of the server, {@code ${server.command.program}}, its program,
+     * and {@code ${server.workingDir}}, the directory where the server starts. A task which fails records why in the
+     * context ({@link InstallerContext#getStartFailure()}), for the start to report it, rather than showing it: a
+     * task which fails without saying why gets a message which says that the check before the start failed.
+     * <p>
+     * An installer without a {@code start}, and one which needs a newer LSP4IJ (#2090), whose server then starts as
+     * one without an installer, let the server start.
+     *
+     * @param installerDescriptor the installer.
+     * @param commandLine         the command of the server, or null if it is unknown.
+     * @param startDirectory      the directory where the server starts, or null if it starts in the IDE's working
+     *                            directory, as a process without a directory of its own.
+     * @param context             the context, whose action is {@link InstallerContext.InstallerAction#START}.
+     * @return true if the server can start, and false otherwise.
+     */
+    public boolean start(@NotNull ServerInstallerDescriptor installerDescriptor,
+                         @Nullable String commandLine,
+                         @Nullable String startDirectory,
+                         @NotNull InstallerContext context) {
+        if (context.getAction() != InstallerContext.InstallerAction.START) {
+            throw new IllegalArgumentException("The action of the context of a start is START, not " + context.getAction());
+        }
+        var start = installerDescriptor.getStart();
+        if (start == null) {
+            return true;
+        }
+        String newerLsp4ij = installerDescriptor.checkMinLsp4ijVersion();
+        if (newerLsp4ij != null) {
+            // Its server starts as one without an installer, which this LSP4IJ refuses (#2090)
+            LOGGER.info("The installer '{}' needs a newer LSP4IJ: its check before the start doesn't run",
+                    installerDescriptor.getName());
+            return true;
+        }
+        if (startDirectory != null && !isDirectory(startDirectory)) {
+            // The start fails, and says that the directory doesn't exist, which a check there would hide, or create
+            LOGGER.info("The installer '{}' doesn't check before the start: the directory where the server starts, {}, "
+                    + "doesn't exist", installerDescriptor.getName(), startDirectory);
+            return true;
+        }
+        context.setInstallerName(installerDescriptor.getName());
+        // The start reports a failure, in place of the notification of an installation
+        context.setShowNotification(false);
+        context.log(Level.INFO, "checking before the start of the server");
+        // First, so that a property of the installer can't replace those of the server
+        installerDescriptor.getProperties().forEach(context::putProperty);
+        if (commandLine != null) {
+            putCommand(commandLine, context);
+        }
+        // A server without a directory of its own starts in the IDE's working directory, and not in the one of the
+        // project, where a version manager can choose another version of its runtime
+        String directory = startDirectory != null ? startDirectory : System.getProperty("user.dir");
+        if (directory != null) {
+            context.putProperty(InstallerContext.SERVER_WORKING_DIR_PROPERTY, directory);
+        }
+        context.print("\n" + installerDescriptor.getName() + ": before the start"
+                + (directory != null ? ", in " + directory : ""));
+        boolean started = start.execute(context);
+        if (!started && context.getStartFailure() == null) {
+            // The names come from the installer, which the user can write
+            String name = StringUtil.escapeXmlEntities(installerDescriptor.getName());
+            context.setStartFailure(new InstallerContext.StartFailure("<code>" + name + "</code> can't start",
+                    "The check before the start of <code>" + name + "</code>" + (start.getName() != null ?
+                            ", <i>" + StringUtil.escapeXmlEntities(start.getName()) + "</i>," : "")
+                            + " failed. The console of its installer and the IDE's log have its output.",
+                    List.of()));
+        }
+        context.log(Level.INFO, started ? "the check before the start passed" : "the check before the start failed");
+        return started;
+    }
+
+    /**
+     * Runs the {@code start} task of the given installer before a start of its server, as
+     * {@link #start(ServerInstallerDescriptor, String, String, InstallerContext)} does, with a context of its own, which
+     * prints to the given consoles, and returns why the server can't start, or null if it can.
+     *
+     * @param installerDescriptor the installer, or null if there is none.
+     * @param project             the project of the start.
+     * @param commandLine         the command of the server, or null if it is unknown.
+     * @param startDirectory      the directory where the server starts, or null if it starts in the IDE's working
+     *                            directory, as a process without a directory of its own.
+     * @param environment         the environment of the process of the server, which the commands of the check run in,
+     *                            or null for the IDE's.
+     * @param startAgain          what starts the server again, once an action fixed what made the check fail, or null.
+     * @param consoleProviders    the consoles which the check prints to.
+     * @return why the server can't start, or null if it can.
+     */
+    public static @Nullable InstallerContext.StartFailure checkStart(@Nullable ServerInstallerDescriptor installerDescriptor,
+                                                                     @Nullable Project project,
+                                                                     @Nullable String commandLine,
+                                                                     @Nullable String startDirectory,
+                                                                     @Nullable Map<String, String> environment,
+                                                                     @Nullable Runnable startAgain,
+                                                                     @NotNull Supplier<List<ConsoleProvider>> consoleProviders) {
+        if (installerDescriptor == null || installerDescriptor.getStart() == null) {
+            return null;
+        }
+        var context = new InstallerContext(project, InstallerContext.InstallerAction.START);
+        context.setConsoleProviders(consoleProviders);
+        context.setStartAgain(startAgain);
+        context.setEnvironment(environment);
+        return getInstance().start(installerDescriptor, commandLine, startDirectory, context) ? null : context.getStartFailure();
+    }
+
+    private static boolean isDirectory(@NotNull String path) {
+        try {
+            return Files.isDirectory(Path.of(path));
+        } catch (InvalidPathException e) {
+            return false;
+        }
+    }
+
+    /**
+     * Gives the context the given command of the server as {@code ${server.command}}, and its program, its first
+     * argument without its quotes, as {@code ${server.command.program}}.
+     */
+    private static void putCommand(@NotNull String commandLine, @NotNull InstallerContext context) {
+        context.putProperty(InstallerContext.SERVER_COMMAND_PROPERTY, commandLine);
+        var commands = CommandUtils.createCommands(commandLine);
+        if (!commands.isEmpty()) {
+            context.putProperty(InstallerContext.SERVER_COMMAND_PROGRAM_PROPERTY, commands.get(0));
+        }
     }
 
     private void runPreInstallActions(InstallerContext context) {

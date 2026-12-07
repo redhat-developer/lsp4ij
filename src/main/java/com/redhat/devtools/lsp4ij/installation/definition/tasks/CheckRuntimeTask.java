@@ -1,0 +1,417 @@
+/*******************************************************************************
+ * Copyright (c) 2026 Red Hat, Inc.
+ * Distributed under license by Red Hat, Inc. All rights reserved.
+ * This program is made available under the terms of the
+ * Eclipse Public License v2.0 which accompanies this distribution,
+ * and is available at https://www.eclipse.org/legal/epl-v20.html
+ *
+ * Contributors:
+ * Red Hat, Inc. - initial API and implementation
+ ******************************************************************************/
+package com.redhat.devtools.lsp4ij.installation.definition.tasks;
+
+import com.intellij.notification.Notification;
+import com.intellij.notification.NotificationAction;
+import com.intellij.notification.NotificationListener;
+import com.intellij.notification.NotificationType;
+import com.intellij.notification.Notifications;
+import com.intellij.openapi.actionSystem.AnAction;
+import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.progress.ProgressIndicator;
+import com.intellij.openapi.progress.ProgressManager;
+import com.intellij.openapi.progress.Task;
+import com.intellij.openapi.project.Project;
+import com.intellij.openapi.project.ProjectUtil;
+import com.intellij.openapi.util.text.StringUtil;
+import com.redhat.devtools.lsp4ij.ServerMessageHandler;
+import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
+import com.redhat.devtools.lsp4ij.installation.definition.InstallerTask;
+import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
+import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.VisibleForTesting;
+
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Checks that a runtime which the server needs runs, as {@code node --version} for a server that {@code node} runs
+ * (#2502): in the {@code start} of an installer, before each start of the server, in the directory where the server
+ * starts, by default, and with the program of the server's command, {@code ${server.command.program}}, when its command
+ * says so; or in its {@code check} or {@code run}, in the directory of the project, as an {@code exec}. With a version
+ * manager such as mise or asdf, whose shim of a tool runs the version that the directory sets, {@code which node} finds
+ * the shim even where no version is set: running the runtime is what tells.
+ * <p>
+ * When the command fails, the task fails, and its {@code onFail}, if it has one, says why. Otherwise the task says it
+ * itself: the runtime doesn't run in that directory, and how to make it run. When the program is a shim of a version
+ * manager that {@code versionManagers} names, with the name of the tool for it, its message offers to set the newest
+ * version of the tool which the version manager has installed for the project (#2501), which then starts the server
+ * again. Before a start, the start reports the message; otherwise the task shows it, as a {@code showMessage} without
+ * actions does.
+ */
+public class CheckRuntimeTask extends InstallerTask {
+
+    /**
+     * How long the command may run, in milliseconds, unless the task says otherwise.
+     */
+    static final int DEFAULT_TIMEOUT_MILLIS = 30_000;
+    // A property of LSP4IJ which the context doesn't have, which the command of a task keeps as it is: other text in
+    // ${}, as the syntax of a shell in the command, is the command's
+    private static final Pattern UNKNOWN_PROPERTY = Pattern.compile("\\$\\{(?:server|runtime|output)\\.[^}]*}");
+
+    /**
+     * The property of the program of the runtime, {@code ${runtime.program}}, which a task with a {@code program} has:
+     * the program of the server's command when it is the runtime's, and otherwise the name of the runtime's program.
+     */
+    static final String RUNTIME_PROGRAM_PROPERTY = "runtime.program";
+
+    private final @Nullable String runtime;
+    private final @Nullable String url;
+    private final @NotNull List<String> programs;
+    private final @NotNull List<String> command;
+    private final @Nullable String workingDir;
+    private final @Nullable Integer timeout;
+    private final @NotNull Map<String, String> versionManagers;
+
+    /**
+     * A version of the tool which a version manager has installed, and the command which sets it for the project.
+     *
+     * @param manager    the version manager.
+     * @param version    the version.
+     * @param command    the command which sets the version, as {@code mise use node@22.11.0}.
+     * @param projectDir  the directory of the project, where the command runs.
+     * @param environment the environment of the server, in which the command runs.
+     */
+    @VisibleForTesting
+    record VersionFix(@NotNull RuntimeVersionManager manager,
+                      @NotNull String version,
+                      @NotNull List<String> command,
+                      @NotNull Path projectDir,
+                      @NotNull Map<String, String> environment) {
+
+        VersionFix {
+            if (command.isEmpty()) {
+                throw new IllegalArgumentException("The command which sets the version starts with its version manager");
+            }
+            command = List.copyOf(command);
+        }
+
+        /**
+         * Returns the command as the message shows it, with the name of the version manager in place of its path.
+         */
+        @NotNull String commandText() {
+            List<String> shown = new ArrayList<>(command);
+            shown.set(0, manager.getId());
+            return String.join(" ", shown);
+        }
+    }
+
+    public CheckRuntimeTask(@Nullable String id,
+                            @Nullable String name,
+                            @Nullable InstallerTask onFail,
+                            @Nullable InstallerTask onSuccess,
+                            @Nullable String runtime,
+                            @Nullable String url,
+                            @NotNull List<String> programs,
+                            @NotNull List<String> command,
+                            @Nullable String workingDir,
+                            @Nullable Integer timeout,
+                            @NotNull Map<String, String> versionManagers,
+                            @NotNull ServerInstallerDescriptor serverInstallerDeclaration) {
+        super(id, name, onFail, onSuccess, serverInstallerDeclaration);
+        this.runtime = runtime;
+        this.url = url;
+        this.programs = List.copyOf(programs);
+        this.command = List.copyOf(command);
+        this.workingDir = workingDir;
+        this.timeout = timeout;
+        this.versionManagers = Map.copyOf(versionManagers);
+    }
+
+    @Override
+    public boolean run(@NotNull InstallerContext context) {
+        if (!programs.isEmpty()) {
+            context.putProperty(RUNTIME_PROGRAM_PROPERTY, getRuntimeProgram(programs,
+                    context.getProperty(InstallerContext.SERVER_COMMAND_PROGRAM_PROPERTY), context.getEnvironment()));
+        }
+        String error = getInstallerError(context);
+        if (error != null) {
+            // Not a runtime which doesn't run: the installer has to be fixed
+            String installerName = getServerInstallerDeclaration().getName();
+            fail(context, "The installer of " + installerName + " has an error",
+                    "<p>Its check <i>" + StringUtil.escapeXmlEntities(getName() != null ? getName() : "checkRuntime")
+                            + "</i> can't run: " + StringUtil.escapeXmlEntities(error) + ".</p>", List.of());
+            return false;
+        }
+        // As an exec, where the server starts, before a start, unless the task says where
+        var exec = new ExecTask(getId(), getName(), null, null, command, workingDir,
+                timeout != null ? timeout : DEFAULT_TIMEOUT_MILLIS, true, getServerInstallerDeclaration());
+        var outcome = exec.runWithoutLock(context);
+        if (outcome.succeeded()) {
+            return true;
+        }
+        // A start which was cancelled meanwhile doesn't look for a version to set: the one of a debug session, whose
+        // task has an indicator, which the start of a language server doesn't have
+        var indicator = ProgressManager.getGlobalProgressIndicator();
+        if (indicator != null) {
+            indicator.checkCanceled();
+        }
+        if (getOnFail() == null) {
+            report(context, ExecTask.getWorkingDir(workingDir, context), outcome);
+        }
+        return false;
+    }
+
+    /**
+     * Returns what is wrong with the command of this task, as its installer gives it, or null if nothing is: a command
+     * which is empty, as one without a {@code command} for this OS, or which has a property of LSP4IJ that the context
+     * doesn't have, as {@code ${runtime.program}} without a {@code program}, can't say whether the runtime runs.
+     */
+    private @Nullable String getInstallerError(@NotNull InstallerContext context) {
+        if (command.isEmpty()) {
+            return "it has no command for this OS";
+        }
+        for (String argument : command) {
+            Matcher unknown = UNKNOWN_PROPERTY.matcher(context.resolveValues(argument));
+            if (unknown.find()) {
+                return "its command has " + unknown.group() + ", which the installer doesn't have";
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Says that the runtime doesn't run in the given directory, why, and how to make it run: before a start, the start
+     * reports it, and otherwise a notification shows it.
+     */
+    private void report(@NotNull InstallerContext context, @Nullable Path directory, @NotNull ExecTask.Outcome outcome) {
+        @Nullable Project project = context.getProject();
+        List<String> resolved = command.stream()
+                .map(argument -> CommandUtils.resolveCommandLine(context.resolveValues(argument), project))
+                .toList();
+        String program = resolved.isEmpty() ? "" : resolved.get(0);
+        String runtimeName = runtime != null ? runtime : program;
+        boolean beforeStart = context.getAction() == InstallerContext.InstallerAction.START;
+        VersionFix fix = project != null ? findVersionFix(program, directory, project, context.getEnvironment()) : null;
+        String content = getMessage(String.join(" ", resolved), program, runtimeName, directory, beforeStart,
+                outcome, fix);
+        List<AnAction> actions = new ArrayList<>();
+        if (fix != null && project != null) {
+            actions.add(createSetVersionAction(fix, runtimeName, beforeStart ? context.getStartAgain() : null, project));
+        }
+        fail(context, runtimeName + " doesn't run", content, actions);
+    }
+
+    /**
+     * Says that this task failed, with the given title, in plain text, the given content, in HTML, and the given
+     * actions: before a start, the start reports it, and otherwise a notification shows it, as the one of a showMessage
+     * without actions.
+     */
+    private static void fail(@NotNull InstallerContext context,
+                             @NotNull String title,
+                             @NotNull String content,
+                             @NotNull List<AnAction> actions) {
+        context.printError(title + ": " + ShowMessageTask.toPlainText(content));
+        // The name of the runtime, or of the installer, comes from the installer, which the user can write
+        String htmlTitle = StringUtil.escapeXmlEntities(title);
+        if (context.getAction() == InstallerContext.InstallerAction.START) {
+            context.setStartFailure(new InstallerContext.StartFailure(htmlTitle, content, actions));
+            return;
+        }
+        var notification = new Notification(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID, htmlTitle, content,
+                NotificationType.ERROR);
+        notification.setListener(NotificationListener.URL_OPENING_LISTENER);
+        actions.forEach(notification::addAction);
+        Notifications.Bus.notify(notification, context.getProject());
+        // As a showMessage without actions: no second notification says it
+        context.setShowNotification(false);
+        context.setMessageShown();
+    }
+
+    /**
+     * Returns the message which says that the runtime doesn't run in the given directory, and how to make it run.
+     */
+    @VisibleForTesting
+    @NotNull String getMessage(@NotNull String commandText,
+                               @NotNull String program,
+                               @NotNull String runtimeName,
+                               @Nullable Path directory,
+                               boolean beforeStart,
+                               @NotNull ExecTask.Outcome outcome,
+                               @Nullable VersionFix fix) {
+        String serverName = StringUtil.escapeXmlEntities(getServerInstallerDeclaration().getName());
+        String runtimeText = StringUtil.escapeXmlEntities(runtimeName);
+        String programText = StringUtil.escapeXmlEntities(program);
+        var message = new StringBuilder("<p><code>").append(StringUtil.escapeXmlEntities(commandText)).append("</code> failed");
+        if (directory != null) {
+            message.append(" in <code>").append(StringUtil.escapeXmlEntities(directory.toString())).append("</code>, ")
+                    .append(beforeStart ? "where <code>" + serverName + "</code> starts" : "where the installer runs it");
+        }
+        if (outcome.reason() != null) {
+            message.append(": it ").append(StringUtil.escapeXmlEntities(outcome.reason()));
+        }
+        message.append(".</p>");
+        if (outcome.output() != null) {
+            // What the command said, as the version which a shim of a version manager doesn't have
+            message.append("<p>It printed:<br><code>")
+                    .append(StringUtil.escapeXmlEntities(outcome.output()).replace("\n", "<br>"))
+                    .append("</code></p>");
+        }
+        message.append("<p><code>").append(serverName).append("</code> needs ")
+                .append(url != null ? "<a href=\"" + StringUtil.escapeXmlEntities(url) + "\">" + runtimeText + "</a>" : runtimeText)
+                .append(". Install it, and make sure that <code>").append(programText).append("</code> is in your PATH. ")
+                .append("With a version manager such as <a href=\"").append(RuntimeVersionManager.MISE.getUrl())
+                .append("\">mise</a> or <a href=\"").append(RuntimeVersionManager.ASDF.getUrl())
+                .append("\">asdf</a>, whose <code>").append(programText)
+                .append("</code> takes its version from the directory, set a ").append(runtimeText)
+                .append(" version for that directory, or a global one.</p>");
+        if (fix != null) {
+            message.append("<p><code>").append(programText).append("</code> is a shim of ")
+                    .append(fix.manager().getId()).append(", which has ").append(runtimeText).append(" ")
+                    .append(StringUtil.escapeXmlEntities(fix.version())).append(": <i>")
+                    .append(StringUtil.escapeXmlEntities(getSetVersionText(runtimeName, fix)))
+                    .append("</i> runs <code>").append(StringUtil.escapeXmlEntities(fix.commandText()))
+                    .append("</code> in the directory of the project, which records the version there.</p>");
+        }
+        return message.toString();
+    }
+
+    private static @NotNull String getSetVersionText(@NotNull String runtimeName, @NotNull VersionFix fix) {
+        return "Set " + runtimeName + " " + fix.version() + " for This Project";
+    }
+
+    /**
+     * Returns the version of the tool which a version manager can set for the project, so that the given program runs
+     * in the given directory, or null: the program must be a shim of a version manager that {@code versionManagers}
+     * names, which has a version of its tool installed, and the server must start in the project, where a version set
+     * for the project applies.
+     */
+    @VisibleForTesting
+    @Nullable VersionFix findVersionFix(@NotNull String program,
+                                        @Nullable Path directory,
+                                        @NotNull Project project,
+                                        @NotNull Map<String, String> environment) {
+        if (versionManagers.isEmpty()) {
+            return null;
+        }
+        var projectDirectory = ProjectUtil.guessProjectDir(project);
+        if (projectDirectory == null || !projectDirectory.isInLocalFileSystem()) {
+            return null;
+        }
+        Path projectDir = projectDirectory.toNioPath().toAbsolutePath().normalize();
+        if (directory != null && !directory.toAbsolutePath().normalize().startsWith(projectDir)) {
+            // Outside the project, a version set for the project doesn't apply
+            return null;
+        }
+        Path file = RuntimeVersionManager.findProgram(program, environment);
+        RuntimeVersionManager manager = file != null ? RuntimeVersionManager.ofShim(file, environment) : null;
+        String tool = manager != null ? versionManagers.get(manager.getId()) : null;
+        if (tool == null) {
+            return null;
+        }
+        Path executable = manager.findExecutable(environment);
+        if (executable == null) {
+            return null;
+        }
+        String version = RuntimeVersionManager.newest(manager.installedVersions(executable, tool, projectDir, environment));
+        if (version == null) {
+            return null;
+        }
+        return new VersionFix(manager, version,
+                manager.useCommand(executable, tool, version, projectDir, environment), projectDir, environment);
+    }
+
+    /**
+     * Returns the program of the runtime, which a task with a {@code program} runs as {@code ${runtime.program}}: the
+     * program of the server's command when it is one of the runtime's, as a command which starts the path of its
+     * {@code node}, or its {@code nodejs}, so that the check runs the program which the server runs; and otherwise the
+     * first of the runtime's programs which the PATH of the server's environment finds, as for an npm script which
+     * starts with {@code #!/usr/bin/env node}, or the first one if the PATH finds none, whose check then fails.
+     *
+     * @param programs      the names of the runtime's program, as {@code node} and {@code nodejs}.
+     * @param serverProgram the program of the server's command, or null if it is unknown.
+     * @param environment   the environment of the server, whose PATH finds the runtime's program.
+     * @return the program of the runtime.
+     */
+    @VisibleForTesting
+    static @NotNull String getRuntimeProgram(@NotNull List<String> programs,
+                                             @Nullable Object serverProgram,
+                                             @NotNull Map<String, String> environment) {
+        if (serverProgram instanceof String path && !path.isBlank()) {
+            String name = path.substring(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1);
+            String lowerCase = name.toLowerCase(Locale.ROOT);
+            for (String extension : List.of(".exe", ".cmd", ".bat")) {
+                if (lowerCase.endsWith(extension)) {
+                    name = name.substring(0, name.length() - extension.length());
+                    break;
+                }
+            }
+            String serverName = name;
+            if (programs.stream().anyMatch(serverName::equalsIgnoreCase)) {
+                return path;
+            }
+        }
+        return programs.stream()
+                .filter(program -> RuntimeVersionManager.findProgram(program, environment) != null)
+                .findFirst()
+                .orElse(programs.get(0));
+    }
+
+    /**
+     * Returns the action which sets the version of the given fix for the project, in the background, and then starts
+     * the server again with the given runnable, if there is one.
+     */
+    private static @NotNull AnAction createSetVersionAction(@NotNull VersionFix fix,
+                                                            @NotNull String runtimeName,
+                                                            @Nullable Runnable startAgain,
+                                                            @NotNull Project project) {
+        return NotificationAction.createSimpleExpiring(getSetVersionText(runtimeName, fix),
+                () -> new Task.Backgroundable(project, getSetVersionText(runtimeName, fix), false) {
+                    @Override
+                    public void run(@NotNull ProgressIndicator indicator) {
+                        setVersion(fix, runtimeName, startAgain, project);
+                    }
+                }.queue());
+    }
+
+    /**
+     * Sets the version of the given fix for the project, says how it went, and starts the server again with the given
+     * runnable once it is set, if there is one.
+     */
+    @VisibleForTesting
+    static boolean setVersion(@NotNull VersionFix fix,
+                              @NotNull String runtimeName,
+                              @Nullable Runnable startAgain,
+                              @NotNull Project project) {
+        var output = RuntimeVersionManager.run(fix.command(), fix.projectDir(), fix.environment());
+        String commandText = "<code>" + StringUtil.escapeXmlEntities(fix.commandText()) + "</code>";
+        boolean set = output != null && output.getExitCode() == 0 && !output.isTimeout();
+        Notification notification;
+        if (set) {
+            notification = new Notification(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID,
+                    StringUtil.escapeXmlEntities(runtimeName + " " + fix.version() + " is set for the project"),
+                    commandText + " ran in the directory of the project." + (startAgain != null ? "" :
+                            " Start the server again, as with a new debug session."),
+                    NotificationType.INFORMATION);
+        } else {
+            String error = output == null ? "it couldn't run" : output.isTimeout() ? "it didn't end in time"
+                    : "it exited with " + output.getExitCode() + (output.getStderr().isBlank() ? "" :
+                    ":<br>" + StringUtil.escapeXmlEntities(output.getStderr().strip()).replace("\n", "<br>"));
+            notification = new Notification(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID,
+                    StringUtil.escapeXmlEntities(runtimeName + " " + fix.version() + " isn't set for the project"),
+                    commandText + " failed in the directory of the project: " + error,
+                    NotificationType.ERROR);
+        }
+        Notifications.Bus.notify(notification, project);
+        if (set && startAgain != null) {
+            ApplicationManager.getApplication().invokeLater(startAgain, project.getDisposed());
+        }
+        return set;
+    }
+}

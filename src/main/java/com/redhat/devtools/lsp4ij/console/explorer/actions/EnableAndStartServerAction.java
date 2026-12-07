@@ -22,6 +22,7 @@ import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
 import com.redhat.devtools.lsp4ij.console.explorer.LanguageServerProcessTreeNode;
 import com.redhat.devtools.lsp4ij.console.explorer.LanguageServerTreeNode;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
+import com.redhat.devtools.lsp4ij.settings.LanguageServerEnablement;
 import com.redhat.devtools.lsp4ij.settings.actions.EnableAndStartLanguageServerAction;
 import org.jetbrains.annotations.NotNull;
 
@@ -30,7 +31,8 @@ import javax.swing.tree.TreePath;
 /**
  * Switches on a language server that is switched off, as by a stop, its settings or too many failed starts, and starts
  * it: the instance of a selected process node, as the notification of too many failed starts does, or the language
- * server of a selected language server node.
+ * server of a selected language server node. A language server that the user switched off in its settings is switched
+ * on there too, in all projects and in this one.
  */
 public class EnableAndStartServerAction extends TreeAction implements DumbAware {
 
@@ -45,6 +47,7 @@ public class EnableAndStartServerAction extends TreeAction implements DumbAware 
         } else if (node instanceof LanguageServerTreeNode serverTreeNode) {
             Project project = serverTreeNode.getProject() != null ? serverTreeNode.getProject() : e.getProject();
             if (project != null && !project.isDisposed()) {
+                LanguageServerEnablement.enableInAllScopes(serverTreeNode.getServerDefinition(), project);
                 enableAndStart(serverTreeNode.getServerDefinition(), project);
             }
         }
@@ -52,15 +55,18 @@ public class EnableAndStartServerAction extends TreeAction implements DumbAware 
 
     private static void enableAndStart(@NotNull LanguageServerWrapper languageServer) {
         if (languageServer.isDisposed()) {
+            // Its settings first, which would keep it off otherwise, as the enableAndStart of the notification does
+            LanguageServerEnablement.enableInAllScopes(languageServer.getServerDefinition(), languageServer.getProject());
             RestartServerAction.startTheLanguageServerOfItsRoot(languageServer);
         } else {
+            // Its settings too, as the notification of too many failed starts does
             EnableAndStartLanguageServerAction.enableAndStart(languageServer);
         }
     }
 
     private static void enableAndStart(@NotNull LanguageServerDefinition serverDefinition, @NotNull Project project) {
-        // The definition, which a stop or its settings switched off: the start then switches on the instances which a
-        // stop or too many failed starts switched off, and starts them
+        // The definition, which a stop switched off for the IDE session, as its settings are switched on already: the
+        // start then switches on the instances which a stop or too many failed starts switched off, and starts them
         serverDefinition.setEnabled(true, project);
         LanguageServerManager.getInstance(project).start(serverDefinition, new LanguageServerManager.StartOptions()
                 .setWillEnable(true)

@@ -77,6 +77,51 @@ public class DAPLogpointTest extends HeavyPlatformTestCase {
         }
     }
 
+    public void testBreakpointsWhichLogWhatALogpointCannotAreNotLogpoints() throws Exception {
+        var dir = Files.createTempDirectory("dap-logpoints-");
+        var logsStack = breakpoint(dir.resolve("a.lua"), 0);
+        var logsStackAndValue = breakpoint(dir.resolve("a.lua"), 1);
+        var logsBraces = breakpoint(dir.resolve("a.lua"), 2);
+        var logsHitAndBraces = breakpoint(dir.resolve("a.lua"), 3);
+        var logsValue = breakpoint(dir.resolve("a.lua"), 4);
+        WriteAction.run(() -> {
+            // a logpoint never stops, so the stack trace can only be logged at a stop
+            logsStack.setSuspendPolicy(SuspendPolicy.NONE);
+            logsStack.setLogStack(true);
+            logsStackAndValue.setSuspendPolicy(SuspendPolicy.NONE);
+            logsStackAndValue.setLogStack(true);
+            logsStackAndValue.setLogExpression("n");
+            // DAP interpolates the text in braces and defines no escaping
+            logsBraces.setSuspendPolicy(SuspendPolicy.NONE);
+            logsBraces.setLogExpression("({a: n}).a");
+            logsHitAndBraces.setSuspendPolicy(SuspendPolicy.NONE);
+            logsHitAndBraces.setLogMessage(true);
+            logsHitAndBraces.setLogExpression("map}");
+            logsValue.setSuspendPolicy(SuspendPolicy.NONE);
+            logsValue.setLogExpression("n");
+        });
+
+        var requests = new ArrayList<SetBreakpointsArguments>();
+        var handler = handler();
+        try {
+            for (var breakpoint : List.of(logsStack, logsStackAndValue, logsBraces, logsHitAndBraces, logsValue)) {
+                handler.registerBreakpoint(breakpoint);
+            }
+            handler.initialize(server(requests), new Capabilities()).join();
+
+            assertEquals(1, requests.size());
+            var sent = Arrays.stream(requests.get(0).getBreakpoints()).map(SourceBreakpoint::getLogMessage).toList();
+            // the debug adapter stops at the others, and IntelliJ logs and resumes
+            assertEquals(Arrays.asList(null, null, null, null, "{n}"), sent);
+            assertEquals(List.of(false, false, false, false, true),
+                    List.of(logsStack, logsStackAndValue, logsBraces, logsHitAndBraces, logsValue).stream()
+                            .map(DAPBreakpointHandlerBase::isSentAsLogpoint).toList());
+        } finally {
+            handler.dispose();
+            FileUtil.delete(dir.toFile());
+        }
+    }
+
     public void testRunToCursorOnALogpointKeepsItsId() throws Exception {
         var dir = Files.createTempDirectory("dap-logpoints-");
         var logs = breakpoint(dir.resolve("a.lua"), 1);

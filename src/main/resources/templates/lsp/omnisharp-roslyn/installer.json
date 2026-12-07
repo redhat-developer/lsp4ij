@@ -86,5 +86,18 @@
         }
       }
     }
+  },
+  "start": {
+    "checkRuntime": {
+      "name": "Check that .NET runs where omnisharp-roslyn starts",
+      "runtime": ".NET",
+      "url": "https://dotnet.microsoft.com/download",
+      "program": "dotnet",
+      "command": "\"${runtime.program}\" --list-runtimes",
+      "versionManagers": {
+        "mise": "dotnet",
+        "asdf": "dotnet-core"
+      }
+    }
   }
 }

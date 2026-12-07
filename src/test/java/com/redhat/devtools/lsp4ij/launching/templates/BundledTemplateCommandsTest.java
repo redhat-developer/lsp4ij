@@ -7,6 +7,7 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.launching.templates;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -32,6 +33,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.BiConsumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -57,6 +59,8 @@ public class BundledTemplateCommandsTest {
     private static final String HOME = "C:/Users/Jane Doe";
     private static final Pattern PROPERTY = Pattern.compile("\\$\\{([\\w.]+)}");
     private static final Pattern QUOTED = Pattern.compile("\"([^\"]+)\"");
+    // The syntax of cmd, as && or a pipe, a redirection or a %variable%, which a command needs cmd /C for (#2475)
+    private static final Pattern CMD_SYNTAX = Pattern.compile("[&|<>^%]");
     /**
      * A folder under {@code ~/.lsp4ij}: {@code lsp} or {@code dap}, and the folder of the server in it, if there is one.
      */
@@ -106,6 +110,34 @@ public class BundledTemplateCommandsTest {
                 + files.keySet());
         assertEquals(List.of(), problems,
                 "sh runs only the argument right after -c: start the command without a shell, or give sh -c the whole command in double quotes");
+    }
+
+    @Test
+    void aBundledCommandStartsWithoutCmdUnlessItNeedsItsSyntax() throws IOException, URISyntaxException {
+        List<String> problems = new ArrayList<>();
+        bundledFiles().forEach((file, json) -> forEachCommand(json, (arguments, command) -> {
+            if (arguments.size() > 2 && arguments.get(0).matches("(?i)cmd(\\.exe)?") && arguments.get(1).equalsIgnoreCase("/c")
+                    && !CMD_SYNTAX.matcher(String.join(" ", arguments.subList(2, arguments.size()))).find()) {
+                problems.add(file + ": " + command);
+            }
+        }));
+        assertEquals(List.of(), problems,
+                "Windows starts a .cmd or .bat file through cmd anyway, and LSP4IJ looks up a name without an extension with those of PATHEXT: start the command without cmd /C");
+    }
+
+    @Test
+    void aCommandGivenAsAnArrayIsCheckedAsOneCommand() {
+        List<String> problems = new ArrayList<>();
+
+        // The whole command is the one element after -c, which sh runs
+        checkStrings(JsonParser.parseString("""
+                {"run": {"exec": {"command": ["sh", "-c", "cd server && ./start --stdio"]}}}"""), "right.json", problems);
+        assertEquals(List.of(), problems);
+
+        // sh -c runs only foo, without --stdio, as the string that #1976 fixed
+        checkStrings(JsonParser.parseString("""
+                {"run": {"exec": {"command": {"default": ["sh", "-c", "foo", "--stdio"]}}}}"""), "wrong.json", problems);
+        assertEquals(List.of("wrong.json: [\"sh\",\"-c\",\"foo\",\"--stdio\"]"), problems);
     }
 
     @Test
@@ -208,7 +240,10 @@ public class BundledTemplateCommandsTest {
                 return;
             }
             var checkConfigure = onSuccess.getAsJsonObject("replaceTemplateCommand");
-            var download = installer.getAsJsonObject("run").getAsJsonObject("download");
+            var run = installer.getAsJsonObject("run");
+            // An exec of the run before its download checks a tool that the server needs, as node for vscode-js-debug
+            var exec = run.getAsJsonObject("exec");
+            var download = (exec != null ? exec.getAsJsonObject("onSuccess") : run).getAsJsonObject("download");
             var output = download.getAsJsonObject("output");
             var outputFile = output.getAsJsonObject("file");
             var downloadConfigure = download.getAsJsonObject("onSuccess").getAsJsonObject("configureServer");
@@ -580,7 +615,7 @@ public class BundledTemplateCommandsTest {
      * Returns the templates and installers of the bundled language servers and debug adapters, by their path, as
      * {@code lsp/jdt-ls/installer.json}.
      */
-    private static @NotNull Map<String, JsonObject> bundledFiles() throws IOException, URISyntaxException {
+    static @NotNull Map<String, JsonObject> bundledFiles() throws IOException, URISyntaxException {
         Map<String, JsonObject> files = new LinkedHashMap<>();
         bundledTexts("template\\.json|installer\\.json")
                 .forEach((file, text) -> files.put(file, JsonParser.parseString(text).getAsJsonObject()));
@@ -621,19 +656,42 @@ public class BundledTemplateCommandsTest {
         }
     }
 
+    /**
+     * Adds to the problems each command of the JSON which starts with {@code sh} and gives it more than the whole command
+     * after {@code -c}, which is all that {@code sh -c} runs.
+     */
     private static void checkStrings(@NotNull JsonElement json, @NotNull String file, @NotNull List<String> problems) {
-        if (json.isJsonObject()) {
-            json.getAsJsonObject().entrySet().forEach(entry -> checkStrings(entry.getValue(), file, problems));
-        } else if (json.isJsonArray()) {
-            json.getAsJsonArray().forEach(element -> checkStrings(element, file, problems));
-        } else if (json.isJsonPrimitive() && json.getAsJsonPrimitive().isString()) {
-            String command = json.getAsString();
-            List<String> arguments = CommandUtils.createCommands(command);
+        forEachCommand(json, (arguments, command) -> {
             if (!arguments.isEmpty() && List.of("sh", "/bin/sh").contains(arguments.get(0))
                     && !(arguments.size() == 3 && arguments.get(1).equals("-c"))) {
                 problems.add(file + ": " + command);
             }
+        });
+    }
+
+    /**
+     * Gives the consumer each command of the JSON, by its arguments and its text: a string, which LSP4IJ splits as the
+     * command of a language server, and an array whose elements are all strings, which an {@code exec} task of an
+     * installer takes as the arguments of one command, as they are, without splitting them (#2473).
+     */
+    private static void forEachCommand(@NotNull JsonElement json, @NotNull BiConsumer<List<String>, String> consumer) {
+        if (json.isJsonObject()) {
+            json.getAsJsonObject().entrySet().forEach(entry -> forEachCommand(entry.getValue(), consumer));
+        } else if (json.isJsonArray()) {
+            JsonArray array = json.getAsJsonArray();
+            if (!array.isEmpty() && array.asList().stream().allMatch(BundledTemplateCommandsTest::isString)) {
+                consumer.accept(array.asList().stream().map(JsonElement::getAsString).toList(), array.toString());
+            } else {
+                array.forEach(element -> forEachCommand(element, consumer));
+            }
+        } else if (isString(json)) {
+            String command = json.getAsString();
+            consumer.accept(CommandUtils.createCommands(command), command);
         }
+    }
+
+    private static boolean isString(@NotNull JsonElement json) {
+        return json.isJsonPrimitive() && json.getAsJsonPrimitive().isString();
     }
 
     /**

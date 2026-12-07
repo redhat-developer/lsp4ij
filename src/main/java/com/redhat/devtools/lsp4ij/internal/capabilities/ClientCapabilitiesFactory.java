@@ -131,6 +131,11 @@ public class ClientCapabilitiesFactory {
     private static @NotNull TextDocumentClientCapabilities getTextDocumentClientCapabilities() {
         final var textDocumentClientCapabilities = new TextDocumentClientCapabilities();
 
+        // A document filter of a dynamic registration with a RelativePattern (LSP 3.18), see ExtendedDocumentSelector
+        final var filtersCapabilities = new FiltersCapabilities();
+        filtersCapabilities.setRelativePatternSupport(Boolean.TRUE);
+        textDocumentClientCapabilities.setFilters(filtersCapabilities);
+
         // Support for 'textDocument/publishDiagnostics'
         final var publishDiagnosticsCapabilities = new PublishDiagnosticsCapabilities();
         publishDiagnosticsCapabilities.setDataSupport(Boolean.TRUE);
@@ -146,6 +151,7 @@ public class ClientCapabilitiesFactory {
         final var diagnosticCapabilities = new DiagnosticCapabilities();
         diagnosticCapabilities.setDynamicRegistration(Boolean.TRUE);
         diagnosticCapabilities.setRelatedDocumentSupport(Boolean.TRUE);
+        diagnosticCapabilities.setMarkupMessageSupport(Boolean.TRUE);
         textDocumentClientCapabilities.setDiagnostic(diagnosticCapabilities);
 
         // Code Action support
@@ -156,6 +162,7 @@ public class ClientCapabilitiesFactory {
                         CodeActionKind.RefactorExtract,
                         CodeActionKind.RefactorInline,
                         CodeActionKind.RefactorRewrite,
+                        CodeActionKind.RefactorMove,
                         CodeActionKind.Source,
                         CodeActionKind.SourceOrganizeImports))),
                 Boolean.TRUE);
@@ -164,6 +171,10 @@ public class ClientCapabilitiesFactory {
         codeAction.setDisabledSupport(Boolean.TRUE);
         codeAction.setResolveSupport(new CodeActionResolveSupportCapabilities(List.of("edit")));
         codeAction.setHonorsChangeAnnotations(Boolean.TRUE);
+        // The documentation of a kind of code actions (LSP 3.18) is a "Learn more" entry, see LSPCodeActionFeature
+        codeAction.setDocumentationSupport(Boolean.TRUE);
+        // The text of a code action that an LLM generated (LSP 3.18) is marked, see LSPCodeActionFeature#getText
+        codeAction.setTagSupport(new CodeActionTagSupportCapabilities(List.of(CodeActionTag.LLMGenerated)));
         textDocumentClientCapabilities.setCodeAction(codeAction);
 
         // Code Lens support
@@ -195,6 +206,8 @@ public class ClientCapabilitiesFactory {
         completionItemCapabilities.setLabelDetailsSupport(Boolean.TRUE);
         completionItemCapabilities.setPreselectSupport(Boolean.TRUE);
         completionItemCapabilities.setInsertReplaceSupport(Boolean.TRUE);
+        // The commit characters of an item accept it, see LSPCompletionCharFilter
+        completionItemCapabilities.setCommitCharactersSupport(Boolean.TRUE);
         // A deprecated item is struck out, see LSPCompletionFeature
         completionItemCapabilities.setTagSupport(new CompletionItemTagSupportCapabilities(List.of(CompletionItemTag.Deprecated)));
         CompletionCapabilities completionCapabilities = new CompletionCapabilities(completionItemCapabilities);
@@ -203,10 +216,13 @@ public class ClientCapabilitiesFactory {
         completionCapabilities.setCompletionItemKind(new CompletionItemKindCapabilities(Arrays.asList(CompletionItemKind.values())));
         // A CompletionContext is sent with each request, see LSPCompletionSupport
         completionCapabilities.setContextSupport(Boolean.TRUE);
-        // The defaults of a completion list that LSPCompletionContributor applies to its items; not commitCharacters,
-        // which LSP4IJ doesn't support yet (#2235)
-        completionCapabilities.setCompletionList(new CompletionListCapabilities(
-                List.of("editRange", "insertTextFormat", "insertTextMode", "data")));
+        // The defaults of a completion list that LSPCompletionContributor applies to its items
+        var completionListCapabilities = new CompletionListCapabilities(
+                List.of("editRange", "insertTextFormat", "insertTextMode", "data", "commitCharacters"));
+        // The applyKind of a completion list (LSP 3.18), which merges the data and the commit characters of its items
+        // with its defaults, see LSPCompletionContributor
+        completionListCapabilities.setApplyKindSupport(Boolean.TRUE);
+        completionCapabilities.setCompletionList(completionListCapabilities);
         completionCapabilities.setDynamicRegistration(Boolean.TRUE);
         textDocumentClientCapabilities.setCompletion(completionCapabilities);
 

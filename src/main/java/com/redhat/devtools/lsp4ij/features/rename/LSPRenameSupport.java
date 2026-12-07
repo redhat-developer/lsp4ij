@@ -10,6 +10,7 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.features.rename;
 
+import com.redhat.devtools.lsp4ij.features.progress.LSPWorkDoneProgress;
 import com.intellij.psi.PsiFile;
 import com.redhat.devtools.lsp4ij.LSPRequestConstants;
 import com.redhat.devtools.lsp4ij.LanguageServerItem;
@@ -77,9 +78,13 @@ public class LSPRenameSupport extends AbstractLSPDocumentFeatureSupport<LSPRenam
         // Capture before dispatch, not when the response arrives: typing during the request
         // must invalidate edits for every affected document, including other open files.
         var snapshot = WorkspaceEditSnapshot.capture(languageServer);
+        // With a token of its own for its progress when the language server reports it (#2244)
+        var request = LSPWorkDoneProgress.withToken(
+                LSPWorkDoneProgress.isReported(languageServer.getServerCapabilities().getRenameProvider()),
+                params, () -> new RenameParams(params.getTextDocument(), params.getPosition(), params.getNewName()));
         return cancellationSupport.execute(languageServer
                                 .getTextDocumentService()
-                                .rename(params), languageServer, LSPRequestConstants.TEXT_DOCUMENT_RENAME,
+                                .rename(request), languageServer, LSPRequestConstants.TEXT_DOCUMENT_RENAME,
                         false /* if rename throws an error, the error must not be displayed as notification but as hint in the editor  */)
                 .thenApplyAsync(workspaceEdit -> {
                     if (isValidWorkspaceEdit(workspaceEdit)) {

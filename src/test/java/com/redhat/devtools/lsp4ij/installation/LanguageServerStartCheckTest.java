@@ -1,0 +1,196 @@
+/*******************************************************************************
+ * Copyright (c) 2026 Red Hat, Inc.
+ * Distributed under license by Red Hat, Inc. All rights reserved.
+ * This program is made available under the terms of the
+ * Eclipse Public License v2.0 which accompanies this distribution,
+ * and is available at https://www.eclipse.org/legal/epl-v20.html
+ *
+ * Contributors:
+ * Red Hat, Inc. - initial API and implementation
+ ******************************************************************************/
+package com.redhat.devtools.lsp4ij.installation;
+
+import com.intellij.notification.Notification;
+import com.intellij.notification.Notifications;
+import com.intellij.openapi.actionSystem.AnAction;
+import com.intellij.openapi.actionSystem.AnActionEvent;
+import com.intellij.openapi.util.io.FileUtil;
+import com.intellij.openapi.util.text.StringUtil;
+import com.intellij.testFramework.PlatformTestUtil;
+import com.intellij.testFramework.fixtures.BasePlatformTestCase;
+import com.redhat.devtools.lsp4ij.LSPNotificationConstants;
+import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
+import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
+import com.redhat.devtools.lsp4ij.installation.download.LogRecorder;
+import com.redhat.devtools.lsp4ij.internal.CancellationSupport;
+import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
+import org.jetbrains.annotations.NotNull;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+/**
+ * Before each start of the process of a language server, the {@code start} of its installer checks that the runtime
+ * which it needs runs, with the program of its command and in the directory where it starts (#2502). When it doesn't
+ * run, the language server doesn't start: the notification which says so shows the message of the check, and its
+ * actions; when it runs, the start goes on to the process.
+ */
+public class LanguageServerStartCheckTest extends BasePlatformTestCase {
+
+    private static final int BOUND_SECONDS = 30;
+    private static final String TITLE = "Java doesn't run";
+
+    private final List<Notification> notifications = new CopyOnWriteArrayList<>();
+    private final List<Path> directories = new ArrayList<>();
+    private LanguageServerWrapper wrapper;
+
+    @Override
+    protected void setUp() throws Exception {
+        super.setUp();
+        getProject().getMessageBus().connect(getTestRootDisposable()).subscribe(Notifications.TOPIC, new Notifications() {
+            @Override
+            public void notify(@NotNull Notification notification) {
+                notifications.add(notification);
+            }
+        });
+    }
+
+    @Override
+    protected void tearDown() throws Exception {
+        try {
+            if (wrapper != null) {
+                wrapper.dispose();
+            }
+            notifications.forEach(Notification::expire);
+            directories.forEach(directory -> FileUtil.delete(directory.toFile()));
+        } catch (Throwable e) {
+            addSuppressedException(e);
+        } finally {
+            super.tearDown();
+        }
+    }
+
+    public void testALanguageServerWhoseRuntimeDoesNotRunWhereItStartsDoesNotStart() throws Exception {
+        Path workingDirectory = createDirectory("lsp4ij-start-check");
+        Path emptyClassPath = createDirectory("lsp4ij-no-classes");
+        start(workingDirectory, "\\\"${server.command.program}\\\" -cp \\\"" + escape(emptyClassPath) + "\\\" LSP4IJNoSuchRuntime");
+
+        PlatformTestUtil.waitWithEventsDispatching("the start fails", () -> wrapper.getServerError() != null, BOUND_SECONDS);
+        var error = assertInstanceOf(wrapper.getServerError(), StartCheckFailedException.class);
+        // The title in HTML, with the name of the runtime escaped, and the message as text
+        assertEquals(StringUtil.escapeXmlEntities(TITLE), error.getFailure().title());
+        assertTrue(error.getMessage(), error.getMessage().startsWith(TITLE + "\n"));
+
+        PlatformTestUtil.waitWithEventsDispatching("a notification says that the language server can't start",
+                () -> notifications.stream().anyMatch(n -> "Cannot start server".equals(n.getSubtitle())), BOUND_SECONDS);
+        var notification = notifications.stream().filter(n -> "Cannot start server".equals(n.getSubtitle())).findFirst().orElseThrow();
+        assertEquals(LSPNotificationConstants.LANGUAGE_SERVER_STARTUP_ERRORS_ID, notification.getGroupId());
+        String content = notification.getContent();
+        assertTrue(content, content.startsWith("<b>" + StringUtil.escapeXmlEntities(TITLE) + "</b><p>"));
+        // So that a start which fails again with it doesn't show it anew
+        assertEquals(CancellationSupport.getNotificationContent(error), content);
+        assertTrue("the notification names the directory where the language server starts: " + content,
+                content.contains("failed in <code>" + StringUtil.escapeXmlEntities(workingDirectory.toString()) + "</code>"));
+    }
+
+    public void testALanguageServerWhoseRuntimeRunsWhereItStartsStartsItsProcess() throws Exception {
+        try (var log = new LogRecorder()) {
+            start(createDirectory("lsp4ij-start-check"), "\\\"${server.command.program}\\\" -version");
+
+            // The process of the language server of the test, a Java without its main class, ends at once
+            PlatformTestUtil.waitWithEventsDispatching("the start goes on to the process", () -> wrapper.getServerError() != null,
+                    BOUND_SECONDS);
+            assertFalse("the check passed: " + wrapper.getServerError(),
+                    wrapper.getServerError() instanceof StartCheckFailedException);
+            // And it ran: an error of the check would end the start too
+            assertTrue(log.output(), log.lines().stream().anyMatch(line -> line.endsWith("the check before the start passed")));
+        }
+    }
+
+    public void testTheNotificationsOfAFailedStartKeepTheMessageAndTheActionsOfTheCheck() throws Exception {
+        create(createDirectory("lsp4ij-start-check"), "java -version");
+        var fix = new AnAction("Set Java 21 for This Project") {
+            @Override
+            public void actionPerformed(@NotNull AnActionEvent event) {
+            }
+        };
+        var error = new StartCheckFailedException(new InstallerContext.StartFailure("Java doesn&#39;t run",
+                "<p>It failed.</p>", List.of(fix)));
+
+        // The notification which says that the language server can't start
+        var shown = CancellationSupport.showNotificationError(wrapper, "Cannot start server", error);
+        assertEquals("<b>Java doesn&#39;t run</b><p>It failed.</p>", shown.getContent());
+        assertEquals("a start which fails again with it doesn't show it anew", shown.getContent(),
+                CancellationSupport.getNotificationContent(error));
+        assertContainsElements(shown.getActions(), fix);
+        // And the one which says that the failed starts disabled it
+        var disabled = CancellationSupport.showNotificationDisabled(wrapper, error, 20);
+        assertEquals(shown.getContent(), disabled.getContent());
+        assertContainsElements(disabled.getActions(), fix);
+        // And the one of a debug session
+        assertContainsElements(error.getFailure().createNotification().getActions(), fix);
+        // A message which isn't a paragraph starts on a line of its own
+        assertEquals("<b>Title</b><br>Text", new InstallerContext.StartFailure("Title", "Text", List.of()).toHtml());
+        shown.expire();
+        disabled.expire();
+    }
+
+    /**
+     * Starts a language server, which runs in the given directory a Java without its main class, and whose installer
+     * checks, before the start, with the given command, escaped for a JSON string.
+     */
+    private void start(@NotNull Path workingDirectory, @NotNull String check) throws Exception {
+        create(workingDirectory, check);
+        wrapper.start();
+    }
+
+    /**
+     * Creates the language server which {@link #start} starts, without starting it.
+     */
+    private void create(@NotNull Path workingDirectory, @NotNull String check) throws Exception {
+        String installer = """
+                {
+                  "name": "Test server with a start check",
+                  "start": {
+                    "checkRuntime": {
+                      "name": "Check that Java runs",
+                      "runtime": "Java",
+                      "command": "%s"
+                    }
+                  }
+                }""".formatted(check);
+        Path emptyClassPath = createDirectory("lsp4ij-no-server");
+        String command = "\"" + javaExecutable() + "\" -cp \"" + emptyClassPath + "\" LSP4IJNoSuchServer";
+        var definition = new UserDefinedLanguageServerDefinition(UUID.randomUUID().toString(), null,
+                "Test server with a start check", null, null, command, workingDirectory.toString(), Map.of(), false,
+                null, false, null, null, null, null, installer, null);
+        wrapper = new LanguageServerWrapper(getProject(), definition);
+    }
+
+    /**
+     * Returns a new directory, which the test deletes at its end.
+     */
+    private @NotNull Path createDirectory(@NotNull String prefix) throws IOException {
+        Path directory = Files.createTempDirectory(prefix);
+        directories.add(directory);
+        return directory;
+    }
+
+    private static @NotNull String escape(@NotNull Path path) {
+        return path.toString().replace("\\", "\\\\");
+    }
+
+    /**
+     * Returns the Java executable of this test's JVM.
+     */
+    private static @NotNull String javaExecutable() {
+        return ProcessHandle.current().info().command()
+                .orElse(Path.of(System.getProperty("java.home"), "bin", "java").toString());
+    }
+}

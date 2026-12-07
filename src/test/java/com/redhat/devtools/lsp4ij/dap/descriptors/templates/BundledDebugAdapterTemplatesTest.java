@@ -86,6 +86,25 @@ public class BundledDebugAdapterTemplatesTest extends BasePlatformTestCase {
                 names(template, DebugMode.LAUNCH));
     }
 
+    /**
+     * vscode-js-debug checks, before each debug session, that the {@code node} of its command runs in the directory
+     * where its debug adapter starts, as a version manager such as mise sets the Node.js of each directory (#2481,
+     * #2502); its installation only downloads it, which needs no Node.js.
+     */
+    public void testJsDebugChecksBeforeEachSessionThatItsNodeRunsWhereItStarts() {
+        var template = template("vscode-js-debug");
+        JsonObject installer = JsonParser.parseString(template.getInstallerConfiguration()).getAsJsonObject();
+        assertTrue(installer.getAsJsonObject("run").has("download"));
+        JsonObject check = installer.getAsJsonObject("start").getAsJsonObject("checkRuntime");
+        // The node, or nodejs, of the command of the debug adapter, or else the node which the PATH finds
+        assertEquals(JsonParser.parseString("[\"node\", \"nodejs\"]"), check.get("program"));
+        assertEquals("\"${runtime.program}\" --version", check.get("command").getAsString());
+        assertEquals("Node.js", check.get("runtime").getAsString());
+        JsonObject versionManagers = check.getAsJsonObject("versionManagers");
+        assertEquals("node", versionManagers.get("mise").getAsString());
+        assertEquals("nodejs", versionManagers.get("asdf").getAsString());
+    }
+
     public void testDebugpyLaunchesThroughItsAdapterAndStillAttaches() {
         var template = template("python-debugpy");
         assertTrue(template.getOSProgramArgs(), template.getOSProgramArgs().endsWith(" -m debugpy.adapter"));

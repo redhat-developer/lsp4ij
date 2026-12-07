@@ -11,26 +11,36 @@
 package com.redhat.devtools.lsp4ij;
 
 import com.intellij.openapi.application.ReadAction;
+import com.intellij.openapi.diagnostic.ControlFlowException;
 import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vfs.VirtualFile;
+import com.intellij.psi.PsiFile;
 import com.intellij.util.concurrency.AppExecutorUtil;
+import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures;
 import com.redhat.devtools.lsp4ij.installation.ServerInstallationContext;
 import com.redhat.devtools.lsp4ij.server.LanguageServerException;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
+import com.redhat.devtools.lsp4ij.settings.LanguageServerEnablement;
 import org.eclipse.lsp4j.WorkspaceFolder;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Predicate;
 
 public class LanguageServerManager {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(LanguageServerManager.class);
 
     private final Project project;
 
@@ -148,11 +158,24 @@ public class LanguageServerManager {
      * Start the given language server with the given start options. For a definition with several language server
      * instances, an instance that a stop or too many failed starts switched off starts again only with
      * {@link StartOptions#isWillEnable()}, as a definition that is switched off does.
+     * <p>
+     * A language server that the user switched off in its settings, in all projects or in this project, doesn't start,
+     * whatever the options: this returns without doing anything, and logs it. It doesn't throw, and doesn't switch the
+     * language server on, as {@link StartOptions#isWillEnable()}, which the default options have, does otherwise, also
+     * not with {@link LanguageServerEnablementSupport#setEnabled(boolean, Project)} of its factory. Only its settings,
+     * or Enable and Start, switch it on again.
+     * </p>
      *
      * @param serverDefinition the language server to start.
+     * @param options          the start options.
+     * @throws LanguageServerException if the definition is switched off, as by a stop or by its factory, and the options
+     *                                 don't switch it on.
      */
     public void start(@NotNull LanguageServerDefinition serverDefinition,
                       @NotNull StartOptions options) {
+        if (checkDisabledInSettings(serverDefinition)) {
+            return;
+        }
         if (!serverDefinition.isEnabled(project) && !options.isWillEnable()) {
             throw new LanguageServerException("Server definition '" + serverDefinition.getId() + "' cannot be forced to be enable.");
         }
@@ -185,12 +208,17 @@ public class LanguageServerManager {
      * the language server are connected, as {@link #start(String, StartOptions)} does. An instance that a stop or too
      * many failed starts switched off starts again only with {@link StartOptions#isWillEnable()}, as a definition that
      * is switched off does. For a definition without instances, this is {@link #start(String, StartOptions)}.
+     * <p>
+     * A language server that the user switched off in its settings, in all projects or in this project, doesn't start,
+     * whatever the options: this returns without doing anything, and logs it, as
+     * {@link #start(LanguageServerDefinition, StartOptions)} does.
+     * </p>
      *
      * @param languageServerId the language server id.
      * @param instanceRoot     the root of the language server instance.
      * @param options          the start options.
-     * @throws LanguageServerException if the instance or its definition is switched off and the options don't switch it
-     *                                 on.
+     * @throws LanguageServerException if the instance or its definition is switched off, as by a stop, and the options
+     *                                 don't switch it on.
      */
     @ApiStatus.Experimental
     public void start(@NotNull String languageServerId,
@@ -202,6 +230,9 @@ public class LanguageServerManager {
         }
         if (!serverDefinition.hasServerInstances()) {
             start(serverDefinition, options);
+            return;
+        }
+        if (checkDisabledInSettings(serverDefinition)) {
             return;
         }
         if (!serverDefinition.isEnabled(project) && !options.isWillEnable()) {
@@ -229,6 +260,22 @@ public class LanguageServerManager {
         if (options.isForceRestart() || instance.getServerStatus() != ServerStatus.started) {
             instance.restartOnItsOwn();
         }
+    }
+
+    /**
+     * Returns true if the user switched the given language server off in its settings, and logs that it doesn't start:
+     * before a restart or {@link StartOptions#isWillEnable()}, which would switch it on, or throw for it.
+     */
+    private boolean checkDisabledInSettings(@NotNull LanguageServerDefinition serverDefinition) {
+        var scope = LanguageServerEnablement.getDisabledScope(serverDefinition.getId(), project);
+        if (scope == null) {
+            return false;
+        }
+        LOGGER.info("The language server '{}' doesn't start: the user disabled it {}", serverDefinition.getId(),
+                scope == LanguageServerEnablement.Scope.ALL_PROJECTS
+                        ? "in all projects"
+                        : "in the project '" + project.getName() + "'");
+        return true;
     }
 
     // --------------------- Stop language server
@@ -281,6 +328,38 @@ public class LanguageServerManager {
                     ls.stopAndDisable();
                 }
             }
+        }
+    }
+
+    /**
+     * Stops the language servers of the given definition in this project, and removes the code vision, inlay hints and
+     * folding of their open editors, as a stop which switches the definition off does, for a definition that the user
+     * switched off in its settings: the settings keep it off, so the switch of the IDE session stays as it is. An
+     * instance whose stop fails doesn't keep the others from stopping.
+     *
+     * @param serverDefinition the language server definition, switched off in its settings.
+     * @throws RuntimeException the failure of the first instance whose stop failed, with those of the others suppressed,
+     *                          once all of them were stopped.
+     */
+    @ApiStatus.Internal
+    public void stopAndRefreshEditorFeature(@NotNull LanguageServerDefinition serverDefinition) {
+        RuntimeException failure = null;
+        for (var ls : instancesOf(serverDefinition)) {
+            try {
+                ls.stopAndRefreshEditorFeature();
+            } catch (RuntimeException e) {
+                if (e instanceof ControlFlowException) {
+                    throw e;
+                }
+                if (failure == null) {
+                    failure = e;
+                } else {
+                    failure.addSuppressed(e);
+                }
+            }
+        }
+        if (failure != null) {
+            throw failure;
         }
     }
 
@@ -380,7 +459,9 @@ public class LanguageServerManager {
         }
         List<LanguageServerWrapper> running = new ArrayList<>();
         for (var instance : instances) {
-            if (instance.getServerStatus() == ServerStatus.starting || instance.getServerStatus() == ServerStatus.started) {
+            if (instance.getServerStatus() == ServerStatus.starting || instance.getServerStatus() == ServerStatus.started
+                    // Or would have, as the user answered Not now to the question of its installer (#1958)
+                    || instance.isWaitingForTheUserToInstall()) {
                 running.add(instance);
             }
         }
@@ -413,7 +494,8 @@ public class LanguageServerManager {
      * definition with several language server instances, this is the one created first, which is started if it
      * stopped, of those that don't wait for the check of their installer; a plugin that knows the file uses
      * {@link #getLanguageServer(String, VirtualFile)}, which gives the instance that serves it, and
-     * {@link #getLanguageServers(String)} gives all of them.
+     * {@link #getLanguageServers(String)} gives all of them. {@link #getStartedLanguageServers(String)} gives those that
+     * are started without starting any.
      *
      * @param languageServerId the language server id.
      * @return the initialized language server item from the given language server id and null otherwise.
@@ -505,6 +587,68 @@ public class LanguageServerManager {
                     sorted.sort(Comparator.comparingInt(server -> order.indexOf(server.getServerWrapper())));
                     return sorted;
                 });
+    }
+
+    /**
+     * Returns the initialized language servers of the given file which the filters accept, with the file connected to
+     * each of them, as the features of LSP4IJ get them: for a feature that a plugin implements itself, such as a
+     * {@code FormattingService}, a rename handler or an import optimizer, whose requests must reach a language server
+     * that has the current text of the file.
+     * <ul>
+     * <li>The language servers whose mappings match the file are started if needed, and the file's document is opened
+     * with each of them, with its unsaved text, also when no editor shows the file.</li>
+     * <li>When the caller can read the file, which includes a write action, the edits of the file which weren't sent
+     * yet are sent now, so that a request made after them reaches the language server after them.</li>
+     * <li>A language server whose client features aren't enabled for the file, see
+     * {@link LSPClientFeatures#isEnabled(VirtualFile)}, is left out, and so is one that fails to start or to connect
+     * the file, unless all are: the future then completes exceptionally with the failure of the first.</li>
+     * </ul>
+     * Unlike {@link #getLanguageServer(String, VirtualFile)}, this connects the file.
+     *
+     * @param file                       the file.
+     * @param beforeStartingServerFilter the filter of the client features of each matched language server, before it
+     *                                   is started, or null for all: a language server that it rejects isn't started.
+     * @param afterStartingServerFilter  the filter of the client features of each language server once it is
+     *                                   initialized, for example on its server capabilities, or null for all.
+     * @return the initialized language servers of the file which the filters accept, each with the file connected.
+     */
+    @ApiStatus.Experimental
+    public CompletableFuture<@NotNull List<LanguageServerItem>> getLanguageServers(@NotNull PsiFile file,
+                                                                                   @Nullable Predicate<LSPClientFeatures> beforeStartingServerFilter,
+                                                                                   @Nullable Predicate<LSPClientFeatures> afterStartingServerFilter) {
+        return LanguageServiceAccessor.getInstance(project)
+                .getLanguageServers(file, beforeStartingServerFilter, afterStartingServerFilter);
+    }
+
+    /**
+     * Returns the started language server items of the given language server id: the instances of a definition with
+     * several that are started, in the order in which they were created, and the one language server of a definition
+     * without instances if it is started. A language server is started once it is initialized. Unlike
+     * {@link #getLanguageServer(String)} and {@link #getLanguageServers(String)}, this starts nothing: it neither
+     * creates, starts nor restarts a language server, and doesn't wait for one that is starting. The list is empty
+     * when none is started, and when there is no language server with the given id.
+     *
+     * @param languageServerId the language server id.
+     * @return the started language server items of the given language server id.
+     */
+    @NotNull
+    public List<LanguageServerItem> getStartedLanguageServers(@NotNull String languageServerId) {
+        var serverDefinition = LanguageServersRegistry.getInstance().getServerDefinition(languageServerId);
+        if (serverDefinition == null) {
+            return List.of();
+        }
+        return instancesOf(serverDefinition).stream()
+                .map(LanguageServerManager::getStartedServer)
+                .filter(Objects::nonNull)
+                .toList();
+    }
+
+    private static @Nullable LanguageServerItem getStartedServer(@NotNull LanguageServerWrapper languageServer) {
+        // Read once: a stop clears it
+        var server = languageServer.getLanguageServer();
+        return server != null && languageServer.getServerStatus() == ServerStatus.started
+                ? new LanguageServerItem(server, languageServer)
+                : null;
     }
 
     private static @NotNull CompletableFuture<@Nullable LanguageServerItem> getInitializedServer(@NotNull LanguageServerWrapper languageServer) {

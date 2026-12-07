@@ -20,8 +20,11 @@ func main() {
 ## Configure DAP server
 
 1. [Install Go](https://go.dev/doc/install). The installer of the template installs Delve when the DAP server starts
-   and `dlv` can't be run, with `go install github.com/go-delve/delve/cmd/dlv@latest`. `go install` puts `dlv` in the
-   `bin` folder of your Go path (`go env GOPATH`, `$HOME/go` by default), which must be on the PATH of your IDE.
+   and `dlv` can't be run, with `go install github.com/go-delve/delve/cmd/dlv@latest`, once you choose **Install** when
+   LSP4IJ asks, as `go install` changes your Go environment (see
+   [Installers which install outside LSP4IJ](../../Installer.md#installers-which-install-outside-lsp4ij)).
+   `go install` puts `dlv` in the `bin` folder of your Go path (`go env GOPATH`, `$HOME/go` by default), which must be
+   on the PATH of your IDE.
    You can also [install Delve](https://github.com/go-delve/delve/tree/master/Documentation/installation#installation)
    yourself.
 

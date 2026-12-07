@@ -14,6 +14,7 @@
 package com.redhat.devtools.lsp4ij.installation;
 
 import com.intellij.openapi.progress.ProgressIndicator;
+import com.intellij.openapi.project.Project;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerManager;
@@ -21,6 +22,7 @@ import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 
 /**
@@ -47,9 +49,6 @@ import java.util.concurrent.CompletableFuture;
  * @see ServerInstallerManager
  */
 public abstract class DeclarativeLanguageServerInstaller extends LanguageServerInstallerBase {
-
-    // Whether the last run of the installer failed, which doesn't fail the installation
-    private volatile boolean runFailed;
 
     /**
      * Constructs a new declarative language server installer with no initial definition.
@@ -89,6 +88,11 @@ public abstract class DeclarativeLanguageServerInstaller extends LanguageServerI
             // we consider that installation is done
             return INSTALLED_FUTURE;
         }
+        if (ServerInstallerManager.getInstance().isNotCheckable(serverInstallerDescriptor, getProject())) {
+            // The installer needs a newer LSP4IJ, which would misread its check and its run (#2090): the server
+            // starts as one without an installer
+            return INSTALLED_FUTURE;
+        }
         return execute(super.checkInstallation());
     }
 
@@ -125,6 +129,18 @@ public abstract class DeclarativeLanguageServerInstaller extends LanguageServerI
     }
 
     /**
+     * Returns the question to ask before the language server is installed by itself, at its start, when its
+     * {@code installer.json} says {@code "scope": "global"}, as it installs the language server into the user's
+     * environment outside LSP4IJ, and null otherwise (#1958).
+     *
+     * @return the question to ask before the language server is installed by itself, or null.
+     */
+    @Override
+    protected @Nullable InstallQuestion getInstallQuestion() {
+        return InstallQuestion.of(getServerInstallerDescriptor(), getServerName(), getProject());
+    }
+
+    /**
      * Determines whether the installer should be executed on language server startup.
      *
      * @param serverInstallerDescriptor the installer descriptor to inspect
@@ -147,7 +163,7 @@ public abstract class DeclarativeLanguageServerInstaller extends LanguageServerI
         if (serverInstallerDescriptor == null) {
             return;
         }
-        runFailed = false;
+        setRunFailed(false);
         var context = createInstallerContext(InstallerContext.InstallerAction.RUN, indicator);
         // Once another installation into the same directory, which it waited for, installed the server, as with the
         // CSS and ESLint language servers, an installation that the check started isn't needed
@@ -156,19 +172,24 @@ public abstract class DeclarativeLanguageServerInstaller extends LanguageServerI
             // The run failed, as its output and its notification say. The installation ends as before, and the language
             // server starts: a run can report a failure for a server that it installed, as when a command of an
             // installer that a user wrote prints a warning on its standard error. See hasRunFailed()
-            runFailed = true;
+            setRunFailed(true);
         }
     }
 
-    /**
-     * Returns true if the last run of the installer failed. The installation then ends as one whose run succeeded, and
-     * the language server starts, but it isn't done: a user-defined language server checks its installation again at
-     * its first start in the next IDE session, and runs its installer again if the check fails.
-     *
-     * @return true if the last run of the installer failed.
-     */
-    protected boolean hasRunFailed() {
-        return runFailed;
+    @Override
+    public boolean hasStartCheck() {
+        var serverInstallerDescriptor = getServerInstallerDescriptor();
+        return serverInstallerDescriptor != null && serverInstallerDescriptor.getStart() != null;
+    }
+
+    @Override
+    public @Nullable InstallerContext.StartFailure checkStart(@Nullable Project project,
+                                                             @Nullable String commandLine,
+                                                             @Nullable String startDirectory,
+                                                             @Nullable Map<String, String> environment,
+                                                             @Nullable Runnable startAgain) {
+        return ServerInstallerManager.checkStart(getServerInstallerDescriptor(), project, commandLine, startDirectory,
+                environment, startAgain, this::getConsoleProviders);
     }
 
     /**

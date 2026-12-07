@@ -13,12 +13,14 @@ import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServerManager;
 import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
+import com.redhat.devtools.lsp4ij.settings.LanguageServerEnablement;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 
 /**
  * Enables a language server which too many failed starts disabled, and starts it again, from the notification which
- * says so.
+ * says so. A language server which the user switched off in its settings since is switched on there too, in all
+ * projects and in this one, as Enable and Start of the LSP Consoles does.
  */
 public class EnableAndStartLanguageServerAction extends NotificationAction {
 
@@ -40,13 +42,15 @@ public class EnableAndStartLanguageServerAction extends NotificationAction {
     }
 
     /**
-     * Switches the given language server on and starts it, as this action does, and as the LSP Consoles do for a
-     * language server that is switched off.
+     * Switches the given language server on, in its settings too, in all projects and in this one, and starts it, as
+     * this action does, and as the LSP Consoles do for a language server that is switched off.
      *
      * @param languageServer the language server, which isn't disposed.
      */
     @ApiStatus.Internal
     public static void enableAndStart(@NotNull LanguageServerWrapper languageServer) {
+        // Its settings first, which would keep it off otherwise
+        LanguageServerEnablement.enableInAllScopes(languageServer.getServerDefinition(), languageServer.getProject());
         var instanceRoot = languageServer.getInstanceRoot();
         if (instanceRoot != null) {
             // That instance only, which it enables: the other instances of its definition stay as they are, also when

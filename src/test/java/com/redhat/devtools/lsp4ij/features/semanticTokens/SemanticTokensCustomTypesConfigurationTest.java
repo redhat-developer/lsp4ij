@@ -10,12 +10,14 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.features.semanticTokens;
 
+import com.intellij.openapi.editor.colors.TextAttributesKey;
 import com.intellij.util.ThreeState;
 import com.redhat.devtools.lsp4ij.JSONUtils;
 import com.redhat.devtools.lsp4ij.features.semanticTokens.viewProvider.LSPSemanticTokensFileViewProvider;
 import com.redhat.devtools.lsp4ij.fixtures.LSPCodeInsightFixtureTestCase;
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServer;
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServerDefinition;
+import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.launching.ClientConfigurationSettings;
 import org.eclipse.lsp4j.SemanticTokens;
 import org.eclipse.lsp4j.SemanticTokensLegend;
@@ -95,6 +97,27 @@ public class SemanticTokensCustomTypesConfigurationTest extends LSPCodeInsightFi
                 "14-16:DEFAULT_KEYWORD",
                 "22-25:LSP_READONLY_VARIABLE",
                 "5-9:LSP_FUNCTION_DECLARATION"), semanticHighlights());
+    }
+
+    public void testACustomTypeHasTheColorsThatTheColorsProviderGivesItBeforeThoseOfItsSuperType() {
+        // A plugin's colors provider which colors the keywords of its language server, as RobotCode's does
+        var keywordCall = TextAttributesKey.createTextAttributesKey("TEST_KEYWORD_CALL");
+        var keywordName = TextAttributesKey.createTextAttributesKey("TEST_KEYWORD_NAME");
+        definition.setSemanticTokensColorsProvider((tokenType, tokenModifiers, file) -> switch (tokenType) {
+            case "keywordCall" -> keywordCall;
+            case "keywordName" -> keywordName;
+            default -> LanguageServerDefinition.DEFAULT_SEMANTIC_TOKENS_COLORS_PROVIDER
+                    .getTextAttributesKey(tokenType, tokenModifiers, file);
+        });
+        myFixture.configureByText("test.robotx", TEXT);
+
+        // The other custom types, which the colors provider doesn't color, have the colors of their super type
+        assertEquals(List.of(
+                "0-4:TEST_KEYWORD_CALL",
+                "10-13:LSP_STRUCT",
+                "14-16:DEFAULT_KEYWORD",
+                "22-25:LSP_READONLY_VARIABLE",
+                "5-9:TEST_KEYWORD_NAME"), semanticHighlights());
     }
 
     public void testACustomTypeBehavesAsItsSuperTypeUnlessItSaysOtherwise() {

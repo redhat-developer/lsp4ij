@@ -35,6 +35,11 @@ import java.util.function.BooleanSupplier;
 
 /** Real JSON-RPC and IntelliJ diagnostic-cache integration, independent of any Lua server. */
 public class WorkspaceDiagnosticsTest extends UsefulTestCase {
+    /**
+     * The bound, in seconds, of each wait for the language server, the client or the diagnostics: far longer than a slow
+     * headless runner takes, such as a round trip or a start of several seconds, which a bound of 10 s can miss.
+     */
+    private static final int TIMEOUT = 30;
     private LSPCodeInsightTestFixture fixture;
     private ScopedServer definition;
     private LanguageServerWrapper wrapper;
@@ -79,7 +84,7 @@ public class WorkspaceDiagnosticsTest extends UsefulTestCase {
         options.setWorkspaceDiagnostics(workspace);
         definition.getServer().getInitializeResult().getCapabilities().setDiagnosticProvider(options);
         wrapper = LanguageServerManager.getInstance(fixture.getProject()).getLanguageServer(definition.getId())
-                .get(10, TimeUnit.SECONDS).getServerWrapper();
+                .get(TIMEOUT, TimeUnit.SECONDS).getServerWrapper();
     }
 
     public void testClosedFilesStreamAndClearWithoutTouchingOtherModules() throws Exception {
@@ -187,8 +192,8 @@ public class WorkspaceDiagnosticsTest extends UsefulTestCase {
         var first = next();
         try {
             stream(first, report(pending, "stale", null));
-            matcherStarted.get(10, TimeUnit.SECONDS);
-            definition.client.refreshDiagnostics().get(10, TimeUnit.SECONDS);
+            matcherStarted.get(TIMEOUT, TimeUnit.SECONDS);
+            definition.client.refreshDiagnostics().get(TIMEOUT, TimeUnit.SECONDS);
             var refreshed = next();
             awaitCancelled(first.future);
             matching.complete(true);
@@ -237,7 +242,7 @@ public class WorkspaceDiagnosticsTest extends UsefulTestCase {
                 + (identifier == null ? "" : "\"identifier\":\"" + identifier + "\",")
                 + "\"workspaceDiagnostics\":true}", com.google.gson.JsonObject.class);
         definition.client.registerCapability(new RegistrationParams(List.of(
-                new Registration("dynamic", "textDocument/diagnostic", options)))).get(10, TimeUnit.SECONDS);
+                new Registration("dynamic", "textDocument/diagnostic", options)))).get(TIMEOUT, TimeUnit.SECONDS);
         var first = next();
         assertEquals(identifier, first.params.getIdentifier());
         var errorReport = report(rejected, "stale", null);
@@ -365,12 +370,12 @@ public class WorkspaceDiagnosticsTest extends UsefulTestCase {
         var documentOptions = JSONUtils.getLsp4jGson().fromJson(
                 "{\"identifier\":\"document\",\"workspaceDiagnostics\":false}", com.google.gson.JsonObject.class);
         definition.client.registerCapability(new RegistrationParams(List.of(
-                new Registration("document", "textDocument/diagnostic", documentOptions)))).get(10, TimeUnit.SECONDS);
+                new Registration("document", "textDocument/diagnostic", documentOptions)))).get(TIMEOUT, TimeUnit.SECONDS);
         definition.getServer().setPullDiagnostics(new DocumentDiagnosticReport(
                 new RelatedFullDocumentDiagnosticReport(List.of(diagnostic("document retained")))));
         var open = fixture.configureByText("open.workspace", "value").getVirtualFile();
         LanguageServiceAccessor.getInstance(fixture.getProject()).getLanguageServers(fixture.getFile(), null, null)
-                .get(10, TimeUnit.SECONDS);
+                .get(TIMEOUT, TimeUnit.SECONDS);
         await(() -> wrapper.getOpenedDocument(LSPIJUtils.toUri(open)) != null
                 && wrapper.getOpenedDocument(LSPIJUtils.toUri(open)).getDiagnostics().size() == 1);
         var openDocument = wrapper.getOpenedDocument(LSPIJUtils.toUri(open));
@@ -378,7 +383,7 @@ public class WorkspaceDiagnosticsTest extends UsefulTestCase {
                 + (identifier == null ? "" : "\"identifier\":\"" + identifier + "\",")
                 + "\"workspaceDiagnostics\":true}", com.google.gson.JsonObject.class);
         definition.client.registerCapability(new RegistrationParams(List.of(
-                new Registration("dynamic", "textDocument/diagnostic", options)))).get(10, TimeUnit.SECONDS);
+                new Registration("dynamic", "textDocument/diagnostic", options)))).get(TIMEOUT, TimeUnit.SECONDS);
         var request = next();
         assertEquals(identifier, request.params.getIdentifier());
         assertEquals("document", wrapper.getClientFeatures().getDiagnosticFeature().getDiagnosticIdentifier());
@@ -396,7 +401,7 @@ public class WorkspaceDiagnosticsTest extends UsefulTestCase {
         assertTrue(firstDocument.hasErrors());
         assertTrue(openDocument.hasErrors());
         definition.client.unregisterCapability(new UnregistrationParams(List.of(
-                new Unregistration("dynamic", "textDocument/diagnostic")))).get(10, TimeUnit.SECONDS);
+                new Unregistration("dynamic", "textDocument/diagnostic")))).get(TIMEOUT, TimeUnit.SECONDS);
         awaitCancelled(request.future);
         await(() -> firstDocument.getDiagnostics().size() == 1 && secondDocument.getDiagnostics().isEmpty());
         assertEquals("retained", firstDocument.getDiagnostics().iterator().next().getMessage().getLeft());
@@ -437,10 +442,10 @@ public class WorkspaceDiagnosticsTest extends UsefulTestCase {
         definition.getServer().setPullDiagnostics(new DocumentDiagnosticReport(
                 new RelatedFullDocumentDiagnosticReport(List.of(diagnostic("document retained")))));
         wrapper = LanguageServerManager.getInstance(fixture.getProject()).getLanguageServer(definition.getId())
-                .get(10, TimeUnit.SECONDS).getServerWrapper();
+                .get(TIMEOUT, TimeUnit.SECONDS).getServerWrapper();
         var open = fixture.configureByText("open.workspace", "value").getVirtualFile();
         LanguageServiceAccessor.getInstance(fixture.getProject()).getLanguageServers(fixture.getFile(), null, null)
-                .get(10, TimeUnit.SECONDS);
+                .get(TIMEOUT, TimeUnit.SECONDS);
         await(() -> wrapper.getOpenedDocument(LSPIJUtils.toUri(open)) != null
                 && wrapper.getOpenedDocument(LSPIJUtils.toUri(open)).getDiagnostics().size() == 1);
         var openDocument = wrapper.getOpenedDocument(LSPIJUtils.toUri(open));
@@ -449,13 +454,13 @@ public class WorkspaceDiagnosticsTest extends UsefulTestCase {
                 + (identifier == null ? "" : "\"identifier\":\"" + identifier + "\",")
                 + "\"workspaceDiagnostics\":true}", com.google.gson.JsonObject.class);
         definition.client.registerCapability(new RegistrationParams(List.of(
-                new Registration("workspace", "textDocument/diagnostic", options)))).get(10, TimeUnit.SECONDS);
+                new Registration("workspace", "textDocument/diagnostic", options)))).get(TIMEOUT, TimeUnit.SECONDS);
         var request = next();
         stream(request, report(closed, "workspace removed", null));
         await(() -> wrapper.getClosedDocument(LSPIJUtils.toUri(closed), false) != null
                 && wrapper.getClosedDocument(LSPIJUtils.toUri(closed), false).getDiagnostics().size() == 1);
         definition.client.unregisterCapability(new UnregistrationParams(List.of(
-                new Unregistration("workspace", "textDocument/diagnostic")))).get(10, TimeUnit.SECONDS);
+                new Unregistration("workspace", "textDocument/diagnostic")))).get(TIMEOUT, TimeUnit.SECONDS);
         awaitCancelled(request.future);
         await(() -> wrapper.getClosedDocument(LSPIJUtils.toUri(closed), false).getDiagnostics().isEmpty());
         // Also check the cleanup synchronously: observing the closed cache alone
@@ -472,7 +477,7 @@ public class WorkspaceDiagnosticsTest extends UsefulTestCase {
                 new RelatedFullDocumentDiagnosticReport(List.of(diagnostic("document")))));
         var file = fixture.configureByText("owned.workspace", "value").getVirtualFile();
         LanguageServiceAccessor.getInstance(fixture.getProject()).getLanguageServers(fixture.getFile(), null, null)
-                .get(10, TimeUnit.SECONDS);
+                .get(TIMEOUT, TimeUnit.SECONDS);
         await(() -> wrapper.getOpenedDocument(LSPIJUtils.toUri(file)) != null
                 && wrapper.getOpenedDocument(LSPIJUtils.toUri(file)).getDiagnostics().size() == 1);
         initial.future.complete(new WorkspaceDiagnosticReport(List.of()));
@@ -496,18 +501,18 @@ public class WorkspaceDiagnosticsTest extends UsefulTestCase {
         // schedule, and when that connection runs after the close below, it connects the file again,
         // so that the fresh report is applied to an open file instead of the closed-file cache.
         LanguageServiceAccessor.getInstance(fixture.getProject()).getLanguageServers(psi, null, null)
-                .get(10, TimeUnit.SECONDS);
+                .get(TIMEOUT, TimeUnit.SECONDS);
         var options = JSONUtils.getLsp4jGson().fromJson(
                 "{\"identifier\":\"workspace\",\"workspaceDiagnostics\":true}", com.google.gson.JsonObject.class);
         definition.client.registerCapability(new RegistrationParams(List.of(
-                new Registration("workspace", "textDocument/diagnostic", options)))).get(10, TimeUnit.SECONDS);
+                new Registration("workspace", "textDocument/diagnostic", options)))).get(TIMEOUT, TimeUnit.SECONDS);
         var pending = next();
         assertTrue(pending.params.getPreviousResultIds().isEmpty());
         // The event that closing the file's last editor publishes, which disconnects the file.
         fixture.getProject().getMessageBus().syncPublisher(FileEditorManagerListener.FILE_EDITOR_MANAGER)
                 .fileClosed(FileEditorManager.getInstance(fixture.getProject()), file);
         PlatformTestUtil.waitWithEventsDispatching("the closed file must disconnect",
-                () -> wrapper.getOpenedDocument(LSPIJUtils.toUri(file)) == null, 10);
+                () -> wrapper.getOpenedDocument(LSPIJUtils.toUri(file)) == null, TIMEOUT);
         var stale = report(file, "stale", null);
         stale.getLeft().setResultId("stale");
         stream(pending, stale); // late progress must not populate the new closed-file cache
@@ -567,7 +572,7 @@ public class WorkspaceDiagnosticsTest extends UsefulTestCase {
                 + "\"workspaceDiagnostics\":true}", com.google.gson.JsonObject.class);
         definition.client.registerCapability(new RegistrationParams(List.of(
                 new Registration("document", "textDocument/diagnostic", documentOptions),
-                new Registration("workspace", "textDocument/diagnostic", workspaceOptions)))).get(10, TimeUnit.SECONDS);
+                new Registration("workspace", "textDocument/diagnostic", workspaceOptions)))).get(TIMEOUT, TimeUnit.SECONDS);
         var first = next();
         var ownedReport = report(file, "workspace", null);
         ownedReport.getLeft().setResultId("owned");
@@ -596,7 +601,7 @@ public class WorkspaceDiagnosticsTest extends UsefulTestCase {
         var editors = FileEditorManager.getInstance(fixture.getProject());
         editors.openFile(file, false);
         LanguageServiceAccessor.getInstance(fixture.getProject()).getLanguageServers(psi, null, null)
-                .get(10, TimeUnit.SECONDS);
+                .get(TIMEOUT, TimeUnit.SECONDS);
         var openPull = next();
         awaitCancelled(closedPull.future);
         assertEquals(List.of(new PreviousResultId(LSPIJUtils.toUri(retained).toString(), "retained")),
@@ -613,7 +618,7 @@ public class WorkspaceDiagnosticsTest extends UsefulTestCase {
         fixture.getProject().getMessageBus().syncPublisher(FileEditorManagerListener.FILE_EDITOR_MANAGER)
                 .fileClosed(editors, file);
         PlatformTestUtil.waitWithEventsDispatching("the closed editor must disconnect",
-                () -> wrapper.getOpenedDocument(LSPIJUtils.toUri(file)) == null, 10);
+                () -> wrapper.getOpenedDocument(LSPIJUtils.toUri(file)) == null, TIMEOUT);
         var refreshed = next();
         awaitCancelled(stableOpenPull.future);
         assertEquals(List.of(new PreviousResultId(LSPIJUtils.toUri(retained).toString(), "retained")),
@@ -642,7 +647,7 @@ public class WorkspaceDiagnosticsTest extends UsefulTestCase {
         var initial = next();
         var file = fixture.configureByText("owned.workspace", "value").getVirtualFile();
         LanguageServiceAccessor.getInstance(fixture.getProject()).getLanguageServers(fixture.getFile(), null, null)
-                .get(10, TimeUnit.SECONDS);
+                .get(TIMEOUT, TimeUnit.SECONDS);
         await(() -> wrapper.getOpenedDocument(LSPIJUtils.toUri(file)) != null
                 && wrapper.getOpenedDocument(LSPIJUtils.toUri(file)).getDiagnostics().size() == 1);
         int before = count.get();
@@ -662,11 +667,11 @@ public class WorkspaceDiagnosticsTest extends UsefulTestCase {
                 "{\"identifier\":\"dynamic\",\"workspaceDiagnostics\":true,\"interFileDependencies\":true}",
                 com.google.gson.JsonObject.class);
         definition.client.registerCapability(new RegistrationParams(List.of(
-                new Registration("dynamic", "textDocument/diagnostic", options)))).get(10, TimeUnit.SECONDS);
+                new Registration("dynamic", "textDocument/diagnostic", options)))).get(TIMEOUT, TimeUnit.SECONDS);
         var request = next();
         assertEquals("dynamic", request.params.getIdentifier());
         definition.client.unregisterCapability(new UnregistrationParams(List.of(
-                new Unregistration("dynamic", "textDocument/diagnostic")))).get(10, TimeUnit.SECONDS);
+                new Unregistration("dynamic", "textDocument/diagnostic")))).get(TIMEOUT, TimeUnit.SECONDS);
         awaitCancelled(request.future);
         assertNull(requests.poll(150, TimeUnit.MILLISECONDS));
     }
@@ -674,15 +679,15 @@ public class WorkspaceDiagnosticsTest extends UsefulTestCase {
     public void testRefreshAndStopCancelRequestsThroughTransport() throws Exception {
         start(true);
         var first = next();
-        definition.getServer().getRemoteProxies().get(0).refreshDiagnostics().get(10, TimeUnit.SECONDS);
+        definition.getServer().getRemoteProxies().get(0).refreshDiagnostics().get(TIMEOUT, TimeUnit.SECONDS);
         var second = next();
         awaitCancelled(first.future);
-        wrapper.stop().get(10, TimeUnit.SECONDS);
+        wrapper.stop().get(TIMEOUT, TimeUnit.SECONDS);
         awaitCancelled(second.future);
     }
 
     private Request next() throws InterruptedException {
-        var request = requests.poll(10, TimeUnit.SECONDS);
+        var request = requests.poll(TIMEOUT, TimeUnit.SECONDS);
         assertNotNull("Expected workspace diagnostic request", request);
         return request;
     }
@@ -708,7 +713,7 @@ public class WorkspaceDiagnosticsTest extends UsefulTestCase {
      */
     private static void awaitCancelled(CompletableFuture<?> future) throws Exception {
         try {
-            future.get(10, TimeUnit.SECONDS);
+            future.get(TIMEOUT, TimeUnit.SECONDS);
             fail("The request was answered instead of cancelled");
         } catch (CancellationException expected) {
             // The server read the $/cancelRequest
@@ -718,7 +723,7 @@ public class WorkspaceDiagnosticsTest extends UsefulTestCase {
     }
 
     private static void await(BooleanSupplier condition) throws InterruptedException {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(TIMEOUT);
         while (!condition.getAsBoolean()) {
             assertTrue("Timed out waiting for diagnostic update", System.nanoTime() < deadline);
             Thread.sleep(10);

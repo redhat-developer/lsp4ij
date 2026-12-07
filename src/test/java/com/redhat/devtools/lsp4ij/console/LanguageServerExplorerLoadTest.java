@@ -36,6 +36,8 @@ import org.eclipse.lsp4j.jsonrpc.services.GenericEndpoint;
 import org.jetbrains.annotations.NotNull;
 
 import java.io.ByteArrayOutputStream;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -138,12 +140,18 @@ public class LanguageServerExplorerLoadTest extends LSPCodeInsightFixtureTestCas
         }
     }
 
-    public void testATraceFromBeforeTheViewOpenedShowsTheLatencyOfTheResponse() throws InterruptedException {
+    public void testATraceFromBeforeTheViewOpenedShowsTheLatencyOfTheResponse() {
         traceWith(ServerTrace.messages);
         var languageServer = LanguageServiceAccessor.getInstance(project).forceCreateServer(definition);
         languageServer.updateStatus(ServerStatus.started);
         log(request("3", "test/slowRequest"), SENT, languageServer);
-        Thread.sleep(300);
+        // The trace takes the time of its message as it is logged, from the system clock: the request was logged before
+        // this time, and the response is logged after the next one. The wait reads that clock too, so the latency is at
+        // least what the test measures, which a sleep wouldn't promise, as the clock can be coarser than it
+        var sent = Instant.now();
+        PlatformTestUtil.waitWithEventsDispatching("300 ms must pass after the request",
+                () -> Duration.between(sent, Instant.now()).toMillis() >= 300, 10);
+        long elapsed = Instant.now().toEpochMilli() - sent.toEpochMilli();
         log(response("3"), RECEIVED, languageServer);
 
         var panel = new LSPConsoleToolWindowPanel(project);
@@ -152,7 +160,9 @@ public class LanguageServerExplorerLoadTest extends LSPCodeInsightFixtureTestCas
             // The view shows both traces at once, with the latency from the times of their messages
             var latency = Pattern.compile("Received response 'test/slowRequest - \\(3\\)' in (\\d+)ms").matcher(traces);
             assertTrue(traces, latency.find());
-            assertTrue(traces, Long.parseLong(latency.group(1)) >= 300);
+            assertTrue("The latency is at least the " + elapsed + " ms between the request and the response: " + traces,
+                    Long.parseLong(latency.group(1)) >= elapsed);
+            assertTrue(elapsed >= 300);
         } finally {
             Disposer.dispose(panel);
         }

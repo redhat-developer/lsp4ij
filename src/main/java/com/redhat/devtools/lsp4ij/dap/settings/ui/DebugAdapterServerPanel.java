@@ -18,7 +18,6 @@ import com.intellij.openapi.fileChooser.FileChooserDescriptor;
 import com.intellij.openapi.fileChooser.FileChooserDescriptorFactory;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.ComboBox;
-import com.intellij.openapi.ui.TextBrowseFolderListener;
 import com.intellij.openapi.ui.TextFieldWithBrowseButton;
 import com.intellij.openapi.util.NlsContexts;
 import com.intellij.openapi.util.NlsSafe;
@@ -38,6 +37,7 @@ import com.redhat.devtools.lsp4ij.settings.ui.DescriptionPanel;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.dap.*;
 import com.redhat.devtools.lsp4ij.dap.client.LaunchUtils;
+import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfigurationOptions;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPServerMappingsPanel;
 import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
@@ -330,15 +330,17 @@ public class DebugAdapterServerPanel implements Disposable {
 
         // The text field which TextFieldWithBrowseButton creates itself, kept for its placeholder
         workingDirectoryTextField = new ExtendableTextField(10);
-        workingDirectoryField = new TextFieldWithBrowseButton(workingDirectoryTextField);
-        workingDirectoryField.addBrowseFolderListener(new TextBrowseFolderListener(FileChooserDescriptorFactory.createSingleFolderDescriptor(), getProject()));
+        // A relative working directory is relative to the project's directory
+        workingDirectoryField = new DAPPathField(workingDirectoryTextField,
+                FileChooserDescriptorFactory.createSingleFolderDescriptor(), getProject(), () -> getProject().getBasePath());
         configurationTab.addLabeledComponent(DAPBundle.message("dap.settings.editor.configuration.cwd.field"), workingDirectoryField);
 
-        fileField = new TextFieldWithBrowseButton();
         // A file, a folder or a jar, as the deprecated FileChooserDescriptorFactory.createSingleFileDescriptor() lets
         // you choose: a program to debug can be a folder, such as a Go package
         var fileDescriptor = new FileChooserDescriptor(true, true, true, true, false, false);
-        fileField.addBrowseFolderListener(new TextBrowseFolderListener(fileDescriptor, getProject()));
+        // A relative file is relative to the working directory, and without one to the project's directory
+        fileField = new DAPPathField(new ExtendableTextField(10), fileDescriptor, getProject(),
+                () -> DAPRunConfigurationOptions.getFileDirectory(workingDirectoryField.getText(), getProject().getBasePath()));
         configurationTab.addLabeledComponent(DAPBundle.message("dap.settings.editor.configuration.file.field"), fileField);
         // The file decides where the Debug Adapter runs without a working directory
         updateWorkingDirectoryEmptyText();

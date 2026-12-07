@@ -88,6 +88,44 @@ public class SecretRedactorTest {
     }
 
     @Test
+    public void testASecretWhichStartsWithTheSecretOfAnotherEnvironmentIsRedactedWhole() {
+        // The IDE's secret is the start of the server's: redacting the IDE's first left the end of the server's
+        var ide = Map.of("IDE_TOKEN", "abcdefgh");
+        var server = Map.of("SERVER_TOKEN", "abcdefgh12345678");
+        assertEquals("echo <redacted> <redacted>",
+                SecretRedactor.redact("echo abcdefgh12345678 abcdefgh", ide, server));
+        assertEquals("echo <redacted> <redacted>",
+                SecretRedactor.redact("echo abcdefgh12345678 abcdefgh", server, ide));
+    }
+
+    @Test
+    public void testSecretsWhichOverlapAreRedactedWhole() {
+        // The end of one secret is the start of the other: no part of either is left
+        var ide = Map.of("IDE_TOKEN", "xxxxABCDEFGH");
+        var server = Map.of("SERVER_PASSWORD", "ABCDEFGHyyyy");
+        assertEquals("echo <redacted> done",
+                SecretRedactor.redact("echo xxxxABCDEFGHyyyy done", ide, server));
+        assertEquals("echo <redacted> done",
+                SecretRedactor.redact("echo xxxxABCDEFGHyyyy done", server, ide));
+        // In one environment too, whatever the order of its variables
+        var environment = Map.of("IDE_TOKEN", "abcdefgh", "SERVER_TOKEN", "abcdefgh12345678");
+        assertEquals("echo <redacted>", SecretRedactor.redact("echo abcdefgh12345678", environment));
+    }
+
+    @Test
+    public void testTheValueOfAnOptionIsRedactedWhenItsNameIsTheSecretOfAnEnvironment() {
+        // Replacing the secret of the environment first hid the name of the option, so its value reached the log
+        var environment = Map.of("SERVER_PASSWORD", "password");
+        assertEquals("tool --<redacted> <redacted>",
+                SecretRedactor.redact("tool --password " + SECRET, Map.of(), environment));
+        assertEquals("tool --<redacted> <redacted>",
+                SecretRedactor.redact("tool --password " + SECRET, environment, Map.of()));
+        // A secret which covers the name and the start of the value of an assignment: no part of the value is left
+        assertEquals("GITHUB_<redacted> npm install", SecretRedactor.redact("GITHUB_TOKEN=" + SECRET + " npm install",
+                Map.of("IDE_TOKEN", "TOKEN=" + SECRET.substring(0, 4))));
+    }
+
+    @Test
     public void testALineWithoutASecretIsUnchanged() {
         for (String line : new String[]{
                 "> Loading GitHub releases: https://api.github.com/repos/owner/repo/releases?per_page=100 "

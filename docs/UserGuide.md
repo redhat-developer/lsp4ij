@@ -44,6 +44,19 @@ If the language server logs messages via [window/logMessage](https://microsoft.g
 
 ![LSP console Logs](./images/LSPConsole_Logs.png) 
 
+The `Errors` tab gathers the errors of the other tabs:
+
+* the responses with an error, and the messages that LSP4J can't parse, from the traces, so only when the trace level
+  isn't `off`. The answer to a request that was cancelled (`RequestCancelled`, `ServerCancelled`) or whose document
+  changed (`ContentModified`) is no error: requests are cancelled all the time while you type.
+* the messages of type `Error` that the language server logs with `window/logMessage`. What its process writes to its
+  standard error shows in red in the `Logs` tab only, since a language server that talks LSP over its standard output
+  logs everything there.
+* the exceptions of the language server, such as the one that kept it from starting.
+
+Each tab shows how many traces, log messages or errors it got, as `Traces (12)`. Clearing a tab sets its number back
+to 0.
+
 When a language server is started, several actions are available, like stopping the language server or copying the command starting the language server :
 
 ![LSP console actions](./images/LSPConsoleActions.png)
@@ -66,6 +79,28 @@ A language server that is switched off, as by `Stop` or by too many failed start
 context menu of its node, and of each instance that is switched off, in place of `Restart`. It switches the language
 server, or that instance, on again, and starts it.
 
+### Disable a language server
+
+`Stop` switches a language server off until the IDE restarts. To keep it off, as for a language server that serves all
+the `*.yaml` files of every project when you want it for a few, use `Disable` in the context menu of the language server
+or of one of its instances:
+
+ * `In All Projects`: the language server stops in every open project, and doesn't start in any project.
+ * `In This Project`: the language server stops in this project, and doesn't start in it.
+
+The language server then doesn't start, also not when you open a file that it serves, and it stays off after a restart
+of the IDE. The LSP console shows it as `[disabled]`, and hovering over it tells where: `Disabled in all projects` or
+`Disabled in this project`. An item of `Disable` is grayed out where its own scope disables the language server already:
+`In This Project` stays available while the language server is disabled in all projects, so that it stays off in this
+project once you enable it in all projects again. A language server whose plugin doesn't let you stop it has no
+`Disable`.
+
+![The context menu of a language server which is disabled in this project, with Enable and Start, and Disable, whose In This Project is grayed out](./images/LSPConsoleDisable.png)
+
+`Enable and Start`, in the LSP console or in the notification of too many failed starts, switches it on again, in all
+projects and in this one, and starts it. `Enabled in all projects` and `Enabled in this project` at the top of its
+[settings](#language-servers-preferences) switch it off or on in one scope.
+
 ### Language Server Installation
 
 If the language server defines an [installation procedure](./DeveloperGuide.md#install-language-server), you can use the following actions:
@@ -84,6 +119,15 @@ to configure mappings, language servers debugging and tracing:
 
 ![Language Server preferences](./images/LanguageServerPreferences.png)
 
+At the top of the page of a language server, a user-defined one or one of a plugin alike, `Enabled in all projects` and
+`Enabled in this project` switch it off or on, as [Disable](#disable-a-language-server) of the LSP console does. A
+language server runs only where both are checked. `Apply` stops a language server that you switch off, and starts one
+that you switch on again for the open files that it serves. Both are grayed out for a language server whose plugin
+doesn't let you stop it. `Enabled in all projects` is saved in the settings of this IDE, in a file of its own which
+isn't synced to your other IDEs, and `Enabled in this project` in the workspace file of the project,
+`.idea/workspace.xml`, which IntelliJ keeps out of version control: disabling a language server in a project you share
+doesn't disable it for the others.
+
 The `Mappings` tab shows the file associations with the language server:
 
 ![Language Server preferences - Mappings](./images/LanguageServerPreferencesMappings.png)
@@ -97,6 +141,87 @@ plugin starts it with them when it builds its command with
 [JavaProcessCommandBuilder](./DeveloperGuide.md#processstreamconnectionprovider).
 A [user-defined language server](./UserDefinedLanguageServer.md#debug-tab) is started by its own command, so its
 `Debug` tab doesn't show them.
+
+### Configuration of a project
+
+The `Configuration` tab of a language server which takes a configuration, as a user-defined language server does,
+holds the JSON which LSP4IJ sends it with `workspace/didChangeConfiguration` and in its replies to
+`workspace/configuration`. `All projects` and `This project`, above its editor, switch it between two configurations:
+
+ * the configuration of all projects, saved in the settings of this IDE;
+ * the configuration of this project, saved in the settings of the project, `.idea/LanguageServersSettings.xml`, which a
+   team that commits `.idea` shares, as VS Code's `.vscode/settings.json`.
+
+With `All projects` shown, a hint tells when this project has a configuration of its own.
+
+The configuration of a project is a JSON object, which the language server gets merged over the configuration of all
+projects:
+
+ * two objects are merged key by key, at every level;
+ * any other value of this project, an array or `null` included, replaces the value of all projects;
+ * a key which only one of them has is kept.
+
+For instance, with this configuration for all projects:
+
+```json
+{
+  "server": {"mode": "debug", "paths": ["lib"], "log": {"level": "info"}}
+}
+```
+
+and this one for the project:
+
+```json
+{
+  "server": {"paths": ["$PROJECT_DIR$/modules"], "log": {"file": "server.log"}}
+}
+```
+
+the language server of the project gets:
+
+```json
+{
+  "server": {"mode": "debug", "paths": ["/path/of/the/project/modules"], "log": {"level": "info", "file": "server.log"}}
+}
+```
+
+A configuration of the project which is empty, or which has comments only (`//`, `/* */` or `#`), is none: the language
+server gets the configuration of all projects. `Apply` refuses a configuration of the project whose value isn't an
+object, such as `null`, an array or a word: clear it to use the configuration of all projects. A new project starts
+without a configuration of its own.
+
+Both configurations are read alike: their macros, such as `$PROJECT_DIR$`, are resolved for the project, and the JSON
+Schema of the configuration, if it has one, checks both. `Expand JSON when configuration is sent to the server`, a
+setting of the configuration of all projects which is on for a language server without settings, decides for both
+whether their dotted keys are expanded: when it is on and a top-level key of a configuration has a dot, every dotted
+key of that configuration is expanded into nested objects, so that `{"server.log.level": "debug"}` merges as
+`{"server": {"log": {"level": "debug"}}}`. A configuration without a dotted top-level key is left as it is: in
+`{"server": {"log.level": "debug"}}`, `log.level` stays a key of its own, and merges as one. With the setting off, a
+dotted key of one configuration and the nested keys of the other don't merge either: `"server.mode"` and
+`{"server": {"mode": ...}}` are two keys.
+
+`Apply` of a change of either configuration, or of `Expand JSON when configuration is sent to the server`, sends the
+merged configuration to the language servers which run, with one `workspace/didChangeConfiguration`, or restarts them,
+as the language server asks; a change of the configuration of a project goes to the language servers of that project
+only. So does a change of the shared file from outside, as a pull from version control. A configuration which isn't
+valid JSON is not saved; one which a hand edit of the shared file has broken is left out, with a warning in the log and
+a notification, once, which opens the settings of the language server.
+
+The configuration of a project keeps its macros, such as `$PROJECT_DIR$` and `$USER_HOME$`, when the project opens
+again, so that the shared file holds them rather than the paths of your computer. A path of the project or of your
+home which you type in full is saved as you typed it until the project opens again, and is shown and saved with its
+macro from then on. The directories above the project, and your own path variables, are not written back as macros,
+since another member of the team may not have them: `$PROJECT_DIR$/..` is shown and saved as an absolute path once the
+project opens again.
+
+Before you share the file, mind that:
+
+ * the configuration of a project reaches the other members of the team only for a language server which has the same
+   id in each IDE, as the language servers of plugins do. A
+   [user-defined language server](./UserDefinedLanguageServer.md) has an id of its own in each IDE, so its
+   configuration of the project applies in your IDE only;
+ * the same file also holds the `Debug` tab of each language server: its debug port, `Suspend and wait for a debugger?`,
+   `Trace` and error reporting, which are your own choices.
 
 ### Files served twice
 
@@ -121,6 +246,40 @@ You can configure LSP CodeLens on the `Top`:
 or configure LSP CodeLens on the `Right`:
 
 ![LSP CodeLens settings - Right](./images/LSPCodeLensSettingsRight.png)
+
+A language server can also show its code lenses at the end of their line by default, which doesn't push the code down.
+The client configuration of a user-defined language server says so with `codeLens.position`, `top` (the default) or
+`right`:
+
+```json
+{
+  "codeLens": {
+    "position": "right"
+  }
+}
+```
+
+A plugin says so by overriding `getAnchor` of its `LSPCodeLensFeature` (see [LSP CodeLens Feature](./LSPApi.md#lsp-codelens-feature)).
+A position chosen in the preferences above comes first.
+
+### LSP Inlay Hints
+
+IntelliJ cuts each part of an inlay hint's label that is longer than 30 characters. A language server whose inlay hints
+fill a line, as type hints after each variable, can also limit the length of the inlay hints of a line, all together,
+as VS Code's `editor.inlayHints.maximumLength` does: the hint which goes over the limit is cut with `…`, its tooltip
+shows its whole label, and the next hints of the line aren't shown. The client configuration of a user-defined language
+server says so with `inlayHint.maximumLength`, 0 (the default) for no limit:
+
+```json
+{
+  "inlayHint": {
+    "maximumLength": 43
+  }
+}
+```
+
+43 is VS Code's default. A plugin says so by overriding `getMaximumLength` of its `LSPInlayHintFeature` (see
+[LSP InlayHint Feature](./LSPApi.md#lsp-inlayhint-feature)).
 
 ## Structure View
 
@@ -276,6 +435,27 @@ is colored as a readonly variable, and one whose super modifier is `deprecated` 
 
 A plugin declares them by overriding `getCustomSemanticTokenTypes` and `getCustomSemanticTokenModifiers` of its
 `LSPSemanticTokensFeature` (see [Custom token types and modifiers](./LSPApi.md#custom-token-types-and-modifiers)).
+
+### Semantic tokens on top of syntax highlighting
+
+LSP4IJ tells a language server, with the client capability `augmentsSyntaxTokens`, whether its semantic tokens color
+the files on top of their own syntax highlighting, so that it can leave out the tokens which add nothing to it, as
+keywords, strings and comments. By default, it says `true` when each file association of the language server is to a
+language or a file type with its own syntax highlighting, as a TextMate grammar gives, and leaves it unset otherwise, as
+for a file name pattern, whose files can be plain text: a plain text file, which only the semantic tokens color, would
+lose those colors.
+
+The client configuration of a user-defined language server sets it:
+
+```json
+{
+  "semanticTokens": {
+    "augmentsSyntaxTokens": true
+  }
+}
+```
+
+A plugin sets it by overriding `getAugmentsSyntaxTokens` of its `LSPSemanticTokensFeature`.
 
 ### Language Server coloration
 

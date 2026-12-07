@@ -15,7 +15,6 @@ import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiFile;
 import com.redhat.devtools.lsp4ij.LSPIJUtils;
 import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures;
-import com.redhat.devtools.lsp4ij.features.files.PathPatternMatcher;
 import com.redhat.devtools.lsp4ij.internal.VirtualFileCancelChecker;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.internal.editor.EditorFeatureManager;
@@ -128,20 +127,24 @@ public abstract class TextDocumentServerCapabilityRegistry<T extends TextDocumen
         boolean languageIdGet = false;
         String languageId = null;
         URI fileUri = null;
-        String scheme = null;
         for (var option : dynamicCapabilities) {
             // Match documentSelector?
             var filters = ((ExtendedDocumentSelector.DocumentFilersProvider) option).getFilters();
             if (filters.isEmpty()) {
                 return matchOption != null ? matchOption.test(option) : true;
             }
+            // A file matches a document selector when it matches one of its filters, and a filter when it matches
+            // each of the language, scheme and pattern that the filter sets
             for (var filter : filters) {
                 boolean hasLanguage = !StringUtils.isEmpty(filter.getLanguage());
                 boolean hasScheme = !StringUtils.isEmpty(filter.getScheme());
-                var pattern = filter.getPattern();
-                boolean hasPattern = pattern != null && (pattern.isLeft() ? !StringUtils.isEmpty(pattern.getLeft()) : true);
+                boolean hasPattern = filter.hasPattern();
+                if (!hasLanguage && !hasScheme && !hasPattern) {
+                    // A filter which sets none of them matches no file
+                    continue;
+                }
 
-                boolean matchDocumentSelector = false;
+                boolean matchDocumentSelector = true;
                 // Matches language?
                 if (hasLanguage) {
                     if (!languageIdGet) {
@@ -151,33 +154,24 @@ public abstract class TextDocumentServerCapabilityRegistry<T extends TextDocumen
                         languageId = clientFeatures.getServerDefinition().getLanguageIdOrNull(psiFile);
                         languageIdGet = true;
                     }
-                    matchDocumentSelector = (languageId == null && !hasScheme && !hasPattern) // to be compatible with LSP4IJ < 0.7.0, when languageId is not defined in the mapping, we consider that it matches the documentSelector
-                            || filter.getLanguage().equals(languageId);
+                    // To be compatible with LSP4IJ < 0.7.0, when languageId is not defined in the mapping, the language
+                    // doesn't fail the filter: its scheme and pattern decide, and a filter without them matches
+                    matchDocumentSelector = languageId == null || filter.getLanguage().equals(languageId);
                 }
 
-                if (!matchDocumentSelector) {
-                    // Matches scheme?
-                    if (hasScheme) {
-                        if (fileUri == null) {
-                            fileUri = file != null ? clientFeatures.getFileUri(file) : clientFeatures.getFileUri(LSPIJUtils.getFile(psiFile));
-                        }
-                        if (scheme == null) {
-                            scheme = fileUri.getScheme();
-                        }
-                        matchDocumentSelector = filter.getScheme().equals(scheme);
-                    }
+                if (matchDocumentSelector && (hasScheme || hasPattern) && fileUri == null) {
+                    fileUri = file != null ? clientFeatures.getFileUri(file) : clientFeatures.getFileUri(LSPIJUtils.getFile(psiFile));
+                }
 
-                    if (!matchDocumentSelector) {
+                // Matches scheme?
+                if (matchDocumentSelector && hasScheme) {
+                    matchDocumentSelector = fileUri != null && filter.getScheme().equals(fileUri.getScheme());
+                }
 
-                        // Matches pattern?
-                        if (hasPattern) {
-                            PathPatternMatcher patternMatcher = filter.getPathPattern();
-                            if (fileUri == null) {
-                                fileUri = file != null ? clientFeatures.getFileUri(file) : clientFeatures.getFileUri(LSPIJUtils.getFile(psiFile));
-                            }
-                            matchDocumentSelector = patternMatcher.matches(fileUri);
-                        }
-                    }
+                // Matches pattern?
+                if (matchDocumentSelector && hasPattern) {
+                    // A glob pattern matches the whole path, a relative pattern the path under its base
+                    matchDocumentSelector = fileUri != null && filter.matchesPattern(fileUri);
                 }
 
                 if (matchDocumentSelector) {

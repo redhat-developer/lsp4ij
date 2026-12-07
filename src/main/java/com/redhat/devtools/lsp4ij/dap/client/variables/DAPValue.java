@@ -32,10 +32,13 @@ import org.slf4j.LoggerFactory;
 import javax.swing.*;
 import java.time.Duration;
 import java.util.Arrays;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.Function;
+import java.util.stream.Stream;
 
 /**
  * Debug Adapter Protocol (DAP) value.
@@ -59,10 +62,16 @@ public class DAPValue extends XNamedValue {
     @NotNull
     private final Variable variable;
     private final @Nullable Integer parentVariablesReference;
+    // The names from the scope, or the Evaluate result, down to this value
+    private final @NotNull List<String> path;
     @Nullable
     private final Icon icon;
     // The variable with the value of a lazy variable, once the user asked for it
     private volatile @Nullable Variable resolved;
+    // The "Show value" link of a lazy variable, which asks for the value once, for the link and for "Set Value...", and
+    // the node which shows it, which shows the value once it is there
+    private @Nullable DAPLazyValueEvaluator lazyValue;
+    private volatile @Nullable XValueNode lazyNode;
     // Whether "Set Value..." is offered depends on the value as the DAP server described it when the value was created,
     // and on the capabilities which the DAP server had then: IntelliJ 2026.3 asks once whether a value can be set, when
     // it shows the value, and asks for its modifier again when the value is set. What changes later, such as the value
@@ -74,10 +83,25 @@ public class DAPValue extends XNamedValue {
     public DAPValue(@NotNull DAPStackFrame stackFrame,
                     @NotNull Variable variable,
                     @Nullable Integer parentVariablesReference) {
+        this(stackFrame, variable, parentVariablesReference, List.of());
+    }
+
+    /**
+     * @param stackFrame               the stack frame of the value.
+     * @param variable                 the DAP variable.
+     * @param parentVariablesReference the 'variablesReference' of the value's parent, or null if it has none.
+     * @param parentPath               the names from the scope, or the Evaluate result, down to the value's parent, which
+     *                                 tell a lazy variable which has no 'evaluateName' when it is listed again.
+     */
+    public DAPValue(@NotNull DAPStackFrame stackFrame,
+                    @NotNull Variable variable,
+                    @Nullable Integer parentVariablesReference,
+                    @NotNull List<String> parentPath) {
         super(variable.getName());
         this.stackFrame = stackFrame;
         this.variable = variable;
         this.parentVariablesReference = parentVariablesReference;
+        this.path = Stream.concat(parentPath.stream(), Stream.of(variable.getName())).toList();
         var client = getClient();
         this.icon = client.getServerDescriptor().getVariableSupport().getIcon(variable);
         this.readOnly = isReadOnly(variable);
@@ -87,19 +111,118 @@ public class DAPValue extends XNamedValue {
 
     @Override
     public void computePresentation(@NotNull XValueNode node, @NotNull XValuePlace place) {
-        var server = getClient().getDebugProtocolServer();
-        if (resolved == null && server != null && DAPLazyValueEvaluator.isLazy(variable)) {
-            // Getting the value may run code: get it when the user asks for it
-            node.setPresentation(icon, getPresentation(variable), false);
-            var format = getClient().getValueFormat();
-            node.setFullValueEvaluator(new DAPLazyValueEvaluator(server, variable.getVariablesReference(), format, value -> {
-                resolved = value;
-                node.setPresentation(icon, getPresentation(value), value.getVariablesReference() > 0);
-            }));
+        DAPLazyValueEvaluator lazy = resolved == null ? getLazyValue() : null;
+        if (lazy != null) {
+            lazyNode = node;
+            if (stackFrame.isShownLazyVariable(getLazyVariableKey())) {
+                // The user asked for its value in this stop, before IntelliJ listed the variables again, as it does
+                // after "Set Value...": it shows its value again, or, if the debug adapter doesn't give it, the link
+                lazy.request().whenComplete((value, error) -> {
+                    if (value == null) {
+                        showLazy(node, lazy);
+                    }
+                });
+                return;
+            }
+            showLazy(node, lazy);
             return;
         }
         Variable shown = getShownVariable();
         node.setPresentation(icon, getPresentation(shown), shown.getVariablesReference() > 0);
+    }
+
+    /**
+     * Shows a lazy variable with the placeholder value which the debug adapter gives, and the "Show value" link: getting
+     * the value may run code, so it is asked for only when the user asks for it.
+     */
+    private void showLazy(@NotNull XValueNode node, @NotNull DAPLazyValueEvaluator lazy) {
+        node.setPresentation(icon, getPresentation(variable), false);
+        node.setFullValueEvaluator(lazy);
+    }
+
+    /**
+     * Returns the "Show value" link of this value, which asks for its value once, if it is a lazy variable which can ask
+     * for it, and null otherwise.
+     */
+    private synchronized @Nullable DAPLazyValueEvaluator getLazyValue() {
+        if (lazyValue == null && DAPLazyValueEvaluator.isLazy(variable)) {
+            DAPClient client = getClient();
+            var server = client.getDebugProtocolServer();
+            if (server != null) {
+                // The 'variablesReference' of the lazy variable is valid only during the stop of its frame: the debug
+                // adapter may give it to another variable at the next stop, whose getter asking for it would run. The
+                // request is written under the lock of the epoch, on the calling thread, as LSP4J writes it
+                lazyValue = new DAPLazyValueEvaluator(server, variable.getVariablesReference(),
+                        client.getValueFormat(), this::showValue,
+                        request -> CompletableFuture.supplyAsync(() -> client.sendInExecutionEpoch(stackFrame, request,
+                                        DAPBundle.message("dap.variables.lazy.stale")), AppExecutorUtil.getAppExecutorService())
+                                .thenCompose(Function.identity()));
+            }
+        }
+        return lazyValue;
+    }
+
+    /**
+     * Shows the variable with the value of this lazy variable, which the debug adapter gave, in place of the lazy
+     * variable, and remembers that the user asked for it, so that it is shown when the variables are listed again in
+     * this stop.
+     */
+    private void showValue(@NotNull Variable value) {
+        resolved = value;
+        stackFrame.setShownLazyVariable(getLazyVariableKey());
+        XValueNode node = lazyNode;
+        if (node != null) {
+            node.setPresentation(icon, getPresentation(value), value.getVariablesReference() > 0);
+        }
+    }
+
+    /**
+     * Returns what tells this lazy variable when the debug adapter lists it again, as after "Set Value...", when its
+     * 'variablesReference' and that of its parent may have changed: its 'evaluateName', and else the names from its
+     * scope down to it.
+     *
+     * @return what tells this lazy variable when it is listed again.
+     */
+    @NotNull LazyVariableKey getLazyVariableKey() {
+        String evaluateName = variable.getEvaluateName();
+        return StringUtils.isNotBlank(evaluateName) ?
+                new LazyVariableKey(evaluateName, List.of()) : new LazyVariableKey(null, path);
+    }
+
+    /**
+     * What tells a lazy variable when the debug adapter lists it again: its 'evaluateName', or, without one, the names
+     * from its scope down to it.
+     *
+     * @param evaluateName the 'evaluateName' of the variable, or null if it has none.
+     * @param path         the names from the scope down to the variable when it has no 'evaluateName', and else empty.
+     */
+    public record LazyVariableKey(@Nullable String evaluateName, @NotNull List<String> path) {
+    }
+
+    /**
+     * Gives the text which "Set Value..." starts from: the value which this value shows. The value of a lazy variable
+     * is asked for first, as "Show value" does, and shown, so that the editor never starts from the placeholder which
+     * the debug adapter gives instead of the value. If the debug adapter doesn't give the value, the editor starts
+     * empty.
+     *
+     * @param callback the callback of "Set Value...", which takes the text.
+     */
+    void calculateInitialValueEditorText(@NotNull XValueModifier.XInitialValueCallback callback) {
+        if (resolved != null || !DAPLazyValueEvaluator.isLazy(variable)) {
+            callback.setValue(getShownVariable().getValue());
+            return;
+        }
+        DAPLazyValueEvaluator lazy = getLazyValue();
+        if (lazy == null) {
+            callback.setValue("");
+            return;
+        }
+        lazy.request().whenComplete((value, error) -> {
+            if (error != null) {
+                LOGGER.warn("Cannot get the value of the lazy variable '{}' to set it: {}", getName(), error.getMessage());
+            }
+            callback.setValue(value != null && value.getValue() != null ? value.getValue() : "");
+        });
     }
 
     /**
@@ -108,7 +231,7 @@ public class DAPValue extends XNamedValue {
      *
      * @return the variable which this value shows.
      */
-    @NotNull Variable getShownVariable() {
+    public @NotNull Variable getShownVariable() {
         Variable value = resolved;
         return value != null ? value : variable;
     }
@@ -124,7 +247,7 @@ public class DAPValue extends XNamedValue {
         int parentVariablesReference = shown.getVariablesReference();
         // a large variable, such as a large array, is read a page at a time
         new DAPVariableChildren(server, shown, getClient().getValueFormat(),
-                child -> new DAPValue(stackFrame, child, parentVariablesReference))
+                child -> new DAPValue(stackFrame, child, parentVariablesReference, path))
                 .load(node);
     }
 
@@ -203,6 +326,17 @@ public class DAPValue extends XNamedValue {
             return new SetValueRequest.SetExpression(expression);
         }
         return null;
+    }
+
+    /**
+     * Returns the expression which gives this value when the debug adapter evaluates it: the evaluated expression of a
+     * value without a parent 'variablesReference', such as an Evaluate result, and the 'evaluateName' of a variable,
+     * or null if it has none.
+     *
+     * @return the expression of this value, or null.
+     */
+    public @Nullable String getExpression() {
+        return getAssignableExpression(parentVariablesReference, getVariable());
     }
 
     /**

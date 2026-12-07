@@ -184,7 +184,7 @@ public class LSPLazyCodeActions implements LSPLazyCodeActionProvider {
                                         if (codeActions == null || codeActions.isEmpty()) {
                                             return Collections.emptyList();
                                         }
-                                        return codeActions
+                                        var shown = codeActions
                                                 .stream()
                                                 .filter(ca -> {
                                                     if (ca.isRight()) {
@@ -195,8 +195,10 @@ public class LSPLazyCodeActions implements LSPLazyCodeActionProvider {
                                                     }
                                                     return true;
                                                 })
-                                                .map(ca -> new CodeActionData(ca, languageServer))
                                                 .toList();
+                                        // Followed by the "Learn more" entry of the documentation that the server
+                                        // gives for their kind
+                                        return CodeActionData.withDocumentation(shown, languageServer);
                                     });
                         });
     }

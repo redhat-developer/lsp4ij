@@ -132,6 +132,10 @@ public class ExtensionLanguageServerDefinition extends LanguageServerDefinition 
 
     @Override
     public boolean isEnabled(@NotNull Project project) {
+        if (isDisabledInSettings(project)) {
+            // The user switched it off, whatever its plugin says
+            return false;
+        }
         try {
             var factory = getFactory();
             if (factory instanceof LanguageServerEnablementSupport languageServerEnablementSupport) {

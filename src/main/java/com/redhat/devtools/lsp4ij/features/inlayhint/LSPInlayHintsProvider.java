@@ -21,6 +21,7 @@ import com.intellij.psi.PsiFile;
 import com.redhat.devtools.lsp4ij.LSPFileSupport;
 import com.redhat.devtools.lsp4ij.LSPIJUtils;
 import com.redhat.devtools.lsp4ij.LanguageServerItem;
+import com.redhat.devtools.lsp4ij.client.features.LSPInlayHintFeature;
 import com.redhat.devtools.lsp4ij.features.AbstractLSPDeclarativeInlayHintsProvider;
 import com.redhat.devtools.lsp4ij.features.documentation.MarkdownConverter;
 import org.eclipse.lsp4j.*;
@@ -32,7 +33,10 @@ import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
@@ -72,6 +76,8 @@ public class LSPInlayHintsProvider extends AbstractLSPDeclarativeInlayHintsProvi
      * the margin of a declarative inlay is the same on both sides.
      */
     private static final String PADDING = " ";
+    // What ends a label part which is cut, as VS Code ends it
+    private static final String ELLIPSIS = "\u2026";
 
     private static HintFormat getHintFormat(@NotNull InlayHint inlayHint) {
         return inlayHint.getKind() == InlayHintKind.Parameter
@@ -122,13 +128,89 @@ public class LSPInlayHintsProvider extends AbstractLSPDeclarativeInlayHintsProvi
             List<InlayHintData> data = future.getNow(Collections.emptyList());
             fillInlayHints(editor.getDocument(), data, inlayHints);
 
-            inlayHints.stream()
-                    .collect(Collectors.groupingBy(p -> p.first))
+            fitToLines(psiFile, editor.getDocument(), inlayHints).stream()
+                    .collect(Collectors.groupingBy(ShownHint::offset, LinkedHashMap::new, Collectors.toList()))
                     .forEach((offset, list) -> {
                         var position = new InlineInlayPosition(offset, false, 0);
                         buildInlayHints(psiFile, list, position, inlayHintsSink);
                     });
         }
+    }
+
+    /**
+     * An inlay hint as it is shown: its label, cut where its line goes over the maximum length of the inlay hints of a
+     * line, with its whole label then, which its tooltip shows if it has none.
+     *
+     * @param offset    the offset of the inlay hint.
+     * @param hintData  the inlay hint.
+     * @param label     the label which is shown.
+     * @param wholeText the text of the whole label when the label is cut, and null otherwise.
+     */
+    private record ShownHint(int offset,
+                             @NotNull InlayHintData hintData,
+                             @NotNull Either<String, List<InlayHintLabelPart>> label,
+                             @Nullable String wholeText) {
+    }
+
+    /**
+     * Returns the given inlay hints as they are shown, in the order of their offsets, as VS Code shows them with
+     * {@code editor.inlayHints.maximumLength} (#441): the label part where the inlay hints of a line go over the
+     * maximum length that the language server of a hint gives ({@link LSPInlayHintFeature#getMaximumLength}) is cut
+     * with an ellipsis, and the next inlay hints of the line aren't shown. A maximum length of 0 doesn't limit the
+     * inlay hint.
+     */
+    private static @NotNull List<ShownHint> fitToLines(@NotNull PsiFile psiFile,
+                                                       @NotNull Document document,
+                                                       @NotNull List<Pair<Integer, InlayHintData>> inlayHints) {
+        var shown = new ArrayList<ShownHint>();
+        int line = -1;
+        int length = 0;
+        for (var inlayHint : inlayHints.stream().sorted(Comparator.comparingInt(p -> p.first)).toList()) {
+            int hintLine = document.getLineNumber(inlayHint.first);
+            if (hintLine != line) {
+                line = hintLine;
+                length = 0;
+            }
+            InlayHintData hintData = inlayHint.second;
+            Either<String, List<InlayHintLabelPart>> label = hintData.inlayHint().getLabel();
+            int maximum = hintData.languageServer().getClientFeatures().getInlayHintFeature().getMaximumLength(psiFile);
+            if (maximum > 0 && length > maximum) {
+                // The line has no room left
+                continue;
+            }
+            List<String> texts = label.isLeft() ? List.of(label.getLeft()) : label.getRight().stream()
+                    .map(part -> Objects.requireNonNullElse(part.getValue(), ""))
+                    .toList();
+            int shownParts = 0;
+            String cutText = null;
+            for (String text : texts) {
+                length += text.length();
+                shownParts++;
+                if (maximum > 0 && length > maximum) {
+                    cutText = text.substring(0, text.length() - (length - maximum)) + ELLIPSIS;
+                    break;
+                }
+            }
+            if (cutText == null) {
+                shown.add(new ShownHint(inlayHint.first, hintData, label, null));
+                continue;
+            }
+            Either<String, List<InlayHintLabelPart>> cutLabel;
+            if (label.isLeft()) {
+                cutLabel = Either.forLeft(cutText);
+            } else {
+                var parts = new ArrayList<>(label.getRight().subList(0, shownParts));
+                var cutPart = parts.get(shownParts - 1);
+                var shownPart = new InlayHintLabelPart(cutText);
+                shownPart.setTooltip(cutPart.getTooltip());
+                shownPart.setLocation(cutPart.getLocation());
+                shownPart.setCommand(cutPart.getCommand());
+                parts.set(shownParts - 1, shownPart);
+                cutLabel = Either.forRight(parts);
+            }
+            shown.add(new ShownHint(inlayHint.first, hintData, cutLabel, String.join("", texts)));
+        }
+        return shown;
     }
 
     private static void fillInlayHints(Document document, List<InlayHintData> data, List<Pair<Integer, InlayHintData>> inlayHints) {
@@ -150,15 +232,14 @@ public class LSPInlayHintsProvider extends AbstractLSPDeclarativeInlayHintsProvi
     }
 
     private void buildInlayHints(@NotNull PsiFile psiFile,
-                                 @NotNull List<Pair<Integer, InlayHintData>> elements,
+                                 @NotNull List<ShownHint> elements,
                                  @NotNull InlayPosition position,
                                  @NotNull InlayTreeSink sink) {
-        elements.forEach(p -> {
-            Either<String, List<InlayHintLabelPart>> label = p.second.inlayHint().getLabel();
-            if (label.isLeft()) {
-                buildBasicInlayHint(psiFile, label.getLeft(), p.second, position, sink);
+        elements.forEach(hint -> {
+            if (hint.label().isLeft()) {
+                buildBasicInlayHint(psiFile, hint.label().getLeft(), hint.hintData(), hint.wholeText(), position, sink);
             } else {
-                buildMultipartInlayHint(psiFile, label.getRight(), p.second, position, sink);
+                buildMultipartInlayHint(psiFile, hint.label().getRight(), hint.hintData(), hint.wholeText(), position, sink);
             }
         });
     }
@@ -166,9 +247,12 @@ public class LSPInlayHintsProvider extends AbstractLSPDeclarativeInlayHintsProvi
     private void buildBasicInlayHint(@NotNull PsiFile psiFile,
                                      @NotNull String label,
                                      @NotNull InlayHintData hintData,
+                                     @Nullable String wholeText,
                                      @NotNull InlayPosition position,
                                      @NotNull InlayTreeSink sink) {
-        String tooltip = toHtmlTooltip(hintData.inlayHint().getTooltip(), psiFile);
+        // The tooltip of the hint, or else the whole label of a cut hint
+        String hintTooltip = toHtmlTooltip(hintData.inlayHint().getTooltip(), psiFile);
+        String tooltip = hintTooltip != null ? hintTooltip : toHtml(wholeText);
         sink.addPresentation(position, null, tooltip, getHintFormat(hintData.inlayHint()), builder -> {
             buildWithPadding(hintData.inlayHint(), builder, labelBuilder -> labelBuilder.text(label, null));
             return null;
@@ -181,6 +265,7 @@ public class LSPInlayHintsProvider extends AbstractLSPDeclarativeInlayHintsProvi
     private void buildMultipartInlayHint(@NotNull PsiFile psiFile,
                                          @NotNull List<InlayHintLabelPart> parts,
                                          @NotNull InlayHintData hintData,
+                                         @Nullable String wholeText,
                                          @NotNull InlayPosition position,
                                          @NotNull InlayTreeSink sink) {
         if (parts.isEmpty()) {
@@ -202,9 +287,10 @@ public class LSPInlayHintsProvider extends AbstractLSPDeclarativeInlayHintsProvi
             }
             index++;
         }
-        // The tooltip of the hint, if it has one, and otherwise the tooltips of its label parts
+        // The tooltip of the hint, if it has one, and otherwise the tooltips of its label parts, or else the whole label
+        // of a cut hint
         String hintTooltip = toHtmlTooltip(hintData.inlayHint().getTooltip(), psiFile);
-        String shownTooltip = hintTooltip != null ? hintTooltip : hasTooltip ? tooltip.toString() : null;
+        String shownTooltip = hintTooltip != null ? hintTooltip : hasTooltip ? tooltip.toString() : toHtml(wholeText);
         sink.addPresentation(position, null, shownTooltip, getHintFormat(hintData.inlayHint()), builder -> {
             buildWithPadding(hintData.inlayHint(), builder, labelBuilder -> {
                 for (var build: builds) {

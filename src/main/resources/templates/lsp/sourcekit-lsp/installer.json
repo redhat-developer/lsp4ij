@@ -15,10 +15,8 @@
       "onFail": {
         "exec": {
           "name": "Checking swift",
-          "command": {
-            "windows": "where swift",
-            "default": "which swift"
-          },
+          "command": "swift --version",
+          "ignoreStderr": true,
           "onFail": {
             "showMessage": {
               "name": "Swift SDK not found",
@@ -37,6 +35,18 @@
       "name": "Configure SourceKit-LSP command",
       "command": "sourcekit-lsp",
       "update": true
+    }
+  },
+  "start": {
+    "checkRuntime": {
+      "name": "Check that Swift runs where sourcekit-lsp starts",
+      "runtime": "Swift",
+      "url": "https://www.swift.org/install/",
+      "command": "swift --version",
+      "versionManagers": {
+        "mise": "swift",
+        "asdf": "swift"
+      }
     }
   }
 }

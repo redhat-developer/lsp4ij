@@ -15,6 +15,7 @@ import com.google.gson.*;
 import com.intellij.execution.configuration.EnvironmentVariablesData;
 import com.redhat.devtools.lsp4ij.JSONUtils;
 import com.redhat.devtools.lsp4ij.dap.configurations.options.EnvironmentVariablesDataConfigurable;
+import com.redhat.devtools.lsp4ij.internal.MinLsp4ijVersion;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -50,6 +51,8 @@ public abstract class ServerTemplateJsonDeserializer<T extends ServerTemplate>  
 
         // Fill template with commons fields id, name, url
         fillServerIdentifier(jsonObject, serverTemplate);
+        // The minimum version of LSP4IJ, which an older LSP4IJ refuses the template for (#2090)
+        serverTemplate.setMinLsp4ijVersion(MinLsp4ijVersion.read(jsonObject));
         // Fill template with commons file mappings
         fillServerMappings(jsonObject, serverTemplate);
         // Fill template with custom Json data

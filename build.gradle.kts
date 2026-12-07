@@ -480,6 +480,10 @@ tasks {
     test {
         // They run in testJavaScript, with the JavaScript plugin
         exclude(javaScriptPluginTests)
+        // BundledTemplateDocsLinkTest checks that the pages which the templates link exist: the tests run again when a page
+        // is added, renamed or removed, not when its text changes
+        inputs.property("templateDocsPages", fileTree("docs") { include("user-defined-ls/*.md", "dap/user-defined-dap/*.md") }
+            .files.map { it.relativeTo(projectDir).invariantSeparatorsPath }.sorted())
         // -PtestShard=<k>/<n> runs only the k-th of n parts of the test classes, so that CI can run them in n jobs on a
         // runner that holds only one test JVM. A class belongs to the part that the hash of its name gives, with its
         // nested classes, so the parts divide the classes without a list to keep up to date, and about evenly.

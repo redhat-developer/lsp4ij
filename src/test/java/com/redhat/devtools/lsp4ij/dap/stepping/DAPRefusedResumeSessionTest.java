@@ -658,8 +658,31 @@ public class DAPRefusedResumeSessionTest extends HeavyPlatformTestCase {
      * Waits until the session is suspended in the frame of the given stop of the program, counted from 1.
      */
     private void waitUntilStoppedAt(int stop, @NotNull String where) {
-        PlatformTestUtil.waitWithEventsDispatching("the session is suspended " + where + ", in the frame " + stop,
-                () -> session.isSuspended() && currentFrameId() == stop, BOUND_SECONDS);
+        PlatformTestUtil.waitWithEventsDispatching(() -> "the session is suspended " + where + ", in the frame " + stop
+                + "; " + describeSuspension(), () -> isSuspendedAt(stop), BOUND_SECONDS);
+    }
+
+    /**
+     * Returns whether the session is suspended at the given stop of the program, counted from 1: at the stop whose top
+     * frame is the frame of that stop ({@link #stopFrameId()}). Not its current frame, which the Frames view can leave
+     * at a frame of the stop before, when it selects that frame between the moment the session makes the top frame of
+     * the next stop its current frame and the moment it tells the Frames view that it paused there (#2460).
+     */
+    private boolean isSuspendedAt(int stop) {
+        return session.isSuspended() && stopFrameId() == stop;
+    }
+
+    /**
+     * Describes where the session is, for the message of a wait which fails: whether it is suspended, the top frame of
+     * the stop where it is, and its current frame.
+     */
+    private @NotNull String describeSuspension() {
+        return "the session is " + (session.isSuspended() ? "" : "not ") + "suspended, at a stop whose top frame is "
+                + frameName(stopFrameId()) + ", and its current frame is " + frameName(currentFrameId());
+    }
+
+    private static @NotNull String frameName(int frameId) {
+        return frameId != -1 ? "the frame " + frameId : "none";
     }
 
     /**

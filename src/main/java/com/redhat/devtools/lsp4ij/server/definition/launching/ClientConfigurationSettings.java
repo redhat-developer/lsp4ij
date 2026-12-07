@@ -66,6 +66,29 @@ public class ClientConfigurationSettings {
     }
 
     /**
+     * Client-side code lens settings.
+     */
+    public static class ClientConfigurationCodeLensSettings {
+        /**
+         * Where the code lenses show: "top", on a line of their own above their line, or "right", at the end of their
+         * line. Defaults to "top".
+         */
+        public @Nullable String position;
+    }
+
+    /**
+     * Client-side inlay hint settings.
+     */
+    public static class ClientConfigurationInlayHintSettings {
+        /**
+         * The maximum length of the inlay hints of a line, all together, as VS Code's
+         * {@code editor.inlayHints.maximumLength}: the label part which goes over it is cut with an ellipsis, and the
+         * next inlay hints of the line aren't shown. 0, the default, for no limit.
+         */
+        public int maximumLength = 0;
+    }
+
+    /**
      * A custom semantic token type of the language server, as VS Code's {@code contributes.semanticTokenTypes} declares
      * one, with what LSP4IJ needs besides.
      */
@@ -143,6 +166,14 @@ public class ClientConfigurationSettings {
          * The custom token modifiers of the language server. Defaults to none.
          */
         public @Nullable List<ClientConfigurationSemanticTokenModifierSettings> customTokenModifiers;
+
+        /**
+         * Whether the semantic tokens of the language server color the files on top of their own syntax highlighting,
+         * which the client capability {@code augmentsSyntaxTokens} tells the language server. Defaults to null: true
+         * when each file association of the language server is to a language or a file type with its own syntax
+         * highlighting, and unset otherwise.
+         */
+        public @Nullable Boolean augmentsSyntaxTokens;
     }
 
     /**
@@ -350,6 +381,16 @@ public class ClientConfigurationSettings {
      * Client-side semantic tokens settings.
      */
     public @NotNull ClientConfigurationSemanticTokensSettings semanticTokens = new ClientConfigurationSemanticTokensSettings();
+
+    /**
+     * Client-side code lens settings.
+     */
+    public @NotNull ClientConfigurationCodeLensSettings codeLens = new ClientConfigurationCodeLensSettings();
+
+    /**
+     * Client-side inlay hint settings.
+     */
+    public @NotNull ClientConfigurationInlayHintSettings inlayHint = new ClientConfigurationInlayHintSettings();
 
     /**
      * Client-side editor behavior settings.

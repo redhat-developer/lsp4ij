@@ -30,6 +30,7 @@ import com.intellij.xdebugger.evaluation.XDebuggerEvaluator;
 import com.intellij.xdebugger.frame.XCompositeNode;
 import com.intellij.xdebugger.frame.XDebuggerTreeNodeHyperlink;
 import com.intellij.xdebugger.frame.XFullValueEvaluator.XFullValueEvaluationCallback;
+import com.intellij.xdebugger.frame.XSuspendContext;
 import com.intellij.xdebugger.frame.XValue;
 import com.intellij.xdebugger.frame.XValueChildrenList;
 import com.intellij.xdebugger.frame.XValueContainer;
@@ -229,7 +230,6 @@ public class DAPSetExpressionSessionTest extends HeavyPlatformTestCase {
         var size = local("size");
         assertTrue(size.getModifier() instanceof DAPExpressionModifier);
         var node = node(size);
-        assertEquals("(...)", initialValueEditorText(size));
         resolve(node);
         assertEquals("The value of the lazy variable, rather than its placeholder", "3", initialValueEditorText(size));
     }
@@ -239,9 +239,159 @@ public class DAPSetExpressionSessionTest extends HeavyPlatformTestCase {
         var size = local("size");
         assertTrue(size.getModifier() instanceof DAPValueModifier);
         var node = node(size);
-        assertEquals("(...)", initialValueEditorText(size));
         resolve(node);
         assertEquals("The value of the lazy variable, rather than its placeholder", "3", initialValueEditorText(size));
+    }
+
+    public void testSetValueWithSetVariableOfALazyVariableWhoseValueIsNotShownStartsFromItsValue() throws Exception {
+        debug(new AnswerServer(true, false));
+        var size = local("size");
+        assertTrue(size.getModifier() instanceof DAPValueModifier);
+        var node = node(size);
+        PlatformTestUtil.waitWithEventsDispatching("the node shows the link of a lazy variable",
+                () -> node.getFullValueEvaluator() != null, BOUND_SECONDS);
+        assertEquals("(...)", node.getRawValue());
+
+        // As "Show value", "Set Value…" asks for the value first, rather than starting from the placeholder
+        assertEquals("The value of the lazy variable, rather than its placeholder", "3", initialValueEditorText(size));
+        assertEquals("3", size.getShownVariable().getValue());
+        PlatformTestUtil.waitWithEventsDispatching("the node shows the value which \"Set Value…\" starts from",
+                () -> "3".equals(node.getRawValue()), BOUND_SECONDS);
+        assertFalse("The \"Show value\" link is gone", node.getFullValueEvaluator().isEnabled());
+
+        assertNull("The value is set", setValue(size, "4"));
+        var args = server.setVariables.poll(BOUND_SECONDS, TimeUnit.SECONDS);
+        assertNotNull("The DAP server receives 'setVariable'", args);
+        assertEquals("size", args.getName());
+        assertEquals("4", args.getValue());
+    }
+
+    public void testSetValueWithSetExpressionOfALazyVariableWhoseValueIsNotShownStartsFromItsValue() throws Exception {
+        debug(new AnswerServer(false, true));
+        var size = local("size");
+        assertTrue(size.getModifier() instanceof DAPExpressionModifier);
+        node(size);
+
+        assertEquals("The value of the lazy variable, rather than its placeholder", "3", initialValueEditorText(size));
+        assertNull("The value is set", setValue(size, "4"));
+        var args = server.setExpressions.poll(BOUND_SECONDS, TimeUnit.SECONDS);
+        assertNotNull("The DAP server receives 'setExpression'", args);
+        assertEquals("The 'evaluateName' of the value is assigned to", "this.size", args.getExpression());
+    }
+
+    public void testALazyVariableWhoseValueIsShownShowsItsNewValueWhenItIsListedAgainOnceItIsSet() throws Exception {
+        debug(new AnswerServer(true, false));
+        var size = local("size");
+        resolve(node(size));
+        assertNull("The value is set", setValue(size, "4"));
+        assertNotNull("The DAP server receives 'setVariable'", server.setVariables.poll(BOUND_SECONDS, TimeUnit.SECONDS));
+
+        // IntelliJ lists the variables again once a value is set, and the DAP server lists 'size' as lazy again
+        var listedAgain = local("size");
+        assertNotSame(size, listedAgain);
+        var node = node(listedAgain);
+        PlatformTestUtil.waitWithEventsDispatching("the lazy variable shows its new value, rather than its placeholder",
+                () -> "4".equals(node.getRawValue()), BOUND_SECONDS);
+        assertNull("The lazy variable has no \"Show value\" link", node.getFullValueEvaluator());
+        assertEquals("4", listedAgain.getShownVariable().getValue());
+        assertEquals("\"Set Value…\" starts from the new value", "4", initialValueEditorText(listedAgain));
+    }
+
+    public void testALazyVariableWithoutEvaluateNameWhoseValueIsShownShowsItWhenItIsListedAgain() throws Exception {
+        debug(new AnswerServer(true, false));
+        resolve(node(local("count")));
+
+        // 'count' has no 'evaluateName': it is told by the names from its scope
+        var node = node(local("count"));
+        PlatformTestUtil.waitWithEventsDispatching("the lazy variable shows its value, rather than its placeholder",
+                () -> "5".equals(node.getRawValue()), BOUND_SECONDS);
+        assertNull("The lazy variable has no \"Show value\" link", node.getFullValueEvaluator());
+    }
+
+    public void testALazyVariableWhoseValueIsNotShownStaysLazyWhenItIsListedAgain() throws Exception {
+        debug(new AnswerServer(true, false));
+        resolve(node(local("size")));
+        server.variablesReferences.clear();
+
+        var node = node(local("fixed"));
+        PlatformTestUtil.waitWithEventsDispatching("the node shows the link of a lazy variable",
+                () -> node.getFullValueEvaluator() != null, BOUND_SECONDS);
+        assertEquals("(...)", node.getRawValue());
+        assertFalse("The value of 'fixed' isn't asked for",
+                variablesRequestsOtherThanLocals().contains(LAZY_READ_ONLY_REFERENCE));
+    }
+
+    public void testALazyVariableWhoseValueIsShownIsLazyAgainAtTheNextStop() throws Exception {
+        debug(new AnswerServer(true, false));
+        resolve(node(local("size")));
+
+        stopAgain();
+        var node = node(local("size"));
+        PlatformTestUtil.waitWithEventsDispatching("the node shows the link of a lazy variable",
+                () -> node.getFullValueEvaluator() != null, BOUND_SECONDS);
+        assertEquals("Getting the value may run code: it is asked for again only when the user asks for it", "(...)",
+                node.getRawValue());
+    }
+
+    public void testALazyVariableWhoseValueIsShownButNoLongerGivenShowsTheLinkWhenItIsListedAgain() throws Exception {
+        debug(new AnswerServer(true, false));
+        resolve(node(local("size")));
+
+        server.lazyValueGiven = false;
+        var node = node(local("size"));
+        PlatformTestUtil.waitWithEventsDispatching("the node shows the link of a lazy variable",
+                () -> node.getFullValueEvaluator() != null, BOUND_SECONDS);
+        assertEquals("(...)", node.getRawValue());
+    }
+
+    public void testSetValueOfALazyVariableOfAnEarlierStopDoesntAskForItsValue() throws Exception {
+        debug(new AnswerServer(true, false));
+        var size = local("size");
+        stopAgain();
+        server.variablesReferences.clear();
+
+        assertEquals("The editor starts empty", "", initialValueEditorText(size));
+        // The DAP server may have given the reference to another variable since, whose getter would run
+        assertFalse("The DAP server isn't asked for the value with the reference of an earlier stop",
+                variablesRequestsOtherThanLocals().contains(LAZY_REFERENCE));
+        assertEquals(DAPBundle.message("dap.variables.setValue.stale"), setValue(size, "4"));
+    }
+
+    public void testShowValueOfALazyVariableOfAnEarlierStopDoesntAskForItsValue() throws Exception {
+        debug(new AnswerServer(true, false));
+        var node = node(local("size"));
+        stopAgain();
+        server.variablesReferences.clear();
+
+        assertEquals(DAPBundle.message("dap.variables.lazy.stale"), showValueError(node));
+        assertFalse("The DAP server isn't asked for the value with the reference of an earlier stop",
+                variablesRequestsOtherThanLocals().contains(LAZY_REFERENCE));
+    }
+
+    public void testALazyVariableWhoseValueIsShownIsNotAskedForAgainOnceItsStopIsOver() throws Exception {
+        debug(new AnswerServer(true, false));
+        var frame = requireStopFrame();
+        resolve(node(local("size")));
+        stopAgain();
+        server.variablesReferences.clear();
+
+        // A value of the earlier stop which a tree shows again, as the variables of that stop list it
+        var size = new DAPValue(frame, AnswerServer.lazyVariable("size", "frame.size", LAZY_REFERENCE), LOCALS_REFERENCE,
+                List.of("Locals"));
+        var node = node(size);
+        PlatformTestUtil.waitWithEventsDispatching("the node shows the lazy variable",
+                () -> node.getFullValueEvaluator() != null || "3".equals(node.getRawValue()), BOUND_SECONDS);
+        assertEquals("The lazy variable shows its placeholder and the link", "(...)", node.getRawValue());
+        assertFalse("The DAP server isn't asked for the value with the reference of an earlier stop",
+                variablesRequestsOtherThanLocals().contains(LAZY_REFERENCE));
+    }
+
+    public void testSetValueOfALazyVariableWhoseValueTheDAPServerDoesntGiveStartsEmpty() throws Exception {
+        debug(new AnswerServer(true, false));
+        server.lazyValueGiven = false;
+        var size = local("size");
+
+        assertEquals("Not the placeholder of the lazy variable", "", initialValueEditorText(size));
     }
 
     public void testSetValueOfAnEvaluateResultAsksForTheValueInTheSessionsFormat() throws Exception {
@@ -514,21 +664,54 @@ public class DAPSetExpressionSessionTest extends HeavyPlatformTestCase {
      */
     private void stopAgain() {
         var stopped = session.getSuspendContext();
-        var frame = session.getCurrentStackFrame();
+        var frame = stopFrame();
         server.stop();
-        // The session takes the new suspend context before it makes a frame of it the current one: until then, the
-        // current frame is still the one of the earlier stop, whose values are out of date
-        PlatformTestUtil.waitWithEventsDispatching("the program stops again", () ->
-                session.getSuspendContext() != stopped
-                        && session.getCurrentStackFrame() instanceof DAPStackFrame current && current != frame,
-                BOUND_SECONDS);
+        // The new stop has a suspend context of its own, whose top frame is a frame of its own, though the DAP server
+        // gives it the same id. Not the current frame, which the Frames view can leave at the frame of the earlier stop,
+        // whose values are out of date (#2460)
+        PlatformTestUtil.waitWithEventsDispatching(() -> "the program stops again; " + describeSuspension(stopped),
+                () -> {
+                    var top = stopFrame();
+                    return session.isSuspended() && session.getSuspendContext() != stopped && top != null && top != frame;
+                }, BOUND_SECONDS);
     }
 
     /**
-     * Returns the value of the given expression, evaluated in the stopped frame.
+     * Returns the frame of the stop where the session is suspended: the top frame of the active stack of its suspend
+     * context, which suspends the session there, rather than its current frame, which IntelliJ's Frames view can set
+     * meanwhile, on the EDT, to a frame of the stop before, as the session doesn't check that the frame is one of its
+     * stop (XDebugSessionImpl.setCurrentStackFrame).
+     */
+    private @Nullable DAPStackFrame stopFrame() {
+        var context = session.getSuspendContext();
+        var stack = context != null ? context.getActiveExecutionStack() : null;
+        return stack != null && stack.getTopFrame() instanceof DAPStackFrame frame ? frame : null;
+    }
+
+    private @NotNull DAPStackFrame requireStopFrame() {
+        var frame = stopFrame();
+        assertNotNull("The session is suspended at a stop with a frame", frame);
+        return frame;
+    }
+
+    /**
+     * Describes where the session is, for the message of a wait which fails: whether it is suspended, whether at the
+     * given earlier stop, and whether its current frame is the top frame of its stop.
+     */
+    private @NotNull String describeSuspension(@Nullable XSuspendContext earlierStop) {
+        var context = session.getSuspendContext();
+        return "the session is " + (session.isSuspended() ? "" : "not ") + "suspended, "
+                + (context == null ? "without a stop" : context == earlierStop ? "at the earlier stop" : "at a new stop")
+                + ", whose top frame is " + (stopFrame() != null ? "" : "not ") + "there, and its current frame is "
+                + (session.getCurrentStackFrame() == null ? "none"
+                : session.getCurrentStackFrame() == stopFrame() ? "that top frame" : "another frame");
+    }
+
+    /**
+     * Returns the value of the given expression, evaluated in the top frame of the stop.
      */
     private @NotNull DAPValue evaluate(@NotNull String expression) throws InterruptedException {
-        var evaluator = session.getCurrentStackFrame().getEvaluator();
+        var evaluator = requireStopFrame().getEvaluator();
         assertNotNull(evaluator);
         var result = new CompletableFuture<XValue>();
         evaluator.evaluate(expression, new XDebuggerEvaluator.XEvaluationCallback() {
@@ -581,10 +764,10 @@ public class DAPSetExpressionSessionTest extends HeavyPlatformTestCase {
     }
 
     /**
-     * Returns the DAP value of the given name in the locals of the stopped frame, as the Variables view gets it.
+     * Returns the DAP value of the given name in the locals of the top frame of the stop, as the Variables view gets it.
      */
     private @NotNull DAPValue local(@NotNull String name) {
-        XValueContainer locals = children(session.getCurrentStackFrame()).getBottomGroups().get(0);
+        XValueContainer locals = children(requireStopFrame()).getBottomGroups().get(0);
         var children = children(locals);
         return (DAPValue) IntStream.range(0, children.size())
                 .filter(i -> children.getName(i).equals(name))
@@ -633,7 +816,7 @@ public class DAPSetExpressionSessionTest extends HeavyPlatformTestCase {
     }
 
     private @NotNull DAPClient client() {
-        return ((DAPStackFrame) session.getCurrentStackFrame()).getClient();
+        return requireStopFrame().getClient();
     }
 
     /**
@@ -654,6 +837,27 @@ public class DAPSetExpressionSessionTest extends HeavyPlatformTestCase {
                     default -> null;
                 }));
         PlatformTestUtil.waitForFuture(evaluated, BOUND_SECONDS * 1000L);
+    }
+
+    /**
+     * Clicks the "Show value" link of the lazy variable which the given node shows, and returns the error which it
+     * reports, or null if it shows the value.
+     */
+    private static @Nullable String showValueError(@NotNull XValueNodeImpl node) {
+        PlatformTestUtil.waitWithEventsDispatching("the node shows the link of a lazy variable",
+                () -> node.getFullValueEvaluator() != null, BOUND_SECONDS);
+        var error = new CompletableFuture<@Nullable String>();
+        node.getFullValueEvaluator().startEvaluation((XFullValueEvaluationCallback) Proxy.newProxyInstance(
+                XFullValueEvaluationCallback.class.getClassLoader(), new Class<?>[]{XFullValueEvaluationCallback.class},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "evaluated" -> error.complete(null);
+                    case "errorOccurred" -> error.complete((String) args[0]);
+                    case "isObsolete" -> false;
+                    case "equals" -> proxy == args[0];
+                    case "hashCode" -> System.identityHashCode(proxy);
+                    default -> null;
+                }));
+        return PlatformTestUtil.waitForFuture(error, BOUND_SECONDS * 1000L);
     }
 
     /**
@@ -738,6 +942,10 @@ public class DAPSetExpressionSessionTest extends HeavyPlatformTestCase {
         private volatile IDebugProtocolClient client;
         private volatile @Nullable VariablePresentationHint evaluateHint;
         private volatile int evaluateVariablesReference;
+        // The value which the getter of the lazy variable 'size' gives, which setting 'size' changes
+        private volatile String size = "3";
+        // Whether the DAP server gives the value of the lazy variables
+        private volatile boolean lazyValueGiven = true;
 
         AnswerServer(boolean supportsSetVariable, boolean supportsSetExpression) throws IOException {
             this.supportsSetVariable = supportsSetVariable;
@@ -843,16 +1051,13 @@ public class DAPSetExpressionSessionTest extends HeavyPlatformTestCase {
             variablesReferences.add(args.getVariablesReference());
             var response = new VariablesResponse();
             response.setVariables(switch (args.getVariablesReference()) {
-                case LOCALS_REFERENCE -> {
-                    var lazy = new VariablePresentationHint();
-                    lazy.setLazy(true);
-                    yield new Variable[]{
-                            variable("answer", "41", "frame.answer", 0, null),
-                            variable("size", "(...)", "frame.size", LAZY_REFERENCE, lazy),
-                            variable("fixed", "(...)", "frame.fixed", LAZY_READ_ONLY_REFERENCE, lazy),
-                            variable("count", "(...)", null, LAZY_WITHOUT_EVALUATE_NAME_REFERENCE, lazy)};
-                }
-                case LAZY_REFERENCE -> new Variable[]{variable("size", "3", "this.size", 0, null)};
+                case LOCALS_REFERENCE -> new Variable[]{
+                        variable("answer", "41", "frame.answer", 0, null),
+                        lazyVariable("size", "frame.size", LAZY_REFERENCE),
+                        lazyVariable("fixed", "frame.fixed", LAZY_READ_ONLY_REFERENCE),
+                        lazyVariable("count", null, LAZY_WITHOUT_EVALUATE_NAME_REFERENCE)};
+                case LAZY_REFERENCE -> lazyValueGiven ?
+                        new Variable[]{variable("size", size, "this.size", 0, null)} : new Variable[0];
                 case LAZY_READ_ONLY_REFERENCE -> {
                     var readOnly = new VariablePresentationHint();
                     readOnly.setAttributes(new String[]{VariablePresentationHintAttributes.READ_ONLY});
@@ -863,6 +1068,17 @@ public class DAPSetExpressionSessionTest extends HeavyPlatformTestCase {
                 default -> new Variable[0];
             });
             return CompletableFuture.completedFuture(response);
+        }
+
+        /**
+         * Returns a lazy variable as the DAP server lists it in the locals, whose value the given variablesReference
+         * gives.
+         */
+        static @NotNull Variable lazyVariable(@NotNull String name, @Nullable String evaluateName,
+                                              int variablesReference) {
+            var lazy = new VariablePresentationHint();
+            lazy.setLazy(true);
+            return variable(name, "(...)", evaluateName, variablesReference, lazy);
         }
 
         private static @NotNull Variable variable(@NotNull String name, @NotNull String value,
@@ -896,6 +1112,9 @@ public class DAPSetExpressionSessionTest extends HeavyPlatformTestCase {
 
         @Override
         public CompletableFuture<SetVariableResponse> setVariable(SetVariableArguments args) {
+            if ("size".equals(args.getName())) {
+                size = args.getValue();
+            }
             setVariables.add(args);
             var response = new SetVariableResponse();
             response.setValue(args.getValue());
@@ -904,6 +1123,9 @@ public class DAPSetExpressionSessionTest extends HeavyPlatformTestCase {
 
         @Override
         public CompletableFuture<SetExpressionResponse> setExpression(SetExpressionArguments args) {
+            if ("this.size".equals(args.getExpression())) {
+                size = args.getValue();
+            }
             setExpressions.add(args);
             return setExpressionAnswer.apply(args);
         }

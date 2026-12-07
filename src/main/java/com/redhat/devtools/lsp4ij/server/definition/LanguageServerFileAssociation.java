@@ -162,7 +162,10 @@ public class LanguageServerFileAssociation {
      * @return true if the file association is enabled and false otherwise.
      */
     public boolean isEnabled(@NotNull Project project) {
-        return getServerDefinition().isEnabled(project);
+        var serverDefinition = getServerDefinition();
+        // The settings apart, as a definition whose isEnabled doesn't ask them would match the files of a language
+        // server which the user switched off there
+        return !serverDefinition.isDisabledInSettings(project) && serverDefinition.isEnabled(project);
     }
 
     public @NotNull <R> CompletableFuture<Boolean> matchAsync(@NotNull VirtualFile file,

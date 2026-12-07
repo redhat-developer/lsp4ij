@@ -1,0 +1,233 @@
+/*******************************************************************************
+ * Copyright (c) 2026 Red Hat, Inc.
+ * Distributed under license by Red Hat, Inc. All rights reserved.
+ * This program is made available under the terms of the
+ * Eclipse Public License v2.0 which accompanies this distribution,
+ * and is available at https://www.eclipse.org/legal/epl-v20.html
+ *
+ * Contributors:
+ * Red Hat, Inc. - initial API and implementation
+ ******************************************************************************/
+package com.redhat.devtools.lsp4ij.installation;
+
+import com.intellij.notification.Notification;
+import com.intellij.notification.NotificationAction;
+import com.intellij.notification.NotificationType;
+import com.intellij.notification.Notifications;
+import com.intellij.openapi.Disposable;
+import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.project.Project;
+import com.intellij.openapi.ui.popup.JBPopupListener;
+import com.intellij.openapi.ui.popup.LightweightWindowEvent;
+import com.intellij.openapi.util.Disposer;
+import com.intellij.openapi.util.text.StringUtil;
+import com.redhat.devtools.lsp4ij.LanguageServerBundle;
+import com.redhat.devtools.lsp4ij.ServerMessageHandler;
+import com.redhat.devtools.lsp4ij.installation.definition.InstallerTask;
+import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
+import com.redhat.devtools.lsp4ij.installation.definition.tasks.ExecTask;
+import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
+import org.jetbrains.annotations.ApiStatus;
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.TestOnly;
+import org.jetbrains.annotations.VisibleForTesting;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.stream.Collectors;
+
+/**
+ * The question which LSP4IJ asks before an installer which installs its server into the user's environment outside
+ * LSP4IJ, one with {@code "scope": "global"}, as those which run {@code go install}, {@code gem install} or
+ * {@code pip install}, runs by itself, as at the first start of the server (#1958): a notification names the server
+ * and the commands of the installer, with the actions Install and Not now.
+ *
+ * @param serverName the name of the server.
+ * @param commands   the commands of the {@code exec} tasks of the {@code run} of the installer, with their macros, such
+ *                   as {@code $USER_HOME$}, expanded.
+ */
+@ApiStatus.Internal
+public record InstallQuestion(@NotNull String serverName, @NotNull List<String> commands) {
+
+    /**
+     * Asks the user an {@link InstallQuestion}.
+     */
+    @FunctionalInterface
+    public interface Asker {
+
+        /**
+         * Asks the given question.
+         *
+         * @param question the question.
+         * @param project  the project to ask it in, or null to ask it in the IDE.
+         * @return a future which completes with true when the user chooses Install, and with false when the user
+         * chooses Not now or dismisses the question. Cancelling it withdraws the question.
+         */
+        @NotNull CompletableFuture<Boolean> ask(@NotNull InstallQuestion question, @Nullable Project project);
+    }
+
+    private static volatile @NotNull Asker asker = InstallQuestion::notify;
+
+    public InstallQuestion {
+        commands = List.copyOf(commands);
+    }
+
+    /**
+     * Returns the question to ask before the given installer installs its server by itself, if it installs it into the
+     * user's environment outside LSP4IJ, as its {@code "scope": "global"} says, and null otherwise.
+     *
+     * @param descriptor the installer, or null for none.
+     * @param serverName the name of the server, or an empty string to name it as the installer is named.
+     * @param project    the project whose macros, as {@code $PROJECT_DIR$}, the commands take, or null.
+     * @return the question to ask before the installer installs its server by itself, or null to install it without
+     * asking.
+     */
+    public static @Nullable InstallQuestion of(@Nullable ServerInstallerDescriptor descriptor,
+                                               @NotNull String serverName,
+                                               @Nullable Project project) {
+        if (descriptor == null || descriptor.getScope() != ServerInstallerDescriptor.Scope.GLOBAL) {
+            return null;
+        }
+        List<String> commands = new ArrayList<>();
+        collectCommands(descriptor.getRun(), project, commands);
+        return new InstallQuestion(serverName.isBlank() ? descriptor.getName() : serverName, commands);
+    }
+
+    /**
+     * Collects the commands of the {@code exec} tasks of the given task and of the tasks after it, in the order of the
+     * installer, those of {@code onSuccess} before those of {@code onFail}, of which only one branch runs: with their
+     * macros expanded, but not {@code ${server.command}}.
+     */
+    private static void collectCommands(@Nullable InstallerTask task,
+                                        @Nullable Project project,
+                                        @NotNull List<String> commands) {
+        if (task == null) {
+            return;
+        }
+        if (task instanceof ExecTask exec) {
+            String command = exec.getCommand()
+                    .stream()
+                    .map(argument -> CommandUtils.resolveCommandLine(argument, project))
+                    .collect(Collectors.joining(" "));
+            if (!command.isBlank() && !commands.contains(command)) {
+                commands.add(command);
+            }
+        }
+        collectCommands(task.getOnSuccess(), project, commands);
+        collectCommands(task.getOnFail(), project, commands);
+    }
+
+    /**
+     * Asks this question.
+     *
+     * @param project the project to ask it in, or null to ask it in the IDE.
+     * @return a future which completes with true when the user chooses Install, and with false when the user chooses
+     * Not now or dismisses the question. Cancelling it withdraws the question.
+     */
+    public @NotNull CompletableFuture<Boolean> ask(@Nullable Project project) {
+        return asker.ask(this, project);
+    }
+
+    /**
+     * Returns the title of the notification which asks this question.
+     *
+     * @return the title of the notification which asks this question.
+     */
+    public @NotNull String getTitle() {
+        return LanguageServerBundle.message("server.installer.global.question.title", serverName);
+    }
+
+    /**
+     * Returns the content of the notification which asks this question, in HTML: the commands of the installer, and
+     * that they install outside LSP4IJ.
+     *
+     * @return the content of the notification which asks this question.
+     */
+    public @NotNull String getContent() {
+        if (commands.isEmpty()) {
+            return LanguageServerBundle.message("server.installer.global.question.content.without.command");
+        }
+        String commandsHtml = commands.stream()
+                .map(command -> "<code>" + StringUtil.escapeXmlEntities(command) + "</code>")
+                .collect(Collectors.joining(", "));
+        return LanguageServerBundle.message("server.installer.global.question.content", commandsHtml);
+    }
+
+    /**
+     * Replaces the notification which asks the question with the given asker until the given disposable is disposed,
+     * so that a test answers it without UI.
+     *
+     * @param testAsker        the asker.
+     * @param parentDisposable the disposable.
+     */
+    @TestOnly
+    public static void setAsker(@NotNull Asker testAsker, @NotNull Disposable parentDisposable) {
+        var previous = asker;
+        asker = testAsker;
+        Disposer.register(parentDisposable, () -> asker = previous);
+    }
+
+    /**
+     * Asks the given question with a notification which stays until the user answers it: Install completes the answer
+     * with true; Not now, and a dismissal, as when the user closes the balloon, with false. A project which closes
+     * meanwhile withdraws the question, as a debug adapter, whose installer the projects share, may still ask it for
+     * another project.
+     */
+    @VisibleForTesting
+    static @NotNull CompletableFuture<Boolean> notify(@NotNull InstallQuestion question, @Nullable Project project) {
+        CompletableFuture<Boolean> answer = new CompletableFuture<>();
+        ApplicationManager.getApplication().invokeLater(() -> {
+            try {
+                if (answer.isDone()) {
+                    // Withdrawn before it was shown
+                    return;
+                }
+                if (project != null && project.isDisposed()) {
+                    answer.cancel(true);
+                    return;
+                }
+                var notification = new Notification(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_REQUEST_GROUP_ID,
+                        question.getTitle(),
+                        question.getContent(),
+                        NotificationType.INFORMATION);
+                // Not expiring actions: an expiring one expires the notification before it runs, and its expiry would
+                // answer Not now first. The answer expires the notification
+                notification.addAction(NotificationAction.createSimple(
+                        LanguageServerBundle.message("server.installer.global.question.install"),
+                        () -> answer.complete(true)));
+                notification.addAction(NotificationAction.createSimple(
+                        LanguageServerBundle.message("server.installer.global.question.not.now"),
+                        () -> answer.complete(false)));
+                // Dismissed without an answer, as when the notification is cleared: as Not now
+                notification.whenExpired(() -> answer.complete(false));
+                // Answered or withdrawn, as when the user installs the server meanwhile
+                answer.whenComplete((install, error) -> notification.expire());
+                Notifications.Bus.notify(notification, project);
+                var balloon = notification.getBalloon();
+                if (balloon != null) {
+                    balloon.addListener(new JBPopupListener() {
+                        @Override
+                        public void onClosed(@NotNull LightweightWindowEvent event) {
+                            // The user closed the balloon without an answer: as Not now, unless the project closes.
+                            // Later, so that an action which closes the balloon as it runs answers first
+                            ApplicationManager.getApplication().invokeLater(() -> {
+                                if (project != null && project.isDisposed()) {
+                                    answer.cancel(true);
+                                } else {
+                                    answer.complete(false);
+                                }
+                            });
+                        }
+                    });
+                }
+            } catch (Throwable e) {
+                // The question couldn't be asked: the installation ends with the error, rather than wait for an answer
+                // forever
+                answer.completeExceptionally(e);
+            }
+        });
+        return answer;
+    }
+}

@@ -1,6 +1,7 @@
 {
   "id": "ruby-lsp",
   "name": "Ruby LSP",
+  "scope": "global",
   "executeOnStartServer": false,
   "check": {
     "exec": {
@@ -18,9 +19,19 @@
     "exec": {
       "name": "Install Ruby LSP",
       "ignoreStderr": true,
-      "command": {
-        "windows": "cmd /C gem install ruby-lsp",
-        "default": "gem install ruby-lsp"
+      "command": "gem install ruby-lsp"
+    }
+  },
+  "start": {
+    "checkRuntime": {
+      "name": "Check that Ruby runs where ruby-lsp starts",
+      "runtime": "Ruby",
+      "url": "https://www.ruby-lang.org/en/downloads/",
+      "program": "ruby",
+      "command": "\"${runtime.program}\" --version",
+      "versionManagers": {
+        "mise": "ruby",
+        "asdf": "ruby"
       }
     }
   }

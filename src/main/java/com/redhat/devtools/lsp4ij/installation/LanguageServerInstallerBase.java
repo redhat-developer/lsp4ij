@@ -169,6 +169,38 @@ public abstract class LanguageServerInstallerBase extends ServerInstallerBase im
         }
     }
 
+    @Override
+    protected @NotNull String getNotInstalledMessage() {
+        return LanguageServerBundle.message("server.installer.lsp.not.installed", getServerName());
+    }
+
+    /**
+     * Makes the language servers of the definition say why they don't start, as the user answered Not now to the
+     * question which asks whether to install it: the "Cannot start server" notification and the LSP console show the
+     * given error, as for a start which fails (#1958).
+     *
+     * @param error the error which says that the language server isn't installed, and how to install it.
+     */
+    @Override
+    protected void onInstallationDeclined(@NotNull ServerNotInstalledException error) {
+        if (clientFeatures != null) {
+            clientFeatures.getServerWrapper().reportNotInstalled(error);
+            return;
+        }
+        var serverDefinition = getServerDefinition();
+        for (var project : ProjectManager.getInstance().getOpenProjects()) {
+            if (!project.isDisposed()) {
+                LanguageServiceAccessor.getInstance(project)
+                        .getStartedServers()
+                        .forEach(serverWrapper -> {
+                            if (serverWrapper.getServerDefinition().equals(serverDefinition)) {
+                                serverWrapper.reportNotInstalled(error);
+                            }
+                        });
+            }
+        }
+    }
+
     private static boolean canUpdateServerStatus(@NotNull ServerInstallationStatus status, LanguageServerWrapper serverWrapper) {
         // When installer has installed status and language server is started or starting, we ignore
         // the update language server status to avoid stopping the server

@@ -11,6 +11,10 @@
  *******************************************************************************/
 package com.redhat.devtools.lsp4ij.features.files;
 
+import com.redhat.devtools.lsp4ij.internal.StringUtils;
+import org.eclipse.lsp4j.RelativePattern;
+import org.eclipse.lsp4j.WorkspaceFolder;
+import org.eclipse.lsp4j.jsonrpc.messages.Either;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -110,6 +114,50 @@ public class PathPatternMatcher {
         } catch (Exception e) {
             // If path creation fails, return with original pattern and no base
             return new PathPatternMatcher(fullPattern, defaultBasePath);
+        }
+    }
+
+    /**
+     * Creates a PathPatternMatcher for the given LSP relative pattern, whose pattern matches the paths relative to its
+     * base: a workspace folder or a URI.
+     *
+     * @param relativePattern the relative pattern.
+     * @return the matcher, with the base of the relative pattern as base path, and null if the pattern is blank or the
+     * base isn't the URI of a path.
+     */
+    public static @Nullable PathPatternMatcher fromRelativePattern(@NotNull RelativePattern relativePattern) {
+        String pattern = relativePattern.getPattern();
+        if (StringUtils.isBlank(pattern)) {
+            return null;
+        }
+        Path basePath = toBasePath(relativePattern.getBaseUri());
+        return basePath != null ? new PathPatternMatcher(pattern, basePath) : null;
+    }
+
+    /**
+     * Returns the path of the given base of an LSP relative pattern: a workspace folder or a URI.
+     *
+     * @param baseUri the base of the relative pattern.
+     * @return the path of the base, and null if it isn't the URI of a path.
+     */
+    public static @Nullable Path toBasePath(@Nullable Either<WorkspaceFolder, String> baseUri) {
+        if (baseUri == null) {
+            return null;
+        }
+        String baseDir = null;
+        if (baseUri.isRight()) {
+            baseDir = baseUri.getRight();
+        } else if (baseUri.isLeft()) {
+            var workspaceFolder = baseUri.getLeft();
+            baseDir = workspaceFolder != null ? workspaceFolder.getUri() : null;
+        }
+        if (StringUtils.isBlank(baseDir)) {
+            return null;
+        }
+        try {
+            return Paths.get(URI.create(baseDir));
+        } catch (Exception e) {
+            return null;
         }
     }
 
@@ -249,6 +297,26 @@ public class PathPatternMatcher {
 
     public boolean matches(@NotNull Path path) {
         return internalMatches(null, path);
+    }
+
+    /**
+     * Returns true if the path of the given URI matches the pattern relative to the base path: the path must be under
+     * the base path, and its path relative to it must match. Without a base path, the whole path must match.
+     *
+     * @param uri the URI.
+     * @return true if the path of the given URI matches the pattern relative to the base path and false otherwise.
+     */
+    public boolean matchesUnderBasePath(@NotNull URI uri) {
+        if (basePath == null) {
+            return matches(uri);
+        }
+        try {
+            Path path = Paths.get(uri);
+            return path.startsWith(basePath) && matches(basePath.relativize(path));
+        } catch (Exception e) {
+            // A URI which isn't one of a path matches nothing
+            return false;
+        }
     }
 
     private boolean internalMatches(@Nullable URI uri,

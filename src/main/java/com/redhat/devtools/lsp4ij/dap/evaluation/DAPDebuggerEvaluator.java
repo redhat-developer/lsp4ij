@@ -10,16 +10,20 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.dap.evaluation;
 
+import com.intellij.openapi.Disposable;
 import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.TextRange;
 import com.intellij.util.concurrency.AppExecutorUtil;
+import com.intellij.xdebugger.XDebugSessionListener;
 import com.intellij.xdebugger.XSourcePosition;
 import com.intellij.xdebugger.evaluation.ExpressionInfo;
 import com.intellij.xdebugger.evaluation.XDebuggerEvaluator;
 import com.intellij.xdebugger.frame.XValueCallback;
 import com.redhat.devtools.lsp4ij.LSPIJUtils;
+import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.dap.client.DAPClient;
 import com.redhat.devtools.lsp4ij.dap.client.DAPStackFrame;
 import com.redhat.devtools.lsp4ij.dap.client.variables.DAPValue;
@@ -31,12 +35,17 @@ import org.eclipse.lsp4j.debug.VariablePresentationHintAttributes;
 import org.eclipse.lsp4j.jsonrpc.ResponseErrorException;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.concurrency.Obsolescent;
 import org.jetbrains.concurrency.Promise;
 import org.jetbrains.concurrency.Promises;
 
 import java.lang.reflect.Method;
 import java.util.Arrays;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
 /**
@@ -48,6 +57,9 @@ public class DAPDebuggerEvaluator extends XDebuggerEvaluator {
     private static volatile boolean reflectionUnsupported = false;
     private static volatile Method getOriginMethod;
     private static volatile Class<?> originInterface;
+
+    // How often an evaluation checks whether IntelliJ says that its callback is obsolete (#2438)
+    private static final long OBSOLESCENCE_CHECK_MILLIS = 200;
 
     private final @NotNull DAPStackFrame stackFrame;
 
@@ -100,6 +112,10 @@ public class DAPDebuggerEvaluator extends XDebuggerEvaluator {
         if (error instanceof CompletionException && error.getCause() != null) {
             error = error.getCause();
         }
+        if (error instanceof CancellationException) {
+            callback.errorOccurred(DAPBundle.message("dap.evaluation.cancelled"));
+            return;
+        }
         String errorMessage = getErrorMessage(error);
         callback.errorOccurred(errorMessage);
     }
@@ -123,7 +139,9 @@ public class DAPDebuggerEvaluator extends XDebuggerEvaluator {
         DAPClient client = stackFrame.getClient();
         String context = getEvaluationContext(callback);
         int frameId = stackFrame.getFrameId();
-        client.evaluate(expression, frameId, context)
+        var evaluation = client.evaluate(expression, frameId, context);
+        cancelWhenAbandoned(evaluation, callback);
+        evaluation
                 .thenAccept(evaluateResponse -> {
                     Variable variable = new Variable();
                     // DAPValue which extends XNamedValue requires a non-null name, and "Set Value..." assigns to
@@ -133,6 +151,8 @@ public class DAPDebuggerEvaluator extends XDebuggerEvaluator {
                     variable.setType(evaluateResponse.getType());
                     // "Jump to Value Source" opens the location of the value, as for a variable
                     variable.setValueLocationReference(evaluateResponse.getValueLocationReference());
+                    // "View Memory" opens the memory of the value, as for a variable (#2112)
+                    variable.setMemoryReference(evaluateResponse.getMemoryReference());
                     variable.setVariablesReference(evaluateResponse.getVariablesReference());
                     variable.setNamedVariables(evaluateResponse.getNamedVariables());
                     variable.setIndexedVariables(evaluateResponse.getIndexedVariables());
@@ -142,6 +162,48 @@ public class DAPDebuggerEvaluator extends XDebuggerEvaluator {
                     errorOccurred(error, callback);
                     return null;
                 });
+    }
+
+    /**
+     * Cancels the given evaluation once its result is abandoned (#2438): when the session resumes, steps or stops, as
+     * the result is that of the stop where it was asked, and when IntelliJ says that its callback is obsolete, for a
+     * callback which can say so (IJPL-260358). Cancelling the request sends the DAP 'cancel' request to a debug adapter
+     * which supports it, which stops evaluating, as VS Code has it do; the code of an expression that loops doesn't
+     * then keep running, holding the stopped thread.
+     *
+     * @param evaluation the 'evaluate' request.
+     * @param callback   the callback of the evaluation.
+     */
+    private void cancelWhenAbandoned(@NotNull CompletableFuture<?> evaluation, @NotNull XEvaluationCallback callback) {
+        var session = stackFrame.getClient().getSession();
+        if (evaluation.isDone() || session == null) {
+            return;
+        }
+        Disposable listening = Disposer.newDisposable("DAP evaluation");
+        session.addSessionListener(new XDebugSessionListener() {
+            @Override
+            public void sessionResumed() {
+                evaluation.cancel(true);
+            }
+
+            @Override
+            public void sessionStopped() {
+                evaluation.cancel(true);
+            }
+        }, listening);
+        ScheduledFuture<?> obsolescence = callback instanceof Obsolescent obsolescent
+                ? AppExecutorUtil.getAppScheduledExecutorService().scheduleWithFixedDelay(() -> {
+                    if (obsolescent.isObsolete()) {
+                        evaluation.cancel(true);
+                    }
+                }, OBSOLESCENCE_CHECK_MILLIS, OBSOLESCENCE_CHECK_MILLIS, TimeUnit.MILLISECONDS)
+                : null;
+        evaluation.whenComplete((result, error) -> {
+            Disposer.dispose(listening);
+            if (obsolescence != null) {
+                obsolescence.cancel(false);
+            }
+        });
     }
 
     /**

@@ -18,10 +18,8 @@
       "onFail": {
         "exec": {
           "name": "Checking cs",
-          "command": {
-            "windows": "where cs",
-            "default": "which cs"
-          },
+          "command": "cs --version",
+          "ignoreStderr": true,
           "onSuccess": {
             "fileExists": {
               "name": "Check if Scala Language Server is installed",
@@ -34,10 +32,8 @@
           "onFail": {
             "exec": {
               "name": "Checking coursier",
-              "command": {
-                "windows": "where coursier",
-                "default": "which coursier"
-              },
+              "command": "coursier --version",
+              "ignoreStderr": true,
               "onSuccess": {
                 "fileExists": {
                   "name": "Check if Scala Language Server is installed",
@@ -65,10 +61,8 @@
   "run": {
     "exec": {
       "name": "Checking cs",
-      "command": {
-        "windows": "where cs",
-        "default": "which cs"
-      },
+      "command": "cs --version",
+      "ignoreStderr": true,
       "onSuccess": {
         "exec": {
           "name": "Install Scala Language Server",
@@ -92,10 +86,7 @@
           "name": "Install Scala Language Server with coursier",
           "workingDir": "${workingDir}",
           "ignoreStderr": true,
-          "command": {
-            "windows": "cmd /C coursier install metals --install-dir .",
-            "default": "coursier install metals --install-dir ."
-          },
+          "command": "coursier install metals --install-dir .",
           "onSuccess": {
             "configureServer": {
               "name": "Configure Scala Language Server command",

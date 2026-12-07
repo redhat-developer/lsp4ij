@@ -31,6 +31,7 @@ import com.intellij.ui.PortField;
 import com.intellij.ui.ScrollPaneFactory;
 import com.intellij.ui.components.JBCheckBox;
 import com.intellij.ui.components.JBLabel;
+import com.intellij.ui.components.JBRadioButton;
 import com.intellij.ui.components.JBScrollPane;
 import com.intellij.ui.components.JBTabbedPane;
 import com.intellij.ui.components.JBTextField;
@@ -38,6 +39,7 @@ import com.intellij.ui.components.fields.ExtendableTextField;
 import com.intellij.ui.dsl.listCellRenderer.BuilderKt;
 import com.intellij.ui.scale.JBUIScale;
 import com.intellij.util.ui.FormBuilder;
+import com.intellij.util.ui.JBUI;
 import com.intellij.util.ui.NamedColorUtil;
 import com.intellij.util.ui.UIUtil;
 import com.intellij.util.ui.components.BorderLayoutPanel;
@@ -46,9 +48,12 @@ import com.redhat.devtools.lsp4ij.features.workspaceFolder.ConfigurableWorkspace
 import com.redhat.devtools.lsp4ij.features.workspaceFolder.WorkspaceFolderStrategy;
 import com.redhat.devtools.lsp4ij.installation.CommandLineUpdater;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
+import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
 import com.redhat.devtools.lsp4ij.server.definition.launching.TransportSupport;
+import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedInput;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
 import com.redhat.devtools.lsp4ij.settings.ErrorReportingKind;
+import com.redhat.devtools.lsp4ij.settings.ProjectLanguageServerSettings;
 import com.redhat.devtools.lsp4ij.settings.ServerTrace;
 import com.redhat.devtools.lsp4ij.settings.UIConfiguration;
 import com.redhat.devtools.lsp4ij.settings.jsonSchema.LSPClientConfigurationJsonSchemaFileProvider;
@@ -68,6 +73,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -87,6 +93,8 @@ import static com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtil
 public class LanguageServerPanel implements Disposable {
 
     private static final int COMMAND_LENGTH_MAX = 140;
+    private static final String ALL_PROJECTS_CARD = "allProjects";
+    private static final String THIS_PROJECT_CARD = "thisProject";
 
     private final Project project;
     private final ComboBox<ErrorReportingKind> errorReportingKindCombo = new ComboBox<>(new DefaultComboBoxModel<>(ErrorReportingKind.values()));
@@ -102,6 +110,10 @@ public class LanguageServerPanel implements Disposable {
     // the fields of a language server which LSP4IJ starts, hidden for one which runs already
     private final List<JComponent> startedServerFields = new ArrayList<>();
     private CommandLineWidget commandLine;
+    private JLabel previewCommandLabel;
+    // The inputs of the command, shown only for a language server which has some, and which LSP4IJ starts (#2368)
+    private @Nullable InputsTablePanel inputsPanel;
+    private final List<JComponent> inputFields = new ArrayList<>();
     private TextFieldWithBrowseButton workingDir;
     private JBTextField workingDirTextField;
     private @Nullable TransportFields transportFields;
@@ -111,6 +123,8 @@ public class LanguageServerPanel implements Disposable {
     private boolean showingTransport;
     private ServerMappingsPanel mappingsPanel;
     private @Nullable SchemaBackedJsonTextField configurationWidget;
+    // The configuration of the project, merged over that of all projects, shown in place of it when chosen
+    private @Nullable SchemaBackedJsonTextField projectConfigurationWidget;
     private String configurationSchemaContent;
     private JsonTextField initializationOptionsWidget;
     private JsonTextField experimentalWidget;
@@ -168,44 +182,26 @@ public class LanguageServerPanel implements Disposable {
     }
 
     /**
-     * Update preview command label with expanded macro response if needed.
+     * Update preview command label with expanded macro response if needed, and with the values of the inputs of the
+     * command: an optional input which is empty is left out with its argument, and a required one which is empty shows
+     * as {@code ${input:id}}.
      *
-     * @param commandLine         the command line which could contains macro syntax.
-     * @param previewCommandLabel the preview command label.
-     * @param project             the project.
      * @see <a href="https://www.jetbrains.com/help/idea/built-in-macros.html">Built In Macro</a>
      */
-    private static void updatePreviewCommand(@NotNull CommandLineWidget commandLine,
-                                             @NotNull JLabel previewCommandLabel,
-                                             @NotNull Project project) {
-        commandLine.getDocument().addDocumentListener(new DocumentListener() {
-            @Override
-            public void insertUpdate(DocumentEvent e) {
-                updateLabel(previewCommandLabel);
-            }
-
-            private void updateLabel(JLabel previewCommandLabel) {
-                String preview = resolveCommandLine(commandLine.getText(), project);
-                if (preview.equals(commandLine.getText())) {
-                    previewCommandLabel.setToolTipText("");
-                    previewCommandLabel.setText("");
-                } else {
-                    previewCommandLabel.setToolTipText(preview);
-                    String shortPreview = preview.length() > COMMAND_LENGTH_MAX ? preview.substring(0, COMMAND_LENGTH_MAX) + "..." : preview;
-                    previewCommandLabel.setText(shortPreview);
-                }
-            }
-
-            @Override
-            public void removeUpdate(DocumentEvent e) {
-                updateLabel(previewCommandLabel);
-            }
-
-            @Override
-            public void changedUpdate(DocumentEvent e) {
-                updateLabel(previewCommandLabel);
-            }
-        });
+    private void updatePreviewCommand() {
+        if (commandLine == null || previewCommandLabel == null) {
+            return;
+        }
+        String text = commandLine.getText();
+        String preview = resolveCommandLine(CommandUtils.withInputs(text, getInputs(), getInputValues()), project);
+        if (preview.equals(text)) {
+            previewCommandLabel.setToolTipText("");
+            previewCommandLabel.setText("");
+        } else {
+            previewCommandLabel.setToolTipText(preview);
+            String shortPreview = preview.length() > COMMAND_LENGTH_MAX ? preview.substring(0, COMMAND_LENGTH_MAX) + "..." : preview;
+            previewCommandLabel.setText(shortPreview);
+        }
     }
 
     /**
@@ -332,6 +328,8 @@ public class LanguageServerPanel implements Disposable {
             startedServerFields.add(environmentVariables);
             // Command line
             createCommandLineField(serverTab);
+            // The inputs of the command
+            createInputsField(serverTab);
             // Working directory
             createWorkingDirField(serverTab);
             updateCommandFields();
@@ -374,7 +372,7 @@ public class LanguageServerPanel implements Disposable {
         if (showServerTab) {
             FormBuilder serverConfigurationTab = addTab(configurationTabbedPane, LanguageServerBundle.message("language.server.tab.configuration.server"), false);
             if (showServerConfiguration) {
-                createConfigurationField(serverConfigurationTab);
+                createConfigurationField(serverConfigurationTab, configuration.isShowProjectConfiguration());
             }
             if (showServerInitializationOptions) {
                 createInitializationOptionsTabField(serverConfigurationTab);
@@ -493,12 +491,28 @@ public class LanguageServerPanel implements Disposable {
         commandLine.getDocument().addDocumentListener(createValidationDocumentListener());
         JBScrollPane scrollPane = new JBScrollPane(commandLine);
         scrollPane.setMinimumSize(new Dimension(JBUIScale.scale(600), JBUIScale.scale(100)));
-        JLabel previewCommandLabel = createLabelForComponent("", scrollPane);
-        updatePreviewCommand(commandLine, previewCommandLabel, project);
+        previewCommandLabel = createLabelForComponent("", scrollPane);
+        commandLine.getDocument().addDocumentListener(new DocumentAdapter() {
+            @Override
+            protected void textChanged(@NotNull DocumentEvent e) {
+                updatePreviewCommand();
+            }
+        });
         var commandLabel = new JBLabel(LanguageServerBundle.message("language.server.command"));
         builder.addLabeledComponent(commandLabel, scrollPane, true);
         builder.addComponent(previewCommandLabel, 0);
         startedServerFields.addAll(List.of(commandLabel, scrollPane, previewCommandLabel));
+    }
+
+    private void createInputsField(@NotNull FormBuilder builder) {
+        inputsPanel = new InputsTablePanel();
+        inputsPanel.addChangeListener(() -> {
+            updatePreviewCommand();
+            notifyValidationListeners();
+        });
+        var inputsLabel = new JBLabel(LanguageServerBundle.message("language.server.inputs"));
+        builder.addLabeledComponent(inputsLabel, inputsPanel, true);
+        inputFields.addAll(List.of(inputsLabel, inputsPanel));
     }
 
     private void createWorkingDirField(@NotNull FormBuilder builder) {
@@ -543,11 +557,20 @@ public class LanguageServerPanel implements Disposable {
     private void updateCommandFields() {
         boolean startsLanguageServer = getTransport().startsLanguageServer();
         startedServerFields.forEach(field -> field.setVisible(startsLanguageServer));
+        updateInputFields();
         if (!startedServerFields.isEmpty() && startedServerFields.get(0).getParent() instanceof JComponent form) {
             form.revalidate();
             form.repaint();
         }
         swapTransportArgument();
+    }
+
+    /**
+     * Shows the inputs of the command only for a language server which has some, and which LSP4IJ starts.
+     */
+    private void updateInputFields() {
+        boolean showsInputs = getTransport().startsLanguageServer() && !getInputs().isEmpty();
+        inputFields.forEach(field -> field.setVisible(showsInputs));
     }
 
     /**
@@ -599,7 +622,7 @@ public class LanguageServerPanel implements Disposable {
                 .orElse(null);
     }
 
-    private void createConfigurationField(@NotNull FormBuilder builder) {
+    private void createConfigurationField(@NotNull FormBuilder builder, boolean showProjectConfiguration) {
         // Create the hyperlink "Edit JSON Schema" / "Associate with JSON Schema".
         editJsonSchemaAction = new HyperlinkLabel(LanguageServerBundle.message("language.server.configuration.json.schema.associate"));
         JPanel headerPanel = new JPanel(new FlowLayout(FlowLayout.LEFT));
@@ -618,7 +641,69 @@ public class LanguageServerPanel implements Disposable {
 
         // Create the Server / Configuration Json editor
         configurationWidget = new SchemaBackedJsonTextField(project);
-        builder.addComponentFillVertically(configurationWidget, 0);
+        if (!showProjectConfiguration) {
+            builder.addComponentFillVertically(configurationWidget, 0);
+            return;
+        }
+        createProjectConfigurationField(builder, configurationWidget);
+    }
+
+    /**
+     * Adds the editor of the configuration of the project in the place of the editor of the configuration of all
+     * projects, with a choice above them which shows the one or the other: both take the room which the configuration
+     * has, and the expanding and the JSON Schema above them apply to both.
+     */
+    private void createProjectConfigurationField(@NotNull FormBuilder builder,
+                                                 @NotNull SchemaBackedJsonTextField allProjectsWidget) {
+        projectConfigurationWidget = new SchemaBackedJsonTextField(project);
+        var cards = new CardLayout();
+        var editors = new JPanel(cards);
+        editors.add(allProjectsWidget, ALL_PROJECTS_CARD);
+        editors.add(projectConfigurationWidget, THIS_PROJECT_CARD);
+
+        var allProjects = new JBRadioButton(LanguageServerBundle.message("language.server.configuration.scope.all.projects"), true);
+        var thisProject = new JBRadioButton(LanguageServerBundle.message("language.server.configuration.scope.this.project"));
+        var scope = new ButtonGroup();
+        scope.add(allProjects);
+        scope.add(thisProject);
+        var hint = new JBLabel();
+        hint.setFont(JBUI.Fonts.smallFont());
+        hint.setForeground(UIUtil.getContextHelpForeground());
+        // Shortened with an ellipsis in a narrow LSP console, rather than widening it
+        hint.setMinimumSize(JBUI.emptySize());
+        // With "This project", how the configuration of the project is merged, and with "All projects", that this
+        // project has one of its own, which the language servers of this project get over the one shown
+        Runnable updateHint = () -> {
+            String hintText = thisProject.isSelected()
+                    ? LanguageServerBundle.message("language.server.configuration.scope.this.project.hint")
+                    : ProjectLanguageServerSettings.hasJsonValue(projectConfigurationWidget.getText())
+                    ? LanguageServerBundle.message("language.server.configuration.scope.all.projects.overridden")
+                    : null;
+            hint.setText(hintText);
+            hint.setToolTipText(hintText);
+            hint.setVisible(hintText != null);
+        };
+        updateHint.run();
+        thisProject.addItemListener(e -> {
+            cards.show(editors, thisProject.isSelected() ? THIS_PROJECT_CARD : ALL_PROJECTS_CARD);
+            updateHint.run();
+        });
+        projectConfigurationWidget.addDocumentListener(new com.intellij.openapi.editor.event.DocumentListener() {
+            @Override
+            public void documentChanged(@NotNull com.intellij.openapi.editor.event.DocumentEvent event) {
+                updateHint.run();
+            }
+        });
+
+        var choices = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        choices.add(allProjects);
+        choices.add(Box.createHorizontalStrut(JBUI.scale(20)));
+        choices.add(thisProject);
+        var scopePanel = new JPanel(new BorderLayout(JBUI.scale(20), 0));
+        scopePanel.add(choices, BorderLayout.WEST);
+        scopePanel.add(hint, BorderLayout.CENTER);
+        builder.addComponent(scopePanel);
+        builder.addComponentFillVertically(editors, 0);
     }
 
     private void createInitializationOptionsTabField(@NotNull FormBuilder builder) {
@@ -672,6 +757,53 @@ public class LanguageServerPanel implements Disposable {
             return;
         }
         this.commandLine.setText(commandLine != null ? commandLine : "");
+    }
+
+    /**
+     * Returns the inputs of the command, which it takes as {@code ${input:id}}. It may be called from any thread.
+     *
+     * @return the inputs of the command, empty if it has none.
+     */
+    public @NotNull List<UserDefinedInput> getInputs() {
+        return inputsPanel != null ? inputsPanel.getInputs() : List.of();
+    }
+
+    /**
+     * Returns the values of the inputs of the command, by their id, without those which are empty.
+     *
+     * @return the values of the inputs which have one, by their id.
+     */
+    public @NotNull Map<String, String> getInputValues() {
+        return inputsPanel != null ? inputsPanel.getValues() : Map.of();
+    }
+
+    /**
+     * Shows the inputs of the command, with their values, below the command.
+     *
+     * @param inputs the inputs of the command.
+     * @param values the values of the inputs, by their id.
+     */
+    public void setInputs(@NotNull List<UserDefinedInput> inputs, @NotNull Map<String, String> values) {
+        if (inputsPanel == null) {
+            return;
+        }
+        inputsPanel.setInputs(inputs, values);
+        updateInputFields();
+        if (inputsPanel.getParent() instanceof JComponent form) {
+            form.revalidate();
+            form.repaint();
+        }
+    }
+
+    /**
+     * Sets the value of an input of the command, as an installer does.
+     *
+     * @param id    the id of the input.
+     * @param value the value of the input.
+     * @return true if the command has an input of that id, and false otherwise.
+     */
+    public boolean setInputValue(@NotNull String id, @NotNull String value) {
+        return inputsPanel != null && inputsPanel.setValue(id, value);
     }
 
     public @Nullable String getWorkingDir() {
@@ -743,6 +875,28 @@ public class LanguageServerPanel implements Disposable {
         configurationWidget.setCaretPosition(0);
     }
 
+    /**
+     * Returns the configuration of the language server for the project, as its editor shows it.
+     *
+     * @return the configuration of the project, empty if it has none, or null if the panel doesn't show it.
+     */
+    public @Nullable String getProjectConfigurationContent() {
+        return projectConfigurationWidget != null ? projectConfigurationWidget.getText() : null;
+    }
+
+    /**
+     * Shows the configuration of the language server for the project in its editor, if the panel shows it.
+     *
+     * @param projectConfigurationContent the configuration of the project, or null if it has none.
+     */
+    public void setProjectConfigurationContent(@Nullable String projectConfigurationContent) {
+        if (projectConfigurationWidget == null) {
+            return;
+        }
+        projectConfigurationWidget.setText(projectConfigurationContent != null ? projectConfigurationContent : "");
+        projectConfigurationWidget.setCaretPosition(0);
+    }
+
     public boolean isExpandConfiguration() {
         return expandConfigurationCheckBox.isSelected();
     }
@@ -762,9 +916,15 @@ public class LanguageServerPanel implements Disposable {
         }
         if (configurationSchemaContent != null && StringUtils.isNotBlank(configurationSchemaContent)) {
             configurationWidget.associateWithJsonSchema(configurationSchemaContent);
+            if (projectConfigurationWidget != null) {
+                projectConfigurationWidget.associateWithJsonSchema(configurationSchemaContent);
+            }
             editJsonSchemaAction.setHyperlinkText(LanguageServerBundle.message("language.server.configuration.json.schema.edit"));
         } else {
             configurationWidget.resetJsonSchema();
+            if (projectConfigurationWidget != null) {
+                projectConfigurationWidget.resetJsonSchema();
+            }
             editJsonSchemaAction.setHyperlinkText(LanguageServerBundle.message("language.server.configuration.json.schema.associate"));
         }
     }
@@ -849,8 +1009,14 @@ public class LanguageServerPanel implements Disposable {
      */
     public @NotNull List<ValidationInfo> validateJsonFields() {
         List<ValidationInfo> errors = new ArrayList<>();
-        // The language server reads these three once their variables, such as $PROJECT_DIR$, are expanded
+        // The language server reads these four once their variables, such as $PROJECT_DIR$, are expanded
         addJsonError("language.server.validation.json.configuration", getConfigurationContent(), true, errors);
+        int errorCount = errors.size();
+        addJsonError("language.server.validation.json.projectConfiguration", getProjectConfigurationContent(), true, errors);
+        if (errors.size() == errorCount && ProjectLanguageServerSettings.isNotAJsonObject(getProjectConfigurationContent())) {
+            // Merged key by key over the configuration of all projects. Comments alone are no configuration
+            errors.add(new ValidationInfo(LanguageServerBundle.message("language.server.validation.json.projectConfiguration.object")));
+        }
         addJsonError("language.server.validation.json.initializationOptions",
                 getInitializationOptionsContent(),
                 true,
@@ -892,10 +1058,10 @@ public class LanguageServerPanel implements Disposable {
 
     /**
      * Returns every problem of the fields this panel shows, each on its field: an empty server name, no command for a
-     * language server which LSP4IJ starts, a port which can't be used, and content which isn't valid JSON. A socket for
-     * a language server whose template lists only the standard input and output is a warning, and so is the standard
-     * input and output for one whose template lists only socket modes. The New Language Server dialog and the settings
-     * page both check with it.
+     * language server which LSP4IJ starts, an empty required input of the command, a port which can't be used, and
+     * content which isn't valid JSON. A socket for a language server whose template lists only the standard input and
+     * output is a warning, and so is the standard input and output for one whose template lists only socket modes. The
+     * New Language Server dialog and the settings page both check with it.
      *
      * @return every problem of the shown fields, empty if there is none.
      */
@@ -914,6 +1080,7 @@ public class LanguageServerPanel implements Disposable {
         if (environmentProblem != null) {
             problems.add(environmentProblem);
         }
+        problems.addAll(validateInputs());
         var transportProblem = validateTransport();
         if (transportProblem != null) {
             problems.add(transportProblem);
@@ -959,6 +1126,28 @@ public class LanguageServerPanel implements Disposable {
             equals = entry.indexOf('=', equals + 1);
         }
         return equals > 0;
+    }
+
+    /**
+     * Returns an error for each required input which the command takes and which is empty, on the table of the inputs,
+     * unless the installer of the language server sets it: the language server couldn't start. A language server which
+     * runs already doesn't use its command, so its inputs are not checked.
+     *
+     * @return an error for each required input which the command takes and which is empty, in the order of the table.
+     */
+    public @NotNull List<ValidationInfo> validateInputs() {
+        if (inputsPanel == null || commandLine == null || !getTransport().startsLanguageServer()) {
+            return List.of();
+        }
+        Set<String> taken = CommandUtils.getInputReferences(commandLine.getText());
+        Map<String, String> values = inputsPanel.getValues();
+        return inputsPanel.getInputs().stream()
+                .filter(input -> !input.optional() && !input.filledByInstaller() && taken.contains(input.id())
+                        && CommandUtils.isEmptyInputValue(values.get(input.id())))
+                .map(input -> new ValidationInfo(
+                        LanguageServerBundle.message("language.server.validation.input.empty", input.description()),
+                        inputsPanel.getTable()))
+                .toList();
     }
 
     /**
@@ -1095,6 +1284,9 @@ public class LanguageServerPanel implements Disposable {
             // and would call LSPIJUtils.getFile() which requires a
             // non-blocking read action that cannot run on the EDT.
             configurationWidget.releaseJsonSchemaIndex();
+        }
+        if (projectConfigurationWidget != null) {
+            projectConfigurationWidget.releaseJsonSchemaIndex();
         }
         // InstallerPanel and WorkspaceFoldersPanel are automatically disposed via Disposer.register
     }

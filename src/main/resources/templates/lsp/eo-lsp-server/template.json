@@ -2,7 +2,7 @@
   "id": "eo-lsp-server",
   "name": "LSP Server for EOLANG",
   "programArgs": {
-    "windows": "cmd /C eo-lsp-server.cmd --stdio",
+    "windows": "eo-lsp-server.cmd --stdio",
     "default": "eo-lsp-server --stdio"
   },
   "fileTypeMappings": [

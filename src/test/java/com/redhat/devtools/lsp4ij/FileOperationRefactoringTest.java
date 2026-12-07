@@ -8,7 +8,10 @@
 package com.redhat.devtools.lsp4ij;
 
 import com.intellij.openapi.application.ApplicationListener;
+import com.intellij.notification.Notification;
+import com.intellij.notification.Notifications;
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.application.WriteAction;
 import com.intellij.openapi.fileEditor.FileDocumentManager;
 import com.intellij.openapi.progress.EmptyProgressIndicator;
 import com.intellij.openapi.progress.ProgressManager;
@@ -19,17 +22,22 @@ import com.intellij.psi.PsiElement;
 import com.intellij.psi.PsiFile;
 import com.intellij.psi.PsiManager;
 import com.intellij.refactoring.move.moveFilesOrDirectories.MoveFilesOrDirectoriesProcessor;
+import com.intellij.refactoring.BaseRefactoringProcessor;
 import com.intellij.refactoring.rename.RenameProcessor;
+import com.intellij.testFramework.PlatformTestUtil;
 import com.redhat.devtools.lsp4ij.fixtures.LSPCodeInsightFixtureTestCase;
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServer;
 import com.redhat.devtools.lsp4ij.settings.GlobalLanguageServerSettings;
 import org.eclipse.lsp4j.*;
+import org.eclipse.lsp4j.jsonrpc.messages.ResponseError;
+import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -140,6 +148,79 @@ public class FileOperationRefactoringTest extends LSPCodeInsightFixtureTestCase 
         assertEquals("the willRenameFiles edit must be applied once", NEW_TEXT, text(other));
     }
 
+    public void testARenameThatTheServerRefusesStopsAtItsConflictBeforeTheFileChanges() throws Exception {
+        var renamed = myFixture.getTempDirFixture().createFile("renamed.foo", "text");
+        connect(renamed);
+        refuseWillRename();
+
+        String conflict = conflictOf(() ->
+                new RenameProcessor(myFixture.getProject(), psiFile(renamed), "moved.foo", false, false).run());
+
+        assertTrue(conflict, conflict.contains(REFUSAL));
+        assertEquals("the file isn't renamed", "renamed.foo", renamed.getName());
+        assertEquals("the rename asks the server once", 1,
+                MockLanguageServer.INSTANCE.getWorkspaceService().getWillRenameRequests().size());
+    }
+
+    public void testARenameWhoseRefusalTheUserGoesOnWithIsMadeWithoutTheEditOfTheServer() throws Exception {
+        var renamed = myFixture.getTempDirFixture().createFile("renamed.foo", "text");
+        connect(renamed);
+        refuseWillRename();
+        var notifications = willRenameNotifications();
+
+        // As a user who chooses Continue in the conflicts dialog
+        BaseRefactoringProcessor.ConflictsInTestsException.withIgnoredConflicts(() ->
+                new RenameProcessor(myFixture.getProject(), psiFile(renamed), "moved.foo", false, false).run());
+
+        assertEquals("moved.foo", renamed.getName());
+        assertEquals("the rename asks the server once", 1,
+                MockLanguageServer.INSTANCE.getWorkspaceService().getWillRenameRequests().size());
+        assertEquals("the conflicts dialog showed the refusal, which isn't reported again", List.of(), notifications);
+    }
+
+    public void testARenameWhoseRequestTheServerCancelsHasNoConflictAndIsNotReported() throws Exception {
+        var notifications = willRenameNotifications();
+        // Not a refusal: the rename goes on without the edit of the server, as before LSP4IJ showed the refusals
+        for (var code : List.of(ResponseErrorCode.RequestCancelled, ResponseErrorCode.ServerCancelled,
+                ResponseErrorCode.ContentModified)) {
+            var renamed = myFixture.getTempDirFixture().createFile("renamed-" + code.getValue() + ".foo", "text");
+            connect(renamed);
+            MockLanguageServer.INSTANCE.getWorkspaceService().setWillRenameError(new ResponseError(code, code.name(), null));
+
+            new RenameProcessor(myFixture.getProject(), psiFile(renamed), "moved-" + code.getValue() + ".foo", false, false).run();
+
+            assertEquals(code.name(), "moved-" + code.getValue() + ".foo", renamed.getName());
+        }
+        assertEquals("nothing is reported", List.of(), notifications);
+    }
+
+    public void testAMoveThatTheServerRefusesStopsAtItsConflictBeforeTheFileChanges() throws Exception {
+        var moved = myFixture.getTempDirFixture().createFile("moved.foo", "text");
+        var destination = myFixture.getTempDirFixture().findOrCreateDir("destination");
+        var origin = moved.getParent();
+        connect(moved);
+        refuseWillRename();
+
+        String conflict = conflictOf(() -> move(psiDirectory(destination), psiFile(moved)));
+
+        assertTrue(conflict, conflict.contains(REFUSAL));
+        assertEquals("the file isn't moved", origin, moved.getParent());
+    }
+
+    public void testARenameThatTheServerRefusesOutsideARefactoringIsReported() throws Exception {
+        var renamed = myFixture.getTempDirFixture().createFile("renamed.foo", "text");
+        connect(renamed);
+        refuseWillRename();
+        var notifications = willRenameNotifications();
+
+        // As a rename that no refactoring makes, which nothing can stop
+        WriteAction.runAndWait(() -> renamed.rename(this, "moved.foo"));
+        PlatformTestUtil.waitWithEventsDispatching("the refusal is reported", () -> !notifications.isEmpty(), 10);
+
+        assertEquals("moved.foo", renamed.getName());
+        assertTrue(notifications.toString(), notifications.get(0).contains(REFUSAL));
+    }
+
     public void testARenameThatStoppedBeforeItsWriteActionAddsNothingToALaterMove() throws Exception {
         var moved = myFixture.getTempDirFixture().createFile("moved.foo", "text");
         var other = myFixture.getTempDirFixture().createFile("other.foo", OLD_TEXT);
@@ -171,6 +252,44 @@ public class FileOperationRefactoringTest extends LSPCodeInsightFixtureTestCase 
         var processor = new MoveFilesOrDirectoriesProcessor(myFixture.getProject(), elements, destination, false, false,
                 null, null);
         ProgressManager.getInstance().runProcess(processor::run, new EmptyProgressIndicator());
+    }
+
+    private static final String REFUSAL = "Cannot prove the references while the module doesn't compile";
+
+    /**
+     * Runs the given refactoring, which must stop at its conflicts, and returns them, as a test sees them.
+     */
+    private static String conflictOf(Runnable refactoring) {
+        try {
+            refactoring.run();
+        } catch (BaseRefactoringProcessor.ConflictsInTestsException e) {
+            return e.getMessage();
+        }
+        throw new AssertionError("the refactoring must stop at a conflict");
+    }
+
+    /**
+     * The server answers workspace/willRenameFiles with an error, as one that refuses a rename it cannot make safely.
+     */
+    private static void refuseWillRename() {
+        MockLanguageServer.INSTANCE.getWorkspaceService()
+                .setWillRenameError(new ResponseError(ResponseErrorCode.RequestFailed, REFUSAL, null));
+    }
+
+    /**
+     * Returns the contents of the notifications of workspace/willRenameFiles errors from now on.
+     */
+    private List<String> willRenameNotifications() {
+        var notifications = new CopyOnWriteArrayList<String>();
+        myFixture.getProject().getMessageBus().connect(getTestRootDisposable()).subscribe(Notifications.TOPIC, new Notifications() {
+            @Override
+            public void notify(@NotNull Notification notification) {
+                if ("workspace/willRenameFiles".equals(notification.getSubtitle())) {
+                    notifications.add(notification.getContent());
+                }
+            }
+        });
+        return notifications;
     }
 
     /**

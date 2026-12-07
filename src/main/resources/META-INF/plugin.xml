@@ -9,6 +9,35 @@
 
     <change-notes><![CDATA[
 
+    <h3>0.30.3</h3>
+    <ul>
+      <li><strong>Debugging (DAP)</strong>: a <a href="https://github.com/redhat-developer/lsp4ij/blob/main/docs/dap/UserGuide.md#memory">Memory view</a>, which View Memory opens on a value and Go to Address on an expression or an address, shows the bytes in hexadecimal and in ASCII, marks those that changed at the next stop, and writes a byte typed in it; <a href="https://github.com/redhat-developer/lsp4ij/blob/main/docs/dap/UserGuide.md#jump-to-cursor">Jump to Cursor</a>; and <a href="https://github.com/redhat-developer/lsp4ij/blob/main/docs/dap/UserGuide.md#restart-debug-session">Restart Debug Session</a> restarts the program in place when the debug adapter supports it</li>
+      <li>The progress of a debug adapter shows as a background task, which can cancel it. The Debug console no longer shows the raw DAP messages of a debug adapter that talks over its process's stdio, folds the lines of an output group, and its structured output has a Show Value link. runInTerminal opens a Terminal window on macOS, and quotes each argument for the shell, so that the program gets it as it is</li>
+      <li>A breakpoint can be on one location of its line, which the debug adapter gives with <code>breakpointLocations</code>, and a stop at several breakpoints logs each logpoint and stops at the one that suspends. A breakpoint that logs its stack trace, or an expression with braces, without suspending is no longer sent as a DAP logpoint, which can't log them: it stops briefly and logs what it was set to log. An attach can start the debug adapter, as the GDB, netcoredbg and edb templates do</li>
+      <li>Set Value on a lazy variable starts from its value rather than its placeholder, and a lazy variable whose value was shown keeps showing it after Set Value</li>
+      <li>Stopping a debug session ends its connection to a debug adapter that doesn't answer after 2 seconds, and ends it also when the session stops while it still starts, instead of leaving it open</li>
+      <li>Debugging the current file: its run configuration gets the debug adapter's own launch configuration and installer, <code>${file}</code> without a File is the file of the selected editor, a debug adapter that exits at its start, or closes its connection before it answers <code>initialize</code>, is reported as not started, with its exit code and error output, not as "Disconnected successfully", and DAP parameters that aren't valid JSON stop the session with the parser's error instead of launching without them. The File and Working directory of a DAP run configuration open IntelliJ's file chooser, and complete a relative path from where the run resolves it, while typing</li>
+      <li>Added the GDB (Ada, C, C++, Fortran), netcoredbg (C#, F#, Visual Basic) and emmylua_dap (Lua) debug adapter templates. VSCode JS Debug sets breakpoints in Svelte, Vue and Astro files and launches Chrome, and its installer checks that <code>node</code> runs. The Python Debugpy, Camel, CodeLLDB, Perl and VSCode JS Debug templates start their debug adapters from where their installers put them</li>
+      <li><strong><a href="https://github.com/redhat-developer/lsp4ij/blob/main/docs/UserGuide.md#semantic-tokens-support">Semantic tokens</a></strong> are no longer experimental: the delta and range requests, the visible range first on opening a file, the custom token types and modifiers that a language server declares (rust-analyzer's and jdtls's are colored as in VS Code), deprecated tokens struck through, the colors of the default library, and <code>augmentsSyntaxTokens</code>. The Semantic Tokens Inspector shows the language server, its legend and the data of the answer, and many tokens that weren't shown, or showed on the next line, now show where they belong</li>
+      <li><strong>LSP 3.18</strong>: Markdown diagnostic messages, code actions that a language server marks as AI-generated, the documentation of a kind of code actions as a "Learn more" entry, <code>refactor.move</code>, the tooltip of a code lens command, relative patterns in document selectors, and the <code>applyKind</code> of a completion list</li>
+      <li>Preferred and disabled code actions, and a rename or code action asks to confirm the changes whose annotation needs confirmation. A language server can show its code lenses at the end of their line (<code>codeLens.position</code>) and limit the length of the inlay hints of a line (<code>inlayHint.maximumLength</code>)</li>
+      <li><strong>Completion</strong>: the commit characters of a language server accept the selected item and are typed after it, the items can be matched fuzzily, as in VS Code (<code>completion.useFuzzyMatching</code>), and accepting an item waits at most 250 ms for its <code>completionItem/resolve</code>, then applies the additional text edits of a later answer</li>
+      <li>Parameter info shows the documentation of the current signature and parameter, Go to Super goes to the supertypes that the language server gives, deprecated document and workspace symbols are struck out, and Find Usages shows the references and implementations that a language server reports as partial results as they come</li>
+      <li>The trace of a language server follows its Trace setting, with <code>$/setTrace</code>, and its <code>$/logTrace</code> shows in the LSP console. The <a href="https://github.com/redhat-developer/lsp4ij/blob/main/docs/UserGuide.md#lsp-console">LSP console</a> has an Errors tab, with the error responses, error logs and exceptions of a language server, and its tabs show how many entries they have. LSP4IJ sends work done tokens, so that a language server can report the progress of a request</li>
+      <li><strong>Language servers</strong>: a language server can be <a href="https://github.com/redhat-developer/lsp4ij/blob/main/docs/UserGuide.md#disable-a-language-server">disabled</a> in all projects or in one, and stays so after a restart; a project's <a href="https://github.com/redhat-developer/lsp4ij/blob/main/docs/UserGuide.md#configuration-of-a-project">configuration</a> of a language server is merged over its configuration for all projects; the errors of language servers are listed in the Problems window's Project Errors; and the LSP Consoles show pending idle stops, why a language server was disabled and when it started, with Enable and Start</li>
+      <li><strong>Installers</strong>: LSP4IJ asks before an installer installs a server outside LSP4IJ, as <code>go install</code>, <code>gem install</code> and <code>pip install</code> do. A template's command takes inputs (<code>${input:id}</code>) which the user or the installer fills in, and a template or an installer can say the <a href="https://github.com/redhat-developer/lsp4ij/blob/main/docs/Installer.md#a-minimum-version-of-lsp4ij">minimum version of LSP4IJ</a> that reads it. An installer that stops at a message, as vscode-js-debug's when <code>node</code> doesn't run, keeps the debug session from starting, and the next debug run checks again, as it also does after a failed run, such as a download that failed. The Windows commands of the templates start without <code>cmd /C</code></li>
+      <li><strong>Runtime checks</strong>: before each start of a language server or a debug session, the templates which need a runtime, as Node.js, Java, Python, Ruby, Go or .NET, check that it runs in the directory where the server starts. When it doesn't, the notification says why, with what it printed, and offers to set an installed version of the runtime for the project with mise or asdf. An installer does so with a <a href="https://github.com/redhat-developer/lsp4ij/blob/main/docs/Installer.md#before-each-start"><code>start</code></a> and the <a href="https://github.com/redhat-developer/lsp4ij/blob/main/docs/Installer.md#task-checkruntime"><code>checkRuntime</code></a> task, and the installers that looked their runtime up with <code>which</code> run it instead</li>
+      <li>Added the C# Language Server (Roslyn) template, which LSP4IJ suggests for C# files instead of OmniSharp. The clangd and sdl-lsp installers download into <code>~/.lsp4ij/lsp</code>, and the JDT Language Server keeps the data of each project there, not in the project</li>
+      <li>Fixed freezes: completion, semantic tokens, document links and intentions give way to a write action that waits for the lock, and the DAP steps, Pause, Drop Frame and Jump to Cursor send their requests off the UI thread</li>
+      <li>A file that only a diff, preview or popup editor showed is closed on the language servers once that editor closes, and a request about a file that no editor shows no longer keeps it open. The diagnostics of a file that moves stay off its new place</li>
+      <li>The undo of an edit that a language server applies is named with its label, a double-click on a keyword selects the keyword, the first Ctrl/Cmd+hover over a reference underlines it at once, and a language server's error answer to <code>workspace/willRenameFiles</code> shows in the conflicts of the rename</li>
+      <li>A WSL file whose path has a space is found from its URI, and a language server that the IDE's WSL agent starts, whose process can't tell its PID, starts</li>
+      <li>The IDE restarts to install or update LSP4IJ, instead of loading a second version next to the one it unloads</li>
+      <li>A plugin which brings language servers, installed without a restart while many files are open, no longer makes the IDE report too many non-blocking read actions</li>
+      <li>For plugin developers: <code>LSPClientFeatures</code> and <code>LanguageServerItem</code> give the opened documents of their language server, and <code>LanguageServerManager.getStartedLanguageServers(id)</code> finds a started language server without starting one, and <code>LanguageServerManager.getLanguageServers(PsiFile, …)</code> gives the language servers of a file with the file connected (see the <a href="https://github.com/redhat-developer/lsp4ij/blob/main/docs/DeveloperGuide.md">developer guide</a>); <code>LSPCompletionFeature.isCommitCharacter</code> and <code>useFuzzyMatching</code>, <code>LSPCodeLensFeature.getAnchor</code> and <code>getTooltip</code>, <code>LSPInlayHintFeature.getMaximumLength</code>, and <code>LSPSemanticTokensFeature.getCustomSemanticTokenTypes</code> and <code>getCustomSemanticTokenModifiers</code></li>
+    </ul>
+	See the full list of changes in the <a href="https://github.com/redhat-developer/lsp4ij/milestone/34?closed=1">changelog</a>.
+
     <h3>0.30.2</h3>
     <ul>
       <li><strong>Debugging (DAP)</strong>: <a href="https://github.com/redhat-developer/lsp4ij/blob/main/docs/dap/UserGuide.md#step-back-and-reverse-continue">Step Back and Reverse Continue</a>; the Threads tab shows which threads are running, stopped or exited, with <a href="https://github.com/redhat-developer/lsp4ij/blob/main/docs/dap/UserGuide.md#terminate-a-thread">Terminate Thread</a>; Jump to Source opens a variable's declaration, and Jump to Value Source the source of its value; Set Value on an Evaluate result</li>
@@ -464,8 +493,14 @@
                 type="replaceTemplateCommand"
                 factoryClass="com.redhat.devtools.lsp4ij.installation.definition.tasks.ReplaceTemplateCommandTaskFactory"/>
         <installerTaskFactory
+                type="setInput"
+                factoryClass="com.redhat.devtools.lsp4ij.installation.definition.tasks.SetInputTaskFactory"/>
+        <installerTaskFactory
                 type="initialize"
                 factoryClass="com.redhat.devtools.lsp4ij.installation.definition.tasks.InitializeTaskFactory"/>
+        <installerTaskFactory
+                type="checkRuntime"
+                factoryClass="com.redhat.devtools.lsp4ij.installation.definition.tasks.CheckRuntimeTaskFactory"/>
     </extensions>
 
     <extensions defaultExtensionNs="com.intellij">
@@ -600,6 +635,11 @@
                 order="first, before wordCompletion"/>
         <completion.skip
                 implementation="com.redhat.devtools.lsp4ij.features.completion.LSPCompletionPreselectSkipper"/>
+        <!-- First: IntelliJ's filters would otherwise decide for the commit characters of a language server -->
+        <lookup.charFilter
+                id="LSPCompletionCharFilter"
+                order="first"
+                implementation="com.redhat.devtools.lsp4ij.features.completion.LSPCompletionCharFilter"/>
 
         <!-- LSP textDocument/inlineCompletion request support (LSP 3.18.0) -->
         <inline.completion.provider
@@ -835,6 +875,15 @@
                 language=""
                 implementationClass="com.redhat.devtools.lsp4ij.features.typeHierarchy.LSPTypeHierarchyProvider"/>
 
+        <!-- Go to Super (Ctrl+U) with LSP typeHierarchy/supertypes. IntelliJ looks it up by the language at the caret,
+             and its base languages -->
+        <codeInsight.gotoSuper
+                language="TEXT"
+                implementationClass="com.redhat.devtools.lsp4ij.features.typeHierarchy.LSPGoToSuperHandler"/>
+        <codeInsight.gotoSuper
+                language="textmate"
+                implementationClass="com.redhat.devtools.lsp4ij.features.typeHierarchy.LSPGoToSuperHandler"/>
+
         <!-- LSP textDocument/callHierarchy request support -->
         <callHierarchyProvider
                 language="TEXT"
@@ -903,6 +952,9 @@
                 instance="com.redhat.devtools.lsp4ij.settings.LSPSmartKeysConfigurable"/>
 
         <!-- LSP workspace/willRenameFiles for rename and move refactorings, sent before their write action -->
+        <renamePsiElementProcessor
+                implementation="com.redhat.devtools.lsp4ij.features.files.WillRenameFilesFileRenameProcessor"
+                order="before renamePsiFile"/>
         <renamePsiElementProcessor
                 implementation="com.redhat.devtools.lsp4ij.features.files.WillRenameFilesRenameProcessor"
                 order="last, after renamePsiFile"/>
@@ -1117,6 +1169,11 @@
         <projectService
                 id="com.redhat.devtools.lsp4ij.settings.ProjectLanguageServerSettings"
                 serviceImplementation="com.redhat.devtools.lsp4ij.settings.ProjectLanguageServerSettings"/>
+        <!-- The language servers which the user disabled, in one project and in all projects -->
+        <projectService
+                serviceImplementation="com.redhat.devtools.lsp4ij.settings.DisabledLanguageServers$InProject"/>
+        <applicationService
+                serviceImplementation="com.redhat.devtools.lsp4ij.settings.DisabledLanguageServers$InAllProjects"/>
         <applicationService
                 id="com.redhat.devtools.lsp4ij.settings.GlobalLanguageServerSettings"
                 serviceImplementation="com.redhat.devtools.lsp4ij.settings.GlobalLanguageServerSettings"/>
@@ -1178,6 +1235,18 @@
                 id="lsp.console.explorer.pause"
                 class="com.redhat.devtools.lsp4ij.console.explorer.actions.PauseServerAction"
                 icon="AllIcons.Actions.Pause"/>
+        <!-- Switches the language server off in its settings, which keep it off after a restart of the IDE -->
+        <group
+                id="lsp.console.explorer.disable"
+                popup="true"
+                icon="AllIcons.Actions.Cancel">
+            <action
+                    id="lsp.console.explorer.disable.in.all.projects"
+                    class="com.redhat.devtools.lsp4ij.console.explorer.actions.DisableServerAction$InAllProjects"/>
+            <action
+                    id="lsp.console.explorer.disable.in.this.project"
+                    class="com.redhat.devtools.lsp4ij.console.explorer.actions.DisableServerAction$InThisProject"/>
+        </group>
         <action
                 id="lsp.console.explorer.copy.command"
                 class="com.redhat.devtools.lsp4ij.console.explorer.actions.CopyStartServerCommandAction"
@@ -1309,6 +1378,15 @@
         <fileEditorProvider
                 id="lsp.disassembly"
                 implementation="com.redhat.devtools.lsp4ij.dap.disassembly.DisassemblyFileEditorProvider"/>
+
+        <!-- Memory view (#2112) -->
+        <fileType
+                name="DAP Memory"
+                fieldName="INSTANCE"
+                implementationClass="com.redhat.devtools.lsp4ij.dap.memory.DAPMemoryFileType"/>
+        <fileEditorProvider
+                id="lsp.dap.memory"
+                implementation="com.redhat.devtools.lsp4ij.dap.memory.DAPMemoryFileEditorProvider"/>
         <lang.fileViewProviderFactory
                 language="Disassembly"
                 implementationClass="com.redhat.devtools.lsp4ij.dap.disassembly.psi.DisassemblyFileViewProviderFactory"/>
@@ -1334,6 +1412,12 @@
                 class="com.redhat.devtools.lsp4ij.dap.client.variables.DAPHexadecimalValuesAction"
                 text="Show Values as Hexadecimal"
                 description="Ask the DAP server for numbers in hexadecimal">
+            <add-to-group group-id="XDebugger.ValueGroup" anchor="last"/>
+        </action>
+        <action id="DAP.ViewMemory"
+                class="com.redhat.devtools.lsp4ij.dap.memory.DAPViewMemoryAction"
+                text="View Memory"
+                description="Show the memory of this value, as bytes in hexadecimal and in ASCII">
             <add-to-group group-id="XDebugger.ValueGroup" anchor="last"/>
         </action>
         <action id="DAP.BreakOnValueChange"

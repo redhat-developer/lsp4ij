@@ -69,7 +69,13 @@ public class LanguageServerTemplateManager extends ServerTemplateManager<Languag
     @Override
     @Nullable
     public LanguageServerTemplate importServerTemplate(@NotNull VirtualFile templateFolder) throws IOException {
-        return createLsTemplate(templateFolder);
+        LanguageServerTemplate template = createLsTemplate(templateFolder);
+        // A template which needs a newer LSP4IJ, which would misread it, is refused (#2090)
+        String refusal = template != null ? template.checkMinLsp4ijVersion() : null;
+        if (refusal != null) {
+            throw new IOException(refusal);
+        }
+        return template;
     }
 
     /**

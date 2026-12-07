@@ -28,6 +28,7 @@ import com.redhat.devtools.lsp4ij.dap.client.files.DAPFileRegistry;
 import com.redhat.devtools.lsp4ij.dap.client.files.DAPSourceReferencePosition;
 import com.redhat.devtools.lsp4ij.dap.client.files.DeferredLocalFileSourcePosition;
 import com.redhat.devtools.lsp4ij.dap.client.files.LocalSourceFiles;
+import com.redhat.devtools.lsp4ij.dap.client.variables.DAPValue;
 import com.redhat.devtools.lsp4ij.dap.client.variables.DAPValueGroup;
 import com.redhat.devtools.lsp4ij.dap.client.variables.providers.DebugVariableContext;
 import com.redhat.devtools.lsp4ij.dap.disassembly.DisassemblyDeferredSourcePosition;
@@ -41,7 +42,9 @@ import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -63,6 +66,10 @@ public class DAPStackFrame extends XStackFrame {
     private @Nullable DisassemblyDeferredSourcePosition disassemblyInstructionSourcePosition;
     private XDebuggerEvaluator evaluator;
     private volatile @Nullable CompletableFuture<DebugVariableContext> variablesContext;
+    // The lazy variables whose value the user asked for in this stop, which show their value again when the variables
+    // are listed again, as IntelliJ does after "Set Value...": the value of a lazy variable is asked for only once the
+    // user asked for it, and a frame belongs to one stop
+    private final Set<DAPValue.LazyVariableKey> shownLazyVariables = ConcurrentHashMap.newKeySet();
 
     public DAPStackFrame(@NotNull DAPClient client,
                          @NotNull StackFrame stackFrame) {
@@ -293,7 +300,7 @@ public class DAPStackFrame extends XStackFrame {
      * @param stackFrame the DAP stack frame.
      * @return the function name and the source of the DAP stack frame.
      */
-    static @NotNull Object getEqualityObject(@NotNull StackFrame stackFrame) {
+    public static @NotNull Object getEqualityObject(@NotNull StackFrame stackFrame) {
         Source source = stackFrame.getSource();
         String sourceKey = null;
         if (source != null) {
@@ -325,6 +332,26 @@ public class DAPStackFrame extends XStackFrame {
      */
     public int getExecutionEpoch() {
         return executionEpoch;
+    }
+
+    /**
+     * Remembers that the user asked for the value of the given lazy variable in this stop, so that it is shown when the
+     * variables are listed again.
+     *
+     * @param lazyVariable what tells the lazy variable when it is listed again.
+     */
+    public void setShownLazyVariable(@NotNull DAPValue.LazyVariableKey lazyVariable) {
+        shownLazyVariables.add(lazyVariable);
+    }
+
+    /**
+     * Returns true if the user asked for the value of the given lazy variable in this stop, and false otherwise.
+     *
+     * @param lazyVariable what tells the lazy variable when it is listed again.
+     * @return true if the user asked for the value of the given lazy variable in this stop, and false otherwise.
+     */
+    public boolean isShownLazyVariable(@NotNull DAPValue.LazyVariableKey lazyVariable) {
+        return shownLazyVariables.contains(lazyVariable);
     }
 
     /**

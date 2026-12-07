@@ -2,7 +2,7 @@
   "id": "stylelint-lsp",
   "name": "Stylelint Language Server",
   "programArgs": {
-    "windows": "cmd /C stylelint-lsp.cmd --stdio",
+    "windows": "stylelint-lsp.cmd --stdio",
     "default": "stylelint-lsp --stdio"
   },
  "expandConfiguration": false,

@@ -20,15 +20,23 @@ import com.intellij.openapi.project.ProjectManager;
 import com.intellij.openapi.util.SystemInfo;
 import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.util.EnvironmentUtil;
+import com.redhat.devtools.lsp4ij.LanguageServerBundle;
+import com.redhat.devtools.lsp4ij.server.CannotStartProcessException;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.Function;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * Command utilities.
@@ -37,6 +45,10 @@ public class CommandUtils {
 
     // The executable extensions of Windows when the environment has no PATHEXT
     private static final String WINDOWS_DEFAULT_PATHEXT = ".COM;.EXE;.BAT;.CMD";
+
+    // An input of the command, which the user or the installer of the language server fills in (#2368)
+    private static final String INPUT_PREFIX = "${input:";
+    private static final Pattern INPUT_REFERENCE = Pattern.compile("\\$\\{input:([^}]*)}");
 
     /**
      * Returns the commands to execute with {@link Process} from the given commandline.
@@ -212,7 +224,8 @@ public class CommandUtils {
      * Returns the variable of the environment. Windows ignores the case of its name, and the environment of a
      * {@link ProcessBuilder} keeps the case that the name has, such as {@code Path}.
      */
-    static @Nullable String getVariable(@NotNull Map<String, String> environment, @NotNull String name) {
+    @ApiStatus.Internal
+    public static @Nullable String getVariable(@NotNull Map<String, String> environment, @NotNull String name) {
         String value = environment.get(name);
         if (value != null || !SystemInfo.isWindows) {
             return value;
@@ -241,14 +254,10 @@ public class CommandUtils {
     static @Nullable File findInWindowsPath(@NotNull String executable,
                                             @NotNull String path,
                                             @Nullable String pathExt) {
-        List<String> extensions = StringUtil.split(pathExt != null ? pathExt : WINDOWS_DEFAULT_PATHEXT, ";", true, true)
-                .stream()
-                .filter(extension -> extension.startsWith("."))
-                .map(extension -> extension.toLowerCase(Locale.ROOT))
-                .toList();
-        if (extensions.stream().anyMatch(extension -> StringUtil.endsWithIgnoreCase(executable, extension))) {
+        if (hasWindowsExecutableExtension(executable, pathExt)) {
             return findInPath(executable, path);
         }
+        List<String> extensions = getWindowsExecutableExtensions(pathExt);
         return PathEnvironmentVariableUtil.getPathDirs(path).stream()
                 .map(File::new)
                 .filter(File::isAbsolute)
@@ -256,6 +265,31 @@ public class CommandUtils {
                 .filter(File::isFile)
                 .findFirst()
                 .orElse(null);
+    }
+
+    /**
+     * Returns true if the name of the executable ends with one of the executable extensions of Windows, as
+     * {@code node.exe} or {@code npx.cmd}.
+     *
+     * @param executable the name of the executable.
+     * @param pathExt    the PATHEXT of the environment, or null for the default executable extensions of Windows.
+     * @return true if the name ends with one of the executable extensions and false otherwise.
+     */
+    static boolean hasWindowsExecutableExtension(@NotNull String executable, @Nullable String pathExt) {
+        return getWindowsExecutableExtensions(pathExt).stream()
+                .anyMatch(extension -> StringUtil.endsWithIgnoreCase(executable, extension));
+    }
+
+    /**
+     * Returns the executable extensions of Windows, in lower case, in the order of the given PATHEXT, or the default
+     * ones without it.
+     */
+    private static @NotNull List<String> getWindowsExecutableExtensions(@Nullable String pathExt) {
+        return StringUtil.split(pathExt != null ? pathExt : WINDOWS_DEFAULT_PATHEXT, ";", true, true)
+                .stream()
+                .filter(extension -> extension.startsWith("."))
+                .map(extension -> extension.toLowerCase(Locale.ROOT))
+                .toList();
     }
 
     /**
@@ -287,6 +321,172 @@ public class CommandUtils {
     public static String resolveCommandLine(@NotNull String commandLine, @Nullable Project project) {
         var nonNullProject = project!= null ? project : ProjectManager.getInstance().getDefaultProject();
         return ProgramParametersUtil.expandPathAndMacros(commandLine, null, nonNullProject);
+    }
+
+    /**
+     * Returns the ids of the inputs which the given command takes as {@code ${input:id}}, each once, in the order in
+     * which the command first takes them.
+     *
+     * @param commandLine the command line.
+     * @return the ids of the inputs which the command takes, empty if it takes none.
+     */
+    public static @NotNull Set<String> getInputReferences(@NotNull String commandLine) {
+        return INPUT_REFERENCE.matcher(commandLine).results()
+                .map(reference -> reference.group(1))
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+    }
+
+    /**
+     * Returns the command line with each {@code ${input:id}} replaced with the value of its input, before the macros
+     * of the command are expanded, so that a value can have macros such as {@code $USER_HOME$}. An argument which
+     * takes an optional input that is empty is left out entirely, as {@code --definitions=${input:definitions}}: the
+     * arguments are told apart as {@link #createCommands(String)} does, at the spaces outside double quotes, and an
+     * argument in double quotes is left out with its quotes. A command without inputs is returned as it is.
+     *
+     * @param commandLine the command line.
+     * @param inputs      the inputs of the language server.
+     * @param values      the values of the inputs, by their id.
+     * @return the command line with its inputs replaced.
+     * @throws CannotStartProcessException if the command takes an input which the language server doesn't have, or a
+     *                                     required input which is empty: the language server can't start then.
+     */
+    public static @NotNull String resolveInputs(@NotNull String commandLine,
+                                                @NotNull List<UserDefinedInput> inputs,
+                                                @NotNull Map<String, String> values) throws CannotStartProcessException {
+        if (!commandLine.contains(INPUT_PREFIX)) {
+            return commandLine;
+        }
+        Map<String, UserDefinedInput> inputsById = byId(inputs);
+        for (String id : getInputReferences(commandLine)) {
+            UserDefinedInput input = inputsById.get(id);
+            if (input == null) {
+                throw new CannotStartProcessException(LanguageServerBundle.message("language.server.input.undeclared",
+                        UserDefinedInput.reference(id)));
+            }
+            if (!input.optional() && isEmptyInputValue(values.get(id))) {
+                throw new CannotStartProcessException(LanguageServerBundle.message(input.filledByInstaller()
+                        ? "language.server.input.empty.installer"
+                        : "language.server.input.empty", input.description()));
+            }
+        }
+        return withInputs(commandLine, inputsById, values);
+    }
+
+    /**
+     * Returns the command line with its inputs replaced, as {@link #resolveInputs(String, List, Map)} does, but
+     * without refusing any: an input which the language server doesn't have, or a required input which is empty,
+     * stays as {@code ${input:id}}, as the preview of the command shows it while the user fills the inputs in.
+     *
+     * @param commandLine the command line.
+     * @param inputs      the inputs of the language server.
+     * @param values      the values of the inputs, by their id.
+     * @return the command line with the inputs which have a value replaced.
+     */
+    public static @NotNull String withInputs(@NotNull String commandLine,
+                                             @NotNull List<UserDefinedInput> inputs,
+                                             @NotNull Map<String, String> values) {
+        if (!commandLine.contains(INPUT_PREFIX)) {
+            return commandLine;
+        }
+        return withInputs(commandLine, byId(inputs), values);
+    }
+
+    /**
+     * Returns true if the given value of an input counts as empty: none, or only spaces.
+     *
+     * @param value the value of an input, or null if it has none.
+     * @return true if the value counts as empty.
+     */
+    public static boolean isEmptyInputValue(@Nullable String value) {
+        return value == null || value.isBlank();
+    }
+
+    private static @NotNull Map<String, UserDefinedInput> byId(@NotNull List<UserDefinedInput> inputs) {
+        // The first of two inputs with the same id, as a template keeps it
+        return inputs.stream().collect(Collectors.toMap(UserDefinedInput::id, Function.identity(), (first, second) -> first));
+    }
+
+    private static @NotNull String withInputs(@NotNull String commandLine,
+                                              @NotNull Map<String, UserDefinedInput> inputsById,
+                                              @NotNull Map<String, String> values) {
+        List<Argument> arguments = splitArguments(commandLine);
+        StringBuilder resolved = new StringBuilder();
+        int previousEnd = 0;
+        boolean kept = false;
+        for (Argument argument : arguments) {
+            // An argument which is left out takes the spaces before it along, and the first argument which is kept has
+            // the spaces before the first argument of the command, so that the command keeps its spacing
+            String spaces = kept
+                    ? commandLine.substring(previousEnd, argument.start())
+                    : commandLine.substring(0, arguments.get(0).start());
+            previousEnd = argument.end();
+            String replaced = replaceInputs(commandLine.substring(argument.start(), argument.end()), inputsById, values);
+            if (replaced != null) {
+                resolved.append(spaces).append(replaced);
+                kept = true;
+            }
+        }
+        return resolved.append(commandLine.substring(previousEnd)).toString();
+    }
+
+    /**
+     * Returns the argument with each {@code ${input:id}} replaced with the value of its input, or null if the argument
+     * takes an optional input which is empty, and so is left out. An input which the language server doesn't have, or
+     * a required input which is empty, stays as it is written.
+     */
+    private static @Nullable String replaceInputs(@NotNull String argument,
+                                                  @NotNull Map<String, UserDefinedInput> inputsById,
+                                                  @NotNull Map<String, String> values) {
+        if (!argument.contains(INPUT_PREFIX)) {
+            return argument;
+        }
+        boolean leftOut = INPUT_REFERENCE.matcher(argument).results().anyMatch(reference -> {
+            UserDefinedInput input = inputsById.get(reference.group(1));
+            return input != null && input.optional() && isEmptyInputValue(values.get(input.id()));
+        });
+        if (leftOut) {
+            return null;
+        }
+        return INPUT_REFERENCE.matcher(argument).replaceAll(reference -> {
+            String value = inputsById.containsKey(reference.group(1)) ? values.get(reference.group(1)) : null;
+            return Matcher.quoteReplacement(isEmptyInputValue(value) ? reference.group() : value);
+        });
+    }
+
+    /**
+     * Where an argument of a command line starts and ends.
+     */
+    private record Argument(int start, int end) {
+    }
+
+    /**
+     * Returns where each argument of the command line starts and ends, as {@link #createCommands(String)} tells them
+     * apart: at the spaces outside double quotes, which stay in the argument here.
+     */
+    private static @NotNull List<Argument> splitArguments(@NotNull String commandLine) {
+        List<Argument> arguments = new ArrayList<>();
+        boolean inString = false;
+        int start = -1;
+        for (int i = 0; i < commandLine.length(); i++) {
+            char c = commandLine.charAt(i);
+            if (c == ' ' && !inString) {
+                if (start != -1) {
+                    arguments.add(new Argument(start, i));
+                    start = -1;
+                }
+            } else {
+                if (start == -1) {
+                    start = i;
+                }
+                if (c == '"') {
+                    inString = !inString;
+                }
+            }
+        }
+        if (start != -1) {
+            arguments.add(new Argument(start, commandLine.length()));
+        }
+        return arguments;
     }
 
     /**

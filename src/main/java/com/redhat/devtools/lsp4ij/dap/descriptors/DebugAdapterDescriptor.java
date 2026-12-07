@@ -258,6 +258,13 @@ public abstract class DebugAdapterDescriptor implements DebuggableFile {
         args.setColumnsStartAt1(true);
         args.setSupportsStartDebuggingRequest(true);
         args.setSupportsRunInTerminalRequest(true);
+        // A variable or an evaluated expression may have a memory reference, which the Memory view opens, and the
+        // debug adapter may say which memory changed (#2112)
+        args.setSupportsMemoryReferences(true);
+        args.setSupportsMemoryEvent(true);
+        // The arguments of a runInTerminal request which says argsCanBeInterpretedByShell go to the shell of the
+        // terminal as they are, unquoted, so that it interprets them (RunInTerminalService.isArgsInterpretedByShell)
+        args.setSupportsArgsCanBeInterpretedByShell(true);
         args.setSupportsInvalidatedEvent(true);
         // The debug console decodes the ANSI escape sequences of the output (DAPOutputDecoder)
         args.setSupportsANSIStyling(true);

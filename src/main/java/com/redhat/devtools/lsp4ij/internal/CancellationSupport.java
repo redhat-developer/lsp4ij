@@ -12,6 +12,7 @@ package com.redhat.devtools.lsp4ij.internal;
 
 import com.intellij.icons.AllIcons;
 import com.intellij.notification.Notification;
+import com.intellij.notification.NotificationListener;
 import com.intellij.notification.NotificationType;
 import com.intellij.notification.Notifications;
 import com.intellij.openapi.progress.ProcessCanceledException;
@@ -26,6 +27,7 @@ import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServerItem;
 import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
 import com.redhat.devtools.lsp4ij.ServerMessageHandler;
+import com.redhat.devtools.lsp4ij.installation.StartCheckFailedException;
 import com.redhat.devtools.lsp4ij.settings.ErrorReportingKind;
 import com.redhat.devtools.lsp4ij.settings.ProjectLanguageServerSettings;
 import com.redhat.devtools.lsp4ij.settings.actions.DisableLanguageServerErrorAction;
@@ -43,6 +45,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.*;
 import java.util.function.BiFunction;
 
@@ -196,6 +199,22 @@ public class CancellationSupport implements CancelChecker {
         };
     }
 
+    /**
+     * Reports the given error of a language server as the errors of its requests are reported, as its client features
+     * say: in a notification by default. A cancelled request, or one whose content changed, isn't reported.
+     *
+     * @param languageServer the language server which answered with the error.
+     * @param featureName    the LSP request (ex: workspace/willRenameFiles).
+     * @param error          the error.
+     */
+    public static void reportLanguageServerError(@NotNull LanguageServerItem languageServer,
+                                                 @Nullable String featureName,
+                                                 @NotNull ResponseErrorException error) {
+        if (!isRequestCancelled(error) && !isContentModified(error)) {
+            handleLanguageServerError(languageServer, featureName, error);
+        }
+    }
+
     private static void handleLanguageServerError(@NotNull LanguageServerItem languageServer,
                                                   @Nullable String featureName,
                                                   @NotNull ResponseErrorException error) {
@@ -212,6 +231,19 @@ public class CancellationSupport implements CancelChecker {
                 // Do nothing
             }
         }
+    }
+
+    /**
+     * Returns the content of the notification which shows the given error of a start of a language server: its
+     * message, or what the installer checks before the start says (#2502), so that a start which fails again with the
+     * same error doesn't show it anew.
+     *
+     * @param error the error of the start.
+     * @return the content of the notification.
+     */
+    @ApiStatus.Internal
+    public static @Nullable String getNotificationContent(@NotNull Throwable error) {
+        return error instanceof StartCheckFailedException failed ? failed.getFailure().toHtml() : error.getMessage();
     }
 
     @ApiStatus.Internal
@@ -236,12 +268,12 @@ public class CancellationSupport implements CancelChecker {
                                                       @NotNull String groupId) {
         var languageServerDefinition = languageServer.getServerDefinition();
         var project = languageServer.getProject();
-        String content = error.getMessage();
         Notification notification = new Notification(groupId,
                 getLanguageServerName(languageServer),
-                content,
+                Objects.requireNonNullElse(getNotificationContent(error), ""),
                 NotificationType.ERROR);
         notification.setSubtitle(subtitle);
+        addStartCheckActions(notification, error);
         notification.addAction(new ShowErrorLogAction(languageServer));
         notification.addAction(new DisableLanguageServerErrorAction(notification, languageServerDefinition, project));
         notification.addAction(new ReportErrorInLogAction(notification, languageServerDefinition, project));
@@ -266,14 +298,28 @@ public class CancellationSupport implements CancelChecker {
                                                         int failedStarts) {
         Notification notification = new Notification(LSPNotificationConstants.LANGUAGE_SERVER_STARTUP_ERRORS_ID,
                 getLanguageServerName(languageServer),
-                error.getMessage(),
+                Objects.requireNonNullElse(getNotificationContent(error), ""),
                 NotificationType.ERROR);
         notification.setSubtitle(LanguageServerBundle.message("language.server.disabled.after.failed.starts", failedStarts));
+        // The action which fixes what the installer checks before the start, as setting a version of the runtime,
+        // comes before the one which starts the language server again
+        addStartCheckActions(notification, error);
         notification.addAction(new EnableAndStartLanguageServerAction(languageServer));
         notification.addAction(new ShowErrorLogAction(languageServer));
         notification.setIcon(AllIcons.General.Error);
         Notifications.Bus.notify(notification, languageServer.getProject());
         return notification;
+    }
+
+    /**
+     * Gives the given notification of the given error of a start the actions of what the installer checks before the
+     * start, which fix it, as one which sets a version of the runtime for the project, and opens its links (#2502).
+     */
+    private static void addStartCheckActions(@NotNull Notification notification, @NotNull Exception error) {
+        if (error instanceof StartCheckFailedException failed) {
+            notification.setListener(NotificationListener.URL_OPENING_LISTENER);
+            failed.getFailure().actions().forEach(notification::addAction);
+        }
     }
 
     /**

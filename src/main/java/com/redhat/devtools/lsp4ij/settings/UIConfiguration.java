@@ -29,6 +29,7 @@ public class UIConfiguration {
 
     // Configuration tab configuration
     private boolean showServerConfiguration;
+    private boolean showProjectConfiguration;
     private boolean showServerInitializationOptions;
     private boolean showServerExperimental;
     private boolean showClientConfiguration;
@@ -113,6 +114,26 @@ public class UIConfiguration {
      */
     public void setShowServerConfiguration(boolean showServerConfiguration) {
         this.showServerConfiguration = showServerConfiguration;
+    }
+
+    /**
+     * Returns whether the server configuration section also lets the user edit the configuration of the project,
+     * which is merged over the configuration of all projects.
+     *
+     * @return true if the configuration of the project is shown, false otherwise
+     */
+    public boolean isShowProjectConfiguration() {
+        return showProjectConfiguration;
+    }
+
+    /**
+     * Sets whether the server configuration section also lets the user edit the configuration of the project, which
+     * is merged over the configuration of all projects. It has no effect when the server configuration is not shown.
+     *
+     * @param showProjectConfiguration true to show the configuration of the project, false to hide it
+     */
+    public void setShowProjectConfiguration(boolean showProjectConfiguration) {
+        this.showProjectConfiguration = showProjectConfiguration;
     }
 
     /**

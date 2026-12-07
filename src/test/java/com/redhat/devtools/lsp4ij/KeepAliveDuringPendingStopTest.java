@@ -38,6 +38,7 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Once its last document has disconnected, a language server is stopped after lastDocumentDisconnectedTimeout,
@@ -589,9 +590,14 @@ public class KeepAliveDuringPendingStopTest extends UsefulTestCase {
             definition.statusChanges.clear();
             restarted = wrapper.getInitializedServer();
             assertTrue("Expected reconnection in progress", reconnectionsCount(wrapper) > 0);
+            // The restart disconnects the open document before it connects it again: until then, the open document
+            // keeps the server alive, and the stop that fires isn't asked for at all, as on a slow machine
+            PlatformTestUtil.waitWithEventsDispatching("the restart must disconnect the open document",
+                    () -> wrapper.getOpenedDocuments().isEmpty(), 10);
 
             startStopTimer(wrapper);
             assertNotNull(wrapper.getPendingStopAt());
+            long stopTimer = stopTimerGeneration(wrapper);
 
             clock.advanceBy(Duration.ofSeconds(PENDING_STOP_SECONDS));
             stopAlarm(wrapper).drainRequestsInTest();
@@ -599,7 +605,11 @@ public class KeepAliveDuringPendingStopTest extends UsefulTestCase {
             assertNull(wrapper.getPendingStopAt());
             assertFalse(restarted.isDone());
             assertFalse(definition.statusChanges.contains(ServerStatus.stopping));
-            assertTrue(idleStopAskedWhileReconnecting(wrapper));
+            // Failed once on IntelliJ IDEA 2026.3.1, with nothing to tell why: either something kept the server alive as
+            // the stop fired, or something cancelled the stop before it fired, as a connecting document or a lease does
+            assertTrue("the stop must be held off for the reconnection, but " + whatKeepsTheServerAlive(wrapper)
+                            + (stopTimerGeneration(wrapper) != stopTimer ? ", and the stop was cancelled before it fired" : ""),
+                    idleStopAskedWhileReconnecting(wrapper));
         } finally {
             initialize.complete(null);
         }
@@ -700,6 +710,15 @@ public class KeepAliveDuringPendingStopTest extends UsefulTestCase {
         var field = LanguageServerWrapper.class.getDeclaredField("reconnections");
         field.setAccessible(true);
         return field.getInt(wrapper);
+    }
+
+    // What keeps the language server alive, as LanguageServerWrapper.keepAlive() decides
+    private static String whatKeepsTheServerAlive(LanguageServerWrapper wrapper) throws ReflectiveOperationException {
+        var field = LanguageServerWrapper.class.getDeclaredField("keepAliveCounter");
+        field.setAccessible(true);
+        return "opened documents " + wrapper.getOpenedDocuments().stream().map(document -> document.getFile().getName()).toList()
+                + ", leases " + ((AtomicInteger) field.get(wrapper)).get()
+                + ", keepServerAlive() " + wrapper.getClientFeatures().keepServerAlive();
     }
 
     private static boolean idleStopAskedWhileReconnecting(LanguageServerWrapper wrapper) throws ReflectiveOperationException {
