@@ -28,8 +28,8 @@ public final class LogRecorder implements AutoCloseable {
     private static final String CATEGORY = "com.redhat.devtools.lsp4ij.installation";
 
     // Held, so that the level set on it stays
-    private final @NotNull Logger logger = Logger.getLogger(CATEGORY);
-    private final Level level = logger.getLevel();
+    private final @NotNull Logger logger;
+    private final Level level;
     private final @NotNull List<String> lines = new CopyOnWriteArrayList<>();
     private final @NotNull Handler handler = new Handler() {
         @Override
@@ -52,6 +52,16 @@ public final class LogRecorder implements AutoCloseable {
     };
 
     public LogRecorder() {
+        this(CATEGORY);
+    }
+
+    /**
+     * Records what LSP4IJ logs in the given category, as {@code com.redhat.devtools.lsp4ij.server}, and its
+     * subcategories.
+     */
+    public LogRecorder(@NotNull String category) {
+        logger = Logger.getLogger(category);
+        level = logger.getLevel();
         logger.setLevel(Level.ALL);
         logger.addHandler(handler);
     }
