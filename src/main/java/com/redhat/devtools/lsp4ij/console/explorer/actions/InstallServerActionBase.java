@@ -110,7 +110,8 @@ public abstract class InstallServerActionBase extends AnAction implements DumbAw
         }
         ServerInstallationContext invocationContext = new ServerInstallationContext()
                 .setForceInstall(context.isForceInstall())
-                .setStartServerAfterInstallation(context.isStartServerAfterInstallation());
+                .setStartServerAfterInstallation(context.isStartServerAfterInstallation())
+                .setUserInitiated(true);
         if (feedbackHandler != null) {
             invocationContext.setNotificationListener(notification -> feedbackHandler.accept(anActionEvent, notification));
         }

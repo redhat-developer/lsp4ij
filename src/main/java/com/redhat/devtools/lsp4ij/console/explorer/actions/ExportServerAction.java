@@ -31,6 +31,8 @@ import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.TestOnly;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import javax.swing.Icon;
 import java.io.IOException;
@@ -173,7 +175,7 @@ public class ExportServerAction extends AnAction implements DumbAware {
             }
             Notification notification = exportToZipWithNotification(exportZip, exportable);
             if (notification.getType() == NotificationType.ERROR && !existedBefore) {
-                deleteEmptyExportFile(exportZip);
+                deleteCreatedExportFileOnFailure(exportZip);
             }
             notifyResult(e, project, notification);
         }
@@ -188,17 +190,16 @@ public class ExportServerAction extends AnAction implements DumbAware {
         }
     }
 
-    private static void deleteEmptyExportFile(@NotNull VirtualFile exportZip) {
-        if (exportZip.getLength() != 0) {
-            return;
-        }
+    private static final Logger LOGGER = LoggerFactory.getLogger(ExportServerAction.class);
+
+    private static void deleteCreatedExportFileOnFailure(@NotNull VirtualFile exportZip) {
         com.intellij.openapi.application.ApplicationManager.getApplication().runWriteAction(() -> {
             try {
-                if (exportZip.exists() && exportZip.getLength() == 0) {
+                if (exportZip.exists()) {
                     exportZip.delete(ExportServerAction.class);
                 }
-            } catch (IOException ignored) {
-                // Best-effort cleanup of empty placeholder zip
+            } catch (IOException ex) {
+                LOGGER.warn("Failed to delete incomplete export file '{}'", exportZip.getPath(), ex);
             }
         });
     }

@@ -42,6 +42,7 @@ import com.redhat.devtools.lsp4ij.launching.ui.UICommandLineUpdater;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinitionListener;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerFileAssociation;
+import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedInput;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
 import com.redhat.devtools.lsp4ij.settings.LanguageServerEnablement.Scope;
@@ -55,6 +56,7 @@ import org.jetbrains.annotations.TestOnly;
 
 import javax.swing.*;
 import java.awt.FlowLayout;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -88,6 +90,10 @@ public class LanguageServerView implements Disposable {
     private final Set<JComponent> validatedComponents = new LinkedHashSet<>();
     private boolean suppressValidation;
     private boolean disposed;
+    private boolean hasInstallerSyncBaseline;
+    private @Nullable String syncedCommandLine;
+    private @Nullable UserDefinedTransport syncedTransport;
+    private @NotNull Map<String, String> syncedInputValues = Collections.emptyMap();
 
     public LanguageServerView(@NotNull LanguageServerDefinition languageServerDefinition,
                               @Nullable LanguageServerNameProvider languageServerNameProvider,
@@ -301,10 +307,94 @@ public class LanguageServerView implements Disposable {
         suppressValidation = true;
         try {
             resetFields();
+            recordSyncedInstallerBaseline();
         } finally {
             suppressValidation = false;
         }
         updateValidation();
+    }
+
+    private void recordSyncedInstallerBaseline() {
+        if (!(languageServerDefinition instanceof UserDefinedLanguageServerDefinition)) {
+            return;
+        }
+        this.syncedCommandLine = normalizeNullable(this.getCommandLine());
+        this.syncedTransport = this.getTransport();
+        this.syncedInputValues = new LinkedHashMap<>(this.getInputValues());
+        this.hasInstallerSyncBaseline = true;
+    }
+
+    /**
+     * Selectively updates the command line, transport, and command input values from persisted settings
+     * after an installer run, preserving any user edits made in unrelated fields or modified installer fields.
+     */
+    @ApiStatus.Internal
+    public void syncInstallerUpdates() {
+        if (disposed || !(languageServerDefinition instanceof UserDefinedLanguageServerDefinition userDef)) {
+            return;
+        }
+        UserDefinedLanguageServerSettings.UserDefinedLanguageServerItemSettings userSettings =
+                UserDefinedLanguageServerSettings.getInstance().getUserDefinedLanguageServerSettings(userDef.getId());
+        String newCommandLine = userSettings != null ? userSettings.getCommandLine() : userDef.getCommandLine();
+        UserDefinedTransport newTransport = userSettings != null ? userSettings.getTransport() : userDef.getTransport();
+        List<UserDefinedInput> newInputs = userSettings != null
+                ? UserDefinedInputSettings.toInputs(userSettings.getInputs())
+                : userDef.getInputs();
+        Map<String, String> newInputValues = userSettings != null
+                ? userSettings.getInputValues()
+                : userDef.getInputValues();
+
+        suppressValidation = true;
+        try {
+            if (!hasInstallerSyncBaseline) {
+                recordSyncedInstallerBaseline();
+            }
+
+            if (isEquals(this.getCommandLine(), syncedCommandLine) && !isEquals(this.getCommandLine(), newCommandLine)) {
+                this.setCommandLine(newCommandLine);
+            }
+            syncedCommandLine = normalizeNullable(newCommandLine);
+
+            if (Objects.equals(this.getTransport(), syncedTransport) && !Objects.equals(this.getTransport(), newTransport)) {
+                this.setTransport(newTransport);
+            }
+            syncedTransport = newTransport;
+
+            Map<String, String> currentInputValues = this.getInputValues();
+            Map<String, String> mergedInputValues = new LinkedHashMap<>(currentInputValues);
+            Set<String> allInputKeys = new LinkedHashSet<>();
+            allInputKeys.addAll(currentInputValues.keySet());
+            allInputKeys.addAll(syncedInputValues.keySet());
+            allInputKeys.addAll(newInputValues.keySet());
+            for (String key : allInputKeys) {
+                String currentValue = normalizeNullable(currentInputValues.get(key));
+                String syncedValue = normalizeNullable(syncedInputValues.get(key));
+                if (Objects.equals(currentValue, syncedValue)) {
+                    if (newInputValues.containsKey(key)) {
+                        mergedInputValues.put(key, newInputValues.get(key));
+                    } else {
+                        mergedInputValues.remove(key);
+                    }
+                }
+            }
+            if (!Objects.equals(languageServerPanel.getInputs(), newInputs)
+                    || !Objects.equals(currentInputValues, mergedInputValues)) {
+                languageServerPanel.setInputs(newInputs, mergedInputValues);
+            }
+            syncedInputValues = new LinkedHashMap<>(newInputValues);
+        } finally {
+            suppressValidation = false;
+        }
+        updateValidation();
+    }
+
+    private static @NotNull String normalizeNullable(@Nullable String value) {
+        return value != null ? value : "";
+    }
+
+    @TestOnly
+    void setInputsAndValues(@NotNull List<UserDefinedInput> inputs, @NotNull Map<String, String> values) {
+        languageServerPanel.setInputs(inputs, values);
     }
 
     private void resetFields() {
@@ -571,6 +661,7 @@ public class LanguageServerView implements Disposable {
                 applyEnablement(true, enabledInAllProjects, enabledInThisProject);
             }
         }
+        recordSyncedInstallerBaseline();
     }
 
     /**

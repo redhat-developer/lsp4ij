@@ -20,7 +20,9 @@ import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.NlsContexts;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.TestOnly;
 
 import javax.swing.*;
 
@@ -91,6 +93,18 @@ public class LanguageServerConfigurable extends NamedConfigurable<LanguageServer
         if (myView != null) {
             myView.apply();
         }
+    }
+
+    @ApiStatus.Internal
+    public void syncInstallerUpdates() {
+        if (myView != null) {
+            myView.syncInstallerUpdates();
+        }
+    }
+
+    @TestOnly
+    @Nullable LanguageServerView getView() {
+        return myView;
     }
 
     @Override

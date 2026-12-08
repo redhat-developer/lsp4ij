@@ -10,6 +10,9 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.installation;
 
+import com.intellij.notification.Notification;
+import com.intellij.notification.NotificationType;
+import com.intellij.notification.Notifications;
 import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.progress.Task;
@@ -17,6 +20,7 @@ import com.intellij.openapi.progress.util.ProgressIndicatorUtils;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Disposer;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
+import com.redhat.devtools.lsp4ij.ServerMessageHandler;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
 import com.redhat.devtools.lsp4ij.internal.CancellationSupport;
 import org.jetbrains.annotations.ApiStatus;
@@ -147,6 +151,9 @@ public abstract class ServerInstallerBase implements ServerInstaller {
             // Server is already installed, return completed future. Not for a reinstall, nor while an installation is
             // in progress: an installation which a reset withdrew at its end may have said installed since the reset,
             // as the next one, which a reinstall started, waits for it to end
+            if (context.isUserInitiated() && shouldNotifyAlreadyInstalled()) {
+                notifyAlreadyInstalled(context);
+            }
             return INSTALLED_FUTURE;
         }
         // Which gets the installation, or sets a new one, under the monitor of this installer, before its task: an
@@ -203,6 +210,9 @@ public abstract class ServerInstallerBase implements ServerInstaller {
             if (!context.isForceInstall()) {
                 // Checking if the server is installed
                 if (checkServerInstalled(indicator)) {
+                    if (context.isUserInitiated() && shouldNotifyAlreadyInstalled()) {
+                        notifyAlreadyInstalled(context);
+                    }
                     markAsInstalled(context, installFuture);
                     return;
                 }
@@ -490,12 +500,56 @@ public abstract class ServerInstallerBase implements ServerInstaller {
             // A reset came at its end: the next installation says whether the server is installed
             return;
         }
-        updateStatus(ServerInstallationStatus.INSTALLED);
-        var afterCode = getAfterCode(context);
-        if (afterCode != null) {
-            afterCode.run();
+        ServerInstallationStatus finalStatus = getFinalInstallationStatus();
+        updateStatus(finalStatus);
+        if (finalStatus == ServerInstallationStatus.INSTALLED) {
+            var afterCode = getAfterCode(context);
+            if (afterCode != null) {
+                afterCode.run();
+            }
         }
         installFuture.complete(status);
+    }
+
+    /**
+     * Returns the status to record when an installation flow finishes normally.
+     */
+    protected @NotNull ServerInstallationStatus getFinalInstallationStatus() {
+        return ServerInstallationStatus.INSTALLED;
+    }
+
+    /**
+     * Returns whether an explicit user check should report that the server is already installed.
+     */
+    protected boolean shouldNotifyAlreadyInstalled() {
+        return true;
+    }
+
+    /**
+     * Returns the optional server name for installation notifications.
+     */
+    protected @Nullable String getServerName() {
+        return null;
+    }
+
+    /**
+     * Notifies the user (and any feedback listener) that an explicit check found the server already installed.
+     */
+    @ApiStatus.Internal
+    protected void notifyAlreadyInstalled(@NotNull ServerInstallationContext context) {
+        String serverName = getServerName();
+        String content = serverName != null && !serverName.isBlank()
+                ? LanguageServerBundle.message("server.installer.already.installed.message.named", serverName)
+                : LanguageServerBundle.message("server.installer.already.installed.message");
+        var notification = new Notification(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID,
+                LanguageServerBundle.message("server.installer.already.installed.title"),
+                content,
+                NotificationType.INFORMATION);
+        Notifications.Bus.notify(notification, getProject());
+        var listener = context.getNotificationListener();
+        if (listener != null) {
+            listener.accept(notification);
+        }
     }
 
     /**

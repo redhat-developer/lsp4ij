@@ -13,6 +13,7 @@
  *******************************************************************************/
 package com.redhat.devtools.lsp4ij.server.definition.launching;
 
+import com.google.gson.JsonParseException;
 import com.google.gson.annotations.SerializedName;
 import com.intellij.openapi.diagnostic.ControlFlowException;
 import com.intellij.openapi.project.Project;
@@ -501,9 +502,12 @@ public class UserDefinedLanguageServerDefinition extends LanguageServerDefinitio
                         if (e instanceof ControlFlowException || e instanceof CancellationException) {
                             throw e;
                         }
-                        LOGGER.warn("Error while parsing JSON installer configuration for the language server '{}'", getId(), e);
+                        String safeError = getSafeInstallerParseErrorMessage(e);
+                        // Do not log or cache raw exception/Gson messages because they may quote raw JSON tokens or secrets.
+                        LOGGER.warn("Error while parsing JSON installer configuration for the language server '{}' ({}): {}",
+                                getId(), e.getClass().getSimpleName(), safeError);
                         serverInstallerDescriptor = null;
-                        serverInstallerDescriptorError = Objects.requireNonNullElse(e.getLocalizedMessage(), e.toString());
+                        serverInstallerDescriptorError = safeError;
                         serverInstallerDescriptorLoaded = true;
                     }
                 } else {
@@ -522,6 +526,12 @@ public class UserDefinedLanguageServerDefinition extends LanguageServerDefinitio
             getServerInstallerDescriptor();
             return serverInstallerDescriptorError;
         }
+    }
+
+    private static @NotNull String getSafeInstallerParseErrorMessage(@NotNull RuntimeException e) {
+        return e instanceof JsonParseException
+                ? "The installer configuration isn't valid JSON."
+                : "The installer configuration has an invalid format or structure.";
     }
 
     @Override

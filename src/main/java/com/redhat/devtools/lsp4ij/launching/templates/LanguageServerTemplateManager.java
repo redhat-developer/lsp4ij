@@ -24,6 +24,7 @@ import com.redhat.devtools.lsp4ij.templates.ServerTemplateManager;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.TestOnly;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -63,6 +64,11 @@ public class LanguageServerTemplateManager extends ServerTemplateManager<Languag
      */
     private LanguageServerTemplateManager() {
         // Loads templates from resources/lsp/templates
+        super(TEMPLATES_DIR);
+    }
+
+    @TestOnly
+    protected LanguageServerTemplateManager(@SuppressWarnings("unused") boolean forTest) {
         super(TEMPLATES_DIR);
     }
 
@@ -215,7 +221,7 @@ public class LanguageServerTemplateManager extends ServerTemplateManager<Languag
                 }
                 exportZip.setBinaryContent(result.getValue());
                 return new ExportResult(result.getKey(), null);
-            } catch (IOException | RuntimeException ex) {
+            } catch (IOException ex) {
                 LOGGER.warn(ex.getLocalizedMessage(), ex);
                 return new ExportResult(0, Objects.requireNonNullElse(ex.getLocalizedMessage(), ex.toString()));
             }

@@ -28,6 +28,7 @@ public class ServerInstallationContext {
     private boolean forceInstall;
     private boolean startServerAfterInstallation;
     private boolean askBeforeGlobalInstall;
+    private boolean userInitiated;
     private @Nullable Consumer<@NotNull Notification> notificationListener;
 
     /**
@@ -126,6 +127,23 @@ public class ServerInstallationContext {
     @ApiStatus.Internal
     public @NotNull ServerInstallationContext setNotificationListener(@Nullable Consumer<@NotNull Notification> notificationListener) {
         this.notificationListener = notificationListener;
+        return this;
+    }
+
+    /**
+     * Returns whether this installation was triggered explicitly by a user action rather than automatic server startup.
+     */
+    @ApiStatus.Internal
+    public boolean isUserInitiated() {
+        return userInitiated;
+    }
+
+    /**
+     * Sets whether this installation was triggered explicitly by a user action.
+     */
+    @ApiStatus.Internal
+    public @NotNull ServerInstallationContext setUserInitiated(boolean userInitiated) {
+        this.userInitiated = userInitiated;
         return this;
     }
 }

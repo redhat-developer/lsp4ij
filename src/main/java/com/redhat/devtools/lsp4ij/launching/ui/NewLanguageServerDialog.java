@@ -72,6 +72,7 @@ public class NewLanguageServerDialog extends DialogWrapper {
     };
     // The help button, which DialogWrapper creates for the help action on the left of the dialog
     private @Nullable JButton helpButton;
+    private @Nullable UserDefinedLanguageServerDefinition createdDefinition;
 
     public NewLanguageServerDialog(@NotNull Project project) {
         super(project);
@@ -334,13 +335,18 @@ public class NewLanguageServerDialog extends DialogWrapper {
     }
 
     public void loadFromTemplate(@NotNull LanguageServerTemplate template) {
+        tryLoadFromTemplate(template);
+    }
+
+    @ApiStatus.Internal
+    public boolean tryLoadFromTemplate(@NotNull LanguageServerTemplate template) {
         // A template which needs a newer LSP4IJ, which would misread it, isn't loaded (#2090)
         String refusal = template.checkMinLsp4ijVersion();
         if (refusal != null) {
             Messages.showErrorDialog(project,
                     refusal,
                     LanguageServerBundle.message("new.server.dialog.template.needs.newer.lsp4ij.title"));
-            return;
+            return false;
         }
         this.currentTemplate = template;
         // Update name
@@ -387,6 +393,17 @@ public class NewLanguageServerDialog extends DialogWrapper {
         this.languageServerPanel.setWorkspaceFolderStrategyConfiguration(template.getWorkspaceFolderConfiguration());
 
         updateHelpButton();
+        return true;
+    }
+
+    @ApiStatus.Internal
+    public void setServerName(@NotNull String serverName) {
+        this.languageServerPanel.getServerName().setText(serverName);
+    }
+
+    @ApiStatus.Internal
+    public @Nullable UserDefinedLanguageServerDefinition getCreatedDefinition() {
+        return createdDefinition;
     }
 
     /**
@@ -477,6 +494,7 @@ public class NewLanguageServerDialog extends DialogWrapper {
         definition.setTransport(this.languageServerPanel.getTransport());
         definition.setInputs(this.languageServerPanel.getInputs());
         definition.setInputValues(this.languageServerPanel.getInputValues());
+        this.createdDefinition = definition;
         LanguageServersRegistry.getInstance().addServerDefinition(project, definition, mappingSettings);
     }
 

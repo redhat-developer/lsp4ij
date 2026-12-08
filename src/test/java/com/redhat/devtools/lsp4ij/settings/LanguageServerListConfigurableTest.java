@@ -21,6 +21,7 @@ import com.intellij.openapi.actionSystem.PlatformDataKeys;
 import com.intellij.openapi.actionSystem.Presentation;
 import com.intellij.openapi.actionSystem.Separator;
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.application.impl.LaterInvocator;
 import com.intellij.openapi.command.WriteCommandAction;
 import com.intellij.openapi.diagnostic.ControlFlowException;
 import com.intellij.openapi.fileChooser.FileChooserDescriptor;
@@ -37,22 +38,29 @@ import com.intellij.openapi.ui.MasterDetailsComponent;
 import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.ui.TestDialog;
 import com.intellij.openapi.ui.TestDialogManager;
+import com.intellij.openapi.ui.popup.Balloon;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.openapi.vfs.VirtualFileWrapper;
 import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess;
+import com.intellij.testFramework.LightVirtualFile;
+import com.intellij.testFramework.LoggedErrorProcessor;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.testFramework.TestActionEvent;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
+import com.intellij.ui.components.ActionLink;
 import com.intellij.ui.components.JBTextField;
 import com.intellij.ui.treeStructure.Tree;
 import com.intellij.util.ui.UIUtil;
 import com.redhat.devtools.lsp4ij.LSPNotificationConstants;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
+import com.redhat.devtools.lsp4ij.LanguageServerManager;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
+import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
 import com.redhat.devtools.lsp4ij.ServerMessageHandler;
+import com.redhat.devtools.lsp4ij.ServerStatus;
 import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures;
 import com.redhat.devtools.lsp4ij.console.explorer.LanguageServerProcessTreeNode;
 import com.redhat.devtools.lsp4ij.console.explorer.actions.CopyStartServerCommandAction;
@@ -66,8 +74,16 @@ import com.redhat.devtools.lsp4ij.installation.ServerInstaller;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerTask;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerManager;
+import com.redhat.devtools.lsp4ij.launching.UserDefinedInputSettings;
+import com.redhat.devtools.lsp4ij.launching.UserDefinedLanguageServerSettings;
+import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateManager;
+import com.redhat.devtools.lsp4ij.launching.ui.NewLanguageServerDialog;
+import com.redhat.devtools.lsp4ij.launching.ui.UICommandLineUpdater;
+import com.redhat.devtools.lsp4ij.mock.MockConnectionProvider;
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServerDefinition;
+import com.redhat.devtools.lsp4ij.server.StreamConnectionProvider;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
+import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedInput;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
 import com.redhat.devtools.lsp4ij.settings.ui.CommandLineWidget;
@@ -76,6 +92,9 @@ import org.jetbrains.annotations.Nullable;
 
 import javax.swing.JButton;
 import javax.swing.JComponent;
+import javax.swing.JEditorPane;
+import javax.swing.JPanel;
+import javax.swing.JRootPane;
 import javax.swing.tree.DefaultMutableTreeNode;
 import javax.swing.tree.DefaultTreeModel;
 import javax.swing.tree.TreePath;
@@ -89,15 +108,21 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.logging.Handler;
+import java.util.logging.LogRecord;
 import java.util.zip.ZipFile;
 
 /**
@@ -210,22 +235,39 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
         assertFalse(update(exportSelected).isEnabled());
         assertTrue(update(exportAll).isEnabled());
 
-        // Built-in only: Export Server disabled, Export All enabled, and action supplier yields 0 exportable entries
+        // Built-in only: Export Server disabled, Export All enabled, and actionPerformed is a no-op
         selectDefinitions(builtIn);
         assertFalse(update(exportSelected).isEnabled());
         assertTrue(update(exportAll).isEnabled());
+        assertEquals(0, notifications.size());
+        perform(exportSelected);
+        assertEquals(0, notifications.size());
         assertExportActionZipEntries(exportSelected, 0, Set.of());
-        assertEquals(NotificationType.ERROR, lastNotification(notifications).getType());
 
-        // Single user-defined: Export Server enabled with singular text and exports via its own supplier
+        // Single user-defined: Export Server enabled with singular text and exports via actionPerformed & supplier
         selectDefinitions(user1);
         Presentation singlePresentation = update(exportSelected);
         assertTrue(singlePresentation.isEnabled());
         assertEquals(LanguageServerBundle.message("action.lsp.console.explorer.export.server.text"),
                 singlePresentation.getText());
-        assertExportActionZipEntries(exportSelected, 1, Set.of("Export User 1/template.json"));
+        Path singleZipPath = Files.createTempFile("lsp4ij-single-action", ".zip");
+        singleZipPath.toFile().deleteOnExit();
+        VfsRootAccess.allowRootAccess(getTestRootDisposable(), singleZipPath.getParent().toAbsolutePath().toString());
+        replaceFileChooserFactory(new FakeChooserConfig() {
+            @Override
+            VirtualFileWrapper save(@NotNull FileSaverDescriptor descriptor) {
+                return new VirtualFileWrapper(singleZipPath.toFile());
+            }
+        });
+        int countBeforeSingle = notifications.size();
+        perform(exportSelected);
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        assertEquals(countBeforeSingle + 1, notifications.size());
         assertEquals(LanguageServerBundle.message("action.lsp.console.explorer.export.servers.notification.message.single"),
                 lastNotification(notifications).getContent());
+        try (ZipFile zipFile = new ZipFile(singleZipPath.toFile())) {
+            assertNotNull(zipFile.getEntry("Export User 1/template.json"));
+        }
 
         // Multiple user-defined: same action instance dynamically switches to plural text and exports both
         selectDefinitions(user1, user2);
@@ -235,8 +277,6 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
                 multiPresentation.getText());
         assertExportActionZipEntries(exportSelected, 2,
                 Set.of("Export User 1/template.json", "Export User 2/template.json"));
-        assertEquals(LanguageServerBundle.message("action.lsp.console.explorer.export.servers.notification.message.multi", 2),
-                lastNotification(notifications).getContent());
 
         // Mixed selection (1 user-defined + 1 built-in): Export Server enabled, built-in excluded
         selectDefinitions(user1, builtIn);
@@ -286,6 +326,11 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
         Path failZipPath = tempDir.resolve("failed-export.zip");
         failZipPath.toFile().deleteOnExit();
 
+        List<String> shownErrorDialogs = new CopyOnWriteArrayList<>();
+        TestDialog previousDialog = TestDialogManager.setTestDialog(message -> {
+            shownErrorDialogs.add(message);
+            return Messages.OK;
+        });
         AtomicInteger scenario = new AtomicInteger(0);
         replaceFileChooserFactory(new FakeChooserConfig() {
             @Override
@@ -300,61 +345,109 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
             }
         });
 
-        // 0. Cancelled save chooser -> no feedback or file
-        scenario.set(0);
-        performWithComponent(exportSelected, anchorButton);
-        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
-        assertTrue(notifications.isEmpty());
-        assertTrue(settingsFeedback.isEmpty());
+        try {
+            // 0. Cancelled save chooser -> no feedback or file
+            scenario.set(0);
+            performWithComponent(exportSelected, anchorButton);
+            PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+            assertTrue(notifications.isEmpty());
+            assertTrue(settingsFeedback.isEmpty());
 
-        // 1. Duplicate server display names -> deterministic unique ZIP folders while preserving template displayName
-        scenario.set(1);
-        configurable.setServerDefinitionsSupplier(() -> LanguageServersRegistry.getInstance().getServerDefinitions().stream()
-                .filter(d -> "Duplicate Server".equals(d.getDisplayName()))
-                .toList());
-        performWithComponent(exportAll, anchorButton);
-        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
-        assertEquals(1, settingsFeedback.size());
-        assertSame(anchorButton, settingsFeedback.get(0).anchor());
-        assertEquals(NotificationType.INFORMATION, settingsFeedback.get(0).notification().getType());
-        assertEquals(LanguageServerBundle.message("action.lsp.console.explorer.export.servers.notification.message.multi", 2),
-                settingsFeedback.get(0).notification().getContent());
-        try (ZipFile zipFile = new ZipFile(dupZipPath.toFile())) {
-            assertNotNull(zipFile.getEntry("Duplicate Server/template.json"));
-            assertNotNull(zipFile.getEntry("Duplicate Server (2)/template.json"));
-            String firstTemplate = new String(zipFile.getInputStream(zipFile.getEntry("Duplicate Server/template.json")).readAllBytes(), StandardCharsets.UTF_8);
-            String secondTemplate = new String(zipFile.getInputStream(zipFile.getEntry("Duplicate Server (2)/template.json")).readAllBytes(), StandardCharsets.UTF_8);
-            assertEquals("Duplicate Server", JsonParser.parseString(firstTemplate).getAsJsonObject().get("name").getAsString());
-            assertEquals("Duplicate Server", JsonParser.parseString(secondTemplate).getAsJsonObject().get("name").getAsString());
-        }
-
-        // 2. VirtualFileWrapper.getVirtualFile(true) returns null -> visible error feedback anchored to event component
-        scenario.set(2);
-        performWithComponent(exportSelected, anchorButton);
-        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
-        assertEquals(2, settingsFeedback.size());
-        assertSame(anchorButton, settingsFeedback.get(1).anchor());
-        assertEquals(NotificationType.ERROR, settingsFeedback.get(1).notification().getType());
-        assertTrue(settingsFeedback.get(1).notification().getContent().contains("cannot-create.zip"));
-
-        // 3. Export failure after VirtualFileWrapper.getVirtualFile(true) -> visible error with cause & empty zip deleted
-        scenario.set(3);
-        var failingDef = new UserDefinedLanguageServerDefinition(
-                UUID.randomUUID().toString(), null, "Failing Export", null, null,
-                "fail-ls --stdio", null, Map.of(), false, null, false, null, null, null, null, null, null) {
-            @Override
-            public String getDefaultInitializationOptionsContent() {
-                throw new IllegalStateException("Simulated export serialization error");
+            // 1. Duplicate server display names -> deterministic unique ZIP folders while preserving template displayName
+            scenario.set(1);
+            configurable.setServerDefinitionsSupplier(() -> LanguageServersRegistry.getInstance().getServerDefinitions().stream()
+                    .filter(d -> "Duplicate Server".equals(d.getDisplayName()))
+                    .toList());
+            performWithComponent(exportAll, anchorButton);
+            PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+            assertEquals(1, settingsFeedback.size());
+            assertNull("Non-showing test button without tree window resolves to null anchor", settingsFeedback.get(0).anchor());
+            assertEquals(NotificationType.INFORMATION, settingsFeedback.get(0).notification().getType());
+            assertEquals(LanguageServerBundle.message("action.lsp.console.explorer.export.servers.notification.message.multi", 2),
+                    settingsFeedback.get(0).notification().getContent());
+            try (ZipFile zipFile = new ZipFile(dupZipPath.toFile())) {
+                assertNotNull(zipFile.getEntry("Duplicate Server/template.json"));
+                assertNotNull(zipFile.getEntry("Duplicate Server (2)/template.json"));
+                String firstTemplate = new String(zipFile.getInputStream(zipFile.getEntry("Duplicate Server/template.json")).readAllBytes(), StandardCharsets.UTF_8);
+                String secondTemplate = new String(zipFile.getInputStream(zipFile.getEntry("Duplicate Server (2)/template.json")).readAllBytes(), StandardCharsets.UTF_8);
+                assertEquals("Duplicate Server", JsonParser.parseString(firstTemplate).getAsJsonObject().get("name").getAsString());
+                assertEquals("Duplicate Server", JsonParser.parseString(secondTemplate).getAsJsonObject().get("name").getAsString());
             }
-        };
-        configurable.setServerDefinitionsSupplier(() -> List.of(failingDef));
-        performWithComponent(exportAll, anchorButton);
-        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
-        assertEquals(3, settingsFeedback.size());
-        assertSame(anchorButton, settingsFeedback.get(2).anchor());
-        assertEquals(NotificationType.ERROR, settingsFeedback.get(2).notification().getType());
-        assertTrue(settingsFeedback.get(2).notification().getContent().contains("Simulated export serialization error"));
-        assertFalse("Empty zip must be deleted after failed export", Files.exists(failZipPath));
+
+            // 2. VirtualFileWrapper.getVirtualFile(true) returns null -> visible error feedback
+            scenario.set(2);
+            performWithComponent(exportSelected, anchorButton);
+            PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+            assertEquals(2, settingsFeedback.size());
+            assertEquals(NotificationType.ERROR, settingsFeedback.get(1).notification().getType());
+            assertTrue(settingsFeedback.get(1).notification().getContent().contains("cannot-create.zip"));
+
+            // 3. Narrow exception handling in LanguageServerTemplateManager (D5):
+            //    IOException becomes ExportResult(0, error); unexpected RuntimeException and ControlFlowException propagate
+            LightVirtualFile ioFailingZip = new LightVirtualFile("io-fail.zip") {
+                @Override
+                public void setBinaryContent(byte @NotNull [] content,
+                                             long newModificationStamp,
+                                             long newTimeStamp,
+                                             Object requestor) throws IOException {
+                    throw new IOException("Simulated I/O write error");
+                }
+            };
+            var ioFailure = LanguageServerTemplateManager.getInstance()
+                    .exportLsTemplatesWithResult(ioFailingZip, List.of(userSingle));
+            assertEquals(0, ioFailure.exportedCount());
+            assertEquals("Simulated I/O write error", ioFailure.errorMessage());
+
+            var bugDef = new UserDefinedLanguageServerDefinition(
+                    UUID.randomUUID().toString(), null, "Bug Export", null, null,
+                    "bug-ls --stdio", null, Map.of(), false, null, false, null, null, null, null, null, null) {
+                @Override
+                public String getDefaultInitializationOptionsContent() {
+                    throw new IllegalStateException("Unexpected runtime bug");
+                }
+            };
+            LightVirtualFile dummyZip = new LightVirtualFile("bug-export.zip");
+            assertThrows(IllegalStateException.class, () ->
+                    LanguageServerTemplateManager.getInstance().exportLsTemplatesWithResult(dummyZip, List.of(bugDef)));
+
+            var cancelDef = new UserDefinedLanguageServerDefinition(
+                    UUID.randomUUID().toString(), null, "Cancel Export", null, null,
+                    "cancel-ls --stdio", null, Map.of(), false, null, false, null, null, null, null, null, null) {
+                @Override
+                public String getDefaultInitializationOptionsContent() {
+                    throw new TestControlFlowException();
+                }
+            };
+            assertThrows(TestControlFlowException.class, () ->
+                    LanguageServerTemplateManager.getInstance().exportLsTemplatesWithResult(dummyZip, List.of(cancelDef)));
+
+            // 4. Partial non-zero file created during failed export is deleted when !existedBefore (D4)
+            scenario.set(3);
+            var failingPartialManager = new LanguageServerTemplateManager(true) {
+                @Override
+                public @NotNull ExportResult exportLsTemplatesWithResult(@NotNull VirtualFile exportZip,
+                                                                         @NotNull List<LanguageServerDefinition> lsDefinitions) {
+                    WriteCommandAction.runWriteCommandAction(getProject(), (Runnable) () -> {
+                        try {
+                            exportZip.setBinaryContent(new byte[]{1, 2, 3, 4});
+                        } catch (IOException ignored) {
+                        }
+                    });
+                    return new ExportResult(0, "Simulated export I/O error");
+                }
+            };
+            ServiceContainerUtil.replaceService(ApplicationManager.getApplication(),
+                    LanguageServerTemplateManager.class, failingPartialManager, getTestRootDisposable());
+            performWithComponent(exportAll, anchorButton);
+            PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+            assertEquals(3, settingsFeedback.size());
+            assertEquals(NotificationType.ERROR, settingsFeedback.get(2).notification().getType());
+            assertTrue(settingsFeedback.get(2).notification().getContent().contains("Simulated export I/O error"));
+            assertFalse("Partial newly created zip must be deleted after failed export", Files.exists(failZipPath));
+            assertEquals(2, shownErrorDialogs.size());
+        } finally {
+            TestDialogManager.setTestDialog(previousDialog);
+        }
     }
 
     public void testExportAllDisabledWhenNoUserDefinedServersExist() throws Exception {
@@ -367,8 +460,9 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
         ExportServerAction exportAll = (ExportServerAction) actionByText(toolbarActions, "language.server.action.export.all");
         selectDefinitions(builtIn);
         assertFalse(update(exportAll).isEnabled());
-        assertExportActionZipEntries(exportAll, 0, Set.of());
-        assertEquals(NotificationType.ERROR, lastNotification(notifications).getType());
+        perform(exportAll);
+        assertEquals(0, notifications.size());
+        assertEquals(0, exportAll.exportToZip(new LightVirtualFile("empty-export.zip")));
     }
 
     public void testImportChooserCancellationReturnsQuietlyWithoutDialogOrNotification() {
@@ -380,11 +474,13 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
         });
         try {
             int countBefore = LanguageServersRegistry.getInstance().getServerDefinitions().size();
+            AtomicBoolean chooserCalled = new AtomicBoolean();
 
             // Real chooser path on importAction when cancelled (via fake FileChooserFactory)
             replaceFileChooserFactory(new FakeChooserConfig() {
                 @Override
                 VirtualFile[] choose(@NotNull FileChooserDescriptor descriptor) {
+                    chooserCalled.set(true);
                     return VirtualFile.EMPTY_ARRAY;
                 }
             });
@@ -393,7 +489,7 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
             perform(importAction);
             PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
 
-            assertNull(configurable.createImportedServerDialog(null));
+            assertTrue("Fake file chooser must be called", chooserCalled.get());
             assertTrue("Cancelling chooser must not show an error dialog", shownDialogs.isEmpty());
             assertTrue("Cancelling chooser must not notify an error", notifications.isEmpty());
             assertEquals(countBefore, LanguageServersRegistry.getInstance().getServerDefinitions().size());
@@ -625,169 +721,238 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
         AnAction installAction = actionByText(toolbarActions, "action.lsp.console.explorer.install.server.text");
         AnAction reinstallAction = actionByText(toolbarActions, "action.lsp.console.explorer.reinstall.server.text");
 
-        // Empty selection -> disabled
-        clearSelection();
-        assertFalse(update(installAction).isEnabled());
-        assertFalse(update(reinstallAction).isEnabled());
+        TestDialog previous = TestDialogManager.setTestDialog(message -> Messages.OK);
+        try {
+            // Empty selection -> disabled
+            clearSelection();
+            assertFalse(update(installAction).isEnabled());
+            assertFalse(update(reinstallAction).isEnabled());
 
-        // Built-in without installer -> disabled and no-op
-        selectDefinitions(builtInWithoutInstaller);
-        assertFalse(update(installAction).isEnabled());
-        assertFalse(update(reinstallAction).isEnabled());
-        perform(installAction);
-        perform(reinstallAction);
-        assertTrue(recordingInstaller.contexts.isEmpty());
+            // Built-in without installer -> disabled and no-op
+            selectDefinitions(builtInWithoutInstaller);
+            assertFalse(update(installAction).isEnabled());
+            assertFalse(update(reinstallAction).isEnabled());
+            perform(installAction);
+            perform(reinstallAction);
+            assertTrue(settingsFeedback.isEmpty());
 
-        // User-defined without installer or empty "{}" -> disabled
-        selectDefinitions(userWithoutInstaller);
-        assertFalse(update(installAction).isEnabled());
-        assertFalse(update(reinstallAction).isEnabled());
+            // User-defined without installer or empty "{}" -> disabled
+            selectDefinitions(userWithoutInstaller);
+            assertFalse(update(installAction).isEnabled());
+            assertFalse(update(reinstallAction).isEnabled());
 
-        selectDefinitions(userEmptyJsonInstaller);
-        assertFalse(update(installAction).isEnabled());
-        assertFalse(update(reinstallAction).isEnabled());
+            selectDefinitions(userEmptyJsonInstaller);
+            assertFalse(update(installAction).isEnabled());
+            assertFalse(update(reinstallAction).isEnabled());
 
-        // Non-blank invalid JSON stays enabled so installer reports parse failure via visible settings feedback
-        selectDefinitions(userInvalidInstaller);
-        assertTrue(update(installAction).isEnabled());
-        assertTrue(update(reinstallAction).isEnabled());
-        assertNull(userInvalidInstaller.getServerInstallerDescriptor());
-        performWithComponent(installAction, installButton);
-        PlatformTestUtil.waitWithEventsDispatching("Invalid installer must report Install error feedback",
-                () -> settingsFeedback.size() == 1, 10);
-        assertSame(installButton, settingsFeedback.get(0).anchor());
-        assertEquals(NotificationType.ERROR, settingsFeedback.get(0).notification().getType());
-        assertEquals("Install error", settingsFeedback.get(0).notification().getTitle());
-        assertEquals(ServerInstallationStatus.NOT_INSTALLED, userInvalidInstaller.getServerInstaller().getStatus());
+            // Non-blank invalid JSON stays enabled and reports "Install error" via both Install and Reinstall
+            selectDefinitions(userInvalidInstaller);
+            assertTrue(update(installAction).isEnabled());
+            assertTrue(update(reinstallAction).isEnabled());
+            assertNull(userInvalidInstaller.getServerInstallerDescriptor());
+            performWithComponent(installAction, installButton);
+            PlatformTestUtil.waitWithEventsDispatching("Invalid installer Install must report Install error feedback and finish NOT_INSTALLED",
+                    () -> settingsFeedback.size() == 1
+                            && userInvalidInstaller.getServerInstaller().getStatus() == ServerInstallationStatus.NOT_INSTALLED,
+                    10);
+            assertEquals(NotificationType.ERROR, settingsFeedback.get(0).notification().getType());
+            assertEquals("Install error", settingsFeedback.get(0).notification().getTitle());
+            performWithComponent(reinstallAction, installButton);
+            PlatformTestUtil.waitWithEventsDispatching("Invalid installer Reinstall must report Install error feedback and stay NOT_INSTALLED",
+                    () -> settingsFeedback.size() == 2
+                            && userInvalidInstaller.getServerInstaller().getStatus() == ServerInstallationStatus.NOT_INSTALLED,
+                    10);
+            assertEquals(NotificationType.ERROR, settingsFeedback.get(1).notification().getType());
+            assertEquals("Install error", settingsFeedback.get(1).notification().getTitle());
 
-        // Unsupported task type stays enabled and reports "Nothing to install" visibly
-        selectDefinitions(userUnsupportedTaskInstaller);
-        assertTrue(update(installAction).isEnabled());
-        assertTrue(update(reinstallAction).isEnabled());
-        performWithComponent(reinstallAction, installButton);
-        PlatformTestUtil.waitWithEventsDispatching("Unsupported task installer must report Nothing to install",
-                () -> settingsFeedback.size() == 2, 10);
-        assertSame(installButton, settingsFeedback.get(1).anchor());
-        assertEquals(NotificationType.WARNING, settingsFeedback.get(1).notification().getType());
-        assertTrue(settingsFeedback.get(1).notification().getTitle().contains("Nothing to install"));
+            // Unsupported task type stays enabled and reports "Nothing to install" via both Reinstall and Install
+            selectDefinitions(userUnsupportedTaskInstaller);
+            assertTrue(update(installAction).isEnabled());
+            assertTrue(update(reinstallAction).isEnabled());
+            performWithComponent(reinstallAction, installButton);
+            PlatformTestUtil.waitWithEventsDispatching("Unsupported task installer Reinstall must report Nothing to install",
+                    () -> settingsFeedback.size() == 3
+                            && userUnsupportedTaskInstaller.getServerInstaller().getStatus() == ServerInstallationStatus.INSTALLED,
+                    10);
+            assertEquals(NotificationType.WARNING, settingsFeedback.get(2).notification().getType());
+            assertTrue(settingsFeedback.get(2).notification().getTitle().contains("Nothing to install"));
+            performWithComponent(installAction, installButton);
+            PlatformTestUtil.waitWithEventsDispatching("Unsupported task installer Install must report Nothing to install",
+                    () -> settingsFeedback.size() == 4
+                            && userUnsupportedTaskInstaller.getServerInstaller().getStatus() == ServerInstallationStatus.INSTALLED,
+                    10);
+            assertEquals(NotificationType.WARNING, settingsFeedback.get(3).notification().getType());
+            assertTrue(settingsFeedback.get(3).notification().getTitle().contains("Nothing to install"));
 
-        // Unsupported minLsp4ijVersion stays enabled and reports version incompatibility visibly
-        selectDefinitions(userNewerLsp4ijInstaller);
-        assertTrue(update(installAction).isEnabled());
-        assertTrue(update(reinstallAction).isEnabled());
-        performWithComponent(installAction, installButton);
-        PlatformTestUtil.waitWithEventsDispatching("Newer minLsp4ijVersion installer must report incompatibility",
-                () -> settingsFeedback.size() == 3, 10);
-        assertSame(installButton, settingsFeedback.get(2).anchor());
-        assertEquals(NotificationType.ERROR, settingsFeedback.get(2).notification().getType());
-        assertTrue(settingsFeedback.get(2).notification().getTitle().contains("needs a newer LSP4IJ"));
+            // Unsupported minLsp4ijVersion stays enabled and reports version incompatibility visibly
+            selectDefinitions(userNewerLsp4ijInstaller);
+            assertTrue(update(installAction).isEnabled());
+            assertTrue(update(reinstallAction).isEnabled());
+            performWithComponent(installAction, installButton);
+            PlatformTestUtil.waitWithEventsDispatching("Newer minLsp4ijVersion installer must report incompatibility",
+                    () -> settingsFeedback.size() == 5
+                            && userNewerLsp4ijInstaller.getServerInstaller().getStatus() == ServerInstallationStatus.INSTALLED,
+                    10);
+            assertEquals(NotificationType.ERROR, settingsFeedback.get(4).notification().getType());
+            assertTrue(settingsFeedback.get(4).notification().getTitle().contains("needs a newer LSP4IJ"));
 
-        // Multiple selection -> disabled
-        selectDefinitions(builtInWithInstaller, userWithInstaller);
-        assertFalse(update(installAction).isEnabled());
-        assertFalse(update(reinstallAction).isEnabled());
+            // Multiple selection -> disabled
+            selectDefinitions(builtInWithInstaller, userWithInstaller);
+            assertFalse(update(installAction).isEnabled());
+            assertFalse(update(reinstallAction).isEnabled());
 
-        // Built-in via LSPClientFeatures.getServerInstaller() -> enabled
-        selectDefinitions(builtInClientFeaturesInstaller);
-        assertTrue(update(installAction).isEnabled());
-        assertTrue(update(reinstallAction).isEnabled());
+            // Built-in via LSPClientFeatures.getServerInstaller() -> enabled
+            selectDefinitions(builtInClientFeaturesInstaller);
+            assertTrue(update(installAction).isEnabled());
+            assertTrue(update(reinstallAction).isEnabled());
 
-        // Built-in with createServerInstaller() -> enabled and forwards expected contexts
-        selectDefinitions(builtInWithInstaller);
-        assertTrue(update(installAction).isEnabled());
-        assertTrue(update(reinstallAction).isEnabled());
+            // Built-in with createServerInstaller() -> enabled and forwards expected contexts
+            selectDefinitions(builtInWithInstaller);
+            assertTrue(update(installAction).isEnabled());
+            assertTrue(update(reinstallAction).isEnabled());
 
-        perform(installAction);
-        PlatformTestUtil.waitWithEventsDispatching("Install context must be recorded",
-                () -> recordingInstaller.contexts.size() == 1, 10);
-        perform(reinstallAction);
-        PlatformTestUtil.waitWithEventsDispatching("Reinstall context must be recorded",
-                () -> recordingInstaller.contexts.size() == 2, 10);
+            perform(installAction);
+            PlatformTestUtil.waitWithEventsDispatching("Install context must be recorded",
+                    () -> recordingInstaller.contexts.size() == 1, 10);
+            perform(reinstallAction);
+            PlatformTestUtil.waitWithEventsDispatching("Reinstall context must be recorded",
+                    () -> recordingInstaller.contexts.size() == 2, 10);
 
-        assertFalse(recordingInstaller.contexts.get(0).isForceInstall());
-        assertFalse(recordingInstaller.contexts.get(0).isStartServerAfterInstallation());
-        assertTrue(recordingInstaller.contexts.get(1).isForceInstall());
-        assertFalse(recordingInstaller.contexts.get(1).isStartServerAfterInstallation());
+            assertFalse(recordingInstaller.contexts.get(0).isForceInstall());
+            assertFalse(recordingInstaller.contexts.get(0).isStartServerAfterInstallation());
+            assertTrue(recordingInstaller.contexts.get(0).isUserInitiated());
+            assertTrue(recordingInstaller.contexts.get(1).isForceInstall());
+            assertFalse(recordingInstaller.contexts.get(1).isStartServerAfterInstallation());
+            assertTrue(recordingInstaller.contexts.get(1).isUserInitiated());
 
-        // User-defined with valid installer -> enabled, executes install/reinstall, and delivers visible settings feedback
-        selectDefinitions(userWithInstaller);
-        assertTrue(update(installAction).isEnabled());
-        assertTrue(update(reinstallAction).isEnabled());
+            // User-defined with valid installer -> enabled, executes install/reinstall, and delivers visible settings feedback
+            selectDefinitions(userWithInstaller);
+            assertTrue(update(installAction).isEnabled());
+            assertTrue(update(reinstallAction).isEnabled());
 
-        performWithComponent(installAction, installButton);
-        PlatformTestUtil.waitWithEventsDispatching("User-defined Install if Needed must execute check then run",
-                () -> List.of("check", "run").equals(tasksByInstaller.get(installName))
-                        && userWithInstaller.getServerInstaller().getStatus() == ServerInstallationStatus.INSTALLED
-                        && settingsFeedback.size() == 4,
-                10);
-        assertSame(installButton, settingsFeedback.get(3).anchor());
-        assertEquals(NotificationType.INFORMATION, settingsFeedback.get(3).notification().getType());
+            performWithComponent(installAction, installButton);
+            PlatformTestUtil.waitWithEventsDispatching("User-defined Install if Needed must execute check then run",
+                    () -> List.of("check", "run").equals(tasksByInstaller.get(installName))
+                            && userWithInstaller.getServerInstaller().getStatus() == ServerInstallationStatus.INSTALLED
+                            && settingsFeedback.size() == 6,
+                    10);
+            assertEquals(NotificationType.INFORMATION, settingsFeedback.get(5).notification().getType());
 
-        selectDefinitions(userWithReinstaller);
-        assertTrue(update(installAction).isEnabled());
-        assertTrue(update(reinstallAction).isEnabled());
+            selectDefinitions(userWithReinstaller);
+            assertTrue(update(installAction).isEnabled());
+            assertTrue(update(reinstallAction).isEnabled());
 
-        performWithComponent(reinstallAction, installButton);
-        PlatformTestUtil.waitWithEventsDispatching("User-defined Reinstall must skip check and execute run",
-                () -> List.of("run").equals(tasksByInstaller.get(reinstallName))
-                        && userWithReinstaller.getServerInstaller().getStatus() == ServerInstallationStatus.INSTALLED
-                        && settingsFeedback.size() == 5,
-                10);
-        assertSame(installButton, settingsFeedback.get(4).anchor());
-        assertEquals(NotificationType.INFORMATION, settingsFeedback.get(4).notification().getType());
+            performWithComponent(reinstallAction, installButton);
+            PlatformTestUtil.waitWithEventsDispatching("User-defined Reinstall must skip check and execute run",
+                    () -> List.of("run").equals(tasksByInstaller.get(reinstallName))
+                            && userWithReinstaller.getServerInstaller().getStatus() == ServerInstallationStatus.INSTALLED
+                            && settingsFeedback.size() == 7,
+                    10);
+            assertEquals(NotificationType.INFORMATION, settingsFeedback.get(6).notification().getType());
+        } finally {
+            TestDialogManager.setTestDialog(previous);
+        }
     }
 
     public void testInstallerDescriptorCacheTransitionsAndControlFlowCancellation() {
-        var userDef = addUserDefined("Installer Cache Test", "cache-ls --stdio", "{invalid");
-
-        // invalid -> valid
-        assertNull(userDef.getServerInstallerDescriptor());
-        assertNull(userDef.getServerInstallerDescriptor());
-        userDef.setInstallerConfigurationContent(VALID_INSTALLER);
-        assertNotNull(userDef.getServerInstallerDescriptor());
-
-        // valid -> blank
-        userDef.setInstallerConfigurationContent("   ");
-        assertNull(userDef.getServerInstallerDescriptor());
-        userDef.setInstallerConfigurationContent(VALID_INSTALLER);
-        assertNotNull(userDef.getServerInstallerDescriptor());
-
-        // valid -> invalid
-        userDef.setInstallerConfigurationContent("{invalid");
-        assertNull(userDef.getServerInstallerDescriptor());
-
-        // ProcessCanceledException / ControlFlowException must be rethrown and must NOT poison the cache
-        AtomicInteger attempts = new AtomicInteger(0);
-        ServerInstallerManager.getInstance().registerFactory(TEST_INSTALLER_PCE_TASK, (json, descriptor) -> {
-            int attempt = attempts.incrementAndGet();
-            if (attempt == 1) {
-                throw new ProcessCanceledException();
-            }
-            if (attempt == 2) {
-                throw new TestControlFlowException();
-            }
-            return new InstallerTask(null, "recovered", null, null, descriptor) {
+        String countingTask = "settingsCountingParseTask";
+        AtomicInteger parseCount = new AtomicInteger(0);
+        ServerInstallerManager.getInstance().registerFactory(countingTask, (json, descriptor) -> {
+            parseCount.incrementAndGet();
+            return new InstallerTask(null, "counted", null, null, descriptor) {
                 @Override
                 public boolean run(@NotNull InstallerContext context) {
                     return true;
                 }
             };
         });
-        String retryableJson = """
-                {
-                  "name": "Retryable Installer",
-                  "run": {
-                    "settingsConfigurablePceTestTask": {}
-                  }
-                }""";
-        userDef.setInstallerConfigurationContent(retryableJson);
+        try {
+            String validCountedJson = """
+                    {
+                      "name": "Parse Once Valid",
+                      "run": {
+                        "settingsCountingParseTask": {}
+                      }
+                    }""";
+            String invalidAfterTaskJson = """
+                    {
+                      "name": "Parse Once Invalid",
+                      "check": {
+                        "settingsCountingParseTask": {}
+                      },
+                      "run": {
+                        "exec": ["not-an-object"]
+                      }
+                    }""";
+            var userDef = addUserDefined("Installer Cache Test", "cache-ls --stdio", invalidAfterTaskJson);
 
-        assertThrows(ProcessCanceledException.class, userDef::getServerInstallerDescriptor);
-        assertThrows(TestControlFlowException.class, userDef::getServerInstallerDescriptor);
-        var recovered = userDef.getServerInstallerDescriptor();
-        assertNotNull("Cache must remain retryable after cancellation/control-flow exceptions", recovered);
-        assertEquals("Retryable Installer", recovered.getName());
-        assertEquals(3, attempts.get());
+            // Invalid descriptor parses once and caches failure across repeated calls
+            assertNull(userDef.getServerInstallerDescriptor());
+            assertNull(userDef.getServerInstallerDescriptor());
+            assertNull(userDef.getServerInstallerDescriptor());
+            assertEquals("Invalid installer configuration must parse once until changed", 1, parseCount.get());
+
+            // Changing content invalidates cache; valid descriptor parses once and caches instance
+            userDef.setInstallerConfigurationContent(validCountedJson);
+            var parsedValid1 = userDef.getServerInstallerDescriptor();
+            var parsedValid2 = userDef.getServerInstallerDescriptor();
+            var parsedValid3 = userDef.getServerInstallerDescriptor();
+            assertNotNull(parsedValid1);
+            assertSame(parsedValid1, parsedValid2);
+            assertSame(parsedValid1, parsedValid3);
+            assertEquals("Valid installer configuration must parse once until changed", 2, parseCount.get());
+
+            // valid -> blank -> valid -> invalid transitions invalidate cache properly
+            userDef.setInstallerConfigurationContent("   ");
+            assertNull(userDef.getServerInstallerDescriptor());
+            assertEquals(2, parseCount.get());
+
+            userDef.setInstallerConfigurationContent(validCountedJson);
+            assertNotNull(userDef.getServerInstallerDescriptor());
+            assertEquals(3, parseCount.get());
+
+            userDef.setInstallerConfigurationContent(invalidAfterTaskJson);
+            assertNull(userDef.getServerInstallerDescriptor());
+            assertNull(userDef.getServerInstallerDescriptor());
+            assertEquals(4, parseCount.get());
+
+            // ProcessCanceledException / ControlFlowException must be rethrown and must NOT poison the cache
+            AtomicInteger attempts = new AtomicInteger(0);
+            ServerInstallerManager.getInstance().registerFactory(TEST_INSTALLER_PCE_TASK, (json, descriptor) -> {
+                int attempt = attempts.incrementAndGet();
+                if (attempt == 1) {
+                    throw new ProcessCanceledException();
+                }
+                if (attempt == 2) {
+                    throw new TestControlFlowException();
+                }
+                return new InstallerTask(null, "recovered", null, null, descriptor) {
+                    @Override
+                    public boolean run(@NotNull InstallerContext context) {
+                        return true;
+                    }
+                };
+            });
+            String retryableJson = """
+                    {
+                      "name": "Retryable Installer",
+                      "run": {
+                        "settingsConfigurablePceTestTask": {}
+                      }
+                    }""";
+            userDef.setInstallerConfigurationContent(retryableJson);
+
+            assertThrows(ProcessCanceledException.class, userDef::getServerInstallerDescriptor);
+            assertThrows(TestControlFlowException.class, userDef::getServerInstallerDescriptor);
+            var recovered = userDef.getServerInstallerDescriptor();
+            var recoveredCached = userDef.getServerInstallerDescriptor();
+            assertNotNull("Cache must remain retryable after cancellation/control-flow exceptions", recovered);
+            assertSame(recovered, recoveredCached);
+            assertEquals("Retryable Installer", recovered.getName());
+            assertEquals(3, attempts.get());
+        } finally {
+            ServerInstallerManager.getInstance().unregisterFactory(countingTask);
+        }
     }
 
     public void testConsoleActionConstructorsMixedEmptyAndReinstallForceInstall() throws Exception {
@@ -889,8 +1054,10 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
         var userEmptyCmd = addUserDefined("Empty Command", "   ", null);
         var userAttach = addUserDefined("Attach Server", "hidden-stale-cmd", null);
         userAttach.setTransport(new UserDefinedTransport(UserDefinedTransport.Mode.ATTACH, "127.0.0.1", 6005));
-        var userMacroCmd = addUserDefined("Macro Command",
-                "  \"$PROJECT_DIR$/bin/server\" --root=${instanceRoot}  ", null);
+        var userMacroAndInputCmd = addUserDefined("Macro And Input Command",
+                "  \"$PROJECT_DIR$/bin/${input:binary}\" --root=${instanceRoot}  ", null);
+        userMacroAndInputCmd.setInputs(List.of(new UserDefinedInput("binary", "Binary", false, false)));
+        userMacroAndInputCmd.setInputValues(Map.of("binary", "my-ls"));
         var userAutoPortCmd = addUserDefined("Auto Port Command",
                 "node server.js --socket=${port}", null);
         userAutoPortCmd.setTransport(new UserDefinedTransport(UserDefinedTransport.Mode.START_AND_ACCEPT, null, 0));
@@ -927,16 +1094,17 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
         perform(copyAction);
         assertEquals("sentinel-clipboard", clipboardText());
 
-        selectDefinitions(userMacroCmd, userAutoPortCmd);
+        selectDefinitions(userMacroAndInputCmd, userAutoPortCmd);
         assertFalse(update(copyAction).isEnabled());
         perform(copyAction);
         assertEquals("sentinel-clipboard", clipboardText());
 
-        // Configured macros preserved without resolution
-        selectDefinitions(userMacroCmd);
+        // Configured path macros and inputs are resolved cleanly while keeping runtime placeholders unresolved
+        selectDefinitions(userMacroAndInputCmd);
         assertTrue(update(copyAction).isEnabled());
         perform(copyAction);
-        assertEquals("\"$PROJECT_DIR$/bin/server\" --root=${instanceRoot}", clipboardText());
+        String expectedBasePath = Objects.requireNonNull(getProject().getBasePath());
+        assertEquals("\"" + expectedBasePath + "/bin/my-ls\" --root=${instanceRoot}", clipboardText());
 
         // Auto port preserved without substituting 0 or ephemeral port
         selectDefinitions(userAutoPortCmd);
@@ -944,7 +1112,7 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
         perform(copyAction);
         assertEquals("node server.js --socket=${port}", clipboardText());
 
-        // Fixed port configured command copied as configured
+        // Fixed port configured command keeps ${port}
         selectDefinitions(userFixedPortCmd);
         assertTrue(update(copyAction).isEnabled());
         perform(copyAction);
@@ -1001,22 +1169,683 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
         assertNotNull(LanguageServersRegistry.getInstance().getServerDefinition(builtIn.getId()));
     }
 
+    public void testBrokenInstallerOnRunningServerKeepsNotInstalledAndRestarts() throws Exception {
+        String brokenInstallerJson = "{broken";
+        List<Notification> autoNotifications = captureNotifications(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID, null);
+        List<FeedbackRecord> settingsFeedback = new CopyOnWriteArrayList<>();
+        configurable.setFeedbackObserver((anchor, notification) -> settingsFeedback.add(new FeedbackRecord(anchor, notification)));
+
+        // 1. Fresh broken installer stays silent on automatic startup and must not start the server even with startServerAfterInstallation=true
+        AtomicInteger freshStarts = new AtomicInteger();
+        var freshBrokenServer = createMockUserDefined("Fresh Broken Server", "broken-fresh --stdio", brokenInstallerJson,
+                freshStarts, new AtomicInteger());
+        LanguageServersRegistry.getInstance().addServerDefinition(getProject(), freshBrokenServer, List.of());
+        addedDefinitions.add(freshBrokenServer);
+        assertEquals(ServerInstallationStatus.INSTALLED,
+                freshBrokenServer.getServerInstaller().checkInstallation().get(10, TimeUnit.SECONDS));
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        assertTrue("Automatic startup on broken installer must not emit notifications", autoNotifications.isEmpty());
+        assertEquals(ServerInstallationStatus.NOT_INSTALLED,
+                freshBrokenServer.getServerInstaller().checkInstallation(new ServerInstallationContext()).get(10, TimeUnit.SECONDS));
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        assertEquals("Broken installer must not invoke startServerAfterInstallation callback", 0, freshStarts.get());
+
+        // 2. Genuinely running user-defined server stopped/restarted across Reinstall and Install when installer is broken
+        AtomicInteger starts = new AtomicInteger();
+        AtomicInteger stops = new AtomicInteger();
+        var brokenServer = createMockUserDefined("Broken Running Server", "broken-ls --stdio", null, starts, stops);
+        LanguageServersRegistry.getInstance().addServerDefinition(getProject(), brokenServer, List.of());
+        addedDefinitions.add(brokenServer);
+
+        TestDialog previous = TestDialogManager.setTestDialog(message -> Messages.OK);
+        try {
+            LanguageServerManager.getInstance(getProject()).start(brokenServer,
+                    new LanguageServerManager.StartOptions().setForceStart(true));
+            PlatformTestUtil.waitWithEventsDispatching("Mock running server must reach started state",
+                    () -> starts.get() == 1
+                            && LanguageServerManager.getInstance(getProject()).getServerStatus(brokenServer.getId()) == ServerStatus.started,
+                    10);
+
+            brokenServer.setInstallerConfigurationContent(brokenInstallerJson);
+            var itemSettings = UserDefinedLanguageServerSettings.getInstance()
+                    .getUserDefinedLanguageServerSettings(brokenServer.getId());
+            assertNotNull(itemSettings);
+            itemSettings.setInstallerConfigurationContent(brokenInstallerJson);
+            itemSettings.setInstallAlreadyDone(false);
+
+            configurable.reset();
+            selectDefinitions(brokenServer);
+
+            AnAction reinstallAction = actionByText(toolbarActions, "action.lsp.console.explorer.reinstall.server.text");
+            AnAction installAction = actionByText(toolbarActions, "action.lsp.console.explorer.install.server.text");
+
+            perform(reinstallAction);
+            PlatformTestUtil.waitWithEventsDispatching("Broken Reinstall must report error, keep NOT_INSTALLED, and restart running server",
+                    () -> settingsFeedback.size() == 1
+                            && brokenServer.getServerInstaller().getStatus() == ServerInstallationStatus.NOT_INSTALLED
+                            && stops.get() >= 1
+                            && starts.get() >= 2
+                            && LanguageServerManager.getInstance(getProject()).getServerStatus(brokenServer.getId()) == ServerStatus.started,
+                    10);
+            assertEquals("Install error", settingsFeedback.get(0).notification().getTitle());
+            assertEquals(NotificationType.ERROR, settingsFeedback.get(0).notification().getType());
+            assertFalse("Broken Reinstall must not mark installAlreadyDone", itemSettings.isInstallAlreadyDone());
+
+            int stopsAfterReinstall = stops.get();
+            int startsAfterReinstall = starts.get();
+            perform(installAction);
+            PlatformTestUtil.waitWithEventsDispatching("Broken Install must report error, keep NOT_INSTALLED, and restart running server",
+                    () -> settingsFeedback.size() == 2
+                            && brokenServer.getServerInstaller().getStatus() == ServerInstallationStatus.NOT_INSTALLED
+                            && stops.get() > stopsAfterReinstall
+                            && starts.get() > startsAfterReinstall
+                            && LanguageServerManager.getInstance(getProject()).getServerStatus(brokenServer.getId()) == ServerStatus.started,
+                    10);
+            assertEquals("Install error", settingsFeedback.get(1).notification().getTitle());
+            assertEquals(NotificationType.ERROR, settingsFeedback.get(1).notification().getType());
+            assertFalse("Broken Install must not mark installAlreadyDone", itemSettings.isInstallAlreadyDone());
+        } finally {
+            LanguageServerManager.getInstance(getProject()).stop(brokenServer,
+                    new LanguageServerManager.StopOptions().setWillDisable(false));
+            PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+            TestDialogManager.setTestDialog(previous);
+        }
+    }
+
+    public void testStartOnlyInstallerSilentOnStartupButNotifiesOnExplicitUserAction() throws Exception {
+        String startOnlyInstallerJson = """
+                {
+                  "name": "Start-Only Installer",
+                  "start": {
+                    "exec": {
+                      "command": "echo ready"
+                    }
+                  }
+                }""";
+        var startOnlyServer = addUserDefined("Start Only Server", "start-only --stdio", startOnlyInstallerJson);
+        configurable.reset();
+        selectDefinitions(startOnlyServer);
+
+        List<Notification> busNotifications = captureNotifications(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID, null);
+        List<FeedbackRecord> settingsFeedback = new CopyOnWriteArrayList<>();
+        configurable.setFeedbackObserver((anchor, notification) -> settingsFeedback.add(new FeedbackRecord(anchor, notification)));
+
+        // Automatic startup must silently succeed without "Nothing to install" and mark installAlreadyDone
+        ServerInstallationStatus startupStatus = startOnlyServer.getServerInstaller()
+                .checkInstallation()
+                .get(10, TimeUnit.SECONDS);
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        assertEquals(ServerInstallationStatus.INSTALLED, startupStatus);
+        assertTrue("Automatic startup on start-only installer must not notify", busNotifications.isEmpty());
+        var itemSettings = UserDefinedLanguageServerSettings.getInstance()
+                .getUserDefinedLanguageServerSettings(startOnlyServer.getId());
+        assertNotNull(itemSettings);
+        assertTrue("Automatic startup must persist installAlreadyDone", itemSettings.isInstallAlreadyDone());
+
+        // Explicit Install if Needed & Reinstall in Settings still report "Nothing to install"
+        AnAction installAction = actionByText(toolbarActions, "action.lsp.console.explorer.install.server.text");
+        AnAction reinstallAction = actionByText(toolbarActions, "action.lsp.console.explorer.reinstall.server.text");
+
+        perform(installAction);
+        PlatformTestUtil.waitWithEventsDispatching("Explicit Install on start-only must notify Nothing to install",
+                () -> settingsFeedback.size() == 1, 10);
+        assertEquals(NotificationType.WARNING, settingsFeedback.get(0).notification().getType());
+        assertTrue(settingsFeedback.get(0).notification().getTitle().contains("Nothing to install"));
+
+        perform(reinstallAction);
+        PlatformTestUtil.waitWithEventsDispatching("Explicit Reinstall on start-only must notify Nothing to install",
+                () -> settingsFeedback.size() == 2, 10);
+        assertEquals(NotificationType.WARNING, settingsFeedback.get(1).notification().getType());
+        assertTrue(settingsFeedback.get(1).notification().getTitle().contains("Nothing to install"));
+    }
+
+    public void testOpenSettingsSyncsInstallerUpdatesPreservingUserEdits() throws Exception {
+        String syncTaskName = "settingsSyncReinstallTask";
+        ServerInstallerManager.getInstance().registerFactory(syncTaskName, (json, descriptor) ->
+                new InstallerTask(null, "syncReinstall", null, null, descriptor) {
+                    @Override
+                    public boolean run(@NotNull InstallerContext context) {
+                        var taskUpdater = context.getCommandLineUpdater();
+                        if (taskUpdater == null) {
+                            return false;
+                        }
+                        taskUpdater.setInput("tool", "reinstalled-tool");
+                        taskUpdater.setCommandLine("reinstalled-cmd --stdio ${input:tool}");
+                        return true;
+                    }
+                });
+        try {
+            String reinstallInstallerJson = """
+                    {
+                      "name": "Sync Reinstall Installer",
+                      "run": { "settingsSyncReinstallTask": {} }
+                    }""";
+            var userDef = addUserDefined("Sync Server", "initial-cmd --socket=${port} ${input:tool}", reinstallInstallerJson);
+            userDef.setTransport(new UserDefinedTransport(UserDefinedTransport.Mode.START_AND_ACCEPT, null, 0));
+            userDef.setInputs(List.of(
+                    new UserDefinedInput("tool", "Tool Path", false, false),
+                    new UserDefinedInput("extra", "Extra", false, false)));
+            userDef.setInputValues(Map.of("tool", "old-tool", "extra", "old-extra"));
+            UserDefinedLanguageServerSettings.UserDefinedLanguageServerItemSettings itemSettings =
+                    UserDefinedLanguageServerSettings.getInstance().getUserDefinedLanguageServerSettings(userDef.getId());
+            assertNotNull(itemSettings);
+            itemSettings.setCommandLine(userDef.getCommandLine());
+            itemSettings.setTransport(userDef.getTransport());
+            itemSettings.setInputs(UserDefinedInputSettings.toInputSettings(userDef.getInputs()));
+            itemSettings.setInputValues(userDef.getInputValues());
+
+            configurable.reset();
+            configurable.selectNodeAndInitializeDetails(userDef);
+            var node = MasterDetailsComponent.findNodeByObject(
+                    (MasterDetailsComponent.MyNode) configurable.getTree().getModel().getRoot(), userDef);
+            assertNotNull(node);
+            var lsConfigurable = (LanguageServerConfigurable) node.getConfigurable();
+            lsConfigurable.createOptionsPanel();
+            lsConfigurable.reset();
+            LanguageServerView view = lsConfigurable.getView();
+            assertNotNull(view);
+            assertFalse(configurable.isModified());
+
+            List<FeedbackRecord> settingsFeedback = new CopyOnWriteArrayList<>();
+            configurable.setFeedbackObserver((anchor, notification) -> settingsFeedback.add(new FeedbackRecord(anchor, notification)));
+
+            // 1. End-to-end Reinstall on clean open form: background installer updates commandLine & inputValues -> form syncs cleanly
+            AnAction reinstallAction = actionByText(toolbarActions, "action.lsp.console.explorer.reinstall.server.text");
+            perform(reinstallAction);
+            PlatformTestUtil.waitWithEventsDispatching("Reinstall must sync open clean form",
+                    () -> settingsFeedback.size() == 1
+                            && userDef.getServerInstaller().getStatus() == ServerInstallationStatus.INSTALLED
+                            && "reinstalled-cmd --stdio ${input:tool}".equals(view.getCommandLine()),
+                    10);
+
+            assertEquals("reinstalled-cmd --stdio ${input:tool}", view.getCommandLine());
+            assertEquals(UserDefinedTransport.Mode.STDIO, view.getTransport().mode());
+            assertEquals("reinstalled-tool", view.getInputValues().get("tool"));
+            assertFalse("Clean form synced from installer must remain unmodified", configurable.isModified());
+            assertTrue("Actions must stay enabled after installer sync on clean form", update(reinstallAction).isEnabled());
+
+            // 2. Synchronous race guard: if isModified()/apply() runs BEFORE invokeLater drains EDT queue, Settings OK must NOT save stale form values
+            UICommandLineUpdater updater = new UICommandLineUpdater(userDef, getProject());
+            updater.setInput("tool", "race-tool");
+            updater.setCommandLine("pending-race-cmd --stdio ${input:tool}");
+            // Intentionally do NOT dispatchAllEventsInIdeEventQueue() before checking isModified() and apply()
+            assertFalse("Pending installer update must not look modified", configurable.isModified());
+            configurable.apply();
+            assertEquals("Pending installer command must not be overwritten by stale form",
+                    "pending-race-cmd --stdio ${input:tool}", itemSettings.getCommandLine());
+            assertEquals("race-tool", itemSettings.getInputValues().get("tool"));
+            assertEquals("pending-race-cmd --stdio ${input:tool}", view.getCommandLine());
+            PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+
+            // 3. User edits workingDir, commandLine, and input "extra", while leaving "tool" unmodified
+            view.setWorkingDir("/user/custom/workdir");
+            view.setCommandLine("user-edited-cmd ${input:tool}");
+            Map<String, String> editedInputs = new java.util.LinkedHashMap<>(view.getInputValues());
+            editedInputs.put("extra", "user-extra");
+            view.setInputsAndValues(userDef.getInputs(), editedInputs);
+            assertTrue(configurable.isModified());
+
+            updater.setInput("tool", "newer-tool");
+            updater.setInput("extra", "installer-extra-ignored");
+            updater.setCommandLine("installer-cmd-ignored --stdio");
+            PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+
+            assertEquals("/user/custom/workdir", view.getWorkingDir());
+            assertEquals("user-edited-cmd ${input:tool}", view.getCommandLine());
+            assertEquals("newer-tool", view.getInputValues().get("tool"));
+            assertEquals("user-extra", view.getInputValues().get("extra"));
+        } finally {
+            ServerInstallerManager.getInstance().unregisterFactory(syncTaskName);
+        }
+    }
+
+    public void testExplicitInstallIfNeededShowsAlreadyInstalledFeedback() throws Exception {
+        String checkPassTask = "settingsCheckPassTask";
+        AtomicInteger checkRuns = new AtomicInteger();
+        AtomicInteger installRuns = new AtomicInteger();
+        ServerInstallerManager.getInstance().registerFactory(checkPassTask, (json, descriptor) ->
+                new InstallerTask(null, "checkPass", null, null, descriptor) {
+            @Override
+            public boolean run(@NotNull InstallerContext context) {
+                if (context.getAction() == InstallerContext.InstallerAction.CHECK) {
+                    checkRuns.incrementAndGet();
+                } else {
+                    installRuns.incrementAndGet();
+                }
+                return true;
+            }
+        });
+        try {
+            String installerJson = """
+                    {
+                      "name": "Already Installed Server",
+                      "check": { "settingsCheckPassTask": {} },
+                      "run": { "settingsCheckPassTask": {} }
+                    }""";
+            var userDef = addUserDefined("Already Installed User", "already-ls --stdio", installerJson);
+            configurable.reset();
+            selectDefinitions(userDef);
+
+            List<FeedbackRecord> settingsFeedback = new CopyOnWriteArrayList<>();
+            configurable.setFeedbackObserver((anchor, notification) -> settingsFeedback.add(new FeedbackRecord(anchor, notification)));
+
+            // 1. Explicit Install if Needed when check passes (initial NOT_INSTALLED -> INSTALLED)
+            AnAction installAction = actionByText(toolbarActions, "action.lsp.console.explorer.install.server.text");
+            perform(installAction);
+            PlatformTestUtil.waitWithEventsDispatching("Explicit Install when check passes must show Already installed",
+                    () -> settingsFeedback.size() == 1
+                            && userDef.getServerInstaller().getStatus() == ServerInstallationStatus.INSTALLED,
+                    10);
+            assertEquals(1, checkRuns.get());
+            assertEquals(0, installRuns.get());
+            assertEquals(NotificationType.INFORMATION, settingsFeedback.get(0).notification().getType());
+            assertTrue(settingsFeedback.get(0).notification().getTitle().contains("Already installed"));
+
+            // 2. Explicit Install if Needed again (LanguageServerWrapper.install resets installer, runs check again without run)
+            perform(installAction);
+            PlatformTestUtil.waitWithEventsDispatching("Explicit Install on INSTALLED server must show Already installed",
+                    () -> settingsFeedback.size() == 2
+                            && userDef.getServerInstaller().getStatus() == ServerInstallationStatus.INSTALLED,
+                    10);
+            assertEquals(2, checkRuns.get());
+            assertEquals(0, installRuns.get());
+            assertEquals(NotificationType.INFORMATION, settingsFeedback.get(1).notification().getType());
+            assertTrue(settingsFeedback.get(1).notification().getTitle().contains("Already installed"));
+
+            // Fast-path check directly on ServerInstaller when already INSTALLED does not re-run check
+            List<Notification> fastPathNotifications = new CopyOnWriteArrayList<>();
+            assertEquals(ServerInstallationStatus.INSTALLED, userDef.getServerInstaller()
+                    .checkInstallation(new ServerInstallationContext()
+                            .setUserInitiated(true)
+                            .setStartServerAfterInstallation(false)
+                            .setNotificationListener(fastPathNotifications::add))
+                    .get(10, TimeUnit.SECONDS));
+            assertEquals(2, checkRuns.get());
+            assertEquals(0, installRuns.get());
+            assertEquals(1, fastPathNotifications.size());
+            assertTrue(fastPathNotifications.get(0).getTitle().contains("Already installed"));
+
+            // 3. Automatic startup after reset() stays silent (no Already installed notification)
+            userDef.getServerInstaller().reset();
+            List<Notification> autoNotifications = captureNotifications(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID, "Already installed");
+            assertEquals(ServerInstallationStatus.INSTALLED, userDef.getServerInstaller().checkInstallation().get(10, TimeUnit.SECONDS));
+            PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+            assertTrue("Automatic startup must not emit Already installed notification", autoNotifications.isEmpty());
+        } finally {
+            ServerInstallerManager.getInstance().unregisterFactory(checkPassTask);
+        }
+    }
+
+    public void testModalSettingsFeedbackPreservesActionsHtmlEscapingFadeoutAndFallbacks() throws Exception {
+        // D6: HTML escaping preserves trusted tags & escapes untrusted / plain-text characters
+        Notification htmlCheck = new Notification(LSPNotificationConstants.LSP4IJ_GENERAL_NOTIFICATIONS_ID,
+                "Install <server> & \"tools\"",
+                "<b>Bold</b> <i>italic</i> <code>A &lt; B</code><ul><li>item</li></ul><p>para</p><br><a href=\"https://example.com\">Docs</a> <script>bad()</script> raw & text",
+                NotificationType.INFORMATION);
+        String formatted = LanguageServerListConfigurable.formatNotificationHtml(htmlCheck);
+        assertTrue(formatted.contains("<b>Install &lt;server&gt; &amp; &quot;tools&quot;</b>"));
+        assertTrue(formatted.contains("<code>A &lt; B</code>"));
+        assertTrue(formatted.contains("<ul><li>item</li></ul>"));
+        assertTrue(formatted.contains("<a href=\"https://example.com\">Docs</a>"));
+        assertTrue(formatted.contains("&lt;script&gt;bad()&lt;/script&gt;"));
+        assertTrue(formatted.contains("raw &amp; text"));
+
+        Notification unbalanced = new Notification(LSPNotificationConstants.LSP4IJ_GENERAL_NOTIFICATIONS_ID,
+                "Unclosed <b>bold",
+                "Orphan </b> tag <a href=\"https://example.com\">open",
+                NotificationType.INFORMATION);
+        assertEquals("<b>Unclosed <b>bold</b></b><br/>Orphan &lt;/b&gt; tag <a href=\"https://example.com\">open</a>",
+                LanguageServerListConfigurable.formatNotificationHtml(unbalanced));
+
+        // B1/B2/B3: Modal balloon preserves Notification actions, error fadeout = 0, hidden anchor falls back to myTree & Messages
+        Object modalToken = new Object();
+        JButton showingAnchor = new JButton("Showing Anchor") {
+            @Override
+            public boolean isShowing() {
+                return true;
+            }
+        };
+        showingAnchor.setSize(100, 24);
+        JRootPane rootPane = new JRootPane();
+        rootPane.getContentPane().add(showingAnchor);
+
+        JButton hiddenContextMenuAnchor = new JButton("Hidden Menu Item") {
+            @Override
+            public boolean isShowing() {
+                return false;
+            }
+        };
+
+        String modalFixTask = "modalActionExecTask";
+        AtomicBoolean fixTaskRan = new AtomicBoolean();
+        ServerInstallerManager.getInstance().registerFactory(modalFixTask, (json, descriptor) ->
+                new InstallerTask(null, "Fix Now", null, null, descriptor) {
+            @Override
+            public boolean run(@NotNull InstallerContext context) {
+                fixTaskRan.set(true);
+                return true;
+            }
+        });
+
+        var userWithActionTask = addUserDefined("Modal Action Server", "modal-ls --stdio", """
+                {
+                  "name": "Modal Action Server",
+                  "run": {
+                    "showMessage": {
+                      "name": "Runtime <missing> & required",
+                      "content": "<p>Install <code>tool</code> or click <a href=\\"https://example.com\\">help</a>.</p>",
+                      "actions": [
+                        {
+                          "modalActionExecTask": {
+                            "name": "Fix Now"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }""");
+        configurable.reset();
+        selectDefinitions(userWithActionTask);
+
+        List<FeedbackRecord> records = new CopyOnWriteArrayList<>();
+        configurable.setFeedbackObserver((anchor, notification) -> records.add(new FeedbackRecord(anchor, notification)));
+
+        AnAction reinstallAction = actionByText(toolbarActions, "action.lsp.console.explorer.reinstall.server.text");
+        LaterInvocator.enterModal(modalToken);
+        try {
+            performWithComponent(reinstallAction, showingAnchor);
+            PlatformTestUtil.waitWithEventsDispatching("Expected showMessage error feedback in modal state",
+                    () -> records.size() == 1, 10);
+
+            Notification shownNotification = records.get(0).notification();
+            assertEquals(NotificationType.ERROR, shownNotification.getType());
+            assertEquals(0L, configurable.getLastFeedbackFadeoutTime());
+            Balloon balloon = configurable.getLastFeedbackBalloon();
+            assertNotNull("Modal state with showing component must create a real Balloon", balloon);
+            assertFalse(balloon.isDisposed());
+
+            JPanel panel = configurable.getLastFeedbackPanel();
+            assertNotNull(panel);
+            List<ActionLink> links = UIUtil.findComponentsOfType(panel, ActionLink.class);
+            assertTrue("Balloon must preserve notification ActionLink(s)",
+                    links.stream().anyMatch(link -> "Fix Now".equals(link.getText())));
+            JEditorPane pane = UIUtil.findComponentOfType(panel, JEditorPane.class);
+            assertNotNull(pane);
+            assertTrue(pane.getText().contains("&lt;missing&gt;"));
+
+            // Clicking the action link must invoke the notification action so showMessage finishes cleanly
+            ActionLink fixLink = links.stream()
+                    .filter(link -> "Fix Now".equals(link.getText()))
+                    .findFirst()
+                    .orElseThrow();
+            fixLink.doClick();
+            PlatformTestUtil.waitWithEventsDispatching("Waiting for showMessage installer to finish after clicking Fix Now",
+                    () -> records.size() >= 2 && fixTaskRan.get(), 10);
+            assertEquals(7000L, configurable.getLastFeedbackFadeoutTime());
+
+            // Hidden input event component with showing CONTEXT_COMPONENT resolves showing context component
+            DataContext showingContext = dataId -> PlatformDataKeys.CONTEXT_COMPONENT.is(dataId) ? showingAnchor : null;
+            var hiddenMouseEvent = new MouseEvent(hiddenContextMenuAnchor, MouseEvent.MOUSE_CLICKED,
+                    System.currentTimeMillis(), 0, 1, 1, 1, false);
+            var mixedEvent = TestActionEvent.createTestEvent(reinstallAction, showingContext, hiddenMouseEvent);
+            int beforeMixed = records.size();
+            reinstallAction.actionPerformed(mixedEvent);
+            PlatformTestUtil.waitWithEventsDispatching("Showing CONTEXT_COMPONENT fallback expected",
+                    () -> records.size() > beforeMixed, 10);
+            assertSame(showingAnchor, records.get(beforeMixed).anchor());
+            ActionLink fixLink2 = UIUtil.findComponentsOfType(configurable.getLastFeedbackPanel(), ActionLink.class)
+                    .stream().filter(link -> "Fix Now".equals(link.getText())).findFirst().orElseThrow();
+            fixLink2.doClick();
+            PlatformTestUtil.waitWithEventsDispatching("Waiting for second showMessage completion",
+                    () -> records.size() > beforeMixed + 1, 10);
+
+            // Hidden context-menu component + non-showing myTree falls back to null anchor and error dialog for ERROR notifications
+            List<String> dialogMessages = new CopyOnWriteArrayList<>();
+            TestDialog previous = TestDialogManager.setTestDialog(msg -> {
+                dialogMessages.add(msg);
+                return Messages.OK;
+            });
+            try {
+                var broken = addUserDefined("Modal Broken", "modal-broken --stdio", "{bad");
+                configurable.reset();
+                selectDefinitions(broken);
+                AnAction installAction = actionByText(toolbarActions, "action.lsp.console.explorer.install.server.text");
+                int beforeSize = records.size();
+                performWithComponent(installAction, hiddenContextMenuAnchor);
+                PlatformTestUtil.waitWithEventsDispatching("Hidden anchor must fall back cleanly",
+                        () -> records.size() > beforeSize, 10);
+                assertNull(records.get(beforeSize).anchor());
+                assertFalse("Missing showing anchor on ERROR must fall back to error dialog", dialogMessages.isEmpty());
+            } finally {
+                TestDialogManager.setTestDialog(previous);
+            }
+        } finally {
+            LaterInvocator.leaveModal(modalToken);
+            ServerInstallerManager.getInstance().unregisterFactory(modalFixTask);
+        }
+    }
+
+    public void testMalformedInstallerSecretsExcludedFromErrorCacheAndNotifications() throws Exception {
+        String fakeSecret = "super-secret-token-987654";
+        List<String> capturedLogs = new CopyOnWriteArrayList<>();
+        Handler logHandler = new Handler() {
+            @Override
+            public void publish(LogRecord record) {
+                if (record.getMessage() != null) {
+                    capturedLogs.add(record.getMessage());
+                }
+                if (record.getThrown() != null && record.getThrown().getMessage() != null) {
+                    capturedLogs.add(record.getThrown().getMessage());
+                }
+            }
+
+            @Override
+            public void flush() {
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        java.util.logging.Logger julRoot = java.util.logging.Logger.getLogger("");
+        julRoot.addHandler(logHandler);
+
+        try {
+            LoggedErrorProcessor.executeWith(new LoggedErrorProcessor() {
+                @Override
+                public @NotNull Set<Action> processError(@NotNull String category, @NotNull String message,
+                                                         String @NotNull [] details, @Nullable Throwable t) {
+                    capturedLogs.add(message);
+                    if (t != null && t.getMessage() != null) {
+                        capturedLogs.add(t.getMessage());
+                    }
+                    return EnumSet.of(Action.LOG, Action.STDERR);
+                }
+            }, () -> {
+                var badSyntax = addUserDefined("Secret Bad Syntax", "sec1 --stdio",
+                        "{ \"Authorization\": \"Bearer " + fakeSecret + "\", ");
+                var badShape = addUserDefined("Secret Bad Shape", "sec2 --stdio",
+                        "{ \"run\": { \"exec\": [ \"Authorization: Bearer " + fakeSecret + "\" ] } }");
+                configurable.reset();
+
+                List<FeedbackRecord> feedback = new CopyOnWriteArrayList<>();
+                configurable.setFeedbackObserver((anchor, notification) -> feedback.add(new FeedbackRecord(anchor, notification)));
+                List<Notification> notifications = captureNotifications(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID, "Install error");
+
+                TestDialog previous = TestDialogManager.setTestDialog(msg -> Messages.OK);
+                try {
+                    AnAction installAction = actionByText(toolbarActions, "action.lsp.console.explorer.install.server.text");
+
+                    selectDefinitions(badSyntax);
+                    perform(installAction);
+                    PlatformTestUtil.waitWithEventsDispatching("Bad syntax feedback expected",
+                            () -> feedback.size() == 1
+                                    && badSyntax.getServerInstaller().getStatus() == ServerInstallationStatus.NOT_INSTALLED,
+                            10);
+
+                    selectDefinitions(badShape);
+                    perform(installAction);
+                    PlatformTestUtil.waitWithEventsDispatching("Bad shape feedback expected",
+                            () -> feedback.size() == 2
+                                    && badShape.getServerInstaller().getStatus() == ServerInstallationStatus.NOT_INSTALLED,
+                            10);
+
+                    // Cached error on repeat explicit install still emits non-blank Install error feedback without secret
+                    selectDefinitions(badSyntax);
+                    perform(installAction);
+                    PlatformTestUtil.waitWithEventsDispatching("Cached bad syntax feedback expected",
+                            () -> feedback.size() == 3
+                                    && badSyntax.getServerInstaller().getStatus() == ServerInstallationStatus.NOT_INSTALLED,
+                            10);
+
+                    assertNull(badSyntax.getServerInstallerDescriptor());
+                    assertNull(badShape.getServerInstallerDescriptor());
+                    assertEquals(3, feedback.size());
+                    for (FeedbackRecord rec : feedback) {
+                        assertEquals("Install error", rec.notification().getTitle());
+                        assertFalse(rec.notification().getContent().isBlank());
+                        assertFalse(rec.notification().getContent().contains(fakeSecret));
+                        assertFalse(rec.notification().getTitle().contains(fakeSecret));
+                    }
+                    assertTrue("Expected Install error notifications on bus", notifications.size() >= 3);
+                    for (Notification n : notifications) {
+                        assertFalse(n.getContent().isBlank());
+                        assertFalse(n.getContent().contains(fakeSecret));
+                        assertFalse(n.getTitle().contains(fakeSecret));
+                    }
+                    for (String logEntry : capturedLogs) {
+                        assertFalse("Log must not contain secret: " + logEntry, logEntry.contains(fakeSecret));
+                    }
+                } finally {
+                    TestDialogManager.setTestDialog(previous);
+                }
+            });
+        } finally {
+            julRoot.removeHandler(logHandler);
+        }
+    }
+
+    public void testImportRefusedTemplateUniqueNamingSelectionAndSuccessFeedback() throws Exception {
+        // D1: Refused template must return false from loadFromTemplate and null from createImportedServerDialog
+        Path newerDir = Files.createTempDirectory("lsp4ij-refused-import-template");
+        newerDir.toFile().deleteOnExit();
+        VfsRootAccess.allowRootAccess(getTestRootDisposable(), newerDir.toAbsolutePath().toString());
+        Files.writeString(newerDir.resolve("template.json"), """
+                {
+                  "id": "newer-refused-template",
+                  "name": "Refused Template",
+                  "minLsp4ijVersion": "999.0.0",
+                  "programArgs": {
+                    "default": "refused --stdio"
+                  }
+                }""", StandardCharsets.UTF_8);
+        VirtualFile newerVf = LocalFileSystem.getInstance().refreshAndFindFileByIoFile(newerDir.toFile());
+        assertNotNull(newerVf);
+        TestDialog previous = TestDialogManager.setTestDialog(message -> Messages.OK);
+        try {
+            NewLanguageServerDialog emptyCheck = new NewLanguageServerDialog(getProject());
+            try {
+                var refusedTemplate = new com.google.gson.Gson().fromJson(
+                        "{\"id\":\"newer-refused\",\"name\":\"Refused Template\",\"minLsp4ijVersion\":\"999.0.0\"}",
+                        com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate.class);
+                assertNotNull(refusedTemplate);
+                assertFalse("Refused template must return false from tryLoadFromTemplate",
+                        emptyCheck.tryLoadFromTemplate(refusedTemplate));
+                assertNull("Refused template must not create/show an empty import dialog",
+                        configurable.createImportedServerDialog(refusedTemplate));
+            } finally {
+                Disposer.dispose(emptyCheck.getDisposable());
+            }
+            assertNull("Version-refused template folder must return null without showing dialog",
+                    configurable.createImportedServerDialog(newerVf));
+        } finally {
+            TestDialogManager.setTestDialog(previous);
+        }
+
+        // D3: Duplicate import allocates "Name", "Name (2)", "Name (3)" without overwriting existing servers
+        Path templateDir = Files.createTempDirectory("lsp4ij-unique-import");
+        templateDir.toFile().deleteOnExit();
+        VfsRootAccess.allowRootAccess(getTestRootDisposable(), templateDir.toAbsolutePath().toString());
+        Files.writeString(templateDir.resolve("template.json"), """
+                {
+                  "id": "dup-import-tpl",
+                  "name": "Duplicate Import",
+                  "programArgs": {
+                    "default": "dup-import --stdio"
+                  }
+                }""", StandardCharsets.UTF_8);
+        VirtualFile templateVf = LocalFileSystem.getInstance().refreshAndFindFileByIoFile(templateDir.toFile());
+        assertNotNull(templateVf);
+
+        NewLanguageServerDialog firstDialog = configurable.createImportedServerDialog(templateVf);
+        assertNotNull(firstDialog);
+        try {
+            assertEquals("Duplicate Import", firstDialog.getPreferredFocusedComponent() instanceof JBTextField f ? f.getText() : null);
+        } finally {
+            Disposer.dispose(firstDialog.getDisposable());
+        }
+
+        var existing1 = addUserDefined("Duplicate Import", "existing-1 --stdio", null);
+        NewLanguageServerDialog secondDialog = configurable.createImportedServerDialog(templateVf);
+        assertNotNull(secondDialog);
+        try {
+            assertEquals("Duplicate Import (2)", secondDialog.getPreferredFocusedComponent() instanceof JBTextField f ? f.getText() : null);
+        } finally {
+            Disposer.dispose(secondDialog.getDisposable());
+        }
+
+        addUserDefined("Duplicate Import (2)", "existing-2 --stdio", null);
+        NewLanguageServerDialog thirdDialog = configurable.createImportedServerDialog(templateVf);
+        assertNotNull(thirdDialog);
+        try {
+            assertEquals("Duplicate Import (3)", thirdDialog.getPreferredFocusedComponent() instanceof JBTextField f ? f.getText() : null);
+        } finally {
+            Disposer.dispose(thirdDialog.getDisposable());
+        }
+
+        // D2: Confirming imported server refreshes/selects new server in tree and shows visible success feedback
+        var newlyImported = new UserDefinedLanguageServerDefinition(
+                UUID.randomUUID().toString(), null, "Duplicate Import (3)", null, null,
+                "dup-import --stdio", null, Map.of(), false, null, false, null, null, null, null, null, null);
+        LanguageServersRegistry.getInstance().addServerDefinition(getProject(), newlyImported, List.of());
+        addedDefinitions.add(newlyImported);
+        List<FeedbackRecord> feedback = new CopyOnWriteArrayList<>();
+        configurable.setFeedbackObserver((anchor, notification) -> feedback.add(new FeedbackRecord(anchor, notification)));
+
+        configurable.onImportedServerConfirmed(null, newlyImported);
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+
+        assertEquals(NotificationType.INFORMATION, feedback.get(0).notification().getType());
+        assertTrue(feedback.get(0).notification().getContent().contains("Duplicate Import (3)"));
+        assertEquals("Existing server must remain intact", "existing-1 --stdio", existing1.getCommandLine());
+        var selectedPath = configurable.getTree().getSelectionPath();
+        assertNotNull(selectedPath);
+        var selectedNode = (MasterDetailsComponent.MyNode) selectedPath.getLastPathComponent();
+        assertSame(newlyImported, ((LanguageServerConfigurable) selectedNode.getConfigurable()).getEditableObject());
+    }
+
     private @NotNull List<Notification> captureNotifications(@Nullable String expectedGroupId,
                                                            @Nullable String expectedTitle) {
         List<Notification> notifications = new CopyOnWriteArrayList<>();
+        Set<Notification> seen = ConcurrentHashMap.newKeySet();
+        Notifications listener = new Notifications() {
+            @Override
+            public void notify(@NotNull Notification notification) {
+                if (expectedGroupId != null && !expectedGroupId.equals(notification.getGroupId())) {
+                    return;
+                }
+                if (expectedTitle != null && !expectedTitle.equals(notification.getTitle())) {
+                    return;
+                }
+                if (seen.add(notification)) {
+                    notifications.add(notification);
+                }
+            }
+        };
         ApplicationManager.getApplication().getMessageBus().connect(getTestRootDisposable())
-                .subscribe(Notifications.TOPIC, new Notifications() {
-                    @Override
-                    public void notify(@NotNull Notification notification) {
-                        if (expectedGroupId != null && !expectedGroupId.equals(notification.getGroupId())) {
-                            return;
-                        }
-                        if (expectedTitle != null && !expectedTitle.equals(notification.getTitle())) {
-                            return;
-                        }
-                        notifications.add(notification);
-                    }
-                });
+                .subscribe(Notifications.TOPIC, listener);
+        getProject().getMessageBus().connect(getTestRootDisposable())
+                .subscribe(Notifications.TOPIC, listener);
         return notifications;
     }
 
@@ -1024,6 +1853,49 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
         assertFalse("Expected at least one notification", notifications.isEmpty());
         return notifications.get(notifications.size() - 1);
+    }
+
+    private @NotNull UserDefinedLanguageServerDefinition createMockUserDefined(@NotNull String name,
+                                                                               @NotNull String commandLine,
+                                                                               @Nullable String installerJson,
+                                                                               @NotNull AtomicInteger starts,
+                                                                               @NotNull AtomicInteger stops) {
+        return new UserDefinedLanguageServerDefinition(
+                UUID.randomUUID().toString(),
+                null,
+                name,
+                null,
+                null,
+                commandLine,
+                null,
+                Map.of(),
+                false,
+                null,
+                false,
+                null,
+                null,
+                null,
+                null,
+                installerJson,
+                null) {
+            @Override
+            public @NotNull StreamConnectionProvider createConnectionProvider(@NotNull Project project) {
+                return new MockConnectionProvider(new com.redhat.devtools.lsp4ij.mock.MockLanguageServer(
+                        com.redhat.devtools.lsp4ij.mock.MockLanguageServer::defaultServerCapabilities)) {
+                    @Override
+                    public synchronized void start() throws com.redhat.devtools.lsp4ij.server.CannotStartProcessException {
+                        super.start();
+                        starts.incrementAndGet();
+                    }
+
+                    @Override
+                    public synchronized void stop() {
+                        stops.incrementAndGet();
+                        super.stop();
+                    }
+                };
+            }
+        };
     }
 
     private UserDefinedLanguageServerDefinition addUserDefined(@NotNull String name,
