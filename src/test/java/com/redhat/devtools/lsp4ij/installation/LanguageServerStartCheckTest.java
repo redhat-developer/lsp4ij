@@ -34,6 +34,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Predicate;
 
 /**
  * Before each start of the process of a language server, the {@code start} of its installer checks that the runtime
@@ -87,9 +88,13 @@ public class LanguageServerStartCheckTest extends BasePlatformTestCase {
         assertEquals(StringUtil.escapeXmlEntities(TITLE), error.getFailure().title());
         assertTrue(error.getMessage(), error.getMessage().startsWith(TITLE + "\n"));
 
+        // The notification of this start: another language server of the project, which all the tests share, can show
+        // one too, as that of the previous test, whose process ends at once
+        Predicate<Notification> ofThisStart = n -> "Cannot start server".equals(n.getSubtitle())
+                && n.getContent().contains(StringUtil.escapeXmlEntities(TITLE));
         PlatformTestUtil.waitWithEventsDispatching("a notification says that the language server can't start",
-                () -> notifications.stream().anyMatch(n -> "Cannot start server".equals(n.getSubtitle())), BOUND_SECONDS);
-        var notification = notifications.stream().filter(n -> "Cannot start server".equals(n.getSubtitle())).findFirst().orElseThrow();
+                () -> notifications.stream().anyMatch(ofThisStart), BOUND_SECONDS);
+        var notification = notifications.stream().filter(ofThisStart).findFirst().orElseThrow();
         assertEquals(LSPNotificationConstants.LANGUAGE_SERVER_START_ERRORS_ID, notification.getGroupId());
         String content = notification.getContent();
         assertTrue(content, content.startsWith("<b>" + StringUtil.escapeXmlEntities(TITLE) + "</b><p>"));
@@ -108,6 +113,10 @@ public class LanguageServerStartCheckTest extends BasePlatformTestCase {
                     BOUND_SECONDS);
             assertFalse("the check passed: " + wrapper.getServerError(),
                     wrapper.getServerError() instanceof StartCheckFailedException);
+            // The notification that the start failed comes after the error, once the language server stopped: it must
+            // come during this test, not during the next one, which shares the project
+            PlatformTestUtil.waitWithEventsDispatching("the notification that the start failed",
+                    () -> notifications.stream().anyMatch(n -> "Cannot start server".equals(n.getSubtitle())), BOUND_SECONDS);
             // And it ran: an error of the check would end the start too
             assertTrue(log.output(), log.lines().stream().anyMatch(line -> line.endsWith("the check before the start passed")));
         }
