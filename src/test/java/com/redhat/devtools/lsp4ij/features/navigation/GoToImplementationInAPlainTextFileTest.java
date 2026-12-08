@@ -83,7 +83,8 @@ public class GoToImplementationInAPlainTextFileTest extends LSPCodeInsightFixtur
 
     /**
      * Opens the file of the test, with the caret in the variable foo, once its language server, which supports
-     * textDocument/implementation and gives no semantic tokens, has started.
+     * textDocument/implementation and gives no semantic tokens, has started, and the IDE no longer indexes: while it
+     * indexes, LSPTargetElementEvaluator gives no element at the caret.
      */
     private @NotNull PsiFile open() {
         MockLanguageServer.reset(() -> {
@@ -95,6 +96,7 @@ public class GoToImplementationInAPlainTextFileTest extends LSPCodeInsightFixtur
         assertEquals(PlainTextLanguage.INSTANCE, file.getLanguage());
         myFixture.getEditor().getCaretModel().moveToOffset(CARET);
         awaitLanguageServers(file);
+        waitUntilIndexingEnds(file.getProject());
         return file;
     }
 }
