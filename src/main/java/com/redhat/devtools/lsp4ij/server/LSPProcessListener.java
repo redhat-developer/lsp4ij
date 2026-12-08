@@ -71,6 +71,12 @@ class LSPProcessListener implements ProcessListener {
                 // Uncomment this code to emulate the "Missing header" problem in StreamMessageProducer
                 // emulateMissingHeader();
             } catch (IOException e) {
+                if (provider.isStopped()) {
+                    // LSP4IJ stopped the connection, so nothing reads the output of the process any more, as the
+                    // answer to the shutdown request: it isn't a crash (#2538)
+                    LOGGER.debug("Output of a stopped language server process dropped", e);
+                    return;
+                }
                 // Some IO error exception, stop the process
                 ExecutionManagerImpl.stopProcess(event.getProcessHandler());
                 LOGGER.warn("LSP process crashes.", e);
