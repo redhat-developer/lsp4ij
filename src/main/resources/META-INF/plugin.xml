@@ -697,7 +697,11 @@
                 id="LSPHighlightUsagesHandlerFactory"
                 implementation="com.redhat.devtools.lsp4ij.features.highlight.LSPHighlightUsagesHandlerFactory"/>
 
-        <!-- A target element evaluator that returns a fake PSI element for the highlighted identifier at the caret -->
+        <!-- A target element evaluator that returns a fake PSI element for the highlighted identifier at the caret, which
+             IntelliJ's own Go to Type Declaration and Go to Implementation ask the language server about. IntelliJ looks
+             it up by the language of the PSI element at the caret only, not for any language: it finds this one for the
+             elements of LSP4IJ's file view provider of TEXT and textmate files, which are of any language, while a
+             language with its own PSI declares the evaluator for itself (#2537) -->
         <targetElementEvaluator
                 language=""
                 implementationClass="com.redhat.devtools.lsp4ij.features.highlight.LSPTargetElementEvaluator"/>
