@@ -828,6 +828,8 @@ You can change the notification behavior of `LSP/window/showMessage` by using th
 
 ![window/showMessage Notification](./images/lsp-support/window_showMessage_Notification.png)
 
+Language server start errors use the separate `LSP4IJ language server start errors` notification group, which is a sticky balloon by default and can be configured independently in `Settings | Appearance & Behavior | Notifications`. This group includes failed starts, servers that aren't installed, failures of checks before a start, and servers that stop unexpectedly (shown as “Cannot start server”). Because the group is separate, notification settings for `LSP/window/showMessage`—such as “No popup”—don't apply to these notifications; request errors reported through `LSP/window/showMessage` remain in that group.
+
 ### Show Message Request
 
 [window/showMessageRequest](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#window_showMessageRequest) is supported.

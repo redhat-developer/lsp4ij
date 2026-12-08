@@ -10,6 +10,8 @@ package com.redhat.devtools.lsp4ij.features;
 import com.intellij.codeInsight.hints.InlayHintsSink;
 import com.intellij.codeInsight.hints.NoSettings;
 import com.intellij.notification.Notification;
+import com.intellij.notification.NotificationDisplayType;
+import com.intellij.notification.NotificationGroupManager;
 import com.intellij.notification.Notifications;
 import com.intellij.openapi.editor.EditorFactory;
 import com.intellij.openapi.editor.ScrollingModel;
@@ -29,6 +31,7 @@ import com.redhat.devtools.lsp4ij.LanguageServerItem;
 import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
+import com.redhat.devtools.lsp4ij.LSPNotificationConstants;
 import com.redhat.devtools.lsp4ij.features.codeLens.CodeLensDataResult;
 import com.redhat.devtools.lsp4ij.features.codeLens.LSPCodeLensEditorFactoryListener;
 import com.redhat.devtools.lsp4ij.features.codeLens.LSPCodeLensSupport;
@@ -60,6 +63,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Predicate;
 import java.util.logging.Handler;
 import java.util.logging.Level;
 import java.util.logging.LogRecord;
@@ -145,10 +149,21 @@ public class ServerStartFailureTest extends UsefulTestCase {
         var logged = logRecordsOf(() -> assertEquals(List.of(other),
                 definitionsOf(waitFor(getAccessor().getLanguageServers(file, null, null)))));
 
+        Predicate<Notification> isStartFailure = notification ->
+                "Cannot start server".equals(notification.getSubtitle())
+                        && "Cannot run program \"missing\"".equals(notification.getContent());
         PlatformTestUtil.waitWithEventsDispatching("the start failure must be reported with a notification",
-                () -> notifications.stream().anyMatch(notification ->
-                        "Cannot start server".equals(notification.getSubtitle())
-                                && "Cannot run program \"missing\"".equals(notification.getContent())), 60);
+                () -> notifications.stream().anyMatch(isStartFailure), 60);
+        Notification startFailure = notifications.stream()
+                .filter(isStartFailure)
+                .findFirst()
+                .orElseThrow();
+        assertEquals(LSPNotificationConstants.LANGUAGE_SERVER_START_ERRORS_ID, startFailure.getGroupId());
+        var notificationGroup = NotificationGroupManager.getInstance()
+                .getNotificationGroup(LSPNotificationConstants.LANGUAGE_SERVER_START_ERRORS_ID);
+        assertNotNull(notificationGroup);
+        assertEquals(NotificationDisplayType.STICKY_BALLOON,
+                notificationGroup.getDisplayType());
         assertServerCannotStart(file.getProject());
         assertEquals("the start failure, which is reported, must not be logged again", List.of(), warnings(logged));
     }

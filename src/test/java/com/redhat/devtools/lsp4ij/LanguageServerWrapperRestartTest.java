@@ -174,6 +174,7 @@ public class LanguageServerWrapperRestartTest extends UsefulTestCase {
                 .toList();
         assertSize(1, disabled);
         assertEquals("Simulated start failure", disabled.get(0).getContent());
+        assertEquals(LSPNotificationConstants.LANGUAGE_SERVER_START_ERRORS_ID, disabled.get(0).getGroupId());
         var enableAndStart = disabled.get(0).getActions().stream()
                 .filter(EnableAndStartLanguageServerAction.class::isInstance)
                 .map(EnableAndStartLanguageServerAction.class::cast)

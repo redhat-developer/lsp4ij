@@ -18,6 +18,7 @@ import com.intellij.openapi.util.io.FileUtil;
 import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
+import com.redhat.devtools.lsp4ij.LSPNotificationConstants;
 import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
 import com.redhat.devtools.lsp4ij.installation.download.LogRecorder;
@@ -89,6 +90,7 @@ public class LanguageServerStartCheckTest extends BasePlatformTestCase {
         PlatformTestUtil.waitWithEventsDispatching("a notification says that the language server can't start",
                 () -> notifications.stream().anyMatch(n -> "Cannot start server".equals(n.getSubtitle())), BOUND_SECONDS);
         var notification = notifications.stream().filter(n -> "Cannot start server".equals(n.getSubtitle())).findFirst().orElseThrow();
+        assertEquals(LSPNotificationConstants.LANGUAGE_SERVER_START_ERRORS_ID, notification.getGroupId());
         String content = notification.getContent();
         assertTrue(content, content.startsWith("<b>" + StringUtil.escapeXmlEntities(TITLE) + "</b><p>"));
         // So that a start which fails again with it doesn't show it anew
@@ -122,13 +124,15 @@ public class LanguageServerStartCheckTest extends BasePlatformTestCase {
                 "<p>It failed.</p>", List.of(fix)));
 
         // The notification which says that the language server can't start
-        var shown = CancellationSupport.showNotificationError(wrapper, "Cannot start server", error);
+        var shown = CancellationSupport.showNotificationStartError(wrapper, "Cannot start server", error);
+        assertEquals(LSPNotificationConstants.LANGUAGE_SERVER_START_ERRORS_ID, shown.getGroupId());
         assertEquals("<b>Java doesn&#39;t run</b><p>It failed.</p>", shown.getContent());
         assertEquals("a start which fails again with it doesn't show it anew", shown.getContent(),
                 CancellationSupport.getNotificationContent(error));
         assertContainsElements(shown.getActions(), fix);
         // And the one which says that the failed starts disabled it
         var disabled = CancellationSupport.showNotificationDisabled(wrapper, error, 20);
+        assertEquals(LSPNotificationConstants.LANGUAGE_SERVER_START_ERRORS_ID, disabled.getGroupId());
         assertEquals(shown.getContent(), disabled.getContent());
         assertContainsElements(disabled.getActions(), fix);
         // And the one of a debug session
