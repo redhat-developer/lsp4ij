@@ -12,10 +12,12 @@
 package com.redhat.devtools.lsp4ij.features.highlight;
 
 import com.intellij.codeInsight.TargetElementEvaluatorEx2;
+import com.intellij.codeInsight.TargetElementUtil;
 import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.util.TextRange;
 import com.intellij.psi.PsiElement;
 import com.intellij.psi.PsiFile;
+import com.intellij.util.BitUtil;
 import com.redhat.devtools.lsp4ij.LSPIJUtils;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.client.indexing.ProjectIndexingManager;
@@ -46,7 +48,16 @@ public class LSPTargetElementEvaluator extends TargetElementEvaluatorEx2 {
         // See if the view provider can provide an element
         LSPSemanticTokensFileViewProvider semanticTokensFileViewProvider = LSPSemanticTokensFileViewProvider.getInstance(file);
         if (semanticTokensFileViewProvider != null) {
-            return semanticTokensFileViewProvider.findElementAt(offset);
+            PsiElement element = semanticTokensFileViewProvider.findElementAt(offset);
+            // Without semantic tokens, the element is a stub for the whole file, which keeps Ctrl+hover from
+            // underlining a word as a link, as it asks for referenced elements only. An action which asks for the
+            // element named at the caret, as Go to Implementation, which asks the language server at the start of the
+            // element, gets the word at the caret instead (#2541)
+            if (element == null
+                    || !BitUtil.isSet(flags, TargetElementUtil.ELEMENT_NAME_ACCEPTED)
+                    || !element.getTextRange().equals(file.getTextRange())) {
+                return element;
+            }
         }
 
         // Nope. Try to find the word at the caret and return a fake PSI element for it
