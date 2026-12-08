@@ -49,6 +49,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 
 /**
  * Stopping a debug session ends its DAP client, also when the debug adapter doesn't answer and goes on running, and
@@ -93,13 +94,11 @@ public class DAPStopEndsTheClientTest extends HeavyPlatformTestCase {
 
         session.stop();
 
-        PlatformTestUtil.waitWithEventsDispatching("the client sends 'disconnect'",
-                () -> server.hasRead("\"disconnect\""), BOUND_SECONDS);
+        waitForTheStop("the client sends 'disconnect'", () -> server.hasRead("\"disconnect\""));
         // The debug adapter never answers 'disconnect', and goes on running with its connection open
-        PlatformTestUtil.waitWithEventsDispatching("the client ends all the same",
-                serverDefinition.clientDisposed::isDone, BOUND_SECONDS);
-        PlatformTestUtil.waitWithEventsDispatching("the connection to the debug adapter closes",
-                () -> server.hasClosedAConnectionWhichRead("\"disconnect\""), BOUND_SECONDS);
+        waitForTheStop("the client ends all the same", serverDefinition.clientDisposed::isDone);
+        waitForTheStop("the connection to the debug adapter closes",
+                () -> server.hasClosedAConnectionWhichRead("\"disconnect\""));
     }
 
     public void testStoppingASessionWhileItsClientIsCreatedEndsTheClient() throws Exception {
@@ -112,12 +111,9 @@ public class DAPStopEndsTheClientTest extends HeavyPlatformTestCase {
         waitForConsoleLine("Disconnected successfully from the debug server.");
         serverDefinition.mayCreateClient.complete(null);
 
-        PlatformTestUtil.waitWithEventsDispatching(() -> "the client which the debug process created meanwhile ends, "
-                        + "but the console shows:\n" + getConsoleText(),
-                serverDefinition.clientDisposed::isDone, BOUND_SECONDS);
+        waitForTheStop("the client which the debug process created meanwhile ends", serverDefinition.clientDisposed::isDone);
         // Everything the client sent has been read once its connection closed
-        PlatformTestUtil.waitWithEventsDispatching("the connection to the debug adapter closes",
-                () -> server.hasClosedAConnectionWhichRead(""), BOUND_SECONDS);
+        waitForTheStop("the connection to the debug adapter closes", () -> server.hasClosedAConnectionWhichRead(""));
         assertFalse("the client doesn't start the session", server.hasRead("\"initialize\""));
     }
 
@@ -133,11 +129,8 @@ public class DAPStopEndsTheClientTest extends HeavyPlatformTestCase {
 
         // The debug adapter never answers 'initialize': the task which starts the session waits for that answer until
         // the future is cancelled
-        PlatformTestUtil.waitWithEventsDispatching(() -> "the start of the session ends, but the console shows:\n"
-                        + getConsoleText(),
-                () -> serverDefinition.connecting.join().isCancelled(), BOUND_SECONDS);
-        PlatformTestUtil.waitWithEventsDispatching("the client ends",
-                serverDefinition.clientDisposed::isDone, BOUND_SECONDS);
+        waitForTheStop("the start of the session ends", () -> serverDefinition.connecting.join().isCancelled());
+        waitForTheStop("the client ends", serverDefinition.clientDisposed::isDone);
     }
 
     /**
@@ -182,8 +175,53 @@ public class DAPStopEndsTheClientTest extends HeavyPlatformTestCase {
     }
 
     private void waitForConsoleLine(@NotNull String line) {
-        PlatformTestUtil.waitWithEventsDispatching(() -> "the console shows \"" + line + "\", not:\n" + getConsoleText(),
-                () -> getConsoleText().contains(line), BOUND_SECONDS);
+        waitForTheStop("the console shows \"" + line + "\"", () -> getConsoleText().contains(line));
+    }
+
+    /**
+     * Waits, while the UI thread dispatches its events, until the condition of a step of the stop holds, or fails with
+     * a message which says where the stop is (#2543).
+     */
+    private void waitForTheStop(@NotNull String step, @NotNull BooleanSupplier condition) {
+        PlatformTestUtil.waitWithEventsDispatching(() -> step + ", but " + whereTheStopIs(), condition, BOUND_SECONDS);
+    }
+
+    /**
+     * Says where the stop of the session is (#2543): the states of the session, of its process handler, whose
+     * termination stops the debug process, of the debug process and of its client, the console, and the stacks of the
+     * other threads which run LSP4IJ's code, but those of the test's debug adapter.
+     */
+    private @NotNull String whereTheStopIs() {
+        var text = new StringBuilder();
+        var session = this.session;
+        if (session != null) {
+            text.append("the session is ").append(session.isStopped() ? "stopped" : "not stopped");
+            var process = session.getDebugProcess();
+            var handler = process.getProcessHandler();
+            text.append("; its process handler, a ").append(handler.getClass().getSimpleName()).append(", is ")
+                    .append(handler.isStartNotified() ? "start-notified" : "not start-notified")
+                    .append(handler.isProcessTerminating() ? ", terminating" : "")
+                    .append(handler.isProcessTerminated() ? ", terminated" : "");
+            if (process instanceof DAPDebugProcess dapProcess) {
+                text.append("; the debug process is ").append(dapProcess.isStopping() ? "stopping" : "not stopping");
+            }
+        }
+        if (serverDefinition != null) {
+            text.append("; the client is ").append(serverDefinition.clientDisposed.isDone() ? "disposed"
+                    : serverDefinition.connecting.isDone() ? "connecting or connected"
+                    : serverDefinition.creatingClient.isDone() ? "being created" : "not created yet");
+        }
+        text.append("\nThe console shows:\n").append(session != null ? getConsoleText() : "");
+        text.append("\nThe threads which run LSP4IJ's code, but this one and those of the test:\n");
+        String test = DAPStopEndsTheClientTest.class.getName();
+        Thread.getAllStackTraces().forEach((thread, stack) -> {
+            if (thread != Thread.currentThread() && Arrays.stream(stack).map(StackTraceElement::getClassName)
+                    .anyMatch(name -> name.startsWith("com.redhat.devtools.lsp4ij") && !name.startsWith(test))) {
+                text.append('"').append(thread.getName()).append("\" ").append(thread.getState()).append('\n');
+                Arrays.stream(stack).limit(40).forEach(frame -> text.append("    at ").append(frame).append('\n'));
+            }
+        });
+        return text.toString();
     }
 
     private @NotNull String getConsoleText() {
