@@ -49,6 +49,7 @@ public class LanguageServerStartCheckTest extends BasePlatformTestCase {
     private final List<Notification> notifications = new CopyOnWriteArrayList<>();
     private final List<Path> directories = new ArrayList<>();
     private LanguageServerWrapper wrapper;
+    private String serverName;
 
     @Override
     protected void setUp() throws Exception {
@@ -88,8 +89,8 @@ public class LanguageServerStartCheckTest extends BasePlatformTestCase {
         assertTrue(error.getMessage(), error.getMessage().startsWith(TITLE + "\n"));
 
         PlatformTestUtil.waitWithEventsDispatching("a notification says that the language server can't start",
-                () -> notifications.stream().anyMatch(n -> "Cannot start server".equals(n.getSubtitle())), BOUND_SECONDS);
-        var notification = notifications.stream().filter(n -> "Cannot start server".equals(n.getSubtitle())).findFirst().orElseThrow();
+                () -> notifications.stream().anyMatch(this::saysThatThisStartFailed), BOUND_SECONDS);
+        var notification = notifications.stream().filter(this::saysThatThisStartFailed).findFirst().orElseThrow();
         assertEquals(LSPNotificationConstants.LANGUAGE_SERVER_START_ERRORS_ID, notification.getGroupId());
         String content = notification.getContent();
         assertTrue(content, content.startsWith("<b>" + StringUtil.escapeXmlEntities(TITLE) + "</b><p>"));
@@ -108,6 +109,10 @@ public class LanguageServerStartCheckTest extends BasePlatformTestCase {
                     BOUND_SECONDS);
             assertFalse("the check passed: " + wrapper.getServerError(),
                     wrapper.getServerError() instanceof StartCheckFailedException);
+            // The notification that the start failed comes after the error, once the language server stopped: it must
+            // come during this test, not during the next one, which shares the project
+            PlatformTestUtil.waitWithEventsDispatching("the notification that the start failed",
+                    () -> notifications.stream().anyMatch(this::saysThatThisStartFailed), BOUND_SECONDS);
             // And it ran: an error of the check would end the start too
             assertTrue(log.output(), log.lines().stream().anyMatch(line -> line.endsWith("the check before the start passed")));
         }
@@ -169,10 +174,20 @@ public class LanguageServerStartCheckTest extends BasePlatformTestCase {
                 }""".formatted(check);
         Path emptyClassPath = createDirectory("lsp4ij-no-server");
         String command = "\"" + javaExecutable() + "\" -cp \"" + emptyClassPath + "\" LSP4IJNoSuchServer";
-        var definition = new UserDefinedLanguageServerDefinition(UUID.randomUUID().toString(), null,
-                "Test server with a start check", null, null, command, workingDirectory.toString(), Map.of(), false,
-                null, false, null, null, null, null, installer, null);
+        String id = UUID.randomUUID().toString();
+        // A name of its own, which the title of its notifications has
+        serverName = "Test server with a start check " + id;
+        var definition = new UserDefinedLanguageServerDefinition(id, null, serverName, null, null, command,
+                workingDirectory.toString(), Map.of(), false, null, false, null, null, null, null, installer, null);
         wrapper = new LanguageServerWrapper(getProject(), definition);
+    }
+
+    /**
+     * Returns whether the notification says that the start of this test's language server failed: the language servers
+     * of the other tests, which share the project, show such notifications too, and one can come during this test.
+     */
+    private boolean saysThatThisStartFailed(@NotNull Notification notification) {
+        return "Cannot start server".equals(notification.getSubtitle()) && serverName.equals(notification.getTitle());
     }
 
     /**
