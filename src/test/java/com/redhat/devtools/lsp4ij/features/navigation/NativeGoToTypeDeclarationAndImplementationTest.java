@@ -130,12 +130,14 @@ public class NativeGoToTypeDeclarationAndImplementationTest extends LSPCodeInsig
     }
 
     /**
-     * Opens the file of the test, with the caret in the variable foo, once its language server has started.
+     * Opens the file of the test, with the caret in the variable foo, once its language server has started, and the
+     * IDE no longer indexes: while it indexes, LSPTargetElementEvaluator gives no element at the caret.
      */
     private @NotNull PsiFile open(@NotNull String fileName) {
         PsiFile file = myFixture.configureByText(fileName, TEXT);
         myFixture.getEditor().getCaretModel().moveToOffset(CARET);
         awaitLanguageServers(file);
+        waitUntilIndexingEnds(file.getProject());
         return file;
     }
 
