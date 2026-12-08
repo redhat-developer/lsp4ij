@@ -36,12 +36,12 @@ DAP server.
 ## Attach to a running process
 
 The template's `Attach to a .NET process` configuration starts netcoredbg, as a launch does, and sends it the `attach`
-request: the template checks `Start the debug adapter, and send it the attach request` in the `Attach` tab (see
+request: the template checks `Start the debug adapter, and send it the attach request` in the `Attach` debug mode (see
 [Attach](../UserGuide.md#attach)). Set its `processId` to the id of the process, which `ps` gives. Stopping the session
 detaches netcoredbg, and the process keeps running.
 
 To connect to a netcoredbg that you started yourself instead, as `netcoredbg --interpreter=vscode --server=4711`,
-uncheck `Start the debug adapter, and send it the attach request`: the `Port` of the `Attach` tab, `$port`, takes the
+uncheck `Start the debug adapter, and send it the attach request`: the `Port` of the `Attach` debug mode, `$port`, takes the
 `port` of the configuration, 4711.
 
 ## Language Support

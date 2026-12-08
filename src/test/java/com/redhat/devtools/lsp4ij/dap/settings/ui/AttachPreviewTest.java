@@ -19,7 +19,7 @@ import javax.swing.*;
 import java.util.List;
 
 /**
- * The previews next to the address and the port of the Attach tab resolve their references to the parameters of the
+ * The previews next to the address and the port of the Attach debug mode resolve their references to the parameters of the
  * JSON of the tab, and show them as unresolved while the JSON is invalid, as while a property is typed, instead of
  * logging an error at each typed character (#2420).
  */

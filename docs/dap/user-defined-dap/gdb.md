@@ -35,7 +35,7 @@ The installer doesn't install GDB: it checks that `gdb -i dap` starts, and other
 ## Attach to a running process
 
 The template's two attach configurations start GDB's debug adapter, as a launch does, and send it the `attach` request:
-the template checks `Start the debug adapter, and send it the attach request` in the `Attach` tab (see
+the template checks `Start the debug adapter, and send it the attach request` in the `Attach` debug mode (see
 [Attach](../UserGuide.md#attach)). Unlike `launch`, `attach` works with GDB 15 too.
 
 - `Attach to a process`: set `pid` to the id of the process, which `ps` gives. On Linux, attaching to a process which
