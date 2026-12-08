@@ -812,7 +812,12 @@ public class LanguageServerWrapper implements Disposable {
                         UnaryOperator<MessageConsumer> wrapper = consumer -> {
                             boolean outgoing = consumer instanceof StreamMessageConsumer;
                             return message -> {
-                                if (isDisposed()) {
+                                // Once the language server is disposed, as when its project closes, nothing reads
+                                // what it sends any more, and its LSP console is gone. Its stop still sends it the
+                                // notifications queued before it, the shutdown request and the exit notification,
+                                // untraced, so that it can end as LSP says (#2538)
+                                boolean disposed = isDisposed();
+                                if (disposed && !outgoing) {
                                     return;
                                 }
                                 // A message that would follow the shutdown request is neither traced nor sent
@@ -825,7 +830,7 @@ public class LanguageServerWrapper implements Disposable {
                                 // shutdown, is traced once it is queued, as the shutdown request can be queued in
                                 // between; nothing answers it, so its trace has no answer to come before
                                 boolean cancelRequest = outgoing && OutgoingMessages.isCancelRequest(message);
-                                if (!cancelRequest) {
+                                if (!cancelRequest && !disposed) {
                                     logMessage(message, consumer);
                                 }
                                 boolean queued = true;
@@ -838,7 +843,7 @@ public class LanguageServerWrapper implements Disposable {
                                                     return null;
                                                 });
                                         queued = outgoingMessages.queue(message, write);
-                                        if (queued && cancelRequest) {
+                                        if (queued && cancelRequest && !disposed) {
                                             logMessage(message, consumer);
                                         }
                                     } else {
@@ -854,7 +859,7 @@ public class LanguageServerWrapper implements Disposable {
                                     OutgoingMessages.refuse(message);
                                     return;
                                 }
-                                if (provider != null && isActive()) {
+                                if (provider != null && !disposed && isActive()) {
                                     provider.handleMessage(message, this.languageServer, rootURI);
                                 }
                             };
@@ -3518,14 +3523,15 @@ public class LanguageServerWrapper implements Disposable {
             }
 
             CompletableFuture<Void> stopped;
+            // The notifications queued so far for the stopped server, as the didClose of the document whose
+            // disconnection stops it, and not those of a start after this
+            CompletableFuture<?> queuedNotifications = current ? getLastNotification() : null;
             if (isDisposed()) {
-                // When project is closing we shutdown everything in synch mode
-                shutdownAll(languageServer, lspStreamProvider, launcherFuture, null);
+                // When project is closing we shutdown everything in synch mode: the language server still gets the
+                // notifications queued before, the shutdown request and the exit notification (#2538)
+                shutdownAll(languageServer, lspStreamProvider, launcherFuture, queuedNotifications);
                 stopped = CompletableFuture.completedFuture(null);
             } else {
-                // The notifications queued so far for the stopped server, as the didClose of the document whose
-                // disconnection stops it, and not those of a start after this
-                CompletableFuture<?> queuedNotifications = current ? getLastNotification() : null;
                 // We need to shutdown, kill and stop the process in a thread to avoid for instance
                 // stopping the new process created with a new start.
                 // Use the IntelliJ application pool instead of ForkJoinPool.commonPool() to avoid
@@ -3704,13 +3710,13 @@ public class LanguageServerWrapper implements Disposable {
     /**
      * Waits until the dispatcher has handed the given notifications to the message writer, for a second at most
      * ({@link #STOP_WAIT_TIMEOUT}), so that a request sent after this is written after them. A disposed language
-     * server sends no messages, and isn't waited for.
+     * server is waited for too: its stop still sends it the notifications queued before it (#2538).
      *
      * @param notifications the last of the notifications to wait for, as {@link #getLastNotification()} gave it, or
      *                      null for none.
      */
     private void waitForTheNotifications(@Nullable CompletableFuture<?> notifications) {
-        if (notifications == null || isDisposed()) {
+        if (notifications == null) {
             return;
         }
         try {
@@ -3734,12 +3740,10 @@ public class LanguageServerWrapper implements Disposable {
 
     /**
      * Waits until the message writer has sent the messages queued so far, for a second at most
-     * ({@link #STOP_WAIT_TIMEOUT}). A disposed language server sends no messages, and isn't waited for.
+     * ({@link #STOP_WAIT_TIMEOUT}). A disposed language server is waited for too: its stop still sends it the shutdown
+     * request and the exit notification (#2538).
      */
     private void waitForTheMessageWriter() {
-        if (isDisposed()) {
-            return;
-        }
         try {
             // The writer has one thread, so it runs this once the messages before it are sent
             CompletableFuture.runAsync(() -> {
@@ -3753,6 +3757,7 @@ public class LanguageServerWrapper implements Disposable {
 
     private void shutdownLanguageServerInstance(LanguageServer languageServerInstance) throws Exception {
         CompletableFuture<Object> shutdown = languageServerInstance.shutdown();
+        // Nothing reads the answer of a disposed language server
         if (!isDisposed()) {
             try {
                 shutdown.get(5, TimeUnit.SECONDS);

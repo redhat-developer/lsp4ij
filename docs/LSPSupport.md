@@ -226,6 +226,18 @@ This menu action either opens the implementation in a popup or navigates to the 
 
 [textDocument/implementation](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_implementation) is also used via [Find Usages](./UserGuide.md#find-usages) to show implementations.
 
+The IDE's own `Navigate / Implementation(s)` (`Ctrl+Alt+B`, `Cmd+Alt+B` on macOS) uses it too, for the word at the cursor,
+which [LSPTargetElementEvaluator](https://github.com/redhat-developer/lsp4ij/blob/main/src/main/java/com/redhat/devtools/lsp4ij/features/highlight/LSPTargetElementEvaluator.java)
+gives. The IDE looks up the `targetElementEvaluator` extension point by the language of the PSI element at the cursor
+only: it works for `TEXT` and `textmate` files. If you use another language, with its own PSI, you will have to declare
+`targetElementEvaluator` with your language:
+
+```xml
+<targetElementEvaluator
+        language="YourLanguage"
+        implementationClass="com.redhat.devtools.lsp4ij.features.highlight.LSPTargetElementEvaluator" />
+```
+
 ### Type definition
 
 The [textDocument/typeDefinition](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_typeDefinition) is consumed with:
@@ -236,6 +248,10 @@ The [textDocument/typeDefinition](https://microsoft.github.io/language-server-pr
 This menu action either opens the type definition in a popup or navigates to the type definition if there are several type definitions:
 
 [textDocument/typeDefinition](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_typeDefinition) is also used via [Find Usages](./UserGuide.md#find-usages) to show Type definitions.
+
+The IDE's own `Navigate / Type Declaration` (`Ctrl+Shift+B`, `Cmd+Shift+B` on macOS) uses it too, for the word at the
+cursor. If you use another language than `TEXT` and `textmate`, with its own PSI, you will have to declare
+`targetElementEvaluator` with your language, as for [Implementation](#implementation).
 
 ### Declaration
 
