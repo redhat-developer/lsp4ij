@@ -9,6 +9,7 @@ package com.redhat.devtools.lsp4ij.features.inlayhint;
 
 import com.intellij.codeInsight.hints.declarative.InlayActionHandler;
 import com.intellij.openapi.editor.Editor;
+import com.intellij.openapi.editor.EditorFactory;
 import com.intellij.openapi.editor.event.EditorMouseEvent;
 import com.intellij.openapi.editor.event.EditorMouseEventArea;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
@@ -25,16 +26,21 @@ public class LSPDeclarativeInlayActionHandlerTest extends BasePlatformTestCase {
 
     public void testAClickRunsTheActionOfThePartWithTheEditorOfTheClick() {
         myFixture.configureByText("click.txt", "text");
-        Editor editor = myFixture.getEditor();
-        var clicked = new CopyOnWriteArrayList<Editor>();
-        var payload = LSPDeclarativeInlayActionHandler.createPayload(getProject(), clicked::add);
+        // Another editor than the selected one, which the action must not get instead
+        Editor editor = EditorFactory.getInstance().createEditor(myFixture.getEditor().getDocument(), getProject());
+        try {
+            var clicked = new CopyOnWriteArrayList<Editor>();
+            var payload = LSPDeclarativeInlayActionHandler.createPayload(getProject(), clicked::add);
 
-        var handler = InlayActionHandler.Companion.getActionHandler(LSPDeclarativeInlayActionHandler.HANDLER_ID);
-        assertInstanceOf(handler, LSPDeclarativeInlayActionHandler.class);
-        var click = new MouseEvent(editor.getContentComponent(), MouseEvent.MOUSE_CLICKED, System.currentTimeMillis(), 0,
-                0, 0, 1, false);
-        handler.handleClick(new EditorMouseEvent(editor, click, EditorMouseEventArea.EDITING_AREA), payload);
+            var handler = InlayActionHandler.Companion.getActionHandler(LSPDeclarativeInlayActionHandler.HANDLER_ID);
+            assertInstanceOf(handler, LSPDeclarativeInlayActionHandler.class);
+            var click = new MouseEvent(editor.getContentComponent(), MouseEvent.MOUSE_CLICKED,
+                    System.currentTimeMillis(), 0, 0, 0, 1, false);
+            handler.handleClick(new EditorMouseEvent(editor, click, EditorMouseEventArea.EDITING_AREA), payload);
 
-        assertEquals("the action runs once, with the editor of the click", List.of(editor), clicked);
+            assertEquals("the action runs once, with the editor of the click", List.of(editor), clicked);
+        } finally {
+            EditorFactory.getInstance().releaseEditor(editor);
+        }
     }
 }

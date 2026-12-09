@@ -96,8 +96,8 @@ public class DAPRequestsOffTheEDTSessionTest extends HeavyPlatformTestCase {
 
     /**
      * Reset Frame is offered for a frame of the DAP server, which supports 'restartFrame', and not for another frame.
-     * IntelliJ asks canDropFrame, or canDropFrameAsync, which asks it: the deprecated canDrop, which their defaults
-     * asked, has no default.
+     * IntelliJ asks canDropFrame, or canDropFrameAsync, which asks it; the default of canDropFrame asks the deprecated
+     * canDrop, whose own default throws an AbstractMethodError.
      */
     public void testResetFrameIsOfferedForTheFramesOfTheDAPServer() throws Exception {
         debug();
@@ -106,7 +106,10 @@ public class DAPRequestsOffTheEDTSessionTest extends HeavyPlatformTestCase {
         assertNotNull("the session is suspended in a frame", frame);
 
         assertEquals(ThreeState.YES, dropFrameHandler.canDropFrame(frame));
-        assertEquals(Boolean.TRUE, dropFrameHandler.canDropFrameAsync(frame).get(BOUND_SECONDS, TimeUnit.SECONDS));
+        var canDropFrameAsync = dropFrameHandler.canDropFrameAsync(frame);
+        PlatformTestUtil.waitWithEventsDispatching("the frame is told droppable or not", canDropFrameAsync::isDone,
+                BOUND_SECONDS);
+        assertEquals(Boolean.TRUE, canDropFrameAsync.get(BOUND_SECONDS, TimeUnit.SECONDS));
         assertEquals("a frame of another debugger", ThreeState.NO, dropFrameHandler.canDropFrame(new XStackFrame() {
         }));
     }

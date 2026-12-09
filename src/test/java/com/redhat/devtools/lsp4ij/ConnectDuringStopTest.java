@@ -7,6 +7,7 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij;
 
+import com.intellij.openapi.application.impl.NonBlockingReadActionImpl;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.util.concurrency.AppExecutorUtil;
 import com.redhat.devtools.lsp4ij.fixtures.LSPCodeInsightFixtureTestCase;
@@ -114,6 +115,7 @@ public class ConnectDuringStopTest extends LSPCodeInsightFixtureTestCase {
             wrapper.setBeforeDidOpen(null);
         }
 
+        flush();
         assertFalse("the didOpen of the disconnected document must not start the server again", wrapper.isActive());
         assertEquals(List.of(), openCloseNotificationsOf(wrapper.toUri(other).getPath()));
     }
@@ -139,8 +141,19 @@ public class ConnectDuringStopTest extends LSPCodeInsightFixtureTestCase {
             wrapper.setBeforeDidOpen(null);
         }
 
+        flush();
         assertFalse("the didOpen of the disconnected document must not start the server again", wrapper.isActive());
         assertEquals(List.of(), openCloseNotificationsOf(wrapper.toUri(other).getPath()));
+    }
+
+    /**
+     * Runs what the stop and the cancelled connection left to run, on the EDT and in non-blocking read actions, so that
+     * a start of the server which they would make has been made.
+     */
+    private static void flush() {
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        NonBlockingReadActionImpl.waitForAsyncTaskCompletion();
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
     }
 
     // The didOpen and didClose of the file of the given path, which is unique to a test
