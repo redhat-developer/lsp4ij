@@ -25,8 +25,10 @@ import java.nio.file.PathMatcher;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * Path pattern matcher.
@@ -195,25 +197,79 @@ public class PathPatternMatcher {
     }
 
     /**
-     * The number of **&#47; and &#47;** of a pattern which also stand for no directory. Each one doubles the patterns
-     * that a pattern is expanded to, and a language server gives the patterns: those after it stand for at least one
-     * directory, so that a pattern gives at most 4096 patterns instead of millions.
+     * The number of **&#47; and &#47;** of a pattern, outside its groups, or of an alternative of a group, which also
+     * stand for no directory. Each one doubles the patterns that a pattern is expanded to, and a language server gives
+     * the patterns: those after the first twelve stand for at least one directory, so that a pattern gives at most
+     * 4096 patterns instead of millions.
      */
     static final int MAX_OPTIONAL_DIRECTORIES = 12;
 
     /**
-     * Expand the given pattern. ex: ** /foo -> foo, ** /foo. Only the first {@link #MAX_OPTIONAL_DIRECTORIES} ** /
-     * and /** are expanded.
+     * Expand the given pattern. ex: **&#47;foo -> foo, **&#47;foo. The alternatives of a group are expanded in the
+     * group, ex: {**&#47;a,b} -> {a,**&#47;a,b}, so that the alternatives of a group don't multiply the patterns. Only
+     * the first {@link #MAX_OPTIONAL_DIRECTORIES} **&#47; and &#47;** outside the groups, and of each alternative, are
+     * expanded.
      *
      * @param pattern the pattern
-     * @return the given pattern.
+     * @return the patterns that the given pattern is expanded to, or the given pattern alone if it has no optional
+     * directory outside its groups.
      */
     static List<String> expandPatterns(String pattern) {
+        return expandOptionalDirectories(expandGroups(pattern));
+    }
+
+    /**
+     * Returns the given pattern with the optional directories of each alternative of its groups expanded in the group.
+     * Java's glob doesn't nest groups, and a { or a , in a bracket expression is no part of a group.
+     */
+    private static String expandGroups(String pattern) {
+        var result = new StringBuilder();
+        boolean inBracket = false;
+        for (int i = 0; i < pattern.length(); i++) {
+            char c = pattern.charAt(i);
+            if (inBracket || c == '[') {
+                inBracket = c == '[' || c != ']';
+                result.append(c);
+                continue;
+            }
+            if (c != '{') {
+                result.append(c);
+                continue;
+            }
+            List<String> alternatives = new ArrayList<>();
+            int start = i + 1;
+            int end = -1;
+            boolean inAlternativeBracket = false;
+            for (int j = start; j < pattern.length() && end < 0; j++) {
+                char d = pattern.charAt(j);
+                if (inAlternativeBracket || d == '[') {
+                    inAlternativeBracket = d == '[' || d != ']';
+                } else if (d == ',' || d == '}') {
+                    alternatives.add(pattern.substring(start, j));
+                    start = j + 1;
+                    end = d == '}' ? j : -1;
+                }
+            }
+            if (end < 0) {
+                // A group which isn't closed, which the glob then refuses: as it is written
+                result.append(pattern, i, pattern.length());
+                break;
+            }
+            Set<String> expanded = new LinkedHashSet<>();
+            alternatives.forEach(alternative -> expanded.addAll(expandOptionalDirectories(alternative)));
+            result.append('{').append(String.join(",", expanded)).append('}');
+            i = end;
+        }
+        return result.toString();
+    }
+
+    private static List<String> expandOptionalDirectories(String pattern) {
         Parts parts = getParts(pattern);
         if (parts != null) {
             // tokenize pattern ex : **/foo/** --> [**/, foo, /**]
             List<String> expanded = new ArrayList<>();
-            // generate combinations array with 0,1 according to the number of **/, /**
+            // generate combinations array with 0,1 according to the number of **/, /**, up to
+            // MAX_OPTIONAL_DIRECTORIES of them
             // ex: **/foo/** (number=2) --> [[0, 0], [0, 1], [1, 0], [1, 1]
             List<int[]> combinations = generateCombinations(Math.min(parts.cols().size(), MAX_OPTIONAL_DIRECTORIES));
             for (int[] combination : combinations) {
@@ -236,42 +292,38 @@ public class PathPatternMatcher {
         return Collections.singletonList(pattern);
     }
 
-    private static Parts getParts(String pattern) {
+    // The **/ and /** of the pattern outside its groups, whose alternatives expandGroups() expanded, and outside its
+    // bracket expressions
+    private static @Nullable Parts getParts(String pattern) {
+        List<Integer> cols = new ArrayList<>();
+        List<String> parts = new ArrayList<>();
         int from = 0;
-        int index = getNextIndex(pattern, from);
-        if (index != -1) {
-            List<Integer> cols = new ArrayList<>();
-            List<String> parts = new ArrayList<>();
-            while (index != -1) {
-                String s = pattern.substring(from, index);
-                if (!s.isEmpty()) {
-                    parts.add(s);
+        boolean inGroup = false;
+        boolean inBracket = false;
+        int i = 0;
+        while (i < pattern.length()) {
+            char c = pattern.charAt(i);
+            if (inBracket || c == '[') {
+                inBracket = c == '[' || c != ']';
+            } else if (c == '{' || c == '}') {
+                inGroup = c == '{';
+            } else if (!inGroup && (pattern.startsWith("**/", i) || pattern.startsWith("/**", i))) {
+                if (i > from) {
+                    parts.add(pattern.substring(from, i));
                 }
                 cols.add(parts.size());
-                from = index + 3;
-                parts.add(pattern.substring(index, from));
-                index += 3;
-                index = getNextIndex(pattern, index);
+                parts.add(pattern.substring(i, i + 3));
+                i += 3;
+                from = i;
+                continue;
             }
-            parts.add(pattern.substring(from));
-            return new Parts(parts, cols);
+            i++;
         }
-        return null;
-    }
-
-    private static int getNextIndex(String pattern, int fromIndex) {
-        int startSlashIndex = pattern.indexOf("**/", fromIndex);
-        int endSlashIndex = pattern.indexOf("/**", fromIndex);
-        if (startSlashIndex != -1 || endSlashIndex != -1) {
-            if (startSlashIndex == -1) {
-                return endSlashIndex;
-            }
-            if (endSlashIndex == -1) {
-                return startSlashIndex;
-            }
-            return Math.min(startSlashIndex, endSlashIndex);
+        if (cols.isEmpty()) {
+            return null;
         }
-        return -1;
+        parts.add(pattern.substring(from));
+        return new Parts(parts, cols);
     }
 
     public static List<int[]> generateCombinations(int N) {
