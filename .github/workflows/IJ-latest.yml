@@ -20,6 +20,8 @@ jobs:
       newest-release: ${{ steps.latest.outputs.newest-release }}
       ci-release: ${{ steps.latest.outputs.ci-release }}
       untested-releases: ${{ steps.supported.outputs.untested-releases }}
+      # The outcome of the step, which may fail without failing the job (continue-on-error)
+      supported-outcome: ${{ steps.supported.outcome }}
 
     steps:
       # Check out current repository
@@ -276,13 +278,14 @@ jobs:
 
       # Bounded as the tests of ci.yml are: a test that hangs would otherwise hold the job for 6 hours
       - name: Build with Gradle
+        id: gradle
         timeout-minutes: 45
         env:
           PLATFORM_VERSION: ${{ matrix.version }}
         run: ./gradlew check -PplatformType=IU -PplatformVersion="$PLATFORM_VERSION"
 
       - name: Say that the release doesn't pass
-        if: failure()
+        if: failure() && steps.gradle.outcome == 'failure'
         env:
           PLATFORM_VERSION: ${{ matrix.version }}
         run: |
@@ -301,3 +304,15 @@ jobs:
           path: |
             ${{ github.workspace }}/build/reports/tests
             ${{ github.workspace }}/build/jacoco/
+
+  # Fails the run when the supported releases that ci.yml doesn't test couldn't be found: the job supported-releases
+  # then doesn't run, and the run would otherwise be green
+  supported-releases-found:
+    needs: discover
+    if: needs.discover.outputs.supported-outcome == 'failure'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Say that the supported releases weren't found
+        run: |
+          echo "::error title=Supported releases not found::The supported releases that ci.yml doesn't test couldn't be found, so none of them was tested: see the step 'Find the supported releases that ci.yml doesn't test' of the job discover."
+          exit 1
