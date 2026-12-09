@@ -350,19 +350,19 @@ public class LanguageServerView implements Disposable {
                 recordSyncedInstallerBaseline();
             }
 
-            boolean commandSyncedFromBaseline = isEquals(this.getCommandLine(), syncedCommandLine);
-            if (commandSyncedFromBaseline && !isEquals(this.getCommandLine(), newCommandLine)) {
-                this.setCommandLine(newCommandLine);
+            // Treat command line and transport as one logical pair: only apply installer updates
+            // when neither field has been edited by the user relative to the last synced baseline.
+            boolean commandMatchesBaseline = isEquals(this.getCommandLine(), syncedCommandLine);
+            boolean transportMatchesBaseline = Objects.equals(this.getTransport(), syncedTransport);
+            if (commandMatchesBaseline && transportMatchesBaseline) {
+                if (!isEquals(this.getCommandLine(), newCommandLine)) {
+                    this.setCommandLine(newCommandLine);
+                }
+                if (!Objects.equals(this.getTransport(), newTransport)) {
+                    this.setTransport(newTransport);
+                }
             }
             syncedCommandLine = normalizeNullable(newCommandLine);
-
-            // Only apply the installer's derived transport when the command line was also synced;
-            // if the user edited the command line, keep its compatible transport intact.
-            if (commandSyncedFromBaseline
-                    && Objects.equals(this.getTransport(), syncedTransport)
-                    && !Objects.equals(this.getTransport(), newTransport)) {
-                this.setTransport(newTransport);
-            }
             syncedTransport = newTransport;
 
             Map<String, String> currentInputValues = this.getInputValues();

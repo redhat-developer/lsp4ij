@@ -520,6 +520,10 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
                     String name = entry.getName();
                     assertTrue("ZIP entry UTF-8 length must be <= 65535: " + name.getBytes(StandardCharsets.UTF_8).length,
                             name.getBytes(StandardCharsets.UTF_8).length <= 65535);
+                    int slash = name.indexOf('/');
+                    String folderComponent = slash >= 0 ? name.substring(0, slash) : name;
+                    assertTrue("ZIP folder component UTF-8 length must be <= 240: " + folderComponent.getBytes(StandardCharsets.UTF_8).length,
+                            folderComponent.getBytes(StandardCharsets.UTF_8).length <= 240);
                     entryNames.add(name);
                     assertTrue("Case-insensitive duplicate ZIP entry detected: " + name,
                             lowerEntryNames.add(name.toLowerCase(java.util.Locale.ROOT)));
@@ -560,6 +564,43 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
                     }
                 }
             }
+
+            // Extract the exported ZIP into a real temporary directory and re-import templates from extracted folders
+            Path extractDir = tempDir.resolve("extracted");
+            Files.createDirectories(extractDir);
+            List<Path> extractedServerDirs = new ArrayList<>();
+            try (var zis = new java.util.zip.ZipInputStream(Files.newInputStream(allZipPath))) {
+                java.util.zip.ZipEntry entry;
+                while ((entry = zis.getNextEntry()) != null) {
+                    Path outPath = extractDir.resolve(entry.getName()).normalize();
+                    assertTrue("Zip entry must stay inside extractDir: " + entry.getName(), outPath.startsWith(extractDir));
+                    if (entry.isDirectory()) {
+                        Files.createDirectories(outPath);
+                    } else {
+                        Files.createDirectories(outPath.getParent());
+                        Files.copy(zis, outPath, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                        if ("template.json".equals(outPath.getFileName().toString())) {
+                            extractedServerDirs.add(outPath.getParent());
+                        }
+                    }
+                    zis.closeEntry();
+                }
+            }
+            assertEquals(exportDefs.size(), extractedServerDirs.size());
+
+            List<String> reimportedNames = new ArrayList<>();
+            for (Path serverDir : extractedServerDirs) {
+                VirtualFile dirVf = LocalFileSystem.getInstance().refreshAndFindFileByIoFile(serverDir.toFile());
+                assertNotNull("Extracted server directory must be visible in VFS: " + serverDir, dirVf);
+                var reimported = LanguageServerTemplateManager.getInstance().importServerTemplate(dirVf);
+                assertNotNull("Re-imported template must not be null: " + serverDir, reimported);
+                reimportedNames.add(reimported.getName());
+            }
+            assertEquals(2, reimportedNames.stream().filter(longAsciiName::equals).count());
+            assertEquals(1, reimportedNames.stream().filter(longUnicodeName::equals).count());
+            assertTrue(reimportedNames.contains("Java LS"));
+            assertTrue(reimportedNames.contains("java ls"));
+            assertTrue(reimportedNames.contains("JAVA LS"));
 
             // Scenario 1a: Explicit overwrite destination + export failure -> existing file preserved & temp cleaned up
             Files.writeString(overwriteZipPath, "existing-user-content", StandardCharsets.UTF_8);
@@ -1699,8 +1740,7 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
         assertEmpty(socketView.validateFields());
         assertTrue(configurable.isModified());
 
-        // Case C: Explicit user transport edits are preserved and validated
-        // C1: Clean command + explicit user transport switch to START_AND_ACCEPT (without ${port})
+        // Case C: Transport edited only -> preserve BOTH current command and user-selected transport, and validate
         configurable.selectNodeAndInitializeDetails(cleanDef);
         var cleanNode2 = MasterDetailsComponent.findNodeByObject(
                 (MasterDetailsComponent.MyNode) configurable.getTree().getModel().getRoot(), cleanDef);
@@ -1714,10 +1754,11 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
         cleanView2.setTransport(new UserDefinedTransport(UserDefinedTransport.Mode.START_AND_ACCEPT, null, 0));
         cleanUpdater.setCommandLine("installer-stdio-3 --stdio");
         PlatformTestUtil.waitWithEventsDispatching(
-                "Explicit user transport must be preserved when installer updates command",
+                "Transport-only edit must preserve both current command and user-selected transport",
                 () -> !configurable.hasPendingInstallerUpdates()
-                        && "installer-stdio-3 --stdio".equals(cleanView2.getCommandLine()),
+                        && "installer-stdio-3 --stdio".equals(cleanDef.getCommandLine()),
                 10);
+        assertEquals("stdio-server --stdio", cleanView2.getCommandLine());
         assertEquals(UserDefinedTransport.Mode.START_AND_ACCEPT, cleanView2.getTransport().mode());
         var socketPortErrors = cleanView2.validateFields();
         assertTrue("Expected socket ${port} validation error for incompatible command/transport",
@@ -1725,7 +1766,17 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
                         LanguageServerBundle.message("language.server.validation.socket.port.macro",
                                 UserDefinedTransport.PORT_MACRO).equals(info.message)));
 
-        // C2: User-edited socket command + explicit user switch to STDIO transport
+        // Repeated installer update after Case C still preserves both form command and transport
+        cleanUpdater.setCommandLine("installer-stdio-3b --stdio");
+        PlatformTestUtil.waitWithEventsDispatching(
+                "Repeated installer update after transport-only edit must preserve both command and transport",
+                () -> !configurable.hasPendingInstallerUpdates()
+                        && "installer-stdio-3b --stdio".equals(cleanDef.getCommandLine()),
+                10);
+        assertEquals("stdio-server --stdio", cleanView2.getCommandLine());
+        assertEquals(UserDefinedTransport.Mode.START_AND_ACCEPT, cleanView2.getTransport().mode());
+
+        // Case D: Both command and transport edited -> preserve BOTH across initial and repeated installer updates
         cleanView2.setCommandLine("user-socket-explicit --port ${port}");
         cleanView2.setTransport(new UserDefinedTransport(UserDefinedTransport.Mode.STDIO, null, 0));
         cleanUpdater.setCommandLine("installer-stdio-4 --stdio");
@@ -1741,6 +1792,15 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
                 stdioPortWarnings.stream().anyMatch(info ->
                         LanguageServerBundle.message("language.server.validation.stdio.port.macro",
                                 UserDefinedTransport.PORT_MACRO).equals(info.message)));
+
+        cleanUpdater.setCommandLine("installer-stdio-5 --stdio");
+        PlatformTestUtil.waitWithEventsDispatching(
+                "Repeated installer update after editing both fields must preserve both command and transport",
+                () -> !configurable.hasPendingInstallerUpdates()
+                        && "installer-stdio-5 --stdio".equals(cleanDef.getCommandLine()),
+                10);
+        assertEquals("user-socket-explicit --port ${port}", cleanView2.getCommandLine());
+        assertEquals(UserDefinedTransport.Mode.STDIO, cleanView2.getTransport().mode());
     }
 
     public void testExplicitInstallIfNeededShowsAlreadyInstalledFeedback() throws Exception {
@@ -1845,6 +1905,73 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
         String largeInput = "<b>".repeat(count) + "</i>".repeat(count);
         String expectedLargeOutput = "<b>".repeat(count) + "&lt;/i&gt;".repeat(count) + "</b>".repeat(count);
         assertEquals(expectedLargeOutput, LanguageServerListConfigurable.escapePreservingTrustedHtml(largeInput));
+    }
+
+    public void testExpiredNotificationDoesNotShowActionableSettingsBalloon() {
+        JButton showingAnchor = new JButton("Showing Anchor") {
+            @Override
+            public boolean isShowing() {
+                return true;
+            }
+        };
+        showingAnchor.setSize(100, 24);
+        JRootPane rootPane = new JRootPane();
+        rootPane.getContentPane().add(showingAnchor);
+
+        List<FeedbackRecord> records = new CopyOnWriteArrayList<>();
+        configurable.setFeedbackObserver((anchor, notification) -> records.add(new FeedbackRecord(anchor, notification)));
+
+        AnAction dummyAction = actionByText(toolbarActions, "action.lsp.console.explorer.reinstall.server.text");
+        DataContext context = dataId -> PlatformDataKeys.CONTEXT_COMPONENT.is(dataId) ? showingAnchor : null;
+        var event = TestActionEvent.createTestEvent(dummyAction, context);
+
+        // 1. Notification already expired before showSettingsFeedback() -> no balloon, no action links
+        AtomicBoolean expiredActionRan = new AtomicBoolean();
+        Notification expiredNotification = new Notification(
+                LSPNotificationConstants.LSP4IJ_GENERAL_NOTIFICATIONS_ID,
+                "Expired Prompt",
+                "Should not appear",
+                NotificationType.ERROR);
+        expiredNotification.addAction(com.intellij.notification.NotificationAction.createSimple("Run Fix",
+                () -> expiredActionRan.set(true)));
+        expiredNotification.expire();
+
+        configurable.showSettingsFeedback(event, expiredNotification);
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+
+        assertTrue("Already-expired notification must not trigger Settings feedback", records.isEmpty());
+        assertNull("Already-expired notification must not create a balloon", configurable.getLastFeedbackBalloon());
+        assertNull("Already-expired notification must not create a feedback panel", configurable.getLastFeedbackPanel());
+        assertTrue(expiredNotification.isExpired());
+        assertFalse(expiredActionRan.get());
+
+        // 2. Live notification displays its action link in a balloon
+        Notification liveNotification = new Notification(
+                LSPNotificationConstants.LSP4IJ_GENERAL_NOTIFICATIONS_ID,
+                "Live Prompt",
+                "Click action below",
+                NotificationType.ERROR);
+        liveNotification.addAction(com.intellij.notification.NotificationAction.createSimple("Live Fix", () -> {}));
+
+        configurable.showSettingsFeedback(event, liveNotification);
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+
+        assertEquals(1, records.size());
+        Balloon liveBalloon = configurable.getLastFeedbackBalloon();
+        assertNotNull(liveBalloon);
+        assertFalse(liveBalloon.isDisposed());
+        JPanel livePanel = configurable.getLastFeedbackPanel();
+        assertNotNull(livePanel);
+        List<ActionLink> links = UIUtil.findComponentsOfType(livePanel, ActionLink.class);
+        assertTrue("Live notification must display its action link",
+                links.stream().anyMatch(link -> "Live Fix".equals(link.getText())));
+
+        // 3. Expiring after display hides/disposes the balloon
+        liveNotification.expire();
+        PlatformTestUtil.waitWithEventsDispatching(
+                "Expiring displayed notification must dispose its balloon",
+                liveBalloon::isDisposed,
+                10);
     }
 
     public void testModalSettingsFeedbackPreservesActionsHtmlEscapingFadeoutAndFallbacks() throws Exception {

@@ -497,8 +497,14 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
         return myTree != null && myTree.isShowing() ? myTree : null;
     }
 
-    private void showSettingsFeedback(@Nullable AnActionEvent e, @NotNull Notification notification) {
+    void showSettingsFeedback(@Nullable AnActionEvent e, @NotNull Notification notification) {
+        if (notification.isExpired()) {
+            return;
+        }
         Runnable show = () -> {
+            if (notification.isExpired()) {
+                return;
+            }
             if (project.isDisposed() || Disposer.isDisposed(balloonDisposable)) {
                 if (!notification.getActions().isEmpty() && !notification.isExpired()) {
                     notification.expire();

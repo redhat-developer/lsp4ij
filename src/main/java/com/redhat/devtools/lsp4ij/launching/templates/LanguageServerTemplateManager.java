@@ -52,6 +52,7 @@ public class LanguageServerTemplateManager extends ServerTemplateManager<Languag
 
     private static final String TEMPLATES_DIR = "templates/lsp";
     private static final int MAX_ZIP_ENTRY_BYTES = 65535;
+    private static final int MAX_FOLDER_COMPONENT_BYTES = 240;
     private static final int MAX_CHILD_FILENAME_BYTES = Math.max(
             Math.max(
                     Math.max(utf8ByteLength(TEMPLATE_FILE_NAME), utf8ByteLength(INITIALIZATION_OPTIONS_FILE_NAME)),
@@ -59,7 +60,9 @@ public class LanguageServerTemplateManager extends ServerTemplateManager<Languag
             Math.max(
                     Math.max(utf8ByteLength(SETTINGS_SCHEMA_FILE_NAME), utf8ByteLength(CLIENT_SETTINGS_FILE_NAME)),
                     Math.max(utf8ByteLength(INSTALLER_FILE_NAME), utf8ByteLength(WORKSPACE_FOLDER_SETTINGS_FILE_NAME))));
-    private static final int MAX_FOLDER_NAME_BYTES = MAX_ZIP_ENTRY_BYTES - 1 - MAX_CHILD_FILENAME_BYTES;
+    private static final int MAX_FOLDER_NAME_BYTES = Math.min(
+            MAX_FOLDER_COMPONENT_BYTES,
+            MAX_ZIP_ENTRY_BYTES - 1 - MAX_CHILD_FILENAME_BYTES);
 
     @ApiStatus.Internal
     public record ExportResult(int exportedCount, @Nullable String errorMessage) {
