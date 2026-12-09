@@ -62,6 +62,14 @@ public class UserDefinedLanguageServerInstaller extends DeclarativeLanguageServe
         this.initialized = false;
     }
 
+    @Override
+    public @NotNull CompletableFuture<ServerInstallationStatus> checkInstallation() {
+        if (isBrokenDescriptor()) {
+            return execute(checkInstallation(new ServerInstallationContext().setAskBeforeGlobalInstall(true)));
+        }
+        return super.checkInstallation();
+    }
+
     /**
      * Executes the installation check and ensures settings are updated once.
      *

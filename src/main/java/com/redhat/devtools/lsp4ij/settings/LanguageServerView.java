@@ -350,12 +350,17 @@ public class LanguageServerView implements Disposable {
                 recordSyncedInstallerBaseline();
             }
 
-            if (isEquals(this.getCommandLine(), syncedCommandLine) && !isEquals(this.getCommandLine(), newCommandLine)) {
+            boolean commandSyncedFromBaseline = isEquals(this.getCommandLine(), syncedCommandLine);
+            if (commandSyncedFromBaseline && !isEquals(this.getCommandLine(), newCommandLine)) {
                 this.setCommandLine(newCommandLine);
             }
             syncedCommandLine = normalizeNullable(newCommandLine);
 
-            if (Objects.equals(this.getTransport(), syncedTransport) && !Objects.equals(this.getTransport(), newTransport)) {
+            // Only apply the installer's derived transport when the command line was also synced;
+            // if the user edited the command line, keep its compatible transport intact.
+            if (commandSyncedFromBaseline
+                    && Objects.equals(this.getTransport(), syncedTransport)
+                    && !Objects.equals(this.getTransport(), newTransport)) {
                 this.setTransport(newTransport);
             }
             syncedTransport = newTransport;

@@ -94,6 +94,14 @@ public class ShowMessageTask extends InstallerTask {
                 }
             });
         }
+        if (!actions.isEmpty()) {
+            // Wake the waiting installer thread immediately when the notification is closed or expired.
+            notification.whenExpired(() -> {
+                synchronized (selectedAction) {
+                    selectedAction.notifyAll();
+                }
+            });
+        }
         Notifications.Bus.notify(notification, context.getProject());
         var listener = context.getNotificationListener();
         if (listener != null) {
@@ -109,20 +117,24 @@ public class ShowMessageTask extends InstallerTask {
             return false;
         }
 
-
-
         // Waits until the user chooses an action, closes the notification, or cancels the installation
-        while (selectedAction.isNull() && !notification.isExpired()) {
-            ProgressManager.checkCanceled();
-            try {
-                synchronized (selectedAction) {
-                    if (selectedAction.isNull()) {
-                        selectedAction.wait(1000);
+        try {
+            while (selectedAction.isNull() && !notification.isExpired()) {
+                ProgressManager.checkCanceled();
+                try {
+                    synchronized (selectedAction) {
+                        if (selectedAction.isNull() && !notification.isExpired()) {
+                            selectedAction.wait(1000);
+                        }
                     }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new ProcessCanceledException(e);
                 }
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                throw new ProcessCanceledException(e);
+            }
+        } finally {
+            if (selectedAction.isNull() && !notification.isExpired()) {
+                notification.expire();
             }
         }
         if (!selectedAction.isNull()) {

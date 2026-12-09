@@ -21,6 +21,7 @@ import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.fileChooser.*;
 import com.intellij.openapi.project.DumbAware;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.openapi.vfs.VirtualFileWrapper;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
@@ -35,7 +36,12 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import javax.swing.Icon;
+import java.io.File;
 import java.io.IOException;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
@@ -163,21 +169,53 @@ public class ExportServerAction extends AnAction implements DumbAware {
 
         String currentDate = getCurrentDate();
         VirtualFileWrapper fileWrapper = fileSaverDialog.save("lsp4ij-export" + currentDate + ".zip");
-        if (fileWrapper != null) {
-            boolean existedBefore = fileWrapper.getFile().exists();
-            VirtualFile exportZip = fileWrapper.getVirtualFile(true);
-            if (exportZip == null) {
+        if (fileWrapper == null) {
+            return;
+        }
+        File targetFile = fileWrapper.getFile();
+        Path targetPath = targetFile.toPath();
+        Path parentDir = targetPath.getParent();
+        if (parentDir == null || !Files.isDirectory(parentDir)) {
+            Notification notification = createErrorNotification(
+                    LanguageServerBundle.message("action.lsp.console.explorer.export.servers.notification.message.create.failed",
+                            targetFile.getAbsolutePath()));
+            notifyResult(e, project, notification);
+            return;
+        }
+
+        boolean existedBefore = Files.exists(targetPath);
+        Path tempPath = null;
+        try {
+            tempPath = Files.createTempFile(parentDir, ".lsp4ij-export-", ".zip.tmp");
+            VirtualFile tempZip = LocalFileSystem.getInstance().refreshAndFindFileByIoFile(tempPath.toFile());
+            if (tempZip == null) {
                 Notification notification = createErrorNotification(
                         LanguageServerBundle.message("action.lsp.console.explorer.export.servers.notification.message.create.failed",
-                                fileWrapper.getFile().getAbsolutePath()));
+                                targetFile.getAbsolutePath()));
                 notifyResult(e, project, notification);
                 return;
             }
-            Notification notification = exportToZipWithNotification(exportZip, exportable);
-            if (notification.getType() == NotificationType.ERROR && !existedBefore) {
-                deleteCreatedExportFileOnFailure(exportZip);
+            Notification notification = exportToZipWithNotification(tempZip, exportable);
+            if (notification.getType() == NotificationType.ERROR) {
+                notifyResult(e, project, notification);
+                return;
             }
+            publishExportFile(tempPath, targetPath, existedBefore);
+            refreshExportedVirtualFile(targetFile);
             notifyResult(e, project, notification);
+        } catch (IOException ex) {
+            LOGGER.warn("Failed to export language servers to '{}'", targetFile.getAbsolutePath(), ex);
+            String reason = ex.getLocalizedMessage();
+            Notification notification = (reason != null && !reason.isBlank())
+                    ? getNotification(0, reason)
+                    : createErrorNotification(LanguageServerBundle.message(
+                            "action.lsp.console.explorer.export.servers.notification.message.create.failed",
+                            targetFile.getAbsolutePath()));
+            notifyResult(e, project, notification);
+        } finally {
+            if (tempPath != null) {
+                deleteTempExportFile(tempPath);
+            }
         }
     }
 
@@ -192,16 +230,38 @@ public class ExportServerAction extends AnAction implements DumbAware {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ExportServerAction.class);
 
-    private static void deleteCreatedExportFileOnFailure(@NotNull VirtualFile exportZip) {
-        com.intellij.openapi.application.ApplicationManager.getApplication().runWriteAction(() -> {
+    private static void publishExportFile(@NotNull Path tempPath,
+                                          @NotNull Path targetPath,
+                                          boolean existedBefore) throws IOException {
+        if (existedBefore) {
             try {
-                if (exportZip.exists()) {
-                    exportZip.delete(ExportServerAction.class);
-                }
-            } catch (IOException ex) {
-                LOGGER.warn("Failed to delete incomplete export file '{}'", exportZip.getPath(), ex);
+                Files.move(tempPath, targetPath, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException ex) {
+                Files.move(tempPath, targetPath, StandardCopyOption.REPLACE_EXISTING);
             }
-        });
+        } else {
+            // Do not pass REPLACE_EXISTING or ATOMIC_MOVE when destination was initially absent,
+            // so a file created concurrently by another process is never overwritten.
+            Files.move(tempPath, targetPath);
+        }
+    }
+
+    private static void refreshExportedVirtualFile(@NotNull File targetFile) {
+        LocalFileSystem localFileSystem = LocalFileSystem.getInstance();
+        VirtualFile existing = localFileSystem.findFileByIoFile(targetFile);
+        if (existing != null) {
+            existing.refresh(false, false);
+        } else {
+            localFileSystem.refreshAndFindFileByIoFile(targetFile);
+        }
+    }
+
+    private static void deleteTempExportFile(@NotNull Path tempPath) {
+        try {
+            Files.deleteIfExists(tempPath);
+        } catch (IOException ex) {
+            LOGGER.warn("Failed to delete temporary export file '{}'", tempPath, ex);
+        }
     }
 
     @TestOnly

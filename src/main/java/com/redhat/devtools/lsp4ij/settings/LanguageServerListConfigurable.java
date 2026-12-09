@@ -41,6 +41,8 @@ import com.intellij.openapi.ui.MessageType;
 import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.ui.popup.Balloon;
 import com.intellij.openapi.ui.popup.JBPopupFactory;
+import com.intellij.openapi.ui.popup.JBPopupListener;
+import com.intellij.openapi.ui.popup.LightweightWindowEvent;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.NlsContexts;
 import com.intellij.openapi.vfs.VirtualFile;
@@ -92,12 +94,15 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
 import java.util.function.Supplier;
 import java.util.regex.Matcher;
@@ -123,7 +128,12 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
 
         @Override
         public void handleAdded(@NotNull LanguageServerDefinitionListener.LanguageServerAddedEvent event) {
-            reloadTree();
+            Runnable updateTree = () -> addAddedServerNodes(event.serverDefinitions);
+            if (ApplicationManager.getApplication().isDispatchThread()) {
+                updateTree.run();
+            } else {
+                ApplicationManager.getApplication().invokeLater(updateTree, ModalityState.any(), project.getDisposed());
+            }
         }
 
         @Override
@@ -490,6 +500,9 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
     private void showSettingsFeedback(@Nullable AnActionEvent e, @NotNull Notification notification) {
         Runnable show = () -> {
             if (project.isDisposed() || Disposer.isDisposed(balloonDisposable)) {
+                if (!notification.getActions().isEmpty() && !notification.isExpired()) {
+                    notification.expire();
+                }
                 return;
             }
             Component anchor = resolveAnchorComponent(e);
@@ -503,7 +516,8 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
                     default -> MessageType.INFO;
                 };
                 Balloon[] balloonRef = new Balloon[1];
-                JPanel contentPanel = createFeedbackBalloonContent(jc, notification, messageType, balloonRef);
+                AtomicBoolean actionHandled = new AtomicBoolean();
+                JPanel contentPanel = createFeedbackBalloonContent(jc, notification, messageType, balloonRef, actionHandled);
                 long fadeoutTime = notification.getType() == NotificationType.ERROR ? 0L : 7000L;
                 Balloon balloon = JBPopupFactory.getInstance()
                         .createBalloonBuilder(contentPanel)
@@ -516,6 +530,37 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
                         .setDisposable(balloonDisposable)
                         .createBalloon();
                 balloonRef[0] = balloon;
+                Disposable closeOrDisposeExpiry = () -> {
+                    // Do not expire the notification before a clicked ActionLink invokes its action.
+                    if (!actionHandled.get() && !notification.isExpired()) {
+                        notification.expire();
+                    }
+                };
+                Disposer.register(balloonDisposable, closeOrDisposeExpiry);
+                balloon.addListener(new JBPopupListener() {
+                    @Override
+                    public void onClosed(@NotNull LightweightWindowEvent event) {
+                        Disposer.dispose(closeOrDisposeExpiry);
+                    }
+                });
+                if (!notification.isExpired()) {
+                    notification.whenExpired(() -> {
+                        Runnable hideBalloon = () -> {
+                            if (!balloon.isDisposed()) {
+                                balloon.hide();
+                            }
+                        };
+                        if (ApplicationManager.getApplication().isDispatchThread()) {
+                            hideBalloon.run();
+                        } else {
+                            ApplicationManager.getApplication().invokeLater(
+                                    hideBalloon, ModalityState.any(),
+                                    ignored -> project.isDisposed()
+                                            || Disposer.isDisposed(balloonDisposable)
+                                            || balloon.isDisposed());
+                        }
+                    });
+                }
                 lastFeedbackBalloon = balloon;
                 lastFeedbackPanel = contentPanel;
                 lastFeedbackFadeoutTime = fadeoutTime;
@@ -534,6 +579,9 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
                 } else {
                     Messages.showErrorDialog(project, content, title);
                 }
+                if (!notification.getActions().isEmpty() && !notification.isExpired()) {
+                    notification.expire();
+                }
             }
         };
         if (ApplicationManager.getApplication().isDispatchThread()) {
@@ -546,7 +594,8 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
     private @NotNull JPanel createFeedbackBalloonContent(@NotNull JComponent anchorComponent,
                                                          @NotNull Notification notification,
                                                          @NotNull MessageType messageType,
-                                                         @NotNull Balloon[] balloonRef) {
+                                                         @NotNull Balloon[] balloonRef,
+                                                         @NotNull AtomicBoolean actionHandled) {
         Color background = messageType.getPopupBackground();
         JPanel root = new JPanel(new BorderLayout(JBUI.scale(8), 0));
         root.setBackground(background);
@@ -594,20 +643,32 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
                     continue;
                 }
                 ActionLink link = new ActionLink(actionText, actionEvent -> {
-                    DataContext baseContext = DataManager.getInstance().getDataContext(anchorComponent);
-                    DataContext actionContext = dataId -> {
-                        if (Notification.KEY.is(dataId)) {
-                            return notification;
+                    if (!actionHandled.compareAndSet(false, true)) {
+                        return;
+                    }
+                    for (Component child : actionsPanel.getComponents()) {
+                        child.setEnabled(false);
+                    }
+                    try {
+                        DataContext baseContext = DataManager.getInstance().getDataContext(anchorComponent);
+                        DataContext actionContext = dataId -> {
+                            if (Notification.KEY.is(dataId)) {
+                                return notification;
+                            }
+                            if (CommonDataKeys.PROJECT.is(dataId)) {
+                                return project;
+                            }
+                            return baseContext.getData(dataId);
+                        };
+                        ActionUtil.invokeAction(action, actionContext, ActionPlaces.NOTIFICATION, null, null);
+                    } finally {
+                        Balloon balloon = balloonRef[0];
+                        if (balloon != null && !balloon.isDisposed()) {
+                            balloon.hide(true);
                         }
-                        if (CommonDataKeys.PROJECT.is(dataId)) {
-                            return project;
+                        if (!notification.isExpired()) {
+                            notification.expire();
                         }
-                        return baseContext.getData(dataId);
-                    };
-                    ActionUtil.invokeAction(action, actionContext, ActionPlaces.NOTIFICATION, null, null);
-                    Balloon balloon = balloonRef[0];
-                    if (balloon != null && !balloon.isDisposed()) {
-                        balloon.hide();
                     }
                 });
                 actionsPanel.add(link);
@@ -635,6 +696,7 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
     static @NotNull String escapePreservingTrustedHtml(@NotNull String input) {
         StringBuilder sb = new StringBuilder(input.length());
         Deque<String> openTags = new ArrayDeque<>();
+        Map<String, Integer> openTagCounts = new HashMap<>();
         Matcher matcher = TRUSTED_HTML_TOKEN.matcher(input);
         int last = 0;
         while (matcher.find()) {
@@ -645,19 +707,19 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
                 String tagName = simpleTag.toLowerCase(Locale.ROOT);
                 boolean closing = "/".equals(matcher.group(1));
                 if (!closing) {
-                    openTags.push(tagName);
+                    pushTrustedTag(openTags, openTagCounts, tagName);
                     sb.append('<').append(tagName).append('>');
                 } else {
-                    closeTrustedTag(sb, openTags, tagName, whole);
+                    closeTrustedTag(sb, openTags, openTagCounts, tagName, whole);
                 }
             } else if (whole.toLowerCase(Locale.ROOT).startsWith("<br")) {
                 sb.append("<br/>");
             } else if (whole.equalsIgnoreCase("</a>")) {
-                closeTrustedTag(sb, openTags, "a", whole);
+                closeTrustedTag(sb, openTags, openTagCounts, "a", whole);
             } else {
                 String href = matcher.group(3) != null ? matcher.group(3) : matcher.group(4);
                 if (isSafeHref(href)) {
-                    openTags.push("a");
+                    pushTrustedTag(openTags, openTagCounts, "a");
                     sb.append("<a href=\"");
                     appendEscapedText(sb, href);
                     sb.append("\">");
@@ -669,21 +731,42 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
         }
         appendEscapedText(sb, input.substring(last));
         while (!openTags.isEmpty()) {
-            sb.append("</").append(openTags.pop()).append('>');
+            String popped = openTags.pop();
+            decrementTagCount(openTagCounts, popped);
+            sb.append("</").append(popped).append('>');
         }
         return sb.toString();
     }
 
+    private static void pushTrustedTag(@NotNull Deque<String> openTags,
+                                       @NotNull Map<String, Integer> openTagCounts,
+                                       @NotNull String tagName) {
+        openTags.push(tagName);
+        openTagCounts.merge(tagName, 1, Integer::sum);
+    }
+
+    private static void decrementTagCount(@NotNull Map<String, Integer> openTagCounts,
+                                          @NotNull String tagName) {
+        int remaining = openTagCounts.getOrDefault(tagName, 0) - 1;
+        if (remaining <= 0) {
+            openTagCounts.remove(tagName);
+        } else {
+            openTagCounts.put(tagName, remaining);
+        }
+    }
+
     private static void closeTrustedTag(@NotNull StringBuilder sb,
                                         @NotNull Deque<String> openTags,
+                                        @NotNull Map<String, Integer> openTagCounts,
                                         @NotNull String tagName,
                                         @NotNull String rawClosingTag) {
-        if (!openTags.contains(tagName)) {
+        if (openTagCounts.getOrDefault(tagName, 0) <= 0) {
             appendEscapedText(sb, rawClosingTag);
             return;
         }
         while (!openTags.isEmpty()) {
             String popped = openTags.pop();
+            decrementTagCount(openTagCounts, popped);
             sb.append("</").append(popped).append('>');
             if (tagName.equals(popped)) {
                 break;
@@ -746,6 +829,11 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
     @TestOnly
     long getLastFeedbackFadeoutTime() {
         return lastFeedbackFadeoutTime;
+    }
+
+    @TestOnly
+    boolean hasPendingInstallerUpdates() {
+        return !pendingInstallerUpdateServerIds.isEmpty();
     }
 
     @TestOnly
@@ -833,7 +921,7 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
             return;
         }
         if (findNodeByObject(myRoot, created) == null) {
-            reloadTree();
+            addLanguageServerDefinitionNode(created);
         }
         selectNodeAndInitializeDetails(created);
         Notification notification = new Notification(
@@ -842,6 +930,23 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
                 LanguageServerBundle.message("language.server.action.import.success.message", created.getDisplayName()),
                 NotificationType.INFORMATION);
         showSettingsFeedback(e, notification);
+    }
+
+    private void addAddedServerNodes(@NotNull Collection<LanguageServerDefinition> addedDefinitions) {
+        if (project.isDisposed() || myRoot == null || myTree == null) {
+            return;
+        }
+        for (LanguageServerDefinition definition : addedDefinitions) {
+            if (findNodeByObject(myRoot, definition) == null) {
+                addLanguageServerDefinitionNode(definition);
+            }
+        }
+        if (displayNodeName != null) {
+            ApplicationManager.getApplication().invokeLater(() -> {
+                selectNodeInTree(displayNodeName);
+                displayNodeName = null;
+            });
+        }
     }
 
     private void addLanguageServerDefinitionNode(LanguageServerDefinition languageServerDefinition) {

@@ -10,6 +10,9 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.launching.ui;
 
+import com.intellij.notification.Notification;
+import com.intellij.notification.NotificationType;
+import com.intellij.notification.Notifications;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.fileChooser.FileChooser;
 import com.intellij.openapi.fileChooser.FileChooserDescriptor;
@@ -48,6 +51,8 @@ import java.awt.event.ActionEvent;
 import java.io.IOException;
 import java.util.*;
 import java.util.List;
+
+import static com.redhat.devtools.lsp4ij.LSPNotificationConstants.LSP4IJ_GENERAL_NOTIFICATIONS_ID;
 
 /**
  * New language server dialog.
@@ -282,6 +287,9 @@ public class NewLanguageServerDialog extends DialogWrapper {
         String effectiveMessage = StringUtils.isNotBlank(message)
                 ? message
                 : LanguageServerBundle.message("new.language.server.dialog.import.template.error.description");
+        Notifications.Bus.notify(
+                new Notification(LSP4IJ_GENERAL_NOTIFICATIONS_ID, title, effectiveMessage, NotificationType.ERROR),
+                project);
         if (parentComponent != null && parentComponent.isShowing()) {
             Messages.showErrorDialog(parentComponent, effectiveMessage, title);
         } else {

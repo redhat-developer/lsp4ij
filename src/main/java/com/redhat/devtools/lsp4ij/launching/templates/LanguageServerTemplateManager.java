@@ -35,6 +35,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.AbstractMap.SimpleEntry;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 import java.util.zip.ZipEntry;
@@ -50,6 +51,15 @@ public class LanguageServerTemplateManager extends ServerTemplateManager<Languag
     private static final Logger LOGGER = LoggerFactory.getLogger(LanguageServerTemplateManager.class);
 
     private static final String TEMPLATES_DIR = "templates/lsp";
+    private static final int MAX_ZIP_ENTRY_BYTES = 65535;
+    private static final int MAX_CHILD_FILENAME_BYTES = Math.max(
+            Math.max(
+                    Math.max(utf8ByteLength(TEMPLATE_FILE_NAME), utf8ByteLength(INITIALIZATION_OPTIONS_FILE_NAME)),
+                    Math.max(utf8ByteLength(EXPERIMENTAL_FILE_NAME), utf8ByteLength(SETTINGS_FILE_NAME))),
+            Math.max(
+                    Math.max(utf8ByteLength(SETTINGS_SCHEMA_FILE_NAME), utf8ByteLength(CLIENT_SETTINGS_FILE_NAME)),
+                    Math.max(utf8ByteLength(INSTALLER_FILE_NAME), utf8ByteLength(WORKSPACE_FOLDER_SETTINGS_FILE_NAME))));
+    private static final int MAX_FOLDER_NAME_BYTES = MAX_ZIP_ENTRY_BYTES - 1 - MAX_CHILD_FILENAME_BYTES;
 
     @ApiStatus.Internal
     public record ExportResult(int exportedCount, @Nullable String errorMessage) {
@@ -274,13 +284,51 @@ public class LanguageServerTemplateManager extends ServerTemplateManager<Languag
     private static @NotNull String allocateUniqueFolderName(@Nullable String displayName,
                                                             @NotNull Set<String> usedFolderNames) {
         String baseName = sanitizeZipFolderName(displayName);
-        String candidate = baseName;
+        String candidate = truncateUtf8(baseName, MAX_FOLDER_NAME_BYTES);
         int suffix = 2;
-        while (!usedFolderNames.add(candidate)) {
-            candidate = baseName + " (" + suffix + ")";
+        while (!usedFolderNames.add(candidate.toLowerCase(Locale.ROOT))) {
+            String suffixText = " (" + suffix + ")";
+            int maxBaseBytes = Math.max(1, MAX_FOLDER_NAME_BYTES - utf8ByteLength(suffixText));
+            candidate = truncateUtf8(baseName, maxBaseBytes) + suffixText;
             suffix++;
         }
         return candidate;
+    }
+
+    private static int utf8ByteLength(@NotNull String value) {
+        return value.getBytes(StandardCharsets.UTF_8).length;
+    }
+
+    private static @NotNull String truncateUtf8(@NotNull String value, int maxBytes) {
+        if (utf8ByteLength(value) <= maxBytes) {
+            return value;
+        }
+        int byteCount = 0;
+        int i = 0;
+        while (i < value.length()) {
+            int cp = value.codePointAt(i);
+            int charCount = Character.charCount(cp);
+            int cpBytes = utf8CodePointLength(cp);
+            if (byteCount + cpBytes > maxBytes) {
+                break;
+            }
+            byteCount += cpBytes;
+            i += charCount;
+        }
+        return value.substring(0, i);
+    }
+
+    private static int utf8CodePointLength(int codePoint) {
+        if (codePoint <= 0x7F) {
+            return 1;
+        }
+        if (codePoint <= 0x7FF) {
+            return 2;
+        }
+        if (codePoint <= 0xFFFF) {
+            return Character.isSurrogate((char) codePoint) ? 1 : 3;
+        }
+        return 4;
     }
 
     private static @NotNull String sanitizeZipFolderName(@Nullable String displayName) {
