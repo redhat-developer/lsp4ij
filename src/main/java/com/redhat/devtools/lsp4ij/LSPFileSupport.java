@@ -657,7 +657,7 @@ public class LSPFileSupport extends UserDataHolderBase implements Disposable {
      * @param project the project of the file.
      */
     private void restartDaemonCodeAnalyzerOnTheEdt(@NotNull Project project) {
-        DaemonCodeAnalyzer.getInstance(project).restart(file);
+        DaemonCodeAnalyzer.getInstance(project).restart(file, "LSP4IJ: the results of a language server changed");
         // After the restart, which cancels the highlighting that runs: a highlighting that sees this restart starts
         // after it
         restarts.incrementAndGet();
@@ -695,7 +695,7 @@ public class LSPFileSupport extends UserDataHolderBase implements Disposable {
             return;
         }
         lostRestarts++;
-        DaemonCodeAnalyzer.getInstance(project).restart(file);
+        DaemonCodeAnalyzer.getInstance(project).restart(file, "LSP4IJ: IntelliJ lost the restart of the highlighting");
     }
 
     /**
