@@ -951,22 +951,21 @@ public class DocumentContentSynchronizer implements DocumentListener, Disposable
     /**
      * Updates the diagnostics of the document from those of its cells, off the UI thread and the thread of the
      * server's messages. Each update takes the diagnostics of all cells, so that the publications of a burst, one per
-     * cell, are taken by one update instead of one each. The flag is cleared before the update reads them, so that a
-     * publication during an update gets another one.
+     * cell, are taken by one update instead of one each. The flag is cleared by the update once it holds the lock, and
+     * before it reads them: the publications while the update before it runs schedule no other one, and a publication
+     * once it reads them gets another one.
      */
     private void scheduleNotebookDiagnosticsUpdate() {
         if (notebookDiagnosticsScheduled.compareAndSet(false, true)) {
-            ApplicationManager.getApplication().executeOnPooledThread(() -> {
-                notebookDiagnosticsScheduled.set(false);
-                updateNotebookDiagnostics();
-            });
+            ApplicationManager.getApplication().executeOnPooledThread(this::updateNotebookDiagnostics);
         }
     }
 
     private void updateNotebookDiagnostics() {
-        var synchronization = notebook;
-        if (synchronization != null) {
-            synchronized (notebookDiagnosticsLock) {
+        synchronized (notebookDiagnosticsLock) {
+            notebookDiagnosticsScheduled.set(false);
+            var synchronization = notebook;
+            if (synchronization != null) {
                 languageServerWrapper.updateNotebookDiagnostics(this, synchronization::getDocumentDiagnostics);
             }
         }

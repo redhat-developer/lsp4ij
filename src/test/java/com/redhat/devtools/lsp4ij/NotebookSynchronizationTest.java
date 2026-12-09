@@ -52,6 +52,7 @@ import org.eclipse.lsp4j.TextDocumentSyncOptions;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.lang.management.ManagementFactory;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -592,6 +593,61 @@ public class NotebookSynchronizationTest extends LSPCodeInsightFixtureTestCase {
             released.countDown();
             holder.join();
         }
+    }
+
+    public void testTheCellDiagnosticsPublishedWhileAnUpdateRunsAreTakenByOneUpdate() throws Exception {
+        notebookServer();
+        var file = myFixture.configureByText("test.ipynb", TEXT);
+        awaitLanguageServers(file);
+        var cells = await(DidOpenNotebookDocumentParams.class).getCellTextDocuments();
+        var wrapper = LanguageServiceAccessor.getInstance(myFixture.getProject()).getStartedServers()
+                .iterator().next();
+        var synchronizer = wrapper.getOpenedDocument(wrapper.toUri(file.getVirtualFile())).getSynchronizer();
+        var updateLock = field(synchronizer, "notebookDiagnosticsLock");
+        var scheduled = (AtomicBoolean) field(synchronizer, "notebookDiagnosticsScheduled");
+        var diagnostic = new Diagnostic(new Range(new Position(0, 0), new Position(0, 1)), "problem");
+        var held = new CountDownLatch(1);
+        var released = new CountDownLatch(1);
+        // As an update of the diagnostics which runs
+        var running = new Thread(() -> {
+            synchronized (updateLock) {
+                held.countDown();
+                try {
+                    released.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        });
+        running.start();
+        try {
+            assertTrue(held.await(IN_MEMORY_TIMEOUT_SECONDS, TimeUnit.SECONDS));
+            assertTrue(synchronizer.publishCellDiagnostics(
+                    new PublishDiagnosticsParams(cells.get(0).getUri(), List.of(diagnostic))));
+            PlatformTestUtil.waitWithEventsDispatching("the next update must wait for the one which runs",
+                    () -> isAThreadBlockedOn(updateLock), IN_MEMORY_TIMEOUT_SECONDS);
+
+            // The update which waits takes the publications meanwhile, which schedule no other one
+            assertTrue("the update which waits must still be scheduled", scheduled.get());
+            assertTrue(synchronizer.publishCellDiagnostics(
+                    new PublishDiagnosticsParams(cells.get(1).getUri(), List.of(diagnostic))));
+        } finally {
+            released.countDown();
+            running.join();
+        }
+        awaitDiagnosticLines(file, 1, 3);
+    }
+
+    private static boolean isAThreadBlockedOn(Object lock) {
+        return Arrays.stream(ManagementFactory.getThreadMXBean().dumpAllThreads(true, false))
+                .anyMatch(info -> info.getThreadState() == Thread.State.BLOCKED && info.getLockInfo() != null
+                        && info.getLockInfo().getIdentityHashCode() == System.identityHashCode(lock));
+    }
+
+    private static Object field(Object owner, String name) throws ReflectiveOperationException {
+        var field = owner.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(owner);
     }
 
     public void testANotebookSelectorOpensANotebookWithoutACellOfItsLanguages() throws Exception {
