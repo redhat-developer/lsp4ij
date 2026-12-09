@@ -317,7 +317,7 @@ public class DAPDebugRunner extends AsyncProgramRunner<RunnerSettings> {
      * @return the error with which the debug run ends.
      */
     static @NotNull ExecutionException withoutBalloon(@NotNull Throwable cause) {
-        // Which IntelliJ handles itself, without a balloon, since IntelliJ 2024.2 at least (ExecutionUtil.handleExecutionError)
+        // Which IntelliJ handles itself, without a balloon (ExecutionUtil.handleExecutionError)
         var error = new CantRunException.CustomProcessedCantRunException();
         error.initCause(cause);
         return error;
