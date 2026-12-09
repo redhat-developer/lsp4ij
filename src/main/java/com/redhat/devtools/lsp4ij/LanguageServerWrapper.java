@@ -222,7 +222,8 @@ public class LanguageServerWrapper implements Disposable {
     // attaches to doesn't run yet. The first restart is at once; from the second on, the pause doubles up to the last.
     private @NotNull Duration firstRestartPause = Duration.ofSeconds(1);
     private @NotNull Duration maxRestartPause = Duration.ofSeconds(30);
-    private @Nullable CompletableFuture<Void> initializeFuture;
+    // Read without the monitor by getStartedServer()
+    private volatile @Nullable CompletableFuture<Void> initializeFuture;
     private volatile LanguageServer languageServer;
     private LanguageClientImpl languageClient;
     private ServerCapabilities serverCapabilities;
@@ -1944,6 +1945,17 @@ public class LanguageServerWrapper implements Disposable {
                         + "' failed to connect the notebook " + file.getUrl() + " again", cause);
             }
         });
+    }
+
+    /**
+     * Returns the language server of the current start once it is initialized, or null if it isn't started, without
+     * starting it as {@link #getInitializedServer()} does. For a caller which holds documentsLock, as the close of a
+     * document: start() waits for this wrapper's monitor, which stop() holds while it waits for documentsLock.
+     */
+    @Nullable
+    CompletableFuture<LanguageServer> getStartedServer() {
+        var initialized = initializeFuture;
+        return initialized != null ? initialized.thenApply(r -> this.languageServer) : null;
     }
 
     // LSP4IJ asks for no diagnostics of notebook cells yet, and some language servers publish none to a client which

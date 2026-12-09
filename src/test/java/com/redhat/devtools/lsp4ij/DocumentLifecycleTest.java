@@ -241,6 +241,12 @@ public class DocumentLifecycleTest extends LightPlatformTestCase {
             return CompletableFuture.completedFuture(server);
         }
 
+        @Override
+        CompletableFuture<LanguageServer> getStartedServer() {
+            // Started from the beginning, as isActive() says
+            return getInitializedServer();
+        }
+
         /**
          * The notifications sent before this call. A last notification is dispatched after them,
          * so its completion means they have all been sent.

@@ -668,8 +668,12 @@ public class DocumentContentSynchronizer implements DocumentListener, Disposable
             // but workspace/willRenameFiles may modify the file before that.
             // Without this call, the didChange notification could be sent
             // after didClose, breaking the expected LSP event order.
-            initializedServer = languageServerWrapper.getInitializedServer();
-            if (!changeEvents.isEmpty()) {
+            //
+            // Without starting the server: the caller can hold documentsLock, as the close of an editor and the switch
+            // of a notebook do, and start() waits for the wrapper's monitor, which stop() holds while it waits for
+            // documentsLock. A server which is no longer started gets no didClose.
+            initializedServer = languageServerWrapper.getStartedServer();
+            if (initializedServer != null && !changeEvents.isEmpty()) {
                 // Without reading the document: its stamp only checks edits against this synchronizer, which closes,
                 // and a read could wait for a write action while the caller holds documentsLock, as a stop's
                 // disconnection does, which a write action that disconnects a document then waits for
