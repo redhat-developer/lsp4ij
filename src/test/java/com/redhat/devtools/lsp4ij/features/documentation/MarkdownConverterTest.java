@@ -189,6 +189,16 @@ public class MarkdownConverterTest extends LSPCodeInsightFixtureTestCase {
         assertEquals(html, toHtml(markdown));
     }
 
+    /**
+     * The spaces and tabs around the code of a highlighted code block are trimmed, as LSP4IJ's copy of the platform's
+     * helper did: the platform's QuickDocHighlightingHelper trims only the line breaks.
+     */
+    public void testTheSpacesAroundTheCodeOfAHighlightedCodeBlockAreTrimmed() {
+        String trimmed = toHtml("```xml\n<note/>\n```\n");
+        assertTrue("the code block must be highlighted: " + trimmed, trimmed.contains("<span"));
+        assertEquals(trimmed, toHtml("```xml\n \t <note/>  \t\n```\n"));
+    }
+
     public void testTypeScriptHighlightCodeBlockConversion() {
         // Test with TypeScript syntax coloration which uses TextMate
         String markdown = """
