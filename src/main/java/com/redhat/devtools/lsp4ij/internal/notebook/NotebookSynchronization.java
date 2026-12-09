@@ -401,9 +401,11 @@ public class NotebookSynchronization {
                 }
                 continue;
             }
-            // A cell whose language changes is another cell for the server. Encoded in the URI fragment, which can't
-            // hold the # of an ID such as c#, and so that two IDs, as c# and c_, give two URIs
-            String fragment = cell.id() + "-" + URLEncoder.encode(languageId, StandardCharsets.UTF_8);
+            // A cell whose language changes is another cell for the server. Percent-encoded in the URI fragment, which
+            // can't hold the # of a language ID such as c#, and so that two language IDs, as c# and c_, give two URIs.
+            // A space is %20, not the + of a form, which a server decodes as a +
+            String fragment = cell.id() + "-"
+                    + URLEncoder.encode(languageId, StandardCharsets.UTF_8).replace("+", "%20");
             result.add(new Cell(Objects.requireNonNull(toCellUri(notebookUri, fragment)),
                     cell.code() ? NotebookCellKind.Code : NotebookCellKind.Markup,
                     languageId,

@@ -960,11 +960,12 @@ public class DocumentContentSynchronizer implements DocumentListener, Disposable
     }
 
     /**
-     * Updates the diagnostics of the document from those of its cells, off the UI thread and the thread of the
-     * server's messages. Each update takes the diagnostics of all cells, so that the publications of a burst, one per
-     * cell, are taken by one update instead of one each. The flag is cleared by the update once it holds the lock, and
-     * before it reads them: the publications while the update before it runs schedule no other one, and a publication
-     * once it reads them gets another one.
+     * Schedules an update of the diagnostics of the document from those of its cells, off the UI thread and the thread
+     * of the server's messages, unless one is scheduled which hasn't cleared its flag yet. Each update takes the
+     * diagnostics of all cells, so that the publications of a burst, one per cell, are taken by one update instead of
+     * one each. An update clears the flag once it holds the lock, before it reads the diagnostics: the first
+     * publication while an update runs schedules the next one, which waits for the lock, the publications after it
+     * schedule nothing more, and a publication once that one has cleared the flag schedules another.
      */
     private void scheduleNotebookDiagnosticsUpdate() {
         if (notebookDiagnosticsScheduled.compareAndSet(false, true)) {

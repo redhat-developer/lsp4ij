@@ -222,7 +222,7 @@ public class LanguageServerWrapper implements Disposable {
     // attaches to doesn't run yet. The first restart is at once; from the second on, the pause doubles up to the last.
     private @NotNull Duration firstRestartPause = Duration.ofSeconds(1);
     private @NotNull Duration maxRestartPause = Duration.ofSeconds(30);
-    // Read without the monitor by getStartedServer()
+    // Read without the monitor, as by getStartedServer() and by getInitializedServer() after start()
     private volatile @Nullable CompletableFuture<Void> initializeFuture;
     private volatile LanguageServer languageServer;
     private LanguageClientImpl languageClient;
@@ -1611,8 +1611,8 @@ public class LanguageServerWrapper implements Disposable {
 
     /**
      * Connects the file. With a start attempt, as for the switch of a notebook, the file is connected only if that
-     * start is still the current one: a stop since, as a pause, leaves it disconnected, without starting the server
-     * again.
+     * start is still the current one: a stop since, as by the Pause action of the LSP console, leaves it disconnected,
+     * without starting the server again.
      */
     private CompletableFuture<@Nullable LanguageServer> connectDocument(@NotNull VirtualFile file,
                                                                         @NotNull LSPFileConnectionInfo fileConnectionInfo,
@@ -1659,7 +1659,8 @@ public class LanguageServerWrapper implements Disposable {
         CompletableFuture<Void> initialized;
         LanguageServerException failure;
         synchronized (this) {
-            // Under the monitor, which stop() holds: a stop comes before this check or after the connection
+            // Under the monitor, which stop() holds: a stop comes before this check, or after start() below, and the
+            // checks of the attempt further on then see it
             if (startedAttempt != null && currentInitializingContext != startedAttempt) {
                 return CompletableFuture.completedFuture(null);
             }
@@ -1964,8 +1965,8 @@ public class LanguageServerWrapper implements Disposable {
                         // Read under the lock: a close or a move from now on leaves the file to its own disconnection
                         editorCloses = ConnectDocumentToLanguageServerSetupParticipant.getEditorCloses(file);
                         url = file.getUrl();
-                        // The start of the server which has the document: a stop from now on, as a pause, leaves the
-                        // file disconnected, as it disconnects the other files
+                        // The start of the server which has the document: a stop from now on, as by the Pause action
+                        // of the LSP console, leaves the file disconnected, as it disconnects the other files
                         attempt = currentInitializingContext;
                         URI uri = entry.getKey();
                         var scoped = scopedDocuments.get(uri);
@@ -1990,21 +1991,29 @@ public class LanguageServerWrapper implements Disposable {
             VirtualFile reconnected = file;
             DocumentConnectionClaim switching = claim;
             CompletableFuture<@Nullable LanguageServer> connection;
+            Error error = null;
             try {
-                // Without a start, the server was stopping: the file stays disconnected
-                connection = attempt == null ? CompletableFuture.completedFuture(null)
-                        // For a document in a scope, not as an ordinary connection, which would keep the document
-                        // after the end of the scopes
+                // Without a start, the server was stopping: the file stays disconnected. Otherwise only on the start
+                // read above. For a document in a scope, with the claim of the switch, not as an ordinary connection,
+                // which would keep the document after the end of the scopes; otherwise as connect() does, which a
+                // close of the file's last editor since then leaves disconnected
+                connection = attempt == null
+                        ? CompletableFuture.completedFuture(null)
                         : connectDocument(reconnected, info, switching, switching == null ? editorCloses : null, url,
-                        attempt);
-            } catch (RuntimeException e) {
-                // As a URI support of the client which fails: as a connection which fails later
+                                attempt);
+            } catch (RuntimeException | Error e) {
+                // As a URI support of the client which fails: as a connection which fails later, which releases the
+                // claim of the switch. An error is thrown again once the switch is over
                 connection = CompletableFuture.failedFuture(e);
+                error = e instanceof Error thrown ? thrown : null;
             }
             if (switching != null) {
-                connection = connection.whenComplete((server, error) -> releaseConnection(reconnected, switching));
+                connection = connection.whenComplete((server, failure) -> releaseConnection(reconnected, switching));
             }
             finishNotebookSwitch(reconnected, connection, switched);
+            if (error != null) {
+                throw error;
+            }
         });
     }
 
@@ -2018,18 +2027,33 @@ public class LanguageServerWrapper implements Disposable {
             try {
                 Throwable cause = error instanceof CompletionException && error.getCause() != null
                         ? error.getCause() : error;
-                if (cause != null && !(cause instanceof CancellationException)
+                if (cause instanceof LanguageServerException) {
+                    // The server which failed to start has said so to the user
+                    LOGGER.debug("The language server '" + getServerDefinition().getDisplayName()
+                            + "' failed to start to connect the notebook " + file.getUrl() + " again", cause);
+                } else if (cause != null && !(cause instanceof CancellationException)
                         && !(cause instanceof ProcessCanceledException)) {
                     LOGGER.warn("The language server '" + getServerDefinition().getDisplayName()
                             + "' failed to connect the notebook " + file.getUrl() + " again", cause);
                 } else if (server != null && !initialProject.isDisposed()) {
-                    EditorFeatureManager.getInstance(initialProject)
-                            .refreshEditorFeature(file, EditorFeatureType.ALL, true, new VirtualFileCancelChecker(file));
+                    refreshFeaturesAfterNotebookSwitch(file);
                 }
             } finally {
                 switched.complete(null);
             }
         });
+    }
+
+    private void refreshFeaturesAfterNotebookSwitch(@NotNull VirtualFile file) {
+        try {
+            EditorFeatureManager.getInstance(initialProject)
+                    .refreshEditorFeature(file, EditorFeatureType.ALL, true, new VirtualFileCancelChecker(file));
+        } catch (CancellationException e) {
+            // The project was disposed meanwhile, or the refresh was cancelled, as a ProcessCanceledException is
+        } catch (RuntimeException e) {
+            // Nothing waits for the refresh, which would drop the failure
+            LOGGER.warn("The features of the notebook " + file.getUrl() + " failed to refresh after its switch", e);
+        }
     }
 
     /**

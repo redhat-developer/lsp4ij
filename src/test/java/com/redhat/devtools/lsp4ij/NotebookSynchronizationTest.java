@@ -471,7 +471,9 @@ public class NotebookSynchronizationTest extends LSPCodeInsightFixtureTestCase {
         PlatformTestUtil.waitWithEventsDispatching("the switch must end",
                 () -> wrapper.getLastNotebookSwitch() != switchBefore && wrapper.getLastNotebookSwitch().isDone(),
                 SERVER_START_TIMEOUT_SECONDS);
-        assertTrue("the file must be a text document", isOpenedAsText());
+        // The server reads the didOpen after the switch has sent it
+        PlatformTestUtil.waitWithEventsDispatching("the file must be a text document",
+                NotebookSynchronizationTest::isOpenedAsText, SERVER_START_TIMEOUT_SECONDS);
         PlatformTestUtil.waitWithEventsDispatching("the inlay hints asked during the switch must be dropped",
                 () -> inlayHints.getFuture() != duringTheSwitch, IN_MEMORY_TIMEOUT_SECONDS);
     }
@@ -485,11 +487,16 @@ public class NotebookSynchronizationTest extends LSPCodeInsightFixtureTestCase {
                     .get(SERVER_START_TIMEOUT_SECONDS, TimeUnit.SECONDS).get(0).getServerWrapper();
             var document = FileDocumentManager.getInstance().getDocument(file.getVirtualFile());
             var switchBefore = wrapper.getLastNotebookSwitch();
-            // As a URI support of the client which fails: the switch fails to connect the file again at once
+            // As a URI support of the client which fails: the switch fails to connect the file again at once. Only for
+            // the connection, so that the other users of the URI support, as the report of problems, don't log errors
             wrapper.getClientFeatures().setFileUriSupport(new FileUriSupportBase() {
                 @Override
                 public @Nullable URI getFileUri(@NotNull VirtualFile file) {
-                    throw new IllegalStateException("The URI support fails");
+                    if (StackWalker.getInstance().walk(frames -> frames.anyMatch(frame ->
+                            frame.getMethodName().equals("connectDocument")))) {
+                        throw new IllegalStateException("The URI support fails");
+                    }
+                    return super.getFileUri(file);
                 }
             });
             try {
@@ -827,8 +834,8 @@ public class NotebookSynchronizationTest extends LSPCodeInsightFixtureTestCase {
 
         assertEquals("c#", cell.getLanguageId());
         assertTrue(cell.getUri(), cell.getUri().endsWith("#a-c%23"));
-        // A cell whose language changes is another cell for the server, also when the two IDs differ only in
-        // characters which a URI fragment can't hold
+        // A cell whose language changes is another cell for the server, also when one of the two language IDs has,
+        // where the other has a _, a character which a URI fragment can't hold, as the # of c#
         assertTrue(other.getUri(), other.getUri().endsWith("#a-c_"));
         var diagnostic = new Diagnostic(new Range(new Position(0, 0), new Position(0, 1)), "problem");
         assertTrue(synchronization.setCellDiagnostics(new PublishDiagnosticsParams(cell.getUri(), List.of(diagnostic))));
