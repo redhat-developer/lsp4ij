@@ -57,9 +57,10 @@ java {
 }
 
 // Java 21, as the rest of the plugin: the interface of this module is loaded by every IDE that LSP4IJ runs on, from
-// IntelliJ 2025.3
+// IntelliJ 2025.3. The build lists each use of a deprecated API, as for the rest of the plugin
 tasks.withType<JavaCompile>().configureEach {
     options.release = 21
+    options.compilerArgs.add("-Xlint:deprecation")
 }
 
 intellijPlatform {
