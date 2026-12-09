@@ -11,9 +11,9 @@
 package com.redhat.devtools.lsp4ij.commands;
 
 import com.intellij.openapi.actionSystem.ActionManager;
-import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.actionSystem.CommonDataKeys;
+import com.intellij.openapi.project.DumbAwareAction;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.io.FileUtil;
 import com.intellij.openapi.vfs.VirtualFile;
@@ -21,7 +21,6 @@ import com.intellij.openapi.vfs.VirtualFileManager;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.redhat.devtools.lsp4ij.JSONUtils;
 import org.eclipse.lsp4j.Command;
-import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Assertions;
 
 import java.io.IOException;
@@ -134,12 +133,8 @@ public class CommandExecutorTest extends BasePlatformTestCase {
     public void testACommandRunsTheActionOfItsId() {
         var file = myFixture.configureByText("command.txt", "text").getVirtualFile();
         var performed = new CopyOnWriteArrayList<AnActionEvent>();
-        var action = new AnAction() {
-            @Override
-            public void actionPerformed(@NotNull AnActionEvent e) {
-                performed.add(e);
-            }
-        };
+        // Dumb aware, as IntelliJ doesn't run an action that isn't while it indexes
+        var action = DumbAwareAction.create(performed::add);
         String id = "lsp4ij.test.commandAction";
         ActionManager.getInstance().registerAction(id, action);
         Disposer.register(getTestRootDisposable(), () -> ActionManager.getInstance().unregisterAction(id));

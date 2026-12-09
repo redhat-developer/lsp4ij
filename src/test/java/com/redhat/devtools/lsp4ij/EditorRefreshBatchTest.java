@@ -122,7 +122,8 @@ public class EditorRefreshBatchTest extends LightPlatformTestCase {
             assertNull(support.getCodeLensSupport().getFuture());
             assertNull(support.getInlayHintsSupport().getFuture());
             assertNull(support.getSemanticTokensSupport().getFuture());
-            PlatformTestUtil.waitWithEventsDispatching("the code vision of the editor is computed again",
+            PlatformTestUtil.waitWithEventsDispatching(
+                    "the code vision stamp of the editor is cleared, so that it is computed again",
                     () -> ModificationStampUtil.INSTANCE.getModificationStamp(editor) == null, 30);
         } finally {
             EditorFactory.getInstance().releaseEditor(editor);
