@@ -51,10 +51,12 @@ public class OptionalDirectoriesTest {
         assertMatches("***/foo", "foo", "xfoo", "a/foo");
         assertMatches("a***/b", "axb", "ax/y/b");
         assertMatches("{***/foo,bar}", "foo", "bar");
-        // As a pattern whose base fromPattern() takes off, with the / of its /**
-        var matcher = PathPatternMatcher.fromPattern("/path/to/***/*.txt", null);
-        assertTrue(matcher.matchesUnderBasePath(Path.of("/path/to/file.txt").toUri()));
-        assertTrue(matcher.matchesUnderBasePath(Path.of("/path/to/sub/file.txt").toUri()));
+        // As a pattern whose base fromPattern() takes off, with the / of its /**. An absolute base with its drive on
+        // Windows, whose /path/to would have none
+        Path base = Path.of("").toAbsolutePath().resolve("path").resolve("to");
+        var matcher = PathPatternMatcher.fromPattern(base.toString().replace('\\', '/') + "/***/*.txt", null);
+        assertTrue(matcher.matchesUnderBasePath(base.resolve("file.txt").toUri()));
+        assertTrue(matcher.matchesUnderBasePath(base.resolve("sub").resolve("file.txt").toUri()));
     }
 
     @Test
