@@ -287,6 +287,12 @@ class LSPFileListener extends AbstractLSPFileListener {
      * Connects a moved document to the given language server, and then ends the lease that kept the language server
      * of its earlier place running meanwhile, which for another instance has ended already.
      */
+    private static boolean isCancellation(@NotNull Throwable failure) {
+        Throwable cause = failure instanceof CompletionException && failure.getCause() != null
+                ? failure.getCause() : failure;
+        return cause instanceof CancellationException || cause instanceof ProcessCanceledException;
+    }
+
     private void reconnectMovedDocument(@NotNull LanguageServerWrapper languageServer, @NotNull VirtualFile file,
                                         @NotNull Lease<LanguageServerItem> keptAlive) {
         if (!isOpenDocument(languageServer, file) || !languageServer.isEnabled()
@@ -333,7 +339,8 @@ class LSPFileListener extends AbstractLSPFileListener {
                     } else {
                         stopIfIdle(languageServer);
                     }
-                } else if (failure != null) {
+                } else if (failure != null && !isCancellation(failure)) {
+                    // A stop since the connection cancels it: the document is no longer this server's
                     LOGGER.warn("Cannot reconnect moved document {}", uri, failure);
                 }
             } finally {

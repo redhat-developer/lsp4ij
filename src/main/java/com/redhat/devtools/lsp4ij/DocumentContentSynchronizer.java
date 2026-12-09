@@ -191,19 +191,30 @@ public class DocumentContentSynchronizer implements DocumentListener, Disposable
      * @return the future of the didOpen of the document.
      */
     public @NotNull CompletableFuture<LanguageServer> getDidOpenFuture() {
+        return getDidOpenFuture(languageServerWrapper::getInitializedServer);
+    }
+
+    /**
+     * As {@link #getDidOpenFuture()}, with a didOpen, if it isn't asked for yet, which is sent to the server that the
+     * given supplier gives: as the one of the start of the server which the document was connected on.
+     */
+    @NotNull
+    CompletableFuture<LanguageServer> getDidOpenFuture(
+            @NotNull Supplier<CompletableFuture<LanguageServer>> initializedServer) {
         if (didOpenFuture != null) {
             return didOpenFuture;
         }
-        return getDidOpenFutureSync();
+        return getDidOpenFutureSync(initializedServer);
     }
 
-    private synchronized @NotNull CompletableFuture<LanguageServer> getDidOpenFutureSync() {
+    private synchronized @NotNull CompletableFuture<LanguageServer> getDidOpenFutureSync(
+            @NotNull Supplier<CompletableFuture<LanguageServer>> server) {
         if (didOpenFuture != null) {
             return didOpenFuture;
         }
 
         if (notebook != null) {
-            var notebookOpen = openNotebook();
+            var notebookOpen = openNotebook(server);
             if (notebookOpen != null) {
                 return didOpenFuture = notebookOpen;
             }
@@ -212,8 +223,7 @@ public class DocumentContentSynchronizer implements DocumentListener, Disposable
 
         if (!syncOptions.getOpenClose()) {
             // Don't send textDocument/didOpen
-            return didOpenFuture = languageServerWrapper
-                    .getInitializedServer();
+            return didOpenFuture = server.get();
         }
 
         // add a document buffer
@@ -241,7 +251,7 @@ public class DocumentContentSynchronizer implements DocumentListener, Disposable
         @NotNull String languageId = this.languageId != null ? this.languageId :
                 languageServerWrapper.getServerDefinition().getLanguageId(file, languageServerWrapper.getProject());
         textDocument.setLanguageId(languageId);
-        var initializedServer = languageServerWrapper.getInitializedServer();
+        var initializedServer = server.get();
         CompletableFuture<LanguageServer> didOpen;
         synchronized (changeEvents) {
             if (closed) {
@@ -776,8 +786,9 @@ public class DocumentContentSynchronizer implements DocumentListener, Disposable
     }
 
     // Queues the notebookDocument/didOpen, or returns null if the document is to be opened as a text document instead
-    private @Nullable CompletableFuture<LanguageServer> openNotebook() {
-        var initializedServer = languageServerWrapper.getInitializedServer();
+    private @Nullable CompletableFuture<LanguageServer> openNotebook(
+            @NotNull Supplier<CompletableFuture<LanguageServer>> server) {
+        var initializedServer = server.get();
         var notebookOpen = readDocumentState(() -> {
             synchronized (changeEvents) {
                 var synchronization = notebook;

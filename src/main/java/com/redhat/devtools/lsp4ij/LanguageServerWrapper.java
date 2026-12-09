@@ -265,6 +265,7 @@ public class LanguageServerWrapper implements Disposable {
     private @NotNull Executor connectionExecutor = CompletableFuture.completedFuture(null).defaultExecutor();
     // Runs as a connection has checked the place of its file, before it registers the document, for a test
     private volatile @Nullable Runnable beforeRegistration;
+    private volatile @Nullable Runnable beforeDidOpen;
     // The last switch of a notebook between a notebook and a text document, which tests wait for
     private volatile CompletableFuture<Void> lastNotebookSwitch = CompletableFuture.completedFuture(null);
     private @NotNull TextDocumentSyncOptions syncOptions;
@@ -1061,6 +1062,17 @@ public class LanguageServerWrapper implements Disposable {
     }
 
     /**
+     * Sets what runs once a connection has registered the document, or found it connected, and released documentsLock,
+     * before it asks for the didOpen, so that a test can stop the server then.
+     *
+     * @param beforeDidOpen what runs, or null for nothing.
+     */
+    @TestOnly
+    void setBeforeDidOpen(@Nullable Runnable beforeDidOpen) {
+        this.beforeDidOpen = beforeDidOpen;
+    }
+
+    /**
      * Throws a {@link CancellationException} unless the given start attempt is still the current one. A stop, or a
      * stop and a newer start, replaces an attempt, but cancels only the last stage of its start chain, so the stages
      * before it still run when the attempt's initialize reply comes. The caller holds this wrapper's monitor, which
@@ -1621,6 +1633,7 @@ public class LanguageServerWrapper implements Disposable {
 
         boolean waitForDidOpen = fileConnectionInfo.waitForDidOpen();
         DocumentContentSynchronizer connected;
+        InitializingContext connectedAttempt;
         synchronized (documentsLock) {
             if (!isCurrent(claim) || isEditorClosedSince(file, editorCloses)) {
                 return CompletableFuture.completedFuture(null);
@@ -1629,11 +1642,16 @@ public class LanguageServerWrapper implements Disposable {
                 promoteConnection(fileUri);
             }
             connected = getConnectedSynchronizer(fileUri);
+            // The start which a connected document is on: a stop sets it to null before it disconnects the documents
+            // under this lock, and a later start comes after their disconnection
+            connectedAttempt = currentInitializingContext;
         }
         if (connected != null) {
-            // After the lock: the didOpen can need the synchronized start(), and stop() takes that monitor
-            // before documentsLock
-            return getLanguageServerWhenDidOpen(connected, waitForDidOpen);
+            runBeforeDidOpen();
+            // After the lock: the didOpen takes the wrapper's monitor, which stop() holds before documentsLock. As
+            // for a document which this connection registers, it takes the server of the start of the document
+            InitializingContext documentAttempt = connectedAttempt;
+            return getLanguageServerWhenDidOpen(connected, waitForDidOpen, () -> getInitializedServer(documentAttempt));
         }
 
         // start language server if needed, and take the start attempt that the connection is for
@@ -1768,10 +1786,33 @@ public class LanguageServerWrapper implements Disposable {
                     }
                 }
             }
-            // After the lock: the didOpen can need the synchronized start(), and stop() takes that monitor
-            // before documentsLock
-            return getLanguageServerWhenDidOpen(synchronizer, waitForDidOpen);
+            runBeforeDidOpen();
+            // After the lock: the didOpen takes the wrapper's monitor, which stop() holds before documentsLock. It
+            // takes the server of the start which the document was registered on, so that a stop since then, which
+            // disconnected the document, doesn't make the didOpen start the server again
+            return getLanguageServerWhenDidOpen(synchronizer, waitForDidOpen, () -> getInitializedServer(attempt));
         }, connectionExecutor);
+    }
+
+    /**
+     * Returns a cancelled future, without starting the server again, if a stop has replaced the given start of the
+     * server, or there is none, and otherwise the server that {@link #getInitializedServer()} gives.
+     */
+    private CompletableFuture<LanguageServer> getInitializedServer(@Nullable InitializingContext attempt) {
+        synchronized (this) {
+            if (attempt == null || currentInitializingContext != attempt) {
+                return CompletableFuture.failedFuture(
+                        new CancellationException("The language server stopped before the document was opened"));
+            }
+            return getInitializedServer();
+        }
+    }
+
+    private void runBeforeDidOpen() {
+        var hook = beforeDidOpen;
+        if (hook != null) {
+            hook.run();
+        }
     }
 
     /**
@@ -1809,6 +1850,16 @@ public class LanguageServerWrapper implements Disposable {
      */
     private CompletableFuture<LanguageServer> getLanguageServerWhenDidOpen(@NotNull DocumentContentSynchronizer synchronizer,
                                                                           boolean waitForDidOpen) {
+        return getLanguageServerWhenDidOpen(synchronizer, waitForDidOpen, this::getInitializedServer);
+    }
+
+    /**
+     * As {@link #getLanguageServerWhenDidOpen(DocumentContentSynchronizer, boolean)}, with a didOpen, if it isn't
+     * asked for yet, which is sent to the server that the given supplier gives.
+     */
+    private CompletableFuture<LanguageServer> getLanguageServerWhenDidOpen(@NotNull DocumentContentSynchronizer synchronizer,
+                                                                          boolean waitForDidOpen,
+                                                                          @NotNull Supplier<CompletableFuture<LanguageServer>> initializedServer) {
         if (!waitForDidOpen) {
             // The caller can hold a write action, so wait only for the changes already sent, which needs
             // no read access. LanguageServiceAccessor sends the pending ones before it connects.
@@ -1817,11 +1868,7 @@ public class LanguageServerWrapper implements Disposable {
         }
         // The file is already connected.
         // returns the language server instance when didOpen, and the changes made since, have been sent
-        return getLanguageServerWhenDidOpen(synchronizer);
-    }
-
-    private CompletableFuture<LanguageServer> getLanguageServerWhenDidOpen(@NotNull DocumentContentSynchronizer synchronizer) {
-        var didOpenFuture = synchronizer.getDidOpenFuture();
+        var didOpenFuture = synchronizer.getDidOpenFuture(initializedServer);
         if (didOpenFuture.isDone() && !didOpenFuture.isCompletedExceptionally()) {
             // The didOpen has happened, no need to wait for the didOpen
             // to return the language server, only for the changes made since
