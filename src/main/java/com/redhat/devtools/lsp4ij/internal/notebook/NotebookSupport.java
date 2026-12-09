@@ -44,11 +44,6 @@ public final class NotebookSupport {
 
     public static final String JUPYTER_NOTEBOOK_TYPE = "jupyter-notebook";
 
-    /**
-     * IntelliJ 2025.3, whose notebook API the notebook module is compiled against.
-     */
-    private static final int MINIMUM_BUILD = 253;
-
     private static final Logger LOGGER = Logger.getInstance(NotebookSupport.class);
 
     private static volatile @Nullable NotebookCellsProvider testProvider;
@@ -62,8 +57,8 @@ public final class NotebookSupport {
     }
 
     /**
-     * Returns the provider of the cells of the IDE's notebooks, or null if the IDE is older than 2025.3, has no
-     * Notebook Files plugin (com.intellij.notebooks.core), or has another notebook API than expected.
+     * Returns the provider of the cells of the IDE's notebooks, or null if the IDE has no Notebook Files plugin
+     * (com.intellij.notebooks.core), or has another notebook API than expected.
      */
     public static @Nullable NotebookCellsProvider getCellsProvider() {
         if (brokenNotebookApi || noProviderForTests) {
@@ -75,10 +70,6 @@ public final class NotebookSupport {
         }
         if (ApplicationManager.getApplication() == null) {
             // As in a unit test of the client capabilities
-            return null;
-        }
-        // Checked before the service, whose implementation needs the notebook classes of 2025.3
-        if (ApplicationInfo.getInstance().getBuild().getBaselineVersion() < MINIMUM_BUILD) {
             return null;
         }
         try {

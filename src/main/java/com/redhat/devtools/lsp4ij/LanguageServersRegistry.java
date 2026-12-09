@@ -92,7 +92,8 @@ public class LanguageServersRegistry implements Disposable {
     private final Map<Language, LSPFindUsagesProvider> registeredFindUsagesProviders = new ConcurrentHashMap<>();
 
     // The parent of the extension point listeners, which dispose() disposes, so that they end with this service. Not a
-    // CoroutineScope: the overload of addExtensionPointListener with one is internal from 2024.3 to 2026.2 (#2274)
+    // CoroutineScope: ExtensionPointName's overload with one is internal up to 2026.2 (#2274), and ExtensionPoint's
+    // would need a scope that this service cancels (#1971)
     private final Disposable extensionPointListenersDisposable =
             Disposer.newDisposable("LSP4IJ language server extension point listeners");
 

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <idea-plugin>
     <!-- Loaded when the Notebook Files plugin (com.intellij.notebooks.core) is there. The implementation needs its API
-         of IntelliJ 2025.3: see NotebookSupport, which asks for the service only from build 253 on -->
+         of IntelliJ 2025.3: see NotebookSupport, which turns notebooks off if a later IDE changed it -->
     <extensions defaultExtensionNs="com.intellij">
         <applicationService serviceInterface="com.redhat.devtools.lsp4ij.internal.notebook.NotebookCellsProvider"
                             serviceImplementation="com.redhat.devtools.lsp4ij.internal.notebook.impl.IDENotebookCellsProvider"/>

@@ -7,6 +7,7 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij;
 
+import com.intellij.codeInsight.hints.codeVision.ModificationStampUtil;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.application.impl.NonBlockingReadActionImpl;
@@ -105,6 +106,10 @@ public class EditorRefreshBatchTest extends LightPlatformTestCase {
             assertNotNull(support.getInlayHintsSupport().getFuture());
             assertNotNull(support.getSemanticTokensSupport().getFuture());
 
+            // As once the code vision of the editor was computed: it isn't computed again while the stamp holds
+            ModificationStampUtil.INSTANCE.putCurrentModificationStamp(editor, psiFile);
+            assertNotNull(ModificationStampUtil.INSTANCE.getModificationStamp(editor));
+
             var wrapper = new CountingWrapper();
             var client = client(wrapper);
             ApplicationManager.getApplication().runWriteAction(() -> {
@@ -117,6 +122,8 @@ public class EditorRefreshBatchTest extends LightPlatformTestCase {
             assertNull(support.getCodeLensSupport().getFuture());
             assertNull(support.getInlayHintsSupport().getFuture());
             assertNull(support.getSemanticTokensSupport().getFuture());
+            PlatformTestUtil.waitWithEventsDispatching("the code vision of the editor is computed again",
+                    () -> ModificationStampUtil.INSTANCE.getModificationStamp(editor) == null, 30);
         } finally {
             EditorFactory.getInstance().releaseEditor(editor);
             // The refresh scheduled a debounced daemon restart for this file. The light project

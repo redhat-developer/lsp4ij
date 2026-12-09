@@ -38,8 +38,7 @@ public class DAPBreakOnValueChangeAction extends AnAction implements DumbAware {
     private static final String BACKEND_ONLY_ACTION_BASE_NAME = "com.intellij.xdebugger.impl.ui.tree.actions.XDebuggerTreeBackendOnlyActionBase";
 
     /**
-     * 'XDebuggerTreeBackendOnlyActionBase.getSelectedValue(DataContext)' of IntelliJ 2025.3 and later, or null on
-     * older versions.
+     * 'XDebuggerTreeBackendOnlyActionBase.getSelectedValue(DataContext)', or null if IntelliJ no longer has it.
      */
     private static final @Nullable Method GET_SELECTED_BACKEND_VALUE = findGetSelectedBackendValue();
 
@@ -91,9 +90,9 @@ public class DAPBreakOnValueChangeAction extends AnAction implements DumbAware {
      * Returns the value selected in the Variables or Watches view as the debug process created it.
      *
      * With the split debugger of IntelliJ 2026.1 and later, the views' tree holds frontend proxies of the values,
-     * not the DAP values. 'XDebuggerTreeBackendOnlyActionBase.getSelectedValue' (2025.3 and later) gives the debug
-     * process' value of the selected node, and is called through Java reflection since LSP4IJ supports older versions
-     * of IntelliJ.
+     * not the DAP values. 'XDebuggerTreeBackendOnlyActionBase.getSelectedValue' gives the debug process' value of the
+     * selected node. It is experimental, and called through Java reflection since its return type changed after
+     * 2025.3, where it isn't an XValue.
      *
      * @param dataContext the data context of the view.
      * @return the selected value, or null if no value is selected.

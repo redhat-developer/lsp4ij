@@ -129,10 +129,6 @@ public class DAPBreakpointLocationsSessionTest extends HeavyPlatformTestCase {
                 variants.stream().map(XLineBreakpointType.XLineBreakpointVariant::getText).toList());
         assertEquals(Arrays.asList(null, new TextRange(0, 30), new TextRange(10, 15), new TextRange(22, 28)),
                 variants.stream().map(XLineBreakpointType.XLineBreakpointVariant::getHighlightRange).toList());
-        assertEquals("the synchronous variants, as IntelliJ 2024.2's inline breakpoints ask for them, are those of the answer",
-                List.of("Line", "foo(() => bar(), x => baz(x));", "bar()", "baz(x)"),
-                type.computeVariants(getProject(), XDebuggerUtil.getInstance().createPosition(file, 0)).stream()
-                        .map(XLineBreakpointType.XLineBreakpointVariant::getText).toList());
         assertEmpty("a line with one location has no variants", variants(type, 1));
     }
 
@@ -167,7 +163,7 @@ public class DAPBreakpointLocationsSessionTest extends HeavyPlatformTestCase {
         session.stop();
         PlatformTestUtil.waitWithEventsDispatching("the session stops", stopped::isDone, BOUND_SECONDS);
 
-        // The type lives as long as the IDE, and remembers the locations that a session gave only until it stops
+        // The type lives as long as the IDE, and keeps no session
         LeakHunter.checkLeak(type, DAPDebugProcess.class);
     }
 
@@ -196,8 +192,6 @@ public class DAPBreakpointLocationsSessionTest extends HeavyPlatformTestCase {
                 () -> variants.getState() != Promise.State.PENDING, BOUND_SECONDS);
 
         assertEmpty(Objects.requireNonNull(variants.blockingGet(1, TimeUnit.SECONDS)));
-        assertEmpty("nor are its locations kept", type.computeVariants(getProject(),
-                XDebuggerUtil.getInstance().createPosition(file, 0)));
     }
 
     public void testADAPServerWhichDoesNotAnswerGivesNoVariants() throws Exception {

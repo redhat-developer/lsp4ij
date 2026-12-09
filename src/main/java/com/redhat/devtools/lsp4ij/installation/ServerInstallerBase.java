@@ -258,8 +258,8 @@ public abstract class ServerInstallerBase implements ServerInstaller {
                     indicator.setIndeterminate(false);
                     part.run(indicator);
                 } catch (CancellationException e) {
-                    // Also a ProcessCanceledException, which extends CancellationException since IntelliJ 2024.2: a
-                    // reset, or the user, with the cancel button of the progress bar, cancelled it
+                    // Also a ProcessCanceledException, which extends CancellationException: a reset, or the user,
+                    // with the cancel button of the progress bar, cancelled it
                     if (!isWithdrawn(installFuture)) {
                         updateStatus(ServerInstallationStatus.NOT_INSTALLED);
                     }

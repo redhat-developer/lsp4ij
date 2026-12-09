@@ -15,9 +15,8 @@ import org.jetbrains.annotations.Nullable;
 import java.util.List;
 
 /**
- * Gives the cells of a notebook document. The implementation uses the notebook API of the IDE, as it is since
- * IntelliJ 2025.3, so it is registered only with the Notebook Files plugin (com.intellij.notebooks.core), and asked
- * only from build 253 on.
+ * Gives the cells of a notebook document. The implementation uses the notebook API of the Notebook Files plugin
+ * (com.intellij.notebooks.core), as it is since IntelliJ 2025.3, so it is registered only with that plugin.
  */
 public interface NotebookCellsProvider {
 

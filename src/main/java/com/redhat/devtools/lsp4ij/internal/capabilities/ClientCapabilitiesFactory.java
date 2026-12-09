@@ -32,7 +32,7 @@ public class ClientCapabilitiesFactory {
                 experimental);
         clientCapabilities.setGeneral(getGeneralClientCapabilities());
         if (NotebookSupport.getCellsProvider() != null) {
-            // Notebook synchronization (LSP 3.17), only from IntelliJ 2025.3 with the Notebook Files plugin
+            // Notebook synchronization (LSP 3.17), only with the Notebook Files plugin
             clientCapabilities.setNotebookDocument(new NotebookDocumentClientCapabilities(
                     new NotebookDocumentSyncClientCapabilities(Boolean.FALSE)));
         }
