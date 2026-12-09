@@ -265,6 +265,8 @@ public class LanguageServerWrapper implements Disposable {
     private @NotNull Executor connectionExecutor = CompletableFuture.completedFuture(null).defaultExecutor();
     // Runs as a connection has checked the place of its file, before it registers the document, for a test
     private volatile @Nullable Runnable beforeRegistration;
+    // The last switch of a notebook between a notebook and a text document, which tests wait for
+    private volatile CompletableFuture<Void> lastNotebookSwitch = CompletableFuture.completedFuture(null);
     private @NotNull TextDocumentSyncOptions syncOptions;
 
     /* Backwards compatible constructor */
@@ -1506,7 +1508,7 @@ public class LanguageServerWrapper implements Disposable {
         synchronized (documentsLock) {
             promoteConnection(fileUri);
         }
-        return connectDocument(file, fileConnectionInfo, null, null, null);
+        return connectDocument(file, fileConnectionInfo, null, null, null, null);
     }
 
     /**
@@ -1520,7 +1522,7 @@ public class LanguageServerWrapper implements Disposable {
                                                         @NotNull LSPFileConnectionInfo fileConnectionInfo,
                                                         int editorCloses,
                                                         @Nullable String chosenUrl) {
-        return connectDocument(file, fileConnectionInfo, null, editorCloses, chosenUrl);
+        return connectDocument(file, fileConnectionInfo, null, editorCloses, chosenUrl, null);
     }
 
     CompletableFuture<@Nullable LanguageServer> connect(@NotNull VirtualFile file,
@@ -1539,7 +1541,7 @@ public class LanguageServerWrapper implements Disposable {
             claim = new DocumentConnectionClaim(uri, connection, new AtomicBoolean());
         }
         scope.register(() -> releaseConnection(file, claim));
-        return connectDocument(file, info, claim, null, chosenUrl);
+        return connectDocument(file, info, claim, null, chosenUrl, null);
     }
 
     private void promoteConnection(@Nullable URI uri) {
@@ -1595,11 +1597,17 @@ public class LanguageServerWrapper implements Disposable {
         }, ModalityState.any());
     }
 
+    /**
+     * Connects the file. With a start attempt, as for the switch of a notebook, the file is connected only if that
+     * start is still the current one: a stop since, as a pause, leaves it disconnected, without starting the server
+     * again.
+     */
     private CompletableFuture<@Nullable LanguageServer> connectDocument(@NotNull VirtualFile file,
                                                                         @NotNull LSPFileConnectionInfo fileConnectionInfo,
                                                                         @Nullable DocumentConnectionClaim claim,
                                                                         @Nullable Integer editorCloses,
-                                                                        @Nullable String chosenUrl) {
+                                                                        @Nullable String chosenUrl,
+                                                                        @Nullable InitializingContext startedAttempt) {
         removeStopTimer();
 
         // Before the URI: the registration compares this URL with the one of the file then, which asks no URI support
@@ -1633,6 +1641,10 @@ public class LanguageServerWrapper implements Disposable {
         CompletableFuture<Void> initialized;
         LanguageServerException failure;
         synchronized (this) {
+            // Under the monitor, which stop() holds: a stop comes before this check or after the connection
+            if (startedAttempt != null && currentInitializingContext != startedAttempt) {
+                return CompletableFuture.completedFuture(null);
+            }
             start();
             attempt = currentInitializingContext;
             initialized = this.initializeFuture;
@@ -1889,12 +1901,15 @@ public class LanguageServerWrapper implements Disposable {
     // or as a notebook once it has such a cell. The server gets the didClose of the one, and then the didOpen of the other. The operations which hold
     // the document in a scope hold the new connection
     void reconnectNotebook(@NotNull DocumentContentSynchronizer synchronizer) {
+        var switched = new CompletableFuture<Void>();
+        lastNotebookSwitch = switched;
         // Off the UI thread, which the connection must not block
         ApplicationManager.getApplication().executeOnPooledThread(() -> {
             VirtualFile file = null;
             int editorCloses = 0;
             String url = null;
             DocumentConnectionClaim claim = null;
+            InitializingContext attempt = null;
             synchronized (documentsLock) {
                 for (var entry : openedDocuments.entrySet()) {
                     if (entry.getValue().getSynchronizer() == synchronizer) {
@@ -1902,6 +1917,9 @@ public class LanguageServerWrapper implements Disposable {
                         // Read under the lock: a close or a move from now on leaves the file to its own disconnection
                         editorCloses = ConnectDocumentToLanguageServerSetupParticipant.getEditorCloses(file);
                         url = file.getUrl();
+                        // The start of the server which has the document: a stop from now on, as a pause, leaves the
+                        // file disconnected, as it disconnects the other files
+                        attempt = currentInitializingContext;
                         URI uri = entry.getKey();
                         var scoped = scopedDocuments.get(uri);
                         disconnect(uri, false);
@@ -1918,33 +1936,62 @@ public class LanguageServerWrapper implements Disposable {
             }
             // Null if the document was disconnected meanwhile
             if (file == null) {
+                switched.complete(null);
                 return;
             }
             var info = new LSPFileConnectionInfo(null, null, null, true);
             VirtualFile reconnected = file;
-            if (claim == null) {
-                logReconnectionFailure(reconnected, connect(reconnected, info, editorCloses, url));
-                return;
-            }
-            // Not as an ordinary connection, which would keep the document after the end of the scopes
             DocumentConnectionClaim switching = claim;
-            logReconnectionFailure(reconnected, connectDocument(reconnected, info, switching, null, url)
-                    .whenComplete((server, error) -> releaseConnection(reconnected, switching)));
+            CompletableFuture<@Nullable LanguageServer> connection;
+            try {
+                // Without a start, the server was stopping: the file stays disconnected
+                connection = attempt == null ? CompletableFuture.completedFuture(null)
+                        // For a document in a scope, not as an ordinary connection, which would keep the document
+                        // after the end of the scopes
+                        : connectDocument(reconnected, info, switching, switching == null ? editorCloses : null, url,
+                        attempt);
+            } catch (RuntimeException e) {
+                // As a URI support of the client which fails: as a connection which fails later
+                connection = CompletableFuture.failedFuture(e);
+            }
+            if (switching != null) {
+                connection = connection.whenComplete((server, error) -> releaseConnection(reconnected, switching));
+            }
+            finishNotebookSwitch(reconnected, connection, switched);
         });
     }
 
-    // The didClose is sent by now, and nothing else waits for the new connection
-    private void logReconnectionFailure(@NotNull VirtualFile file,
-                                        @NotNull CompletableFuture<@Nullable LanguageServer> connection) {
+    // The didClose is sent by now, and nothing else waits for the new connection. The features of the file are asked
+    // again, as when a file is connected: a request during the switch, as for its inlay hints, went without this
+    // server, and its result is kept for the text of the file, which the switch doesn't change
+    private void finishNotebookSwitch(@NotNull VirtualFile file,
+                                      @NotNull CompletableFuture<@Nullable LanguageServer> connection,
+                                      @NotNull CompletableFuture<Void> switched) {
         connection.whenComplete((server, error) -> {
-            Throwable cause = error instanceof CompletionException && error.getCause() != null
-                    ? error.getCause() : error;
-            if (cause != null && !(cause instanceof CancellationException)
-                    && !(cause instanceof ProcessCanceledException)) {
-                LOGGER.warn("The language server '" + getServerDefinition().getDisplayName()
-                        + "' failed to connect the notebook " + file.getUrl() + " again", cause);
+            try {
+                Throwable cause = error instanceof CompletionException && error.getCause() != null
+                        ? error.getCause() : error;
+                if (cause != null && !(cause instanceof CancellationException)
+                        && !(cause instanceof ProcessCanceledException)) {
+                    LOGGER.warn("The language server '" + getServerDefinition().getDisplayName()
+                            + "' failed to connect the notebook " + file.getUrl() + " again", cause);
+                } else if (server != null && !initialProject.isDisposed()) {
+                    EditorFeatureManager.getInstance(initialProject)
+                            .refreshEditorFeature(file, EditorFeatureType.ALL, true, new VirtualFileCancelChecker(file));
+                }
+            } finally {
+                switched.complete(null);
             }
         });
+    }
+
+    /**
+     * Returns the end of the last switch of a notebook between a notebook and a text document.
+     */
+    @TestOnly
+    @NotNull
+    CompletableFuture<Void> getLastNotebookSwitch() {
+        return lastNotebookSwitch;
     }
 
     /**

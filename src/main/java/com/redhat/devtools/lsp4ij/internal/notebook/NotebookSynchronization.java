@@ -12,6 +12,7 @@ import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.TextRange;
+import com.redhat.devtools.lsp4ij.features.diagnostics.LSPDiagnosticUtils;
 import org.eclipse.lsp4j.Diagnostic;
 import org.eclipse.lsp4j.DidChangeNotebookDocumentParams;
 import org.eclipse.lsp4j.DidCloseNotebookDocumentParams;
@@ -38,6 +39,8 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.net.URI;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -293,7 +296,10 @@ public class NotebookSynchronization {
         if (cell == null) {
             return false;
         }
-        diagnostics.put(cell.uri, List.copyOf(params.getDiagnostics()));
+        // Without those which can't be placed, as for a text document: a null diagnostic would fail the copy, and one
+        // without a start or an end the mapping to the lines of the document
+        var published = params.getDiagnostics();
+        diagnostics.put(cell.uri, published != null ? List.copyOf(LSPDiagnosticUtils.withRange(published)) : List.of());
         return true;
     }
 
@@ -395,9 +401,9 @@ public class NotebookSynchronization {
                 }
                 continue;
             }
-            // A cell whose language changes is another cell for the server. Written as a URI fragment, which can't
-            // hold the # of an ID such as c#
-            String fragment = cell.id() + "-" + languageId.replaceAll("[^A-Za-z0-9._-]", "_");
+            // A cell whose language changes is another cell for the server. Encoded in the URI fragment, which can't
+            // hold the # of an ID such as c#, and so that two IDs, as c# and c_, give two URIs
+            String fragment = cell.id() + "-" + URLEncoder.encode(languageId, StandardCharsets.UTF_8);
             result.add(new Cell(Objects.requireNonNull(toCellUri(notebookUri, fragment)),
                     cell.code() ? NotebookCellKind.Code : NotebookCellKind.Markup,
                     languageId,

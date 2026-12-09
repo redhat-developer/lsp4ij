@@ -119,6 +119,7 @@ public class DocumentContentSynchronizer implements DocumentListener, Disposable
     // Whether the notebookDocument/didOpen is queued. Written under changeEvents
     private volatile boolean notebookOpened;
     private final AtomicBoolean notebookFlushScheduled = new AtomicBoolean();
+    private final AtomicBoolean notebookDiagnosticsScheduled = new AtomicBoolean();
 
     // Create the Alarm while its owner is alive, never from a delayed document callback.
     // It does not schedule work until a request is added.
@@ -885,8 +886,8 @@ public class DocumentContentSynchronizer implements DocumentListener, Disposable
             return;
         }
         if (updateDiagnostics) {
-            // The cells may have moved, and their diagnostics with them. Off the UI thread, as published diagnostics
-            ApplicationManager.getApplication().executeOnPooledThread(this::updateNotebookDiagnostics);
+            // The cells may have moved, and their diagnostics with them
+            scheduleNotebookDiagnosticsUpdate();
         }
     }
 
@@ -943,8 +944,23 @@ public class DocumentContentSynchronizer implements DocumentListener, Disposable
         if (synchronization == null || !synchronization.setCellDiagnostics(params)) {
             return false;
         }
-        updateNotebookDiagnostics();
+        scheduleNotebookDiagnosticsUpdate();
         return true;
+    }
+
+    /**
+     * Updates the diagnostics of the document from those of its cells, off the UI thread and the thread of the
+     * server's messages. Each update takes the diagnostics of all cells, so that the publications of a burst, one per
+     * cell, are taken by one update instead of one each. The flag is cleared before the update reads them, so that a
+     * publication during an update gets another one.
+     */
+    private void scheduleNotebookDiagnosticsUpdate() {
+        if (notebookDiagnosticsScheduled.compareAndSet(false, true)) {
+            ApplicationManager.getApplication().executeOnPooledThread(() -> {
+                notebookDiagnosticsScheduled.set(false);
+                updateNotebookDiagnostics();
+            });
+        }
     }
 
     private void updateNotebookDiagnostics() {

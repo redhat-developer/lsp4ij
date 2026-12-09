@@ -47,7 +47,9 @@ import org.eclipse.lsp4j.TextDocumentSyncOptions;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -414,6 +416,29 @@ public class NotebookSynchronizationTest extends LSPCodeInsightFixtureTestCase {
                 .map(TextDocumentItem::getText).toList());
     }
 
+    public void testAStopDuringTheSwitchOfANotebookDoesNotStartTheServerAgain() throws Exception {
+        serverSelectsPythonCells();
+        var file = myFixture.configureByText("test.ipynb", "#%% md n\nnote\n#%% a\na = 1");
+        awaitLanguageServers(file);
+        await(DidOpenNotebookDocumentParams.class);
+        var wrapper = LanguageServiceAccessor.getInstance(myFixture.getProject()).getStartedServers()
+                .iterator().next();
+
+        CompletableFuture<Void> stopped;
+        // The switch connects the file again under the wrapper's monitor, which this holds until the server is
+        // stopped, as by a pause between the didClose of the notebook and the didOpen of the text document
+        synchronized (wrapper) {
+            replace("#%% md n\nnote");
+            await(DidCloseNotebookDocumentParams.class);
+            stopped = wrapper.stop();
+        }
+        wrapper.getLastNotebookSwitch().get(SERVER_START_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        stopped.get(SERVER_START_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+
+        assertFalse("the switch must not start the server again", wrapper.isActive());
+        assertFalse("the stopped server must not get the file as a text document", isOpenedAsText());
+    }
+
     public void testTheEndOfAScopeDisconnectsADocumentWhichWasConnectedAgain() throws Exception {
         serverSelectsPythonCells();
         var file = myFixture.addFileToProject("scoped.ipynb", "#%% md n\nnote");
@@ -647,17 +672,46 @@ public class NotebookSynchronizationTest extends LSPCodeInsightFixtureTestCase {
         }
     }
 
-    public void testTheLanguageIdOfTheDefinitionIsUsedAndFitsInACellUri() {
+    public void testTheLanguageIdOfTheDefinitionIsUsedAndEncodedInTheCellUri() {
         var file = myFixture.addFileToProject("language.ipynb", "#%% a\n1");
         var document = FileDocumentManager.getInstance().getDocument(file.getVirtualFile());
         NotebookCellsProvider provider = (project, d) -> List.of(
                 new IDENotebookCell("a", true, "text", PlainTextLanguage.INSTANCE, 1, 1));
 
-        var open = synchronization(file, provider, language -> "c#").open(myFixture.getProject(), document, 1);
+        var synchronization = synchronization(file, provider, language -> "c#");
+        var cell = synchronization.open(myFixture.getProject(), document, 1).getCellTextDocuments().get(0);
+        var other = synchronization(file, provider, language -> "c_").open(myFixture.getProject(), document, 1)
+                .getCellTextDocuments().get(0);
 
-        var cell = open.getCellTextDocuments().get(0);
         assertEquals("c#", cell.getLanguageId());
-        assertTrue(cell.getUri(), cell.getUri().endsWith("#a-c_"));
+        assertTrue(cell.getUri(), cell.getUri().endsWith("#a-c%23"));
+        // A cell whose language changes is another cell for the server, also when the two IDs differ only in
+        // characters which a URI fragment can't hold
+        assertTrue(other.getUri(), other.getUri().endsWith("#a-c_"));
+        var diagnostic = new Diagnostic(new Range(new Position(0, 0), new Position(0, 1)), "problem");
+        assertTrue(synchronization.setCellDiagnostics(new PublishDiagnosticsParams(cell.getUri(), List.of(diagnostic))));
+    }
+
+    public void testDiagnosticsOfACellWithoutARangeAreLeftOut() {
+        var file = myFixture.addFileToProject("malformed.ipynb", "#%% a\na = 1");
+        var document = FileDocumentManager.getInstance().getDocument(file.getVirtualFile());
+        var synchronization = synchronization(file, new FakeCellsProvider(), language -> null);
+        var cell = synchronization.open(myFixture.getProject(), document, 1).getCellTextDocuments().get(0).getUri();
+        var valid = new Diagnostic(new Range(new Position(0, 0), new Position(0, 1)), "problem");
+        // As a server may send them, which LSP4J reads without checking them
+        var withoutRange = new Diagnostic();
+        withoutRange.setMessage("without a range");
+        var withoutEnd = new Diagnostic();
+        withoutEnd.setMessage("without an end");
+        withoutEnd.setRange(new Range());
+        withoutEnd.getRange().setStart(new Position(0, 0));
+
+        assertTrue(synchronization.setCellDiagnostics(new PublishDiagnosticsParams(cell,
+                Arrays.asList(withoutRange, null, valid, withoutEnd))));
+
+        assertEquals("the diagnostic which has a range must be shown",
+                List.of(new Range(new Position(1, 0), new Position(1, 1))),
+                synchronization.getDocumentDiagnostics().stream().map(Diagnostic::getRange).toList());
     }
 
     public void testDiagnosticsOfAWindowsCellUriWhichTheServerEncodesAreTaken() {
