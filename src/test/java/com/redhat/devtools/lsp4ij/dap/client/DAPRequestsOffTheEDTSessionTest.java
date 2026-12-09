@@ -17,9 +17,11 @@ import com.intellij.execution.runners.ExecutionEnvironmentBuilder;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.testFramework.HeavyPlatformTestCase;
 import com.intellij.testFramework.PlatformTestUtil;
+import com.intellij.util.ThreeState;
 import com.intellij.util.concurrency.AppExecutorUtil;
 import com.intellij.xdebugger.XDebugSession;
 import com.intellij.xdebugger.XDebuggerManager;
+import com.intellij.xdebugger.frame.XStackFrame;
 import com.intellij.xdebugger.frame.XSuspendContext;
 import com.redhat.devtools.lsp4ij.dap.DAPDebugProcess;
 import com.redhat.devtools.lsp4ij.dap.DebugMode;
@@ -62,6 +64,7 @@ import java.util.Queue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
 
 /**
  * IntelliJ asks for Resume Program, the steps and Pause on the EDT, and so do the actions of LSP4IJ for Step Back,
@@ -89,6 +92,23 @@ public class DAPRequestsOffTheEDTSessionTest extends HeavyPlatformTestCase {
         } finally {
             super.tearDown();
         }
+    }
+
+    /**
+     * Reset Frame is offered for a frame of the DAP server, which supports 'restartFrame', and not for another frame.
+     * IntelliJ asks canDropFrame, or canDropFrameAsync, which asks it: the deprecated canDrop, which their defaults
+     * asked, has no default.
+     */
+    public void testResetFrameIsOfferedForTheFramesOfTheDAPServer() throws Exception {
+        debug();
+        var dropFrameHandler = ((DAPDebugProcess) session.getDebugProcess()).getDropFrameHandler();
+        var frame = session.getCurrentStackFrame();
+        assertNotNull("the session is suspended in a frame", frame);
+
+        assertEquals(ThreeState.YES, dropFrameHandler.canDropFrame(frame));
+        assertEquals(Boolean.TRUE, dropFrameHandler.canDropFrameAsync(frame).get(BOUND_SECONDS, TimeUnit.SECONDS));
+        assertEquals("a frame of another debugger", ThreeState.NO, dropFrameHandler.canDropFrame(new XStackFrame() {
+        }));
     }
 
     public void testTheRequestsOfTheDebuggerActionsAreSentOffTheEDT() throws Exception {

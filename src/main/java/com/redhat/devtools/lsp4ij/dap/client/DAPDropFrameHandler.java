@@ -11,6 +11,7 @@
 package com.redhat.devtools.lsp4ij.dap.client;
 
 import com.intellij.execution.ui.ConsoleViewContentType;
+import com.intellij.util.ThreeState;
 import com.intellij.xdebugger.XDebugSession;
 import com.intellij.xdebugger.frame.XDropFrameHandler;
 import com.intellij.xdebugger.frame.XStackFrame;
@@ -41,8 +42,8 @@ public class DAPDropFrameHandler implements XDropFrameHandler {
     }
 
     @Override
-    public boolean canDrop(@NotNull XStackFrame frame) {
-        return frame instanceof DAPStackFrame dapFrame && dapFrame.canRestart();
+    public @NotNull ThreeState canDropFrame(@NotNull XStackFrame frame) {
+        return ThreeState.fromBoolean(frame instanceof DAPStackFrame dapFrame && dapFrame.canRestart());
     }
 
     @Override
