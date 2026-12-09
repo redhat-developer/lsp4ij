@@ -8,15 +8,19 @@
 package com.redhat.devtools.lsp4ij;
 
 import com.intellij.lang.Language;
+import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.command.WriteCommandAction;
 import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.fileEditor.FileDocumentManager;
 import com.intellij.openapi.fileTypes.PlainTextLanguage;
 import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiFile;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.util.WaitFor;
+import com.redhat.devtools.lsp4ij.client.features.FileUriSupport;
+import com.redhat.devtools.lsp4ij.client.features.FileUriSupportBase;
 import com.redhat.devtools.lsp4ij.fixtures.LSPCodeInsightFixtureTestCase;
 import com.redhat.devtools.lsp4ij.internal.capabilities.ClientCapabilitiesFactory;
 import com.redhat.devtools.lsp4ij.internal.notebook.NotebookSupport;
@@ -29,6 +33,7 @@ import org.eclipse.lsp4j.DidChangeNotebookDocumentParams;
 import org.eclipse.lsp4j.DidCloseNotebookDocumentParams;
 import org.eclipse.lsp4j.DidOpenNotebookDocumentParams;
 import org.eclipse.lsp4j.DidSaveNotebookDocumentParams;
+import org.eclipse.lsp4j.InlayHintParams;
 import org.eclipse.lsp4j.NotebookCell;
 import org.eclipse.lsp4j.NotebookCellKind;
 import org.eclipse.lsp4j.NotebookDocumentFilter;
@@ -45,10 +50,13 @@ import org.eclipse.lsp4j.TextDocumentItem;
 import org.eclipse.lsp4j.TextDocumentSyncKind;
 import org.eclipse.lsp4j.TextDocumentSyncOptions;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
+import java.net.URI;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -437,6 +445,84 @@ public class NotebookSynchronizationTest extends LSPCodeInsightFixtureTestCase {
 
         assertFalse("the switch must not start the server again", wrapper.isActive());
         assertFalse("the stopped server must not get the file as a text document", isOpenedAsText());
+    }
+
+    public void testTheFeaturesOfTheFileAreAskedAgainAtTheEndOfASwitch() throws Exception {
+        serverSelectsPythonCells();
+        var file = myFixture.configureByText("test.ipynb", "#%% md n\nnote\n#%% a\na = 1");
+        awaitLanguageServers(file);
+        await(DidOpenNotebookDocumentParams.class);
+        var wrapper = LanguageServiceAccessor.getInstance(myFixture.getProject()).getStartedServers()
+                .iterator().next();
+        var inlayHints = LSPFileSupport.getSupport(file).getInlayHintsSupport();
+        var switchBefore = wrapper.getLastNotebookSwitch();
+
+        replace("#%% md n\nnote");
+        // As the inlay hints of the editor, asked after the edit which ends the notebook and before the switch, which
+        // waits for the events of the UI thread: they go without the server, which still has the notebook, and they
+        // are kept for the text of the file, which the switch doesn't change
+        var identifier = new TextDocumentIdentifier(file.getVirtualFile().getUrl());
+        ReadAction.run(() -> inlayHints.getInlayHints(
+                new InlayHintParams(identifier, new Range(new Position(0, 0), new Position(0, 4)))));
+        var duringTheSwitch = inlayHints.getFuture();
+        assertNotNull(duringTheSwitch);
+
+        PlatformTestUtil.waitWithEventsDispatching("the switch must end",
+                () -> wrapper.getLastNotebookSwitch() != switchBefore && wrapper.getLastNotebookSwitch().isDone(),
+                SERVER_START_TIMEOUT_SECONDS);
+        assertTrue("the file must be a text document", isOpenedAsText());
+        PlatformTestUtil.waitWithEventsDispatching("the inlay hints asked during the switch must be dropped",
+                () -> inlayHints.getFuture() != duringTheSwitch, IN_MEMORY_TIMEOUT_SECONDS);
+    }
+
+    public void testASwitchWhoseConnectionFailsAtOnceLetsTheEndOfTheScopeReleaseTheDocument() throws Exception {
+        serverSelectsPythonCells();
+        var file = myFixture.addFileToProject("scoped.ipynb", "#%% md n\nnote");
+        var accessor = LanguageServiceAccessor.getInstance(myFixture.getProject());
+        try (var scope = new DocumentConnectionScope()) {
+            var wrapper = accessor.getLanguageServersForScope(file, null, null, scope)
+                    .get(SERVER_START_TIMEOUT_SECONDS, TimeUnit.SECONDS).get(0).getServerWrapper();
+            var document = FileDocumentManager.getInstance().getDocument(file.getVirtualFile());
+            var switchBefore = wrapper.getLastNotebookSwitch();
+            // As a URI support of the client which fails: the switch fails to connect the file again at once
+            wrapper.getClientFeatures().setFileUriSupport(new FileUriSupportBase() {
+                @Override
+                public @Nullable URI getFileUri(@NotNull VirtualFile file) {
+                    throw new IllegalStateException("The URI support fails");
+                }
+            });
+            try {
+                WriteCommandAction.runWriteCommandAction(myFixture.getProject(),
+                        () -> document.setText("#%% md n\nnote\n#%% a\na = 1"));
+
+                PlatformTestUtil.waitWithEventsDispatching("the switch must end",
+                        () -> wrapper.getLastNotebookSwitch() != switchBefore
+                                && wrapper.getLastNotebookSwitch().isDone(),
+                        SERVER_START_TIMEOUT_SECONDS);
+            } finally {
+                wrapper.getClientFeatures().setFileUriSupport(FileUriSupport.DEFAULT);
+            }
+
+            scope.close();
+
+            // The end of the last scope releases the document, so that the server can shut down when it's idle
+            PlatformTestUtil.waitWithEventsDispatching("the end of the scope must release the document",
+                    () -> hasNoScopedDocuments(wrapper), IN_MEMORY_TIMEOUT_SECONDS);
+        }
+    }
+
+    private static boolean hasNoScopedDocuments(LanguageServerWrapper wrapper) {
+        try {
+            var lock = LanguageServerWrapper.class.getDeclaredField("documentsLock");
+            lock.setAccessible(true);
+            var scoped = LanguageServerWrapper.class.getDeclaredField("scopedDocuments");
+            scoped.setAccessible(true);
+            synchronized (lock.get(wrapper)) {
+                return ((Map<?, ?>) scoped.get(wrapper)).isEmpty();
+            }
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
     }
 
     public void testTheEndOfAScopeDisconnectsADocumentWhichWasConnectedAgain() throws Exception {
