@@ -10,6 +10,7 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.dap.stepping;
 
+import com.intellij.execution.ExecutionException;
 import com.intellij.execution.RunManager;
 import com.intellij.execution.configurations.ConfigurationType;
 import com.intellij.execution.executors.DefaultDebugExecutor;
@@ -32,17 +33,20 @@ import com.intellij.testFramework.HeavyPlatformTestCase;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.TestActionEvent;
 import com.intellij.xdebugger.XDebugProcess;
+import com.intellij.xdebugger.XDebugProcessStarter;
 import com.intellij.xdebugger.XDebugSession;
 import com.intellij.xdebugger.XDebugSessionListener;
 import com.intellij.xdebugger.XDebuggerManager;
 import com.intellij.xdebugger.XDebuggerManagerListener;
 import com.intellij.xdebugger.frame.XStackFrame;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
+import com.redhat.devtools.lsp4ij.dap.DAPDebugProcess;
 import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager;
 import com.redhat.devtools.lsp4ij.dap.DebugMode;
 import com.redhat.devtools.lsp4ij.dap.client.DAPStackFrame;
 import com.redhat.devtools.lsp4ij.dap.client.DAPSuspendContext;
 import com.redhat.devtools.lsp4ij.dap.client.DAPThreadRunState;
+import com.redhat.devtools.lsp4ij.dap.configurations.DAPCommandLineState;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfiguration;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
@@ -285,11 +289,46 @@ public class DAPJumpToCursorSessionTest extends HeavyPlatformTestCase {
     }
 
     /**
+     * A session which IntelliJ initializes without its tab, as one that shows its tool window only once it is
+     * suspended, isn't told sessionInitialized() until then: its debug process connects to the DAP server once its
+     * process handler starts, which IntelliJ does once the session has its debug process.
+     */
+    public void testASessionWithoutItsTabConnectsOnceItsProcessHandlerStarts() throws Exception {
+        var configuration = attachConfiguration(true);
+        var env = ExecutionEnvironmentBuilder.create(getProject(), DefaultDebugExecutor.getDebugExecutorInstance(),
+                configuration).build();
+        var state = (DAPCommandLineState) configuration.getState(env.getExecutor(), env);
+        assertNotNull(state);
+
+        // As a plugin which starts a DAP debug process in a session that shows its tool window once it is suspended
+        XDebuggerManager.getInstance(getProject()).startSessionAndShowTab("jumping", null, true,
+                new XDebugProcessStarter() {
+                    @Override
+                    public @NotNull XDebugProcess start(@NotNull XDebugSession newSession) throws ExecutionException {
+                        return new DAPDebugProcess(state, newSession,
+                                state.execute(env.getExecutor(), env.getRunner()), true);
+                    }
+                });
+
+        waitForTheFirstStop();
+    }
+
+    /**
      * Starts debugging, attached to a new {@link JumpingServer}, and waits for the program to stop at its first line.
-     * The DAP server, which stops the program as soon as it is configured, is connected only once IntelliJ has
-     * initialized the session with its debug process: before, the session failed to show that stop.
      */
     private void debug(boolean supportsGotoTargets) throws Exception {
+        var configuration = attachConfiguration(supportsGotoTargets);
+        // the debug process connects to the DAP server in the background, as it does outside tests
+        PlatformTestUtil.withSystemProperty("intellij.progress.task.ignoreHeadless", "true", () ->
+                ExecutionEnvironmentBuilder.create(getProject(), DefaultDebugExecutor.getDebugExecutorInstance(), configuration)
+                        .buildAndExecute());
+        waitForTheFirstStop();
+    }
+
+    /**
+     * Returns a run configuration which attaches to a new {@link JumpingServer}.
+     */
+    private @NotNull DAPRunConfiguration attachConfiguration(boolean supportsGotoTargets) throws Exception {
         // IntelliJ tells this as soon as it has created the debug process, before it initializes the session with it
         var created = new AtomicReference<XDebugProcess>();
         getProject().getMessageBus().connect(getTestRootDisposable()).subscribe(XDebuggerManager.TOPIC,
@@ -310,10 +349,15 @@ public class DAPJumpToCursorSessionTest extends HeavyPlatformTestCase {
         configuration.setAttachAddress(InetAddress.getLoopbackAddress().getHostAddress());
         configuration.setAttachPort(String.valueOf(server.getPort()));
         configuration.setAttachConfiguration("{}");
-        // the debug process connects to the DAP server in the background, as it does outside tests
-        PlatformTestUtil.withSystemProperty("intellij.progress.task.ignoreHeadless", "true", () ->
-                ExecutionEnvironmentBuilder.create(getProject(), DefaultDebugExecutor.getDebugExecutorInstance(), configuration)
-                        .buildAndExecute());
+        return configuration;
+    }
+
+    /**
+     * Waits for the program to stop at its first line. The DAP server, which stops the program as soon as it is
+     * configured, is connected once, and only once IntelliJ has initialized the session with its debug process: before,
+     * the session failed to show that stop.
+     */
+    private void waitForTheFirstStop() {
         PlatformTestUtil.waitWithEventsDispatching("the program stops", () -> {
             // no session tab is selected in tests, so there is no current session
             var sessions = XDebuggerManager.getInstance(getProject()).getDebugSessions();
@@ -322,6 +366,7 @@ public class DAPJumpToCursorSessionTest extends HeavyPlatformTestCase {
         }, BOUND_SECONDS);
         assertEquals("The DAP server is asked to initialize once the session has its debug process", Boolean.TRUE,
                 server.sessionHadItsProcess);
+        assertEquals("The times the DAP server is asked to initialize", 1, server.initializations.get());
     }
 
     /**
@@ -333,7 +378,7 @@ public class DAPJumpToCursorSessionTest extends HeavyPlatformTestCase {
         }
         try {
             return debugProcess.getSession().getDebugProcess() == debugProcess;
-        } catch (NullPointerException e) {
+        } catch (RuntimeException e) {
             // The session of IntelliJ has no debug process until it is initialized: getDebugProcess() throws
             return false;
         }
@@ -444,6 +489,7 @@ public class DAPJumpToCursorSessionTest extends HeavyPlatformTestCase {
         // Whether the session had its debug process when the DAP server was asked to initialize
         private final BooleanSupplier sessionHasItsProcess;
         volatile Boolean sessionHadItsProcess;
+        final AtomicInteger initializations = new AtomicInteger();
 
         JumpingServer(boolean supportsGotoTargets, @NotNull String path, @NotNull BooleanSupplier sessionHasItsProcess)
                 throws IOException {
@@ -487,6 +533,7 @@ public class DAPJumpToCursorSessionTest extends HeavyPlatformTestCase {
 
         @Override
         public CompletableFuture<Capabilities> initialize(InitializeRequestArguments args) {
+            initializations.incrementAndGet();
             sessionHadItsProcess = sessionHasItsProcess.getAsBoolean();
             var capabilities = new Capabilities();
             capabilities.setSupportsConfigurationDoneRequest(true);
