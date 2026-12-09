@@ -56,6 +56,7 @@ import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.ui.AppUIUtil;
 import com.intellij.ui.components.JBLabel;
 import com.intellij.ui.content.Content;
+import com.intellij.util.concurrency.AppExecutorUtil;
 import com.intellij.util.ui.FormBuilder;
 import com.intellij.xdebugger.XDebugProcess;
 import com.intellij.xdebugger.XDebugSession;
@@ -387,19 +388,21 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
         };
         // A session which IntelliJ initializes without its tab, as one that shows its tool window only once it is
         // suspended, isn't told sessionInitialized() before then: its process handler is started once the session has
-        // its debug process
+        // its debug process. The start goes to a pooled thread, as the task may run at once in a headless IDE, and the
+        // process handler reads the output of the process, which the task may wait for, only once its listeners return
         getProcessHandler().addProcessListener(new ProcessListener() {
             @Override
             public void startNotified(@NotNull ProcessEvent event) {
-                start();
+                AppExecutorUtil.getAppExecutorService().execute(DAPDebugProcess.this::start);
             }
         });
     }
 
     /**
      * Connects to the DAP server once IntelliJ has initialized the session. IntelliJ creates this process before it
-     * initializes its session with it: a DAP server which stops the program as soon as it is configured, before that,
-     * made the session fail to show the stop, which IntelliJ told a session that had no debug process yet.
+     * sets it on its session ({@code XDebugSessionImpl.init}): connecting earlier let a DAP server which stops the
+     * program as soon as it is configured report the stop to a session without its debug process, whose
+     * {@code getDebugProcess()} throws, so that the session didn't show the stop.
      */
     @Override
     public void sessionInitialized() {
