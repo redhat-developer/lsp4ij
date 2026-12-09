@@ -228,6 +228,9 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
 
     // Volatile, as the start task checks whether the process is stopping after it sets it (#2509)
     private volatile @Nullable CompletableFuture<Void> connectToServerFuture;
+    // The task which connects to the DAP server, which start() runs once
+    private final @NotNull Task.Backgroundable startTask;
+    private final AtomicBoolean started = new AtomicBoolean();
     private volatile Status status;
     private final Object statusLock = new Object();
     private Supplier<TransportStreams> streamsSupplier;
@@ -293,7 +296,7 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
         // Taken once, by the run that a 'terminated' event with 'restart' started
         Object restartData = takeRestartData(dapState.getEnvironment());
 
-        ProgressManager.getInstance().run(new Task.Backgroundable(project, taskTitle, true) {
+        startTask = new Task.Backgroundable(project, taskTitle, true) {
 
             @Override
             public void run(@NotNull ProgressIndicator indicator) {
@@ -381,7 +384,37 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
                     stop();
                 }
             }
+        };
+        // A session which IntelliJ initializes without its tab, as one that shows its tool window only once it is
+        // suspended, isn't told sessionInitialized() before then: its process handler is started once the session has
+        // its debug process
+        getProcessHandler().addProcessListener(new ProcessListener() {
+            @Override
+            public void startNotified(@NotNull ProcessEvent event) {
+                start();
+            }
         });
+    }
+
+    /**
+     * Connects to the DAP server once IntelliJ has initialized the session. IntelliJ creates this process before it
+     * initializes its session with it: a DAP server which stops the program as soon as it is configured, before that,
+     * made the session fail to show the stop, which IntelliJ told a session that had no debug process yet.
+     */
+    @Override
+    public void sessionInitialized() {
+        super.sessionInitialized();
+        start();
+    }
+
+    /**
+     * Connects to the DAP server, once: when IntelliJ has initialized the session, or when it starts the process
+     * handler, which it does once the session has its debug process.
+     */
+    private void start() {
+        if (started.compareAndSet(false, true)) {
+            ProgressManager.getInstance().run(startTask);
+        }
     }
 
     /**
