@@ -97,7 +97,8 @@ public class ConnectDuringStopTest extends LSPCodeInsightFixtureTestCase {
     }
 
     public void testAStopBetweenTheRegistrationOfADocumentAndItsDidOpenDoesNotStartTheServerAgain() throws Exception {
-        var main = myFixture.configureByText("main.foo", "");
+        // Without an editor, whose highlighting would ask for the server, and start it again, once it is stopped
+        var main = myFixture.addFileToProject("main.foo", "");
         var wrapper = LanguageServiceAccessor.getInstance(myFixture.getProject())
                 .getLanguageServers(main, null, null).get(30, TimeUnit.SECONDS).get(0).getServerWrapper();
         var other = myFixture.addFileToProject("other.foo", "other").getVirtualFile();
@@ -118,7 +119,8 @@ public class ConnectDuringStopTest extends LSPCodeInsightFixtureTestCase {
     }
 
     public void testAStopBeforeTheDidOpenOfAConnectedDocumentDoesNotStartTheServerAgain() throws Exception {
-        var main = myFixture.configureByText("main.foo", "");
+        // Without an editor, whose highlighting would ask for the server, and start it again, once it is stopped
+        var main = myFixture.addFileToProject("main.foo", "");
         var wrapper = LanguageServiceAccessor.getInstance(myFixture.getProject())
                 .getLanguageServers(main, null, null).get(30, TimeUnit.SECONDS).get(0).getServerWrapper();
         var other = myFixture.addFileToProject("other.foo", "other").getVirtualFile();
