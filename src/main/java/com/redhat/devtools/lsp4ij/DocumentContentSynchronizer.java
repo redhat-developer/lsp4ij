@@ -12,6 +12,7 @@ package com.redhat.devtools.lsp4ij;
 
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.command.CommandProcessor;
 import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.editor.event.DocumentEvent;
@@ -23,9 +24,12 @@ import com.intellij.psi.PsiDocumentManager;
 import com.intellij.util.Alarm;
 import com.redhat.devtools.lsp4ij.client.features.FileUriSupport;
 import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures;
+import com.redhat.devtools.lsp4ij.internal.notebook.NotebookSupport;
+import com.redhat.devtools.lsp4ij.internal.notebook.NotebookSynchronization;
 import org.eclipse.lsp4j.*;
 import org.eclipse.lsp4j.jsonrpc.messages.Either;
 import org.eclipse.lsp4j.services.LanguageServer;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.TestOnly;
@@ -41,6 +45,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 
 import static com.redhat.devtools.lsp4ij.internal.ApplicationUtils.runCancellableReadAction;
@@ -103,6 +108,18 @@ public class DocumentContentSynchronizer implements DocumentListener, Disposable
     // that didOpenFuture adds for other requests
     private volatile @Nullable CompletableFuture<Void> openSent;
 
+    // Not null when the file is synchronized as a notebook, with notebookDocument/* notifications only. The server's
+    // selector decides it at first; it becomes null if the open then finds no cells to send, as a text document does
+    private volatile @Nullable NotebookSynchronization notebook;
+    // Not null when the file is a text document only because it has no cell which the server selects yet
+    private volatile @Nullable NotebookSynchronization unselectedNotebook;
+    private final AtomicBoolean notebookSelectionScheduled = new AtomicBoolean();
+    // Held while the diagnostics of the cells are applied, so that those applied last are those computed last
+    private final Object notebookDiagnosticsLock = new Object();
+    // Whether the notebookDocument/didOpen is queued. Written under changeEvents
+    private volatile boolean notebookOpened;
+    private final AtomicBoolean notebookFlushScheduled = new AtomicBoolean();
+
     // Create the Alarm while its owner is alive, never from a delayed document callback.
     // It does not schedule work until a request is added.
     private final Disposable diagnosticLifetime;
@@ -144,6 +161,11 @@ public class DocumentContentSynchronizer implements DocumentListener, Disposable
         this.documentModificationStamp = documentModificationStamp;
         this.languageId = languageId;
 
+        this.notebook = NotebookSupport.createSynchronization(file, fileUri,
+                languageServerWrapper.getServerCapabilitiesSync(),
+                languageServerWrapper::nextDocumentVersion,
+                language -> languageServerWrapper.getServerDefinition().getLanguageId(language));
+
         // Initialize LSP change events
         changeEvents = new ArrayList<>();
         diagnosticLifetime = Disposer.newDisposable();
@@ -177,6 +199,14 @@ public class DocumentContentSynchronizer implements DocumentListener, Disposable
     private synchronized @NotNull CompletableFuture<LanguageServer> getDidOpenFutureSync() {
         if (didOpenFuture != null) {
             return didOpenFuture;
+        }
+
+        if (notebook != null) {
+            var notebookOpen = openNotebook();
+            if (notebookOpen != null) {
+                return didOpenFuture = notebookOpen;
+            }
+            // No cells to send: the document is opened as a text document
         }
 
         if (!syncOptions.getOpenClose()) {
@@ -276,6 +306,13 @@ public class DocumentContentSynchronizer implements DocumentListener, Disposable
     @Override
     public void documentChanged(@NotNull DocumentEvent event) {
         DocumentListener.super.documentChanged(event);
+        if (notebook != null) {
+            scheduleNotebookFlush();
+            return;
+        }
+        if (unselectedNotebook != null) {
+            scheduleNotebookSelection();
+        }
         var syncKind = getTextDocumentSyncKind();
         if (syncKind == TextDocumentSyncKind.None) {
             return;
@@ -320,6 +357,10 @@ public class DocumentContentSynchronizer implements DocumentListener, Disposable
      * the language server after them, so it is answered for the text that the document had when this was called. An
      * edit made after this call isn't covered: flush again for it. "Dispatched" doesn't mean that the language server
      * has processed the notifications, only that it reads them before the request.
+     * </p>
+     * <p>
+     * For a document synchronized as a notebook, the changes of its cells are sent once the write action which made
+     * them is over, and this does not wait for them.
      * </p>
      * <p>
      * Threads: this may be called from any thread, and doesn't wait for the language server. Sending the pending
@@ -468,6 +509,10 @@ public class DocumentContentSynchronizer implements DocumentListener, Disposable
 
     @Override
     public void beforeDocumentChange(@NotNull DocumentEvent event) {
+        if (notebook != null) {
+            // The cells are compared once changed
+            return;
+        }
         if (getTextDocumentSyncKind() == TextDocumentSyncKind.Incremental) {
             // this really needs to happen before event gets actually
             // applied, to properly compute positions
@@ -524,6 +569,10 @@ public class DocumentContentSynchronizer implements DocumentListener, Disposable
      *                      documents saved together
      */
     void documentWillSave(long deadlineNanos) {
+        if (notebook != null) {
+            // The server has no text document to save
+            return;
+        }
         boolean willSave = Boolean.TRUE.equals(syncOptions.getWillSave());
         boolean willSaveWaitUntil = Boolean.TRUE.equals(syncOptions.getWillSaveWaitUntil())
                 && willSaveWaitUntilTimeouts < WILL_SAVE_WAIT_UNTIL_MAX_TIMEOUTS;
@@ -583,6 +632,10 @@ public class DocumentContentSynchronizer implements DocumentListener, Disposable
     }
 
     public void documentSaved() {
+        if (notebook != null) {
+            notebookSaved();
+            return;
+        }
         if (!languageServerWrapper.isSaveSupported()) {
             // Don't send textDocument/didSave
             return;
@@ -600,6 +653,10 @@ public class DocumentContentSynchronizer implements DocumentListener, Disposable
     }
 
     public void documentClosed() {
+        if (notebook != null) {
+            closeNotebook();
+            return;
+        }
         // When LS is shut down all documents are being disconnected. No need to send "didClose" message to the LS that is being shut down or not yet started
         boolean sendDidClose = syncOptions.getOpenClose() && languageServerWrapper.isActive();
         CompletableFuture<LanguageServer> initializedServer = null;
@@ -695,6 +752,206 @@ public class DocumentContentSynchronizer implements DocumentListener, Disposable
         return changeEvents.isEmpty() && document.getModificationStamp() == synchronizedModificationStamp;
     }
 
+    /**
+     * Returns whether the file is synchronized with the language server as a notebook, and so not as a text document.
+     */
+    @ApiStatus.Internal
+    public boolean isNotebookDocument() {
+        return notebookOpened;
+    }
+
+    /**
+     * Returns true if the document is synchronized as a notebook with a language server which asks for its
+     * notebookDocument/didSave.
+     */
+    @ApiStatus.Internal
+    public boolean isSavedAsNotebook() {
+        var synchronization = notebook;
+        return notebookOpened && synchronization != null && synchronization.isSaveSupported();
+    }
+
+    // Queues the notebookDocument/didOpen, or returns null if the document is to be opened as a text document instead
+    private @Nullable CompletableFuture<LanguageServer> openNotebook() {
+        var initializedServer = languageServerWrapper.getInitializedServer();
+        var notebookOpen = readDocumentState(() -> {
+            synchronized (changeEvents) {
+                var synchronization = notebook;
+                if (closed) {
+                    return CompletableFuture.<LanguageServer>failedFuture(
+                            new CancellationException("The document was closed before it was opened"));
+                }
+                if (synchronization == null) {
+                    return null;
+                }
+                int notebookVersion = languageServerWrapper.nextDocumentVersion();
+                var params = synchronization.open(languageServerWrapper.getProject(), document, notebookVersion);
+                if (params == null) {
+                    if (synchronization.awaitsSelectedCell()) {
+                        unselectedNotebook = synchronization;
+                    }
+                    notebook = null;
+                    return null;
+                }
+                version = notebookVersion;
+                synchronizedModificationStamp = document.getModificationStamp();
+                opened = true;
+                notebookOpened = true;
+                var didOpen = languageServerWrapper.sendNotification(initializedServer, ls -> {
+                    ls.getNotebookDocumentService().didOpen(params);
+                    return ls;
+                });
+                didOpenNotification = didOpen;
+                openSent = didOpen.thenApply(ls -> null);
+                return didOpen;
+            }
+        });
+        if (notebookOpened) {
+            languageServerWrapper.warnOnceThatCellDiagnosticsAreNotPulled(file);
+        }
+        return notebookOpen;
+    }
+
+    /**
+     * Sends the changes of the cells once the current write action is over, when the IDE has updated its cells for
+     * them.
+     */
+    private void scheduleNotebookFlush() {
+        if (notebookFlushScheduled.compareAndSet(false, true)) {
+            ApplicationManager.getApplication().invokeLater(() -> {
+                notebookFlushScheduled.set(false);
+                sendNotebookChanges();
+            }, ModalityState.any());
+        }
+    }
+
+    /**
+     * Connects the file again, as a notebook, once the current write action is over if it then has a cell which the
+     * server selects.
+     */
+    private void scheduleNotebookSelection() {
+        if (notebookSelectionScheduled.compareAndSet(false, true)) {
+            ApplicationManager.getApplication().invokeLater(() -> {
+                notebookSelectionScheduled.set(false);
+                var synchronization = unselectedNotebook;
+                synchronized (changeEvents) {
+                    if (synchronization == null || closed || languageServerWrapper.getProject().isDisposed()) {
+                        return;
+                    }
+                }
+                if (readDocumentState(() ->
+                        synchronization.hasSelectedCell(languageServerWrapper.getProject(), document))) {
+                    unselectedNotebook = null;
+                    languageServerWrapper.reconnectNotebook(this);
+                }
+            }, ModalityState.any());
+        }
+    }
+
+    private void sendNotebookChanges() {
+        synchronized (changeEvents) {
+            if (closed || languageServerWrapper.getProject().isDisposed() || !notebookOpened) {
+                // The didOpen, when it is asked for, takes the current cells
+                return;
+            }
+        }
+        boolean updateDiagnostics = readDocumentState(() -> {
+            synchronized (changeEvents) {
+                var synchronization = notebook;
+                if (closed || synchronization == null) {
+                    return false;
+                }
+                int notebookVersion = languageServerWrapper.nextDocumentVersion();
+                var params = synchronization.change(languageServerWrapper.getProject(), document, notebookVersion);
+                synchronizedModificationStamp = document.getModificationStamp();
+                if (params == null) {
+                    return synchronization.hasMovedCells();
+                }
+                version = notebookVersion;
+                lastDidChangeFuture = languageServerWrapper.sendNotification(didOpenNotification, ls -> {
+                    ls.getNotebookDocumentService().didChange(params);
+                    return ls;
+                }).thenApply(ls -> null);
+                return true;
+            }
+        });
+        var synchronization = notebook;
+        if (synchronization != null
+                && (synchronization.hasUnreadableCells() || synchronization.awaitsSelectedCell())) {
+            languageServerWrapper.reconnectNotebook(this);
+            return;
+        }
+        if (updateDiagnostics) {
+            // The cells may have moved, and their diagnostics with them. Off the UI thread, as published diagnostics
+            ApplicationManager.getApplication().executeOnPooledThread(this::updateNotebookDiagnostics);
+        }
+    }
+
+    private void notebookSaved() {
+        var synchronization = notebook;
+        if (synchronization == null || !synchronization.isSaveSupported()) {
+            return;
+        }
+        if (notebookFlushScheduled.get()) {
+            // After the changes which wait for the IDE to update its cells
+            ApplicationManager.getApplication().invokeLater(this::sendNotebookDidSave, ModalityState.any());
+        } else {
+            sendNotebookDidSave();
+        }
+    }
+
+    private void sendNotebookDidSave() {
+        synchronized (changeEvents) {
+            var synchronization = notebook;
+            if (closed || !notebookOpened || synchronization == null) {
+                return;
+            }
+            var params = synchronization.save();
+            languageServerWrapper.sendNotification(didOpenNotification, ls -> {
+                ls.getNotebookDocumentService().didSave(params);
+                return ls;
+            });
+        }
+    }
+
+    private void closeNotebook() {
+        synchronized (changeEvents) {
+            if (closed) {
+                return;
+            }
+            closed = true;
+            // As for a text document, no close is sent to a server which is being shut down
+            var synchronization = notebook;
+            if (notebookOpened && synchronization != null && languageServerWrapper.isActive()) {
+                var params = synchronization.close();
+                languageServerWrapper.sendNotification(didOpenNotification, ls -> {
+                    ls.getNotebookDocumentService().didClose(params);
+                    return ls;
+                });
+            }
+        }
+    }
+
+    /**
+     * Takes the diagnostics published for a cell, and returns true if the cell is of the notebook of this document.
+     */
+    boolean publishCellDiagnostics(@NotNull PublishDiagnosticsParams params) {
+        var synchronization = notebook;
+        if (synchronization == null || !synchronization.setCellDiagnostics(params)) {
+            return false;
+        }
+        updateNotebookDiagnostics();
+        return true;
+    }
+
+    private void updateNotebookDiagnostics() {
+        var synchronization = notebook;
+        if (synchronization != null) {
+            synchronized (notebookDiagnosticsLock) {
+                languageServerWrapper.updateNotebookDiagnostics(this, synchronization::getDocumentDiagnostics);
+            }
+        }
+    }
+
     @Override
     public void dispose() {
         // Retire diagnostics before documentClosed can flush changes and schedule another pull.
@@ -712,6 +969,11 @@ public class DocumentContentSynchronizer implements DocumentListener, Disposable
      * @param origin the origin (call by 'textDocument/diagnostic' by dynamic registerCapability or by 'workspace/diagnostic/refresh')
      */
     public void refreshPullDiagnostic(@NotNull RefreshPullDiagnosticOrigin origin) {
+        if (notebookOpened) {
+            // The server may support pull diagnostics only from its dynamic registration on
+            languageServerWrapper.warnOnceThatCellDiagnosticsAreNotPulled(file);
+            return;
+        }
         int currentVersion = version;
         if (origin == RefreshPullDiagnosticOrigin.ON_REGISTER_CAPABILITY) {
             // called by 'textDocument/diagnostic' by dynamic registerCapability
@@ -883,7 +1145,8 @@ public class DocumentContentSynchronizer implements DocumentListener, Disposable
     }
 
     public boolean isPullDiagnosticsSupported() {
-        return languageServerWrapper.getClientFeatures().getDiagnosticFeature().isDiagnosticSupported(file);
+        // The diagnostics of the cells of a notebook are those that the server publishes
+        return notebook == null && languageServerWrapper.getClientFeatures().getDiagnosticFeature().isDiagnosticSupported(file);
     }
 
     private boolean isDiagnosticNotPulledOnDidOpen() {

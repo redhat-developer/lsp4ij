@@ -12,6 +12,7 @@
  *******************************************************************************/
 package com.redhat.devtools.lsp4ij.internal.capabilities;
 
+import com.redhat.devtools.lsp4ij.internal.notebook.NotebookSupport;
 import org.eclipse.lsp4j.*;
 import org.jetbrains.annotations.NotNull;
 
@@ -30,6 +31,11 @@ public class ClientCapabilitiesFactory {
                 getWindowClientCapabilities(),
                 experimental);
         clientCapabilities.setGeneral(getGeneralClientCapabilities());
+        if (NotebookSupport.getCellsProvider() != null) {
+            // Notebook synchronization (LSP 3.17), only from IntelliJ 2025.3 with the Notebook Files plugin
+            clientCapabilities.setNotebookDocument(new NotebookDocumentClientCapabilities(
+                    new NotebookDocumentSyncClientCapabilities(Boolean.FALSE)));
+        }
         return clientCapabilities;
     }
 

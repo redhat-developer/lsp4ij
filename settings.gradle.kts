@@ -3,3 +3,5 @@ plugins {
 }
 
 rootProject.name = "lsp4ij"
+
+include("notebook")

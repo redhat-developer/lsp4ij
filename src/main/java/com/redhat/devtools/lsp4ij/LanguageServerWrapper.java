@@ -21,6 +21,7 @@ import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.fileEditor.FileEditorManagerListener;
+import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.project.ProjectUtil;
 import com.intellij.openapi.util.Disposer;
@@ -54,6 +55,7 @@ import com.redhat.devtools.lsp4ij.installation.StartCheckFailedException;
 import com.redhat.devtools.lsp4ij.internal.CancellationSupport;
 import com.redhat.devtools.lsp4ij.internal.VirtualFileCancelChecker;
 import com.redhat.devtools.lsp4ij.internal.capabilities.ClientCapabilitiesFactory;
+import com.redhat.devtools.lsp4ij.internal.notebook.NotebookSupport;
 import com.redhat.devtools.lsp4ij.internal.editor.EditorFeatureManager;
 import com.redhat.devtools.lsp4ij.internal.editor.EditorFeatureType;
 import com.redhat.devtools.lsp4ij.lifecycle.LanguageServerLifecycleManager;
@@ -96,6 +98,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 
 import static com.redhat.devtools.lsp4ij.LSPIJUtils.findResourceFor;
@@ -141,6 +144,7 @@ public class LanguageServerWrapper implements Disposable {
     protected final Map<URI /* file Uri */, ClosedDocument> closedDocuments;
     // Lock object to prevent deadlock when accessing both openedDocuments and closedDocuments
     private final Object documentsLock = new Object();
+    private final AtomicBoolean notebookPullWarned = new AtomicBoolean();
     // A new synchronizer must not restart at version 1 after close/reopen: a delayed edit for the
     // previous incarnation could then look current. LSP versions only have to increase, not be
     // consecutive, so one counter for all documents of this connection keeps them unique.
@@ -1844,6 +1848,127 @@ public class LanguageServerWrapper implements Disposable {
                                                                           @NotNull LSPFileConnectionInfo connectionInfo) {
         return new DocumentContentSynchronizer(this, fileUri, file, document,
                 connectionInfo.documentText(), connectionInfo.documentModificationStamp(), connectionInfo.languageId());
+    }
+
+    /**
+     * Passes the diagnostics published for a notebook cell to the notebook which has the cell.
+     *
+     * @param params the diagnostics of a cell.
+     */
+    @ApiStatus.Internal
+    public void publishNotebookCellDiagnostics(@NotNull PublishDiagnosticsParams params) {
+        for (var openedDocument : getOpenedDocuments()) {
+            var synchronizer = openedDocument.getSynchronizer();
+            if (synchronizer != null && synchronizer.publishCellDiagnostics(params)) {
+                return;
+            }
+        }
+    }
+
+    // Replaces the published diagnostics of the document of the notebook synchronizer with those of its cells, if the
+    // document is still connected as this looks it up. Without documentsLock, as for published diagnostics: the URI
+    // support can take a read action, and the write action of a move waits for the lock
+    void updateNotebookDiagnostics(@NotNull DocumentContentSynchronizer synchronizer,
+                                   @NotNull Supplier<List<Diagnostic>> diagnostics) {
+        for (var entry : openedDocuments.entrySet()) {
+            var document = entry.getValue();
+            if (document.getSynchronizer() == synchronizer) {
+                // Not for a file which moved, as for published diagnostics
+                if (entry.getKey().equals(FileUriSupport.getFileUri(document.getFile(), getClientFeatures()))) {
+                    updateDiagnostics(document.getFile(), entry.getKey(), document,
+                            LSPDocumentBase.PUBLISH_DIAGNOSTIC_IDENTIFIER, diagnostics.get(), null);
+                }
+                return;
+            }
+        }
+    }
+
+    // Connects the file of the notebook synchronizer again, once it is to be synchronized in another way: as a text
+    // document once the IDE gives no cells for it anymore or the last cell which the server selects it for is removed,
+    // or as a notebook once it has such a cell. The server gets the didClose of the one, and then the didOpen of the other. The operations which hold
+    // the document in a scope hold the new connection
+    void reconnectNotebook(@NotNull DocumentContentSynchronizer synchronizer) {
+        // Off the UI thread, which the connection must not block
+        ApplicationManager.getApplication().executeOnPooledThread(() -> {
+            VirtualFile file = null;
+            int editorCloses = 0;
+            String url = null;
+            DocumentConnectionClaim claim = null;
+            synchronized (documentsLock) {
+                for (var entry : openedDocuments.entrySet()) {
+                    if (entry.getValue().getSynchronizer() == synchronizer) {
+                        file = entry.getValue().getFile();
+                        // Read under the lock: a close or a move from now on leaves the file to its own disconnection
+                        editorCloses = ConnectDocumentToLanguageServerSetupParticipant.getEditorCloses(file);
+                        url = file.getUrl();
+                        URI uri = entry.getKey();
+                        var scoped = scopedDocuments.get(uri);
+                        disconnect(uri, false);
+                        if (scoped != null) {
+                            // The scopes keep their record, which the disconnection removed. This switch holds it
+                            // too, so that the end of the last scope meanwhile still disconnects the new connection
+                            scopedDocuments.put(uri, scoped);
+                            scoped.owners++;
+                            claim = new DocumentConnectionClaim(uri, scoped, new AtomicBoolean());
+                        }
+                        break;
+                    }
+                }
+            }
+            // Null if the document was disconnected meanwhile
+            if (file == null) {
+                return;
+            }
+            var info = new LSPFileConnectionInfo(null, null, null, true);
+            VirtualFile reconnected = file;
+            if (claim == null) {
+                logReconnectionFailure(reconnected, connect(reconnected, info, editorCloses, url));
+                return;
+            }
+            // Not as an ordinary connection, which would keep the document after the end of the scopes
+            DocumentConnectionClaim switching = claim;
+            logReconnectionFailure(reconnected, connectDocument(reconnected, info, switching, null, url)
+                    .whenComplete((server, error) -> releaseConnection(reconnected, switching)));
+        });
+    }
+
+    // The didClose is sent by now, and nothing else waits for the new connection
+    private void logReconnectionFailure(@NotNull VirtualFile file,
+                                        @NotNull CompletableFuture<@Nullable LanguageServer> connection) {
+        connection.whenComplete((server, error) -> {
+            Throwable cause = error instanceof CompletionException && error.getCause() != null
+                    ? error.getCause() : error;
+            if (cause != null && !(cause instanceof CancellationException)
+                    && !(cause instanceof ProcessCanceledException)) {
+                LOGGER.warn("The language server '" + getServerDefinition().getDisplayName()
+                        + "' failed to connect the notebook " + file.getUrl() + " again", cause);
+            }
+        });
+    }
+
+    // LSP4IJ asks for no diagnostics of notebook cells yet, and some language servers publish none to a client which
+    // supports pull diagnostics: say it once, so that notebooks without diagnostics can be explained
+    void warnOnceThatCellDiagnosticsAreNotPulled(@NotNull VirtualFile file) {
+        if (getClientFeatures().getDiagnosticFeature().isDiagnosticSupported(file)
+                && notebookPullWarned.compareAndSet(false, true)) {
+            LOGGER.warn("The language server '" + getServerDefinition().getDisplayName() + "' supports pull "
+                    + "diagnostics, which LSP4IJ doesn't ask for notebook cells. If it publishes none for them, turn "
+                    + "its pull diagnostics off in its settings, as with the initialization option "
+                    + "{\"disablePullDiagnostics\": true} of basedpyright.");
+        }
+    }
+
+    // Whether the file is synchronized with this language server as a notebook, which it then doesn't have as a text
+    // document
+    boolean isSynchronizedAsNotebook(@NotNull VirtualFile file) {
+        if (!NotebookSupport.isNotebookFile(file)) {
+            // Asked for every file of every feature request: the URI of other files isn't worth computing
+            return false;
+        }
+        URI uri = toUri(file);
+        var openedDocument = uri != null ? openedDocuments.get(uri) : null;
+        var synchronizer = openedDocument != null ? openedDocument.getSynchronizer() : null;
+        return synchronizer != null && synchronizer.isNotebookDocument();
     }
 
     public @NotNull TextDocumentSyncOptions getSyncOptions() {
