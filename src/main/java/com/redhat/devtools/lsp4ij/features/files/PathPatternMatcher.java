@@ -24,9 +24,9 @@ import java.nio.file.Path;
 import java.nio.file.PathMatcher;
 import java.nio.file.Paths;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
+import java.util.regex.PatternSyntaxException;
 
 /**
  * Path pattern matcher.
@@ -195,75 +195,152 @@ public class PathPatternMatcher {
     }
 
     /**
-     * Expand the given pattern. ex: ** /foo -> foo, ** /foo.
+     * Returns the regular expression of the given glob pattern, as Java's glob translates it, but with each **&#47; and
+     * &#47;** which also stands for no directory: **&#47;foo matches foo, and a&#47;**&#47;b matches a/b. Java's glob
+     * has no optional directory, and every combination of the **&#47; and &#47;** of a pattern with and without a
+     * directory doubles the patterns with each one, which a language server gives. As one regular expression, a pattern
+     * stays as long as it is, whatever its number of optional directories, also in the alternatives of its groups. A
+     * separator in a bracket expression, as of a **&#47; there, makes the pattern invalid, as in Java's glob.
      *
-     * @param pattern the pattern
-     * @return the given pattern.
+     * @param glob the pattern, with / as separator.
+     * @param dos  true for a file system with \ as separator, whose paths the expression then matches.
+     * @return the regular expression.
+     * @throws PatternSyntaxException if the pattern isn't a valid glob.
      */
-    static List<String> expandPatterns(String pattern) {
-        Parts parts = getParts(pattern);
-        if (parts != null) {
-            // tokenize pattern ex : **/foo/** --> [**/, foo, /**]
-            List<String> expanded = new ArrayList<>();
-            // generate combinations array with 0,1 according to the number of **/, /**
-            // ex: **/foo/** (number=2) --> [[0, 0], [0, 1], [1, 0], [1, 1]
-            List<int[]> combinations = generateCombinations(parts.cols().size());
-            for (int[] combination : combinations) {
-                // Clone tokenized pattern (ex : [**/, foo, /**])
-                List<String> expand = new ArrayList<>(parts.parts());
-                for (int i = 0; i < combination.length; i++) {
-                    // Loop for current combination (ex : [0, 1])
-                    if (combination[i] == 0) {
-                        // When 0,  replace **/, /** with ""
-                        // ex : [**/, foo, /**] --> ["", foo, "/**"]
-                        int col = parts.cols().get(i);
-                        expand.set(col, "");
+    static String toRegex(String glob, boolean dos) {
+        String separator = dos ? "\\\\" : "/";
+        String notSeparator = dos ? "[^\\\\]" : "[^/]";
+        StringBuilder regex = new StringBuilder("^");
+        boolean inGroup = false;
+        int i = 0;
+        while (i < glob.length()) {
+            if (glob.startsWith("/**", i)) {
+                // A separator and any directories, or nothing
+                regex.append("(?:").append(separator).append(".*)?");
+                i += 3;
+                continue;
+            }
+            if (glob.startsWith("**/", i)) {
+                // Any directories and a separator, or nothing
+                regex.append("(?:.*").append(separator).append(")?");
+                i += 3;
+                continue;
+            }
+            char c = glob.charAt(i++);
+            switch (c) {
+                case '\\' -> {
+                    if (i == glob.length()) {
+                        throw new PatternSyntaxException("No character to escape", glob, i - 1);
+                    }
+                    char escaped = glob.charAt(i++);
+                    if (GLOB_META_CHARS.indexOf(escaped) >= 0 || REGEX_META_CHARS.indexOf(escaped) >= 0) {
+                        regex.append('\\');
+                    }
+                    regex.append(escaped);
+                }
+                case '/' -> regex.append(separator);
+                case '[' -> i = appendBracketExpression(glob, i, dos, regex);
+                case '{' -> {
+                    if (inGroup) {
+                        throw new PatternSyntaxException("Cannot nest groups", glob, i - 1);
+                    }
+                    regex.append("(?:(?:");
+                    inGroup = true;
+                }
+                case '}' -> {
+                    regex.append(inGroup ? "))" : "}");
+                    inGroup = false;
+                }
+                case ',' -> regex.append(inGroup ? ")|(?:" : ",");
+                case '*' -> {
+                    // Not the first * of a **/, as in ***/, which is a * and an optional directory
+                    if (i < glob.length() && glob.charAt(i) == '*' && !glob.startsWith("**/", i)) {
+                        // Across directories
+                        regex.append(".*");
+                        i++;
+                    } else {
+                        regex.append(notSeparator).append('*');
                     }
                 }
-                // ["", foo, "/**"] --> foo/**
-                expanded.add(String.join("", expand));
-            }
-            return expanded;
-        }
-        return Collections.singletonList(pattern);
-    }
-
-    private static Parts getParts(String pattern) {
-        int from = 0;
-        int index = getNextIndex(pattern, from);
-        if (index != -1) {
-            List<Integer> cols = new ArrayList<>();
-            List<String> parts = new ArrayList<>();
-            while (index != -1) {
-                String s = pattern.substring(from, index);
-                if (!s.isEmpty()) {
-                    parts.add(s);
+                case '?' -> regex.append(notSeparator);
+                default -> {
+                    if (REGEX_META_CHARS.indexOf(c) >= 0) {
+                        regex.append('\\');
+                    }
+                    regex.append(c);
                 }
-                cols.add(parts.size());
-                from = index + 3;
-                parts.add(pattern.substring(index, from));
-                index += 3;
-                index = getNextIndex(pattern, index);
             }
-            parts.add(pattern.substring(from));
-            return new Parts(parts, cols);
         }
-        return null;
+        if (inGroup) {
+            throw new PatternSyntaxException("Missing '}'", glob, i - 1);
+        }
+        return regex.append('$').toString();
     }
 
-    private static int getNextIndex(String pattern, int fromIndex) {
-        int startSlashIndex = pattern.indexOf("**/", fromIndex);
-        int endSlashIndex = pattern.indexOf("/**", fromIndex);
-        if (startSlashIndex != -1 || endSlashIndex != -1) {
-            if (startSlashIndex == -1) {
-                return endSlashIndex;
+    private static final String REGEX_META_CHARS = ".^$+{[]|()";
+    private static final String GLOB_META_CHARS = "\\*?[{";
+
+    /**
+     * Appends the bracket expression of the glob whose [ is before the given index, as Java's glob translates it, which
+     * matches no separator, and returns the index after its ].
+     */
+    private static int appendBracketExpression(String glob, int i, boolean dos, StringBuilder regex) {
+        regex.append(dos ? "[[^\\\\]&&[" : "[[^/]&&[");
+        if (charAt(glob, i) == '^') {
+            // A ^ of the glob is no negation
+            regex.append("\\^");
+            i++;
+        } else {
+            if (charAt(glob, i) == '!') {
+                regex.append('^');
+                i++;
             }
-            if (endSlashIndex == -1) {
-                return startSlashIndex;
+            if (charAt(glob, i) == '-') {
+                regex.append('-');
+                i++;
             }
-            return Math.min(startSlashIndex, endSlashIndex);
         }
-        return -1;
+        boolean hasRangeStart = false;
+        char last = 0;
+        char c = 0;
+        while (i < glob.length()) {
+            c = glob.charAt(i++);
+            if (c == ']') {
+                break;
+            }
+            if (c == '/' || (dos && c == '\\')) {
+                throw new PatternSyntaxException("Explicit 'name separator' in class", glob, i - 1);
+            }
+            if (c == '\\' || c == '[' || c == '&' && charAt(glob, i) == '&') {
+                regex.append('\\');
+            }
+            regex.append(c);
+            if (c == '-') {
+                if (!hasRangeStart) {
+                    throw new PatternSyntaxException("Invalid range", glob, i - 1);
+                }
+                if ((c = charAt(glob, i++)) == 0 || c == ']') {
+                    break;
+                }
+                if (c < last) {
+                    throw new PatternSyntaxException("Invalid range", glob, i - 3);
+                }
+                regex.append(c);
+                hasRangeStart = false;
+            } else {
+                hasRangeStart = true;
+                last = c;
+            }
+        }
+        if (c != ']') {
+            throw new PatternSyntaxException("Missing ']'", glob, i - 1);
+        }
+        regex.append("]]");
+        return i;
+    }
+
+    private static char charAt(String glob, int i) {
+        return i < glob.length() ? glob.charAt(i) : 0;
     }
 
     public static List<int[]> generateCombinations(int N) {
@@ -349,17 +426,15 @@ public class PathPatternMatcher {
             return;
         }
         String glob = pattern.replace("\\", "/");
-        // As Java NIO glob doesn't support **/, /** as optional
-        // we need to expand the pattern, ex: **/foo -> foo, **/foo.
-        List<String> expandedPatterns = expandPatterns(glob);
         List<PathMatcher> pathMatchers = new ArrayList<>();
-        for (var expandedPattern : expandedPatterns) {
-            try {
-                PathMatcher pathMatcher = FileSystems.getDefault().getPathMatcher("glob:" + expandedPattern);
-                pathMatchers.add(pathMatcher);
-            } catch (Exception e) {
-                // Do nothing
-            }
+        try {
+            // One regular expression, whose **/ and /** also stand for no directory, which Java's glob doesn't have.
+            // The file system compiles it as it compiles a glob, as case-insensitive on Windows
+            var fileSystem = FileSystems.getDefault();
+            String regex = toRegex(glob, "\\".equals(fileSystem.getSeparator()));
+            pathMatchers.add(fileSystem.getPathMatcher("regex:" + regex));
+        } catch (Exception e) {
+            // An invalid pattern matches nothing
         }
         this.pathMatchers = pathMatchers;
     }
@@ -383,8 +458,5 @@ public class PathPatternMatcher {
     public int hashCode() {
         // Matchers that are equal have equal patterns
         return pattern.hashCode();
-    }
-
-    record Parts(@NotNull List<String> parts, @NotNull List<Integer> cols) {
     }
 }

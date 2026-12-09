@@ -7,21 +7,28 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij;
 
+import com.intellij.testFramework.PlatformTestUtil;
+import com.intellij.util.concurrency.AppExecutorUtil;
 import com.redhat.devtools.lsp4ij.fixtures.LSPCodeInsightFixtureTestCase;
+import com.redhat.devtools.lsp4ij.mock.MockLanguageServer;
 
 import java.lang.management.ManagementFactory;
 import java.lang.management.MonitorInfo;
 import java.lang.management.ThreadInfo;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * A document that connects while the language server stops does not deadlock with the stop. stop() holds the
- * wrapper's monitor while it waits for documentsLock, so connecting a document must not wait for that monitor while
- * it holds documentsLock, as it did when it asked for the document's didOpen under the lock.
+ * A document that connects or closes while the language server stops does not deadlock with the stop. stop() holds
+ * the wrapper's monitor while it waits for documentsLock, so connecting or closing a document must not wait for that
+ * monitor while it holds documentsLock, as connecting did when it asked for the document's didOpen under the lock, and
+ * closing when it asked for the initialized server. Nor does a stop between the connection of a document and its
+ * didOpen make the didOpen start the server again.
  */
 public class ConnectDuringStopTest extends LSPCodeInsightFixtureTestCase {
 
@@ -65,6 +72,81 @@ public class ConnectDuringStopTest extends LSPCodeInsightFixtureTestCase {
         assertNull(failure, failure);
         // and once the monitor is free, the document connects
         assertNotNull(connection.get().get(30, TimeUnit.SECONDS));
+    }
+
+    public void testADocumentClosingWhileTheServerStopsDoesNotWaitForTheMonitor() throws Exception {
+        var main = myFixture.configureByText("main.foo", "main");
+        var wrapper = LanguageServiceAccessor.getInstance(myFixture.getProject())
+                .getLanguageServers(main, null, null).get(30, TimeUnit.SECONDS).get(0).getServerWrapper();
+
+        // As stop() does: it holds the wrapper's monitor, and then takes documentsLock, which the close of a document
+        // holds, as the close of its editor or the switch of a notebook
+        synchronized (wrapper) {
+            var closed = CompletableFuture.runAsync(() -> wrapper.disconnect(main.getVirtualFile(), false),
+                    AppExecutorUtil.getAppExecutorService());
+            try {
+                closed.get(10, TimeUnit.SECONDS);
+            } catch (TimeoutException e) {
+                fail("The close of a document waits for the wrapper's monitor while it holds documentsLock");
+            }
+        }
+        // and the server still gets the didClose
+        var path = wrapper.toUri(main.getVirtualFile()).getPath();
+        PlatformTestUtil.waitWithEventsDispatching("the server must get the didClose",
+                () -> openCloseNotificationsOf(path).contains("didClose"), 30);
+    }
+
+    public void testAStopBetweenTheRegistrationOfADocumentAndItsDidOpenDoesNotStartTheServerAgain() throws Exception {
+        var main = myFixture.configureByText("main.foo", "");
+        var wrapper = LanguageServiceAccessor.getInstance(myFixture.getProject())
+                .getLanguageServers(main, null, null).get(30, TimeUnit.SECONDS).get(0).getServerWrapper();
+        var other = myFixture.addFileToProject("other.foo", "other").getVirtualFile();
+
+        // As by the Pause action of the LSP console once the document is registered: the stop disconnects it before
+        // its didOpen, which must not start the server again
+        wrapper.setBeforeDidOpen(wrapper::stop);
+        try {
+            var connection = wrapper.connect(other, new LanguageServerWrapper.LSPFileConnectionInfo(null, null, null, true));
+            PlatformTestUtil.waitWithEventsDispatching("the connection must end", connection::isDone, 30);
+            assertTrue("the connection must be cancelled", connection.isCompletedExceptionally());
+        } finally {
+            wrapper.setBeforeDidOpen(null);
+        }
+
+        assertFalse("the didOpen of the disconnected document must not start the server again", wrapper.isActive());
+        assertEquals(List.of(), openCloseNotificationsOf(wrapper.toUri(other).getPath()));
+    }
+
+    public void testAStopBeforeTheDidOpenOfAConnectedDocumentDoesNotStartTheServerAgain() throws Exception {
+        var main = myFixture.configureByText("main.foo", "");
+        var wrapper = LanguageServiceAccessor.getInstance(myFixture.getProject())
+                .getLanguageServers(main, null, null).get(30, TimeUnit.SECONDS).get(0).getServerWrapper();
+        var other = myFixture.addFileToProject("other.foo", "other").getVirtualFile();
+        // Connected without its didOpen, as by a write action
+        assertNotNull(wrapper.connect(other, new LanguageServerWrapper.LSPFileConnectionInfo(null, null, null, false))
+                .get(30, TimeUnit.SECONDS));
+
+        // A later connection finds the document connected and asks for its didOpen, which a stop since then, as by the
+        // Pause action, must not make start the server again
+        wrapper.setBeforeDidOpen(wrapper::stop);
+        try {
+            var connection = wrapper.connect(other, new LanguageServerWrapper.LSPFileConnectionInfo(null, null, null, true));
+            PlatformTestUtil.waitWithEventsDispatching("the connection must end", connection::isDone, 30);
+            assertTrue("the connection must be cancelled", connection.isCompletedExceptionally());
+        } finally {
+            wrapper.setBeforeDidOpen(null);
+        }
+
+        assertFalse("the didOpen of the disconnected document must not start the server again", wrapper.isActive());
+        assertEquals(List.of(), openCloseNotificationsOf(wrapper.toUri(other).getPath()));
+    }
+
+    // The didOpen and didClose of the file of the given path, which is unique to a test
+    private static List<String> openCloseNotificationsOf(String path) {
+        return MockLanguageServer.INSTANCE.getTextDocumentService().getOpenCloseNotifications().stream()
+                .filter(notification -> path.equals(notification.uri().getPath()))
+                .map(notification -> notification.open() ? "didOpen" : "didClose")
+                .toList();
     }
 
     /**

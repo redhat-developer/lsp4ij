@@ -222,7 +222,8 @@ public class LanguageServerWrapper implements Disposable {
     // attaches to doesn't run yet. The first restart is at once; from the second on, the pause doubles up to the last.
     private @NotNull Duration firstRestartPause = Duration.ofSeconds(1);
     private @NotNull Duration maxRestartPause = Duration.ofSeconds(30);
-    private @Nullable CompletableFuture<Void> initializeFuture;
+    // Read without the monitor, as by getStartedServer() and by getInitializedServer() after start()
+    private volatile @Nullable CompletableFuture<Void> initializeFuture;
     private volatile LanguageServer languageServer;
     private LanguageClientImpl languageClient;
     private ServerCapabilities serverCapabilities;
@@ -264,6 +265,9 @@ public class LanguageServerWrapper implements Disposable {
     private @NotNull Executor connectionExecutor = CompletableFuture.completedFuture(null).defaultExecutor();
     // Runs as a connection has checked the place of its file, before it registers the document, for a test
     private volatile @Nullable Runnable beforeRegistration;
+    private volatile @Nullable Runnable beforeDidOpen;
+    // The last switch of a notebook between a notebook and a text document, which tests wait for
+    private volatile CompletableFuture<Void> lastNotebookSwitch = CompletableFuture.completedFuture(null);
     private @NotNull TextDocumentSyncOptions syncOptions;
 
     /* Backwards compatible constructor */
@@ -1058,6 +1062,17 @@ public class LanguageServerWrapper implements Disposable {
     }
 
     /**
+     * Sets what runs once a connection has registered the document, or found it connected, and released documentsLock,
+     * before it asks for the didOpen, so that a test can stop the server then.
+     *
+     * @param beforeDidOpen what runs, or null for nothing.
+     */
+    @TestOnly
+    void setBeforeDidOpen(@Nullable Runnable beforeDidOpen) {
+        this.beforeDidOpen = beforeDidOpen;
+    }
+
+    /**
      * Throws a {@link CancellationException} unless the given start attempt is still the current one. A stop, or a
      * stop and a newer start, replaces an attempt, but cancels only the last stage of its start chain, so the stages
      * before it still run when the attempt's initialize reply comes. The caller holds this wrapper's monitor, which
@@ -1505,7 +1520,7 @@ public class LanguageServerWrapper implements Disposable {
         synchronized (documentsLock) {
             promoteConnection(fileUri);
         }
-        return connectDocument(file, fileConnectionInfo, null, null, null);
+        return connectDocument(file, fileConnectionInfo, null, null, null, null);
     }
 
     /**
@@ -1519,7 +1534,7 @@ public class LanguageServerWrapper implements Disposable {
                                                         @NotNull LSPFileConnectionInfo fileConnectionInfo,
                                                         int editorCloses,
                                                         @Nullable String chosenUrl) {
-        return connectDocument(file, fileConnectionInfo, null, editorCloses, chosenUrl);
+        return connectDocument(file, fileConnectionInfo, null, editorCloses, chosenUrl, null);
     }
 
     CompletableFuture<@Nullable LanguageServer> connect(@NotNull VirtualFile file,
@@ -1538,7 +1553,7 @@ public class LanguageServerWrapper implements Disposable {
             claim = new DocumentConnectionClaim(uri, connection, new AtomicBoolean());
         }
         scope.register(() -> releaseConnection(file, claim));
-        return connectDocument(file, info, claim, null, chosenUrl);
+        return connectDocument(file, info, claim, null, chosenUrl, null);
     }
 
     private void promoteConnection(@Nullable URI uri) {
@@ -1594,11 +1609,17 @@ public class LanguageServerWrapper implements Disposable {
         }, ModalityState.any());
     }
 
+    /**
+     * Connects the file. With a start attempt, as for the switch of a notebook, the file is connected only if that
+     * start is still the current one: a stop since, as by the Pause action of the LSP console, leaves it disconnected,
+     * without starting the server again.
+     */
     private CompletableFuture<@Nullable LanguageServer> connectDocument(@NotNull VirtualFile file,
                                                                         @NotNull LSPFileConnectionInfo fileConnectionInfo,
                                                                         @Nullable DocumentConnectionClaim claim,
                                                                         @Nullable Integer editorCloses,
-                                                                        @Nullable String chosenUrl) {
+                                                                        @Nullable String chosenUrl,
+                                                                        @Nullable InitializingContext startedAttempt) {
         removeStopTimer();
 
         // Before the URI: the registration compares this URL with the one of the file then, which asks no URI support
@@ -1612,6 +1633,7 @@ public class LanguageServerWrapper implements Disposable {
 
         boolean waitForDidOpen = fileConnectionInfo.waitForDidOpen();
         DocumentContentSynchronizer connected;
+        InitializingContext connectedAttempt;
         synchronized (documentsLock) {
             if (!isCurrent(claim) || isEditorClosedSince(file, editorCloses)) {
                 return CompletableFuture.completedFuture(null);
@@ -1620,11 +1642,16 @@ public class LanguageServerWrapper implements Disposable {
                 promoteConnection(fileUri);
             }
             connected = getConnectedSynchronizer(fileUri);
+            // The start which a connected document is on: a stop sets it to null before it disconnects the documents
+            // under this lock, and a later start comes after their disconnection
+            connectedAttempt = currentInitializingContext;
         }
         if (connected != null) {
-            // After the lock: the didOpen can need the synchronized start(), and stop() takes that monitor
-            // before documentsLock
-            return getLanguageServerWhenDidOpen(connected, waitForDidOpen);
+            runBeforeDidOpen();
+            // After the lock: the didOpen takes the wrapper's monitor, which stop() holds before documentsLock. As
+            // for a document which this connection registers, it takes the server of the start of the document
+            InitializingContext documentAttempt = connectedAttempt;
+            return getLanguageServerWhenDidOpen(connected, waitForDidOpen, () -> getInitializedServer(documentAttempt));
         }
 
         // start language server if needed, and take the start attempt that the connection is for
@@ -1632,6 +1659,11 @@ public class LanguageServerWrapper implements Disposable {
         CompletableFuture<Void> initialized;
         LanguageServerException failure;
         synchronized (this) {
+            // Under the monitor, which stop() holds: a stop comes before this check, or after start() below, and the
+            // checks of the attempt further on then see it
+            if (startedAttempt != null && currentInitializingContext != startedAttempt) {
+                return CompletableFuture.completedFuture(null);
+            }
             start();
             attempt = currentInitializingContext;
             initialized = this.initializeFuture;
@@ -1755,10 +1787,33 @@ public class LanguageServerWrapper implements Disposable {
                     }
                 }
             }
-            // After the lock: the didOpen can need the synchronized start(), and stop() takes that monitor
-            // before documentsLock
-            return getLanguageServerWhenDidOpen(synchronizer, waitForDidOpen);
+            runBeforeDidOpen();
+            // After the lock: the didOpen takes the wrapper's monitor, which stop() holds before documentsLock. It
+            // takes the server of the start which the document was registered on, so that a stop since then, which
+            // disconnected the document, doesn't make the didOpen start the server again
+            return getLanguageServerWhenDidOpen(synchronizer, waitForDidOpen, () -> getInitializedServer(attempt));
         }, connectionExecutor);
+    }
+
+    /**
+     * Returns a cancelled future, without starting the server again, if a stop has replaced the given start of the
+     * server, or there is none, and otherwise the server that {@link #getInitializedServer()} gives.
+     */
+    private CompletableFuture<LanguageServer> getInitializedServer(@Nullable InitializingContext attempt) {
+        synchronized (this) {
+            if (attempt == null || currentInitializingContext != attempt) {
+                return CompletableFuture.failedFuture(
+                        new CancellationException("The language server stopped before the document was opened"));
+            }
+            return getInitializedServer();
+        }
+    }
+
+    private void runBeforeDidOpen() {
+        var hook = beforeDidOpen;
+        if (hook != null) {
+            hook.run();
+        }
     }
 
     /**
@@ -1796,6 +1851,16 @@ public class LanguageServerWrapper implements Disposable {
      */
     private CompletableFuture<LanguageServer> getLanguageServerWhenDidOpen(@NotNull DocumentContentSynchronizer synchronizer,
                                                                           boolean waitForDidOpen) {
+        return getLanguageServerWhenDidOpen(synchronizer, waitForDidOpen, this::getInitializedServer);
+    }
+
+    /**
+     * As {@link #getLanguageServerWhenDidOpen(DocumentContentSynchronizer, boolean)}, with a didOpen, if it isn't
+     * asked for yet, which is sent to the server that the given supplier gives.
+     */
+    private CompletableFuture<LanguageServer> getLanguageServerWhenDidOpen(@NotNull DocumentContentSynchronizer synchronizer,
+                                                                          boolean waitForDidOpen,
+                                                                          @NotNull Supplier<CompletableFuture<LanguageServer>> initializedServer) {
         if (!waitForDidOpen) {
             // The caller can hold a write action, so wait only for the changes already sent, which needs
             // no read access. LanguageServiceAccessor sends the pending ones before it connects.
@@ -1804,11 +1869,7 @@ public class LanguageServerWrapper implements Disposable {
         }
         // The file is already connected.
         // returns the language server instance when didOpen, and the changes made since, have been sent
-        return getLanguageServerWhenDidOpen(synchronizer);
-    }
-
-    private CompletableFuture<LanguageServer> getLanguageServerWhenDidOpen(@NotNull DocumentContentSynchronizer synchronizer) {
-        var didOpenFuture = synchronizer.getDidOpenFuture();
+        var didOpenFuture = synchronizer.getDidOpenFuture(initializedServer);
         if (didOpenFuture.isDone() && !didOpenFuture.isCompletedExceptionally()) {
             // The didOpen has happened, no need to wait for the didOpen
             // to return the language server, only for the changes made since
@@ -1888,12 +1949,15 @@ public class LanguageServerWrapper implements Disposable {
     // or as a notebook once it has such a cell. The server gets the didClose of the one, and then the didOpen of the other. The operations which hold
     // the document in a scope hold the new connection
     void reconnectNotebook(@NotNull DocumentContentSynchronizer synchronizer) {
+        var switched = new CompletableFuture<Void>();
+        lastNotebookSwitch = switched;
         // Off the UI thread, which the connection must not block
         ApplicationManager.getApplication().executeOnPooledThread(() -> {
             VirtualFile file = null;
             int editorCloses = 0;
             String url = null;
             DocumentConnectionClaim claim = null;
+            InitializingContext attempt = null;
             synchronized (documentsLock) {
                 for (var entry : openedDocuments.entrySet()) {
                     if (entry.getValue().getSynchronizer() == synchronizer) {
@@ -1901,6 +1965,9 @@ public class LanguageServerWrapper implements Disposable {
                         // Read under the lock: a close or a move from now on leaves the file to its own disconnection
                         editorCloses = ConnectDocumentToLanguageServerSetupParticipant.getEditorCloses(file);
                         url = file.getUrl();
+                        // The start of the server which has the document: a stop from now on, as by the Pause action
+                        // of the LSP console, leaves the file disconnected, as it disconnects the other files
+                        attempt = currentInitializingContext;
                         URI uri = entry.getKey();
                         var scoped = scopedDocuments.get(uri);
                         disconnect(uri, false);
@@ -1917,33 +1984,96 @@ public class LanguageServerWrapper implements Disposable {
             }
             // Null if the document was disconnected meanwhile
             if (file == null) {
+                switched.complete(null);
                 return;
             }
             var info = new LSPFileConnectionInfo(null, null, null, true);
             VirtualFile reconnected = file;
-            if (claim == null) {
-                logReconnectionFailure(reconnected, connect(reconnected, info, editorCloses, url));
-                return;
-            }
-            // Not as an ordinary connection, which would keep the document after the end of the scopes
             DocumentConnectionClaim switching = claim;
-            logReconnectionFailure(reconnected, connectDocument(reconnected, info, switching, null, url)
-                    .whenComplete((server, error) -> releaseConnection(reconnected, switching)));
+            CompletableFuture<@Nullable LanguageServer> connection;
+            Error error = null;
+            try {
+                // Without a start, the server was stopping: the file stays disconnected. Otherwise only on the start
+                // read above. For a document in a scope, with the claim of the switch, not as an ordinary connection,
+                // which would keep the document after the end of the scopes; otherwise as connect() does, which a
+                // close of the file's last editor since then leaves disconnected
+                connection = attempt == null
+                        ? CompletableFuture.completedFuture(null)
+                        : connectDocument(reconnected, info, switching, switching == null ? editorCloses : null, url,
+                                attempt);
+            } catch (RuntimeException | Error e) {
+                // As a URI support of the client which fails: as a connection which fails later, which releases the
+                // claim of the switch. An error is thrown again once the switch is over
+                connection = CompletableFuture.failedFuture(e);
+                error = e instanceof Error thrown ? thrown : null;
+            }
+            if (switching != null) {
+                connection = connection.whenComplete((server, failure) -> releaseConnection(reconnected, switching));
+            }
+            finishNotebookSwitch(reconnected, connection, switched);
+            if (error != null) {
+                throw error;
+            }
         });
     }
 
-    // The didClose is sent by now, and nothing else waits for the new connection
-    private void logReconnectionFailure(@NotNull VirtualFile file,
-                                        @NotNull CompletableFuture<@Nullable LanguageServer> connection) {
+    // The didClose is sent by now, and nothing else waits for the new connection. The features of the file are asked
+    // again, as when a file is connected: a request during the switch, as for its inlay hints, went without this
+    // server, and its result is kept for the text of the file, which the switch doesn't change
+    private void finishNotebookSwitch(@NotNull VirtualFile file,
+                                      @NotNull CompletableFuture<@Nullable LanguageServer> connection,
+                                      @NotNull CompletableFuture<Void> switched) {
         connection.whenComplete((server, error) -> {
-            Throwable cause = error instanceof CompletionException && error.getCause() != null
-                    ? error.getCause() : error;
-            if (cause != null && !(cause instanceof CancellationException)
-                    && !(cause instanceof ProcessCanceledException)) {
-                LOGGER.warn("The language server '" + getServerDefinition().getDisplayName()
-                        + "' failed to connect the notebook " + file.getUrl() + " again", cause);
+            try {
+                Throwable cause = error instanceof CompletionException && error.getCause() != null
+                        ? error.getCause() : error;
+                if (cause instanceof LanguageServerException) {
+                    // The server which failed to start has said so to the user
+                    LOGGER.debug("The language server '" + getServerDefinition().getDisplayName()
+                            + "' failed to start to connect the notebook " + file.getUrl() + " again", cause);
+                } else if (cause != null && !(cause instanceof CancellationException)
+                        && !(cause instanceof ProcessCanceledException)) {
+                    LOGGER.warn("The language server '" + getServerDefinition().getDisplayName()
+                            + "' failed to connect the notebook " + file.getUrl() + " again", cause);
+                } else if (server != null && !initialProject.isDisposed()) {
+                    refreshFeaturesAfterNotebookSwitch(file);
+                }
+            } finally {
+                switched.complete(null);
             }
         });
+    }
+
+    private void refreshFeaturesAfterNotebookSwitch(@NotNull VirtualFile file) {
+        try {
+            EditorFeatureManager.getInstance(initialProject)
+                    .refreshEditorFeature(file, EditorFeatureType.ALL, true, new VirtualFileCancelChecker(file));
+        } catch (CancellationException e) {
+            // The project was disposed meanwhile, or the refresh was cancelled, as a ProcessCanceledException is
+        } catch (RuntimeException e) {
+            // Nothing waits for the refresh, which would drop the failure
+            LOGGER.warn("The features of the notebook " + file.getUrl() + " failed to refresh after its switch", e);
+        }
+    }
+
+    /**
+     * Returns the end of the last switch of a notebook between a notebook and a text document.
+     */
+    @TestOnly
+    @NotNull
+    CompletableFuture<Void> getLastNotebookSwitch() {
+        return lastNotebookSwitch;
+    }
+
+    /**
+     * Returns the language server of the current start once it is initialized, or null if it isn't started, without
+     * starting it as {@link #getInitializedServer()} does. For a caller which holds documentsLock, as the close of a
+     * document: start() waits for this wrapper's monitor, which stop() holds while it waits for documentsLock.
+     */
+    @Nullable
+    CompletableFuture<LanguageServer> getStartedServer() {
+        var initialized = initializeFuture;
+        return initialized != null ? initialized.thenApply(r -> this.languageServer) : null;
     }
 
     // LSP4IJ asks for no diagnostics of notebook cells yet, and some language servers publish none to a client which

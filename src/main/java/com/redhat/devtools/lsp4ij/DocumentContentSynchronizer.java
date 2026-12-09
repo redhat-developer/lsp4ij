@@ -119,6 +119,7 @@ public class DocumentContentSynchronizer implements DocumentListener, Disposable
     // Whether the notebookDocument/didOpen is queued. Written under changeEvents
     private volatile boolean notebookOpened;
     private final AtomicBoolean notebookFlushScheduled = new AtomicBoolean();
+    private final AtomicBoolean notebookDiagnosticsScheduled = new AtomicBoolean();
 
     // Create the Alarm while its owner is alive, never from a delayed document callback.
     // It does not schedule work until a request is added.
@@ -190,19 +191,30 @@ public class DocumentContentSynchronizer implements DocumentListener, Disposable
      * @return the future of the didOpen of the document.
      */
     public @NotNull CompletableFuture<LanguageServer> getDidOpenFuture() {
+        return getDidOpenFuture(languageServerWrapper::getInitializedServer);
+    }
+
+    /**
+     * As {@link #getDidOpenFuture()}, with a didOpen, if it isn't asked for yet, which is sent to the server that the
+     * given supplier gives: as the one of the start of the server which the document was connected on.
+     */
+    @NotNull
+    CompletableFuture<LanguageServer> getDidOpenFuture(
+            @NotNull Supplier<CompletableFuture<LanguageServer>> initializedServer) {
         if (didOpenFuture != null) {
             return didOpenFuture;
         }
-        return getDidOpenFutureSync();
+        return getDidOpenFutureSync(initializedServer);
     }
 
-    private synchronized @NotNull CompletableFuture<LanguageServer> getDidOpenFutureSync() {
+    private synchronized @NotNull CompletableFuture<LanguageServer> getDidOpenFutureSync(
+            @NotNull Supplier<CompletableFuture<LanguageServer>> server) {
         if (didOpenFuture != null) {
             return didOpenFuture;
         }
 
         if (notebook != null) {
-            var notebookOpen = openNotebook();
+            var notebookOpen = openNotebook(server);
             if (notebookOpen != null) {
                 return didOpenFuture = notebookOpen;
             }
@@ -211,8 +223,7 @@ public class DocumentContentSynchronizer implements DocumentListener, Disposable
 
         if (!syncOptions.getOpenClose()) {
             // Don't send textDocument/didOpen
-            return didOpenFuture = languageServerWrapper
-                    .getInitializedServer();
+            return didOpenFuture = server.get();
         }
 
         // add a document buffer
@@ -240,7 +251,7 @@ public class DocumentContentSynchronizer implements DocumentListener, Disposable
         @NotNull String languageId = this.languageId != null ? this.languageId :
                 languageServerWrapper.getServerDefinition().getLanguageId(file, languageServerWrapper.getProject());
         textDocument.setLanguageId(languageId);
-        var initializedServer = languageServerWrapper.getInitializedServer();
+        var initializedServer = server.get();
         CompletableFuture<LanguageServer> didOpen;
         synchronized (changeEvents) {
             if (closed) {
@@ -668,8 +679,12 @@ public class DocumentContentSynchronizer implements DocumentListener, Disposable
             // but workspace/willRenameFiles may modify the file before that.
             // Without this call, the didChange notification could be sent
             // after didClose, breaking the expected LSP event order.
-            initializedServer = languageServerWrapper.getInitializedServer();
-            if (!changeEvents.isEmpty()) {
+            //
+            // Without starting the server: the caller can hold documentsLock, as the close of an editor and the switch
+            // of a notebook do, and start() waits for the wrapper's monitor, which stop() holds while it waits for
+            // documentsLock. A server which is no longer started gets no didClose.
+            initializedServer = languageServerWrapper.getStartedServer();
+            if (initializedServer != null && !changeEvents.isEmpty()) {
                 // Without reading the document: its stamp only checks edits against this synchronizer, which closes,
                 // and a read could wait for a write action while the caller holds documentsLock, as a stop's
                 // disconnection does, which a write action that disconnects a document then waits for
@@ -771,8 +786,9 @@ public class DocumentContentSynchronizer implements DocumentListener, Disposable
     }
 
     // Queues the notebookDocument/didOpen, or returns null if the document is to be opened as a text document instead
-    private @Nullable CompletableFuture<LanguageServer> openNotebook() {
-        var initializedServer = languageServerWrapper.getInitializedServer();
+    private @Nullable CompletableFuture<LanguageServer> openNotebook(
+            @NotNull Supplier<CompletableFuture<LanguageServer>> server) {
+        var initializedServer = server.get();
         var notebookOpen = readDocumentState(() -> {
             synchronized (changeEvents) {
                 var synchronization = notebook;
@@ -881,8 +897,8 @@ public class DocumentContentSynchronizer implements DocumentListener, Disposable
             return;
         }
         if (updateDiagnostics) {
-            // The cells may have moved, and their diagnostics with them. Off the UI thread, as published diagnostics
-            ApplicationManager.getApplication().executeOnPooledThread(this::updateNotebookDiagnostics);
+            // The cells may have moved, and their diagnostics with them
+            scheduleNotebookDiagnosticsUpdate();
         }
     }
 
@@ -939,14 +955,29 @@ public class DocumentContentSynchronizer implements DocumentListener, Disposable
         if (synchronization == null || !synchronization.setCellDiagnostics(params)) {
             return false;
         }
-        updateNotebookDiagnostics();
+        scheduleNotebookDiagnosticsUpdate();
         return true;
     }
 
+    /**
+     * Schedules an update of the diagnostics of the document from those of its cells, off the UI thread and the thread
+     * of the server's messages, unless one is scheduled which hasn't cleared its flag yet. Each update takes the
+     * diagnostics of all cells, so that the publications of a burst, one per cell, are taken by one update instead of
+     * one each. An update clears the flag once it holds the lock, before it reads the diagnostics: the first
+     * publication while an update runs schedules the next one, which waits for the lock, the publications after it
+     * schedule nothing more, and a publication once that one has cleared the flag schedules another.
+     */
+    private void scheduleNotebookDiagnosticsUpdate() {
+        if (notebookDiagnosticsScheduled.compareAndSet(false, true)) {
+            ApplicationManager.getApplication().executeOnPooledThread(this::updateNotebookDiagnostics);
+        }
+    }
+
     private void updateNotebookDiagnostics() {
-        var synchronization = notebook;
-        if (synchronization != null) {
-            synchronized (notebookDiagnosticsLock) {
+        synchronized (notebookDiagnosticsLock) {
+            notebookDiagnosticsScheduled.set(false);
+            var synchronization = notebook;
+            if (synchronization != null) {
                 languageServerWrapper.updateNotebookDiagnostics(this, synchronization::getDocumentDiagnostics);
             }
         }

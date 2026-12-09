@@ -8,15 +8,19 @@
 package com.redhat.devtools.lsp4ij;
 
 import com.intellij.lang.Language;
+import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.command.WriteCommandAction;
 import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.fileEditor.FileDocumentManager;
 import com.intellij.openapi.fileTypes.PlainTextLanguage;
 import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiFile;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.util.WaitFor;
+import com.redhat.devtools.lsp4ij.client.features.FileUriSupport;
+import com.redhat.devtools.lsp4ij.client.features.FileUriSupportBase;
 import com.redhat.devtools.lsp4ij.fixtures.LSPCodeInsightFixtureTestCase;
 import com.redhat.devtools.lsp4ij.internal.capabilities.ClientCapabilitiesFactory;
 import com.redhat.devtools.lsp4ij.internal.notebook.NotebookSupport;
@@ -29,6 +33,7 @@ import org.eclipse.lsp4j.DidChangeNotebookDocumentParams;
 import org.eclipse.lsp4j.DidCloseNotebookDocumentParams;
 import org.eclipse.lsp4j.DidOpenNotebookDocumentParams;
 import org.eclipse.lsp4j.DidSaveNotebookDocumentParams;
+import org.eclipse.lsp4j.InlayHintParams;
 import org.eclipse.lsp4j.NotebookCell;
 import org.eclipse.lsp4j.NotebookCellKind;
 import org.eclipse.lsp4j.NotebookDocumentFilter;
@@ -45,9 +50,15 @@ import org.eclipse.lsp4j.TextDocumentItem;
 import org.eclipse.lsp4j.TextDocumentSyncKind;
 import org.eclipse.lsp4j.TextDocumentSyncOptions;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
+import java.lang.management.ManagementFactory;
+import java.net.URI;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -414,6 +425,114 @@ public class NotebookSynchronizationTest extends LSPCodeInsightFixtureTestCase {
                 .map(TextDocumentItem::getText).toList());
     }
 
+    public void testAStopDuringTheSwitchOfANotebookDoesNotStartTheServerAgain() throws Exception {
+        serverSelectsPythonCells();
+        var file = myFixture.configureByText("test.ipynb", "#%% md n\nnote\n#%% a\na = 1");
+        awaitLanguageServers(file);
+        await(DidOpenNotebookDocumentParams.class);
+        var wrapper = LanguageServiceAccessor.getInstance(myFixture.getProject()).getStartedServers()
+                .iterator().next();
+
+        CompletableFuture<Void> stopped;
+        // The switch connects the file again under the wrapper's monitor, which this holds until the server is
+        // stopped, as by a pause between the didClose of the notebook and the didOpen of the text document
+        synchronized (wrapper) {
+            replace("#%% md n\nnote");
+            await(DidCloseNotebookDocumentParams.class);
+            stopped = wrapper.stop();
+        }
+        wrapper.getLastNotebookSwitch().get(SERVER_START_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        stopped.get(SERVER_START_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+
+        assertFalse("the switch must not start the server again", wrapper.isActive());
+        assertFalse("the stopped server must not get the file as a text document", isOpenedAsText());
+    }
+
+    public void testTheFeaturesOfTheFileAreAskedAgainAtTheEndOfASwitch() throws Exception {
+        serverSelectsPythonCells();
+        var file = myFixture.configureByText("test.ipynb", "#%% md n\nnote\n#%% a\na = 1");
+        awaitLanguageServers(file);
+        await(DidOpenNotebookDocumentParams.class);
+        var wrapper = LanguageServiceAccessor.getInstance(myFixture.getProject()).getStartedServers()
+                .iterator().next();
+        var inlayHints = LSPFileSupport.getSupport(file).getInlayHintsSupport();
+        var switchBefore = wrapper.getLastNotebookSwitch();
+
+        replace("#%% md n\nnote");
+        // As the inlay hints of the editor, asked after the edit which ends the notebook and before the switch, which
+        // waits for the events of the UI thread: they go without the server, which still has the notebook, and they
+        // are kept for the text of the file, which the switch doesn't change
+        var identifier = new TextDocumentIdentifier(file.getVirtualFile().getUrl());
+        ReadAction.run(() -> inlayHints.getInlayHints(
+                new InlayHintParams(identifier, new Range(new Position(0, 0), new Position(0, 4)))));
+        var duringTheSwitch = inlayHints.getFuture();
+        assertNotNull(duringTheSwitch);
+
+        PlatformTestUtil.waitWithEventsDispatching("the switch must end",
+                () -> wrapper.getLastNotebookSwitch() != switchBefore && wrapper.getLastNotebookSwitch().isDone(),
+                SERVER_START_TIMEOUT_SECONDS);
+        // The server reads the didOpen after the switch has sent it
+        PlatformTestUtil.waitWithEventsDispatching("the file must be a text document",
+                NotebookSynchronizationTest::isOpenedAsText, SERVER_START_TIMEOUT_SECONDS);
+        PlatformTestUtil.waitWithEventsDispatching("the inlay hints asked during the switch must be dropped",
+                () -> inlayHints.getFuture() != duringTheSwitch, IN_MEMORY_TIMEOUT_SECONDS);
+    }
+
+    public void testASwitchWhoseConnectionFailsAtOnceLetsTheEndOfTheScopeReleaseTheDocument() throws Exception {
+        serverSelectsPythonCells();
+        var file = myFixture.addFileToProject("scoped.ipynb", "#%% md n\nnote");
+        var accessor = LanguageServiceAccessor.getInstance(myFixture.getProject());
+        try (var scope = new DocumentConnectionScope()) {
+            var wrapper = accessor.getLanguageServersForScope(file, null, null, scope)
+                    .get(SERVER_START_TIMEOUT_SECONDS, TimeUnit.SECONDS).get(0).getServerWrapper();
+            var document = FileDocumentManager.getInstance().getDocument(file.getVirtualFile());
+            var switchBefore = wrapper.getLastNotebookSwitch();
+            // As a URI support of the client which fails: the switch fails to connect the file again at once. Only for
+            // the connection, so that the other users of the URI support, as the report of problems, don't log errors
+            wrapper.getClientFeatures().setFileUriSupport(new FileUriSupportBase() {
+                @Override
+                public @Nullable URI getFileUri(@NotNull VirtualFile file) {
+                    if (StackWalker.getInstance().walk(frames -> frames.anyMatch(frame ->
+                            frame.getMethodName().equals("connectDocument")))) {
+                        throw new IllegalStateException("The URI support fails");
+                    }
+                    return super.getFileUri(file);
+                }
+            });
+            try {
+                WriteCommandAction.runWriteCommandAction(myFixture.getProject(),
+                        () -> document.setText("#%% md n\nnote\n#%% a\na = 1"));
+
+                PlatformTestUtil.waitWithEventsDispatching("the switch must end",
+                        () -> wrapper.getLastNotebookSwitch() != switchBefore
+                                && wrapper.getLastNotebookSwitch().isDone(),
+                        SERVER_START_TIMEOUT_SECONDS);
+            } finally {
+                wrapper.getClientFeatures().setFileUriSupport(FileUriSupport.DEFAULT);
+            }
+
+            scope.close();
+
+            // The end of the last scope releases the document, so that the server can shut down when it's idle
+            PlatformTestUtil.waitWithEventsDispatching("the end of the scope must release the document",
+                    () -> hasNoScopedDocuments(wrapper), IN_MEMORY_TIMEOUT_SECONDS);
+        }
+    }
+
+    private static boolean hasNoScopedDocuments(LanguageServerWrapper wrapper) {
+        try {
+            var lock = LanguageServerWrapper.class.getDeclaredField("documentsLock");
+            lock.setAccessible(true);
+            var scoped = LanguageServerWrapper.class.getDeclaredField("scopedDocuments");
+            scoped.setAccessible(true);
+            synchronized (lock.get(wrapper)) {
+                return ((Map<?, ?>) scoped.get(wrapper)).isEmpty();
+            }
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
+    }
+
     public void testTheEndOfAScopeDisconnectsADocumentWhichWasConnectedAgain() throws Exception {
         serverSelectsPythonCells();
         var file = myFixture.addFileToProject("scoped.ipynb", "#%% md n\nnote");
@@ -481,6 +600,61 @@ public class NotebookSynchronizationTest extends LSPCodeInsightFixtureTestCase {
             released.countDown();
             holder.join();
         }
+    }
+
+    public void testTheCellDiagnosticsPublishedWhileAnUpdateRunsAreTakenByOneUpdate() throws Exception {
+        notebookServer();
+        var file = myFixture.configureByText("test.ipynb", TEXT);
+        awaitLanguageServers(file);
+        var cells = await(DidOpenNotebookDocumentParams.class).getCellTextDocuments();
+        var wrapper = LanguageServiceAccessor.getInstance(myFixture.getProject()).getStartedServers()
+                .iterator().next();
+        var synchronizer = wrapper.getOpenedDocument(wrapper.toUri(file.getVirtualFile())).getSynchronizer();
+        var updateLock = field(synchronizer, "notebookDiagnosticsLock");
+        var scheduled = (AtomicBoolean) field(synchronizer, "notebookDiagnosticsScheduled");
+        var diagnostic = new Diagnostic(new Range(new Position(0, 0), new Position(0, 1)), "problem");
+        var held = new CountDownLatch(1);
+        var released = new CountDownLatch(1);
+        // As an update of the diagnostics which runs
+        var running = new Thread(() -> {
+            synchronized (updateLock) {
+                held.countDown();
+                try {
+                    released.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        });
+        running.start();
+        try {
+            assertTrue(held.await(IN_MEMORY_TIMEOUT_SECONDS, TimeUnit.SECONDS));
+            assertTrue(synchronizer.publishCellDiagnostics(
+                    new PublishDiagnosticsParams(cells.get(0).getUri(), List.of(diagnostic))));
+            PlatformTestUtil.waitWithEventsDispatching("the next update must wait for the one which runs",
+                    () -> isAThreadBlockedOn(updateLock), IN_MEMORY_TIMEOUT_SECONDS);
+
+            // The update which waits takes the publications meanwhile, which schedule no other one
+            assertTrue("the update which waits must still be scheduled", scheduled.get());
+            assertTrue(synchronizer.publishCellDiagnostics(
+                    new PublishDiagnosticsParams(cells.get(1).getUri(), List.of(diagnostic))));
+        } finally {
+            released.countDown();
+            running.join();
+        }
+        awaitDiagnosticLines(file, 1, 3);
+    }
+
+    private static boolean isAThreadBlockedOn(Object lock) {
+        return Arrays.stream(ManagementFactory.getThreadMXBean().dumpAllThreads(true, false))
+                .anyMatch(info -> info.getThreadState() == Thread.State.BLOCKED && info.getLockInfo() != null
+                        && info.getLockInfo().getIdentityHashCode() == System.identityHashCode(lock));
+    }
+
+    private static Object field(Object owner, String name) throws ReflectiveOperationException {
+        var field = owner.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(owner);
     }
 
     public void testANotebookSelectorOpensANotebookWithoutACellOfItsLanguages() throws Exception {
@@ -647,17 +821,46 @@ public class NotebookSynchronizationTest extends LSPCodeInsightFixtureTestCase {
         }
     }
 
-    public void testTheLanguageIdOfTheDefinitionIsUsedAndFitsInACellUri() {
+    public void testTheLanguageIdOfTheDefinitionIsUsedAndEncodedInTheCellUri() {
         var file = myFixture.addFileToProject("language.ipynb", "#%% a\n1");
         var document = FileDocumentManager.getInstance().getDocument(file.getVirtualFile());
         NotebookCellsProvider provider = (project, d) -> List.of(
                 new IDENotebookCell("a", true, "text", PlainTextLanguage.INSTANCE, 1, 1));
 
-        var open = synchronization(file, provider, language -> "c#").open(myFixture.getProject(), document, 1);
+        var synchronization = synchronization(file, provider, language -> "c#");
+        var cell = synchronization.open(myFixture.getProject(), document, 1).getCellTextDocuments().get(0);
+        var other = synchronization(file, provider, language -> "c_").open(myFixture.getProject(), document, 1)
+                .getCellTextDocuments().get(0);
 
-        var cell = open.getCellTextDocuments().get(0);
         assertEquals("c#", cell.getLanguageId());
-        assertTrue(cell.getUri(), cell.getUri().endsWith("#a-c_"));
+        assertTrue(cell.getUri(), cell.getUri().endsWith("#a-c%23"));
+        // A cell whose language changes is another cell for the server, also when one of the two language IDs has,
+        // where the other has a _, a character which a URI fragment can't hold, as the # of c#
+        assertTrue(other.getUri(), other.getUri().endsWith("#a-c_"));
+        var diagnostic = new Diagnostic(new Range(new Position(0, 0), new Position(0, 1)), "problem");
+        assertTrue(synchronization.setCellDiagnostics(new PublishDiagnosticsParams(cell.getUri(), List.of(diagnostic))));
+    }
+
+    public void testDiagnosticsOfACellWithoutARangeAreLeftOut() {
+        var file = myFixture.addFileToProject("malformed.ipynb", "#%% a\na = 1");
+        var document = FileDocumentManager.getInstance().getDocument(file.getVirtualFile());
+        var synchronization = synchronization(file, new FakeCellsProvider(), language -> null);
+        var cell = synchronization.open(myFixture.getProject(), document, 1).getCellTextDocuments().get(0).getUri();
+        var valid = new Diagnostic(new Range(new Position(0, 0), new Position(0, 1)), "problem");
+        // As a server may send them, which LSP4J reads without checking them
+        var withoutRange = new Diagnostic();
+        withoutRange.setMessage("without a range");
+        var withoutEnd = new Diagnostic();
+        withoutEnd.setMessage("without an end");
+        withoutEnd.setRange(new Range());
+        withoutEnd.getRange().setStart(new Position(0, 0));
+
+        assertTrue(synchronization.setCellDiagnostics(new PublishDiagnosticsParams(cell,
+                Arrays.asList(withoutRange, null, valid, withoutEnd))));
+
+        assertEquals("the diagnostic which has a range must be shown",
+                List.of(new Range(new Position(1, 0), new Position(1, 1))),
+                synchronization.getDocumentDiagnostics().stream().map(Diagnostic::getRange).toList());
     }
 
     public void testDiagnosticsOfAWindowsCellUriWhichTheServerEncodesAreTaken() {
