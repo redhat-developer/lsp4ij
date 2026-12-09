@@ -278,7 +278,6 @@ public final class LSPDiagnosticsApplier implements Disposable {
         return new HighlightsToApply(file, document, highlights, GROUP_ID, modificationStamp);
     }
 
-    @SuppressWarnings("deprecation")
     private void applyHighlights(@NotNull HighlightsToApply data) {
         // Check if document was modified since we collected diagnostics
         // If modified, reschedule so that diagnostics are eventually applied
@@ -287,6 +286,8 @@ public final class LSPDiagnosticsApplier implements Disposable {
             return;
         }
 
+        // Deprecated since 2025.3 for BackgroundUpdateHighlightersUtil, which is experimental and applies highlights
+        // from a highlighting pass in the background, under a read action: this applies them on the EDT
         UpdateHighlightersUtil.setHighlightersToEditor(
                 project,
                 data.document,
@@ -304,7 +305,7 @@ public final class LSPDiagnosticsApplier implements Disposable {
      * applied don't reuse. Since IntelliJ 2025.1, a highlighter belongs to the code insight context of its file, which is
      * the file's module, and {@link UpdateHighlightersUtil#setHighlightersToEditor} only replaces those of the file's
      * current context. So after a file moved to another module, the diagnostics shown before the move would stay.
-     * Without such contexts, setHighlightersToEditor has already disposed or reused them all.
+     * When the file has only its default context, setHighlightersToEditor has already disposed or reused them all.
      */
     private void removeHighlightersOfOtherContexts(@NotNull HighlightsToApply data) {
         Set<HighlightInfo> applied = Collections.newSetFromMap(new IdentityHashMap<>());
