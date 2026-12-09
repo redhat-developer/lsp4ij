@@ -17,7 +17,7 @@ repositories {
 
 // The Notebook Files plugin, whose notebook API this module compiles against. As a plugin dependency of the
 // intellijPlatform block, it would be installed in the sandbox of every IDE that the rest of the plugin runs and tests,
-// older ones too, which can't read its classes. So only its jars are taken, for the compiler.
+// whose own Notebook Files plugin may be another version, or missing. So only its jars are taken, for the compiler.
 val notebookPlugin = configurations.create("notebookPlugin") {
     isCanBeConsumed = false
     isTransitive = false
@@ -56,9 +56,10 @@ java {
     }
 }
 
-// The interface of this module is loaded by every IDE that LSP4IJ runs on
+// Java 21, as the rest of the plugin: the interface of this module is loaded by every IDE that LSP4IJ runs on, from
+// IntelliJ 2025.3
 tasks.withType<JavaCompile>().configureEach {
-    options.release = 17
+    options.release = 21
 }
 
 intellijPlatform {
