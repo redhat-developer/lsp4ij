@@ -112,7 +112,7 @@ public class RunInIntegratedTerminalService implements RunInTerminalService {
         TerminalToolWindowManager tm = TerminalToolWindowManager.getInstance(project);
         // What the createLocalShellWidget(workingDirectory, title) scheduled for removal does: a Classic terminal tab, whose
         // shell widget can execute the command. Its replacement, the Reworked Terminal API
-        // (TerminalToolWindowTabsManager), needs 2025.3
+        // (TerminalToolWindowTabsManager), is experimental, and gives another terminal view than this shell widget
         ShellTerminalWidget shellTerminalWidget = ShellTerminalWidget.toShellJediTermWidgetOrThrow(
                 tm.createShellWidget(workingDirectory, title, true, true));
         if (StringUtils.isNotBlank(title)) {

@@ -648,8 +648,8 @@ public abstract class BreakpointHandlerBase<B extends XBreakpoint<?>> extends XB
     /**
      * Shows the given breakpoint with the given icon and error message in the session.
      * <p>
-     * A line breakpoint is shown with {@link XDebugSession#updateBreakpointPresentation}. IntelliJ 2024.2 takes only
-     * line breakpoints there, so for other breakpoints the presentation which the session keeps for each of its
+     * A line breakpoint is shown with {@link XDebugSession#updateBreakpointPresentation}. IntelliJ up to 2026.2 takes
+     * only line breakpoints there, so for other breakpoints the presentation which the session keeps for each of its
      * breakpoints is set here.
      *
      * @param ijBreakpoint the IJ breakpoint.
@@ -685,9 +685,8 @@ public abstract class BreakpointHandlerBase<B extends XBreakpoint<?>> extends XB
      * state again without notifying the breakpoint listeners, so the breakpoint is not registered again in
      * the session.
      * <p>
-     * The method is called by reflection because it doesn't exist in IntelliJ 2024.2, the version LSP4IJ is
-     * compiled against. Nothing needs to be refreshed there: the tooltip reads the error message of the
-     * breakpoint each time it is shown.
+     * {@code emitBreakpointChanged()} is internal API of the implementation class {@code XBreakpointBase}, so
+     * {@link BreakpointInternalSupport} calls it by reflection, as it does the other methods of that class.
      * <p>
      * Remove this workaround once the minimum IntelliJ version supported by LSP4IJ contains the fix for
      * <a href="https://youtrack.jetbrains.com/issue/IJPL-259978">IJPL-259978</a>, where IntelliJ emits the state
