@@ -195,7 +195,15 @@ public class PathPatternMatcher {
     }
 
     /**
-     * Expand the given pattern. ex: ** /foo -> foo, ** /foo.
+     * The number of **&#47; and &#47;** of a pattern which also stand for no directory. Each one doubles the patterns
+     * that a pattern is expanded to, and a language server gives the patterns: those after it stand for at least one
+     * directory, so that a pattern gives at most 4096 patterns instead of millions.
+     */
+    static final int MAX_OPTIONAL_DIRECTORIES = 12;
+
+    /**
+     * Expand the given pattern. ex: ** /foo -> foo, ** /foo. Only the first {@link #MAX_OPTIONAL_DIRECTORIES} ** /
+     * and /** are expanded.
      *
      * @param pattern the pattern
      * @return the given pattern.
@@ -207,7 +215,7 @@ public class PathPatternMatcher {
             List<String> expanded = new ArrayList<>();
             // generate combinations array with 0,1 according to the number of **/, /**
             // ex: **/foo/** (number=2) --> [[0, 0], [0, 1], [1, 0], [1, 1]
-            List<int[]> combinations = generateCombinations(parts.cols().size());
+            List<int[]> combinations = generateCombinations(Math.min(parts.cols().size(), MAX_OPTIONAL_DIRECTORIES));
             for (int[] combination : combinations) {
                 // Clone tokenized pattern (ex : [**/, foo, /**])
                 List<String> expand = new ArrayList<>(parts.parts());

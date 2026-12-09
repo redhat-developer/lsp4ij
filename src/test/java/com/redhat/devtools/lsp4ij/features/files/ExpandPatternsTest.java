@@ -12,11 +12,14 @@ package com.redhat.devtools.lsp4ij.features.files;
 
 import org.junit.Test;
 
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
 import static org.junit.Assert.assertArrayEquals;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 
 /**
  * Test with pattern expansion.
@@ -105,6 +108,23 @@ public class ExpandPatternsTest {
                 "{**/node_modules/**,**/.git/**,bower_components/**}",
                 "{**/node_modules/**,**/.git/**,**/bower_components}",
                 "{**/node_modules/**,**/.git/**,**/bower_components/**}");
+    }
+
+    @Test
+    public void manyRecursiveDirectoriesGiveABoundedNumberOfPatterns() {
+        // As a language server may give: twenty optional directories would give a million patterns
+        String pattern = "**/a" + "/**/a".repeat(19);
+        int optional = PathPatternMatcher.MAX_OPTIONAL_DIRECTORIES;
+
+        List<String> expanded = PathPatternMatcher.expandPatterns(pattern);
+
+        assertEquals(1 << optional, expanded.size());
+        assertTrue(expanded.contains(pattern));
+        // The first ones also stand for no directory, the later ones for at least one
+        String later = "/**/a".repeat(20 - optional);
+        assertTrue(expanded.contains("a" + "/a".repeat(optional - 1) + later));
+        assertTrue(new PathPatternMatcher(pattern, null).matches(
+                Path.of("a" + "/a".repeat(optional - 1) + "/x/a".repeat(20 - optional))));
     }
 
     private static void assertExpandPatterns(String pattern, String... expectedPatterns) {
