@@ -40,6 +40,8 @@ import org.eclipse.lsp4j.*;
 import org.eclipse.lsp4j.services.LanguageServer;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.awt.*;
 import java.awt.event.InputEvent;
@@ -55,6 +57,8 @@ import java.util.stream.Stream;
  * This class provides methods to execute LSP {@link Command} instances.
  */
 public class CommandExecutor {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(CommandExecutor.class);
 
     public static final DataKey<LSPCommand> LSP_COMMAND = DataKey.create("com.redhat.devtools.lsp4ij.command");
 
@@ -247,7 +251,13 @@ public class CommandExecutor {
         }
         DataContext dataContext = createDataContext(file, psiFile, command, action, source, editor, languageServer, project);
         var event = AnActionEvent.createEvent(action, dataContext, null, ActionPlaces.UNKNOWN, ActionUiKind.NONE, inputEvent);
-        ActionUtil.performAction(action, event);
+        if (ActionUtil.performAction(action, event).isIgnored()) {
+            // As when the action is disabled, or the component that triggered the command is no longer shown. IntelliJ
+            // logs why at the debug level only, and shows a balloon itself when the action isn't available while it
+            // indexes. The command is still the action's, so no other way to run it is tried
+            LOGGER.warn("IntelliJ didn't run the action '{}' of the command '{}'", command.getCommand(),
+                    command.getTitle());
+        }
         return true;
     }
 

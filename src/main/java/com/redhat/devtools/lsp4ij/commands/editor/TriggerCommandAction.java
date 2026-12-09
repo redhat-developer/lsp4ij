@@ -51,6 +51,8 @@ public class TriggerCommandAction extends LSPCommandAction {
         AnAction action = ActionManager.getInstance().getAction(actionName);
         if (action != null) {
             DataContext dataContext = createDataContext(activeEditor, project);
+            // Deprecated since 2024.3 for AnActionEvent.createEvent and ActionUtil.performAction, which need the UI kind
+            // of the place: only the deprecated ActionPlaces.isPopupPlace tells it, as this does
             ActionUtil.invokeAction(action, dataContext, actionPlace, null, null);
         }
     }
