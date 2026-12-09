@@ -280,7 +280,7 @@ public class CommandUtilsTest {
         try {
             Path tool = createTool(directory);
             // Adds the directory to the PATH when the environment is set up, as a CommandLineEnvCustomizer does for
-            // the working directory of a process since 2025.1
+            // the working directory of a process
             GeneralCommandLine commandLine = withDirectoryInPath(new GeneralCommandLine(tool.getFileName().toString()), directory)
                     .withWorkDirectory(directory.toFile());
 
@@ -533,7 +533,7 @@ public class CommandUtilsTest {
         try {
             createFile(directory, "lsp4ij-tool");
             Path bat = createTool(directory);
-            // As a CommandLineEnvCustomizer does for the working directory of a process since 2025.1
+            // As a CommandLineEnvCustomizer does for the working directory of a process
             GeneralCommandLine commandLine = withDirectoryInPath(new GeneralCommandLine("lsp4ij-tool"), directory)
                     .withWorkDirectory(directory.toFile());
 
@@ -614,7 +614,7 @@ public class CommandUtilsTest {
 
     /**
      * Returns a command line whose environment, once set up, has the directory in front of its PATH, as a
-     * CommandLineEnvCustomizer does for the working directory of a process since 2025.1.
+     * CommandLineEnvCustomizer does for the working directory of a process.
      */
     public static GeneralCommandLine withDirectoryInPath(GeneralCommandLine commandLine, Path directory) {
         return new GeneralCommandLine(commandLine) {
@@ -628,7 +628,7 @@ public class CommandUtilsTest {
 
     /**
      * Returns a command line as LSP4IJ creates it, whose environment, once set up, has the directory in front of its
-     * PATH, as a CommandLineEnvCustomizer does for the working directory of a process since 2025.1, and which counts
+     * PATH, as a CommandLineEnvCustomizer does for the working directory of a process, and which counts
      * the customizations of its environment.
      */
     public static GeneralCommandLine customizedCommandLine(List<String> command, Path directory, AtomicInteger customizations) {

@@ -154,7 +154,7 @@ public class SemanticTokensRefreshTest extends LSPCodeInsightFixtureTestCase {
         support.setRestartHook(() -> {
             if (lost.compareAndSet(false, true)) {
                 // The highlighting pass, which shows the semantic tokens. markFileUpToDate(Document, int) is deprecated
-                // in recent IntelliJ versions, and its replacement, with a CodeInsightContext, isn't in 2024.2
+                // in recent IntelliJ versions, and its replacement, with a CodeInsightContext, is experimental
                 DaemonCodeAnalyzerEx.getInstanceEx(myFixture.getProject()).getFileStatusMap()
                         .markFileUpToDate(document, Pass.UPDATE_ALL);
             }
