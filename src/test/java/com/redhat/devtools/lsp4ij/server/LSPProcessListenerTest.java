@@ -14,6 +14,7 @@ import com.intellij.execution.configurations.GeneralCommandLine;
 import com.intellij.execution.process.NopProcessHandler;
 import com.intellij.execution.process.ProcessEvent;
 import com.intellij.execution.process.ProcessOutputTypes;
+import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.redhat.devtools.lsp4ij.installation.download.LogRecorder;
 import org.jetbrains.annotations.NotNull;
@@ -57,7 +58,8 @@ public class LSPProcessListenerTest extends BasePlatformTestCase {
 
             assertTrue(log.output(), log.lines().stream().anyMatch(line -> line.contains(CRASH) && line.contains("Read end dead")));
         }
-        assertTrue("the process is stopped", process.destroyed.get());
+        // ExecutionManagerImpl.stopProcess stops the process in a coroutine, after it returns
+        PlatformTestUtil.waitWithEventsDispatching("the process is stopped", process.destroyed::get, 30);
     }
 
     /**
