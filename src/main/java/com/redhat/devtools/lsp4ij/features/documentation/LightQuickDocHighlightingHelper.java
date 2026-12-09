@@ -27,7 +27,7 @@ import java.util.stream.Collectors;
  * {@link com.intellij.lang.documentation.QuickDocHighlightingHelper}, which LSP4IJ uses instead of this copy: use it,
  * and trim the code first for the same result, as it trims only the line breaks around the code.
  */
-@Deprecated(since = "0.30.4", forRemoval = true)
+@Deprecated(since = "0.31.0", forRemoval = true)
 public class LightQuickDocHighlightingHelper {
 
     @RequiresReadLock
