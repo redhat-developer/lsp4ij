@@ -197,43 +197,63 @@ public class PathPatternMatcher {
     }
 
     /**
-     * The number of **&#47; and &#47;** of a pattern, outside its groups, or of an alternative of a group, which also
-     * stand for no directory. Each one doubles the patterns that a pattern is expanded to, and a language server gives
-     * the patterns: those after the first twelve stand for at least one directory, so that a pattern gives at most
-     * 4096 patterns instead of millions.
+     * The number of **&#47; and &#47;** of a path of a pattern, outside its groups or in an alternative of a group,
+     * which also stand for no directory: those after the first twelve stand for at least one directory.
      */
     static final int MAX_OPTIONAL_DIRECTORIES = 12;
 
     /**
+     * The most patterns that a pattern is expanded to, each alternative of their groups counted as one. Each optional
+     * directory doubles them, and a language server gives the patterns: a pattern gives at most 4096 of them instead of
+     * millions, and its expansion is at most 4096 times as long as the pattern.
+     */
+    static final int MAX_EXPANSION = 1 << MAX_OPTIONAL_DIRECTORIES;
+
+    /**
      * Expand the given pattern. ex: **&#47;foo -> foo, **&#47;foo. The alternatives of a group are expanded in the
-     * group, ex: {**&#47;a,b} -> {a,**&#47;a,b}, so that the alternatives of a group don't multiply the patterns. Only
-     * the first {@link #MAX_OPTIONAL_DIRECTORIES} **&#47; and &#47;** outside the groups, and of each alternative, are
-     * expanded.
+     * group, ex: {**&#47;a,b} -> {a,**&#47;a,b}, so that the alternatives of a group don't multiply the patterns. The
+     * alternatives are expanded first, with fewer optional directories if they don't fit in
+     * {@link #MAX_EXPANSION}, and then the optional directories outside the groups, as many as fit with them: each
+     * of those copies the groups into twice as many patterns.
      *
      * @param pattern the pattern
      * @return the patterns that the given pattern is expanded to, or the given pattern alone if it has no optional
      * directory outside its groups.
      */
     static List<String> expandPatterns(String pattern) {
-        return expandOptionalDirectories(expandGroups(pattern));
+        List<Group> groups = findGroups(pattern);
+        int alternativeDirectories = MAX_OPTIONAL_DIRECTORIES;
+        while (alternativeDirectories > 0 && countAlternatives(groups, alternativeDirectories) >= MAX_EXPANSION) {
+            alternativeDirectories--;
+        }
+        long size = 1 + countAlternatives(groups, alternativeDirectories);
+        int outerDirectories = 0;
+        while (outerDirectories < MAX_OPTIONAL_DIRECTORIES && size << (outerDirectories + 1) <= MAX_EXPANSION) {
+            outerDirectories++;
+        }
+        return expandOptionalDirectories(expandGroups(pattern, groups, alternativeDirectories), outerDirectories);
     }
 
     /**
-     * Returns the given pattern with the optional directories of each alternative of its groups expanded in the group.
-     * Java's glob doesn't nest groups, and a { or a , in a bracket expression is no part of a group.
+     * A group of a pattern, from its { to its }, with the number of optional directories of each of its alternatives.
      */
-    private static String expandGroups(String pattern) {
-        var result = new StringBuilder();
+    private record Group(int start, int end, List<String> alternatives, List<Integer> optionalDirectories) {
+    }
+
+    /**
+     * Returns the groups of the pattern. Java's glob doesn't nest groups, and a { or a , in a bracket expression is no
+     * part of a group. A group which isn't closed, which the glob then refuses, is left as it is written.
+     */
+    private static List<Group> findGroups(String pattern) {
+        List<Group> groups = new ArrayList<>();
         boolean inBracket = false;
         for (int i = 0; i < pattern.length(); i++) {
             char c = pattern.charAt(i);
             if (inBracket || c == '[') {
                 inBracket = c == '[' || c != ']';
-                result.append(c);
                 continue;
             }
             if (c != '{') {
-                result.append(c);
                 continue;
             }
             List<String> alternatives = new ArrayList<>();
@@ -251,27 +271,52 @@ public class PathPatternMatcher {
                 }
             }
             if (end < 0) {
-                // A group which isn't closed, which the glob then refuses: as it is written
-                result.append(pattern, i, pattern.length());
                 break;
             }
-            Set<String> expanded = new LinkedHashSet<>();
-            alternatives.forEach(alternative -> expanded.addAll(expandOptionalDirectories(alternative)));
-            result.append('{').append(String.join(",", expanded)).append('}');
+            groups.add(new Group(i, end, alternatives, alternatives.stream()
+                    .map(alternative -> {
+                        Parts parts = getParts(alternative);
+                        return parts != null ? parts.cols().size() : 0;
+                    })
+                    .toList()));
             i = end;
         }
-        return result.toString();
+        return groups;
     }
 
-    private static List<String> expandOptionalDirectories(String pattern) {
+    // The alternatives of the groups once each has its first optional directories, up to the given number, expanded
+    private static long countAlternatives(List<Group> groups, int optionalDirectories) {
+        long count = 0;
+        for (Group group : groups) {
+            for (int directories : group.optionalDirectories()) {
+                count += 1L << Math.min(directories, optionalDirectories);
+            }
+        }
+        return count;
+    }
+
+    // The pattern with the given number of optional directories of each alternative of its groups expanded in the group
+    private static String expandGroups(String pattern, List<Group> groups, int optionalDirectories) {
+        var result = new StringBuilder();
+        int from = 0;
+        for (Group group : groups) {
+            Set<String> expanded = new LinkedHashSet<>();
+            group.alternatives().forEach(alternative ->
+                    expanded.addAll(expandOptionalDirectories(alternative, optionalDirectories)));
+            result.append(pattern, from, group.start()).append('{').append(String.join(",", expanded)).append('}');
+            from = group.end() + 1;
+        }
+        return result.append(pattern, from, pattern.length()).toString();
+    }
+
+    private static List<String> expandOptionalDirectories(String pattern, int optionalDirectories) {
         Parts parts = getParts(pattern);
         if (parts != null) {
             // tokenize pattern ex : **/foo/** --> [**/, foo, /**]
             List<String> expanded = new ArrayList<>();
-            // generate combinations array with 0,1 according to the number of **/, /**, up to
-            // MAX_OPTIONAL_DIRECTORIES of them
+            // generate combinations array with 0,1 according to the number of **/, /**, up to the given number of them
             // ex: **/foo/** (number=2) --> [[0, 0], [0, 1], [1, 0], [1, 1]
-            List<int[]> combinations = generateCombinations(Math.min(parts.cols().size(), MAX_OPTIONAL_DIRECTORIES));
+            List<int[]> combinations = generateCombinations(Math.min(parts.cols().size(), optionalDirectories));
             for (int[] combination : combinations) {
                 // Clone tokenized pattern (ex : [**/, foo, /**])
                 List<String> expand = new ArrayList<>(parts.parts());
@@ -292,7 +337,7 @@ public class PathPatternMatcher {
         return Collections.singletonList(pattern);
     }
 
-    // The **/ and /** of the pattern outside its groups, whose alternatives expandGroups() expanded, and outside its
+    // The **/ and /** of the pattern outside its groups, whose alternatives are expanded in them, and outside its
     // bracket expressions
     private static @Nullable Parts getParts(String pattern) {
         List<Integer> cols = new ArrayList<>();

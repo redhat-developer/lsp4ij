@@ -88,6 +88,18 @@ public class ExpandPatternsTest {
     }
 
     @Test
+    public void anAlternativeWithManyOptionalDirectoriesDoesNotMultiplyWithThoseOutsideItsGroup() {
+        // A group of 4097 alternatives, copied into each of 4096 patterns, would be 704 million characters
+        String pattern = "**/a" + "/**/a".repeat(11) + "/{**/b" + "/**/b".repeat(11) + ",c}";
+
+        List<String> expanded = PathPatternMatcher.expandPatterns(pattern);
+
+        long size = expanded.stream().mapToLong(String::length).sum();
+        assertTrue(size + " characters", size <= (long) PathPatternMatcher.MAX_EXPANSION * pattern.length());
+        assertTrue(new PathPatternMatcher(pattern, null).matches(Path.of("x/a" + "/x/a".repeat(11) + "/c")));
+    }
+
+    @Test
     public void upToTheMaximumAllOptionalDirectoriesStandForNoDirectory() {
         int optional = PathPatternMatcher.MAX_OPTIONAL_DIRECTORIES;
         String atTheMaximum = "**/a" + "/**/a".repeat(optional - 1);
