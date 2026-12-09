@@ -148,9 +148,10 @@ tasks.withType<JavaCompile>().configureEach {
     options.compilerArgs.add("-Xlint:deprecation")
 }
 
-// Set Kotlin JVM language level to match Java compatibility. The API and language versions must not exceed the Kotlin
-// standard library that the oldest supported platform bundles (kotlin.stdlib.default.dependency=false), 2.2.20 in
-// IntelliJ 2025.3.
+// Set Kotlin JVM language level to match Java compatibility. The API version must not exceed the Kotlin standard library
+// that the oldest supported platform bundles (kotlin.stdlib.default.dependency=false), 2.2.20 in IntelliJ 2025.3. The
+// language version, which can't be lower, is the same, so that a Kotlin compiler from 2.1 on reads the metadata of
+// LSP4IJ's Kotlin classes.
 tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
     compilerOptions {
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
