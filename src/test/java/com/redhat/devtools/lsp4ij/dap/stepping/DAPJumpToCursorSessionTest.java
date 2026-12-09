@@ -31,9 +31,11 @@ import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess;
 import com.intellij.testFramework.HeavyPlatformTestCase;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.TestActionEvent;
+import com.intellij.xdebugger.XDebugProcess;
 import com.intellij.xdebugger.XDebugSession;
 import com.intellij.xdebugger.XDebugSessionListener;
 import com.intellij.xdebugger.XDebuggerManager;
+import com.intellij.xdebugger.XDebuggerManagerListener;
 import com.intellij.xdebugger.frame.XStackFrame;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager;
@@ -85,6 +87,8 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 
 /**
  * Jump to Cursor in a debug session, against a DAP server in the test's process which the session attaches to, as
@@ -282,9 +286,21 @@ public class DAPJumpToCursorSessionTest extends HeavyPlatformTestCase {
 
     /**
      * Starts debugging, attached to a new {@link JumpingServer}, and waits for the program to stop at its first line.
+     * The DAP server, which stops the program as soon as it is configured, is connected only once IntelliJ has
+     * initialized the session with its debug process: before, the session failed to show that stop.
      */
     private void debug(boolean supportsGotoTargets) throws Exception {
-        server = new JumpingServer(supportsGotoTargets, file.toNioPath().toString());
+        // IntelliJ tells this as soon as it has created the debug process, before it initializes the session with it
+        var created = new AtomicReference<XDebugProcess>();
+        getProject().getMessageBus().connect(getTestRootDisposable()).subscribe(XDebuggerManager.TOPIC,
+                new XDebuggerManagerListener() {
+                    @Override
+                    public void processStarted(@NotNull XDebugProcess debugProcess) {
+                        created.set(debugProcess);
+                    }
+                });
+        server = new JumpingServer(supportsGotoTargets, file.toNioPath().toString(),
+                () -> hasItsDebugProcess(created.get()));
         var type = Arrays.stream(ConfigurationType.CONFIGURATION_TYPE_EP.getExtensions())
                 .filter(t -> t.getId().equals("DAPConfiguration")).findFirst().orElseThrow();
         var settings = RunManager.getInstance(getProject()).createConfiguration("jumping", type.getConfigurationFactories()[0]);
@@ -304,6 +320,23 @@ public class DAPJumpToCursorSessionTest extends HeavyPlatformTestCase {
             session = sessions.length == 1 ? sessions[0] : null;
             return session != null && session.isSuspended() && currentFrameId() == 1;
         }, BOUND_SECONDS);
+        assertEquals("The DAP server is asked to initialize once the session has its debug process", Boolean.TRUE,
+                server.sessionHadItsProcess);
+    }
+
+    /**
+     * Returns whether IntelliJ has initialized the session of the given debug process with it.
+     */
+    private static boolean hasItsDebugProcess(@Nullable XDebugProcess debugProcess) {
+        if (debugProcess == null) {
+            return false;
+        }
+        try {
+            return debugProcess.getSession().getDebugProcess() == debugProcess;
+        } catch (NullPointerException e) {
+            // The session of IntelliJ has no debug process until it is initialized: getDebugProcess() throws
+            return false;
+        }
     }
 
     private int currentFrameId() {
@@ -408,10 +441,15 @@ public class DAPJumpToCursorSessionTest extends HeavyPlatformTestCase {
         volatile List<GotoTarget> targets;
         // Set by the test: the DAP server refuses 'goto'
         volatile boolean refusesGoto;
+        // Whether the session had its debug process when the DAP server was asked to initialize
+        private final BooleanSupplier sessionHasItsProcess;
+        volatile Boolean sessionHadItsProcess;
 
-        JumpingServer(boolean supportsGotoTargets, @NotNull String path) throws IOException {
+        JumpingServer(boolean supportsGotoTargets, @NotNull String path, @NotNull BooleanSupplier sessionHasItsProcess)
+                throws IOException {
             this.supportsGotoTargets = supportsGotoTargets;
             this.path = path;
+            this.sessionHasItsProcess = sessionHasItsProcess;
             this.serverSocket = new ServerSocket(0, 1, InetAddress.getLoopbackAddress());
             var accept = new java.lang.Thread(() -> {
                 try {
@@ -449,6 +487,7 @@ public class DAPJumpToCursorSessionTest extends HeavyPlatformTestCase {
 
         @Override
         public CompletableFuture<Capabilities> initialize(InitializeRequestArguments args) {
+            sessionHadItsProcess = sessionHasItsProcess.getAsBoolean();
             var capabilities = new Capabilities();
             capabilities.setSupportsConfigurationDoneRequest(true);
             capabilities.setSupportsGotoTargetsRequest(supportsGotoTargets);
