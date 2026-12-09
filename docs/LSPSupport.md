@@ -48,7 +48,7 @@ request about a file that isn't open.
  
 ## Notebook Document Synchronization
 
-Jupyter notebooks (`.ipynb`) are synchronized as [notebook documents](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#notebookDocument_synchronization) with IntelliJ's notebook editor (Jupyter plugin, which IntelliJ IDEA doesn't bundle from 2026.2 on: install it from the Marketplace):
+Jupyter notebooks (`.ipynb`) are synchronized as [notebook documents](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#notebookDocument_synchronization) with IntelliJ's notebook editor (Jupyter plugin, which IntelliJ IDEA Community, and IntelliJ IDEA from 2026.2 on, don't bundle: install it from the Marketplace):
 
  * ✅ `notebookDocument/didOpen`, `didChange`, `didSave` and `didClose`.
  * ✅ `textDocument/publishDiagnostics` for the cells.
