@@ -46,13 +46,11 @@ jobs:
         # shows in its pull request rather than first on main. The organization shares a small pool of macOS runners, so
         # a macOS job may wait for one (from 13 minutes to over 1.5 hours when the pool was short, #2298).
         os: [ 'ubuntu-latest', 'windows-latest', 'macos-latest' ]
-        # The platform version of gradle.properties
+        # The platform version of gradle.properties: IntelliJ IDEA Community 2025.3, the oldest that LSP4IJ supports
         platformVersion: [ '' ]
         include:
-          # Two more releases, on Linux only, each as a job of its own that runs alongside the others:
-          # IntelliJ IDEA Community 2025.3, and the newest release, 2026.3, of the unified IntelliJ IDEA (IU)
-          - os: ubuntu-latest
-            platformVersion: '2025.3'
+          # One more release, on Linux only, as a job of its own that runs alongside the others: the newest release,
+          # 2026.3, of the unified IntelliJ IDEA (IU)
           - os: ubuntu-latest
             platformVersion: '2026.3'
             platformType: IU
