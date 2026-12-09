@@ -21,7 +21,6 @@ import org.eclipse.lsp4j.debug.services.IDebugProtocolServer;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
-import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -32,10 +31,9 @@ import java.util.concurrent.CompletableFuture;
  * The tooltip of a breakpoint is refreshed each time its presentation in the session changes (see
  * {@link BreakpointHandlerBase#refreshTooltip}).
  * <p>
- * The tests run on IntelliJ 2024.2, where the refresh itself does nothing, so the handler records the breakpoints
- * whose tooltip it refreshes; one test checks the refresh itself on versions which have it. This test is only about
- * that workaround: remove it together with
- * {@code refreshTooltip()} once IntelliJ refreshes the tooltip itself.
+ * The tests' handler records the breakpoints whose tooltip it would refresh, instead of refreshing it, and
+ * {@link #testTooltipRefreshEmitsTheBreakpointChange} checks the refresh itself. This test is only about that
+ * workaround: remove it together with {@code refreshTooltip()} once IntelliJ refreshes the tooltip itself.
  */
 public class DAPBreakpointTooltipRefreshTest extends HeavyPlatformTestCase {
 
@@ -120,18 +118,10 @@ public class DAPBreakpointTooltipRefreshTest extends HeavyPlatformTestCase {
     }
 
     /**
-     * Without an override of {@code refreshTooltip()}: on an IntelliJ version which has
-     * {@code XBreakpointBase.emitBreakpointChanged()} (2025.2+, as the "Latest IJ" workflow uses), refreshing the
-     * tooltip emits the breakpoint change. Nothing to check on older versions, such as 2024.2.
+     * Without an override of {@code refreshTooltip()}: refreshing the tooltip emits the breakpoint change, with
+     * {@code XBreakpointBase.emitBreakpointChanged()}.
      */
     public void testTooltipRefreshEmitsTheBreakpointChange() throws Exception {
-        Method breakpointChangedFlow;
-        try {
-            XBreakpointBase.class.getMethod("emitBreakpointChanged");
-            breakpointChangedFlow = XBreakpointBase.class.getMethod("breakpointChangedFlow");
-        } catch (NoSuchMethodException e) {
-            return;
-        }
         var handler = handler(true, null);
         var dir = Files.createTempDirectory("dap-breakpoints-");
         try {
@@ -139,7 +129,7 @@ public class DAPBreakpointTooltipRefreshTest extends HeavyPlatformTestCase {
             XLineBreakpoint<DAPBreakpointProperties> breakpoint = WriteAction.compute(() -> XDebuggerManager.getInstance(getProject()).getBreakpointManager()
                     .addLineBreakpoint(new DAPBreakpointType(), file.getUrl(), 0, new DAPBreakpointProperties()));
             // The flow keeps the last emission
-            var changes = (MutableSharedFlow<?>) breakpointChangedFlow.invoke(breakpoint);
+            var changes = (MutableSharedFlow<?>) ((XBreakpointBase<?, ?, ?>) breakpoint).breakpointChangedFlow();
             changes.resetReplayCache();
 
             handler.refreshTooltip(breakpoint);

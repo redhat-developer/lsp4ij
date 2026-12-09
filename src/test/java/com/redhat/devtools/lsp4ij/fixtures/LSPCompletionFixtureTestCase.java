@@ -120,7 +120,7 @@ public abstract class LSPCompletionFixtureTestCase extends LSPCodeInsightFixture
         MockLanguageServer.INSTANCE.setCompletionList(JSONUtils.getLsp4jGson().fromJson(jsonCompletionList, CompletionList.class));
         // Open editor for a given file name and content (which declares <caret> to know where the completion is triggered).
         myFixture.configureByText(fileName, editorContentText);
-        // Forbid word completion (required for 2023.3 version)
+        // Forbid word completion, so that only the items of the language server are proposed
         myFixture.getFile().putUserData(BaseCompletionService.FORBID_WORD_COMPLETION, true);
         // Process completion
         assertNull(myFixture.completeBasic());
