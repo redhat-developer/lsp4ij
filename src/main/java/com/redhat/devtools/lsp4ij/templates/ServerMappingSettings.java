@@ -71,6 +71,20 @@ public class ServerMappingSettings {
         return new ServerMappingSettings(null, new FileTypeSettings(null, fileNamePatterns), languageId);
     }
 
+    /**
+     * Returns a copy of this mapping, which shares no list with it.
+     *
+     * @return a copy of this mapping.
+     */
+    public @NotNull ServerMappingSettings copy() {
+        FileTypeSettings fileTypeCopy = null;
+        if (fileType != null) {
+            List<String> patterns = fileType.getPatterns();
+            fileTypeCopy = new FileTypeSettings(fileType.getName(), patterns != null ? new ArrayList<>(patterns) : null);
+        }
+        return new ServerMappingSettings(language, fileTypeCopy, languageId);
+    }
+
     public String getLanguage() {
         return language;
     }
