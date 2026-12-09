@@ -22,9 +22,12 @@ import java.util.stream.Collectors;
  * <a href="https://github.com/JetBrains/intellij-community/blob/master/platform/lang-impl/src/com/intellij/lang/documentation/QuickDocHighlightingHelper.kt">QuickDocHighlightingHelper.kt</a>
  * <p>
  * translated into Java, only containing methods used to highlight code.
- * <p>
- * When LSP4IJ will have minimal version with 2024, this class can be removed.
+ *
+ * @deprecated every IntelliJ version that LSP4IJ supports has the platform's
+ * {@link com.intellij.lang.documentation.QuickDocHighlightingHelper}, which LSP4IJ uses instead of this copy: use it,
+ * and trim the code first for the same result, as it trims only the line breaks around the code.
  */
+@Deprecated(since = "0.30.4", forRemoval = true)
 public class LightQuickDocHighlightingHelper {
 
     @RequiresReadLock
