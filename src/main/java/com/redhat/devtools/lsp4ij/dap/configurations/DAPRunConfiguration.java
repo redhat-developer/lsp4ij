@@ -411,8 +411,16 @@ public class DAPRunConfiguration extends DAPRunConfigurationBase<DAPRunConfigura
         return getOptions().resolveInstallerConfiguration();
     }
 
+    /**
+     * Sets the run configuration's own installer (JSON). No run uses it: the installer of the debug adapter runs.
+     *
+     * @param installerConfiguration the installer.
+     * @deprecated since 0.31.0, the installer belongs to the debug adapter which the run configuration refers to
+     * ({@link #getServerId()}), and the run configuration's own one will be removed (#2565).
+     */
+    @Deprecated(since = "0.31.0", forRemoval = true)
     public void setInstallerConfiguration(String installerConfiguration) {
-        getOptions().setInstallerConfiguration(installerConfiguration);
+        getOptions().setOwnInstallerConfiguration(installerConfiguration);
     }
 
     @NotNull

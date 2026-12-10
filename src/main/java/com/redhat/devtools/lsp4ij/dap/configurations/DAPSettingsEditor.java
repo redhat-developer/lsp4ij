@@ -17,7 +17,6 @@ import com.intellij.util.ui.FormBuilder;
 import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager;
 import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterServerListener;
 import com.redhat.devtools.lsp4ij.dap.settings.ui.DebugAdapterServerPanel;
-import com.redhat.devtools.lsp4ij.dap.settings.ui.DebugCommandLineUpdater;
 import com.redhat.devtools.lsp4ij.installation.CommandLineUpdater;
 import org.jetbrains.annotations.NotNull;
 
@@ -67,7 +66,6 @@ public class DAPSettingsEditor extends SettingsEditor<DAPRunConfiguration> {
                 DebugAdapterServerPanel.EditionMode.EDIT_USER_DEFINED,
                 true,
                 project);
-        dapPanel.setCommandLineUpdater(new DebugCommandLineUpdater(dapPanel));
         myPanel = new JPanel(new BorderLayout());
         myPanel.add(builder.getPanel(), BorderLayout.CENTER);
         DebugAdapterManager.getInstance().addDebugAdapterServerListener(listener);
@@ -102,8 +100,8 @@ public class DAPSettingsEditor extends SettingsEditor<DAPRunConfiguration> {
         var wait = options.resolveDebugServerWait();
         dapPanel.updateDebugServerWaitStrategy(wait.strategy(), wait.connectTimeout(), wait.readyPattern());
 
-        // Installer settings
-        dapPanel.setInstallerConfiguration(options.resolveInstallerConfiguration());
+        // No installer: the one of the debug adapter runs, and the run configuration's own one, which is never used, is
+        // kept as it is stored (#2565)
 
         // Update server id at the end to update
         // - selected tab if needed
@@ -137,9 +135,6 @@ public class DAPSettingsEditor extends SettingsEditor<DAPRunConfiguration> {
         runConfiguration.setLaunchConfiguration(dapPanel.getLaunchConfiguration());
         runConfiguration.setAttachConfigurationId(dapPanel.getAttachConfigurationId());
         runConfiguration.setAttachConfiguration(dapPanel.getAttachConfiguration());
-
-        // Installer settings
-        runConfiguration.setInstallerConfiguration(dapPanel.getInstallerConfiguration());
     }
 
     @NotNull

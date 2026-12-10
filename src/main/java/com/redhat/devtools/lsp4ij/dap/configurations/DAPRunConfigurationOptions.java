@@ -839,7 +839,26 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
         return resolveInstallerConfiguration();
     }
 
+    /**
+     * Sets the run configuration's own installer (JSON). No run uses it: the installer of the debug adapter runs.
+     *
+     * @param installerConfiguration the installer.
+     * @deprecated since 0.31.0, the installer belongs to the debug adapter which the run configuration refers to
+     * ({@link #getServerId()}), and the run configuration's own one will be removed (#2565).
+     */
+    @Deprecated(since = "0.31.0", forRemoval = true)
     public void setInstallerConfiguration(String installerConfiguration) {
+        setOwnInstallerConfiguration(installerConfiguration);
+    }
+
+    /**
+     * Sets the run configuration's own installer (JSON), as {@link #setInstallerConfiguration(String)} does, for
+     * LSP4IJ itself, which doesn't call the API which it deprecates. A blank value removes it.
+     *
+     * @param installerConfiguration the installer, or a blank value.
+     */
+    @ApiStatus.Internal
+    public void setOwnInstallerConfiguration(@Nullable String installerConfiguration) {
         this.installerConfiguration.setValue(this, ownValue(installerConfiguration));
     }
 
@@ -927,7 +946,7 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
         setServerMappings(new ArrayList<>());
         setServerName("");
         setServerUrl("");
-        setInstallerConfiguration("");
+        setOwnInstallerConfiguration("");
     }
 
     /**
