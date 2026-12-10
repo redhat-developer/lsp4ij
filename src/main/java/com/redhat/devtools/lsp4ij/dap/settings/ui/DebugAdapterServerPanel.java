@@ -522,7 +522,7 @@ public class DebugAdapterServerPanel implements Disposable {
     }
 
     private void createCommandLineField(FormBuilder builder) {
-        commandLine = new CommandLineWidget();
+        commandLine = new CommandLineWidget(DAPBundle.message("dap.settings.editor.server.command.emptyText"));
         JBScrollPane scrollPane = new JBScrollPane(commandLine);
         scrollPane.setMinimumSize(new Dimension(JBUIScale.scale(600), JBUIScale.scale(100)));
         JLabel previewCommandLabel = createLabelForComponent("", scrollPane);
