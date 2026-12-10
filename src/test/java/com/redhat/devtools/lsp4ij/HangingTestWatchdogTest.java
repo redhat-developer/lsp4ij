@@ -97,9 +97,9 @@ public class HangingTestWatchdogTest {
 
             String dump = HangingTestWatchdog.threadDump();
 
-            assertTrue(dump.contains("\"waiter\" #" + waiter.getId() + " BLOCKED on ")
-                    && dump.contains(" held by \"holder\" #" + holder.getId()), dump);
-            String holderStack = dump.substring(dump.indexOf("\"holder\" #" + holder.getId()));
+            assertTrue(dump.contains("\"waiter\" #" + waiter.threadId() + " BLOCKED on ")
+                    && dump.contains(" held by \"holder\" #" + holder.threadId()), dump);
+            String holderStack = dump.substring(dump.indexOf("\"holder\" #" + holder.threadId()));
             assertTrue(holderStack.substring(0, holderStack.indexOf("\n\n")).contains("\t- locked java.lang.Object@"), dump);
         } finally {
             release.countDown();

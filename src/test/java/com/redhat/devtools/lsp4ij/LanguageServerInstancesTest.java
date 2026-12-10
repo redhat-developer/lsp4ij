@@ -1529,7 +1529,7 @@ public class LanguageServerInstancesTest extends LSPCodeInsightFixtureTestCase {
      * Returns true if the given thread waits for the monitor of the given object.
      */
     private static boolean isWaitingFor(@NotNull Thread thread, @NotNull Object monitor) {
-        var info = ManagementFactory.getThreadMXBean().getThreadInfo(thread.getId());
+        var info = ManagementFactory.getThreadMXBean().getThreadInfo(thread.threadId());
         return info != null && info.getLockInfo() != null
                 && info.getLockInfo().getIdentityHashCode() == System.identityHashCode(monitor);
     }
