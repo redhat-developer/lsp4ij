@@ -10,29 +10,44 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.dap.definitions.userdefined;
 
+import com.intellij.execution.PsiLocation;
 import com.intellij.execution.RunManager;
+import com.intellij.execution.actions.ConfigurationContext;
+import com.intellij.execution.actions.RunConfigurationProducer;
+import com.intellij.execution.configuration.EnvironmentVariablesData;
+import com.intellij.execution.configurations.ConfigurationFactory;
 import com.intellij.execution.configurations.ConfigurationTypeUtil;
+import com.intellij.execution.executors.DefaultDebugExecutor;
+import com.intellij.execution.runners.ExecutionEnvironmentBuilder;
 import com.intellij.openapi.project.ProjectUtil;
 import com.intellij.openapi.vfs.VirtualFile;
+import com.intellij.psi.PsiManager;
 import com.intellij.testFramework.HeavyPlatformTestCase;
 import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager;
 import com.redhat.devtools.lsp4ij.dap.DebugMode;
 import com.redhat.devtools.lsp4ij.dap.LaunchConfiguration;
+import com.redhat.devtools.lsp4ij.dap.configurations.DAPCommandLineState;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfiguration;
+import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfigurationProvider;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
+import org.jdom.Element;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 
+import static com.redhat.devtools.lsp4ij.dap.DAPIJUtils.getFilePath;
 import static com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptorFactory.DEFAULT_ATTACH_CONFIGURATION_ARRAY;
 import static com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptorFactory.DEFAULT_LAUNCH_CONFIGURATION_ARRAY;
 
 /**
- * A DAP run configuration created from a file, as "Current File" or Debug in the editor's context menu creates it, gets
- * what a run configuration created in the dialog gets from its debug adapter: the first launch and attach configurations
- * of the debug adapter, as its template gives them, and the defaults only for a mode it has none for, and its installer
- * (#2482).
+ * A DAP run configuration created from a file, as "Current File" or Debug in the editor's context menu creates it, refers
+ * to what a run configuration created in the dialog refers to: the first launch and attach configurations of its debug
+ * adapter, as its template gives them, and the defaults only for a mode it has none for (#2482). It stores nothing but
+ * these references, and uses the current settings of its debug adapter, as its installer, when it runs (#2556).
  */
 public class UserDefinedDebugAdapterConfigurationFromFileTest extends HeavyPlatformTestCase {
 
@@ -138,12 +153,133 @@ public class UserDefinedDebugAdapterConfigurationFromFileTest extends HeavyPlatf
         assertEquals(DEFAULT_ATTACH_CONFIGURATION_ARRAY[0].getContent(), configuration.getAttachConfiguration());
     }
 
-    public void testAConfigurationCreatedFromAFileHasTheInstallerOfItsDebugAdapter() throws Exception {
+    public void testAConfigurationCreatedFromAFileStoresNothingButItsReferences() throws Exception {
+        server.setLaunchConfigurations(List.of(LAUNCH, ATTACH));
         server.setInstallerConfiguration(INSTALLER);
+        server.setUserEnvironmentVariables(Map.of("DAP_FROM_FILE_TEST", "1"));
+        server.setConnectTimeout(2000);
+        server.setAttachAddress("localhost");
+        server.setAttachPort("9229");
 
         var configuration = createFromFile();
 
-        assertEquals(INSTALLER, configuration.getInstallerConfiguration());
+        var stored = new Element("configuration");
+        configuration.writeExternal(stored);
+        Set<String> options = stored.getChildren("option").stream()
+                .map(option -> option.getAttributeValue("name"))
+                .collect(Collectors.toSet());
+        assertEquals(Set.of("serverId", "file", "launchConfigurationId", "attachConfigurationId"), options);
+        var envs = stored.getChild("envs");
+        assertTrue("no environment variables", envs == null || envs.getChildren().isEmpty());
+        assertEmpty(configuration.getOwnDebugAdapterFields());
+    }
+
+    public void testAConfigurationCreatedFromAFileUsesTheCurrentSettingsOfItsDebugAdapter() throws Exception {
+        server.setLaunchConfigurations(List.of(LAUNCH, ATTACH));
+        var configuration = createFromFile();
+
+        // The debug adapter changes after the run configuration was created, as in its settings or by its installer
+        server.setCommandLine("node changed-server.js");
+        server.setInstallerConfiguration(INSTALLER);
+        server.setUserEnvironmentVariables(Map.of("DAP_FROM_FILE_TEST", "1"));
+        server.setConnectTimeout(2000);
+        server.setAttachAddress("localhost");
+        server.setAttachPort("9229");
+        var state = state(configuration);
+
+        assertEquals("node changed-server.js", state.getStartCommand());
+        assertEquals(INSTALLER, state.getInstallerConfiguration());
+        assertEquals("Configuration from file test", state.getServerName());
+        assertEquals(Integer.valueOf(2000), state.getServerReadyConfig(DebugMode.LAUNCH).getConnectTimeout());
+        assertEquals(EnvironmentVariablesData.create(Map.of("DAP_FROM_FILE_TEST", "1"), true),
+                configuration.resolveEnvData());
+        assertEquals("localhost", configuration.getAttachAddress());
+        assertEquals("9229", configuration.getAttachPort());
+        assertEquals(ATTACH.getContent(), configuration.getAttachConfiguration());
+    }
+
+    public void testAConfigurationCreatedFromAFileTakesWhetherAnAttachStartsTheDebugAdapter() throws Exception {
+        server.setAttachStartServer(true);
+
+        var configuration = createFromFile();
+
+        // A setting of the run configuration, until the debug adapter has a transport (#2563)
+        assertTrue(configuration.isAttachStartServer());
+        server.setAttachStartServer(false);
+        assertTrue(configuration.isAttachStartServer());
+    }
+
+    public void testDebugFromAFileCopiesTheSavedRunConfigurationOfThatFile() throws Exception {
+        // Saved for two files, without mappings of their own: those of their debug adapter match both files
+        var first = createFile("first." + FILE_EXTENSION);
+        var second = createFile("second." + FILE_EXTENSION);
+        save("first", first, "{\"request\": \"launch\", \"name\": \"first\"}");
+        save("second", second, "{\"request\": \"launch\", \"name\": \"second\"}");
+        var configuration = (DAPRunConfiguration) RunManager.getInstance(getProject())
+                .createConfiguration("test", factory()).getConfiguration();
+
+        assertTrue(DebugAdapterManager.getInstance().prepareConfiguration(configuration, second, getProject()));
+
+        assertEquals(getFilePath(second), configuration.getFile());
+        assertEquals("its own DAP parameters", "{\"request\": \"launch\", \"name\": \"second\"}",
+                configuration.getLaunchConfiguration());
+    }
+
+    public void testDebugInTheEditorReusesASavedRunConfigurationOfTheSameFileOnly() throws Exception {
+        var first = createFile("first." + FILE_EXTENSION);
+        var second = createFile("second." + FILE_EXTENSION);
+        var saved = save("first", first, "{\"request\": \"launch\", \"name\": \"first\"}");
+        var producer = RunConfigurationProducer.getInstance(DAPRunConfigurationProvider.class);
+
+        assertTrue(producer.isConfigurationFromContext(saved, context(first)));
+        assertFalse("it debugs the file which it stores, which the mappings of its debug adapter don't change",
+                producer.isConfigurationFromContext(saved, context(second)));
+
+        // Without a file, it debugs the file of the selected editor
+        saved.setFile("");
+        assertTrue(producer.isConfigurationFromContext(saved, context(second)));
+    }
+
+    private @NotNull VirtualFile createFile(@NotNull String name) throws Exception {
+        VirtualFile directory = ProjectUtil.guessProjectDir(getProject());
+        assertNotNull("The project has a directory", directory);
+        VirtualFile file = directory.findChild(name);
+        return file != null ? file : createChildData(directory, name);
+    }
+
+    /**
+     * Saves a DAP run configuration of the debug adapter of the tests for the given file, with its own DAP parameters,
+     * as Debug from a file creates one which is then saved and edited.
+     */
+    private @NotNull DAPRunConfiguration save(@NotNull String name,
+                                              @NotNull VirtualFile file,
+                                              @NotNull String launchConfiguration) {
+        var runManager = RunManager.getInstance(getProject());
+        var settings = runManager.createConfiguration(name, factory());
+        var configuration = (DAPRunConfiguration) settings.getConfiguration();
+        configuration.setServerId(SERVER_ID);
+        configuration.setFile(getFilePath(file));
+        configuration.setLaunchConfiguration(launchConfiguration);
+        runManager.addConfiguration(settings);
+        return configuration;
+    }
+
+    private @NotNull ConfigurationContext context(@NotNull VirtualFile file) {
+        var psiFile = PsiManager.getInstance(getProject()).findFile(file);
+        assertNotNull(psiFile);
+        return ConfigurationContext.createEmptyContextForLocation(new PsiLocation<>(psiFile));
+    }
+
+    private static @NotNull ConfigurationFactory factory() {
+        var type = ConfigurationTypeUtil.findConfigurationType("DAPConfiguration");
+        assertNotNull("The DAP run configuration type is registered", type);
+        return type.getConfigurationFactories()[0];
+    }
+
+    private @NotNull DAPCommandLineState state(@NotNull DAPRunConfiguration configuration) throws Exception {
+        var environment = ExecutionEnvironmentBuilder.create(getProject(), DefaultDebugExecutor.getDebugExecutorInstance(),
+                configuration).build();
+        return (DAPCommandLineState) environment.getState();
     }
 
     /**

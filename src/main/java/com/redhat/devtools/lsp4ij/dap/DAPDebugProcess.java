@@ -1299,9 +1299,9 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
     /**
      * Returns the JSON of the installer of the "Installer" tab of the given debug session, or null if there is none:
      * the installer which the debug runner ran at the start of the session, which is the current installer of its
-     * user-defined debug adapter. The copy of the installer which a run configuration takes when it is created, in the
-     * dialog or from a file, isn't run, and can be older or missing (#2480). Without a user-defined debug adapter, as for
-     * a debug adapter of an extension, it is the installer of the run configuration.
+     * user-defined debug adapter. An installer of the run configuration's own, which an older LSP4IJ copied into it,
+     * isn't run, and can be older or missing (#2480, #2556). Without a user-defined debug adapter, as for a debug
+     * adapter of an extension, it is the installer of the run configuration.
      *
      * @param dapState the state of the debug session.
      * @return the JSON of the installer of the "Installer" tab of the given debug session, or null.

@@ -194,7 +194,10 @@ public class DAPDebugRunner extends AsyncProgramRunner<RunnerSettings> {
                     // Launch the debug session after installation
                     ApplicationManager.getApplication().invokeLater(() -> {
                         try {
-                            if (serverDefinition instanceof CommandLineUpdater commandLineUpdater) {
+                            // The run configuration uses the command of its debug adapter, which the installation may
+                            // have updated, unless it has its own one, which the installation then updates too (#2556)
+                            if (serverDefinition instanceof CommandLineUpdater commandLineUpdater
+                                    && dapState.hasOwnCommandLine()) {
                                 dapState.setCommandLine(commandLineUpdater.getCommandLine());
                             }
                             if (installer instanceof ServerInstallerBase installerBase && checksStart(installerBase, dapState)) {

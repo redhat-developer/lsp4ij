@@ -43,6 +43,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.stream.Stream;
 
@@ -62,7 +63,9 @@ public class DebugAdapterManager implements DebuggableFile {
         return ApplicationManager.getApplication().getService(DebugAdapterManager.class);
     }
 
-    private final Map<String, DebugAdapterServerDefinition> serverDefinitions = new HashMap<>();
+    // Read from any thread, as by the run configurations which refer to a debug adapter, while the settings and the
+    // migration of the run configurations change it on the EDT
+    private final Map<String, DebugAdapterServerDefinition> serverDefinitions = new ConcurrentHashMap<>();
 
     private final Collection<DebugAdapterServerListener> listeners = new CopyOnWriteArrayList<>();
 
@@ -167,7 +170,9 @@ public class DebugAdapterManager implements DebuggableFile {
      */
     @Nullable
     public DebugAdapterServerDefinition getDebugAdapterServerById(@NotNull String serverId) {
-        return serverDefinitions.get(serverId);
+        // The map takes no null key, which a caller may still give
+        //noinspection ConstantValue
+        return serverId != null ? serverDefinitions.get(serverId) : null;
     }
 
     /**
@@ -373,7 +378,9 @@ public class DebugAdapterManager implements DebuggableFile {
                     if (checkFile) {
                         String existingFile = dapConfig.getResolvedFile();
                         if (!getFilePath(file).equals(existingFile)) {
-                            return null;
+                            // One for another file, whose mappings match this one too, as those of its debug adapter:
+                            // a later one may be for this file
+                            continue;
                         }
                     }
                     return runConfiguration;

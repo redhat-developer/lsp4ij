@@ -1,0 +1,449 @@
+/*******************************************************************************
+ * Copyright (c) 2026 Red Hat, Inc.
+ * Distributed under license by Red Hat, Inc. All rights reserved.
+ * This program is made available under the terms of the
+ * Eclipse Public License v2.0 which accompanies this distribution,
+ * and is available at https://www.eclipse.org/legal/epl-v20.html
+ *
+ * Contributors:
+ * Red Hat, Inc. - initial API and implementation
+ ******************************************************************************/
+package com.redhat.devtools.lsp4ij.dap.configurations;
+
+import com.intellij.execution.configuration.EnvironmentVariablesData;
+import com.intellij.execution.configurations.ConfigurationTypeUtil;
+import com.intellij.openapi.util.JDOMUtil;
+import com.intellij.testFramework.LightPlatformTestCase;
+import com.intellij.testFramework.LightVirtualFile;
+import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager;
+import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager.UpdateDebugAdapterServerRequest;
+import com.redhat.devtools.lsp4ij.dap.DebugMode;
+import com.redhat.devtools.lsp4ij.dap.DebugServerWaitStrategy;
+import com.redhat.devtools.lsp4ij.dap.LaunchConfiguration;
+import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfigurationOptions.DebugAdapterField;
+import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfigurationOptions.DebugServerWait;
+import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
+import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
+import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptorFactory;
+import com.redhat.devtools.lsp4ij.server.definition.ServerMapping;
+import com.redhat.devtools.lsp4ij.settings.ServerTrace;
+import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
+import org.jdom.Element;
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Map;
+
+import static com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptorFactory.DEFAULT_ATTACH_CONFIGURATION_ARRAY;
+import static com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptorFactory.DEFAULT_LAUNCH_CONFIGURATION_ARRAY;
+
+/**
+ * A DAP run configuration refers to its debug adapter instead of copying it (#2556): what it doesn't set itself comes
+ * from the debug adapter as it is when it is read, so that a change of the debug adapter in the settings reaches the
+ * run configurations which use it, and what it sets itself, as the preset of a plugin does, overrides the debug
+ * adapter.
+ */
+public class DAPRunConfigurationOptionsDebugAdapterTest extends LightPlatformTestCase {
+
+    private static final String SERVER_ID = "dap-run-configuration-refers-test";
+    private static final String PLUGIN_SERVER_ID = "dap-run-configuration-refers-plugin-test";
+    private static final String COMMAND = "node dapDebugServer.js ${port}";
+    private static final String URL = "https://github.com/microsoft/vscode-js-debug";
+    private static final String INSTALLER = "{\"name\": \"Refers test\"}";
+
+    // As the launch and attach configurations of the vscode-js-debug template
+    private static final LaunchConfiguration LAUNCH = new LaunchConfiguration("launch_js", "Launch JavaScript file", """
+            {
+              "type": "pwa-node",
+              "name": "Launch JavaScript file",
+              "request": "launch",
+              "program": "${file}",
+              "cwd": "${workspaceFolder}"
+            }""", DebugMode.LAUNCH);
+    private static final LaunchConfiguration OTHER_LAUNCH = new LaunchConfiguration("launch_ts", "Launch TypeScript file", """
+            {
+              "type": "pwa-node",
+              "name": "Launch TypeScript file",
+              "request": "launch",
+              "program": "${file}",
+              "runtimeArgs": ["--experimental-strip-types"]
+            }""", DebugMode.LAUNCH);
+    private static final LaunchConfiguration ATTACH = new LaunchConfiguration("attach_js", "Attach to Node.js", """
+            {
+              "type": "pwa-node",
+              "name": "Attach to Node.js",
+              "request": "attach",
+              "port": 9229
+            }""", DebugMode.ATTACH);
+
+    private final List<DebugAdapterServerDefinition> servers = new ArrayList<>();
+    private UserDefinedDebugAdapterServerDefinition server;
+
+    @Override
+    protected void setUp() throws Exception {
+        super.setUp();
+        server = new UserDefinedDebugAdapterServerDefinition(SERVER_ID, "Refers test", COMMAND,
+                List.of(ServerMappingSettings.createLanguageMappingSettings("JavaScript", "javascript")),
+                List.of(fileNamePatterns("*.js")));
+        server.setUserEnvironmentVariables(Map.of("DAP_REFERS_TEST", "adapter"));
+        server.setIncludeSystemEnvironmentVariables(false);
+        server.setConnectTimeout(3000);
+        server.setUrl(URL);
+        server.setInstallerConfiguration(INSTALLER);
+        server.setLaunchConfigurations(List.of(LAUNCH, ATTACH, OTHER_LAUNCH));
+        server.setAttachAddress("localhost");
+        server.setAttachPort("$port");
+        register(server);
+    }
+
+    @Override
+    protected void tearDown() throws Exception {
+        try {
+            servers.forEach(DebugAdapterManager.getInstance()::removeDebugAdapterServer);
+        } catch (Throwable e) {
+            addSuppressedException(e);
+        } finally {
+            super.tearDown();
+        }
+    }
+
+    public void testWithoutOwnValuesARunConfigurationUsesThoseOfItsDebugAdapter() {
+        var configuration = create(SERVER_ID);
+        var options = configuration.getOptions();
+
+        assertEmpty(configuration.getOwnDebugAdapterFields());
+        assertSame(server, options.getDebugAdapterServer());
+        assertEquals(COMMAND, options.resolveCommand());
+        assertEquals(EnvironmentVariablesData.create(Map.of("DAP_REFERS_TEST", "adapter"), false),
+                configuration.resolveEnvData());
+        assertEquals(new DebugServerWait(DebugServerWaitStrategy.TIMEOUT, 3000, ""), options.resolveDebugServerWait());
+        assertEquals("the language mappings, then the file type mappings",
+                List.of(ServerMappingSettings.createLanguageMappingSettings("JavaScript", "javascript"),
+                        fileNamePatterns("*.js")),
+                options.resolveServerMappings());
+        assertTrue(options.isDebuggableFile(new LightVirtualFile("index.js"), getProject()));
+        assertEquals("Refers test", options.resolveServerName());
+        assertEquals(URL, options.resolveServerUrl());
+        assertEquals(INSTALLER, options.resolveInstallerConfiguration());
+        assertEquals("localhost", options.getAttachAddress());
+        assertEquals("$port", options.getAttachPort());
+        assertEquals(LAUNCH.getContent(), options.getLaunchConfiguration());
+        assertEquals(ATTACH.getContent(), options.getAttachConfiguration());
+    }
+
+    public void testTheWaitOfADebugAdapterWithAReadyPatternIsItsTrace() {
+        // As the go-delve template waits
+        server.setConnectTimeout(0);
+        server.setDebugServerReadyPattern("DAP server listening at: ${address}:${port}");
+        var options = create(SERVER_ID).getOptions();
+
+        assertEquals(new DebugServerWait(DebugServerWaitStrategy.TRACE, 0, "DAP server listening at: ${address}:${port}"),
+                options.resolveDebugServerWait());
+        var extractor = options.getNetworkAddressExtractor();
+        assertNotNull(extractor);
+        assertSame("the extractor of the same pattern is kept", extractor, options.getNetworkAddressExtractor());
+        assertEquals("38697", extractor.extract("DAP server listening at: 127.0.0.1:38697").port());
+
+        // A pattern which the debug adapter changes later is the one which the run waits for
+        server.setDebugServerReadyPattern("Listening on port ${port}");
+        var changed = options.getNetworkAddressExtractor();
+        assertNotNull(changed);
+        assertEquals("4711", changed.extract("Listening on port 4711").port());
+        assertFalse(changed.extract("DAP server listening at: 127.0.0.1:38697").matches());
+    }
+
+    public void testALaterChangeOfTheDebugAdapterReachesTheRunConfiguration() {
+        var configuration = create(SERVER_ID);
+        var options = configuration.getOptions();
+
+        // As the settings page of the debug adapter saves it
+        DebugAdapterManager.getInstance().updateServerDefinition(new UpdateDebugAdapterServerRequest(server,
+                "Renamed", "https://example.org/changed", Map.of("DAP_REFERS_TEST", "changed"), true,
+                "node changed.js", 0, "ready at (.*):([0-9]+)", List.of(), List.of(fileNamePatterns("*.mjs")),
+                List.of(OTHER_LAUNCH), "127.0.0.1", "5678", true, "{\"name\": \"Changed\"}"), false);
+
+        assertEquals("node changed.js", options.resolveCommand());
+        assertEquals(EnvironmentVariablesData.create(Map.of("DAP_REFERS_TEST", "changed"), true),
+                configuration.resolveEnvData());
+        assertEquals(new DebugServerWait(DebugServerWaitStrategy.TRACE, 0, "ready at (.*):([0-9]+)"),
+                options.resolveDebugServerWait());
+        assertEquals(List.of(fileNamePatterns("*.mjs")), options.resolveServerMappings());
+        assertEquals("Renamed", options.resolveServerName());
+        assertEquals("https://example.org/changed", options.resolveServerUrl());
+        assertEquals("{\"name\": \"Changed\"}", options.resolveInstallerConfiguration());
+        assertEquals("127.0.0.1", options.getAttachAddress());
+        assertEquals("5678", options.getAttachPort());
+        assertEquals(OTHER_LAUNCH.getContent(), options.getLaunchConfiguration());
+        assertEquals("the default attach configuration stands in for a mode which the debug adapter has none for",
+                DEFAULT_ATTACH_CONFIGURATION_ARRAY[0].getContent(), options.getAttachConfiguration());
+        assertFalse("whether an attach starts the debug adapter stays a setting of the run configuration (#2563)",
+                configuration.isAttachStartServer());
+        assertEmpty(configuration.getOwnDebugAdapterFields());
+    }
+
+    public void testOwnValuesOverrideTheDebugAdapter() {
+        var configuration = create(SERVER_ID);
+        var options = configuration.getOptions();
+        var ownEnvironment = EnvironmentVariablesData.create(Map.of("DAP_REFERS_TEST", "own"), true);
+        configuration.setCommand("own-dap-server");
+        configuration.setEnvData(ownEnvironment);
+        configuration.setDebugServerWaitStrategy(DebugServerWaitStrategy.TRACE);
+        configuration.setDebugServerReadyPattern("own (.*):([0-9]+)");
+        configuration.setServerMappings(new ArrayList<>(List.of(fileNamePatterns("*.own"))));
+        configuration.setServerName("Own name");
+        configuration.setServerUrl("https://example.org/own");
+        configuration.setInstallerConfiguration("{\"name\": \"Own\"}");
+        configuration.setAttachAddress("own-host");
+        configuration.setAttachPort("1234");
+        configuration.setLaunchConfiguration("{\"request\": \"launch\", \"own\": true}");
+        configuration.setAttachConfiguration("{\"request\": \"attach\", \"own\": true}");
+
+        assertEquals(EnumSet.allOf(DebugAdapterField.class), configuration.getOwnDebugAdapterFields());
+        assertEquals("own-dap-server", options.resolveCommand());
+        assertEquals(ownEnvironment, configuration.resolveEnvData());
+        assertEquals(new DebugServerWait(DebugServerWaitStrategy.TRACE, 0, "own (.*):([0-9]+)"),
+                options.resolveDebugServerWait());
+        assertEquals(List.of(fileNamePatterns("*.own")), options.resolveServerMappings());
+        assertEquals("Own name", options.resolveServerName());
+        assertEquals("https://example.org/own", options.resolveServerUrl());
+        assertEquals("{\"name\": \"Own\"}", options.resolveInstallerConfiguration());
+        assertEquals("own-host", options.getAttachAddress());
+        assertEquals("1234", options.getAttachPort());
+        assertEquals("{\"request\": \"launch\", \"own\": true}", options.getLaunchConfiguration());
+        assertEquals("{\"request\": \"attach\", \"own\": true}", options.getAttachConfiguration());
+
+        configuration.clearOwnDebugAdapterFields();
+
+        assertEmpty(configuration.getOwnDebugAdapterFields());
+        assertEquals(COMMAND, options.resolveCommand());
+        assertEquals(EnvironmentVariablesData.create(Map.of("DAP_REFERS_TEST", "adapter"), false),
+                configuration.resolveEnvData());
+        assertEquals(new DebugServerWait(DebugServerWaitStrategy.TIMEOUT, 3000, ""), options.resolveDebugServerWait());
+        assertEquals("Refers test", options.resolveServerName());
+        assertEquals(URL, options.resolveServerUrl());
+        assertEquals(INSTALLER, options.resolveInstallerConfiguration());
+        assertEquals("the DAP parameters and the attach address and port aren't settings of the debug adapter",
+                "own-host", options.getAttachAddress());
+        assertEquals("{\"request\": \"launch\", \"own\": true}", options.getLaunchConfiguration());
+    }
+
+    public void testARunConfigurationStoresOnlyItsOwnValuesNeverThoseOfItsDebugAdapter() throws Exception {
+        var configuration = create(SERVER_ID);
+        String referring = serialize(configuration);
+        // The serializer writes a value which isn't the default through its getter, which gives the value of the debug
+        // adapter without an own value: own values which are removed, or blank, as the settings editor sets an empty
+        // field, must be the default again
+        configuration.setCommand("own-dap-server");
+        configuration.setDebugServerReadyPattern("own (.*)");
+        configuration.setServerName("Own name");
+        configuration.setInstallerConfiguration("{\"name\": \"Own\"}");
+        configuration.clearOwnDebugAdapterFields();
+        configuration.setServerUrl("");
+        configuration.setAttachAddress("");
+        configuration.setAttachPort(" ");
+        configuration.setLaunchConfiguration("");
+        configuration.setAttachConfiguration(null);
+
+        String stored = serialize(configuration);
+
+        assertEquals(referring, stored);
+        assertFalse(stored, stored.contains(COMMAND));
+        assertFalse(stored, stored.contains("localhost"));
+        // and it reads back without own values
+        var read = create(null);
+        read.readExternal(JDOMUtil.load(stored));
+        assertEquals(SERVER_ID, read.getServerId());
+        assertEmpty(read.getOwnDebugAdapterFields());
+
+        // An own value is stored as it is
+        configuration.setCommand("own-dap-server");
+        assertTrue(serialize(configuration).contains("\"own-dap-server\""));
+    }
+
+    public void testAConnectTimeoutAloneIsAnOwnWait() {
+        var configuration = create(SERVER_ID);
+        configuration.setConnectTimeout(500);
+
+        assertEquals(EnumSet.of(DebugAdapterField.DEBUG_SERVER_WAIT), configuration.getOwnDebugAdapterFields());
+        assertEquals(new DebugServerWait(DebugServerWaitStrategy.TIMEOUT, 500, ""),
+                configuration.getOptions().resolveDebugServerWait());
+    }
+
+    public void testADebugAdapterOfAPluginGivesItsNameMappingsAndDebugConfigurations() {
+        var pluginServer = new PluginDebugAdapterServer();
+        register(pluginServer);
+        var configuration = create(PLUGIN_SERVER_ID);
+        var options = configuration.getOptions();
+
+        assertSame(pluginServer, options.getDebugAdapterServer());
+        assertEquals("Plugin debug adapter", options.resolveServerName());
+        assertEquals(pluginServer.getMappingSettings(), options.resolveServerMappings());
+        assertTrue(options.isDebuggableFile(new LightVirtualFile("main.plugin"), getProject()));
+        assertFalse(options.isDebuggableFile(new LightVirtualFile("main.other"), getProject()));
+        assertEquals(LAUNCH.getContent(), options.getLaunchConfiguration());
+        assertEquals("the default attach configuration stands in for a mode which the debug adapter has none for",
+                DEFAULT_ATTACH_CONFIGURATION_ARRAY[0].getContent(), options.getAttachConfiguration());
+        // What a plugin's debug adapter doesn't have, as its descriptor starts it
+        assertEquals("", options.resolveCommand());
+        assertEquals(EnvironmentVariablesData.DEFAULT, configuration.resolveEnvData());
+        assertEquals(DebugServerWait.NONE, options.resolveDebugServerWait());
+        assertEquals("", options.resolveServerUrl());
+        assertEquals("", options.resolveInstallerConfiguration());
+        assertEquals("", options.getAttachAddress());
+    }
+
+    public void testWithoutADebugAdapterARunConfigurationHasTheDefaults() {
+        // "none" is the id of NONE, which the settings editor stores for none
+        for (String serverId : Arrays.asList(null, "", UserDefinedDebugAdapterServerDefinition.NONE.getId())) {
+            var configuration = create(serverId);
+            var options = configuration.getOptions();
+
+            assertFalse("for " + serverId, options.hasDebugAdapterId());
+            assertNull("for " + serverId, options.getDebugAdapterServer());
+            assertEquals("for " + serverId, "", options.resolveCommand());
+            assertEquals("for " + serverId, EnvironmentVariablesData.DEFAULT, configuration.resolveEnvData());
+            assertEquals("for " + serverId, DebugServerWait.NONE, options.resolveDebugServerWait());
+            assertEmpty("for " + serverId, options.resolveServerMappings());
+            assertEquals("for " + serverId, "", options.resolveServerName());
+            assertEquals("for " + serverId, DEFAULT_LAUNCH_CONFIGURATION_ARRAY[0].getContent(),
+                    options.getLaunchConfiguration());
+            assertEquals("for " + serverId, DEFAULT_ATTACH_CONFIGURATION_ARRAY[0].getContent(),
+                    options.getAttachConfiguration());
+        }
+    }
+
+    public void testADebugAdapterWhichIsNotFoundIsNoDebugAdapter() {
+        var options = create("a-debug-adapter-which-was-removed").getOptions();
+
+        assertTrue(options.hasDebugAdapterId());
+        assertNull(options.getDebugAdapterServer());
+        assertEquals("", options.resolveCommand());
+        assertEquals(DEFAULT_LAUNCH_CONFIGURATION_ARRAY[0].getContent(), options.getLaunchConfiguration());
+    }
+
+    public void testTheDapParametersAreThoseOfTheDebugConfigurationOfItsIdAsTheyAreWritten() {
+        var options = create(SERVER_ID).getOptions();
+        options.setLaunchConfigurationId(OTHER_LAUNCH.getId());
+        options.setAttachConfigurationId(ATTACH.getId());
+
+        assertSame(OTHER_LAUNCH, options.findDebugConfiguration(DebugMode.LAUNCH));
+        // with ${file} not filled in: the run fills it, and takes the file of the selected editor without a File
+        assertEquals(OTHER_LAUNCH.getContent(), options.getLaunchConfiguration());
+        assertTrue(options.getLaunchConfiguration().contains("${file}"));
+        assertEquals(OTHER_LAUNCH.getContent(), options.getDapParameters());
+        options.setDebugMode(DebugMode.ATTACH);
+        assertEquals(ATTACH.getContent(), options.getDapParameters());
+    }
+
+    public void testWithoutAnIdTheDebugConfigurationIsTheFirstOfItsMode() {
+        var options = create(SERVER_ID).getOptions();
+
+        assertSame(LAUNCH, options.findDebugConfiguration(DebugMode.LAUNCH));
+        assertSame(ATTACH, options.findDebugConfiguration(DebugMode.ATTACH));
+    }
+
+    public void testADebugConfigurationIdWhichIsNotFoundGivesNoDapParameters() {
+        var options = create(SERVER_ID).getOptions();
+        options.setLaunchConfigurationId("a-launch-configuration-which-was-removed");
+
+        assertNull(options.findDebugConfiguration(DebugMode.LAUNCH));
+        assertEquals("", options.getLaunchConfiguration());
+
+        // Own DAP parameters don't need it
+        options.setLaunchConfiguration("{\"request\": \"launch\"}");
+        assertEquals("{\"request\": \"launch\"}", options.getLaunchConfiguration());
+    }
+
+    public void testTheIdOfADefaultDebugConfigurationStillFindsItOnceTheDebugAdapterHasOneOfItsMode() {
+        // As a run configuration created from a file of a debug adapter which had no attach configuration (#2482)
+        server.setLaunchConfigurations(List.of(LAUNCH));
+        var options = create(SERVER_ID).getOptions();
+        options.setAttachConfigurationId(DEFAULT_ATTACH_CONFIGURATION_ARRAY[0].getId());
+
+        server.setLaunchConfigurations(List.of(LAUNCH, ATTACH));
+
+        assertSame(DEFAULT_ATTACH_CONFIGURATION_ARRAY[0], options.findDebugConfiguration(DebugMode.ATTACH));
+    }
+
+    public void testCopyToCopiesTheReferencesAndTheOwnValuesAsTheyAreStored() {
+        var original = create(SERVER_ID);
+        original.setDebugMode(DebugMode.ATTACH);
+        original.setFile("src/index.js");
+        original.setWorkingDirectory("$PROJECT_DIR$");
+        original.setLaunchConfigurationId(OTHER_LAUNCH.getId());
+        original.setAttachConfigurationId(ATTACH.getId());
+        original.setAttachStartServer(true);
+        original.setServerTrace(ServerTrace.verbose);
+        // Own values, as a plugin sets them
+        original.setCommand("own-dap-server");
+        original.setServerMappings(new ArrayList<>(List.of(fileNamePatterns("*.own"))));
+        original.setEnvData(EnvironmentVariablesData.create(Map.of("DAP_REFERS_TEST", "own"), true));
+        var copy = create(null);
+
+        original.copyTo(copy);
+
+        assertEquals(serialize(original), serialize(copy));
+        assertEquals(EnumSet.of(DebugAdapterField.COMMAND, DebugAdapterField.SERVER_MAPPINGS,
+                DebugAdapterField.ENVIRONMENT_VARIABLES), copy.getOwnDebugAdapterFields());
+        assertEquals("no copy of the DAP parameters of the debug configuration", "",
+                copy.getOptions().getOwnAttachConfiguration());
+        assertNotSame("the copy has its own mappings", original.getOptions().resolveServerMappings().get(0),
+                copy.getOptions().resolveServerMappings().get(0));
+        // The copy refers to the debug adapter: a later change reaches it
+        server.setUrl("https://example.org/changed");
+        assertEquals("https://example.org/changed", copy.getOptions().resolveServerUrl());
+        assertEquals(ATTACH.getContent(), copy.getOptions().getDapParameters());
+    }
+
+    private void register(@NotNull DebugAdapterServerDefinition serverDefinition) {
+        DebugAdapterManager.getInstance().addDebugAdapterServerWithoutNotification(serverDefinition);
+        servers.add(serverDefinition);
+    }
+
+    private @NotNull DAPRunConfiguration create(@Nullable String serverId) {
+        var type = ConfigurationTypeUtil.findConfigurationType("DAPConfiguration");
+        assertNotNull("The DAP run configuration type is registered", type);
+        var configuration = (DAPRunConfiguration) type.getConfigurationFactories()[0].createTemplateConfiguration(getProject());
+        configuration.setServerId(serverId);
+        return configuration;
+    }
+
+    private static @NotNull String serialize(@NotNull DAPRunConfiguration configuration) {
+        var element = new Element("configuration");
+        configuration.writeExternal(element);
+        return JDOMUtil.write(element);
+    }
+
+    private static @NotNull ServerMappingSettings fileNamePatterns(@NotNull String pattern) {
+        return ServerMappingSettings.createFileNamePatternsMappingSettings(List.of(pattern), null);
+    }
+
+    /**
+     * A debug adapter of a plugin, which its extension point brings.
+     */
+    private static class PluginDebugAdapterServer extends DebugAdapterServerDefinition {
+
+        PluginDebugAdapterServer() {
+            super(PLUGIN_SERVER_ID, "Plugin debug adapter");
+        }
+
+        @Override
+        protected @NotNull DebugAdapterDescriptorFactory createFactory() {
+            return new DebugAdapterDescriptorFactory() {
+                @Override
+                public @NotNull List<LaunchConfiguration> getLaunchConfigurations() {
+                    return List.of(LAUNCH);
+                }
+            };
+        }
+
+        @Override
+        protected List<ServerMapping> getServerMappings() {
+            return ServerMappingSettings.toServerMappings(PLUGIN_SERVER_ID, List.of(fileNamePatterns("*.plugin")));
+        }
+    }
+}

@@ -27,11 +27,11 @@ import com.intellij.openapi.vfs.VirtualFile;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.dap.DebugMode;
 import com.redhat.devtools.lsp4ij.dap.client.LaunchUtils;
+import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfiguration;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfigurationOptions;
 import com.redhat.devtools.lsp4ij.dap.configurations.options.EnvironmentVariablesDataConfigurable;
 import com.redhat.devtools.lsp4ij.dap.configurations.options.FileOptionConfigurable;
 import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
-import com.redhat.devtools.lsp4ij.installation.CommandLineUpdater;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
@@ -93,16 +93,10 @@ public class DefaultDebugAdapterDescriptor extends DebugAdapterDescriptor {
             Project project = environment.getProject();
             String workingDirectory = LaunchUtils.getWorkingDirectory(dapOptions.getResolvedWorkingDirectory(project),
                     dapOptions.getResolvedFile(project), project);
-            String command = dapOptions.getCommand();
+            // The command of the run configuration, else the current one of its debug adapter
+            String command = dapOptions.resolveCommand();
 
-            if (StringUtils.isBlank(command)) {
-                var server = dapOptions.getDebugAdapterServer();
-                if (server instanceof CommandLineUpdater userDefinedServer) {
-                    command = userDefinedServer.getCommandLine();
-                }
-            }
-
-            // Environment variables
+            // Environment variables: those of the run configuration, else those of its debug adapter
             Map<String, String> userEnvironmentVariables = new HashMap<>();
             boolean includeSystemEnvironmentVariables = true;
             var envData = getEnvData();
@@ -126,8 +120,12 @@ public class DefaultDebugAdapterDescriptor extends DebugAdapterDescriptor {
     }
 
     protected @Nullable EnvironmentVariablesData getEnvData() {
-        if (environment.getRunProfile()
-                instanceof EnvironmentVariablesDataConfigurable runConfiguration) {
+        var runProfile = environment.getRunProfile();
+        if (runProfile instanceof DAPRunConfiguration runConfiguration) {
+            // Those of the run configuration, else those of its debug adapter
+            return runConfiguration.resolveEnvData();
+        }
+        if (runProfile instanceof EnvironmentVariablesDataConfigurable runConfiguration) {
             return runConfiguration.getEnvData();
         }
         return null;
@@ -258,7 +256,7 @@ public class DefaultDebugAdapterDescriptor extends DebugAdapterDescriptor {
         String serverName = null;
 
         if (options instanceof DAPRunConfigurationOptions dapOptions) {
-            serverName = dapOptions.getServerName();
+            serverName = dapOptions.resolveServerName();
         }
 
         if (StringUtils.isBlank(serverName)) {

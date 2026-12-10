@@ -19,6 +19,7 @@ import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.io.FileUtil;
 import com.intellij.testFramework.LightPlatformTestCase;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
+import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager;
 import com.redhat.devtools.lsp4ij.dap.DebugMode;
 import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
@@ -39,7 +40,10 @@ import java.util.List;
  * instead of an {@code IllegalArgumentException: port out of range:-1} in the console. A working directory which isn't a
  * directory, once {@code ~} is expanded and a relative path is resolved against the project's directory, is a warning,
  * with which the run still starts, instead of being dropped without a word. So is a file which doesn't exist, which the
- * debug adapter can't run (#2483).
+ * debug adapter can't run (#2483). A run configuration refers to its debug adapter and to a debug configuration of it
+ * (#2556): without a debug adapter, or with one which isn't found, and without a command of its own, it has nothing
+ * to start, and without the debug configuration, and without DAP parameters of its own, nothing to send, which are
+ * errors.
  */
 public class DAPRunConfigurationCheckTest extends LightPlatformTestCase {
 
@@ -213,6 +217,74 @@ public class DAPRunConfigurationCheckTest extends LightPlatformTestCase {
         var configuration = launch(create());
         // which the run expands
         configuration.setFile("$FilePath$");
+
+        configuration.checkConfiguration();
+    }
+
+    public void testARunConfigurationWithoutADebugAdapterOrACommandOfItsOwnIsAnError() {
+        var configuration = create();
+
+        assertError(DAPBundle.message("dap.settings.editor.configuration.server.none"), configuration);
+
+        // As the settings editor stores none
+        configuration.setServerId(UserDefinedDebugAdapterServerDefinition.NONE.getId());
+        assertError(DAPBundle.message("dap.settings.editor.configuration.server.none"), configuration);
+    }
+
+    public void testADebugAdapterWhichIsNotFoundIsAnError() {
+        var configuration = create();
+        configuration.setServerId("a-debug-adapter-which-was-removed");
+
+        assertError(DAPBundle.message("dap.settings.editor.configuration.server.notFound",
+                "a-debug-adapter-which-was-removed"), configuration);
+    }
+
+    public void testADebugAdapterWhichIsNotFoundWithACommandOfItsOwnIsAWarning() {
+        var configuration = launch(create());
+        configuration.setServerId("a-debug-adapter-which-was-removed");
+
+        // It runs with its own command
+        assertWarning(DAPBundle.message("dap.settings.editor.configuration.server.notFound.ownCommand",
+                "a-debug-adapter-which-was-removed"), configuration);
+    }
+
+    public void testARunConfigurationWhichRefersToADebugAdapterOfTheSettingsNeedsNoCommand() throws Exception {
+        var server = new UserDefinedDebugAdapterServerDefinition("dap-check-settings-test", "Check settings test",
+                "dap-server", List.of(), List.of());
+        DebugAdapterManager.getInstance().addDebugAdapterServerWithoutNotification(server);
+        try {
+            var configuration = create();
+            configuration.setServerId(server.getId());
+
+            configuration.checkConfiguration();
+        } finally {
+            DebugAdapterManager.getInstance().removeDebugAdapterServer(server);
+        }
+    }
+
+    public void testALaunchConfigurationWhichIsNotFoundIsAnError() throws RuntimeConfigurationException {
+        var configuration = launch(create());
+        configuration.setLaunchConfigurationId("a-launch-configuration-which-was-removed");
+
+        assertError(DAPBundle.message("dap.settings.editor.configuration.launch.notFound",
+                "a-launch-configuration-which-was-removed"), configuration);
+
+        // DAP parameters of its own don't need it
+        configuration.setLaunchConfiguration("{\"request\": \"launch\"}");
+        configuration.checkConfiguration();
+    }
+
+    public void testAnAttachConfigurationWhichIsNotFoundIsAnError() {
+        var configuration = attach(create(), "12345", "");
+        configuration.setAttachConfigurationId("an-attach-configuration-which-was-removed");
+
+        assertError(DAPBundle.message("dap.settings.editor.configuration.attach.notFound",
+                "an-attach-configuration-which-was-removed"), configuration);
+    }
+
+    public void testOnlyTheDebugConfigurationOfTheDebugModeIsChecked() throws RuntimeConfigurationException {
+        var configuration = launch(create());
+        configuration.setAttachConfigurationId("an-attach-configuration-which-was-removed");
 
         configuration.checkConfiguration();
     }

@@ -12,6 +12,7 @@ package com.redhat.devtools.lsp4ij.dap.definitions.userdefined;
 
 import com.google.common.collect.Streams;
 import com.redhat.devtools.lsp4ij.dap.DebugAdapterStreamConnectionProvider;
+import com.redhat.devtools.lsp4ij.dap.DebugServerWaitStrategy;
 import com.redhat.devtools.lsp4ij.dap.LaunchConfiguration;
 import com.redhat.devtools.lsp4ij.dap.configurations.extractors.NetworkAddressExtractor;
 import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
@@ -60,7 +61,9 @@ public class UserDefinedDebugAdapterServerDefinition extends DebugAdapterServerD
 
     // Server
     private Map<String, String> userEnvironmentVariables;
-    private boolean includeSystemEnvironmentVariables;
+    // As the settings of a debug adapter have it, so that a run configuration which uses the environment of a debug
+    // adapter created in code, without it, gets the one of the IDE too
+    private boolean includeSystemEnvironmentVariables = true;
     private String commandLine;
     private int connectTimeout;
     private String debugServerReadyPattern;
@@ -206,8 +209,7 @@ public class UserDefinedDebugAdapterServerDefinition extends DebugAdapterServerD
     @Override
     public @NotNull ServerStarter getServerStarter() {
         return new ServerStarter(getId(), ServerStarter.Protocol.DAP, project -> {
-            // As the wait strategy of the server's settings: a connect timeout, else the trace of the pattern
-            var waitForTrace = connectTimeout <= 0 && StringUtils.isNotBlank(debugServerReadyPattern);
+            var waitForTrace = getDebugServerWaitStrategy() == DebugServerWaitStrategy.TRACE;
             return new DebugAdapterStreamConnectionProvider(resolveCommandLine(commandLine != null ? commandLine : "", project),
                     getUserEnvironmentVariables(),
                     includeSystemEnvironmentVariables,
@@ -287,6 +289,19 @@ public class UserDefinedDebugAdapterServerDefinition extends DebugAdapterServerD
      */
     public String getDebugServerReadyPattern() {
         return debugServerReadyPattern;
+    }
+
+    /**
+     * Returns how the client waits for the DAP server to be ready: {@link DebugServerWaitStrategy#TIMEOUT} with a
+     * connect timeout, else {@link DebugServerWaitStrategy#TRACE} with a debug server ready pattern, and otherwise
+     * {@link DebugServerWaitStrategy#TIMEOUT} without a timeout.
+     *
+     * @return how the client waits for the DAP server to be ready.
+     */
+    public @NotNull DebugServerWaitStrategy getDebugServerWaitStrategy() {
+        return connectTimeout <= 0 && StringUtils.isNotBlank(debugServerReadyPattern)
+                ? DebugServerWaitStrategy.TRACE
+                : DebugServerWaitStrategy.TIMEOUT;
     }
 
     /**
