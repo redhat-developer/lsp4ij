@@ -512,7 +512,9 @@ public class DAPMemoryViewStaysCurrentSessionTest extends DAPMemorySessionTestCa
     }
 
     private List<String> readsAfter(int count) {
-        return server.getReads().subList(count, server.getReads().size()).stream()
+        // A snapshot: a sub-list of the server's list is a view, which a read that comes meanwhile invalidates (#2584)
+        var reads = List.copyOf(server.getReads());
+        return reads.subList(count, reads.size()).stream()
                 .map(read -> read.getMemoryReference() + " " + read.getOffset() + " " + read.getCount())
                 .toList();
     }
