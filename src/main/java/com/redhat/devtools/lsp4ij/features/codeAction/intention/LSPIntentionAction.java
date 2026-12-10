@@ -14,22 +14,46 @@ import com.intellij.openapi.editor.Caret;
 import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.util.Key;
+import com.intellij.openapi.util.UserDataHolderEx;
+import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiFile;
 import com.redhat.devtools.lsp4ij.LSPFileSupport;
 import com.redhat.devtools.lsp4ij.LSPIJUtils;
 import com.redhat.devtools.lsp4ij.client.ExecuteLSPFeatureStatus;
 import com.redhat.devtools.lsp4ij.client.features.FileUriSupport;
 import com.redhat.devtools.lsp4ij.client.indexing.ProjectIndexingManager;
+import com.redhat.devtools.lsp4ij.features.codeAction.CodeActionData;
 import com.redhat.devtools.lsp4ij.features.codeAction.LSPLazyCodeActionIntentionAction;
 import org.eclipse.lsp4j.*;
+import org.eclipse.lsp4j.jsonrpc.messages.Either;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.Collections;
+import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * LSP {@link com.intellij.codeInsight.intention.IntentionAction} at given index.
  */
 public abstract class LSPIntentionAction extends LSPLazyCodeActionIntentionAction {
+
+    // The code actions which the intentions offer in an editor, by their index: the ones which they apply when they are
+    // invoked there. IntelliJ shares an intention between all its editors, and checks it again, for the same file or
+    // another one, between offering it and invoking it.
+    private static final Key<Map<Integer, Offer>> OFFERS = Key.create("lsp4ij.intention.offers");
+
+    /**
+     * A code action which an intention offers in an editor.
+     *
+     * @param file       the file of the editor where the intention offers it.
+     * @param stamp      the modification stamp of the editor's document when the intention offered it.
+     * @param codeAction the code action.
+     */
+    private record Offer(@Nullable VirtualFile file, long stamp, @NotNull CodeActionData codeAction) {
+    }
 
     public LSPIntentionAction(int index) {
         super(index);
@@ -58,8 +82,64 @@ public abstract class LSPIntentionAction extends LSPLazyCodeActionIntentionActio
         CodeActionParams params = createCodeActionParams(editor, file);
         super.setLazyCodeActions(intentionCodeActionSupport);
         intentionCodeActionSupport.getCodeActions(params);
-        // Delegate to parent to check if the specific code action at this index is available
-        return super.isAvailable(project, editor, file);
+        if (ProjectIndexingManager.isIndexingAll()) {
+            // Asked while indexing too, as this action is DumbAware: it loads no code action then
+            return false;
+        }
+        // Check if the specific code action at this index is available
+        var loaded = load(intentionCodeActionSupport);
+        if (loaded != null) {
+            // The code actions are loaded: the editor offers the one at this index, or none. A check which ends before
+            // they are, as one which gives way to a write action, or is cancelled, leaves the one it offered before,
+            // which is applied only as long as the text it was offered for is unchanged.
+            offer(editor, file, loaded);
+        }
+        return isValidCodeAction(loaded);
+    }
+
+    /**
+     * Makes the given code action, which this intention loaded at its index, the one which it offers in the given
+     * editor, or makes it offer none there if there is no code action at its index.
+     */
+    private void offer(@NotNull Editor editor, @NotNull PsiFile file, @NotNull Either<CodeActionData, Boolean> loaded) {
+        var offers = offers(editor);
+        if (loaded.isLeft()) {
+            offers.put(getIndex(),
+                    new Offer(file.getVirtualFile(), editor.getDocument().getModificationStamp(), loaded.getLeft()));
+        } else {
+            offers.remove(getIndex());
+        }
+    }
+
+    /**
+     * Returns the code action that this intention offers in the given editor, for the given file, as the last check of
+     * the intention in the editor which loaded the code actions found it, unless the editor's text has changed since.
+     */
+    @Override
+    protected @Nullable CodeActionData getOfferedCodeAction(@Nullable Editor editor, @NotNull PsiFile file) {
+        var offers = editor != null ? editor.getUserData(OFFERS) : null;
+        var offer = offers != null ? offers.get(getIndex()) : null;
+        if (offer == null || !Objects.equals(offer.file(), file.getVirtualFile())) {
+            return null;
+        }
+        // The ranges of the code action, and of its edit, are those of the text it was offered for, and a code action
+        // that has its edit is applied as it is: one offered for a text which has changed since would change the
+        // wrong text
+        return offer.stamp() == editor.getDocument().getModificationStamp() ? offer.codeAction() : null;
+    }
+
+    private static @NotNull Map<Integer, Offer> offers(@NotNull Editor editor) {
+        var offers = editor.getUserData(OFFERS);
+        if (offers != null) {
+            return offers;
+        }
+        var created = new ConcurrentHashMap<Integer, Offer>();
+        if (editor instanceof UserDataHolderEx holder) {
+            // The intention passes of the editor check its intentions at once, on threads of their own
+            return holder.putUserDataIfAbsent(OFFERS, created);
+        }
+        editor.putUserData(OFFERS, created);
+        return created;
     }
 
     /**
