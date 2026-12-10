@@ -114,6 +114,19 @@ public class JsonTextField extends JPanel {
         editorTextField.setCaretPosition(position);
     }
 
+    /**
+     * Makes the field read only, or editable again.
+     *
+     * @param viewer true to show the text read only.
+     */
+    public void setViewer(boolean viewer) {
+        editorTextField.setViewer(viewer);
+    }
+
+    public boolean isViewer() {
+        return editorTextField.isViewer();
+    }
+
     public JComponent getComponent() {
         return editorTextField.getComponent();
     }

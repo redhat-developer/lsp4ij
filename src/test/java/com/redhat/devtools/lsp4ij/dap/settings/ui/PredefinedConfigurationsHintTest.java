@@ -48,6 +48,14 @@ public class PredefinedConfigurationsHintTest extends BasePlatformTestCase {
         assertEquals(List.of(true, true), hintsShown());
     }
 
+    public void testTheHintOfTheSettingsAsksForTheDapParameters() {
+        // The settings edit them, while a run configuration shows them read only, and has a hint of its own
+        panel.refreshLaunchConfigurations(List.of());
+
+        assertTrue(shownIn(card("dap.settings.editor.configuration.launch.use"), "enter the DAP parameters below"));
+        assertTrue(shownIn(card("dap.settings.editor.configuration.attach.use"), "enter the DAP parameters below"));
+    }
+
     public void testADebugAdapterWithConfigurationsShowsTheDropDowns() {
         panel.refreshLaunchConfigurations(List.of(
                 new LaunchConfiguration("launch.json", "Launch", "{}", DebugMode.LAUNCH),
@@ -96,7 +104,8 @@ public class PredefinedConfigurationsHintTest extends BasePlatformTestCase {
 
     private static boolean shownIn(@NotNull JComponent card, @NotNull String text) {
         var panes = UIUtil.findComponentsOfType(card, JEditorPane.class).stream()
-                .filter(pane -> pane.getText().contains(text))
+                // The HTML of the hint breaks its lines between words
+                .filter(pane -> pane.getText().replaceAll("\\s+", " ").contains(text))
                 .toList();
         assertEquals("one hint in the card", 1, panes.size());
         for (Component component = panes.get(0); component != card; component = component.getParent()) {

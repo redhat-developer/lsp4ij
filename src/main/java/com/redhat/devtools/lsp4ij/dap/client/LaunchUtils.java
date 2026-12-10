@@ -114,12 +114,8 @@ public class LaunchUtils {
             @Nullable VirtualFile selectedFile,
             @Nullable String editorFile) {
 
-        // The Debug Adapter doesn't know ~, nor the directory which a relative path is relative to
-        LaunchContext context = new LaunchContext(getFile(dapOptions, project, editorFile),
-                getWorkspaceFolder(dapOptions.getResolvedWorkingDirectory(project), project));
-
         Map<String, Object> parameters =
-                getDapParameters(dapOptions.getDapParameters(), context);
+                getDapParameters(dapOptions.getDapParameters(), createLaunchContext(dapOptions, project, editorFile));
 
         if (project == null || parameters.isEmpty()) {
             return parameters;
@@ -139,6 +135,26 @@ public class LaunchUtils {
                     expandDapValue(entry.getValue(), project, dataContext));
         }
         return expanded;
+    }
+
+    /**
+     * Returns the values of {@code ${file}} and {@code ${workspaceFolder}} in the DAP parameters of the given
+     * configuration (see {@link #getFile(DAPRunConfigurationOptions, Project, String)} and
+     * {@link #getWorkspaceFolder(String, Project)}).
+     *
+     * @param dapOptions the options of the configuration.
+     * @param project    the project, or null if it isn't known.
+     * @param editorFile the path on disk of the file of the selected editor, which {@code ${file}} names when the
+     *                   configuration has no file, or null.
+     * @return the values of the variables of the DAP parameters, without those which have none.
+     */
+    @ApiStatus.Internal
+    public static @NotNull LaunchContext createLaunchContext(@NotNull DAPRunConfigurationOptions dapOptions,
+                                                             @Nullable Project project,
+                                                             @Nullable String editorFile) {
+        // The Debug Adapter doesn't know ~, nor the directory which a relative path is relative to
+        return new LaunchContext(getFile(dapOptions, project, editorFile),
+                getWorkspaceFolder(dapOptions.getResolvedWorkingDirectory(project), project));
     }
 
     private static Object expandDapValue(
@@ -340,14 +356,7 @@ public class LaunchUtils {
             return Collections.emptyMap();
         }
 
-        if (context != null) {
-            for (Map.Entry<String, String> entry : context.entrySet()) {
-                String value = entry.getValue();
-                if (!StringUtils.isEmpty(value)) {
-                    launchJson = launchJson.replace(entry.getKey(), value);
-                }
-            }
-        }
+        launchJson = fillVariables(launchJson, context);
 
         Gson gson = new GsonBuilder()
                 .registerTypeAdapter(
@@ -356,7 +365,33 @@ public class LaunchUtils {
                 .create();
 
         Type mapType = new TypeToken<Map<String, Object>>() {}.getType();
-        return gson.fromJson(launchJson, mapType);
+        Map<String, Object> parameters = gson.fromJson(launchJson, mapType);
+        // The JSON null has no parameters
+        return parameters != null ? parameters : Collections.emptyMap();
+    }
+
+    /**
+     * Returns the given DAP parameters (JSON) with their variables, as {@code ${file}}, replaced by their values in
+     * the given context, as the run sends them. A variable without a value stays as it is.
+     *
+     * @param launchJson the DAP parameters (JSON).
+     * @param context    the values of the variables ({@link LaunchContext}), or null.
+     * @return the DAP parameters with their variables filled in.
+     */
+    @ApiStatus.Internal
+    public static @NotNull String fillVariables(@NotNull String launchJson,
+                                                @Nullable Map<String, String> context) {
+        if (context == null) {
+            return launchJson;
+        }
+        String filled = launchJson;
+        for (Map.Entry<String, String> entry : context.entrySet()) {
+            String value = entry.getValue();
+            if (!StringUtils.isEmpty(value)) {
+                filled = filled.replace(entry.getKey(), value);
+            }
+        }
+        return filled;
     }
 
     /**
