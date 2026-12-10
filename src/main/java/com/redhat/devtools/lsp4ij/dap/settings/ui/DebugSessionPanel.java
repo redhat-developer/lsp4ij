@@ -11,6 +11,7 @@
 package com.redhat.devtools.lsp4ij.dap.settings.ui;
 
 import com.google.gson.JsonParseException;
+import com.intellij.openapi.editor.event.DocumentListener;
 import com.intellij.openapi.fileChooser.FileChooserDescriptor;
 import com.intellij.openapi.fileChooser.FileChooserDescriptorFactory;
 import com.intellij.openapi.project.Project;
@@ -100,9 +101,10 @@ public final class DebugSessionPanel {
             "https://github.com/redhat-developer/lsp4ij/blob/main/docs/dap/UserGuide.md#predefined-configurations";
 
     // The width of the address and of the port of an attach in a run configuration, where they are often empty, and show
-    // the values of the debug adapter. Both take a reference, as ${connect.host} and ${connect.port} for Python -
-    // Debugpy, whose 15 characters 16 columns show whole in any font: a column is as wide as an "m", which none of them
-    // is wider than. The port is as wide as the address, so its row, with its shorter preview, doesn't widen the page
+    // the values of the debug adapter. Both take a reference, as $connect.host and $connect.port for Python - Debugpy,
+    // or ${connect.port} with braces, whose 15 characters 16 columns show whole in any font: a column is as wide as an
+    // "m", which none of them is wider than. The port is as wide as the address, so its row, with its shorter preview,
+    // doesn't widen the page
     private static final int ATTACH_FIELD_COLUMNS = 16;
 
     private final @NotNull Project project;
@@ -133,6 +135,10 @@ public final class DebugSessionPanel {
     // REFER: the debug adapter which the run configuration refers to, or null if it refers to none, or to one which
     // isn't found: the default debug configurations then stand in for it, as when it runs
     private @Nullable DebugAdapterServerDefinition debugAdapter;
+    // REFER: the address and the port of an attach of the debug adapter, which the run uses while the fields are empty,
+    // and which their placeholders show
+    private @NotNull String debugAdapterAttachAddress = "";
+    private @NotNull String debugAdapterAttachPort = "";
     // REFER: set while the panel changes a drop-down itself, which isn't then a choice of the user
     private boolean updating;
     // REFER: told of a change which the watcher of the run configuration editor doesn't see, as a click on a link
@@ -187,12 +193,12 @@ public final class DebugSessionPanel {
         // it shows next to it: a literal value would only be repeated there (#2560). Empty, in a run configuration, it
         // takes the one of the debug adapter, which its placeholder shows
         attachAddressPreview = new AttachFieldAndPreviewLabel(attachAddressField, field -> {
-            String address = getAttachValue(field);
+            String address = getAttachValue(field, debugAdapterAttachAddress);
             return LaunchUtils.getParameterKey(address) == null ? ""
                     : LaunchUtils.resolveAttachAddress(address, getAttachParametersForPreview());
         });
         attachPortPreview = new AttachFieldAndPreviewLabel(attachPortField, field -> {
-            String port = getAttachValue(field);
+            String port = getAttachValue(field, debugAdapterAttachPort);
             if (LaunchUtils.getParameterKey(port) == null) {
                 return "";
             }
@@ -289,7 +295,7 @@ public final class DebugSessionPanel {
                 DAPBundle.message("dap.settings.editor.configuration.attach.use"),
                 DAPBundle.message(getNoneHintKey(DebugMode.ATTACH), PREDEFINED_CONFIGURATIONS_URL),
                 DAPBundle.message("dap.settings.editor.configuration.attach.parameters.field"));
-        card.parameters.addDocumentListener(new com.intellij.openapi.editor.event.DocumentListener() {
+        card.parameters.addDocumentListener(new DocumentListener() {
             @Override
             public void documentChanged(com.intellij.openapi.editor.event.@NotNull DocumentEvent event) {
                 attachAddressPreview.updatePreview();
@@ -301,8 +307,9 @@ public final class DebugSessionPanel {
 
     /**
      * Returns the key of the hint of a debug adapter which has no predefined configurations for the given debug mode.
-     * The settings ask for the DAP parameters, which they edit. A run configuration shows them read only: it uses the
-     * default ones, unless Edit DAP parameters gives it its own copy.
+     * The settings say what a run configuration uses then, as they don't keep the DAP parameters which are edited there
+     * (#2558). A run configuration shows them read only: it uses the default ones, unless Edit DAP parameters gives it
+     * its own copy.
      */
     private @NotNull String getNoneHintKey(@NotNull DebugMode debugMode) {
         if (mode == Mode.REFER) {
@@ -316,37 +323,11 @@ public final class DebugSessionPanel {
     }
 
     /**
-     * Adds the drop-down of the predefined configurations of the debug adapter for one debug mode, with its label above
-     * it, which are shown only while it has some. Otherwise the given hint says that the debug adapter has none for that
-     * mode, with a link to how to provide them, as for a user-defined debug adapter created without a template, whose
-     * drop-down was empty (#2567).
-     */
-    private static void addConfigurationChoice(@NotNull FormBuilder card,
-                                               @NotNull String label,
-                                               @NotNull String hint,
-                                               @NotNull ComboBox<LaunchConfiguration> combo) {
-        var comboLabel = new JBLabel(label);
-        comboLabel.setLabelFor(combo);
-        card.addLabeledComponent(comboLabel, combo, true);
-        JComponent none = DescriptionPanel.create(hint);
-        card.addComponent(none);
-        Runnable update = () -> {
-            boolean hasConfigurations = combo.getModel().getSize() > 0;
-            comboLabel.setVisible(hasConfigurations);
-            combo.setVisible(hasConfigurations);
-            none.setVisible(!hasConfigurations);
-        };
-        // The configurations of a debug adapter replace the model of the drop-down
-        combo.addPropertyChangeListener("model", e -> update.run());
-        update.run();
-    }
-
-    /**
      * Returns the address or the port of an attach which the given field gives: its text, and while it is empty the
-     * value of the debug adapter which its placeholder shows, in a run configuration, which the run then uses.
+     * given value of the debug adapter, in a run configuration, which the run then uses.
      */
-    private static @NotNull String getAttachValue(@NotNull JBTextField field) {
-        return StringUtils.isBlank(field.getText()) ? field.getEmptyText().getText() : field.getText();
+    private static @NotNull String getAttachValue(@NotNull JBTextField field, @NotNull String debugAdapterValue) {
+        return StringUtils.isBlank(field.getText()) ? debugAdapterValue : field.getText();
     }
 
     /**
@@ -370,6 +351,7 @@ public final class DebugSessionPanel {
      * @param launchConfigurations the debug configurations, or null to keep the shown ones.
      */
     public void refreshLaunchConfigurations(@Nullable List<LaunchConfiguration> launchConfigurations) {
+        requireMode(Mode.EDIT);
         this.launchConfigurations = launchConfigurations;
         if (launchConfigurations != null) {
             List<LaunchConfiguration> launches = launchConfigurations
@@ -399,6 +381,7 @@ public final class DebugSessionPanel {
      * Shows the default debug configurations, for a debug adapter which isn't created yet ({@link Mode#EDIT}).
      */
     public void setDefaultLaunchConfigurations() {
+        requireMode(Mode.EDIT);
         launch.combo.setModel(new DefaultComboBoxModel<>(DEFAULT_LAUNCH_CONFIGURATION_ARRAY));
         setLaunchConfiguration(DEFAULT_LAUNCH_CONFIGURATION_ARRAY[0].getContent());
         attach.combo.setModel(new DefaultComboBoxModel<>(DEFAULT_ATTACH_CONFIGURATION_ARRAY));
@@ -406,6 +389,7 @@ public final class DebugSessionPanel {
     }
 
     public @Nullable List<LaunchConfiguration> getLaunchConfigurations() {
+        requireMode(Mode.EDIT);
         return launchConfigurations;
     }
 
@@ -418,14 +402,16 @@ public final class DebugSessionPanel {
      *                     found.
      */
     public void setDebugAdapter(@Nullable DebugAdapterServerDefinition debugAdapter) {
+        requireMode(Mode.REFER);
         this.debugAdapter = debugAdapter;
         launch.showPredefinedConfigurations();
         attach.showPredefinedConfigurations();
         var userDefined = debugAdapter instanceof UserDefinedDebugAdapterServerDefinition server ? server : null;
-        attachAddressField.getEmptyText().setText(userDefined != null
-                ? Objects.requireNonNullElse(userDefined.getAttachAddress(), "") : "");
-        attachPortField.getEmptyText().setText(userDefined != null
-                ? Objects.requireNonNullElse(userDefined.getAttachPort(), "") : "");
+        debugAdapterAttachAddress = userDefined != null
+                ? Objects.requireNonNullElse(userDefined.getAttachAddress(), "") : "";
+        debugAdapterAttachPort = userDefined != null ? Objects.requireNonNullElse(userDefined.getAttachPort(), "") : "";
+        attachAddressField.getEmptyText().setText(debugAdapterAttachAddress);
+        attachPortField.getEmptyText().setText(debugAdapterAttachPort);
         attachAddressField.repaint();
         attachPortField.repaint();
         attachAddressPreview.updatePreview();
@@ -440,6 +426,7 @@ public final class DebugSessionPanel {
      * shown as it is stored.
      */
     public void selectDebugModeOfDebugAdapter() {
+        requireMode(Mode.REFER);
         boolean launches = !getPredefinedConfigurations(debugAdapter, DebugMode.LAUNCH).isEmpty();
         boolean attaches = !getPredefinedConfigurations(debugAdapter, DebugMode.ATTACH).isEmpty();
         if (launches != attaches) {
@@ -455,6 +442,7 @@ public final class DebugSessionPanel {
      * @param configurationId the id, or a blank one for the first debug configuration of the debug mode.
      */
     public void setConfigurationId(@NotNull DebugMode debugMode, @Nullable String configurationId) {
+        requireMode(Mode.REFER);
         var card = getCard(debugMode);
         card.configurationId = Objects.requireNonNullElse(configurationId, "");
         card.selectConfiguration();
@@ -469,6 +457,7 @@ public final class DebugSessionPanel {
      * @return the id, or a blank one for the first debug configuration of the debug mode.
      */
     public @NotNull String getConfigurationId(@NotNull DebugMode debugMode) {
+        requireMode(Mode.REFER);
         return getCard(debugMode).configurationId;
     }
 
@@ -480,6 +469,7 @@ public final class DebugSessionPanel {
      * @param ownParameters the own DAP parameters, or a blank value for none.
      */
     public void setOwnParameters(@NotNull DebugMode debugMode, @Nullable String ownParameters) {
+        requireMode(Mode.REFER);
         var card = getCard(debugMode);
         card.own = StringUtils.isNotBlank(ownParameters);
         if (card.own) {
@@ -497,6 +487,7 @@ public final class DebugSessionPanel {
      * configuration.
      */
     public @NotNull String getOwnParameters(@NotNull DebugMode debugMode) {
+        requireMode(Mode.REFER);
         var card = getCard(debugMode);
         return card.own ? card.parameters.getText() : "";
     }
@@ -508,11 +499,24 @@ public final class DebugSessionPanel {
      * @param changeListener the listener.
      */
     public void setChangeListener(@NotNull Runnable changeListener) {
+        requireMode(Mode.REFER);
         this.changeListener = changeListener;
     }
 
     private @NotNull ParametersCard getCard(@NotNull DebugMode debugMode) {
         return debugMode == DebugMode.ATTACH ? attach : launch;
+    }
+
+    /**
+     * Checks that the panel is in the given mode, as a method which only that mode has needs: in a run configuration,
+     * the JSON shown is the one of its debug configuration, with its variables filled in, which must never be stored as
+     * the DAP parameters of the debug adapter, and the settings have no debug configuration to refer to.
+     */
+    private void requireMode(@NotNull Mode expected) {
+        if (mode != expected) {
+            throw new IllegalStateException("Only in the " + expected + " mode of the panel, which is in the " + mode
+                    + " mode");
+        }
     }
 
     /**
@@ -539,9 +543,9 @@ public final class DebugSessionPanel {
     }
 
     /**
-     * Returns the debug configurations of the given debug mode which the given debug adapter predefines. Without any,
-     * the default debug configuration of the debug mode stands in for them, which it doesn't predefine: the hint then
-     * says how to provide some (#2567).
+     * Returns the debug configurations of the given debug mode which the given debug adapter predefines, without the
+     * default ones. Without any, it returns none: the run then uses the default debug configuration of the debug mode,
+     * and the hint says how to provide some (#2567).
      */
     private static @NotNull List<LaunchConfiguration> getPredefinedConfigurations(
             @Nullable DebugAdapterServerDefinition debugAdapter,
@@ -658,34 +662,42 @@ public final class DebugSessionPanel {
     }
 
     public String getLaunchConfigurationId() {
+        requireMode(Mode.EDIT);
         return getSelectedConfigurationId(launch.combo);
     }
 
     public void setLaunchConfigurationId(@Nullable String launchConfigurationId) {
+        requireMode(Mode.EDIT);
         selectLaunchConfigurationById(launchConfigurationId, launch.combo);
     }
 
     public String getLaunchConfiguration() {
+        requireMode(Mode.EDIT);
         return launch.parameters.getText();
     }
 
     public void setLaunchConfiguration(@Nullable String launchConfiguration) {
+        requireMode(Mode.EDIT);
         launch.setParameters(launchConfiguration);
     }
 
     public String getAttachConfigurationId() {
+        requireMode(Mode.EDIT);
         return getSelectedConfigurationId(attach.combo);
     }
 
     public void setAttachConfigurationId(@Nullable String attachConfigurationId) {
+        requireMode(Mode.EDIT);
         selectLaunchConfigurationById(attachConfigurationId, attach.combo);
     }
 
     public String getAttachConfiguration() {
+        requireMode(Mode.EDIT);
         return attach.parameters.getText();
     }
 
     public void setAttachConfiguration(@Nullable String attachConfiguration) {
+        requireMode(Mode.EDIT);
         attach.setParameters(attachConfiguration);
     }
 
@@ -755,6 +767,11 @@ public final class DebugSessionPanel {
 
         private final @NotNull DebugMode debugMode;
         private final @NotNull ComboBox<LaunchConfiguration> combo = createLaunchCombo();
+        private final @NotNull JBLabel comboLabel;
+        // Says that the debug adapter has no predefined debug configurations of the debug mode
+        private final @NotNull JComponent noneHint;
+        // REFER: says that the run configuration has no debug adapter, or one which isn't found
+        private final @Nullable JComponent noDebugAdapterHint;
         private final @NotNull SchemaBackedJsonTextField parameters = new SchemaBackedJsonTextField(project);
         // REFER: says that the DAP parameters are those of the debug configuration, with the link which copies them
         private final @Nullable JComponent referred;
@@ -786,7 +803,24 @@ public final class DebugSessionPanel {
                     setParameters(selected.getContent());
                 });
             }
-            addConfigurationChoice(card, useLabel, noneHint, combo);
+            // The drop-down of the predefined configurations of the debug adapter for the debug mode, with its label
+            // above it, which are shown only while it has some. Otherwise a hint says that the debug adapter has none for
+            // that mode, with a link to how to provide them, as for a user-defined debug adapter created without a
+            // template, whose drop-down was empty (#2567), or, in a run configuration, that it has no debug adapter
+            comboLabel = new JBLabel(useLabel);
+            comboLabel.setLabelFor(combo);
+            card.addLabeledComponent(comboLabel, combo, true);
+            this.noneHint = DescriptionPanel.create(noneHint);
+            card.addComponent(this.noneHint);
+            noDebugAdapterHint = mode == Mode.REFER
+                    ? DescriptionPanel.create(DAPBundle.message("dap.settings.editor.configuration.none.noDebugAdapter"))
+                    : null;
+            if (noDebugAdapterHint != null) {
+                card.addComponent(noDebugAdapterHint);
+            }
+            // The configurations of a debug adapter replace the model of the drop-down
+            combo.addPropertyChangeListener("model", e -> updateConfigurationChoice());
+            updateConfigurationChoice();
             card.addLabeledComponentFillVertically(parametersLabel, parameters);
             if (mode == Mode.REFER) {
                 referred = createParametersSource("dap.settings.editor.configuration.parameters.referred",
@@ -796,7 +830,7 @@ public final class DebugSessionPanel {
                 card.addComponent(referred);
                 card.addComponent(ownCopy);
                 // The watcher of the run configuration editor doesn't see the edits of the JSON of an own copy
-                parameters.addDocumentListener(new com.intellij.openapi.editor.event.DocumentListener() {
+                parameters.addDocumentListener(new DocumentListener() {
                     @Override
                     public void documentChanged(com.intellij.openapi.editor.event.@NotNull DocumentEvent event) {
                         if (own) {
@@ -808,6 +842,22 @@ public final class DebugSessionPanel {
             } else {
                 referred = null;
                 ownCopy = null;
+            }
+        }
+
+        /**
+         * Shows the drop-down of the predefined debug configurations while the debug adapter has some, and otherwise the
+         * hint which says why there are none: the debug adapter has none of the debug mode, or, in a run configuration,
+         * there is no debug adapter, or it isn't found, which the default debug configurations then stand in for.
+         */
+        private void updateConfigurationChoice() {
+            boolean hasConfigurations = combo.getModel().getSize() > 0;
+            boolean noDebugAdapter = noDebugAdapterHint != null && debugAdapter == null;
+            comboLabel.setVisible(hasConfigurations);
+            combo.setVisible(hasConfigurations);
+            noneHint.setVisible(!hasConfigurations && !noDebugAdapter);
+            if (noDebugAdapterHint != null) {
+                noDebugAdapterHint.setVisible(!hasConfigurations && noDebugAdapter);
             }
         }
 

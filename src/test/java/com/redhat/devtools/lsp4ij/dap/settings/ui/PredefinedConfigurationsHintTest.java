@@ -48,12 +48,15 @@ public class PredefinedConfigurationsHintTest extends BasePlatformTestCase {
         assertEquals(List.of(true, true), hintsShown());
     }
 
-    public void testTheHintOfTheSettingsAsksForTheDapParameters() {
-        // The settings edit them, while a run configuration shows them read only, and has a hint of its own
+    public void testTheHintOfTheSettingsSaysWhatARunConfigurationUses() {
+        // A run configuration shows them read only, and has a hint of its own
         panel.refreshLaunchConfigurations(List.of());
 
-        assertTrue(shownIn(card("dap.settings.editor.configuration.launch.use"), "enter the DAP parameters below"));
-        assertTrue(shownIn(card("dap.settings.editor.configuration.attach.use"), "enter the DAP parameters below"));
+        // The settings don't keep the DAP parameters which are edited there (#2558)
+        assertTrue(shownIn(card("dap.settings.editor.configuration.launch.use"),
+                "a run configuration uses the default DAP parameters, or its own with Edit DAP parameters"));
+        assertTrue(shownIn(card("dap.settings.editor.configuration.attach.use"),
+                "a run configuration uses the default DAP parameters, or its own with Edit DAP parameters"));
     }
 
     public void testADebugAdapterWithConfigurationsShowsTheDropDowns() {

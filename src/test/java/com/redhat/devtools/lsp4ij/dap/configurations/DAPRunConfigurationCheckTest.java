@@ -231,6 +231,27 @@ public class DAPRunConfigurationCheckTest extends LightPlatformTestCase {
         assertError(DAPBundle.message("dap.settings.editor.configuration.server.none"), configuration);
     }
 
+    public void testAnAttachWhichStartsNoDebugAdapterNeedsNoneOrACommand() throws RuntimeConfigurationException {
+        // As LSP4IJ 0.30 stored one which connects to a debug server which runs, without a debug adapter
+        var configuration = create();
+        configuration.setServerId(UserDefinedDebugAdapterServerDefinition.NONE.getId());
+        configuration.setDebugMode(DebugMode.ATTACH);
+        configuration.setAttachStartServer(false);
+        configuration.setAttachPort("12345");
+
+        configuration.checkConfiguration();
+
+        // Its port is checked all the same
+        configuration.setAttachPort("port");
+        assertError(DAPBundle.message("dap.settings.editor.configuration.attach.port.notNumber", "port"),
+                configuration);
+
+        // One which starts the debug adapter needs one, or a command
+        configuration.setAttachPort("12345");
+        configuration.setAttachStartServer(true);
+        assertError(DAPBundle.message("dap.settings.editor.configuration.server.none"), configuration);
+    }
+
     public void testADebugAdapterWhichIsNotFoundIsAnError() {
         var configuration = create();
         configuration.setServerId("a-debug-adapter-which-was-removed");

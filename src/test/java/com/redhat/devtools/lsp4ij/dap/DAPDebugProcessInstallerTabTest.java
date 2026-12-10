@@ -113,8 +113,8 @@ public class DAPDebugProcessInstallerTabTest extends LightPlatformTestCase {
         assertEquals("dlv dap", context.getProperty("server.command"));
         assertEquals("dlv dap --log", server.getCommandLine());
         assertEquals("dlv dap --log", runConfiguration.resolveCommand());
-        assertFalse("the run configuration doesn't copy the command of its debug adapter",
-                runConfiguration.getOwnDebugAdapterFields().contains(DAPRunConfigurationOptions.DebugAdapterField.COMMAND));
+        assertEquals("the run configuration doesn't copy the command of its debug adapter", "",
+                runConfiguration.getOwnCommand());
     }
 
     public void testWithoutAUserDefinedDebugAdapterConfigureServerUpdatesTheRunConfiguration() throws Exception {

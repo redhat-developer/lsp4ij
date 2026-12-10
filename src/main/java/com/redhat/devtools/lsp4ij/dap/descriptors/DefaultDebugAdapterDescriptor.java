@@ -27,11 +27,11 @@ import com.intellij.openapi.vfs.VirtualFile;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.dap.DebugMode;
 import com.redhat.devtools.lsp4ij.dap.client.LaunchUtils;
-import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfiguration;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfigurationOptions;
 import com.redhat.devtools.lsp4ij.dap.configurations.options.EnvironmentVariablesDataConfigurable;
 import com.redhat.devtools.lsp4ij.dap.configurations.options.FileOptionConfigurable;
 import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
+import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
@@ -95,6 +95,12 @@ public class DefaultDebugAdapterDescriptor extends DebugAdapterDescriptor {
                     dapOptions.getResolvedFile(project), project);
             // The command of the run configuration, else the current one of its debug adapter
             String command = dapOptions.resolveCommand();
+            if (StringUtils.isBlank(command) && dapOptions.getDebugAdapterServer() instanceof
+                    UserDefinedDebugAdapterServerDefinition server) {
+                // Its command is entered in the settings of the debug adapter, which the run configuration doesn't show
+                throw new ExecutionException(DAPBundle.message("dap.settings.editor.configuration.server.noCommand",
+                        server.getDisplayName()));
+            }
 
             // Environment variables: those of the run configuration, else those of its debug adapter
             Map<String, String> userEnvironmentVariables = new HashMap<>();
@@ -120,12 +126,9 @@ public class DefaultDebugAdapterDescriptor extends DebugAdapterDescriptor {
     }
 
     protected @Nullable EnvironmentVariablesData getEnvData() {
-        var runProfile = environment.getRunProfile();
-        if (runProfile instanceof DAPRunConfiguration runConfiguration) {
-            // Those of the run configuration, else those of its debug adapter
-            return runConfiguration.resolveEnvData();
-        }
-        if (runProfile instanceof EnvironmentVariablesDataConfigurable runConfiguration) {
+        // Through the getter, which a run configuration of a plugin may override: the one of a DAP run configuration
+        // gives its own ones, else those of its debug adapter
+        if (environment.getRunProfile() instanceof EnvironmentVariablesDataConfigurable runConfiguration) {
             return runConfiguration.getEnvData();
         }
         return null;
@@ -270,6 +273,15 @@ public class DefaultDebugAdapterDescriptor extends DebugAdapterDescriptor {
     public boolean isDebuggableFile(
             @NotNull VirtualFile file,
             @NotNull Project project) {
+        if (options instanceof DAPRunConfigurationOptions dapOptions && !dapOptions.getOwnServerMappings().isEmpty()
+                && !dapOptions.isCopyOfDebugAdapter()
+                && getServerDefinition() instanceof UserDefinedDebugAdapterServerDefinition) {
+            // The run configuration's own mappings override those of its user-defined debug adapter. Those of a copy
+            // which an older LSP4IJ stored add to them, as they did, and so do those which a run configuration has over
+            // a debug adapter of a plugin, as a preset of the plugin sets them, as before 0.31.0
+            return dapOptions.isDebuggableFile(file, project);
+        }
+
         if (getServerDefinition() != null
                 && super.isDebuggableFile(file, project)) {
             return true;

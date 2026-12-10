@@ -17,6 +17,7 @@ import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.components.PersistentStateComponent;
 import com.intellij.openapi.components.State;
 import com.intellij.openapi.components.Storage;
+import com.intellij.openapi.diagnostic.ControlFlowException;
 import com.intellij.util.containers.ContainerUtil;
 import com.intellij.util.xmlb.annotations.Tag;
 import com.intellij.util.xmlb.annotations.XCollection;
@@ -26,6 +27,8 @@ import org.eclipse.lsp4j.debug.ExceptionBreakpointsFilter;
 import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.*;
 
@@ -37,6 +40,8 @@ import java.util.*;
         storages = @Storage("DebugAdapterServerSettings.xml")
 )
 public class UserDefinedDebugAdapterServerSettings implements PersistentStateComponent<UserDefinedDebugAdapterServerSettings.MyState> {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(UserDefinedDebugAdapterServerSettings.class);
 
     private final List<Runnable> myChangeHandlers = ContainerUtil.createConcurrentList();
     private volatile MyState myState = new MyState();
@@ -131,11 +136,20 @@ public class UserDefinedDebugAdapterServerSettings implements PersistentStateCom
     }
 
     /**
-     * Notifies all registered change handlers when the state changed
+     * Notifies all registered change handlers when the state changed. A handler which fails is logged, and doesn't keep
+     * the others, or the caller which changed the settings, from going on: the settings are changed already, as a
+     * debug adapter which {@code DebugAdapterManager} adds, which its listeners must then be told about.
      */
     private void fireStateChanged() {
         for (Runnable handler : myChangeHandlers) {
-            handler.run();
+            try {
+                handler.run();
+            } catch (RuntimeException e) {
+                if (e instanceof ControlFlowException) {
+                    throw e;
+                }
+                LOGGER.error("Error while notifying a change of the debug adapter server settings", e);
+            }
         }
     }
 

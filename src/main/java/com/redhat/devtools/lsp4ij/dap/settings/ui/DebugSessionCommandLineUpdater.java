@@ -42,8 +42,6 @@ public class DebugSessionCommandLineUpdater extends UICommandLineUpdater {
     @Override
     public void setCommandLine(String commandLine) {
         super.setCommandLine(commandLine);
-        if (dapState.hasOwnCommandLine()) {
-            dapState.setCommandLine(commandLine);
-        }
+        dapState.updateOwnCommandLine(commandLine);
     }
 }

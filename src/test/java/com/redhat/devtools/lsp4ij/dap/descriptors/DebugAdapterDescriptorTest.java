@@ -213,6 +213,9 @@ public class DebugAdapterDescriptorTest {
                 return server;
             }
         };
+        // As a new run configuration, rather than options as an older LSP4IJ stored them, which the platform reads into
+        // new ones
+        options.setRefersToDebugAdapter();
         server.setConnectTimeout(2000);
 
         Assert.assertEquals(Integer.valueOf(2000),

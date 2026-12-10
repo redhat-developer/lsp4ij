@@ -43,7 +43,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.stream.Stream;
 
@@ -64,8 +63,11 @@ public class DebugAdapterManager implements DebuggableFile {
     }
 
     // Read from any thread, as by the run configurations which refer to a debug adapter, while the settings and the
-    // migration of the run configurations change it on the EDT
-    private final Map<String, DebugAdapterServerDefinition> serverDefinitions = new ConcurrentHashMap<>();
+    // migration of the run configurations change it on the EDT. In the order in which the debug adapters were added:
+    // Debug from a file uses the first one whose mappings match the file, which one added later, as a debug adapter
+    // which the migration creates from another one, doesn't take over
+    private final Map<String, DebugAdapterServerDefinition> serverDefinitions =
+            Collections.synchronizedMap(new LinkedHashMap<>());
 
     private final Collection<DebugAdapterServerListener> listeners = new CopyOnWriteArrayList<>();
 
@@ -170,18 +172,19 @@ public class DebugAdapterManager implements DebuggableFile {
      */
     @Nullable
     public DebugAdapterServerDefinition getDebugAdapterServerById(@NotNull String serverId) {
-        // The map takes no null key, which a caller may still give
-        //noinspection ConstantValue
-        return serverId != null ? serverDefinitions.get(serverId) : null;
+        return serverDefinitions.get(serverId);
     }
 
     /**
-     * Retrieves all the registered Debug Adapter Servers.
+     * Retrieves all the registered Debug Adapter Servers, in the order in which they were added.
      *
      * @return a collection of all registered Debug Adapter Servers
      */
     public Collection<DebugAdapterServerDefinition> getDebugAdapterServers() {
-        return Collections.unmodifiableCollection(serverDefinitions.values());
+        // A copy taken under the lock of the map, whose views can't be iterated while another thread changes it
+        synchronized (serverDefinitions) {
+            return List.copyOf(serverDefinitions.values());
+        }
     }
 
     public record UpdateDebugAdapterServerRequest(
@@ -352,7 +355,7 @@ public class DebugAdapterManager implements DebuggableFile {
     private DebugAdapterServerDefinition findDebugAdapterServerFor(@NotNull VirtualFile file,
                                                                    @Nullable XBreakpointType breakpointType,
                                                                    @NotNull Project project) {
-        for (var serverDefinition : serverDefinitions.values()) {
+        for (var serverDefinition : getDebugAdapterServers()) {
             var factory = serverDefinition.getFactory();
             if (factory.isDebuggableFile(file, project) && (breakpointType == null || factory.supportsBreakpointType(breakpointType))) {
                 return serverDefinition;
@@ -400,7 +403,7 @@ public class DebugAdapterManager implements DebuggableFile {
     @Nullable
     private DebugAdapterServerDefinition findDebugAdapterServerFor(@NotNull VirtualFile file,
                                                                    @NotNull Project project) {
-        for (var serverDefinition : serverDefinitions.values()) {
+        for (var serverDefinition : getDebugAdapterServers()) {
             var factory = serverDefinition.getFactory();
             if (factory.isDebuggableFile(file, project)) {
                 return serverDefinition;

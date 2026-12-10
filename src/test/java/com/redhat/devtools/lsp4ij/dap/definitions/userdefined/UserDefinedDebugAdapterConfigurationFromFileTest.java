@@ -168,7 +168,10 @@ public class UserDefinedDebugAdapterConfigurationFromFileTest extends HeavyPlatf
         Set<String> options = stored.getChildren("option").stream()
                 .map(option -> option.getAttributeValue("name"))
                 .collect(Collectors.toSet());
-        assertEquals(Set.of("serverId", "file", "launchConfigurationId", "attachConfigurationId"), options);
+        // The name of the debug adapter names it if it is removed later, and isn't an own value of its name
+        assertEquals(Set.of("referenceFormat", "serverId", "lastKnownServerName", "file", "launchConfigurationId",
+                        "attachConfigurationId"),
+                options);
         var envs = stored.getChild("envs");
         assertTrue("no environment variables", envs == null || envs.getChildren().isEmpty());
         assertEmpty(configuration.getOwnDebugAdapterFields());
