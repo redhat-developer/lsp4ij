@@ -88,10 +88,24 @@ public final class TestForkSandbox implements LauncherInterceptor {
      */
     private static final class SlotOfThisJvm {
 
-        private static final @Nullable FileLock LOCK = take();
+        private static final @Nullable FileLock LOCK = takeOrSayWhyNot();
 
         static @Nullable FileLock lock() {
             return LOCK;
+        }
+
+        /**
+         * Takes the slot, or writes why it can't before it throws: the build says only that JUnit could not create the
+         * interceptor, and why only with --stacktrace.
+         */
+        private static @Nullable FileLock takeOrSayWhyNot() {
+            try {
+                return take();
+            } catch (RuntimeException e) {
+                writeToTheStandardError("LSP4IJ test JVM " + ProcessHandle.current().pid() + " takes no sandbox slot: " + e
+                        + (e.getCause() != null ? ", caused by " + e.getCause() : ""));
+                throw e;
+            }
         }
 
         private static @Nullable FileLock take() {
@@ -164,7 +178,8 @@ public final class TestForkSandbox implements LauncherInterceptor {
             String value = System.getProperty(property);
             if (value == null) {
                 throw new IllegalStateException(FORKS_PROPERTY + " is set, but not " + property +
-                        ", from which each fork would get a directory of its own");
+                        ", from which each fork would get a directory of its own: the IntelliJ Platform Gradle Plugin " +
+                        "sets it only when the directory exists");
             }
             return value;
         }
