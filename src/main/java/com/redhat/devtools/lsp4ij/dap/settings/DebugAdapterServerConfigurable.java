@@ -95,6 +95,17 @@ public class DebugAdapterServerConfigurable extends NamedConfigurable<DebugAdapt
         myView.reset();
     }
 
+    /**
+     * Shows the command of the user-defined debug adapter in the Command field, as an installer which ran from the
+     * Installer tab has set it, and leaves the other fields as they are, with the edits which aren't applied yet: a full
+     * {@link #reset()} would discard them, as the installer JSON that just ran (#2570).
+     */
+    public void resetCommandLine() {
+        if (myView != null && serverDefinition instanceof UserDefinedDebugAdapterServerDefinition userDefinedServer) {
+            myView.setCommandLine(userDefinedServer.getCommandLine());
+        }
+    }
+
     @Override
     public void disposeUIResources() {
         if (myView != null) Disposer.dispose(myView);
