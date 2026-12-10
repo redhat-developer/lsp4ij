@@ -23,6 +23,7 @@ The API is experimental (`@ApiStatus.Experimental`) and can still change.
 * [Manage your own type of breakpoints](#manage-your-own-type-of-breakpoints)
 * [Customize variables and expressions](#customize-variables-and-expressions)
 * [Customize the DAP client](#customize-the-dap-client)
+* [Screenshots of the documentation](#screenshots-of-the-documentation)
 
 # Before you start
 
@@ -100,7 +101,8 @@ Path dapServerPath = ((PluginAwareClassLoader) TypeScriptDebugAdapterDescriptor.
 Configuring manually [VSCode JS Debug DAP server](./user-defined-dap/vscode-js-debug.md) can be boring:
 
  * you need to download `js-debug-dap-v*.tar.gz` and unzip it, unless the installer of the template does it, and
-   update the path of the DAP server in the command if you put it elsewhere than `$USER_HOME$/.lsp4ij/dap/vscode-js-debug`.
+   update the path of the DAP server in the command of the debug adapter, in the settings, if you put it elsewhere than
+   `$USER_HOME$/.lsp4ij/dap/vscode-js-debug`.
  * the UI configuration is little complex.
 
 ![DAP generic interface server](./images/developer-guide/DAP_generic_interface_server.png)
@@ -283,20 +285,25 @@ public boolean isDebuggableFile(@NotNull VirtualFile file, @NotNull Project proj
 ```
 
 **Run** and **Debug** in the editor's context menu create a generic DAP Run/Debug configuration, which the factory's
-`prepareConfiguration(RunConfiguration, VirtualFile, Project)` fills with the file and the DAP server. Override it to
-fill it otherwise, or return `false` to create none, for example when your DAP server only attaches. When a saved
+`prepareConfiguration(RunConfiguration, VirtualFile, Project)` fills with the file and the id of the DAP server. Override
+it to fill it otherwise, or return `false` to create none, for example when your DAP server only attaches. When a saved
 generic DAP Run/Debug configuration already runs that file, the context menu copies it instead, and does not ask the
 factory.
 
 ### Test your debugAdapterServer
 
-At this step, you can test your `TypeScriptDebugAdapterDescriptorFactory` with the generic Debug Adapter Protocol runconfiguration.
-You should see TypeScript in the existing server,
+At this step, you can test your `TypeScriptDebugAdapterDescriptorFactory` with the generic Debug Adapter Protocol run
+configuration. You should see TypeScript in its `Debug adapter`:
 
 ![DAP generic interface server](./images/developer-guide/DAP_test_step1.png)
 
-Select it, select the TypeScript file that you wish to run in the Configuration tab and run the configuration.
-It should start your DAP server and execute the TypeScript file.
+Select it, select the TypeScript file that you wish to run in its `File` and run the configuration.
+It should start your DAP server and execute the TypeScript file. The run configuration shows the DAP parameters of
+LSP4IJ's default launch configuration, since the factory doesn't override `getLaunchConfigurations()`: your
+descriptor's `getDapParameters()` gives those which the client sends. It also shows the hint that the debug adapter has
+no predefined launch configurations, whose link is about the templates of user-defined debug adapters. To offer debug
+configurations of your own in `Use the launch configuration:` and `Use the attach configuration:`, override
+`getLaunchConfigurations()` in your factory.
 
 # Starting the DAP server
 
@@ -325,8 +332,9 @@ The client connects when `getServerReadyConfig(DebugMode)` says that the server 
 | `new ServerReadyConfig(String address, int port)` | to the given address and port: for an attach at once, and for a launch when a socket to the port opens. |
 
 By default, `getServerReadyConfig` returns the address and the port of an attach configuration (see
-[Launch and attach](#launch-and-attach)), follows the wait strategy of the generic DAP Run/Debug configuration, or
-waits 500 milliseconds.
+[Launch and attach](#launch-and-attach)). For the generic DAP Run/Debug configuration, it follows the wait which the
+configuration has of its own, and otherwise the one of its user-defined DAP server: with the DAP server of a plugin and
+no wait of its own, the client connects at once. For the options of other configurations, it waits 500 milliseconds.
 
 ## Transport
 
@@ -458,6 +466,79 @@ For a launch, extend `DAPRunConfigurationBase<T>` with options that extend `DAPR
   interfaces, as `TypeScriptDebugAdapterDescriptor` does, works with the generic configuration and with yours.
 * `getConfigurationEditor()` returns your `SettingsEditor`. By default it returns the factory's
   `getConfigurationEditor(Project)`, which is the generic editor.
+
+## The generic DAP Run/Debug configuration
+
+Since LSP4IJ 0.31.0, a generic DAP Run/Debug configuration (`DAPRunConfiguration`) refers to its DAP server by its id,
+`getServerId()`, and to a launch and an attach configuration of it by their ids, `getLaunchConfigurationId()` and
+`getAttachConfigurationId()`, instead of copying the DAP server: the user edits the DAP server in the settings, and the
+changes reach every configuration which uses it (see the [user guide](./UserGuide.md#dap-configuration-type)). For a
+plugin which creates, fills or reads such configurations, as a preset of its own, or a subclass of `DAPRunConfiguration`:
+
+* The options are the same, with the same names, so `readExternal` reads what an earlier LSP4IJ wrote. `writeExternal`
+  writes only what the configuration stores: its references, the settings of its debug session, its own values, the
+  last known name of its DAP server, which isn't an own value, and the option `referenceFormat`, which says that it
+  refers to its DAP server, and which an earlier LSP4IJ ignores. It never writes the values of the DAP server which the
+  getters below return. A configuration read without `referenceFormat`, as an earlier LSP4IJ or a plugin wrote it, is a
+  copy of its DAP server: it runs with its own wait also when it has none, and its own mappings add to those of the DAP
+  server, until it is converted. Without environment variables of its own, it gets those of its DAP server, which
+  `Debug` from a file in an earlier LSP4IJ didn't copy.
+* The getters of what belongs to the DAP server return the configuration's own value, if it has one, and otherwise the
+  current value of its DAP server: `getCommand`, `getDebugServerWaitStrategy`, `getConnectTimeout`,
+  `getDebugServerReadyPattern`, `getServerMappings`, `getServerName` and `getServerUrl`, of `DAPRunConfiguration` and of
+  `DAPRunConfigurationOptions`, `getEnvData` of `DAPRunConfiguration`, and `getCommandLine` of
+  `DAPRunConfigurationOptions`. Only a user-defined DAP server gives them all: with the DAP server of a plugin, only the
+  mappings and the name come from it, and the command, the URL and the environment variables are empty, and the wait is
+  `TIMEOUT` with no timeout. They are deprecated since 0.31.0: the values belong to the DAP server,
+  `DebugAdapterManager.getInstance().getDebugAdapterServerById(getServerId())`. `getServerMappings()` returns the
+  configuration's own mappings, which a change changes, as before, and else copies of those of the DAP server, in a
+  list which can't be changed: set them with `setServerMappings`. Without mappings of the DAP server either, it returns
+  the configuration's own empty list, as before.
+  `getInstallerConfiguration` and `setInstallerConfiguration` are deprecated for removal: a run doesn't run the
+  installer of a configuration when it starts, but the one of its DAP server. Only the `Installer` tab of a debug
+  session without a user-defined DAP server shows it.
+* LSP4IJ itself reads the values of a generic configuration which belong to the DAP server with internal methods, not
+  with these getters: a subclass of `DAPRunConfiguration` or of `DAPRunConfigurationOptions` which overrides one of
+  them, as `getCommand()`, no longer changes what a run uses. Set the value with its setter instead. A run still reads
+  the environment variables through `getEnvData()` of `DAPRunConfiguration`, and the DAP parameters, as the check of
+  the configuration does, through `getLaunchConfiguration()` and `getAttachConfiguration()` of
+  `DAPRunConfigurationOptions`, so that an override of them in a subclass of the options, which your factory's
+  `getOptionsClass()` returns, changes what it uses, as before.
+* A value which a preset sets with a setter, as `setCommand` or `setServerMappings`, is the configuration's own: it
+  overrides the DAP server, and the editor of the configuration says which values it overrides (see
+  [Settings of its own](./UserGuide.md#settings-of-its-own)). Its own mappings replace those of a user-defined DAP
+  server in its debug sessions, as for their breakpoints, but add to those of a DAP server of a plugin, as before
+  0.31.0, also in a configuration which 0.31.0 creates. Setting no value refers to the DAP server's value again: a blank
+  text, no mappings, `EnvironmentVariablesData.DEFAULT` for the environment variables, and `TIMEOUT`, 0 and a blank
+  pattern together for the wait, with which a configuration read without `referenceFormat` waits for nothing. LSP4IJ
+  itself no longer sets them: `DebugAdapterDescriptorFactory.prepareConfiguration` sets the id of the DAP server and its
+  last known name, instead of the server name.
+* Don't write back what a getter returns, as `setCommand(getCommand())`, `setServerMappings(getServerMappings())`,
+  `setEnvData(getEnvData())` or `setLaunchConfiguration(getLaunchConfiguration())`: the current value of the DAP server
+  would become the configuration's own value, which overrides the DAP server from then on, and which no later change of
+  the DAP server reaches. A `SettingsEditor` of your own, which your factory's `getConfigurationEditor` returns for the
+  generic configuration too, must write only what the user changed, as `DAPSettingsEditor` does.
+* `getLaunchConfiguration()` and `getAttachConfiguration()` return the configuration's own DAP parameters, if it has
+  some, and otherwise those of the debug configuration which it refers to, as they are written: `${file}` and
+  `${workspaceFolder}` are not filled in, the run fills them. Without a DAP server, they are those of LSP4IJ's default
+  debug configurations. `setLaunchConfiguration` and `setAttachConfiguration` set the configuration's own ones.
+  `getAttachAddress()` and `getAttachPort()` return the configuration's own address and port of an attach, if it has
+  them, and otherwise those of the `Configuration` tab of its user-defined DAP server. These getters aren't deprecated,
+  but they too return the DAP server's value when the configuration has none of its own, and LSP4IJ reads them with
+  internal methods as well.
+* `copyTo` copies the values as they are stored: the copy refers to the same DAP server and the same debug
+  configurations, and has the same own values, and no others.
+* `DAPSettingsEditor`, which `DebugAdapterDescriptorFactory.getConfigurationEditor` returns, keeps its class and its
+  constructor. It edits the configuration on one page, and writes only what the configuration stores, never what the
+  deprecated getters take from the DAP server, so it keeps the values which a preset sets. The constructor of
+  `DebugAdapterServerPanel` which takes `showFactoryCombo` is deprecated since 0.31.0, and ignores it, and so is its
+  `updateSelectedTab(String)`, which does nothing: the editor of a run configuration no longer uses this panel, which
+  has no drop-down of the DAP servers any more.
+* The conversion of the configurations which an earlier LSP4IJ stored with a copy of their DAP server (see
+  [Run configurations of an earlier LSP4IJ](./UserGuide.md#run-configurations-of-an-earlier-lsp4ij)) converts only
+  those of LSP4IJ's own type whose class is `DAPRunConfiguration` itself: the configurations of a plugin's own type, and
+  the subclasses of `DAPRunConfiguration`, are left as they are, and so are the values which a preset sets over a DAP
+  server of a plugin.
 
 ## Executors
 
@@ -641,3 +722,43 @@ if (selected != null) {
     List<Integer> threadIds = selected.threadIds();
 }
 ```
+
+# Screenshots of the documentation
+
+Most screenshots of the DAP guides which show the editor of a run configuration, or the page of a debug adapter in the
+`Debug Adapter Protocol` settings, are made by a test, `DAPDocScreenshotsTest`, with the debug adapters of LSP4IJ's
+templates, so that they can be made again whenever the UI changes. These are the ones which its `shots()` lists:
+
+- in `docs/dap/images`: `DAP_run_configuration.png`, `DAP_run_configuration_new.png`,
+  `DAP_run_configuration_own_parameters.png`, `DAP_run_configuration_own_values.png`, `DAP_settings_server.png`,
+  `DAP_settings_mappings.png`, `DAP_settings_configuration.png` and `DAP_settings_installer.png`;
+- in `developer-guide`: `DAP_generic_interface_server.png` and `DAP_test_step1.png`;
+- in the folder of each template page, `codelldb`, `go-delve`, `julia`, `swift-lldb`, `vscode-js-debug`,
+  `python-debugpy` and `ruby-rdbg`: `select_new_server.png`, `run_configuration.png`, `set_traces.png`,
+  `server_tab.png` (none for `ruby-rdbg`) and the screenshot of the `Mappings` tab (`file_mappings.png` or
+  `file_mappings_tab.png`);
+- `python-debugpy/attach_fields_preview.png` and `attach_fields_forced.png`, the same two of `ruby-rdbg`,
+  `vscode-js-debug/run_configuration_ts.png`, and `buildx-dockerfile/setup-05-file-selection.png` and
+  `config-01-dap-parameters.png`.
+
+The others are made by hand, and must be made again by hand when what they show changes: the whole `Settings` dialog
+(`DAP_settings.png`), the `New Debug Adapter Server` dialog (`*/select_template.png`), the types of run configurations
+(`DAP_config_type.png`), the other steps of the Docker Buildx page (`buildx-dockerfile/setup-01-create-config.png`,
+`setup-03-template-selection.png`, `setup-04-env-var.png` and `setup-06-start-debug.png`), and the screenshots of
+debug sessions, as `codelldb/installer_tab.png` or `*/traces_in_console.png`.
+
+To make the screenshots of the test, run it alone, with `--tests`, and with the environment variable
+`LSP4IJ_DOC_SCREENSHOTS` set to the images directory of the DAP guides:
+
+```bash
+LSP4IJ_DOC_SCREENSHOTS="$PWD/docs/dap/images" ./gradlew test --tests com.redhat.devtools.lsp4ij.dap.configurations.DAPDocScreenshotsTest --rerun
+```
+
+It renders them as the IDE shows them with the New UI, its Dark theme and its Inter font, at twice their size, with red
+rectangles around what the text points at, and writes each one over the PNG of the same name: look at those which
+changed before you commit them. It must run alone, as `--tests` runs it, in a test JVM where no other test ran before:
+the icons of the IDE must be set up before the application of the tests starts. Without the variable,
+`./gradlew test` renders them in memory only, with the look and feel of the tests, and checks that each one renders.
+
+To add a screenshot, add it to `shots()` in the test: the run configuration or the debug adapter which it shows, how it
+is cropped, and what its rectangles point at.

@@ -227,7 +227,7 @@ working directory, or else the root of its instance, or the directory of the pro
 isn't on disk, or a language server without a working directory whose root isn't, starts in the IDE's working
 directory, and its `start` runs there too. A language server whose working directory doesn't exist isn't checked: its
 start says that the directory doesn't exist. Its commands run in the environment of the server: the environment
-variables of the run configuration of the debug adapter, or of the language server, over those of the IDE.
+variables of the debug adapter, or of the language server, over those of the IDE.
 `${server.command}` is the command which starts the server, and `${server.command.program}` its program. Since the start
 waits for it, an [exec](#task-exec) of a `start` without a `timeout` stops after 30 seconds, and fails, and cancelling
 the check of a debug session stops its command.

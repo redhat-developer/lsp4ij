@@ -22,9 +22,12 @@ for its launch and attach parameters.
    ]}.
    ```
 
-3. Create a DAP Run/Debug configuration, and in the `Server` tab, click on `create a new server`.
+3. Create a DAP Run/Debug configuration, and next to `Debug adapter`, click on `New…`, which creates a debug adapter
+   in `Settings | Build, Execution, Deployment | Debugger | Debug Adapter Protocol` (or create it there, with `+`, and
+   choose it in `Debug adapter`).
 
-4. Select the `Erlang - edb` template, and click on `OK`. This fills:
+4. Select the `Erlang - edb` template, and click on `OK`: the run configuration uses the new debug adapter. The template
+   fills its settings:
 
    * the command, `edb dap`;
    * the file mappings, for `*.erl` and `*.hrl`;
@@ -38,15 +41,16 @@ and sets the command to `"$USER_HOME$/.lsp4ij/dap/erlang-edb/edb" dap`. The arch
 escript of edb for Erlang/OTP 28 and one for 29 and later, in `otp-28` and `otp-29`, which the launcher finds next to
 itself: keep them together. If GitHub can't be reached, the installer downloads edb 1.0.0 instead.
 
-To install edb yourself, extract that archive into a folder of your choice, set the command to the `edb` launcher in it
-followed by `dap`, or keep `edb dap` if the launcher is on your PATH, and empty the `Installer` tab, so that LSP4IJ
-doesn't install the DAP server.
+To install edb yourself, extract that archive into a folder of your choice, set the command of the debug adapter to the
+`edb` launcher in it followed by `dap`, or keep `edb dap` if the launcher is on your PATH, and empty its `Installer`
+tab, so that LSP4IJ doesn't install the DAP server.
 
 ## Attach to a running node
 
 edb attaches to a running node with an `attach` request. The template's `Attach to node mynode@localhost` configuration
 starts edb, as a launch does, and sends it that request: the template checks `Start the debug adapter, and send it the
-attach request` in the `Attach` debug mode (see [Attach](../UserGuide.md#attach)).
+attach request` in the `Attach` debug mode, which a run configuration takes when you choose the debug adapter (see
+[Attach](../UserGuide.md#attach)).
 
 1. Start the node with debugging support, the `+D` flag, a name and a cookie, for instance:
 
@@ -56,9 +60,9 @@ attach request` in the `Attach` debug mode (see [Attach](../UserGuide.md#attach)
 
    or `rebar3 shell --sname mynode@localhost --setcookie mycookie` with `+D` in `ERL_FLAGS`.
 
-2. In the `Configuration` tab, with the `Attach` debug mode, set the `node` and the `cookie` in
-   `Use the attach DAP parameters (JSON)` to those of the node. `cwd`, `${workspaceFolder}`, is the folder from which
-   edb resolves the node's relative source files.
+2. In the run configuration, with the `Attach` debug mode, click `Edit DAP parameters`, and set the `node` and the
+   `cookie` in `Use the attach DAP parameters (JSON)` to those of the node. `cwd`, `${workspaceFolder}`, is the folder
+   from which edb resolves the node's relative source files.
 
 3. Debug the configuration: edb attaches to the node and pauses it. Stopping the session detaches edb, and the node keeps
    running.

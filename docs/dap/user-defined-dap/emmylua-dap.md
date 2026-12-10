@@ -25,16 +25,19 @@ adapter connects to.
 
 ## Configure DAP server
 
-1. Create a DAP Run/Debug configuration, and in the `Server` tab, click on `create a new server`.
+1. Create a DAP Run/Debug configuration, and next to `Debug adapter`, click on `New…`, which creates a debug adapter
+   in `Settings | Build, Execution, Deployment | Debugger | Debug Adapter Protocol` (or create it there, with `+`, and
+   choose it in `Debug adapter`).
 
-2. Select the `EmmyLua Debug Adapter (Lua)` template, and click on `OK`. This fills:
+2. Select the `EmmyLua Debug Adapter (Lua)` template, and click on `OK`: the run configuration uses the new debug
+   adapter. The template fills its settings:
 
    * the command, `"$USER_HOME$/.lsp4ij/dap/emmylua-dap/emmylua_dap"` (`emmylua_dap.exe` on Windows), where the
      installer puts the debug adapter;
    * the file mappings, for `*.lua`;
    * the launch configuration `Debug a Lua program that loads emmy_core`, which connects to the `host` and `port` of
      `tcpListen` in the program, and finds the files of the program in its `sourcePaths`, the working directory of
-     the `Configuration` tab.
+     the run configuration.
 
 3. Start the Lua program, which waits for the debug adapter, and then debug the run configuration.
 
@@ -44,5 +47,5 @@ The first time the DAP server starts, the installer downloads the archive of you
 When the GitHub API gives no release, as when its rate limit is reached, it downloads emmylua_dap 0.5.0, see
 [GitHub API rate limit](../../Installer.md#github-api-rate-limit).
 
-To install emmylua_dap yourself, extract the archive of a release into a folder of your choice, set the command to the
-`emmylua_dap` in it, and empty the `Installer` tab, so that LSP4IJ doesn't install the DAP server.
+To install emmylua_dap yourself, extract the archive of a release into a folder of your choice, set the command of the
+debug adapter to the `emmylua_dap` in it, and empty its `Installer` tab, so that LSP4IJ doesn't install the DAP server.

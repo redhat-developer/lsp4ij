@@ -15,9 +15,11 @@ You will need Buildx v0.28.0. You can get Buildx by [installing Docker Desktop](
 
 ![Use the plus button to create a new Debug Adapter Protocol configuration](../images/buildx-dockerfile/setup-01-create-config.png)
 
-2. Click on the 'Create a new server' hyperlink.
+2. Click on 'New…' next to 'Debug adapter', which creates a debug adapter in
+   'Settings | Build, Execution, Deployment | Debugger | Debug Adapter Protocol'. You can also create it there, with
+   '+', and then choose it in 'Debug adapter'.
 
-![Create a new server instead of using an existing Debug Adapter Server](../images/buildx-dockerfile/setup-02-create-server.png)
+![Create a new debug adapter](../images/DAP_run_configuration_new.png)
 
 3. Click 'Choose template...' and select the 'Docker: Dockerfile Build Debugging' template.
 
@@ -28,8 +30,8 @@ You will need Buildx v0.28.0. You can get Buildx by [installing Docker Desktop](
 
 ![Set the environment variable in the dialog](../images/buildx-dockerfile/setup-04-env-var.png)
 
-5. Click the 'OK' button to save the server configuration.
-6. Now go to the 'Configuration' tab and find select a Dockerfile in the 'File:' field.
+5. Click the 'OK' button to create the debug adapter, which the run configuration then uses.
+6. Now select a Dockerfile in the 'File:' field of the run configuration.
 
 ![Set the Dockerfile to debug](../images/buildx-dockerfile/setup-05-file-selection.png)
 
@@ -41,7 +43,7 @@ You will need Buildx v0.28.0. You can get Buildx by [installing Docker Desktop](
 
 ## Configuration
 
-If you would like to make further configurations to how the build is launched, you can refer to [this document](https://github.com/docker/buildx/blob/77315f947ea4f800639bbd0132ff3012780ed6fc/docs/reference/buildx_dap_build.md#examples) to modify the DAP JSON parameters that are passed.
+If you would like to make further configurations to how the build is launched, you can refer to [this document](https://github.com/docker/buildx/blob/77315f947ea4f800639bbd0132ff3012780ed6fc/docs/reference/buildx_dap_build.md#examples) to modify the DAP JSON parameters that are passed: click 'Edit DAP parameters' in the run configuration, which gives it its own copy of the DAP parameters to edit.
 
 ![Debug Dockerfiles with LSP4IJ](../images/buildx-dockerfile/config-01-dap-parameters.png)
 
