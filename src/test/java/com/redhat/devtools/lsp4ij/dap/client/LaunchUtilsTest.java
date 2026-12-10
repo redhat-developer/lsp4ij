@@ -87,6 +87,41 @@ public class LaunchUtilsTest {
     }
 
     @Test
+    void testResolveAttachPort_withBraces() {
+        Map<String, Object> result = LaunchUtils.getDapParameters("{\"debug\": {\"port\": 3000}}", null);
+
+        assertEquals(3000, LaunchUtils.resolveAttachPort("${debug.port}", result));
+    }
+
+    @Test
+    void testResolveAttachAddress_withBraces() {
+        Map<String, Object> result = LaunchUtils.getDapParameters("{\"connection\": {\"host\": \"127.0.0.1\"}}", null);
+
+        assertEquals("127.0.0.1", LaunchUtils.resolveAttachAddress("${connection.host}", result));
+    }
+
+    @Test
+    void testResolveAttachAddress_throughAValueWhichIsNoObject() {
+        Map<String, Object> result = LaunchUtils.getDapParameters("{\"port\": 1234}", null);
+
+        // "port" has no "host": unresolved, rather than the value of "port"
+        assertEquals("?", LaunchUtils.resolveAttachAddress("$port.host", result));
+        assertEquals(-1, LaunchUtils.resolveAttachPort("$port.number", result));
+    }
+
+    @Test
+    void testGetParameterKey() {
+        assertEquals("port", LaunchUtils.getParameterKey("$port"));
+        assertEquals("port", LaunchUtils.getParameterKey("${port}"));
+        assertEquals("connect.host", LaunchUtils.getParameterKey("${connect.host}"));
+        assertEquals("connect.host", LaunchUtils.getParameterKey("$connect.host"));
+        assertNull(LaunchUtils.getParameterKey("localhost"));
+        assertNull(LaunchUtils.getParameterKey("5678"));
+        assertNull(LaunchUtils.getParameterKey(""));
+        assertNull(LaunchUtils.getParameterKey(null));
+    }
+
+    @Test
     void testResolveAttachPort_withFallback() {
         int port = LaunchUtils.resolveAttachPort("5678", Map.of());
         assertEquals(5678, port);

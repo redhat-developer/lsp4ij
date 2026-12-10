@@ -359,6 +359,39 @@ public class LaunchUtils {
         return gson.fromJson(launchJson, mapType);
     }
 
+    /**
+     * Returns the key of a reference into the DAP parameters which the Address and the Port of an attach take: {@code $}
+     * and the key, with {@code .} for a value of a nested object, as {@code $port} or {@code $connect.host}, or the same
+     * in braces, as {@code ${port}}, as LSP4IJ writes its other placeholders.
+     *
+     * @param value the value of the field.
+     * @return the key, or null if the value is no reference but the address or the port itself.
+     */
+    public static @Nullable String getParameterKey(@Nullable String value) {
+        if (value == null || StringUtils.isBlank(value) || value.charAt(0) != '$') {
+            return null;
+        }
+        if (value.startsWith("${") && value.endsWith("}")) {
+            return value.substring(2, value.length() - 1);
+        }
+        return value.substring(1);
+    }
+
+    /**
+     * Returns the value of the given key in the DAP parameters, following the {@code .} of a nested object, or null if
+     * the parameters have no such value.
+     */
+    private static @Nullable Object getParameter(@NotNull String key, @NotNull Map<String, Object> parameters) {
+        Object current = parameters;
+        for (var part : key.split("[.]")) {
+            if (!(current instanceof Map<?, ?> map)) {
+                return null;
+            }
+            current = map.get(part);
+        }
+        return current;
+    }
+
     @NotNull
     public static String resolveAttachAddress(
             @Nullable String attachAddress,
@@ -368,20 +401,10 @@ public class LaunchUtils {
             return "";
         }
 
-        if (attachAddress.charAt(0) == '$') {
-            var keys = attachAddress.substring(1).split("[.]");
-            Object current = parameters;
-
-            for (var key : keys) {
-                if (current instanceof Map) {
-                    current = ((Map<?, ?>) current).get(key);
-                }
-            }
-
-            if (current != null) {
-                return current.toString();
-            }
-            return "?";
+        String key = getParameterKey(attachAddress);
+        if (key != null) {
+            Object value = getParameter(key, parameters);
+            return value != null ? value.toString() : "?";
         }
 
         return attachAddress;
@@ -395,27 +418,20 @@ public class LaunchUtils {
             return -1;
         }
 
-        if (attachPort.charAt(0) == '$') {
-            var keys = attachPort.substring(1).split("[.]");
-            Object current = parameters;
-
-            for (var key : keys) {
-                if (current instanceof Map) {
-                    current = ((Map<?, ?>) current).get(key);
-                }
+        String key = getParameterKey(attachPort);
+        if (key != null) {
+            Object value = getParameter(key, parameters);
+            if (value instanceof Double port) {
+                return port.intValue();
             }
-
-            if (current instanceof Double value) {
-                return value.intValue();
+            if (value instanceof Float port) {
+                return port.intValue();
             }
-            if (current instanceof Float value) {
-                return value.intValue();
+            if (value instanceof Long port) {
+                return port.intValue();
             }
-            if (current instanceof Long value) {
-                return value.intValue();
-            }
-            if (current instanceof Integer value) {
-                return value;
+            if (value instanceof Integer port) {
+                return port;
             }
             return -1;
         }
