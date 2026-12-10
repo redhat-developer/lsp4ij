@@ -245,11 +245,11 @@ public class DebugAdapterServerPanel implements Disposable {
         addMappingsTab(mainTabbedPane, mode);
         // Configuration tab
         addConfigurationTab(mainTabbedPane);
-        if (mode != EditionMode.EDIT_EXTENSION) {
+        if (mode != EditionMode.EDIT_EXTENSION && !showFactoryCombo) {
             // Installer tab, which runs the installer on the settings page of a user-defined debug adapter, as the LSP
-            // console does for a language server (#2570). Not in a run configuration, whose copy of the installer isn't
-            // the one that runs, nor in the dialog of a new debug adapter, which isn't created yet
-            addInstallerTab(mainTabbedPane, mode == EditionMode.EDIT_USER_DEFINED && !showFactoryCombo);
+            // console does for a language server (#2570), but not in the dialog of a new debug adapter, which isn't
+            // created yet. A run configuration has none: the installer of its debug adapter runs, never its own (#2565)
+            addInstallerTab(mainTabbedPane, mode == EditionMode.EDIT_USER_DEFINED);
         }
     }
 
