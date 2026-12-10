@@ -278,9 +278,10 @@ changelog {
 }
 
 // Tests that need IntelliJ's JavaScript plugin. The sandbox of the other tests disables it (see prepareTestSandbox), so
-// they run in testJavaScript, whose sandbox keeps it. The IntelliJ Platform Gradle Plugin makes check run testJavaScript.
-// Of the IDEs the tests run on, only IntelliJ IDEA Ultimate (-PplatformType=IU, as on CI's 2026.3 leg) bundles the plugin;
-// elsewhere the task is skipped.
+// they run in testJavaScript, whose sandbox keeps it. Kover makes check run testJavaScript: check makes its XML report
+// (onCheck, in kover below) and its verification (koverVerify, which Kover puts on check by default), and both take the
+// coverage of every test task that Kover doesn't leave out. Of the IDEs the tests run on, only IntelliJ IDEA Ultimate
+// (-PplatformType=IU, as on CI's 2026.3 leg) bundles the plugin; elsewhere the task is skipped.
 val javaScriptPluginTests = "**/*JavaScriptPluginTest.class"
 val bundlesJavaScriptPlugin = properties("platformType").get() == "IU"
 
