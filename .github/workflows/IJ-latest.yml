@@ -20,6 +20,8 @@ jobs:
       newest-release: ${{ steps.latest.outputs.newest-release }}
       ci-release: ${{ steps.latest.outputs.ci-release }}
       untested-releases: ${{ steps.supported.outputs.untested-releases }}
+      # The newest release and the newest build, for the job notebook
+      notebook-versions: ${{ steps.latest.outputs.notebook-versions }}
       # The outcome of the step, which may fail without failing the job (continue-on-error)
       supported-outcome: ${{ steps.supported.outcome }}
 
@@ -92,6 +94,7 @@ jobs:
             | select((.platformType // strenv(DEFAULT_TYPE)) == "IU")
             | (.platformVersion // "") | (select(. != "") // strenv(DEFAULT_VERSION))
           ' .github/workflows/ci.yml | grep -v '^$' | sort -V | tail -n 1)
+          echo "notebook-versions=$(jq -cn --arg release "$NEWEST_RELEASE" --arg newest "$LATEST" '[$release, $newest] | map(select(. != "")) | unique')" >> "$GITHUB_OUTPUT"
           echo "Newest IntelliJ IDEA release: ${NEWEST_RELEASE:-none}, ci.yml tests: ${CI_RELEASE:-none}"
           if [ -z "$NEWEST_RELEASE" ] || [ -z "$CI_RELEASE" ]; then
             echo "::warning::Could not compare the IntelliJ IDEA release of ci.yml (${CI_RELEASE:-not found}) with the newest release (${NEWEST_RELEASE:-not found})"
@@ -185,6 +188,68 @@ jobs:
           path: |
             ${{ github.workspace }}/build/reports/tests
             ${{ github.workspace }}/build/jacoco/
+
+  # Tests the notebook synchronization on the newest release and the newest build, with the notebook plugins from the
+  # Marketplace, since these IDEs don't bundle them. The plugin verifier skips the notebook module on such an IDE, so this
+  # is the check that it still works there.
+  notebook:
+    name: notebook (${{ matrix.version }})
+    needs: discover
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ${{ fromJSON(needs.discover.outputs.notebook-versions) }}
+    env:
+        NO_FS_ROOTS_ACCESS_CHECK: true
+
+    steps:
+      - name: Fetch Sources
+        uses: actions/checkout@v7
+
+      - name: Setup Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: 'temurin'
+          java-version: 21
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v5
+        with:
+          # Leaves the extracted IDEs out of the Actions cache, see ci.yml
+          gradle-home-cache-excludes: |
+            caches/transforms-4
+            caches/*/transforms
+
+      - name: Test with Gradle
+        id: test
+        timeout-minutes: 30
+        env:
+          VERSION: ${{ matrix.version }}
+        run: |
+          set -o pipefail
+          ./gradlew testNotebook -PnotebookTestVersion="$VERSION" 2>&1 | tee "$RUNNER_TEMP/testNotebook.log"
+
+      # The Marketplace may have no notebook plugin for a new EAP build yet, which isn't a failure of LSP4IJ
+      - name: Say why the notebook test failed
+        if: failure() && steps.test.outcome == 'failure'
+        env:
+          VERSION: ${{ matrix.version }}
+        run: |
+          if grep -qE 'No plugin update .*compatible with' "$RUNNER_TEMP/testNotebook.log"; then
+            MESSAGE="The Marketplace has no notebook plugin for IntelliJ IDEA $VERSION yet: the notebook synchronization isn't tested on it."
+          else
+            MESSAGE="./gradlew testNotebook fails on IntelliJ IDEA $VERSION: see the log of this job."
+          fi
+          echo "> [!WARNING]" >> "$GITHUB_STEP_SUMMARY"
+          echo "> $MESSAGE" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Collect Tests Result
+        uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: test-reports-notebook-${{ matrix.version }}
+          path: ${{ github.workspace }}/build/reports/tests
 
   # While ci.yml tests an older IntelliJ IDEA (IU) release than the newest, tests the newest release too, and says
   # whether ci.yml can move to it: if it passes, that's a one-line change of ci.yml, and if it doesn't, the log shows
