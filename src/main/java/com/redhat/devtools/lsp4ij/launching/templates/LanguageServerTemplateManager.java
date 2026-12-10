@@ -52,7 +52,7 @@ public class LanguageServerTemplateManager extends ServerTemplateManager<Languag
 
     private static final String TEMPLATES_DIR = "templates/lsp";
     private static final int MAX_ZIP_ENTRY_BYTES = 65535;
-    private static final int MAX_FOLDER_COMPONENT_BYTES = 240;
+    private static final int MAX_FOLDER_COMPONENT_BYTES = 200;
     private static final int MAX_CHILD_FILENAME_BYTES = Math.max(
             Math.max(
                     Math.max(utf8ByteLength(TEMPLATE_FILE_NAME), utf8ByteLength(INITIALIZATION_OPTIONS_FILE_NAME)),

@@ -3693,6 +3693,11 @@ public class LanguageServerWrapper implements Disposable {
             boolean wasStarted = getServerStatus() == ServerStatus.starting || getServerStatus() == ServerStatus.started
                     || isWaitingForTheUserToInstall();
 
+            if (!wasStarted && !isStopping()) {
+                serverInstaller.reset();
+                return serverInstaller.checkInstallation(context);
+            }
+
             // Stop the current language server if it's running
             return stop()
                     .thenCompose((unused) -> {

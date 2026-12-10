@@ -259,9 +259,9 @@ public abstract class ServerInstallerBase implements ServerInstaller {
                             .toList();
                     runningTasks.add(task);
                 }
-                activeInstallationContext = context;
                 try {
                     waitForTheEndOf(others, taskIndicator);
+                    activeInstallationContext = context;
                     var indicator = new PrintableProgressIndicator(taskIndicator) {
                         @Override
                         protected void printProgress(@NotNull String progressMessage) {
@@ -297,7 +297,9 @@ public abstract class ServerInstallerBase implements ServerInstaller {
                     }
                     installFuture.completeExceptionally(e);
                 } finally {
-                    activeInstallationContext = null;
+                    if (activeInstallationContext == context) {
+                        activeInstallationContext = null;
+                    }
                     synchronized (ServerInstallerBase.this) {
                         runningTasks.remove(task);
                     }

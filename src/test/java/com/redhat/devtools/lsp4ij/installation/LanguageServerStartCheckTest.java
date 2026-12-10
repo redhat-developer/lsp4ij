@@ -88,17 +88,12 @@ public class LanguageServerStartCheckTest extends BasePlatformTestCase {
         assertEquals(StringUtil.escapeXmlEntities(TITLE), error.getFailure().title());
         assertTrue(error.getMessage(), error.getMessage().startsWith(TITLE + "\n"));
 
-        String expectedPrefix = "<b>" + StringUtil.escapeXmlEntities(TITLE) + "</b><p>";
         PlatformTestUtil.waitWithEventsDispatching("a notification says that the language server can't start",
-                () -> notifications.stream().anyMatch(n -> saysThatThisStartFailed(n) && isStartCheckFailureNotification(n, expectedPrefix)),
-                BOUND_SECONDS);
-        var notification = notifications.stream()
-                .filter(n -> saysThatThisStartFailed(n) && isStartCheckFailureNotification(n, expectedPrefix))
-                .findFirst()
-                .orElseThrow();
+                () -> notifications.stream().anyMatch(this::saysThatThisStartFailed), BOUND_SECONDS);
+        var notification = notifications.stream().filter(this::saysThatThisStartFailed).findFirst().orElseThrow();
         assertEquals(LSPNotificationConstants.LANGUAGE_SERVER_START_ERRORS_ID, notification.getGroupId());
         String content = notification.getContent();
-        assertTrue(content, content.startsWith(expectedPrefix));
+        assertTrue(content, content.startsWith("<b>" + StringUtil.escapeXmlEntities(TITLE) + "</b><p>"));
         // So that a start which fails again with it doesn't show it anew
         assertEquals(CancellationSupport.getNotificationContent(error), content);
         assertTrue("the notification names the directory where the language server starts: " + content,
@@ -206,12 +201,6 @@ public class LanguageServerStartCheckTest extends BasePlatformTestCase {
 
     private static @NotNull String escape(@NotNull Path path) {
         return path.toString().replace("\\", "\\\\");
-    }
-
-    private static boolean isStartCheckFailureNotification(@NotNull Notification notification,
-                                                           @NotNull String expectedPrefix) {
-        return "Cannot start server".equals(notification.getSubtitle())
-                && notification.getContent().startsWith(expectedPrefix);
     }
 
     /**

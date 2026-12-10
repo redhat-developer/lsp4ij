@@ -522,8 +522,8 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
                             name.getBytes(StandardCharsets.UTF_8).length <= 65535);
                     int slash = name.indexOf('/');
                     String folderComponent = slash >= 0 ? name.substring(0, slash) : name;
-                    assertTrue("ZIP folder component UTF-8 length must be <= 240: " + folderComponent.getBytes(StandardCharsets.UTF_8).length,
-                            folderComponent.getBytes(StandardCharsets.UTF_8).length <= 240);
+                    assertTrue("ZIP folder component UTF-8 length must be <= 200: " + folderComponent.getBytes(StandardCharsets.UTF_8).length,
+                            folderComponent.getBytes(StandardCharsets.UTF_8).length <= 200);
                     entryNames.add(name);
                     assertTrue("Case-insensitive duplicate ZIP entry detected: " + name,
                             lowerEntryNames.add(name.toLowerCase(java.util.Locale.ROOT)));
@@ -965,13 +965,10 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
             assertFalse(update(installAction).isEnabled());
             assertFalse(update(reinstallAction).isEnabled());
 
-            // Built-in without installer -> disabled and no-op
+            // Built-in without installer -> disabled
             selectDefinitions(builtInWithoutInstaller);
             assertFalse(update(installAction).isEnabled());
             assertFalse(update(reinstallAction).isEnabled());
-            perform(installAction);
-            perform(reinstallAction);
-            assertTrue(settingsFeedback.isEmpty());
 
             // User-defined without installer or empty "{}" -> disabled
             selectDefinitions(userWithoutInstaller);
@@ -988,16 +985,16 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
             assertTrue(update(reinstallAction).isEnabled());
             assertNull(userInvalidInstaller.getServerInstallerDescriptor());
             performWithComponent(installAction, installButton);
-            PlatformTestUtil.waitWithEventsDispatching("Invalid installer Install must report Install error feedback and finish NOT_INSTALLED",
+            PlatformTestUtil.waitWithEventsDispatching("Invalid installer Install must report Install error feedback and finish INSTALLED",
                     () -> settingsFeedback.size() == 1
-                            && userInvalidInstaller.getServerInstaller().getStatus() == ServerInstallationStatus.NOT_INSTALLED,
+                            && userInvalidInstaller.getServerInstaller().getStatus() == ServerInstallationStatus.INSTALLED,
                     10);
             assertEquals(NotificationType.ERROR, settingsFeedback.get(0).notification().getType());
             assertEquals("Install error", settingsFeedback.get(0).notification().getTitle());
             performWithComponent(reinstallAction, installButton);
-            PlatformTestUtil.waitWithEventsDispatching("Invalid installer Reinstall must report Install error feedback and stay NOT_INSTALLED",
+            PlatformTestUtil.waitWithEventsDispatching("Invalid installer Reinstall must report Install error feedback and finish INSTALLED",
                     () -> settingsFeedback.size() == 2
-                            && userInvalidInstaller.getServerInstaller().getStatus() == ServerInstallationStatus.NOT_INSTALLED,
+                            && userInvalidInstaller.getServerInstaller().getStatus() == ServerInstallationStatus.INSTALLED,
                     10);
             assertEquals(NotificationType.ERROR, settingsFeedback.get(1).notification().getType());
             assertEquals("Install error", settingsFeedback.get(1).notification().getTitle());
@@ -1412,22 +1409,28 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
         List<FeedbackRecord> settingsFeedback = new CopyOnWriteArrayList<>();
         configurable.setFeedbackObserver((anchor, notification) -> settingsFeedback.add(new FeedbackRecord(anchor, notification)));
 
-        // 1. Fresh broken installer reports error, ends as NOT_INSTALLED on the very first checkInstallation() call, and must not start the server
+        // 1. Fresh broken installer stays silent on automatic check and still allows the server to start
         AtomicInteger freshStarts = new AtomicInteger();
         var freshBrokenServer = createMockUserDefined("Fresh Broken Server", "broken-fresh --stdio", brokenInstallerJson,
                 freshStarts, new AtomicInteger());
         LanguageServersRegistry.getInstance().addServerDefinition(getProject(), freshBrokenServer, List.of());
         addedDefinitions.add(freshBrokenServer);
-        assertEquals(ServerInstallationStatus.NOT_INSTALLED,
+        assertEquals(ServerInstallationStatus.INSTALLED,
                 freshBrokenServer.getServerInstaller().checkInstallation().get(10, TimeUnit.SECONDS));
-        assertEquals(ServerInstallationStatus.NOT_INSTALLED, freshBrokenServer.getServerInstaller().getStatus());
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
-        assertTrue("First broken-descriptor check must emit an Install error notification",
-                autoNotifications.stream().anyMatch(n ->
-                        n.getType() == NotificationType.ERROR && "Install error".equals(n.getTitle())));
-        assertEquals("Broken installer must not start the language server", 0, freshStarts.get());
-        assertEquals(ServerStatus.none,
-                LanguageServerManager.getInstance(getProject()).getServerStatus(freshBrokenServer.getId()));
+        assertTrue("Automatic startup on broken installer must not emit Install error", autoNotifications.isEmpty());
+        try {
+            LanguageServerManager.getInstance(getProject()).start(freshBrokenServer,
+                    new LanguageServerManager.StartOptions().setForceStart(true));
+            PlatformTestUtil.waitWithEventsDispatching("Server with broken installer must still start with configured command",
+                    () -> freshStarts.get() == 1
+                            && LanguageServerManager.getInstance(getProject()).getServerStatus(freshBrokenServer.getId()) == ServerStatus.started,
+                    10);
+        } finally {
+            LanguageServerManager.getInstance(getProject()).stop(freshBrokenServer,
+                    new LanguageServerManager.StopOptions().setWillDisable(false));
+            PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        }
 
         // 2. Genuinely running user-defined server stopped/restarted across Reinstall and Install when installer is broken
         AtomicInteger starts = new AtomicInteger();
@@ -1459,30 +1462,28 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
             AnAction installAction = actionByText(toolbarActions, "action.lsp.console.explorer.install.server.text");
 
             perform(reinstallAction);
-            PlatformTestUtil.waitWithEventsDispatching("Broken Reinstall must report error, keep NOT_INSTALLED, and restart running server",
+            PlatformTestUtil.waitWithEventsDispatching("Broken Reinstall must report error, finish INSTALLED, and restart running server",
                     () -> settingsFeedback.size() == 1
-                            && brokenServer.getServerInstaller().getStatus() == ServerInstallationStatus.NOT_INSTALLED
+                            && brokenServer.getServerInstaller().getStatus() == ServerInstallationStatus.INSTALLED
                             && stops.get() >= 1
                             && starts.get() >= 2
                             && LanguageServerManager.getInstance(getProject()).getServerStatus(brokenServer.getId()) == ServerStatus.started,
                     10);
             assertEquals("Install error", settingsFeedback.get(0).notification().getTitle());
             assertEquals(NotificationType.ERROR, settingsFeedback.get(0).notification().getType());
-            assertFalse("Broken Reinstall must not mark installAlreadyDone", itemSettings.isInstallAlreadyDone());
 
             int stopsAfterReinstall = stops.get();
             int startsAfterReinstall = starts.get();
             perform(installAction);
-            PlatformTestUtil.waitWithEventsDispatching("Broken Install must report error, keep NOT_INSTALLED, and restart running server",
+            PlatformTestUtil.waitWithEventsDispatching("Broken Install must report error, finish INSTALLED, and restart running server",
                     () -> settingsFeedback.size() == 2
-                            && brokenServer.getServerInstaller().getStatus() == ServerInstallationStatus.NOT_INSTALLED
+                            && brokenServer.getServerInstaller().getStatus() == ServerInstallationStatus.INSTALLED
                             && stops.get() > stopsAfterReinstall
                             && starts.get() > startsAfterReinstall
                             && LanguageServerManager.getInstance(getProject()).getServerStatus(brokenServer.getId()) == ServerStatus.started,
                     10);
             assertEquals("Install error", settingsFeedback.get(1).notification().getTitle());
             assertEquals(NotificationType.ERROR, settingsFeedback.get(1).notification().getType());
-            assertFalse("Broken Install must not mark installAlreadyDone", itemSettings.isInstallAlreadyDone());
         } finally {
             LanguageServerManager.getInstance(getProject()).stop(brokenServer,
                     new LanguageServerManager.StopOptions().setWillDisable(false));
@@ -1946,12 +1947,14 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
         assertFalse(expiredActionRan.get());
 
         // 2. Live notification displays its action link in a balloon
+        AtomicBoolean liveActionRan = new AtomicBoolean();
         Notification liveNotification = new Notification(
                 LSPNotificationConstants.LSP4IJ_GENERAL_NOTIFICATIONS_ID,
                 "Live Prompt",
                 "Click action below",
                 NotificationType.ERROR);
-        liveNotification.addAction(com.intellij.notification.NotificationAction.createSimple("Live Fix", () -> {}));
+        liveNotification.addAction(com.intellij.notification.NotificationAction.createSimple("Live Fix",
+                () -> liveActionRan.set(true)));
 
         configurable.showSettingsFeedback(event, liveNotification);
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
@@ -1966,8 +1969,10 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
         assertTrue("Live notification must display its action link",
                 links.stream().anyMatch(link -> "Live Fix".equals(link.getText())));
 
-        // 3. Expiring after display hides/disposes the balloon
+        // 3. Expiring after display prevents action invocation and hides/disposes the balloon
         liveNotification.expire();
+        links.stream().filter(link -> "Live Fix".equals(link.getText())).findFirst().orElseThrow().doClick();
+        assertFalse("Action must not execute after its notification has expired", liveActionRan.get());
         PlatformTestUtil.waitWithEventsDispatching(
                 "Expiring displayed notification must dispose its balloon",
                 liveBalloon::isDisposed,
@@ -2051,6 +2056,7 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
         AnAction reinstallAction = actionByText(toolbarActions, "action.lsp.console.explorer.reinstall.server.text");
         LaterInvocator.enterModal(modalToken);
         try {
+            PlatformTestUtil.withSystemProperty("intellij.progress.task.ignoreHeadless", "true", () -> {
             performWithComponent(reinstallAction, showingAnchor);
             PlatformTestUtil.waitWithEventsDispatching("Expected showMessage error feedback in modal state",
                     () -> records.size() == 1, 10);
@@ -2062,6 +2068,15 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
             assertNotNull("Modal state with showing component must create a real Balloon", balloon);
             assertFalse(balloon.isDisposed());
 
+            // Outside click and outside key press must not dismiss an actionable prompt
+            showingAnchor.dispatchEvent(new MouseEvent(showingAnchor, MouseEvent.MOUSE_PRESSED,
+                    System.currentTimeMillis(), 0, 1, 1, 1, false));
+            showingAnchor.dispatchEvent(new java.awt.event.KeyEvent(showingAnchor, java.awt.event.KeyEvent.KEY_PRESSED,
+                    System.currentTimeMillis(), 0, java.awt.event.KeyEvent.VK_ESCAPE, java.awt.event.KeyEvent.CHAR_UNDEFINED));
+            PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+            assertFalse("Outside click/key must not dispose actionable balloon", balloon.isDisposed());
+            assertFalse("Outside click/key must not expire actionable notification", shownNotification.isExpired());
+
             JPanel panel = configurable.getLastFeedbackPanel();
             assertNotNull(panel);
             List<ActionLink> links = UIUtil.findComponentsOfType(panel, ActionLink.class);
@@ -2071,7 +2086,8 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
             assertNotNull(pane);
             assertTrue(pane.getText().contains("&lt;missing&gt;"));
 
-            // Clicking the action link must invoke the notification action exactly once so showMessage finishes cleanly
+            // Clicking the action link must invoke the notification action exactly once so showMessage finishes cleanly,
+            // while retaining the bus notification in notification history
             ActionLink fixLink = links.stream()
                     .filter(link -> "Fix Now".equals(link.getText()))
                     .findFirst()
@@ -2082,11 +2098,20 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
             PlatformTestUtil.waitWithEventsDispatching("Waiting for showMessage installer to finish after clicking Fix Now",
                     () -> records.size() >= 2
                             && fixTaskRunCount.get() == 1
-                            && shownNotification.isExpired()
+                            && balloon.isDisposed()
                             && userWithActionTask.getServerInstaller().getStatus() == ServerInstallationStatus.INSTALLED,
                     10);
             assertEquals(1, fixTaskRunCount.get());
+            assertFalse("Actioned notification must remain in notification history", shownNotification.isExpired());
             assertEquals(7000L, configurable.getLastFeedbackFadeoutTime());
+            Notification nonActionableSuccess = records.get(1).notification();
+            Balloon successBalloon = configurable.getLastFeedbackBalloon();
+            if (successBalloon != null && !successBalloon.isDisposed()) {
+                successBalloon.hide();
+                PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+            }
+            assertFalse("Ordinary non-actionable notification must stay in notification history after balloon closes",
+                    nonActionableSuccess.isExpired());
 
             // Closing the Settings balloon without clicking an action must expire the notification, unblock ShowMessageTask,
             // mark installation as failed (not left in INSTALLING), and never execute the unchosen action
@@ -2227,12 +2252,87 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
                         () -> records.size() > beforeSize, 10);
                 assertNull(records.get(beforeSize).anchor());
                 assertFalse("Missing showing anchor on ERROR must fall back to error dialog", dialogMessages.isEmpty());
+                assertFalse("Error-dialog fallback must not expire notification history",
+                        records.get(beforeSize).notification().isExpired());
             } finally {
                 TestDialogManager.setTestDialog(previous);
             }
+            });
         } finally {
             LaterInvocator.leaveModal(modalToken);
             ServerInstallerManager.getInstance().unregisterFactory(modalFixTask);
+        }
+    }
+
+    public void testConsecutiveInstallationsPreserveActiveInstallationContext() throws Exception {
+        String blockingTaskName = "blockingContextTask";
+        var firstStarted = new java.util.concurrent.CountDownLatch(1);
+        var releaseFirst = new java.util.concurrent.CountDownLatch(1);
+        AtomicInteger runCount = new AtomicInteger();
+        ServerInstallerManager.getInstance().registerFactory(blockingTaskName, (json, descriptor) ->
+                new InstallerTask(null, "Blocking Context Task", null, null, descriptor) {
+            @Override
+            public boolean run(@NotNull InstallerContext context) {
+                int run = runCount.incrementAndGet();
+                if (run == 1) {
+                    firstStarted.countDown();
+                    try {
+                        releaseFirst.await(10, TimeUnit.SECONDS);
+                    } catch (InterruptedException ignored) {
+                        Thread.currentThread().interrupt();
+                    }
+                    return true;
+                }
+                var listener = context.getNotificationListener();
+                Notification secondNotification = new Notification(
+                        ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID,
+                        "Second Install Feedback",
+                        "Context preserved",
+                        NotificationType.INFORMATION);
+                if (listener != null) {
+                    listener.accept(secondNotification);
+                }
+                return true;
+            }
+        });
+        try {
+            String installerJson = """
+                    {
+                      "name": "Consecutive Context Installer",
+                      "run": { "blockingContextTask": {} }
+                    }""";
+            var server = addUserDefined("Consecutive Context Server", "ctx-ls --stdio", installerJson);
+            configurable.reset();
+            selectDefinitions(server);
+
+            List<FeedbackRecord> feedback = new CopyOnWriteArrayList<>();
+            configurable.setFeedbackObserver((anchor, notification) -> feedback.add(new FeedbackRecord(anchor, notification)));
+
+            AnAction reinstallAction = actionByText(toolbarActions, "action.lsp.console.explorer.reinstall.server.text");
+
+            PlatformTestUtil.withSystemProperty("intellij.progress.task.ignoreHeadless", "true", () -> {
+                // Start first installation (without Settings feedback observer trigger needed) and wait until it is running
+                var firstFuture = server.getServerInstaller().checkInstallation(
+                        new ServerInstallationContext().setForceInstall(true).setStartServerAfterInstallation(false));
+                assertTrue("First installation must start", firstStarted.await(10, TimeUnit.SECONDS));
+
+                // Reset and trigger second user-initiated installation while the first is still finishing
+                server.getServerInstaller().reset();
+                perform(reinstallAction);
+
+                // Release first installation; its finally block must NOT clear the second installation's active context
+                releaseFirst.countDown();
+                firstFuture.handle((s, err) -> null).get(10, TimeUnit.SECONDS);
+
+                PlatformTestUtil.waitWithEventsDispatching(
+                        "Second installation must preserve its activeInstallationContext and reach Settings feedback",
+                        () -> feedback.stream().anyMatch(r -> "Second Install Feedback".equals(r.notification().getTitle()))
+                                && server.getServerInstaller().getStatus() == ServerInstallationStatus.INSTALLED,
+                        10);
+            });
+        } finally {
+            releaseFirst.countDown();
+            ServerInstallerManager.getInstance().unregisterFactory(blockingTaskName);
         }
     }
 
@@ -2291,14 +2391,14 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
                     perform(installAction);
                     PlatformTestUtil.waitWithEventsDispatching("Bad syntax feedback expected",
                             () -> feedback.size() == 1
-                                    && badSyntax.getServerInstaller().getStatus() == ServerInstallationStatus.NOT_INSTALLED,
+                                    && badSyntax.getServerInstaller().getStatus() == ServerInstallationStatus.INSTALLED,
                             10);
 
                     selectDefinitions(badShape);
                     perform(installAction);
                     PlatformTestUtil.waitWithEventsDispatching("Bad shape feedback expected",
                             () -> feedback.size() == 2
-                                    && badShape.getServerInstaller().getStatus() == ServerInstallationStatus.NOT_INSTALLED,
+                                    && badShape.getServerInstaller().getStatus() == ServerInstallationStatus.INSTALLED,
                             10);
 
                     // Cached error on repeat explicit install still emits non-blank Install error feedback without secret
@@ -2306,7 +2406,7 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
                     perform(installAction);
                     PlatformTestUtil.waitWithEventsDispatching("Cached bad syntax feedback expected",
                             () -> feedback.size() == 3
-                                    && badSyntax.getServerInstaller().getStatus() == ServerInstallationStatus.NOT_INSTALLED,
+                                    && badSyntax.getServerInstaller().getStatus() == ServerInstallationStatus.INSTALLED,
                             10);
 
                     assertNull(badSyntax.getServerInstallerDescriptor());

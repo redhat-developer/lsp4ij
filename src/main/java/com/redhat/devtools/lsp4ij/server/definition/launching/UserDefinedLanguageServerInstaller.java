@@ -62,14 +62,6 @@ public class UserDefinedLanguageServerInstaller extends DeclarativeLanguageServe
         this.initialized = false;
     }
 
-    @Override
-    public @NotNull CompletableFuture<ServerInstallationStatus> checkInstallation() {
-        if (isBrokenDescriptor()) {
-            return execute(checkInstallation(new ServerInstallationContext().setAskBeforeGlobalInstall(true)));
-        }
-        return super.checkInstallation();
-    }
-
     /**
      * Executes the installation check and ensures settings are updated once.
      *
@@ -120,7 +112,9 @@ public class UserDefinedLanguageServerInstaller extends DeclarativeLanguageServe
 
     @Override
     protected boolean checkServerInstalled(@NotNull ProgressIndicator indicator) throws Exception {
-        if (hasBrokenDescriptorAndReport()) {
+        if (isBrokenDescriptor()) {
+            // Treat a broken installer descriptor as installed so the server can still start
+            // with its configured command; explicit user Install reports "Install error" via notifyAlreadyInstalled.
             return true;
         }
         var descriptor = getServerInstallerDescriptor();
@@ -142,17 +136,11 @@ public class UserDefinedLanguageServerInstaller extends DeclarativeLanguageServe
     }
 
     @Override
-    protected @NotNull ServerInstallationStatus getFinalInstallationStatus() {
-        return isBrokenDescriptor() ? ServerInstallationStatus.NOT_INSTALLED : super.getFinalInstallationStatus();
-    }
-
-    @Override
-    protected boolean shouldNotifyAlreadyInstalled() {
-        return !isBrokenDescriptor();
-    }
-
-    @Override
     protected void notifyAlreadyInstalled(@NotNull ServerInstallationContext context) {
+        if (isBrokenDescriptor()) {
+            reportBrokenDescriptorError(context);
+            return;
+        }
         var descriptor = getServerInstallerDescriptor();
         if (descriptor != null && hasNoCheckOrRunTasks(descriptor)) {
             String escapedName = StringUtil.escapeXmlEntities(descriptor.getName());
@@ -184,31 +172,37 @@ public class UserDefinedLanguageServerInstaller extends DeclarativeLanguageServe
     }
 
     private boolean hasBrokenDescriptorAndReport() {
-        var serverDefinition = getUserDefinedLanguageServerDefinition();
-        if (serverDefinition == null) {
+        if (!isBrokenDescriptor()) {
             return false;
         }
-        var descriptor = serverDefinition.getServerInstallerDescriptor();
-        if (descriptor == null) {
-            String error = serverDefinition.getServerInstallerDescriptorError();
-            if (error != null) {
-                setRunFailed(true);
-                var notification = new Notification(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID,
-                        "Install error",
-                        error,
-                        NotificationType.ERROR);
-                if (ShowLogAction.isSupported()) {
-                    notification.addAction(ShowLogAction.notificationAction());
-                }
-                Notifications.Bus.notify(notification, getProject());
-                var activeContext = getActiveInstallationContext();
-                if (activeContext != null && activeContext.getNotificationListener() != null) {
-                    activeContext.getNotificationListener().accept(notification);
-                }
-                return true;
-            }
+        var activeContext = getActiveInstallationContext();
+        if (activeContext != null && activeContext.isUserInitiated()) {
+            reportBrokenDescriptorError(activeContext);
         }
-        return false;
+        return true;
+    }
+
+    private void reportBrokenDescriptorError(@NotNull ServerInstallationContext context) {
+        var serverDefinition = getUserDefinedLanguageServerDefinition();
+        if (serverDefinition == null) {
+            return;
+        }
+        String error = serverDefinition.getServerInstallerDescriptorError();
+        if (error == null) {
+            return;
+        }
+        var notification = new Notification(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID,
+                "Install error",
+                error,
+                NotificationType.ERROR);
+        if (ShowLogAction.isSupported()) {
+            notification.addAction(ShowLogAction.notificationAction());
+        }
+        Notifications.Bus.notify(notification, getProject());
+        var listener = context.getNotificationListener();
+        if (listener != null) {
+            listener.accept(notification);
+        }
     }
 
     /**

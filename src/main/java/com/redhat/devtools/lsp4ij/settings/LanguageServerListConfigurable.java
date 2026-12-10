@@ -521,34 +521,38 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
                     case WARNING -> MessageType.WARNING;
                     default -> MessageType.INFO;
                 };
+                boolean hasActions = !notification.getActions().isEmpty();
                 Balloon[] balloonRef = new Balloon[1];
                 AtomicBoolean actionHandled = new AtomicBoolean();
                 JPanel contentPanel = createFeedbackBalloonContent(jc, notification, messageType, balloonRef, actionHandled);
-                long fadeoutTime = notification.getType() == NotificationType.ERROR ? 0L : 7000L;
+                long fadeoutTime = (notification.getType() == NotificationType.ERROR || hasActions) ? 0L : 7000L;
                 Balloon balloon = JBPopupFactory.getInstance()
                         .createBalloonBuilder(contentPanel)
                         .setFillColor(messageType.getPopupBackground())
                         .setBorderColor(messageType.getBorderColor())
                         .setFadeoutTime(fadeoutTime)
-                        .setHideOnClickOutside(true)
-                        .setHideOnKeyOutside(true)
+                        .setHideOnClickOutside(!hasActions)
+                        .setHideOnKeyOutside(!hasActions)
                         .setCloseButtonEnabled(true)
                         .setDisposable(balloonDisposable)
                         .createBalloon();
                 balloonRef[0] = balloon;
-                Disposable closeOrDisposeExpiry = () -> {
-                    // Do not expire the notification before a clicked ActionLink invokes its action.
-                    if (!actionHandled.get() && !notification.isExpired()) {
-                        notification.expire();
-                    }
-                };
-                Disposer.register(balloonDisposable, closeOrDisposeExpiry);
-                balloon.addListener(new JBPopupListener() {
-                    @Override
-                    public void onClosed(@NotNull LightweightWindowEvent event) {
-                        Disposer.dispose(closeOrDisposeExpiry);
-                    }
-                });
+                if (hasActions) {
+                    Disposable closeOrDisposeExpiry = () -> {
+                        // Only explicit close or Settings disposal of an unhandled actionable prompt
+                        // cancels the waiting installer task; ordinary non-actionable notifications stay in history.
+                        if (!actionHandled.get() && !notification.isExpired()) {
+                            notification.expire();
+                        }
+                    };
+                    Disposer.register(balloonDisposable, closeOrDisposeExpiry);
+                    balloon.addListener(new JBPopupListener() {
+                        @Override
+                        public void onClosed(@NotNull LightweightWindowEvent event) {
+                            Disposer.dispose(closeOrDisposeExpiry);
+                        }
+                    });
+                }
                 if (!notification.isExpired()) {
                     notification.whenExpired(() -> {
                         Runnable hideBalloon = () -> {
@@ -584,9 +588,6 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
                     Messages.showErrorDialog(parent, content, title);
                 } else {
                     Messages.showErrorDialog(project, content, title);
-                }
-                if (!notification.getActions().isEmpty() && !notification.isExpired()) {
-                    notification.expire();
                 }
             }
         };
@@ -649,7 +650,7 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
                     continue;
                 }
                 ActionLink link = new ActionLink(actionText, actionEvent -> {
-                    if (!actionHandled.compareAndSet(false, true)) {
+                    if (notification.isExpired() || !actionHandled.compareAndSet(false, true)) {
                         return;
                     }
                     for (Component child : actionsPanel.getComponents()) {
@@ -671,9 +672,6 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
                         Balloon balloon = balloonRef[0];
                         if (balloon != null && !balloon.isDisposed()) {
                             balloon.hide(true);
-                        }
-                        if (!notification.isExpired()) {
-                            notification.expire();
                         }
                     }
                 });
