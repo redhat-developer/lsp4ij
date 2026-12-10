@@ -15,6 +15,7 @@ package com.redhat.devtools.lsp4ij.settings;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.Strictness;
 import com.google.gson.stream.JsonReader;
 import com.google.gson.stream.JsonToken;
 import com.intellij.notification.Notification;
@@ -269,7 +270,7 @@ public class ProjectLanguageServerSettings extends LanguageServerSettings {
             return JsonToken.END_DOCUMENT;
         }
         try (var reader = new JsonReader(new StringReader(content))) {
-            reader.setLenient(true);
+            reader.setStrictness(Strictness.LENIENT);
             return reader.peek();
         } catch (EOFException e) {
             // No value, as with comments only, which the lenient parser reads as a JSON null
