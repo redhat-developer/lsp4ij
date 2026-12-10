@@ -22,6 +22,7 @@ import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.testFramework.HeavyPlatformTestCase;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.ui.SimpleTextAttributes;
+import com.intellij.util.concurrency.AppExecutorUtil;
 import com.intellij.xdebugger.XDebugSession;
 import com.intellij.xdebugger.XDebuggerManager;
 import com.intellij.xdebugger.XSourcePosition;
@@ -80,6 +81,7 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.IntStream;
 
 /**
@@ -88,7 +90,8 @@ import java.util.stream.IntStream;
  * each, as two scripts evaluated with {@code eval} are both named {@code <anonymous>}. Each source has its own file,
  * and editor tab, named after the source, with its own text (#2196). A load of a source has its text only while the
  * document keeps it, and a stack frame asks again for the text of a source which the debug adapter gave none for. Loads
- * of a source which run at once ask the debug adapter once for its text.
+ * of a source which run at once ask the debug adapter once for its text, and the load of a stack frame which starts
+ * once another load has stored the text doesn't ask again.
  */
 public class DAPSameNameSourceReferencesSessionTest extends HeavyPlatformTestCase {
 
@@ -309,6 +312,49 @@ public class DAPSameNameSourceReferencesSessionTest extends HeavyPlatformTestCas
                 sourcesOf(FIRST_REFERENCE));
     }
 
+    public void testAFrameWhoseLoadStartsOnceAnotherLoadStoredTheTextOfItsSourceDoesNotAskAgain() throws Exception {
+        // The debug adapter has no text for the first source yet
+        var evalServer = new EvalServer();
+        evalServer.texts.put(FIRST_REFERENCE, "");
+        debug(evalServer);
+        firstPosition();
+        var client = currentFrame().getClient();
+        int asked = sourcesOf(FIRST_REFERENCE);
+
+        // It has the text now. The session asks a later frame of the source for its position at the stop, on a thread
+        // of its own, as the editor does on the EDT: the session's thread found that the file doesn't have the text,
+        // and its load starts only once the one of the EDT has stored the text
+        server.texts.put(FIRST_REFERENCE, FIRST);
+        var frame = new DAPStackFrame(client, currentFrame().getStackFrame());
+        var sessionThread = new AtomicReference<java.lang.Thread>();
+        var holding = new CompletableFuture<Void>();
+        var held = new CompletableFuture<Void>();
+        client.setSourceLoadStarting(reference -> {
+            if (java.lang.Thread.currentThread() == sessionThread.get()) {
+                holding.complete(null);
+                held.join();
+            }
+        });
+        CompletableFuture<XSourcePosition> sessionPosition;
+        try {
+            sessionPosition = CompletableFuture.supplyAsync(() -> {
+                sessionThread.set(java.lang.Thread.currentThread());
+                return frame.getSourcePosition();
+            }, AppExecutorUtil.getAppExecutorService());
+            PlatformTestUtil.waitWithEventsDispatching("the load of the session's thread didn't start", holding::isDone,
+                    BOUND_SECONDS);
+            waitForTextOfFirst(frame.getSourcePosition());
+        } finally {
+            held.complete(null);
+            client.setSourceLoadStarting(reference -> {
+            });
+        }
+        waitForTextOfFirst(PlatformTestUtil.waitForFuture(sessionPosition, BOUND_SECONDS * 1000L));
+
+        assertEquals("The frame asked the debug adapter once for the text of its source", asked + 1,
+                sourcesOf(FIRST_REFERENCE));
+    }
+
     public void testALoadOfASourceAsksAgainOnceTheRequestForItsTextFailed() throws Exception {
         debug();
         var file = (DAPFile) firstPosition().getFile();
@@ -440,6 +486,22 @@ public class DAPSameNameSourceReferencesSessionTest extends HeavyPlatformTestCas
                 BOUND_SECONDS);
         assertTrue("The later frame asked the debug adapter for the text of its source",
                 sourcesOf(FIRST_REFERENCE) > asked);
+    }
+
+    /**
+     * Waits until the given position, of a frame of the first source, is resolved at the line of the frame, in the
+     * text of the source, once its load has ended.
+     */
+    private static void waitForTextOfFirst(@Nullable XSourcePosition position) {
+        assertNotNull(position);
+        var resolved = position instanceof DAPSourceReferencePosition load ? load.whenResolved()
+                : CompletableFuture.completedFuture(true);
+        PlatformTestUtil.waitWithEventsDispatching(() -> "a frame didn't get the text of its source at line "
+                        + (FIRST_LINE - 1) + ", its position is at line " + position.getLine() + " and the file has:\n"
+                        + document(position.getFile()).getText(),
+                () -> resolved.isDone() && FIRST.equals(document(position.getFile()).getText())
+                        && position.getLine() == FIRST_LINE - 1,
+                BOUND_SECONDS);
     }
 
     /**
