@@ -96,7 +96,7 @@ public class SemanticTokensRefreshTest extends LSPCodeInsightFixtureTestCase {
         PsiDocumentManager.getInstance(myFixture.getProject()).commitAllDocuments();
         // The error answer is kept until the file changes: a restart of the highlighting doesn't ask again
         assertEquals(List.of("0-3:LSP_FUNCTION", "4-7:LSP_KEYWORD"), semanticHighlights(myFixture.doHighlighting()));
-        DaemonCodeAnalyzer.getInstance(myFixture.getProject()).restart(myFixture.getFile());
+        DaemonCodeAnalyzer.getInstance(myFixture.getProject()).restart(myFixture.getFile(), "test: highlight again");
         assertEquals(List.of("0-3:LSP_FUNCTION", "4-7:LSP_KEYWORD"), semanticHighlights(myFixture.doHighlighting()));
         assertEquals(2, MockLanguageServer.INSTANCE.getTextDocumentService().getSemanticTokensRequests().size());
 
