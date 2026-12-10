@@ -202,11 +202,13 @@ public class LanguageServerWrapper implements Disposable {
     private final @NotNull Map<String, Registration> pendingRegistrations = new HashMap<>();
     private final LSPFileListener fileListener;
     private final AtomicInteger keepAliveCounter = new AtomicInteger();
-    // The starts that connect the open documents again, as a restart does: until then the language server has none,
-    // so a stop for idleness asked for meanwhile, as by the end of a lease, is decided once they are connected
-    private final Object reconnectionLock = new Object();
-    private int reconnections;
-    private boolean idleStopAskedWhileReconnecting;
+    // The connections of documents under way: those of a start that connects the open documents again, as a restart
+    // does, from before its stop, and each connection of a document. Until then the language server lacks their
+    // documents, so a stop for idleness asked for meanwhile, as by the end of a lease or by the stop scheduled after the
+    // last document when it comes due, is decided once they are connected or the connections have ended without that
+    private final Object idleStopHoldLock = new Object();
+    private int idleStopHolds;
+    private boolean idleStopAskedWhileHeld;
     protected StreamConnectionProvider lspStreamProvider;
     private volatile MessageBusConnection messageBusConnection;
     private Future<?> launcherFuture;
@@ -510,7 +512,7 @@ public class LanguageServerWrapper implements Disposable {
     private synchronized void restart(boolean onItsOwn) {
         // From before the stop, which disconnects the open documents, until they are connected again or the start ends
         // without that
-        var reconnected = holdIdleStopsUntilReconnected();
+        var reconnected = holdIdleStopsUntilConnected();
         try {
             restartNanos.clear();
             numberOfRestartAttempts = 0;
@@ -687,7 +689,7 @@ public class LanguageServerWrapper implements Disposable {
         }
         // As for a restart: from before the stop, which disconnects the documents, until they are connected again or
         // the start ends without that
-        final Runnable reconnected = filesToReconnect.isEmpty() ? null : holdIdleStopsUntilReconnected();
+        final Runnable reconnected = filesToReconnect.isEmpty() ? null : holdIdleStopsUntilConnected();
         reconnection.set(reconnected);
         if (this.languageServer != null) {
             stop();
@@ -1343,8 +1345,8 @@ public class LanguageServerWrapper implements Disposable {
 
     /**
      * Schedules the stop of the language server after lastDocumentDisconnectedTimeout. The status stays as it is until
-     * the stop runs: the server is still running and usable while the stop is pending, and a document that connects or
-     * a lease cancels it.
+     * the stop runs: the server is still running and usable while the stop is pending, and a document once it is
+     * connected, or a lease, cancels it.
      */
     void startStopTimer() {
         int timeoutSeconds = serverDefinition.getLastDocumentDisconnectedTimeout();
@@ -1439,19 +1441,13 @@ public class LanguageServerWrapper implements Disposable {
     }
 
     private void performStopIfNotKeptAlive() {
-        boolean keptAlive;
-        try {
-            keptAlive = keepAlive();
-        } catch (RuntimeException e) {
-            LOGGER.error("Failed to check whether language server {} is kept alive", serverDefinition.getId(), e);
-            keptAlive = true;
-        }
-        if (keptAlive) {
+        if (isKeptAlive()) {
             return;
         }
         try {
             synchronized (this) {
-                if (!deferIdleStopWhileReconnecting()) {
+                // Asked again: a connection that ended its hold since the check above has registered its document
+                if (!deferIdleStopWhileHeld() && !isKeptByDocumentsOrLeases()) {
                     stop();
                 }
             }
@@ -1613,6 +1609,11 @@ public class LanguageServerWrapper implements Disposable {
      * Connects the file. With a start attempt, as for the switch of a notebook, the file is connected only if that
      * start is still the current one: a stop since, as by the Pause action of the LSP console, leaves it disconnected,
      * without starting the server again.
+     * <p>
+     * A stop for idleness that comes until the document is connected, or the connection has ended without that, is
+     * decided then, so that it doesn't stop the server under the connection. The pending stop is cancelled only once
+     * the document is connected: a connection that connects nothing, as one asked for before the last editor of the
+     * file closed, leaves it pending, and one that waits for a restart leaves it to the reconnection of the restart.
      */
     private CompletableFuture<@Nullable LanguageServer> connectDocument(@NotNull VirtualFile file,
                                                                         @NotNull LSPFileConnectionInfo fileConnectionInfo,
@@ -1620,8 +1621,41 @@ public class LanguageServerWrapper implements Disposable {
                                                                         @Nullable Integer editorCloses,
                                                                         @Nullable String chosenUrl,
                                                                         @Nullable InitializingContext startedAttempt) {
-        removeStopTimer();
+        var connecting = holdIdleStopsUntilConnected();
+        CompletableFuture<@Nullable LanguageServer> connection;
+        try {
+            connection = connectDocument(file, fileConnectionInfo, claim, editorCloses, chosenUrl, startedAttempt,
+                    connecting);
+        } catch (RuntimeException | Error e) {
+            try {
+                connecting.run();
+            } catch (RuntimeException | Error ended) {
+                e.addSuppressed(ended);
+            }
+            throw e;
+        }
+        if (connection.isDone()) {
+            connecting.run();
+        } else {
+            // Off the thread that completes it: a stop that cancels the start completes it under this wrapper's monitor,
+            // which a stop for idleness asked for meanwhile must not come in the middle of
+            connection.whenCompleteAsync((server, error) -> connecting.run(), AppExecutorUtil.getAppExecutorService());
+        }
+        return connection;
+    }
 
+    /**
+     * Connects the file as {@link #connectDocument(VirtualFile, LSPFileConnectionInfo, DocumentConnectionClaim, Integer,
+     * String, InitializingContext)} does, and runs the given end of the connection once the document is connected,
+     * outside documentsLock: the document keeps the server alive from then on.
+     */
+    private CompletableFuture<@Nullable LanguageServer> connectDocument(@NotNull VirtualFile file,
+                                                                        @NotNull LSPFileConnectionInfo fileConnectionInfo,
+                                                                        @Nullable DocumentConnectionClaim claim,
+                                                                        @Nullable Integer editorCloses,
+                                                                        @Nullable String chosenUrl,
+                                                                        @Nullable InitializingContext startedAttempt,
+                                                                        @NotNull Runnable connecting) {
         // Before the URI: the registration compares this URL with the one of the file then, which asks no URI support
         // under documentsLock, and a move between the two calls then shows too
         String fileUrl = file.getUrl();
@@ -1647,6 +1681,8 @@ public class LanguageServerWrapper implements Disposable {
             connectedAttempt = currentInitializingContext;
         }
         if (connected != null) {
+            removeStopTimer();
+            connecting.run();
             runBeforeDidOpen();
             // After the lock: the didOpen takes the wrapper's monitor, which stop() holds before documentsLock. As
             // for a document which this connection registers, it takes the server of the start of the document
@@ -1715,6 +1751,8 @@ public class LanguageServerWrapper implements Disposable {
             // a move waits for the lock
             String fileUriString = toUriString(fileUri);
             DocumentContentSynchronizer synchronizer;
+            // What a connection that doesn't wait for the didOpen gives once it has registered the document
+            CompletableFuture<@Nullable LanguageServer> registered = null;
             synchronized (documentsLock) {
                 // A stop which replaced the attempt after this check disconnects the document once this lock is
                 // released, as it disconnects every opened document. So does a close of the file's last editor.
@@ -1783,9 +1821,16 @@ public class LanguageServerWrapper implements Disposable {
                     LSPProjectErrors.clear(this, file);
                     reportProblemOfDroppedDocument(file, droppedErrors || (replaced != null && replaced.hasErrors()));
                     if (!waitForDidOpen) {
-                        return CompletableFuture.completedFuture(languageServer);
+                        registered = CompletableFuture.completedFuture(languageServer);
                     }
                 }
+            }
+            // After the lock: the pending stop notifies its listeners, and the end of the connection can stop the server,
+            // which takes this wrapper's monitor before documentsLock
+            removeStopTimer();
+            connecting.run();
+            if (registered != null) {
+                return registered;
             }
             runBeforeDidOpen();
             // After the lock: the didOpen takes the wrapper's monitor, which stop() holds before documentsLock. It
@@ -2275,13 +2320,14 @@ public class LanguageServerWrapper implements Disposable {
      * takes this wrapper's monitor before it.
      */
     void maybeShutdown() {
-        if (keepAlive()) {
+        if (isKeptAlive()) {
             return;
         }
         // A restart starts its reconnection under this monitor, so it comes before the check or after the stop or its
         // scheduling, which the stop of the restart cancels
         synchronized (this) {
-            if (deferIdleStopWhileReconnecting()) {
+            // Asked again: a connection that ended its hold since the check above has registered its document
+            if (deferIdleStopWhileHeld() || isKeptByDocumentsOrLeases()) {
                 return;
             }
             if (this.serverDefinition.getLastDocumentDisconnectedTimeout() > 0 && !ApplicationManager.getApplication().isUnitTestMode()) {
@@ -2293,16 +2339,16 @@ public class LanguageServerWrapper implements Disposable {
     }
 
     /**
-     * Holds off the stops for idleness while a start connects the open documents of this language server again, as a
-     * restart does: until then it has none. A stop asked for meanwhile is decided once the returned end runs, when the
-     * documents are connected again, or the start has ended without that. A language server that no stop was asked
-     * for keeps running, as it did before.
+     * Holds off the stops for idleness while documents connect to this language server: the open documents that a
+     * start connects again, as a restart does, which has none until then, or the document of a connection. A stop asked
+     * for meanwhile is decided once the returned end runs, when the documents are connected, or the start or the
+     * connection has ended without that. A language server that no stop was asked for keeps running, as it did before.
      *
-     * @return the end of the reconnection, which runs once, however often it is called.
+     * @return the end of the connection, which runs once, however often it is called.
      */
-    private @NotNull Runnable holdIdleStopsUntilReconnected() {
-        synchronized (reconnectionLock) {
-            reconnections++;
+    private @NotNull Runnable holdIdleStopsUntilConnected() {
+        synchronized (idleStopHoldLock) {
+            idleStopHolds++;
         }
         var ended = new AtomicBoolean();
         return () -> {
@@ -2310,10 +2356,10 @@ public class LanguageServerWrapper implements Disposable {
                 return;
             }
             boolean asked;
-            synchronized (reconnectionLock) {
-                asked = --reconnections == 0 && idleStopAskedWhileReconnecting;
-                if (reconnections == 0) {
-                    idleStopAskedWhileReconnecting = false;
+            synchronized (idleStopHoldLock) {
+                asked = --idleStopHolds == 0 && idleStopAskedWhileHeld;
+                if (idleStopHolds == 0) {
+                    idleStopAskedWhileHeld = false;
                 }
             }
             if (asked && !isDisposed()) {
@@ -2323,26 +2369,45 @@ public class LanguageServerWrapper implements Disposable {
     }
 
     /**
-     * Returns true if a start connects the open documents again, and notes the stop for idleness asked for, which is
-     * decided once they are connected.
+     * Returns true if documents connect, as {@link #holdIdleStopsUntilConnected()} says, and notes the stop for idleness
+     * asked for, which is decided once they are connected.
      */
-    private boolean deferIdleStopWhileReconnecting() {
-        synchronized (reconnectionLock) {
-            if (reconnections == 0) {
+    private boolean deferIdleStopWhileHeld() {
+        synchronized (idleStopHoldLock) {
+            if (idleStopHolds == 0) {
                 return false;
             }
-            idleStopAskedWhileReconnecting = true;
+            idleStopAskedWhileHeld = true;
             return true;
         }
     }
 
-    private boolean keepAlive() {
-        return getClientFeatures().keepServerAlive() || !this.openedDocuments.isEmpty() || this.keepAliveCounter.get() > 0;
+    /**
+     * Returns true if something keeps this language server alive: {@link LSPClientFeatures#keepServerAlive()}, an
+     * opened document or a lease. A check that fails keeps the server, as a yes does: it is not stopped on an error.
+     */
+    private boolean isKeptAlive() {
+        try {
+            return getClientFeatures().keepServerAlive() || isKeptByDocumentsOrLeases();
+        } catch (RuntimeException e) {
+            LOGGER.error("Failed to check whether language server {} is kept alive", serverDefinition.getId(), e);
+            return true;
+        }
+    }
+
+    /**
+     * Returns true if an opened document or a lease keeps this language server alive. A stop for idleness asks again,
+     * under this wrapper's monitor, once no connection holds it off: a connection registers its document before its
+     * hold ends, so one that ended its hold since {@link #isKeptAlive()} was asked holds the server by its document, as
+     * a lease taken meanwhile does. keepServerAlive(), the client's code, isn't asked under the monitor.
+     */
+    private boolean isKeptByDocumentsOrLeases() {
+        return !this.openedDocuments.isEmpty() || this.keepAliveCounter.get() > 0;
     }
 
     void incrementKeepAlive() {
         keepAliveCounter.incrementAndGet();
-        // A lease taken while the last document's stop is pending keeps the server, as a document that connects does
+        // A lease taken while the last document's stop is pending keeps the server, as a document once connected does
         removeStopTimer();
     }
 
@@ -3761,6 +3826,11 @@ public class LanguageServerWrapper implements Disposable {
             }
             if (current) {
                 currentInitializingContext = null;
+                // This stop decides the stop for idleness asked for while a connection held it off: the end of that
+                // connection must not stop the stopped server again, nor a later start that has no document
+                synchronized (idleStopHoldLock) {
+                    idleStopAskedWhileHeld = false;
+                }
                 if (this.initializeFuture != null) {
                     CancellationSupport.cancel(this.initializeFuture);
                     this.initializeFuture = null;
