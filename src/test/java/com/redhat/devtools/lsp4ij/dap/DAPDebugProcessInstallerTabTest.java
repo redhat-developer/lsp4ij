@@ -41,7 +41,8 @@ import java.util.function.BiFunction;
 /**
  * The installer of the "Installer" tab of a debug session, as the one which runs when a debug session starts: its
  * {@code ${server.command}} is the command of the debug adapter which the debug session starts, and its
- * {@code configureServer} updates that command, of the debug adapter and of the run configuration. Its JSON is the
+ * {@code configureServer} updates that command, of the debug adapter, and of the run configuration if it has its own
+ * one: otherwise the run configuration uses the one of the debug adapter, and stores none (#2556). Its JSON is the
  * installer which ran at the start of the session, the current one of the debug adapter, not the copy which the run
  * configuration took when it was created, and without any installer the tab says so, without the links which check or
  * run one (#2480).
@@ -97,7 +98,7 @@ public class DAPDebugProcessInstallerTabTest extends LightPlatformTestCase {
 
         runInstaller((options, environment) -> server.getFactory().createDebugAdapterDescriptor(options, environment));
 
-        assertEquals("/opt/go/bin/dlv dap --log", runConfiguration.getCommand());
+        assertEquals("/opt/go/bin/dlv dap --log", runConfiguration.resolveCommand());
         assertEquals("/opt/go/bin/dlv dap --log", server.getCommandLine());
         var settings = UserDefinedDebugAdapterServerSettings.getInstance().getSettings(SERVER_ID);
         assertNotNull(settings);
@@ -111,7 +112,9 @@ public class DAPDebugProcessInstallerTabTest extends LightPlatformTestCase {
 
         assertEquals("dlv dap", context.getProperty("server.command"));
         assertEquals("dlv dap --log", server.getCommandLine());
-        assertEquals("dlv dap --log", runConfiguration.getCommand());
+        assertEquals("dlv dap --log", runConfiguration.resolveCommand());
+        assertFalse("the run configuration doesn't copy the command of its debug adapter",
+                runConfiguration.getOwnDebugAdapterFields().contains(DAPRunConfigurationOptions.DebugAdapterField.COMMAND));
     }
 
     public void testWithoutAUserDefinedDebugAdapterConfigureServerUpdatesTheRunConfiguration() throws Exception {
@@ -121,7 +124,7 @@ public class DAPDebugProcessInstallerTabTest extends LightPlatformTestCase {
         var context = runInstaller((options, environment) -> new DefaultDebugAdapterDescriptor(options, environment, "Run configuration"));
 
         assertEquals("node dapDebugServer.js", context.getProperty("server.command"));
-        assertEquals("node dapDebugServer.js --log", runConfiguration.getCommand());
+        assertEquals("node dapDebugServer.js --log", runConfiguration.resolveCommand());
         assertEquals("dlv dap", server.getCommandLine());
     }
 

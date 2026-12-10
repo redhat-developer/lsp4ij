@@ -21,29 +21,96 @@ import com.redhat.devtools.lsp4ij.LSPIJUtils;
 import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager;
 import com.redhat.devtools.lsp4ij.dap.DebugMode;
 import com.redhat.devtools.lsp4ij.dap.DebugServerWaitStrategy;
+import com.redhat.devtools.lsp4ij.dap.LaunchConfiguration;
 import com.redhat.devtools.lsp4ij.dap.configurations.extractors.NetworkAddressExtractor;
 import com.redhat.devtools.lsp4ij.dap.configurations.options.AttachConfigurable;
 import com.redhat.devtools.lsp4ij.dap.configurations.options.FileOptionConfigurable;
 import com.redhat.devtools.lsp4ij.dap.configurations.options.WorkingDirectoryConfigurable;
 import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
+import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.installation.CommandLineUpdater;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.jps.model.fileTypes.FileNameMatcherFactory;
 
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Objects;
+import java.util.stream.Stream;
+
+import static com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptorFactory.DEFAULT_LAUNCH_CONFIGURATIONS;
 
 /**
  * Debug Adapter Protocol (DAP) run configuration options.
+ * <p>
+ * A run configuration refers to a debug adapter of the settings, or of a plugin, by its id ({@link #getServerId()}),
+ * and to a debug configuration of that debug adapter, for each debug mode, by its id
+ * ({@link #getLaunchConfigurationId()}, {@link #getAttachConfigurationId()}). What belongs to the debug adapter, as its
+ * command or its mappings, comes from the debug adapter as it is when it is read, unless the run configuration has its
+ * own value, which overrides it: a plugin sets one, as its presets do, or a run configuration of an older LSP4IJ, which
+ * copied the debug adapter when it was created, has one (#2556). The stored options keep their names, so that a run
+ * configuration of an older LSP4IJ, and a plugin which reads or writes them, keep working.
  */
 public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase implements FileOptionConfigurable, WorkingDirectoryConfigurable, AttachConfigurable, DebuggableFile, CommandLineUpdater {
 
-    @Nullable
-    private NetworkAddressExtractor networkAddressExtractor;
+    /**
+     * A setting of the debug adapter which a run configuration can override with its own value.
+     */
+    @ApiStatus.Internal
+    public enum DebugAdapterField {
+        COMMAND,
+        /**
+         * The environment variables, which {@link DAPRunConfiguration} stores, and not the options.
+         */
+        ENVIRONMENT_VARIABLES,
+        /**
+         * The debug server wait strategy, with its connect timeout and its debug server ready pattern, which override
+         * the debug adapter together.
+         */
+        DEBUG_SERVER_WAIT,
+        SERVER_MAPPINGS,
+        SERVER_NAME,
+        SERVER_URL,
+        INSTALLER_CONFIGURATION
+    }
+
+    /**
+     * How the client waits for the debug adapter to be ready: a {@link DebugServerWaitStrategy#TIMEOUT} with its connect
+     * timeout, or a {@link DebugServerWaitStrategy#TRACE} with its debug server ready pattern.
+     *
+     * @param strategy       the strategy.
+     * @param connectTimeout the connect timeout in milliseconds, or 0.
+     * @param readyPattern   the debug server ready pattern, or an empty string.
+     */
+    @ApiStatus.Internal
+    public record DebugServerWait(@NotNull DebugServerWaitStrategy strategy, int connectTimeout,
+                                  @NotNull String readyPattern) {
+
+        /**
+         * No connect timeout and no ready pattern, as the options store when the run configuration has no own value.
+         */
+        public static final DebugServerWait NONE = new DebugServerWait(DebugServerWaitStrategy.TIMEOUT, 0, "");
+    }
+
+    /**
+     * The extractor of the debug server ready pattern which it was created for: the pattern in use can come from the
+     * debug adapter, which can change it at any time.
+     */
+    private record PatternExtractor(@NotNull String pattern, @NotNull NetworkAddressExtractor extractor) {
+    }
+
+    private volatile @Nullable PatternExtractor networkAddressExtractor;
+
+    // A setting whose getter gives the value of the debug adapter when the run configuration has none of its own is
+    // null by default, and a blank value is stored as null. The serializer of the options writes each value which isn't
+    // the default through its getter: an own value, the only one which isn't the default, is then written as it is
+    // stored, and the value of the debug adapter never is.
 
     // Configuration settings
     private final StoredProperty<String> file = string("")
@@ -58,13 +125,13 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
     private final StoredProperty<String> launchConfigurationId = string("")
             .provideDelegate(this, "launchConfigurationId");
 
-    private final StoredProperty<String> launchConfiguration = string("")
+    private final StoredProperty<String> launchConfiguration = string(null)
             .provideDelegate(this, "launchConfiguration");
 
     private final StoredProperty<String> attachConfigurationId = string("")
             .provideDelegate(this, "attachConfigurationId");
 
-    private final StoredProperty<String> attachConfiguration = string("")
+    private final StoredProperty<String> attachConfiguration = string(null)
             .provideDelegate(this, "attachConfiguration");
 
     // Mappings settings
@@ -75,13 +142,13 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
     private final StoredProperty<String> serverId = string("")
             .provideDelegate(this, "serverId");
 
-    private final StoredProperty<String> serverName = string("")
+    private final StoredProperty<String> serverName = string(null)
             .provideDelegate(this, "serverName");
 
-    private final StoredProperty<String> serverUrl = string("")
+    private final StoredProperty<String> serverUrl = string(null)
             .provideDelegate(this, "serverUrl");
 
-    private final StoredProperty<String> command = string("")
+    private final StoredProperty<String> command = string(null)
             .provideDelegate(this, "command");
 
     private final StoredProperty<String> debugServerWaitStrategy = string(DebugServerWaitStrategy.TIMEOUT.name())
@@ -90,20 +157,20 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
     private final StoredProperty<Integer> connectTimeout = property(0)
             .provideDelegate(this, "connectTimeout");
 
-    private final StoredProperty<String> debugServerReadyPattern = string("")
+    private final StoredProperty<String> debugServerReadyPattern = string(null)
             .provideDelegate(this, "debugServerReadyPattern");
 
-    private final StoredProperty<String> attachAddress = string("")
+    private final StoredProperty<String> attachAddress = string(null)
             .provideDelegate(this, "attachAddress");
 
-    private final StoredProperty<String> attachPort = string("")
+    private final StoredProperty<String> attachPort = string(null)
             .provideDelegate(this, "attachPort");
 
     private final StoredProperty<Boolean> attachStartServer = property(false)
             .provideDelegate(this, "attachStartServer");
 
     // Installer settings
-    private final StoredProperty<String> installerConfiguration = string("")
+    private final StoredProperty<String> installerConfiguration = string(null)
             .provideDelegate(this, "installerConfiguration");
 
     // Configuration settings
@@ -250,12 +317,26 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
         this.launchConfigurationId.setValue(this, launchConfigurationId);
     }
 
+    /**
+     * Returns the DAP parameters (JSON) of a launch: the run configuration's own ones if it has some, and otherwise the
+     * ones of the launch configuration of the debug adapter which it refers to ({@link #findDebugConfiguration}), as
+     * they are written, with {@code ${file}} and {@code ${workspaceFolder}} not filled in: the run fills them.
+     *
+     * @return the DAP parameters of a launch, or an empty string if the launch configuration isn't found.
+     */
     public String getLaunchConfiguration() {
-        return launchConfiguration.getValue(this);
+        String own = launchConfiguration.getValue(this);
+        return StringUtils.isNotBlank(own) ? own : getDebugConfigurationContent(DebugMode.LAUNCH);
     }
 
+    /**
+     * Sets the run configuration's own DAP parameters (JSON) of a launch, which override the ones of the launch
+     * configuration which it refers to. A blank value refers to them again.
+     *
+     * @param launchConfiguration the DAP parameters of a launch.
+     */
     public void setLaunchConfiguration(String launchConfiguration) {
-        this.launchConfiguration.setValue(this, launchConfiguration);
+        this.launchConfiguration.setValue(this, ownValue(launchConfiguration));
     }
 
     public String getAttachConfigurationId() {
@@ -266,12 +347,85 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
         this.attachConfigurationId.setValue(this, attachConfigurationId);
     }
 
+    /**
+     * Returns the DAP parameters (JSON) of an attach: the run configuration's own ones if it has some, and otherwise
+     * the ones of the attach configuration of the debug adapter which it refers to ({@link #findDebugConfiguration}),
+     * as they are written, with {@code ${file}} and {@code ${workspaceFolder}} not filled in: the run fills them.
+     *
+     * @return the DAP parameters of an attach, or an empty string if the attach configuration isn't found.
+     */
     public String getAttachConfiguration() {
-        return attachConfiguration.getValue(this);
+        String own = attachConfiguration.getValue(this);
+        return StringUtils.isNotBlank(own) ? own : getDebugConfigurationContent(DebugMode.ATTACH);
     }
 
+    /**
+     * Sets the run configuration's own DAP parameters (JSON) of an attach, which override the ones of the attach
+     * configuration which it refers to. A blank value refers to them again.
+     *
+     * @param attachConfiguration the DAP parameters of an attach.
+     */
     public void setAttachConfiguration(String attachConfiguration) {
-        this.attachConfiguration.setValue(this, attachConfiguration);
+        this.attachConfiguration.setValue(this, ownValue(attachConfiguration));
+    }
+
+    /**
+     * Returns the run configuration's own DAP parameters of a launch, as they are stored.
+     *
+     * @return the own DAP parameters of a launch, or an empty string if it has none.
+     */
+    @ApiStatus.Internal
+    public @NotNull String getOwnLaunchConfiguration() {
+        return Objects.requireNonNullElse(launchConfiguration.getValue(this), "");
+    }
+
+    /**
+     * Returns the run configuration's own DAP parameters of an attach, as they are stored.
+     *
+     * @return the own DAP parameters of an attach, or an empty string if it has none.
+     */
+    @ApiStatus.Internal
+    public @NotNull String getOwnAttachConfiguration() {
+        return Objects.requireNonNullElse(attachConfiguration.getValue(this), "");
+    }
+
+    /**
+     * Returns the debug configuration of the given debug mode which the run configuration refers to, among those of its
+     * debug adapter, and the default ones without a debug adapter: the one of its id
+     * ({@link #getLaunchConfigurationId()} or {@link #getAttachConfigurationId()}), and without an id the first one of
+     * that mode. The default one of a mode stands in for the debug adapter when it has none of that mode, and its id is
+     * found too, as a run configuration created from a file then refers to it (#2482).
+     *
+     * @param debugMode the debug mode.
+     * @return the debug configuration, or null if none of its id is found.
+     */
+    @ApiStatus.Internal
+    public @Nullable LaunchConfiguration findDebugConfiguration(@NotNull DebugMode debugMode) {
+        String id = debugMode == DebugMode.ATTACH ? getAttachConfigurationId() : getLaunchConfigurationId();
+        var server = getDebugAdapterServer();
+        List<LaunchConfiguration> configurations = server != null
+                ? Objects.requireNonNullElse(server.getFactory().getLaunchConfigurations(), List.of())
+                : DEFAULT_LAUNCH_CONFIGURATIONS;
+        if (StringUtils.isBlank(id)) {
+            LaunchConfiguration first = findFirst(configurations, debugMode);
+            return first != null ? first : findFirst(DEFAULT_LAUNCH_CONFIGURATIONS, debugMode);
+        }
+        return Stream.concat(configurations.stream(), DEFAULT_LAUNCH_CONFIGURATIONS.stream())
+                .filter(configuration -> id.equals(configuration.getId()))
+                .findFirst()
+                .orElse(null);
+    }
+
+    private static @Nullable LaunchConfiguration findFirst(@NotNull List<LaunchConfiguration> configurations,
+                                                           @NotNull DebugMode debugMode) {
+        return debugMode == DebugMode.ATTACH
+                ? LaunchConfiguration.findAttachConfiguration(configurations)
+                : LaunchConfiguration.findLaunchConfiguration(configurations);
+    }
+
+    private @NotNull String getDebugConfigurationContent(@NotNull DebugMode debugMode) {
+        LaunchConfiguration configuration = findDebugConfiguration(debugMode);
+        return configuration != null ? Objects.requireNonNullElse(configuration.getContent(), "") : "";
     }
 
     /**
@@ -285,12 +439,47 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
 
     // Mappings settings
 
+    /**
+     * Returns the mappings of the files which the debug adapter debugs: the run configuration's own ones, if it has
+     * some, and otherwise the ones of its debug adapter.
+     *
+     * @return the mappings.
+     * @deprecated since 0.31.0, the mappings belong to the debug adapter which the run configuration refers to
+     * ({@link #getServerId()}): a run configuration has its own ones only to override them.
+     */
+    @Deprecated(since = "0.31.0")
     public List<ServerMappingSettings> getServerMappings() {
-        return serverMappings.getValue(this);
+        return resolveServerMappings();
     }
 
+    /**
+     * Sets the run configuration's own mappings, which override the ones of its debug adapter. No mappings refer to
+     * the ones of the debug adapter again.
+     *
+     * @param serverMappings the mappings.
+     */
     public void setServerMappings(List<ServerMappingSettings> serverMappings) {
         this.serverMappings.setValue(this, serverMappings);
+    }
+
+    /**
+     * Returns the mappings to use: the run configuration's own ones if it has some, and otherwise those of its debug
+     * adapter, the language mappings and then the file type mappings of a user-defined one.
+     *
+     * @return the mappings to use.
+     */
+    @ApiStatus.Internal
+    public @NotNull List<ServerMappingSettings> resolveServerMappings() {
+        List<ServerMappingSettings> own = serverMappings.getValue(this);
+        if (own != null && !own.isEmpty()) {
+            return own;
+        }
+        var server = getDebugAdapterServer();
+        if (server instanceof UserDefinedDebugAdapterServerDefinition userDefinedServer) {
+            return Stream.concat(userDefinedServer.getLanguageMappings().stream(),
+                    userDefinedServer.getFileTypeMappings().stream()).toList();
+        }
+        return server != null ? server.getMappingSettings() : List.of();
     }
 
     // Server settings
@@ -303,47 +492,130 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
         this.serverId.setValue(this, serverId);
     }
 
+    /**
+     * Returns true if the run configuration refers to a debug adapter: its id is set, and isn't the one of
+     * {@link UserDefinedDebugAdapterServerDefinition#NONE}, which the settings editor stores for none. The debug
+     * adapter of that id may not be found ({@link #getDebugAdapterServer()}).
+     *
+     * @return true if the run configuration refers to a debug adapter.
+     */
+    @ApiStatus.Internal
+    public boolean hasDebugAdapterId() {
+        String id = getServerId();
+        return StringUtils.isNotBlank(id) && !UserDefinedDebugAdapterServerDefinition.NONE.getId().equals(id);
+    }
+
+    /**
+     * Returns the name of the debug adapter: the run configuration's own one, if it has one, and otherwise the one of
+     * its debug adapter.
+     *
+     * @return the name of the debug adapter, or an empty string if there is none.
+     * @deprecated since 0.31.0, the name belongs to the debug adapter which the run configuration refers to
+     * ({@link #getServerId()}): a run configuration has its own one only to override it.
+     */
+    @Deprecated(since = "0.31.0")
     public String getServerName() {
-        return serverName.getValue(this);
+        return resolveServerName();
     }
 
     public void setServerName(String serverName) {
-        this.serverName.setValue(this, serverName);
+        this.serverName.setValue(this, ownValue(serverName));
     }
 
+    /**
+     * Returns the name of the debug adapter to show: the run configuration's own one if it has one, and otherwise the
+     * one of its debug adapter.
+     *
+     * @return the name of the debug adapter, or an empty string if there is none.
+     */
+    @ApiStatus.Internal
+    public @NotNull String resolveServerName() {
+        String own = serverName.getValue(this);
+        if (StringUtils.isNotBlank(own)) {
+            return own;
+        }
+        var server = getDebugAdapterServer();
+        return server != null ? server.getName() : "";
+    }
+
+    /**
+     * Returns the URL of the debug adapter: the run configuration's own one, if it has one, and otherwise the one of
+     * its user-defined debug adapter.
+     *
+     * @return the URL of the debug adapter, or an empty string if there is none.
+     * @deprecated since 0.31.0, the URL belongs to the debug adapter which the run configuration refers to
+     * ({@link #getServerId()}): a run configuration has its own one only to override it.
+     */
+    @Deprecated(since = "0.31.0")
     public String getServerUrl() {
-        return serverUrl.getValue(this);
+        return resolveServerUrl();
     }
 
     public void setServerUrl(String serverUrl) {
-        this.serverUrl.setValue(this, serverUrl);
+        this.serverUrl.setValue(this, ownValue(serverUrl));
     }
 
+    /**
+     * Returns the URL of the debug adapter: the run configuration's own one if it has one, and otherwise the one of its
+     * user-defined debug adapter.
+     *
+     * @return the URL of the debug adapter, or an empty string if there is none.
+     */
+    @ApiStatus.Internal
+    public @NotNull String resolveServerUrl() {
+        String own = serverUrl.getValue(this);
+        if (StringUtils.isNotBlank(own)) {
+            return own;
+        }
+        return getDebugAdapterServer() instanceof UserDefinedDebugAdapterServerDefinition server
+                ? Objects.requireNonNullElse(server.getUrl(), "")
+                : "";
+    }
+
+    /**
+     * Returns the command which starts the debug adapter, as {@link #getCommand()}.
+     *
+     * @return the command which starts the debug adapter.
+     * @deprecated since 0.31.0, the command belongs to the debug adapter which the run configuration refers to
+     * ({@link #getServerId()}): a run configuration has its own one only to override it.
+     */
     @Override
+    @Deprecated(since = "0.31.0")
     public String getCommandLine() {
-        return getCommand();
+        return resolveCommand();
     }
 
+    /**
+     * Sets the run configuration's own command, which overrides the one of its debug adapter, as
+     * {@link #setCommand(String)}.
+     *
+     * @param commandLine the command.
+     */
     @Override
     public void setCommandLine(String commandLine) {
         setCommand(commandLine);
     }
 
     /**
-     * Returns the command to execute to start the Debug Adapter Protocol server.
+     * Returns the command to execute to start the Debug Adapter Protocol server: the run configuration's own one, if it
+     * has one, and otherwise the one of its debug adapter.
      *
      * <p>
      * ex : node path/to/js-debug/src/dapDebugServer.js ${port}
      * </p>
      *
      * @return the command to execute to start the Debug Adapter Protocol server.
+     * @deprecated since 0.31.0, the command belongs to the debug adapter which the run configuration refers to
+     * ({@link #getServerId()}): a run configuration has its own one only to override it.
      */
+    @Deprecated(since = "0.31.0")
     public String getCommand() {
-        return command.getValue(this);
+        return resolveCommand();
     }
 
     /**
-     * Set the command to execute to start the Debug Adapter Protocol server.
+     * Set the run configuration's own command to execute to start the Debug Adapter Protocol server, which overrides
+     * the one of its debug adapter. A blank command refers to the one of the debug adapter again.
      *
      * <p>
      * ex : node path/to/js-debug/src/dapDebugServer.js ${port}
@@ -352,32 +624,58 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
      * @param command the command to execute to start the Debug Adapter Protocol server.
      */
     public void setCommand(String command) {
-        this.command.setValue(this, command);
+        this.command.setValue(this, ownValue(command));
     }
 
     /**
-     * Retrieves the current strategy used to wait for the debug server.
+     * Returns the command which starts the debug adapter: the run configuration's own one if it has one, and otherwise
+     * the current one of its debug adapter, as an installer may have updated it.
+     *
+     * @return the command which starts the debug adapter, or an empty string if there is none.
+     */
+    @ApiStatus.Internal
+    public @NotNull String resolveCommand() {
+        String own = command.getValue(this);
+        if (StringUtils.isNotBlank(own)) {
+            return own;
+        }
+        return getDebugAdapterServer() instanceof CommandLineUpdater server
+                ? Objects.requireNonNullElse(server.getCommandLine(), "")
+                : "";
+    }
+
+    /**
+     * Retrieves the current strategy used to wait for the debug server: the run configuration's own one, if it has
+     * one, and otherwise the one of its debug adapter.
      *
      * @return the current {@link DebugServerWaitStrategy} instance.
+     * @deprecated since 0.31.0, how to wait for the debug server belongs to the debug adapter which the run
+     * configuration refers to ({@link #getServerId()}): a run configuration has its own one only to override it.
      */
+    @Deprecated(since = "0.31.0")
     public DebugServerWaitStrategy getDebugServerWaitStrategy() {
-        return DebugServerWaitStrategy.get(debugServerWaitStrategy.getValue(this));
+        return resolveDebugServerWait().strategy();
     }
 
     /**
-     * Set the current strategy used to wait for the debug server.
+     * Set the current strategy used to wait for the debug server. With a connect timeout or a debug server ready
+     * pattern, it overrides how the debug adapter is waited for.
      */
     public void setDebugServerWaitStrategy(@NotNull DebugServerWaitStrategy debugServerWaitStrategy) {
         this.debugServerWaitStrategy.setValue(this, debugServerWaitStrategy.name());
     }
 
     /**
-     * Returns the timeout to use when the DAP client must connect to the DAP server, and 0 otherwise.
+     * Returns the timeout to use when the DAP client must connect to the DAP server, and 0 otherwise: the run
+     * configuration's own one, if it has one, and otherwise the one of its debug adapter.
      *
      * @return the timeout to use when the DAP client must connect to the DAP server, and 0 otherwise.
+     * @deprecated since 0.31.0, how to wait for the debug server belongs to the debug adapter which the run
+     * configuration refers to ({@link #getServerId()}): a run configuration has its own one only to override it.
      */
+    @Deprecated(since = "0.31.0")
     public int getConnectTimeout() {
-        return connectTimeout.getValue(this);
+        return resolveDebugServerWait().connectTimeout();
     }
 
     /**
@@ -389,35 +687,133 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
         this.connectTimeout.setValue(this, connectTimeout);
     }
 
+    /**
+     * Returns the pattern of the trace which says that the debug server is ready: the run configuration's own one, if
+     * it has one, and otherwise the one of its debug adapter.
+     *
+     * @return the debug server ready pattern, or an empty string if there is none.
+     * @deprecated since 0.31.0, how to wait for the debug server belongs to the debug adapter which the run
+     * configuration refers to ({@link #getServerId()}): a run configuration has its own one only to override it.
+     */
+    @Deprecated(since = "0.31.0")
     public String getDebugServerReadyPattern() {
-        return debugServerReadyPattern.getValue(this);
+        return resolveDebugServerWait().readyPattern();
     }
 
     public void setDebugServerReadyPattern(String debugServerReadyPattern) {
-        this.debugServerReadyPattern.setValue(this, debugServerReadyPattern);
-        this.networkAddressExtractor = null;
+        this.debugServerReadyPattern.setValue(this, ownValue(debugServerReadyPattern));
     }
 
+    /**
+     * Returns how the client waits for the debug adapter to be ready. The strategy, the connect timeout and the ready
+     * pattern override the debug adapter together: the run configuration's own ones if any of them isn't the default,
+     * and otherwise the ones of its user-defined debug adapter
+     * ({@link UserDefinedDebugAdapterServerDefinition#getDebugServerWaitStrategy()}).
+     *
+     * @return how the client waits for the debug adapter to be ready.
+     */
+    @ApiStatus.Internal
+    public @NotNull DebugServerWait resolveDebugServerWait() {
+        if (hasOwnDebugServerWait()) {
+            return new DebugServerWait(DebugServerWaitStrategy.get(debugServerWaitStrategy.getValue(this)),
+                    connectTimeout.getValue(this),
+                    Objects.requireNonNullElse(debugServerReadyPattern.getValue(this), ""));
+        }
+        if (getDebugAdapterServer() instanceof UserDefinedDebugAdapterServerDefinition server) {
+            return server.getDebugServerWaitStrategy() == DebugServerWaitStrategy.TRACE
+                    ? new DebugServerWait(DebugServerWaitStrategy.TRACE, 0, server.getDebugServerReadyPattern())
+                    : new DebugServerWait(DebugServerWaitStrategy.TIMEOUT, Math.max(server.getConnectTimeout(), 0), "");
+        }
+        return DebugServerWait.NONE;
+    }
+
+    private boolean hasOwnDebugServerWait() {
+        // As the serializer sees it: a stored value which isn't the default
+        return !debugServerWaitStrategy.isEqualToDefault()
+                || connectTimeout.getValue(this) != 0
+                || StringUtils.isNotBlank(debugServerReadyPattern.getValue(this));
+    }
+
+    /**
+     * Returns the given value as an own value is stored: null if it is blank, which refers to the value of the debug
+     * adapter.
+     */
+    private static @Nullable String ownValue(@Nullable String value) {
+        return StringUtils.isBlank(value) ? null : value;
+    }
+
+    /**
+     * Returns the address which an attach connects to: the run configuration's own one if it has one, and otherwise
+     * the one of the attach of its user-defined debug adapter.
+     *
+     * @return the attach address, or an empty string if there is none.
+     */
     @Override
     public @Nullable String getAttachAddress() {
-        return attachAddress.getValue(this);
+        String own = attachAddress.getValue(this);
+        if (StringUtils.isNotBlank(own)) {
+            return own;
+        }
+        return getDebugAdapterServer() instanceof UserDefinedDebugAdapterServerDefinition server
+                && StringUtils.isNotBlank(server.getAttachAddress())
+                ? server.getAttachAddress()
+                : "";
     }
 
     @Override
     public void setAttachAddress(@Nullable String attachAddress) {
-        this.attachAddress.setValue(this, attachAddress);
+        this.attachAddress.setValue(this, ownValue(attachAddress));
     }
 
+    /**
+     * Returns the port which an attach connects to: the run configuration's own one if it has one, and otherwise the
+     * one of the attach of its user-defined debug adapter.
+     *
+     * @return the attach port, or an empty string if there is none.
+     */
     @Override
     public @Nullable String getAttachPort() {
-        return attachPort.getValue(this);
+        String own = attachPort.getValue(this);
+        if (StringUtils.isNotBlank(own)) {
+            return own;
+        }
+        return getDebugAdapterServer() instanceof UserDefinedDebugAdapterServerDefinition server
+                && StringUtils.isNotBlank(server.getAttachPort())
+                ? server.getAttachPort()
+                : "";
     }
 
     @Override
     public void setAttachPort(@Nullable String attachPort) {
-        this.attachPort.setValue(this, attachPort);
+        this.attachPort.setValue(this, ownValue(attachPort));
     }
 
+    /**
+     * Returns the run configuration's own attach address, as it is stored.
+     *
+     * @return the own attach address, or an empty string if it has none.
+     */
+    @ApiStatus.Internal
+    public @NotNull String getOwnAttachAddress() {
+        return Objects.requireNonNullElse(attachAddress.getValue(this), "");
+    }
+
+    /**
+     * Returns the run configuration's own attach port, as it is stored.
+     *
+     * @return the own attach port, or an empty string if it has none.
+     */
+    @ApiStatus.Internal
+    public @NotNull String getOwnAttachPort() {
+        return Objects.requireNonNullElse(attachPort.getValue(this), "");
+    }
+
+    /**
+     * Returns true if an attach starts the debug adapter. The run configuration has it, and not its debug adapter, which
+     * gives it only to a run configuration which is created for it, until the debug adapter has a transport (#2563).
+     *
+     * @return true if an attach starts the debug adapter.
+     */
     @Override
     public boolean isAttachStartServer() {
         return attachStartServer.getValue(this);
@@ -430,42 +826,169 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
 
     // Installer settings
 
+    /**
+     * Returns the installer (JSON) of the debug adapter: the run configuration's own one, if it has one, and otherwise
+     * the one of its user-defined debug adapter. No run uses it: the installer of the debug adapter runs.
+     *
+     * @return the installer, or an empty string if there is none.
+     * @deprecated since 0.31.0, the installer belongs to the debug adapter which the run configuration refers to
+     * ({@link #getServerId()}), and the run configuration's own one will be removed (#2565).
+     */
+    @Deprecated(since = "0.31.0", forRemoval = true)
     public String getInstallerConfiguration() {
-        return installerConfiguration.getValue(this);
+        return resolveInstallerConfiguration();
     }
 
     public void setInstallerConfiguration(String installerConfiguration) {
-        this.installerConfiguration.setValue(this, installerConfiguration);
-    }
-
-    public @Nullable NetworkAddressExtractor getNetworkAddressExtractor() {
-        if (networkAddressExtractor != null) {
-            return networkAddressExtractor;
-        }
-        String trackTrace = getDebugServerReadyPattern();
-        if (StringUtils.isNotBlank(trackTrace)) {
-            networkAddressExtractor = new NetworkAddressExtractor(trackTrace);
-        }
-        return networkAddressExtractor;
+        this.installerConfiguration.setValue(this, ownValue(installerConfiguration));
     }
 
     /**
-     * Returns the server DAP factory descriptor and null otherwise.
+     * Returns the installer (JSON) of the debug adapter: the run configuration's own one if it has one, and otherwise
+     * the one of its user-defined debug adapter.
      *
-     * @return the server DAP factory descriptor and null otherwise.
+     * @return the installer, or an empty string if there is none.
      */
-    public @Nullable DebugAdapterServerDefinition getDebugAdapterServer() {
-        String serverId = getServerId();
-        if (StringUtils.isBlank(serverId)) {
+    @ApiStatus.Internal
+    public @NotNull String resolveInstallerConfiguration() {
+        String own = installerConfiguration.getValue(this);
+        if (StringUtils.isNotBlank(own)) {
+            return own;
+        }
+        return getDebugAdapterServer() instanceof UserDefinedDebugAdapterServerDefinition server
+                ? Objects.requireNonNullElse(server.getInstallerConfiguration(), "")
+                : "";
+    }
+
+    /**
+     * Returns the extractor of the address which the debug adapter prints when it is ready, for the debug server ready
+     * pattern in use ({@link #resolveDebugServerWait()}).
+     *
+     * @return the extractor, or null if there is no debug server ready pattern.
+     */
+    public @Nullable NetworkAddressExtractor getNetworkAddressExtractor() {
+        String pattern = resolveDebugServerWait().readyPattern();
+        if (StringUtils.isBlank(pattern)) {
             return null;
         }
-        return DebugAdapterManager.getInstance().getDebugAdapterServerById(serverId);
+        PatternExtractor cached = networkAddressExtractor;
+        if (cached != null && cached.pattern().equals(pattern)) {
+            return cached.extractor();
+        }
+        var extractor = new NetworkAddressExtractor(pattern);
+        networkAddressExtractor = new PatternExtractor(pattern, extractor);
+        return extractor;
+    }
+
+    // Own values
+
+    /**
+     * Returns the settings of the debug adapter which the run configuration overrides with its own values, but its
+     * environment variables, which {@link DAPRunConfiguration#getOwnDebugAdapterFields()} adds.
+     *
+     * @return the settings of the debug adapter which the run configuration overrides.
+     */
+    @ApiStatus.Internal
+    public @NotNull EnumSet<DebugAdapterField> getOwnDebugAdapterFields() {
+        var fields = EnumSet.noneOf(DebugAdapterField.class);
+        if (StringUtils.isNotBlank(command.getValue(this))) {
+            fields.add(DebugAdapterField.COMMAND);
+        }
+        if (hasOwnDebugServerWait()) {
+            fields.add(DebugAdapterField.DEBUG_SERVER_WAIT);
+        }
+        List<ServerMappingSettings> mappings = serverMappings.getValue(this);
+        if (mappings != null && !mappings.isEmpty()) {
+            fields.add(DebugAdapterField.SERVER_MAPPINGS);
+        }
+        if (StringUtils.isNotBlank(serverName.getValue(this))) {
+            fields.add(DebugAdapterField.SERVER_NAME);
+        }
+        if (StringUtils.isNotBlank(serverUrl.getValue(this))) {
+            fields.add(DebugAdapterField.SERVER_URL);
+        }
+        if (StringUtils.isNotBlank(installerConfiguration.getValue(this))) {
+            fields.add(DebugAdapterField.INSTALLER_CONFIGURATION);
+        }
+        return fields;
+    }
+
+    /**
+     * Removes the run configuration's own values of the settings of the debug adapter, but its environment variables,
+     * which {@link DAPRunConfiguration#clearOwnDebugAdapterFields()} removes too: it then uses those of its debug
+     * adapter.
+     */
+    @ApiStatus.Internal
+    public void clearOwnDebugAdapterFields() {
+        setCommand("");
+        setDebugServerWaitStrategy(DebugServerWait.NONE.strategy());
+        setConnectTimeout(DebugServerWait.NONE.connectTimeout());
+        setDebugServerReadyPattern(DebugServerWait.NONE.readyPattern());
+        setServerMappings(new ArrayList<>());
+        setServerName("");
+        setServerUrl("");
+        setInstallerConfiguration("");
+    }
+
+    /**
+     * Copies the stored values of these options into the given ones, as they are stored: the references to the debug
+     * adapter and to its debug configurations, and the own values, which stay own values, without the values that they
+     * refer to.
+     *
+     * @param target the options to copy into.
+     */
+    @ApiStatus.Internal
+    public void copyRawTo(@NotNull DAPRunConfigurationOptions target) {
+        // Configuration
+        target.file.setValue(target, file.getValue(this));
+        target.workingDirectory.setValue(target, workingDirectory.getValue(this));
+        target.debugMode.setValue(target, debugMode.getValue(this));
+        target.launchConfigurationId.setValue(target, launchConfigurationId.getValue(this));
+        target.launchConfiguration.setValue(target, launchConfiguration.getValue(this));
+        target.attachConfigurationId.setValue(target, attachConfigurationId.getValue(this));
+        target.attachConfiguration.setValue(target, attachConfiguration.getValue(this));
+        target.attachAddress.setValue(target, attachAddress.getValue(this));
+        target.attachPort.setValue(target, attachPort.getValue(this));
+        target.attachStartServer.setValue(target, attachStartServer.getValue(this));
+        target.setServerTrace(getServerTrace());
+
+        // Mappings, as copies, which the two run configurations don't share
+        List<ServerMappingSettings> mappings = serverMappings.getValue(this);
+        target.serverMappings.setValue(target, mappings != null
+                ? new ArrayList<>(mappings.stream().map(ServerMappingSettings::copy).toList())
+                : new ArrayList<>());
+
+        // Server
+        target.serverId.setValue(target, serverId.getValue(this));
+        target.serverName.setValue(target, serverName.getValue(this));
+        target.serverUrl.setValue(target, serverUrl.getValue(this));
+        target.command.setValue(target, command.getValue(this));
+        target.debugServerWaitStrategy.setValue(target, debugServerWaitStrategy.getValue(this));
+        target.connectTimeout.setValue(target, connectTimeout.getValue(this));
+        target.debugServerReadyPattern.setValue(target, debugServerReadyPattern.getValue(this));
+
+        // Installer
+        target.installerConfiguration.setValue(target, installerConfiguration.getValue(this));
+    }
+
+    /**
+     * Returns the debug adapter which the run configuration refers to, and null otherwise.
+     *
+     * @return the debug adapter which the run configuration refers to, or null if it refers to none, or if the one of
+     * its id isn't found, as one which was removed from the settings, or whose plugin isn't installed.
+     */
+    public @Nullable DebugAdapterServerDefinition getDebugAdapterServer() {
+        if (!hasDebugAdapterId()) {
+            // No id, or the id of NONE, which is only an entry of the settings editor's drop-down
+            return null;
+        }
+        return DebugAdapterManager.getInstance().getDebugAdapterServerById(getServerId());
     }
 
     @Override
     public boolean isDebuggableFile(@NotNull VirtualFile file, @NotNull Project project) {
         // Match mappings?
-        for (var mapping : getServerMappings()) {
+        for (var mapping : resolveServerMappings()) {
             // Match file type?
             String fileType = mapping.getFileType();
             if (StringUtils.isNotBlank(fileType)) {

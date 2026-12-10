@@ -21,6 +21,9 @@ import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.redhat.devtools.lsp4ij.dap.DebugMode;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfigurationOptions;
+import com.redhat.devtools.lsp4ij.dap.configurations.extractors.NetworkAddressExtractor;
+import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
+import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.junit.Assert;
@@ -29,6 +32,7 @@ import org.junit.Test;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -196,5 +200,37 @@ public class DebugAdapterDescriptorTest {
         Assert.assertTrue(descriptor.isServerStartedForAttach());
         Assert.assertNull("an attach that starts the debug adapter talks to it as a launch does, not at the attach port",
                 descriptor.getServerReadyConfig(DebugMode.ATTACH).getPort());
+    }
+
+    @Test
+    public void testWithoutAWaitOfItsOwnARunConfigurationWaitsAsItsDebugAdapterDoesNow() {
+        var server = new UserDefinedDebugAdapterServerDefinition("dap-wait-test", "Wait test", "dap-server", List.of(),
+                List.of());
+        // A run configuration which refers to the debug adapter, without the settings, which a plain test hasn't got
+        var options = new DAPRunConfigurationOptions() {
+            @Override
+            public @Nullable DebugAdapterServerDefinition getDebugAdapterServer() {
+                return server;
+            }
+        };
+        server.setConnectTimeout(2000);
+
+        Assert.assertEquals(Integer.valueOf(2000),
+                new TestDescriptor(options).getServerReadyConfig(DebugMode.LAUNCH).getConnectTimeout());
+
+        // The debug adapter now waits for the address that it prints, as the go-delve template does
+        server.setConnectTimeout(0);
+        server.setDebugServerReadyPattern("DAP server listening at: ${address}:${port}");
+        var config = new TestDescriptor(options).getServerReadyConfig(DebugMode.LAUNCH);
+
+        Assert.assertNull(config.getConnectTimeout());
+        NetworkAddressExtractor extractor = config.getDebugServerReadyPattern();
+        Assert.assertNotNull(extractor);
+        Assert.assertEquals("38697", extractor.extract("DAP server listening at: 127.0.0.1:38697").port());
+
+        // A wait of the run configuration's own wins
+        options.setConnectTimeout(500);
+        Assert.assertEquals(Integer.valueOf(500),
+                new TestDescriptor(options).getServerReadyConfig(DebugMode.LAUNCH).getConnectTimeout());
     }
 }

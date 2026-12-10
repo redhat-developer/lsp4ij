@@ -20,8 +20,8 @@ import org.jetbrains.annotations.NotNull;
  * <p>
  * {@code ${server.command}} is the command which the debug session starts the debug adapter with: the one of its run
  * configuration, else the one of the debug adapter. {@code configureServer} updates the command of the debug adapter,
- * as the installer which runs when a debug session starts does, and the one of the run configuration, which that
- * installation copies from the debug adapter.
+ * as the installer which runs when a debug session starts does, and the one of the run configuration only if it has a
+ * command of its own: otherwise the run configuration uses the command of the debug adapter, and stores none (#2556).
  */
 public class DebugSessionCommandLineUpdater extends UICommandLineUpdater {
 
@@ -42,6 +42,8 @@ public class DebugSessionCommandLineUpdater extends UICommandLineUpdater {
     @Override
     public void setCommandLine(String commandLine) {
         super.setCommandLine(commandLine);
-        dapState.setCommandLine(commandLine);
+        if (dapState.hasOwnCommandLine()) {
+            dapState.setCommandLine(commandLine);
+        }
     }
 }

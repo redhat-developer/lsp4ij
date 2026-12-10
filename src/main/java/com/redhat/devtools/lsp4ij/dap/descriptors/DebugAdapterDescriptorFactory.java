@@ -141,9 +141,8 @@ public abstract class DebugAdapterDescriptorFactory implements DebuggableFile {
             // Configuration
             dapConfiguration.setDebugMode(DebugMode.LAUNCH);
 
-            // Server
+            // Server: the run configuration refers to it by its id, and so has its current name too (#2556)
             dapConfiguration.setServerId(serverDefinition.getId());
-            dapConfiguration.setServerName(serverDefinition.getName());
             return true;
         }
         return false;

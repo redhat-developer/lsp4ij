@@ -56,7 +56,7 @@ public class DAPSettingsEditorMappingsTest extends BasePlatformTestCase {
             editor.resetFrom(configuration);
             editor.applyTo(configuration);
 
-            assertEquals("after round " + round, allKindsOfMappings(), configuration.getServerMappings());
+            assertEquals("after round " + round, allKindsOfMappings(), configuration.getOptions().resolveServerMappings());
         }
     }
 

@@ -11,6 +11,7 @@
 package com.redhat.devtools.lsp4ij.dap.descriptors;
 
 import com.intellij.execution.RunManager;
+import com.intellij.execution.configuration.EnvironmentVariablesData;
 import com.intellij.execution.configurations.ConfigurationTypeUtil;
 import com.intellij.execution.configurations.GeneralCommandLine;
 import com.intellij.execution.executors.DefaultDebugExecutor;
@@ -51,7 +52,8 @@ import static com.redhat.devtools.lsp4ij.dap.DAPIJUtils.getFilePath;
  * {@code ${workspaceFolder}} stays the project's directory. Without a file, it runs in the project's directory. A
  * working directory set in the configuration wins, and an existing configuration keeps the one it stored. A relative
  * working directory is relative to the project's directory, a relative file to the working directory, and without one
- * to the project's directory, and a leading {@code ~} is the home directory.
+ * to the project's directory, and a leading {@code ~} is the home directory. The Debug Adapter gets the environment
+ * variables of its debug adapter in the settings, which the run configuration doesn't copy (#2556).
  */
 public class DAPConfigurationWorkingDirectoryTest extends HeavyPlatformTestCase {
 
@@ -104,6 +106,20 @@ public class DAPConfigurationWorkingDirectoryTest extends HeavyPlatformTestCase 
                 StringUtils.isBlank(configuration.getWorkingDirectory()));
         assertEquals("${workspaceFolder} is still the project's directory", projectDirectory().getPath(),
                 dapParameters(configuration).get("cwd"));
+    }
+
+    public void testTheEnvironmentVariablesOfTheDebugAdapterReachItsProcess() throws Exception {
+        // The variable which the recorder prints, set to a directory, as the environment of a directory sets it
+        String directory = createTempDirectory().getPath();
+        var configuration = createFromFile(createChildData(projectDirectory(), "test." + FILE_EXTENSION));
+        // A change of the debug adapter after the run configuration was created, as in its settings
+        server.setUserEnvironmentVariables(Map.of(DIRECTORY_VARIABLE, directory));
+
+        var record = Record.of(new CapturingProcessHandler(commandLine(configuration))
+                .runProcess((int) TimeUnit.SECONDS.toMillis(TIMEOUT_SECONDS)));
+
+        assertEquals(realPath(directory), record.directoryEnvironment());
+        assertEquals("the run configuration stores none", EnvironmentVariablesData.DEFAULT, configuration.getOwnEnvData());
     }
 
     public void testAConfigurationWithoutAFileStartsItsDebugAdapterInTheProjectDirectory() throws Exception {

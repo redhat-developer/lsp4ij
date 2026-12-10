@@ -77,15 +77,16 @@ public class DAPSettingsEditor extends SettingsEditor<DAPRunConfiguration> {
     protected void resetEditorFrom(DAPRunConfiguration runConfiguration) {
         dapPanel.setServerId(runConfiguration.getServerId());
 
-        // Sever settings
-        dapPanel.setServerName(runConfiguration.getServerName());
-        dapPanel.setServerUrl(runConfiguration.getServerUrl());
-        dapPanel.setCommandLine(runConfiguration.getCommand());
-        dapPanel.setEnvData(runConfiguration.getEnvData());
+        // Server settings: the run configuration's own ones, else those of its debug adapter
+        var options = runConfiguration.getOptions();
+        dapPanel.setServerName(options.resolveServerName());
+        dapPanel.setServerUrl(options.resolveServerUrl());
+        dapPanel.setCommandLine(options.resolveCommand());
+        dapPanel.setEnvData(runConfiguration.resolveEnvData());
         dapPanel.setServerTrace(runConfiguration.getServerTrace());
 
         // Mappings settings
-        dapPanel.setMappings(runConfiguration.getServerMappings());
+        dapPanel.setMappings(options.resolveServerMappings());
 
         // Configuration settings
         dapPanel.setWorkingDirectory(runConfiguration.getWorkingDirectory());
@@ -98,12 +99,11 @@ public class DAPSettingsEditor extends SettingsEditor<DAPRunConfiguration> {
         dapPanel.setAttachConfigurationId(runConfiguration.getAttachConfigurationId());
         dapPanel.setLaunchConfiguration(runConfiguration.getLaunchConfiguration());
         dapPanel.setAttachConfiguration(runConfiguration.getAttachConfiguration());
-        dapPanel.updateDebugServerWaitStrategy(runConfiguration.getDebugServerWaitStrategy(),
-                runConfiguration.getConnectTimeout(),
-                runConfiguration.getDebugServerReadyPattern());
+        var wait = options.resolveDebugServerWait();
+        dapPanel.updateDebugServerWaitStrategy(wait.strategy(), wait.connectTimeout(), wait.readyPattern());
 
         // Installer settings
-        dapPanel.setInstallerConfiguration(runConfiguration.getInstallerConfiguration());
+        dapPanel.setInstallerConfiguration(options.resolveInstallerConfiguration());
 
         // Update server id at the end to update
         // - selected tab if needed
