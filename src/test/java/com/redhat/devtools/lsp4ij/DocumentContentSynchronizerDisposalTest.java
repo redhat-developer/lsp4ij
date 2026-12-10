@@ -107,9 +107,9 @@ public class DocumentContentSynchronizerDisposalTest extends LightPlatformTestCa
                 // Both outcomes are stable while publication is paused: disposal either finishes
                 // (the regression) or blocks on the publisher. Do not infer blocking from a delay.
                 PlatformTestUtil.waitWithEventsDispatching("Disposal did not reach publication", () -> {
-                    var info = threads.getThreadInfo(disposer.getId());
+                    var info = threads.getThreadInfo(disposer.threadId());
                     return disposal.isDone() || (info != null && info.getThreadState() == Thread.State.BLOCKED
-                            && info.getLockOwnerId() == publisher.getId());
+                            && info.getLockOwnerId() == publisher.threadId());
                 }, 30);
                 assertFalse("Disposal must wait for an active diagnostic publication", disposal.isDone());
             } finally {

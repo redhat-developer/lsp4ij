@@ -285,8 +285,8 @@ public class DAPExecutionEpochTest {
                 return state;
             }
             if (state == Thread.State.BLOCKED) {
-                ThreadInfo info = threads.getThreadInfo(thread.getId());
-                if (info != null && info.getLockOwnerId() == owner.getId()) {
+                ThreadInfo info = threads.getThreadInfo(thread.threadId());
+                if (info != null && info.getLockOwnerId() == owner.threadId()) {
                     return state;
                 }
             }
