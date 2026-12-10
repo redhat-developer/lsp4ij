@@ -317,6 +317,45 @@ intellijPlatformTesting {
     }
 }
 
+// Tests which read the cells of a notebook with the IDE's own API (*NotebookPluginTest). Notebook Files and Jupyter are
+// bundled with IntelliJ IDEA 2025.3 as IU, and not with Community, so testNotebook has an IDE of its own, whatever
+// platformVersion says. check doesn't run it: it starts another IDE, which has a CI job of its own.
+// -PnotebookTestVersion=<version> runs it on another IDE. From 2026.2 on, the two plugins aren't bundled and come from
+// the Marketplace, in the version that fits the IDE.
+val notebookPluginTests = "**/*NotebookPluginTest.class"
+val notebookTestVersion = providers.gradleProperty("notebookTestVersion").getOrElse("2025.3")
+val bundlesNotebookPlugins = listOf("2025.3", "253", "2026.1", "261").any { notebookTestVersion.startsWith(it) }
+
+intellijPlatformTesting.testIde.register("testNotebook") {
+    type = IntelliJPlatformType.IntellijIdea
+    version = notebookTestVersion
+    useInstaller = false
+    testFramework(TestFrameworkType.Platform)
+    if (!bundlesNotebookPlugins) {
+        plugins {
+            compatiblePlugin("com.intellij.notebooks.core")
+            compatiblePlugin("intellij.jupyter")
+        }
+    }
+    task {
+        description = "Runs the tests that read notebooks with the IDE's API (*NotebookPluginTest), on IU 2025.3 by default."
+        group = LifecycleBasePlugin.VERIFICATION_GROUP
+        val testSourceSet = sourceSets.test.get()
+        testClassesDirs = testSourceSet.output.classesDirs
+        classpath += testSourceSet.runtimeClasspath - sourceSets.main.get().runtimeClasspath
+        include(notebookPluginTests)
+        // Gradle skips a test task that finds no test class as NO-SOURCE, and the build passes
+        val testPattern = notebookPluginTests
+        onlyIf("testNotebook finds a $testPattern") { task ->
+            val testTask = task as Test
+            if (testTask.candidateClassFiles.isEmpty) {
+                throw GradleException("${task.path} finds no $testPattern in ${testTask.testClassesDirs.files}")
+            }
+            true
+        }
+    }
+}
+
 /**
  * How many test JVMs a test task runs at once when -PtestForks doesn't say: half the CPUs, rounded up, since a test JVM
  * keeps more than one CPU busy, and no more than the memory holds, at 3 GB a JVM once 4 GB are left to Gradle and the OS.
@@ -446,6 +485,12 @@ tasks.withType<Test>().configureEach {
 
 // Configure Gradle Kover Plugin - read more: https://github.com/Kotlin/kotlinx-kover#configuration
 kover {
+    // check writes the coverage report, which would run every instrumented test task, testNotebook too
+    currentProject {
+        instrumentation {
+            disabledForTestTasks.add("testNotebook")
+        }
+    }
     reports {
         total {
             xml {
@@ -481,6 +526,8 @@ tasks {
     test {
         // They run in testJavaScript, with the JavaScript plugin
         exclude(javaScriptPluginTests)
+        // They run in testNotebook, on an IDE with the notebook plugins
+        exclude(notebookPluginTests)
         // BundledTemplateDocsLinkTest checks that the pages which the templates link exist: the tests run again when a page
         // is added, renamed or removed, not when its text changes
         inputs.property("templateDocsPages", fileTree("docs") { include("user-defined-ls/*.md", "dap/user-defined-dap/*.md") }
