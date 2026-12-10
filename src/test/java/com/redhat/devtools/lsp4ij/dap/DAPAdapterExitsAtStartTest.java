@@ -38,7 +38,11 @@ import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -51,7 +55,9 @@ import java.util.stream.Stream;
  * connection a moment before its process ends, and one which talks over its standard streams. A debug adapter which
  * closes its connection before it answered and whose process goes on running is reported as one which closed its
  * connection (#2503). A debug adapter which the Stop button ends while the session starts, and one which ends after it
- * answered 'initialize', as with a short program, are no failure.
+ * answered 'initialize', as with a short program, are no failure. The session publishes its stop once the process of
+ * its debug adapter has terminated, while the end of the process is notified: the tests join that before they dispose
+ * their project.
  */
 public class DAPAdapterExitsAtStartTest extends HeavyPlatformTestCase {
 
@@ -93,9 +99,11 @@ public class DAPAdapterExitsAtStartTest extends HeavyPlatformTestCase {
             PlatformTestUtil.waitWithEventsDispatching("the connection to the debug adapter closes",
                     DAPAdapterExitsAtStartTest::isConnectionClosed, BOUND_SECONDS);
             if (debugSession != null) {
-                // Protocol EOF can precede the owned process's bounded EOF grace. Join it before checking thread leaks.
-                PlatformTestUtil.waitWithEventsDispatching("the owned debug adapter process exits",
-                        () -> debugSession.getDebugProcess().getProcessHandler().isProcessTerminated(), BOUND_SECONDS);
+                // Protocol EOF can precede the owned process's bounded EOF grace. Join it before checking thread leaks,
+                // and before the project is disposed, once the session has published its stop
+                PlatformTestUtil.waitWithEventsDispatching("the end of the owned debug adapter process is notified",
+                        () -> DebugAdapterProcessEnd.isNotified(debugSession.getDebugProcess().getProcessHandler()),
+                        BOUND_SECONDS);
             }
         } finally {
             super.tearDown();
@@ -161,6 +169,43 @@ public class DAPAdapterExitsAtStartTest extends HeavyPlatformTestCase {
                 getConsoleText().contains(DAPBundle.message("dap.session.adapter.exited.errorOutput")));
         assertFalse("no balloon says that the debug adapter did not start",
                 notifications.stream().anyMatch(DAPAdapterExitsAtStartTest::isStartFailure));
+    }
+
+    public void testTheEndOfTheProcessOfADebugAdapterIsNotifiedOnlyOnceItsSessionHasPublishedItsStop() throws Exception {
+        var publishing = new CompletableFuture<Void>();
+        var published = new CompletableFuture<Void>();
+        getProject().getMessageBus().connect(getTestRootDisposable()).subscribe(XDebuggerManager.TOPIC,
+                new XDebuggerManagerListener() {
+                    @Override
+                    public void processStopped(@NotNull XDebugProcess debugProcess) {
+                        // Holds the publication of the stop, on the thread which waited for the process
+                        publishing.complete(null);
+                        try {
+                            published.get(BOUND_SECONDS, TimeUnit.SECONDS);
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                        } catch (ExecutionException | TimeoutException e) {
+                            // The test has failed: the publication goes on
+                        }
+                    }
+                });
+        debug(javaCommand(SocketExitAdapter.class), true);
+        try {
+            PlatformTestUtil.waitWithEventsDispatching("the session publishes its stop", publishing::isDone,
+                    BOUND_SECONDS);
+            var processHandler = session.get().getDebugProcess().getProcessHandler();
+
+            // The project of a test which joined the end with this would be disposed under the publication
+            assertTrue("the process has terminated while its session publishes its stop",
+                    processHandler.isProcessTerminated());
+            assertFalse("the end of the process is not notified while its session publishes its stop",
+                    DebugAdapterProcessEnd.isNotified(processHandler));
+        } finally {
+            published.complete(null);
+        }
+        PlatformTestUtil.waitWithEventsDispatching("the end of the process is notified once the stop is published",
+                () -> DebugAdapterProcessEnd.isNotified(session.get().getDebugProcess().getProcessHandler()),
+                BOUND_SECONDS);
     }
 
     /**

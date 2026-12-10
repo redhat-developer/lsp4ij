@@ -64,8 +64,10 @@ public class DAPAdapterStopTest extends HeavyPlatformTestCase {
         try {
             if (session != null) {
                 session.stop();
+                // Not only terminated: the session publishes its stop while the end is notified, before the project
+                // may be disposed
                 PlatformTestUtil.waitWithEventsDispatching("owned adapter exited",
-                        () -> session.getDebugProcess().getProcessHandler().isProcessTerminated(), 30);
+                        () -> DebugAdapterProcessEnd.isNotified(session.getDebugProcess().getProcessHandler()), 30);
             }
         } finally {
             super.tearDown();
