@@ -59,7 +59,6 @@ public class LSPLazyCodeActionIntentionAction implements IntentionAction, Priori
     private CodeAction codeAction;
 
     private String title;
-    private Command command;
     private String familyName;
     // True if the command is the one of the documentation that the language server gives for a kind of code actions
     private boolean documentation;
@@ -71,9 +70,8 @@ public class LSPLazyCodeActionIntentionAction implements IntentionAction, Priori
 
     public void setLazyCodeActions(LSPLazyCodeActionProvider lazyCodeActions) {
         action = null;
-        // The slot is reused: the code action or the command which it held must not apply to the next one
+        // The slot is reused: the code action which it held must not show for the next one
         codeAction = null;
-        command = null;
         documentation = false;
         this.lazyCodeActions = lazyCodeActions;
     }
@@ -102,13 +100,20 @@ public class LSPLazyCodeActionIntentionAction implements IntentionAction, Priori
 
     @Override
     public void invoke(@NotNull Project project, Editor editor, PsiFile file) throws IncorrectOperationException {
-        var languageServer = getLanguageServer(this.action);
-        if (languageServer == null) {
+        // The code action that the intention offered where it is invoked, which the deferred steps below apply: an
+        // intention can be shared, and checked again, for the same file or another one, between being offered and
+        // invoked, and when it gets the code actions of a new highlighting, before the deferred steps run
+        var offered = getOfferedCodeAction(editor, file);
+        if (offered == null) {
+            // Nothing is applied: the intention says so, rather than do nothing
+            if (editor != null) {
+                HintManager.getInstance().showErrorHint(editor,
+                        LanguageServerBundle.message("lsp.intention.code.action.unavailable"));
+            }
             return;
         }
-        // The code action that the user chose: the intention loads another one when it gets the code actions of a new
-        // highlighting, which can come before the deferred steps below run
-        var codeAction = this.codeAction;
+        var languageServer = offered.languageServer();
+        var codeAction = offered.codeAction().isRight() ? offered.codeAction().getRight() : null;
         if (codeAction != null && codeAction.getDisabled() != null) {
             // A disabled code action is listed, but neither resolved nor applied: only its reason is shown
             HintManager.getInstance().showErrorHint(editor, codeAction.getDisabled().getReason());
@@ -159,11 +164,22 @@ public class LSPLazyCodeActionIntentionAction implements IntentionAction, Priori
             } else {
                 apply(codeAction, file, editor, languageServer);
             }
-        } else if (command != null) {
-            executeCommand(command, file, editor, languageServer);
         } else {
-            // Should never get here
+            executeCommand(offered.codeAction().getLeft(), file, editor, languageServer);
         }
+    }
+
+    /**
+     * Returns the code action that this intention offers in the given editor, for the given file: the one which
+     * {@link #invoke} applies there, or null if it offers none there.
+     *
+     * @param editor the editor where the intention is invoked.
+     * @param file   the file where the intention is invoked.
+     * @return the code action that this intention offers there, or null if it offers none.
+     */
+    protected @Nullable CodeActionData getOfferedCodeAction(@Nullable Editor editor, @NotNull PsiFile file) {
+        var loaded = this.action;
+        return isValidCodeAction(loaded) ? loaded.getLeft() : null;
     }
 
     /**
@@ -245,35 +261,59 @@ public class LSPLazyCodeActionIntentionAction implements IntentionAction, Priori
             // Asked for its text while indexing too, as this action is DumbAware
             return;
         }
+        load(lazyCodeActions);
+    }
+
+    /**
+     * Loads the LSP code action at the index of this intention from the given provider, as the one which the intention
+     * shows, and returns it.
+     *
+     * @param lazyCodeActions the provider of the code actions.
+     * @return the code action at the index, false if there is none there, or if the code action feature ignores it, or
+     * null if the code actions are not loaded.
+     */
+    protected @Nullable Either<CodeActionData, Boolean> load(@NotNull LSPLazyCodeActionProvider lazyCodeActions) {
         // Try to get the LSP code action from the given index
         var currentAction = this.action = lazyCodeActions.getCodeActionAt(index);
         if (isValidCodeAction(currentAction)) {
             var codeActionFeature = getLanguageServer(currentAction).getClientFeatures().getCodeActionFeature();
             var action = currentAction.getLeft().codeAction();
+            // The text of this load, which another one of the intention, on another thread, doesn't change
+            String text = null;
             if (action.isRight()) {
                 codeAction = action.getRight();
-                title = codeActionFeature.getText(codeAction);
-                if (title != null) {
+                text = codeActionFeature.getText(codeAction);
+                if (text != null) {
                     familyName = codeActionFeature.getFamilyName(codeAction);
                 }
             } else if (currentAction.getLeft().documentation()) {
                 // The "Learn more" entry, whose text is the title which the code action feature gave its command
-                command = action.getLeft();
                 documentation = true;
-                title = command.getTitle();
+                text = action.getLeft().getTitle();
                 familyName = LanguageServerBundle.message("lsp.intention.code.action.documentation.family");
             } else if (action.isLeft()) {
-                command = action.getLeft();
-                title = codeActionFeature.getText(command);
-                if (title != null) {
+                var command = action.getLeft();
+                text = codeActionFeature.getText(command);
+                if (text != null) {
                     familyName = codeActionFeature.getFamilyName(command);
                 }
             }
-            if (title == null) {
+            title = text;
+            if (text == null) {
                 // The LSP code action feature returns null, ignore the code action
-                this.action = Either.forRight(Boolean.FALSE);
+                currentAction = this.action = Either.forRight(Boolean.FALSE);
             }
         }
+        return currentAction;
+    }
+
+    /**
+     * Returns the index of the code action of this intention.
+     *
+     * @return the index of the code action of this intention.
+     */
+    protected int getIndex() {
+        return index;
     }
 
 
@@ -282,7 +322,7 @@ public class LSPLazyCodeActionIntentionAction implements IntentionAction, Priori
         return action != null && action.isLeft() ? action.getLeft().languageServer() : null;
     }
     
-    private static boolean isValidCodeAction(@Nullable Either<CodeActionData, Boolean> action) {
+    protected static boolean isValidCodeAction(@Nullable Either<CodeActionData, Boolean> action) {
         return action != null && action.isLeft();
     }
 

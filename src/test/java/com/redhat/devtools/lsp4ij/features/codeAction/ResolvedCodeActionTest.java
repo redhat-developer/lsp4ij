@@ -12,12 +12,14 @@ import com.intellij.codeInsight.hint.HintUtil;
 import com.intellij.codeInsight.intention.IntentionAction;
 import com.intellij.openapi.actionSystem.IdeActions;
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.command.WriteCommandAction;
 import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.openapi.vfs.VirtualFile;
+import com.intellij.psi.PsiDocumentManager;
 import com.intellij.psi.PsiManager;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.ui.HintHint;
@@ -75,10 +77,14 @@ public class ResolvedCodeActionTest extends LSPCodeActionFixtureTestCase {
                 });
     }
 
-    public void testUndoRevertsTheResolvedEditAlone() {
+    public void testUndoRevertsTheResolvedEditAlone() throws Exception {
         var intention = greetingIntention();
         resolveTo("hello ");
         type("!");
+        // IntelliJ checks an intention again before it invokes it: the intention offers its code action for the new
+        // text, as it applies none that it offered for the old one
+        PsiDocumentManager.getInstance(myFixture.getProject()).commitAllDocuments();
+        assertTrue(isAvailable(intention));
 
         invoke(intention);
         waitUntilTheResolvedEditIsAppliedOrRefused();
@@ -177,6 +183,17 @@ public class ResolvedCodeActionTest extends LSPCodeActionFixtureTestCase {
                         ]""".formatted(TITLE),
                 TITLE);
         return assertFindIntentionByText(TITLE, actions);
+    }
+
+    /**
+     * Returns whether the intention is available, asked as the intention pass asks, in a read action off the EDT, where
+     * it waits for the code actions.
+     */
+    private boolean isAvailable(IntentionAction intention) throws Exception {
+        return ApplicationManager.getApplication()
+                .executeOnPooledThread(() -> ReadAction.compute(() ->
+                        intention.isAvailable(myFixture.getProject(), myFixture.getEditor(), myFixture.getFile())))
+                .get(IN_MEMORY_TIMEOUT_SECONDS, TimeUnit.SECONDS);
     }
 
     /** Invokes the intention as IntelliJ does for one that starts in a write action, in a command. */
