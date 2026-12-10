@@ -27,7 +27,6 @@ import org.eclipse.lsp4j.SemanticTokensWithRegistrationOptions;
 
 import java.lang.reflect.Method;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -127,7 +126,8 @@ public class SemanticTokensVisibleRangeTest extends LSPCodeInsightFixtureTestCas
                 : slowly(FULL_TOKENS));
         myFixture.type("x");
         myFixture.doHighlighting();
-        assertEquals(List.of("full"), requests().subList(1, requests().size()).stream()
+        var requests = requests();
+        assertEquals(List.of("full"), requests.subList(1, requests.size()).stream()
                 .map(SemanticTokensRequest::method).toList());
     }
 
@@ -191,8 +191,12 @@ public class SemanticTokensVisibleRangeTest extends LSPCodeInsightFixtureTestCas
         MockLanguageServer.INSTANCE.getTextDocumentService().setSemanticTokensProcessor(answers);
     }
 
+    /**
+     * Returns the semantic tokens requests that the language server has read so far, in order, as a snapshot: the list
+     * of the server is appended to as it reads a request, which a sub-list of it, a view, doesn't survive.
+     */
     private static List<SemanticTokensRequest> requests() {
-        return Collections.unmodifiableList(MockLanguageServer.INSTANCE.getTextDocumentService().getSemanticTokensRequests());
+        return List.copyOf(MockLanguageServer.INSTANCE.getTextDocumentService().getSemanticTokensRequests());
     }
 
     private interface ThrowingRunnable {
