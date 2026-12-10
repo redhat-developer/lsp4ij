@@ -401,8 +401,24 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
      */
     @ApiStatus.Internal
     public @Nullable LaunchConfiguration findDebugConfiguration(@NotNull DebugMode debugMode) {
-        String id = debugMode == DebugMode.ATTACH ? getAttachConfigurationId() : getLaunchConfigurationId();
-        var server = getDebugAdapterServer();
+        return findDebugConfiguration(getDebugAdapterServer(), debugMode,
+                debugMode == DebugMode.ATTACH ? getAttachConfigurationId() : getLaunchConfigurationId());
+    }
+
+    /**
+     * Returns the debug configuration of the given debug mode and id among those of the given debug adapter, as
+     * {@link #findDebugConfiguration(DebugMode)} finds the one which a run configuration refers to, for the editor of a
+     * run configuration, which shows it before it is applied.
+     *
+     * @param server    the debug adapter, or null if there is none, or if it isn't found.
+     * @param debugMode the debug mode.
+     * @param id        the id of the debug configuration, or a blank one for the first one of the debug mode.
+     * @return the debug configuration, or null if none of its id is found.
+     */
+    @ApiStatus.Internal
+    public static @Nullable LaunchConfiguration findDebugConfiguration(@Nullable DebugAdapterServerDefinition server,
+                                                                       @NotNull DebugMode debugMode,
+                                                                       @Nullable String id) {
         List<LaunchConfiguration> configurations = server != null
                 ? Objects.requireNonNullElse(server.getFactory().getLaunchConfigurations(), List.of())
                 : DEFAULT_LAUNCH_CONFIGURATIONS;
@@ -494,15 +510,27 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
 
     /**
      * Returns true if the run configuration refers to a debug adapter: its id is set, and isn't the one of
-     * {@link UserDefinedDebugAdapterServerDefinition#NONE}, which the settings editor stores for none. The debug
-     * adapter of that id may not be found ({@link #getDebugAdapterServer()}).
+     * {@link UserDefinedDebugAdapterServerDefinition#NONE}, which the settings editor of an older LSP4IJ stored for
+     * none. The debug adapter of that id may not be found ({@link #getDebugAdapterServer()}).
      *
      * @return true if the run configuration refers to a debug adapter.
      */
     @ApiStatus.Internal
     public boolean hasDebugAdapterId() {
-        String id = getServerId();
-        return StringUtils.isNotBlank(id) && !UserDefinedDebugAdapterServerDefinition.NONE.getId().equals(id);
+        return isDebugAdapterId(getServerId());
+    }
+
+    /**
+     * Returns true if the given id, as a run configuration stores it, names a debug adapter: it is set, and isn't the
+     * one of {@link UserDefinedDebugAdapterServerDefinition#NONE}, which the settings editor of an older LSP4IJ stored
+     * for none.
+     *
+     * @param serverId the id of the debug adapter, as it is stored.
+     * @return true if the id names a debug adapter, which may not be found.
+     */
+    @ApiStatus.Internal
+    public static boolean isDebugAdapterId(@Nullable String serverId) {
+        return StringUtils.isNotBlank(serverId) && !UserDefinedDebugAdapterServerDefinition.NONE.getId().equals(serverId);
     }
 
     /**
@@ -998,7 +1026,7 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
      */
     public @Nullable DebugAdapterServerDefinition getDebugAdapterServer() {
         if (!hasDebugAdapterId()) {
-            // No id, or the id of NONE, which is only an entry of the settings editor's drop-down
+            // No id, or the id of NONE, which the settings editor of an older LSP4IJ stored for none
             return null;
         }
         return DebugAdapterManager.getInstance().getDebugAdapterServerById(getServerId());

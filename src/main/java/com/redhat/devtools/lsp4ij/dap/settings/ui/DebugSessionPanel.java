@@ -1,0 +1,920 @@
+/*******************************************************************************
+ * Copyright (c) 2026 Red Hat, Inc.
+ * Distributed under license by Red Hat, Inc. All rights reserved.
+ * This program is made available under the terms of the
+ * Eclipse Public License v2.0 which accompanies this distribution,
+ * and is available at https://www.eclipse.org/legal/epl-v20.html
+ *
+ * Contributors:
+ * Red Hat, Inc. - initial API and implementation
+ ******************************************************************************/
+package com.redhat.devtools.lsp4ij.dap.settings.ui;
+
+import com.google.gson.JsonParseException;
+import com.intellij.openapi.fileChooser.FileChooserDescriptor;
+import com.intellij.openapi.fileChooser.FileChooserDescriptorFactory;
+import com.intellij.openapi.project.Project;
+import com.intellij.openapi.ui.ComboBox;
+import com.intellij.openapi.ui.TextFieldWithBrowseButton;
+import com.intellij.ui.DocumentAdapter;
+import com.intellij.ui.HyperlinkLabel;
+import com.intellij.ui.SimpleListCellRenderer;
+import com.intellij.ui.components.JBCheckBox;
+import com.intellij.ui.components.JBLabel;
+import com.intellij.ui.components.JBTextField;
+import com.intellij.ui.components.fields.ExtendableTextField;
+import com.intellij.util.ui.FormBuilder;
+import com.intellij.util.ui.components.BorderLayoutPanel;
+import com.redhat.devtools.lsp4ij.dap.DAPBundle;
+import com.redhat.devtools.lsp4ij.dap.DebugMode;
+import com.redhat.devtools.lsp4ij.dap.LaunchConfiguration;
+import com.redhat.devtools.lsp4ij.dap.client.LaunchUtils;
+import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfigurationOptions;
+import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
+import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
+import com.redhat.devtools.lsp4ij.internal.StringUtils;
+import com.redhat.devtools.lsp4ij.settings.ui.DescriptionPanel;
+import com.redhat.devtools.lsp4ij.settings.ui.SchemaBackedJsonTextField;
+import org.jetbrains.annotations.ApiStatus;
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
+
+import javax.swing.ButtonGroup;
+import javax.swing.DefaultComboBoxModel;
+import javax.swing.JComponent;
+import javax.swing.JList;
+import javax.swing.JPanel;
+import javax.swing.JRadioButton;
+import javax.swing.event.DocumentEvent;
+import java.awt.CardLayout;
+import java.awt.Component;
+import java.awt.Container;
+import java.awt.Dimension;
+import java.awt.FlowLayout;
+import java.awt.Insets;
+import java.awt.event.ItemEvent;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.function.Function;
+
+import static com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptorFactory.DEFAULT_ATTACH_CONFIGURATION_ARRAY;
+import static com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptorFactory.DEFAULT_LAUNCH_CONFIGURATIONS;
+import static com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptorFactory.DEFAULT_LAUNCH_CONFIGURATION_ARRAY;
+
+/**
+ * The settings of a debug session: its working directory and its file, its debug mode, and the parameters of a launch
+ * and of an attach, in cards which the debug mode switches. A card has the drop-down of the predefined debug
+ * configurations of the debug adapter for its debug mode, or a hint that it has none (#2567), and the DAP parameters
+ * (JSON). The card of an attach has whether it starts the debug adapter, and the address and the port which it connects
+ * to otherwise.
+ * <p>
+ * The Configuration tab of the settings page of a debug adapter and of the dialog of a new one edits them
+ * ({@link Mode#EDIT}), and the editor of a run configuration refers to them ({@link Mode#REFER}).
+ */
+@ApiStatus.Internal
+public final class DebugSessionPanel {
+
+    /**
+     * Where the panel is, which decides what its debug configurations and its DAP parameters do.
+     */
+    public enum Mode {
+        /**
+         * The Configuration tab of the settings page of a debug adapter and of the dialog of a new one: a debug
+         * configuration chosen in a drop-down fills the DAP parameters, which are edited as they are.
+         */
+        EDIT,
+        /**
+         * The editor of a run configuration, which refers to a debug configuration of its debug adapter (#2556): the
+         * DAP parameters of that debug configuration are shown read only, with {@code ${file}} and
+         * {@code ${workspaceFolder}} filled in from the File and the Working directory, unless the run configuration has
+         * its own copy, which "Edit DAP parameters" makes, and "Reset to the debug configuration" removes. The empty
+         * address and port of an attach show those of the debug adapter, which the run uses then.
+         */
+        REFER
+    }
+
+    // The section of the user guide which says where the predefined configurations of a debug adapter come from
+    private static final String PREDEFINED_CONFIGURATIONS_URL =
+            "https://github.com/redhat-developer/lsp4ij/blob/main/docs/dap/UserGuide.md#predefined-configurations";
+
+    // The width of the address and of the port of an attach in a run configuration, where they are often empty, and show
+    // the values of the debug adapter. Both take a reference, as ${connect.host} and ${connect.port} for Python -
+    // Debugpy, whose 15 characters 16 columns show whole in any font: a column is as wide as an "m", which none of them
+    // is wider than. The port is as wide as the address, so its row, with its shorter preview, doesn't widen the page
+    private static final int ATTACH_FIELD_COLUMNS = 16;
+
+    private final @NotNull Project project;
+    private final @NotNull Mode mode;
+    // The text field which TextFieldWithBrowseButton creates itself, kept for its placeholder
+    private final @NotNull JBTextField workingDirectoryTextField = new ExtendableTextField(10);
+    private final @NotNull DAPPathField workingDirectoryField;
+    private final @NotNull DAPPathField fileField;
+    private final @NotNull JRadioButton launchRadioButton =
+            new JRadioButton(DAPBundle.message("dap.settings.editor.configuration.debug.mode.launch"));
+    private final @NotNull JRadioButton attachRadioButton =
+            new JRadioButton(DAPBundle.message("dap.settings.editor.configuration.debug.mode.attach"));
+    // The parameters of the Launch and of the Attach mode, as cards which the Debug Mode radio buttons switch: no tab
+    // headers, which would show a mode other than the selected one
+    private final @NotNull CardLayout parametersCardLayout;
+    private final @NotNull JPanel parametersCards;
+    private final @NotNull ParametersCard launch;
+    private final @NotNull ParametersCard attach;
+    // for attach
+    private final @NotNull JBCheckBox attachStartServerCheckBox =
+            new JBCheckBox(DAPBundle.message("dap.settings.editor.configuration.attach.startServer.field"));
+    private final @NotNull JBTextField attachAddressField = new JBTextField();
+    private final @NotNull JBTextField attachPortField = new JBTextField();
+    private final @NotNull AttachFieldAndPreviewLabel attachAddressPreview;
+    private final @NotNull AttachFieldAndPreviewLabel attachPortPreview;
+    // EDIT: the debug configurations of the debug adapter which is edited
+    private @Nullable List<LaunchConfiguration> launchConfigurations;
+    // REFER: the debug adapter which the run configuration refers to, or null if it refers to none, or to one which
+    // isn't found: the default debug configurations then stand in for it, as when it runs
+    private @Nullable DebugAdapterServerDefinition debugAdapter;
+    // REFER: set while the panel changes a drop-down itself, which isn't then a choice of the user
+    private boolean updating;
+    // REFER: told of a change which the watcher of the run configuration editor doesn't see, as a click on a link
+    private @NotNull Runnable changeListener = () -> {};
+
+    public DebugSessionPanel(@NotNull FormBuilder builder, @NotNull Mode mode, @NotNull Project project) {
+        this.project = project;
+        this.mode = mode;
+        // In a run configuration, what follows the cards follows the shown one, rather than the highest one
+        parametersCardLayout = mode == Mode.REFER ? new ShownCardLayout() : new CardLayout();
+        parametersCards = new JPanel(parametersCardLayout);
+
+        // A relative working directory is relative to the project's directory
+        workingDirectoryField = new DAPPathField(workingDirectoryTextField,
+                FileChooserDescriptorFactory.createSingleFolderDescriptor(), project, project::getBasePath);
+        // As the run, which expands IntelliJ's macros in the working directory
+        workingDirectoryField.setExpandsMacros(true);
+        // A file, a folder or a jar, as the deprecated FileChooserDescriptorFactory.createSingleFileDescriptor() lets
+        // you choose: a program to debug can be a folder, such as a Go package
+        var fileDescriptor = new FileChooserDescriptor(true, true, true, true, false, false);
+        // A relative file is relative to the working directory, and without one to the project's directory
+        fileField = new DAPPathField(new ExtendableTextField(10), fileDescriptor, project,
+                () -> DAPRunConfigurationOptions.getFileDirectory(
+                        DAPRunConfigurationOptions.expandMacros(workingDirectoryField.getText(), project),
+                        project.getBasePath()));
+        // The file decides where the Debug Adapter runs without a working directory
+        updateWorkingDirectoryEmptyText();
+        fileField.getTextField().getDocument().addDocumentListener(new DocumentAdapter() {
+            @Override
+            protected void textChanged(@NotNull DocumentEvent e) {
+                updateWorkingDirectoryEmptyText();
+                refreshReferredParameters();
+            }
+        });
+        workingDirectoryField.getTextField().getDocument().addDocumentListener(new DocumentAdapter() {
+            @Override
+            protected void textChanged(@NotNull DocumentEvent e) {
+                refreshReferredParameters();
+            }
+        });
+
+        ButtonGroup buttonGroup = new ButtonGroup();
+        buttonGroup.add(launchRadioButton);
+        buttonGroup.add(attachRadioButton);
+        JPanel radioPanel = new JPanel(new FlowLayout(FlowLayout.LEFT));
+        radioPanel.add(launchRadioButton);
+        radioPanel.add(attachRadioButton);
+
+        // Launch / Attach DAP parameters
+        launch = createLaunchCard();
+        // Each field takes the address or the port itself, or a reference to a value of the DAP parameters, whose value
+        // it shows next to it: a literal value would only be repeated there (#2560). Empty, in a run configuration, it
+        // takes the one of the debug adapter, which its placeholder shows
+        attachAddressPreview = new AttachFieldAndPreviewLabel(attachAddressField, field -> {
+            String address = getAttachValue(field);
+            return LaunchUtils.getParameterKey(address) == null ? ""
+                    : LaunchUtils.resolveAttachAddress(address, getAttachParametersForPreview());
+        });
+        attachPortPreview = new AttachFieldAndPreviewLabel(attachPortField, field -> {
+            String port = getAttachValue(field);
+            if (LaunchUtils.getParameterKey(port) == null) {
+                return "";
+            }
+            int resolved = LaunchUtils.resolveAttachPort(port, getAttachParametersForPreview());
+            return resolved != -1 ? String.valueOf(resolved) : "?";
+        });
+        attach = createAttachCard();
+
+        String debugModeLabel = DAPBundle.message("dap.settings.editor.configuration.debug.mode");
+        String workingDirectoryLabel = DAPBundle.message("dap.settings.editor.configuration.cwd.field");
+        String fileLabel = DAPBundle.message("dap.settings.editor.configuration.file.field");
+        if (mode == Mode.REFER) {
+            // The debug mode first, as it decides what the run sends: the page of a run configuration is about one
+            // debug session
+            builder.addLabeledComponent(debugModeLabel, radioPanel);
+            builder.addLabeledComponent(workingDirectoryLabel, workingDirectoryField);
+            builder.addLabeledComponent(fileLabel, fileField);
+            // At the height of its content, so that what follows the cards stays next to them
+            builder.addComponent(parametersCards);
+        } else {
+            builder.addLabeledComponent(workingDirectoryLabel, workingDirectoryField);
+            builder.addLabeledComponent(fileLabel, fileField);
+            builder.addLabeledComponent(debugModeLabel, radioPanel);
+            builder.addComponentFillVertically(parametersCards, 0);
+        }
+
+        // Select by default launch debugging type.
+        selectLaunchDebugMode();
+        // Add radio listeners.
+        launchRadioButton.addActionListener(event -> selectLaunchDebugMode());
+        attachRadioButton.addActionListener(event -> selectAttachDebugMode());
+    }
+
+    private static ComboBox<LaunchConfiguration> createLaunchCombo() {
+        ComboBox<LaunchConfiguration> combo = new ComboBox<>();
+        combo.setRenderer(new SimpleListCellRenderer<>() {
+            @Override
+            public void customize(@NotNull JList list,
+                                  @Nullable LaunchConfiguration launch,
+                                  int index,
+                                  boolean selected,
+                                  boolean hasFocus) {
+                if (launch == null) {
+                    setText("");
+                } else {
+                    setText(launch.getName());
+                }
+            }
+        });
+        return combo;
+    }
+
+    @NotNull
+    private static FormBuilder addCard(@NotNull JPanel cards, @NotNull DebugMode debugMode) {
+        FormBuilder builder = FormBuilder.createFormBuilder();
+        var cardPanel = new BorderLayoutPanel();
+        cardPanel.addToTop(builder.getPanel());
+        cards.add(cardPanel, debugMode.name());
+        return builder;
+    }
+
+    private @NotNull ParametersCard createLaunchCard() {
+        FormBuilder launchCard = addCard(parametersCards, DebugMode.LAUNCH);
+        return new ParametersCard(DebugMode.LAUNCH, launchCard,
+                DAPBundle.message("dap.settings.editor.configuration.launch.use"),
+                DAPBundle.message(getNoneHintKey(DebugMode.LAUNCH), PREDEFINED_CONFIGURATIONS_URL),
+                DAPBundle.message("dap.settings.editor.configuration.launch.parameters.field"));
+    }
+
+    private @NotNull ParametersCard createAttachCard() {
+        FormBuilder attachCard = addCard(parametersCards, DebugMode.ATTACH);
+
+        // An attach starts the Debug Adapter server, as a launch does, or connects to one which runs at the address and
+        // port: these fields apply only then
+        attachStartServerCheckBox.addItemListener(e -> updateAttachFields());
+        attachCard.addComponent(attachStartServerCheckBox);
+        attachCard.addComponent(DescriptionPanel.create(
+                DAPBundle.message("dap.settings.editor.configuration.attach.startServer.comment")));
+
+        attachAddressField.setToolTipText(DAPBundle.message("dap.settings.editor.configuration.attach.address.tooltip"));
+        attachCard.addLabeledComponent(DAPBundle.message("dap.settings.editor.configuration.attach.address.field"),
+                attachAddressPreview);
+        attachPortField.setToolTipText(DAPBundle.message("dap.settings.editor.configuration.attach.port.tooltip"));
+        attachCard.addLabeledComponent(DAPBundle.message("dap.settings.editor.configuration.attach.port.field"),
+                attachPortPreview);
+        if (mode == Mode.REFER) {
+            // Wide enough for the address and the port of the debug adapter, which they show while they are empty. In
+            // the settings, each field is as wide as its text
+            attachAddressField.setColumns(ATTACH_FIELD_COLUMNS);
+            attachPortField.setColumns(ATTACH_FIELD_COLUMNS);
+        }
+
+        var card = new ParametersCard(DebugMode.ATTACH, attachCard,
+                DAPBundle.message("dap.settings.editor.configuration.attach.use"),
+                DAPBundle.message(getNoneHintKey(DebugMode.ATTACH), PREDEFINED_CONFIGURATIONS_URL),
+                DAPBundle.message("dap.settings.editor.configuration.attach.parameters.field"));
+        card.parameters.addDocumentListener(new com.intellij.openapi.editor.event.DocumentListener() {
+            @Override
+            public void documentChanged(com.intellij.openapi.editor.event.@NotNull DocumentEvent event) {
+                attachAddressPreview.updatePreview();
+                attachPortPreview.updatePreview();
+            }
+        });
+        return card;
+    }
+
+    /**
+     * Returns the key of the hint of a debug adapter which has no predefined configurations for the given debug mode.
+     * The settings ask for the DAP parameters, which they edit. A run configuration shows them read only: it uses the
+     * default ones, unless Edit DAP parameters gives it its own copy.
+     */
+    private @NotNull String getNoneHintKey(@NotNull DebugMode debugMode) {
+        if (mode == Mode.REFER) {
+            return debugMode == DebugMode.ATTACH
+                    ? "dap.settings.editor.configuration.attach.none.runConfiguration"
+                    : "dap.settings.editor.configuration.launch.none.runConfiguration";
+        }
+        return debugMode == DebugMode.ATTACH
+                ? "dap.settings.editor.configuration.attach.none"
+                : "dap.settings.editor.configuration.launch.none";
+    }
+
+    /**
+     * Adds the drop-down of the predefined configurations of the debug adapter for one debug mode, with its label above
+     * it, which are shown only while it has some. Otherwise the given hint says that the debug adapter has none for that
+     * mode, with a link to how to provide them, as for a user-defined debug adapter created without a template, whose
+     * drop-down was empty (#2567).
+     */
+    private static void addConfigurationChoice(@NotNull FormBuilder card,
+                                               @NotNull String label,
+                                               @NotNull String hint,
+                                               @NotNull ComboBox<LaunchConfiguration> combo) {
+        var comboLabel = new JBLabel(label);
+        comboLabel.setLabelFor(combo);
+        card.addLabeledComponent(comboLabel, combo, true);
+        JComponent none = DescriptionPanel.create(hint);
+        card.addComponent(none);
+        Runnable update = () -> {
+            boolean hasConfigurations = combo.getModel().getSize() > 0;
+            comboLabel.setVisible(hasConfigurations);
+            combo.setVisible(hasConfigurations);
+            none.setVisible(!hasConfigurations);
+        };
+        // The configurations of a debug adapter replace the model of the drop-down
+        combo.addPropertyChangeListener("model", e -> update.run());
+        update.run();
+    }
+
+    /**
+     * Returns the address or the port of an attach which the given field gives: its text, and while it is empty the
+     * value of the debug adapter which its placeholder shows, in a run configuration, which the run then uses.
+     */
+    private static @NotNull String getAttachValue(@NotNull JBTextField field) {
+        return StringUtils.isBlank(field.getText()) ? field.getEmptyText().getText() : field.getText();
+    }
+
+    /**
+     * Returns the parameters of the JSON of the Attach card, for the previews of the address and the port, and none
+     * while the JSON is invalid, as while a property is typed: a reference to a parameter is then shown as unresolved
+     * ("?"), and the editor of the JSON marks the error (#2420).
+     */
+    private @NotNull Map<String, Object> getAttachParametersForPreview() {
+        try {
+            var parameters = LaunchUtils.getDapParameters(attach.parameters.getText(), Collections.emptyMap());
+            return parameters != null ? parameters : Collections.emptyMap();
+        } catch (JsonParseException e) {
+            return Collections.emptyMap();
+        }
+    }
+
+    /**
+     * Shows the given debug configurations of the debug adapter which is edited ({@link Mode#EDIT}), and fills the DAP
+     * parameters with the first one of each debug mode.
+     *
+     * @param launchConfigurations the debug configurations, or null to keep the shown ones.
+     */
+    public void refreshLaunchConfigurations(@Nullable List<LaunchConfiguration> launchConfigurations) {
+        this.launchConfigurations = launchConfigurations;
+        if (launchConfigurations != null) {
+            List<LaunchConfiguration> launches = launchConfigurations
+                    .stream()
+                    .filter(l -> l.getType() == DebugMode.LAUNCH)
+                    .toList();
+            launch.combo.setModel(new DefaultComboBoxModel<>(launches.toArray(new LaunchConfiguration[0])));
+            if (!launches.isEmpty()) {
+                setLaunchConfiguration(launches.get(0).getContent());
+            }
+            List<LaunchConfiguration> attaches = launchConfigurations
+                    .stream()
+                    .filter(l -> l.getType() == DebugMode.ATTACH)
+                    .toList();
+            attach.combo.setModel(new DefaultComboBoxModel<>(attaches.toArray(new LaunchConfiguration[0])));
+            if (!attaches.isEmpty()) {
+                setAttachConfiguration(attaches.get(0).getContent());
+                if (launches.isEmpty()) {
+                    // The DAP server can support only "attach", select "attach" debug mode.
+                    selectAttachDebugMode();
+                }
+            }
+        }
+    }
+
+    /**
+     * Shows the default debug configurations, for a debug adapter which isn't created yet ({@link Mode#EDIT}).
+     */
+    public void setDefaultLaunchConfigurations() {
+        launch.combo.setModel(new DefaultComboBoxModel<>(DEFAULT_LAUNCH_CONFIGURATION_ARRAY));
+        setLaunchConfiguration(DEFAULT_LAUNCH_CONFIGURATION_ARRAY[0].getContent());
+        attach.combo.setModel(new DefaultComboBoxModel<>(DEFAULT_ATTACH_CONFIGURATION_ARRAY));
+        setAttachConfiguration(DEFAULT_ATTACH_CONFIGURATION_ARRAY[0].getContent());
+    }
+
+    public @Nullable List<LaunchConfiguration> getLaunchConfigurations() {
+        return launchConfigurations;
+    }
+
+    /**
+     * Sets the debug adapter which the run configuration refers to ({@link Mode#REFER}): its predefined debug
+     * configurations in the drop-downs, the DAP parameters of the debug configurations which the run configuration
+     * refers to, and its address and port of an attach in the placeholders of the empty fields.
+     *
+     * @param debugAdapter the debug adapter, or null if the run configuration refers to none, or to one which isn't
+     *                     found.
+     */
+    public void setDebugAdapter(@Nullable DebugAdapterServerDefinition debugAdapter) {
+        this.debugAdapter = debugAdapter;
+        launch.showPredefinedConfigurations();
+        attach.showPredefinedConfigurations();
+        var userDefined = debugAdapter instanceof UserDefinedDebugAdapterServerDefinition server ? server : null;
+        attachAddressField.getEmptyText().setText(userDefined != null
+                ? Objects.requireNonNullElse(userDefined.getAttachAddress(), "") : "");
+        attachPortField.getEmptyText().setText(userDefined != null
+                ? Objects.requireNonNullElse(userDefined.getAttachPort(), "") : "");
+        attachAddressField.repaint();
+        attachPortField.repaint();
+        attachAddressPreview.updatePreview();
+        attachPortPreview.updatePreview();
+    }
+
+    /**
+     * Selects the debug mode which the debug adapter has predefined debug configurations for, when it has them for one
+     * debug mode only ({@link Mode#REFER}): Attach for one with attach configurations only, as the Configuration tab of
+     * its settings selects it, and Launch for one with launch configurations only. With both, or none, the debug mode
+     * stays as it is. For a debug adapter which the user chooses, not for the one of a run configuration which is
+     * shown as it is stored.
+     */
+    public void selectDebugModeOfDebugAdapter() {
+        boolean launches = !getPredefinedConfigurations(debugAdapter, DebugMode.LAUNCH).isEmpty();
+        boolean attaches = !getPredefinedConfigurations(debugAdapter, DebugMode.ATTACH).isEmpty();
+        if (launches != attaches) {
+            setDebugMode(attaches ? DebugMode.ATTACH : DebugMode.LAUNCH);
+        }
+    }
+
+    /**
+     * Sets the id of the debug configuration of the given debug mode which the run configuration refers to
+     * ({@link Mode#REFER}).
+     *
+     * @param debugMode       the debug mode.
+     * @param configurationId the id, or a blank one for the first debug configuration of the debug mode.
+     */
+    public void setConfigurationId(@NotNull DebugMode debugMode, @Nullable String configurationId) {
+        var card = getCard(debugMode);
+        card.configurationId = Objects.requireNonNullElse(configurationId, "");
+        card.selectConfiguration();
+        card.showParameters();
+    }
+
+    /**
+     * Returns the id of the debug configuration of the given debug mode which the run configuration refers to
+     * ({@link Mode#REFER}): the one which it was given, until the user chooses another one.
+     *
+     * @param debugMode the debug mode.
+     * @return the id, or a blank one for the first debug configuration of the debug mode.
+     */
+    public @NotNull String getConfigurationId(@NotNull DebugMode debugMode) {
+        return getCard(debugMode).configurationId;
+    }
+
+    /**
+     * Sets the run configuration's own DAP parameters of the given debug mode ({@link Mode#REFER}), which are shown to
+     * be edited. Without any, those of the debug configuration are shown read only.
+     *
+     * @param debugMode     the debug mode.
+     * @param ownParameters the own DAP parameters, or a blank value for none.
+     */
+    public void setOwnParameters(@NotNull DebugMode debugMode, @Nullable String ownParameters) {
+        var card = getCard(debugMode);
+        card.own = StringUtils.isNotBlank(ownParameters);
+        if (card.own) {
+            card.setParameters(ownParameters);
+        }
+        card.showParameters();
+    }
+
+    /**
+     * Returns the run configuration's own DAP parameters of the given debug mode, as they are edited
+     * ({@link Mode#REFER}).
+     *
+     * @param debugMode the debug mode.
+     * @return the own DAP parameters, or an empty string if the run configuration has none and uses those of its debug
+     * configuration.
+     */
+    public @NotNull String getOwnParameters(@NotNull DebugMode debugMode) {
+        var card = getCard(debugMode);
+        return card.own ? card.parameters.getText() : "";
+    }
+
+    /**
+     * Sets what is told of a change which the watcher of a run configuration editor doesn't see, as a click on a link,
+     * or the choice of a debug configuration ({@link Mode#REFER}).
+     *
+     * @param changeListener the listener.
+     */
+    public void setChangeListener(@NotNull Runnable changeListener) {
+        this.changeListener = changeListener;
+    }
+
+    private @NotNull ParametersCard getCard(@NotNull DebugMode debugMode) {
+        return debugMode == DebugMode.ATTACH ? attach : launch;
+    }
+
+    /**
+     * Shows again the DAP parameters which a run configuration refers to ({@link Mode#REFER}), with
+     * {@code ${file}} and {@code ${workspaceFolder}} filled in from the File and the Working directory, which changed.
+     */
+    private void refreshReferredParameters() {
+        if (mode == Mode.REFER) {
+            launch.showParameters();
+            attach.showParameters();
+        }
+    }
+
+    /**
+     * Returns the given DAP parameters with {@code ${file}} and {@code ${workspaceFolder}} filled in, as the run fills
+     * them, from the File and the Working directory as they are edited. Without a File, {@code ${file}} stays: the run
+     * then takes the file of the selected editor.
+     */
+    private @NotNull String fillVariables(@NotNull String parameters) {
+        var options = new DAPRunConfigurationOptions();
+        options.setFile(getFile());
+        options.setWorkingDirectory(getWorkingDirectory());
+        return LaunchUtils.fillVariables(parameters, LaunchUtils.createLaunchContext(options, project, null));
+    }
+
+    /**
+     * Returns the debug configurations of the given debug mode which the given debug adapter predefines. Without any,
+     * the default debug configuration of the debug mode stands in for them, which it doesn't predefine: the hint then
+     * says how to provide some (#2567).
+     */
+    private static @NotNull List<LaunchConfiguration> getPredefinedConfigurations(
+            @Nullable DebugAdapterServerDefinition debugAdapter,
+            @NotNull DebugMode debugMode) {
+        if (debugAdapter == null) {
+            return List.of();
+        }
+        List<LaunchConfiguration> configurations = debugAdapter.getFactory().getLaunchConfigurations();
+        if (configurations == null) {
+            return List.of();
+        }
+        return configurations.stream()
+                .filter(configuration -> configuration.getType() == debugMode
+                        && !DEFAULT_LAUNCH_CONFIGURATIONS.contains(configuration))
+                .toList();
+    }
+
+    private void selectAttachDebugMode() {
+        attachRadioButton.setSelected(true);
+        showCard(DebugMode.ATTACH);
+    }
+
+    private void selectLaunchDebugMode() {
+        launchRadioButton.setSelected(true);
+        showCard(DebugMode.LAUNCH);
+    }
+
+    private void showCard(@NotNull DebugMode debugMode) {
+        parametersCardLayout.show(parametersCards, debugMode.name());
+        // The height of the cards of a run configuration follows the shown one
+        parametersCards.revalidate();
+        parametersCards.repaint();
+    }
+
+    public String getWorkingDirectory() {
+        return workingDirectoryField.getText();
+    }
+
+    public void setWorkingDirectory(String workingDirectory) {
+        this.workingDirectoryField.setText(getText(workingDirectory));
+    }
+
+    /**
+     * Shows in the empty working directory field where the Debug Adapter runs without one: in the directory of the
+     * file, and without a file in the project's directory.
+     */
+    private void updateWorkingDirectoryEmptyText() {
+        workingDirectoryTextField.getEmptyText().setText(DAPBundle.message(StringUtils.isBlank(fileField.getText())
+                ? "dap.settings.editor.configuration.cwd.emptyText"
+                : "dap.settings.editor.configuration.cwd.emptyText.file"));
+        workingDirectoryTextField.repaint();
+    }
+
+    public String getFile() {
+        return fileField.getText();
+    }
+
+    public void setFile(String file) {
+        this.fileField.setText(getText(file));
+    }
+
+    public String getAttachAddress() {
+        return attachAddressField.getText();
+    }
+
+    public void setAttachAddress(String attachAddress) {
+        this.attachAddressField.setText(getText(attachAddress));
+    }
+
+    public String getAttachPort() {
+        return attachPortField.getText();
+    }
+
+    public void setAttachPort(String attachPort) {
+        this.attachPortField.setText(getText(attachPort));
+    }
+
+    /**
+     * Returns true if an attach starts the command of the Debug Adapter server, as a launch does, instead of connecting
+     * to one which runs at the attach address and port.
+     *
+     * @return true if an attach starts the command of the Debug Adapter server.
+     */
+    public boolean isAttachStartServer() {
+        return attachStartServerCheckBox.isSelected();
+    }
+
+    public void setAttachStartServer(boolean attachStartServer) {
+        attachStartServerCheckBox.setSelected(attachStartServer);
+        updateAttachFields();
+    }
+
+    /**
+     * Enables the attach address and port only for an attach that connects to a Debug Adapter server which runs.
+     */
+    private void updateAttachFields() {
+        boolean connects = !attachStartServerCheckBox.isSelected();
+        attachAddressField.setEnabled(connects);
+        attachPortField.setEnabled(connects);
+    }
+
+    @NotNull
+    public DebugMode getDebugMode() {
+        return attachRadioButton.isSelected() ? DebugMode.ATTACH : DebugMode.LAUNCH;
+    }
+
+    public void setDebugMode(@Nullable DebugMode debugMode) {
+        boolean attachType = debugMode != null && debugMode == DebugMode.ATTACH;
+        if (attachType) {
+            selectAttachDebugMode();
+        } else {
+            selectLaunchDebugMode();
+        }
+    }
+
+    public String getLaunchConfigurationId() {
+        return getSelectedConfigurationId(launch.combo);
+    }
+
+    public void setLaunchConfigurationId(@Nullable String launchConfigurationId) {
+        selectLaunchConfigurationById(launchConfigurationId, launch.combo);
+    }
+
+    public String getLaunchConfiguration() {
+        return launch.parameters.getText();
+    }
+
+    public void setLaunchConfiguration(@Nullable String launchConfiguration) {
+        launch.setParameters(launchConfiguration);
+    }
+
+    public String getAttachConfigurationId() {
+        return getSelectedConfigurationId(attach.combo);
+    }
+
+    public void setAttachConfigurationId(@Nullable String attachConfigurationId) {
+        selectLaunchConfigurationById(attachConfigurationId, attach.combo);
+    }
+
+    public String getAttachConfiguration() {
+        return attach.parameters.getText();
+    }
+
+    public void setAttachConfiguration(@Nullable String attachConfiguration) {
+        attach.setParameters(attachConfiguration);
+    }
+
+    private static @NotNull String getSelectedConfigurationId(@NotNull ComboBox<LaunchConfiguration> combo) {
+        LaunchConfiguration selected = (LaunchConfiguration) combo.getSelectedItem();
+        if (selected != null) {
+            return selected.getId();
+        }
+        return "";
+    }
+
+    private void selectLaunchConfigurationById(@Nullable String configurationId,
+                                               @NotNull ComboBox<LaunchConfiguration> combo) {
+        if (configurationId == null || launchConfigurations == null || launchConfigurations.isEmpty()) {
+            return;
+        }
+        var existingConfiguration = launchConfigurations
+                .stream()
+                .filter(l -> l.getId().equals(configurationId))
+                .findFirst();
+        if (existingConfiguration.isPresent()) {
+            combo.setSelectedItem(existingConfiguration.get());
+        }
+    }
+
+    private static @NotNull String getText(@Nullable String text) {
+        return text != null ? text : "";
+    }
+
+    /**
+     * The layout of the cards of a run configuration, as high as the shown card, rather than as the highest one, the
+     * attach card, so that the trace follows the card of a launch too, without a gap. It is as wide as the widest one,
+     * so that the page doesn't change its width when the debug mode changes.
+     */
+    private static final class ShownCardLayout extends CardLayout {
+
+        @Override
+        public Dimension preferredLayoutSize(Container parent) {
+            return withShownCardHeight(parent, super.preferredLayoutSize(parent), Component::getPreferredSize);
+        }
+
+        @Override
+        public Dimension minimumLayoutSize(Container parent) {
+            return withShownCardHeight(parent, super.minimumLayoutSize(parent), Component::getMinimumSize);
+        }
+
+        private static @NotNull Dimension withShownCardHeight(@NotNull Container parent,
+                                                              @NotNull Dimension allCards,
+                                                              @NotNull Function<Component, Dimension> size) {
+            synchronized (parent.getTreeLock()) {
+                for (Component card : parent.getComponents()) {
+                    if (card.isVisible()) {
+                        Insets insets = parent.getInsets();
+                        return new Dimension(allCards.width, size.apply(card).height + insets.top + insets.bottom);
+                    }
+                }
+                return allCards;
+            }
+        }
+    }
+
+    /**
+     * The card of the parameters of one debug mode: the drop-down of the predefined debug configurations, and the DAP
+     * parameters, with, in a run configuration, what they come from and the link which changes it.
+     */
+    private final class ParametersCard {
+
+        private final @NotNull DebugMode debugMode;
+        private final @NotNull ComboBox<LaunchConfiguration> combo = createLaunchCombo();
+        private final @NotNull SchemaBackedJsonTextField parameters = new SchemaBackedJsonTextField(project);
+        // REFER: says that the DAP parameters are those of the debug configuration, with the link which copies them
+        private final @Nullable JComponent referred;
+        // REFER: says that they are the run configuration's own ones, with the link which removes them
+        private final @Nullable JComponent ownCopy;
+        // REFER: the id of the debug configuration which the run configuration refers to, blank for the first one
+        private @NotNull String configurationId = "";
+        // REFER: whether the run configuration has its own DAP parameters, which are then edited
+        private boolean own;
+
+        private ParametersCard(@NotNull DebugMode debugMode,
+                               @NotNull FormBuilder card,
+                               @NotNull String useLabel,
+                               @NotNull String noneHint,
+                               @NotNull String parametersLabel) {
+            this.debugMode = debugMode;
+            if (mode == Mode.REFER) {
+                combo.addItemListener(e -> {
+                    if (e.getStateChange() == ItemEvent.SELECTED && !updating
+                            && e.getItem() instanceof LaunchConfiguration chosen) {
+                        configurationId = chosen.getId();
+                        showParameters();
+                        changeListener.run();
+                    }
+                });
+            } else {
+                combo.addItemListener(e -> {
+                    LaunchConfiguration selected = (LaunchConfiguration) e.getItem();
+                    setParameters(selected.getContent());
+                });
+            }
+            addConfigurationChoice(card, useLabel, noneHint, combo);
+            card.addLabeledComponentFillVertically(parametersLabel, parameters);
+            if (mode == Mode.REFER) {
+                referred = createParametersSource("dap.settings.editor.configuration.parameters.referred",
+                        "dap.settings.editor.configuration.parameters.edit", this::editParameters);
+                ownCopy = createParametersSource("dap.settings.editor.configuration.parameters.own",
+                        "dap.settings.editor.configuration.parameters.reset", this::resetParameters);
+                card.addComponent(referred);
+                card.addComponent(ownCopy);
+                // The watcher of the run configuration editor doesn't see the edits of the JSON of an own copy
+                parameters.addDocumentListener(new com.intellij.openapi.editor.event.DocumentListener() {
+                    @Override
+                    public void documentChanged(com.intellij.openapi.editor.event.@NotNull DocumentEvent event) {
+                        if (own) {
+                            changeListener.run();
+                        }
+                    }
+                });
+                showParameters();
+            } else {
+                referred = null;
+                ownCopy = null;
+            }
+        }
+
+        /**
+         * Creates the line under the DAP parameters which says where they come from, with the link which changes it.
+         */
+        private static @NotNull JComponent createParametersSource(@NotNull String commentKey,
+                                                                  @NotNull String linkKey,
+                                                                  @NotNull Runnable action) {
+            var link = new HyperlinkLabel(DAPBundle.message(linkKey));
+            link.addHyperlinkListener(e -> action.run());
+            var linkPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+            linkPanel.add(link);
+            var source = new BorderLayoutPanel();
+            source.addToTop(DescriptionPanel.create(DAPBundle.message(commentKey)));
+            source.addToBottom(linkPanel);
+            return source;
+        }
+
+        private void setParameters(@Nullable String content) {
+            parameters.setText(getText(content));
+            parameters.setCaretPosition(0);
+        }
+
+        /**
+         * Shows the predefined debug configurations of the debug adapter, and selects the one which the run
+         * configuration refers to.
+         */
+        private void showPredefinedConfigurations() {
+            updating = true;
+            try {
+                combo.setModel(new DefaultComboBoxModel<>(getPredefinedConfigurations(debugAdapter, debugMode)
+                        .toArray(new LaunchConfiguration[0])));
+            } finally {
+                updating = false;
+            }
+            selectConfiguration();
+            showParameters();
+        }
+
+        /**
+         * Selects the debug configuration which the run configuration refers to in the drop-down, the first one for a
+         * blank id, as the run takes it, and none if it isn't predefined, as a default one, or one which was removed.
+         */
+        private void selectConfiguration() {
+            LaunchConfiguration selected = null;
+            for (int i = 0; i < combo.getItemCount(); i++) {
+                var configuration = combo.getItemAt(i);
+                if (StringUtils.isBlank(configurationId) || configurationId.equals(configuration.getId())) {
+                    selected = configuration;
+                    break;
+                }
+            }
+            updating = true;
+            try {
+                combo.setSelectedItem(selected);
+            } finally {
+                updating = false;
+            }
+        }
+
+        /**
+         * Shows the DAP parameters which the run configuration uses: its own ones to edit, else those of the debug
+         * configuration which it refers to, read only, with their variables filled in as the run fills them.
+         */
+        private void showParameters() {
+            if (mode != Mode.REFER || referred == null || ownCopy == null) {
+                return;
+            }
+            // An own copy doesn't use the debug configuration, which "Reset to the debug configuration" brings back
+            combo.setEnabled(!own);
+            parameters.setViewer(!own);
+            referred.setVisible(!own);
+            ownCopy.setVisible(own);
+            if (!own) {
+                setParameters(fillVariables(getReferredParameters()));
+            }
+        }
+
+        /**
+         * Returns the DAP parameters of the debug configuration which the run configuration refers to, as they are
+         * written, as the run takes them (see {@link DAPRunConfigurationOptions#findDebugConfiguration}).
+         */
+        private @NotNull String getReferredParameters() {
+            var configuration =
+                    DAPRunConfigurationOptions.findDebugConfiguration(debugAdapter, debugMode, configurationId);
+            return configuration != null ? Objects.requireNonNullElse(configuration.getContent(), "") : "";
+        }
+
+        /**
+         * Gives the run configuration its own copy of the DAP parameters of its debug configuration, as they are
+         * written, to edit.
+         */
+        private void editParameters() {
+            own = true;
+            setParameters(getReferredParameters());
+            showParameters();
+            changeListener.run();
+        }
+
+        /**
+         * Removes the run configuration's own DAP parameters: it uses those of its debug configuration again.
+         */
+        private void resetParameters() {
+            own = false;
+            showParameters();
+            changeListener.run();
+        }
+    }
+}

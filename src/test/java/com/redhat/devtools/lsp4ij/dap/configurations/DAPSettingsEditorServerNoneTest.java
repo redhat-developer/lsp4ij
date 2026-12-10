@@ -18,23 +18,34 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * A DAP run configuration without a debug adapter keeps the default configurations of its "Use the configuration:"
- * drop-downs when it is saved and reopened, as does one whose debug adapter is no longer found. It stores the id of
- * NONE, which the drop-downs didn't fill their entries for, so that the next save lost the selected ids (#2554).
+ * A DAP run configuration without a debug adapter keeps the default configurations which it refers to when it is saved
+ * and reopened, as does one whose debug adapter is no longer found (#2554). The editor showed no configuration for the
+ * id of NONE, which it stored, so that the next save lost the ids. It no longer has an entry for NONE, and keeps the id
+ * of the debug adapter as it is stored (#2556).
  */
 public class DAPSettingsEditorServerNoneTest extends BasePlatformTestCase {
 
     public void testARunConfigurationWithoutADebugAdapterKeepsItsDefaultConfigurations() throws Exception {
-        assertTheDefaultConfigurationsAreKept(null);
+        assertTheDefaultConfigurationsAreKept(null, null);
+    }
+
+    public void testARunConfigurationWithNoneKeepsItsDefaultConfigurations() throws Exception {
+        // As the editor of an older LSP4IJ stored it for no debug adapter
+        String none = UserDefinedDebugAdapterServerDefinition.NONE.getId();
+        assertTheDefaultConfigurationsAreKept(none, none);
     }
 
     public void testARunConfigurationWhoseDebugAdapterIsNoLongerFoundKeepsItsDefaultConfigurations() throws Exception {
-        assertTheDefaultConfigurationsAreKept("a-debug-adapter-which-was-removed");
+        assertTheDefaultConfigurationsAreKept("a-debug-adapter-which-was-removed", "a-debug-adapter-which-was-removed");
     }
 
-    private void assertTheDefaultConfigurationsAreKept(@Nullable String serverId) throws Exception {
+    private void assertTheDefaultConfigurationsAreKept(@Nullable String serverId,
+                                                       @Nullable String expectedServerId) throws Exception {
         var configuration = create();
         configuration.setServerId(serverId);
+        // As a run configuration created from a file of a debug adapter without debug configurations refers to them
+        configuration.setLaunchConfigurationId("default_launch");
+        configuration.setAttachConfigurationId("default_attach");
 
         // A new editor for each opening, as the IDE creates one for each time the dialog opens
         for (int round = 1; round <= 3; round++) {
@@ -43,8 +54,7 @@ public class DAPSettingsEditorServerNoneTest extends BasePlatformTestCase {
             editor.resetFrom(configuration);
             editor.applyTo(configuration);
 
-            assertEquals("after round " + round, UserDefinedDebugAdapterServerDefinition.NONE.getId(),
-                    configuration.getServerId());
+            assertEquals("after round " + round, expectedServerId, configuration.getServerId());
             assertEquals("after round " + round, "default_launch", configuration.getLaunchConfigurationId());
             assertEquals("after round " + round, "default_attach", configuration.getAttachConfigurationId());
         }

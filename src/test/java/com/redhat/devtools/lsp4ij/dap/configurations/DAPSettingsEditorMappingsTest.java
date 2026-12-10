@@ -26,9 +26,10 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * The mappings of a DAP run configuration stay as they are when it is reopened and saved: each mapping is shown in
- * exactly one table of the Mappings tab, while a mapping with a file type name and patterns was shown in the File type
- * and the File name patterns tables, and so saved twice, at each reopening and saving.
+ * The mappings of a DAP run configuration stay as they are when it is reopened and saved. Each mapping is shown in
+ * exactly one table of the Mappings tab of a debug adapter, while a mapping with a file type name and patterns was shown
+ * in the File type and the File name patterns tables, and so saved twice, at each reopening and saving. The editor of a
+ * run configuration no longer shows them (#2556): it keeps the run configuration's own ones as they are.
  */
 public class DAPSettingsEditorMappingsTest extends BasePlatformTestCase {
 
