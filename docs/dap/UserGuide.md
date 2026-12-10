@@ -105,7 +105,7 @@ version of `node`, are the ones that run.
 
 #### Attach
 
-In the `Attach` debug mode, the client sends the `Use the attach DAP parameters (JSON)` as an `attach` request.
+In the `Attach` debug mode, the client sends the JSON of `Use the attach DAP parameters (JSON)` as an `attach` request.
 By default, it starts no process: it connects to a DAP server which already runs, at the `Address` and the `Port` of the
 `Attach` debug mode, as one that `dlv dap --listen` starts, or the debuggee of debugpy.
 
