@@ -35,7 +35,7 @@ of each protocol LSP4IJ implements.
 
 - [User guide](./UserGuide.md): getting started, the LSP console, which shows the language servers and their
   messages, the `Language Servers` settings, the Structure view, actions such as formatting, Find Usages and
-  refactoring, linked editing, semantic tokens, and inspections.
+  refactoring, linked editing, semantic tokens, inspections, and Jupyter notebooks.
 - [User-defined language server](./UserDefinedLanguageServer.md): the New Language Server dialog and its tabs
   (`Server`, `Mappings`, `Configuration`, `Debug`, `Installer` and `Workspace Folders`), and the templates that fill it
   in, which can also be imported and exported.
