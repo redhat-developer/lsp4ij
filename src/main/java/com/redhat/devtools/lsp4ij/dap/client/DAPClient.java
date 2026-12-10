@@ -1708,12 +1708,16 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
         termination = completion;
         ending = true;
         IDebugProtocolServer server = getDebugProtocolServer();
-        if (server == null || isConnectionClosed() || terminatedReceived) {
+        if (server == null || isConnectionClosed()) {
             finishTermination(completion, null);
             return completion;
         }
 
+        // A debug adapter which sent 'terminated' still gets 'disconnect', as VS Code sends it, so that it ends the
+        // session and cleans up, as a DAP server which goes on running for the next attach does; not 'terminate', as
+        // its debuggee has ended
         boolean shouldSendTerminateRequest = !sentTerminateRequest
+                && !terminatedReceived
                 && isSupportsTerminateRequest()
                 && debugMode == DebugMode.LAUNCH;
         CompletableFuture<?> answer;

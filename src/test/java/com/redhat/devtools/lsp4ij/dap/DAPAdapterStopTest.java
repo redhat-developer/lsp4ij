@@ -23,6 +23,8 @@ import org.eclipse.lsp4j.debug.Capabilities;
 import org.eclipse.lsp4j.debug.DisconnectArguments;
 import org.eclipse.lsp4j.debug.InitializeRequestArguments;
 import org.eclipse.lsp4j.debug.OutputEventArguments;
+import org.eclipse.lsp4j.debug.TerminateArguments;
+import org.eclipse.lsp4j.debug.TerminatedEventArguments;
 import org.eclipse.lsp4j.debug.ThreadsResponse;
 import org.eclipse.lsp4j.debug.launch.DSPLauncher;
 import org.eclipse.lsp4j.debug.services.IDebugProtocolClient;
@@ -126,6 +128,16 @@ public class DAPAdapterStopTest extends HeavyPlatformTestCase {
         assertEquals(0, session.getDebugProcess().getProcessHandler().getExitCode().intValue());
         assertFalse(console(), console().contains("forcing termination"));
         assertEquals(List.of("launch", "disconnect", "response", "eof", "output"), Files.readAllLines(trace));
+    }
+
+    public void testAnAdapterWhichSentTerminatedStillGetsDisconnectButNotTerminate() throws Exception {
+        // As VS Code does: 'disconnect' lets the adapter end the session and clean up, its debuggee has ended
+        debug("terminated-event");
+        waitForExit();
+        PlatformTestUtil.waitWithEventsDispatching(() -> console(), () -> console().contains("Debug session ended."), 10);
+        assertEquals(0, session.getDebugProcess().getProcessHandler().getExitCode().intValue());
+        assertEquals(List.of("launch", "terminated", "disconnect", "response", "eof"), Files.readAllLines(trace));
+        assertFalse(console(), console().contains("DAP shutdown"));
     }
 
     public void testAStdioAdapterWhichExitsAtDisconnectWithoutAnAnswerEndsTheSessionWithoutAnError() throws Exception {
@@ -277,12 +289,32 @@ public class DAPAdapterStopTest extends HeavyPlatformTestCase {
 
         @Override
         public CompletableFuture<Capabilities> initialize(InitializeRequestArguments args) {
-            return CompletableFuture.completedFuture(new Capabilities());
+            var capabilities = new Capabilities();
+            // So that a 'terminate' would be sent if the client chose it
+            capabilities.setSupportsTerminateRequest(mode.equals("terminated-event"));
+            return CompletableFuture.completedFuture(capabilities);
+        }
+
+        @Override
+        public CompletableFuture<Void> terminate(TerminateArguments args) {
+            record("terminate");
+            return CompletableFuture.completedFuture(null);
         }
 
         @Override
         public CompletableFuture<Void> launch(Map<String, Object> args) {
             record("launch");
+            if (mode.equals("terminated-event")) {
+                // Its program ends by itself a moment after the launch
+                new java.lang.Thread(() -> {
+                    try {
+                        TimeUnit.MILLISECONDS.sleep(300);
+                    } catch (InterruptedException ignored) {
+                    }
+                    record("terminated");
+                    client.terminated(new TerminatedEventArguments());
+                }).start();
+            }
             return CompletableFuture.completedFuture(null);
         }
 
