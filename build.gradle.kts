@@ -375,7 +375,7 @@ abstract class MachineTestForks : ValueSource<Int, ValueSourceParameters.None> {
 }
 
 /**
- * Deletes the system directories of the test sandboxes, which hold the VFS of the test IDEs, when the plugin's resources
+ * Empties the system directories of the test sandboxes, which hold the VFS of the test IDEs, when the plugin's resources
  * have changed since it last ran (#2362). The VFS keeps what it has read of the plugin JAR from one test run to the
  * next, and nothing refreshes the JAR when the tests start, so after a template changes, a test reads the folders of the
  * old one: it lists a file that the JAR no longer has, or misses one that it has. The IntelliJ Platform Gradle Plugin
@@ -399,7 +399,7 @@ abstract class DeleteTestSystemDirectories : DefaultTask() {
     @get:Internal
     abstract val sandboxContainer: DirectoryProperty
 
-    /** Lists the directories that the task deleted when it last ran. */
+    /** Lists the directories that the task emptied when it last ran. */
     @get:OutputFile
     abstract val marker: RegularFileProperty
 
@@ -418,37 +418,43 @@ abstract class DeleteTestSystemDirectories : DefaultTask() {
         } else {
             emptyList()
         }
-        val (deleted, left) = systems.partition { system ->
+        val (emptied, left) = systems.partition { system ->
             val (base, slot) = systemDirectory.matchEntire(system.fileName.toString())!!.destructured
-            deleteUnlessHeld(system, system.resolveSibling("$base-slot${slot.ifEmpty { "1" }}.lock"))
+            emptyUnlessHeld(system, system.resolveSibling("$base-slot${slot.ifEmpty { "1" }}.lock"))
         }
         val markerFile = marker.get().asFile
         if (left.isEmpty()) {
-            markerFile.writeText(deleted.joinToString("") { "${container.relativize(it)}\n" })
+            markerFile.writeText(emptied.joinToString("") { "${container.relativize(it)}\n" })
         } else {
             markerFile.delete()
         }
     }
 
     /**
-     * Deletes the system directory under the lock of its slot, so that no test JVM takes the slot meanwhile, or
-     * returns false if a test JVM holds it. The lock file is created if no test JVM has taken the slot yet.
+     * Deletes what the system directory holds under the lock of its slot, so that no test JVM takes the slot
+     * meanwhile, or returns false if a test JVM holds it. The lock file is created if no test JVM has taken the slot
+     * yet. The directory itself stays: the IntelliJ Platform Gradle Plugin gives a test JVM -Didea.system.path only
+     * when the directory exists, and prepareTestSandbox, which creates it, may run before this task. Without the
+     * property, the test JVMs of parallel forks would fail to start, as TestForkSandbox would find no system directory
+     * to give each its own, and a single test JVM would use IntelliJ's default system directory. Nor is the directory
+     * deleted and created again, which Windows refuses while another process, such as Windows Search or a virus
+     * scanner, has it open.
      */
-    private fun deleteUnlessHeld(system: Path, slotLock: Path): Boolean {
+    private fun emptyUnlessHeld(system: Path, slotLock: Path): Boolean {
         FileChannel.open(slotLock, StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { channel ->
             val lock = channel.tryLock()
             if (lock == null) {
                 logger.lifecycle("$path leaves $system, whose sandbox slot a test JVM holds: its VFS may be stale")
                 return false
             }
-            lock.use { fileSystem.delete { delete(system) } }
+            lock.use { Files.list(system).use { contents -> fileSystem.delete { delete(contents.toList()) } } }
         }
         return true
     }
 }
 
 val deleteTestSystemDirectories = tasks.register<DeleteTestSystemDirectories>("deleteTestSystemDirectories") {
-    description = "Deletes the system directories of the test sandboxes, with their VFS, when the plugin's resources change."
+    description = "Empties the system directories of the test sandboxes, with their VFS, when the plugin's resources change."
     resources.from(sourceSets.main.map { it.resources })
     sandboxContainer = intellijPlatform.sandboxContainer
     marker = layout.buildDirectory.file("tmp/$name/deleted.txt")
