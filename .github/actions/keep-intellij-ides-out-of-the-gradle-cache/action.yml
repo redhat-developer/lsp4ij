@@ -43,8 +43,8 @@ runs:
               echo "::warning::Only 3 IDEs are saved to the cache: $artifact $version isn't"
               break
             fi
-            mkdir -p "../intellij-ides/$artifact"
-            mv "$dir" "../intellij-ides/$artifact/$version"
+            mkdir -p ".intellij-ides/$artifact"
+            mv "$dir" ".intellij-ides/$artifact/$version"
             echo "ide$n=$artifact/$version" >> "$GITHUB_OUTPUT"
             echo "key$n=intellij-ide-v1-$artifact-$version" >> "$GITHUB_OUTPUT"
           done
@@ -56,7 +56,7 @@ runs:
       if: steps.list.outputs.ide1 != ''
       uses: actions/cache/restore@v6
       with:
-        path: ../intellij-ides/${{ steps.list.outputs.ide1 }}
+        path: .intellij-ides/${{ steps.list.outputs.ide1 }}
         key: ${{ steps.list.outputs.key1 }}
         enableCrossOsArchive: true
         lookup-only: true
@@ -64,7 +64,7 @@ runs:
       if: steps.list.outputs.ide1 != '' && steps.lookup1.outputs.cache-hit != 'true'
       uses: actions/cache/save@v6
       with:
-        path: ../intellij-ides/${{ steps.list.outputs.ide1 }}
+        path: .intellij-ides/${{ steps.list.outputs.ide1 }}
         key: ${{ steps.list.outputs.key1 }}
         enableCrossOsArchive: true
 
@@ -73,7 +73,7 @@ runs:
       if: steps.list.outputs.ide2 != ''
       uses: actions/cache/restore@v6
       with:
-        path: ../intellij-ides/${{ steps.list.outputs.ide2 }}
+        path: .intellij-ides/${{ steps.list.outputs.ide2 }}
         key: ${{ steps.list.outputs.key2 }}
         enableCrossOsArchive: true
         lookup-only: true
@@ -81,7 +81,7 @@ runs:
       if: steps.list.outputs.ide2 != '' && steps.lookup2.outputs.cache-hit != 'true'
       uses: actions/cache/save@v6
       with:
-        path: ../intellij-ides/${{ steps.list.outputs.ide2 }}
+        path: .intellij-ides/${{ steps.list.outputs.ide2 }}
         key: ${{ steps.list.outputs.key2 }}
         enableCrossOsArchive: true
 
@@ -90,7 +90,7 @@ runs:
       if: steps.list.outputs.ide3 != ''
       uses: actions/cache/restore@v6
       with:
-        path: ../intellij-ides/${{ steps.list.outputs.ide3 }}
+        path: .intellij-ides/${{ steps.list.outputs.ide3 }}
         key: ${{ steps.list.outputs.key3 }}
         enableCrossOsArchive: true
         lookup-only: true
@@ -98,7 +98,7 @@ runs:
       if: steps.list.outputs.ide3 != '' && steps.lookup3.outputs.cache-hit != 'true'
       uses: actions/cache/save@v6
       with:
-        path: ../intellij-ides/${{ steps.list.outputs.ide3 }}
+        path: .intellij-ides/${{ steps.list.outputs.ide3 }}
         key: ${{ steps.list.outputs.key3 }}
         enableCrossOsArchive: true
 
@@ -109,4 +109,4 @@ runs:
       run: |
         files="$GRADLE_HOME_DIR/caches/modules-2/files-2.1"
         du -sh "$files/com.jetbrains.intellij.idea" "$files/idea" 2> /dev/null || true
-        rm -rf "$files/com.jetbrains.intellij.idea" "$files/idea" ../intellij-ides
+        rm -rf "$files/com.jetbrains.intellij.idea" "$files/idea" .intellij-ides
