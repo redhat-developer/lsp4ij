@@ -22,11 +22,14 @@ import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfiguration;
 import org.eclipse.lsp4j.debug.Capabilities;
 import org.eclipse.lsp4j.debug.DisconnectArguments;
 import org.eclipse.lsp4j.debug.InitializeRequestArguments;
+import org.eclipse.lsp4j.debug.OutputEventArguments;
 import org.eclipse.lsp4j.debug.ThreadsResponse;
 import org.eclipse.lsp4j.debug.launch.DSPLauncher;
+import org.eclipse.lsp4j.debug.services.IDebugProtocolClient;
 import org.eclipse.lsp4j.debug.services.IDebugProtocolServer;
 import org.eclipse.lsp4j.jsonrpc.Launcher;
 import org.eclipse.lsp4j.jsonrpc.debug.json.DebugMessageJsonHandler;
+import org.eclipse.lsp4j.jsonrpc.messages.ResponseMessage;
 
 import java.io.File;
 import java.net.ServerSocket;
@@ -41,6 +44,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -85,6 +89,7 @@ public class DAPAdapterStopTest extends HeavyPlatformTestCase {
                 () -> console().contains("DAP shutdown failed")
                         || console().contains("DAP shutdown did not complete successfully"), 10);
         assertFalse(console(), console().contains("Disconnected successfully"));
+        assertFalse(console(), console().contains("Debug adapter exited normally after EOF."));
         assertEquals(0, session.getDebugProcess().getProcessHandler().getExitCode().intValue());
         assertTrue(Files.readAllLines(trace).contains("eof"));
     }
@@ -97,8 +102,30 @@ public class DAPAdapterStopTest extends HeavyPlatformTestCase {
                 () -> console().contains("DAP shutdown failed")
                         || console().contains("DAP shutdown did not complete successfully"), 10);
         assertFalse(console(), console().contains("Disconnected successfully"));
+        assertFalse(console(), console().contains("Debug adapter exited normally after EOF."));
         assertEquals(0, session.getDebugProcess().getProcessHandler().getExitCode().intValue());
         assertEquals(List.of("launch", "disconnect", "eof"), Files.readAllLines(trace));
+    }
+
+    public void testARefusalJustBeforeTheAdapterExitsIsStillAnError() throws Exception {
+        debug("refuse-exit");
+        session.stop();
+        waitForExit();
+        PlatformTestUtil.waitWithEventsDispatching(() -> console(), () -> console().contains("DAP shutdown failed")
+                || console().contains("DAP shutdown did not complete successfully"), 10);
+        assertFalse(console(), console().contains("Debug adapter exited normally after EOF."));
+        assertEquals(List.of("launch", "disconnect"), Files.readAllLines(trace).subList(0, 2));
+    }
+
+    public void testOutputOfAStdioAdapterAfterTheEndOfItsSessionDoesNotKillIt() throws Exception {
+        debug("late-output");
+        session.stop();
+        waitForExit();
+        PlatformTestUtil.waitWithEventsDispatching(() -> console(),
+                () -> console().contains("Debug adapter exited normally after EOF."), 10);
+        assertEquals(0, session.getDebugProcess().getProcessHandler().getExitCode().intValue());
+        assertFalse(console(), console().contains("forcing termination"));
+        assertEquals(List.of("launch", "disconnect", "response", "eof", "output"), Files.readAllLines(trace));
     }
 
     public void testAStdioAdapterWhichExitsAtDisconnectWithoutAnAnswerEndsTheSessionWithoutAnError() throws Exception {
@@ -193,6 +220,7 @@ public class DAPAdapterStopTest extends HeavyPlatformTestCase {
     public static final class Adapter implements IDebugProtocolServer {
         private static Path trace;
         private static String mode;
+        private static IDebugProtocolClient client;
 
         private static void record(String s) {
             try {
@@ -221,8 +249,29 @@ public class DAPAdapterStopTest extends HeavyPlatformTestCase {
                     }
                 }
             }
-            DSPLauncher.createServerLauncher(new Adapter(), System.in, System.out).startListening().get();
+            // In mode refuse-exit, it exits right after it wrote its refusal of the end request, so that its connection
+            // closes just after the answer
+            var launcher = DSPLauncher.createServerLauncher(new Adapter(), System.in, System.out,
+                    Executors.newCachedThreadPool(), consumer -> message -> {
+                        consumer.consume(message);
+                        if (mode.equals("refuse-exit") && message instanceof ResponseMessage response
+                                && response.getError() != null) {
+                            Runtime.getRuntime().halt(0);
+                        }
+                    });
+            client = launcher.getRemoteProxy();
+            launcher.startListening().get();
             record("eof");
+            if (mode.equals("late-output")) {
+                // An event after the end of the session, as a 'terminated' event that comes late, before the exit
+                TimeUnit.MILLISECONDS.sleep(300);
+                var event = new OutputEventArguments();
+                event.setOutput("late\n");
+                client.output(event);
+                System.out.flush();
+                record("output");
+                TimeUnit.MILLISECONDS.sleep(300);
+            }
             System.exit(0);
         }
 
@@ -257,7 +306,7 @@ public class DAPAdapterStopTest extends HeavyPlatformTestCase {
             if (mode.equals("socket")) {
                 return CompletableFuture.completedFuture(null);
             }
-            if (mode.equals("error")) {
+            if (mode.equals("error") || mode.equals("refuse-exit")) {
                 return CompletableFuture.failedFuture(new IllegalStateException("close rejected by fixture"));
             }
             return CompletableFuture.runAsync(() -> {

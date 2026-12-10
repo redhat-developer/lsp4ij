@@ -56,6 +56,7 @@ import org.eclipse.lsp4j.debug.services.IDebugProtocolServer;
 import org.eclipse.lsp4j.jsonrpc.Launcher;
 import org.eclipse.lsp4j.jsonrpc.MessageConsumer;
 import org.eclipse.lsp4j.jsonrpc.RemoteEndpoint;
+import org.eclipse.lsp4j.jsonrpc.ResponseErrorException;
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseError;
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseMessage;
 
@@ -189,6 +190,10 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
     private final AtomicBoolean disposed = new AtomicBoolean();
     private boolean sentTerminateRequest;
     private volatile CompletableFuture<Void> termination;
+    // The answer to 'terminate' or 'disconnect': once it came, the end of the connection doesn't decide the termination
+    private volatile CompletableFuture<?> endAnswer;
+    // Held while the termination disposes the client and completes, so that it completes once the dispose finished
+    private final Object terminationLock = new Object();
     // Whether the loaded sources and modules were asked for. They are asked for at the first stop, and then follow the
     // 'loadedSource' and 'module' events: asking at each stop would get all of them again at each step.
     private final AtomicBoolean loadedSourcesAndModulesAsked = new AtomicBoolean();
@@ -1579,11 +1584,15 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
                 // as LSP4J doesn't complete a pending request when its stream closes. The closed connection is the
                 // expected end: the termination completes now, rather than failing after the timeout. Unless the
                 // client's own dispose() closed it, as finishTermination() does before it completes the termination.
+                // Nor once the answer came, a refusal included: its callback completes the termination.
                 var pending = termination;
-                if (pending != null && !disposed.get()) {
+                var answer = endAnswer;
+                if (pending != null && !disposed.get() && (answer == null || !answer.isDone())) {
                     finishTermination(pending, null);
                 } else {
-                    dispose();
+                    synchronized (terminationLock) {
+                        dispose();
+                    }
                 }
                 return;
             }
@@ -1721,11 +1730,14 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
             return completion;
         }
         String request = shouldSendTerminateRequest ? "terminate" : "disconnect";
+        endAnswer = answer;
         answer.orTimeout(END_ANSWER_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
                 .whenCompleteAsync((result, error) -> {
-                    // Once the connection closed, the end is the expected one, not a failure (#2509). Nor is a missing
-                    // answer of a debug adapter which hasn't answered 'initialize': its session never started.
-                    boolean failed = error != null && !isConnectionClosed() && hasAnsweredInitialize();
+                    // Once the connection closed, a missing answer is the expected end, not a failure (#2509), unlike a
+                    // refusal, which may come just before the connection closes. Nor is a missing answer of a debug
+                    // adapter which hasn't answered 'initialize' a failure: its session never started.
+                    boolean refused = error != null && getCause(error) instanceof ResponseErrorException;
+                    boolean failed = error != null && hasAnsweredInitialize() && (refused || !isConnectionClosed());
                     if (failed) {
                         LOGGER.warn("The debug adapter of '{}' did not complete '{}': {}",
                                 getConfigName(), request, error.toString());
@@ -1736,19 +1748,26 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
     }
 
     private void finishTermination(CompletableFuture<Void> completion, @Nullable Throwable error) {
-        try {
-            dispose();
-        } catch (RuntimeException e) {
-            if (error == null) {
-                error = e;
-            } else if (error != e) {
-                error.addSuppressed(e);
+        // Once: a second caller, as the timeout of the answer while the end of the connection disposes the client,
+        // waits until the dispose finished, so that the termination doesn't complete before it.
+        synchronized (terminationLock) {
+            if (completion.isDone()) {
+                return;
             }
-        }
-        if (error == null) {
-            completion.complete(null);
-        } else {
-            completion.completeExceptionally(error);
+            try {
+                dispose();
+            } catch (RuntimeException e) {
+                if (error == null) {
+                    error = e;
+                } else if (error != e) {
+                    error.addSuppressed(e);
+                }
+            }
+            if (error == null) {
+                completion.complete(null);
+            } else {
+                completion.completeExceptionally(error);
+            }
         }
     }
 

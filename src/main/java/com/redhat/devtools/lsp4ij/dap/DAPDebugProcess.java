@@ -576,6 +576,10 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
         if (!markStopping()) {
             return stopCompletion;
         }
+        if (getProcessHandler() instanceof DAPAdapterProcessHandler adapterProcess) {
+            // Before the stop can block on the adapter's stdin, also when the adapter ended the session itself
+            adapterProcess.startForcedTerminationDeadline();
+        }
         ApplicationManager.getApplication().executeOnPooledThread(() -> {
             Throwable failure = null;
             try {

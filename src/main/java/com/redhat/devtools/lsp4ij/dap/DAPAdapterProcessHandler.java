@@ -44,6 +44,8 @@ public final class DAPAdapterProcessHandler extends ColoredProcessHandler {
     private final AtomicBoolean forced = new AtomicBoolean();
     private volatile Supplier<CompletableFuture<Void>> stopAction = () -> CompletableFuture.completedFuture(null);
     private volatile boolean socketTransport;
+    // The forced termination at the end of both bounds, scheduled once by the first stop
+    private ScheduledFuture<?> deadline;
 
     public DAPAdapterProcessHandler(@NotNull GeneralCommandLine commandLine) throws ExecutionException {
         this(commandLine, CLOSE_MILLIS, EXIT_MILLIS);
@@ -74,17 +76,31 @@ public final class DAPAdapterProcessHandler extends ColoredProcessHandler {
         socketTransport = true;
     }
 
+    /**
+     * Schedules the forced termination of the adapter's process tree at the end of both bounds, once. The stop of the
+     * debug process calls it as well, as when the adapter ended the session with a 'terminated' event: that stop may
+     * block on the adapter's stdin before the session asks this handler to destroy the process.
+     */
+    @ApiStatus.Internal
+    public synchronized @NotNull ScheduledFuture<?> startForcedTerminationDeadline() {
+        if (deadline == null) {
+            // A deadline of its own: the stop can block on the adapter's stdin, as behind a DAP request whose write
+            // waits for an adapter that no longer reads its full pipe. Neither the stop action nor the stream may delay
+            // it.
+            deadline = AppExecutorUtil.getAppScheduledExecutorService().schedule(
+                    () -> forceTermination(DAPBundle.message("dap.shutdown.force.deadline",
+                            String.valueOf(closeMillis + exitMillis))),
+                    closeMillis + exitMillis, TimeUnit.MILLISECONDS);
+        }
+        return deadline;
+    }
+
     @Override
     protected void destroyProcessImpl() {
         if (!stopping.compareAndSet(false, true)) {
             return;
         }
-        // A deadline of its own: the stop below can block on the adapter's stdin, as behind a DAP request whose write
-        // waits for an adapter that no longer reads its full pipe. Neither the stop action nor the stream may delay it.
-        ScheduledFuture<?> deadline = AppExecutorUtil.getAppScheduledExecutorService().schedule(
-                () -> forceTermination(DAPBundle.message("dap.shutdown.force.deadline",
-                        String.valueOf(closeMillis + exitMillis))),
-                closeMillis + exitMillis, TimeUnit.MILLISECONDS);
+        ScheduledFuture<?> deadline = startForcedTerminationDeadline();
         AppExecutorUtil.getAppExecutorService().execute(() -> {
             boolean closed = false;
             try {

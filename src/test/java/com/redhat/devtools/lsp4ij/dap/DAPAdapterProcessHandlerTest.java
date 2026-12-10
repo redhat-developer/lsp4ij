@@ -164,6 +164,23 @@ public class DAPAdapterProcessHandlerTest extends HeavyPlatformTestCase {
         }
     }
 
+    public void testTheDeadlineOfAStopOfTheDebugProcessEndsTheAdapterWithoutADestroyOfItsProcess() throws Exception {
+        var ready = new CompletableFuture<Void>();
+        StringBuffer output = new StringBuffer();
+        // As the stop after a 'terminated' event, which may block on the adapter's stdin before the session asks the
+        // handler to destroy the process
+        var h = handler(temp.resolve("trace"), "stubborn", 500, 500, ready, new CompletableFuture<>(), output);
+        try {
+            ready.get(10, TimeUnit.SECONDS);
+            h.startForcedTerminationDeadline();
+            h.startForcedTerminationDeadline();
+            Assertions.assertTrue(h.waitFor(5000), output.toString());
+            Assertions.assertTrue(output.toString().contains("did not end within 1000 ms after the stop"), output.toString());
+        } finally {
+            reap(h);
+        }
+    }
+
     public void testFailedCloseStillDeliversEOFButDoesNotClaimSuccess() throws Exception {
         var ready = new CompletableFuture<Void>();
         StringBuffer output = new StringBuffer();
