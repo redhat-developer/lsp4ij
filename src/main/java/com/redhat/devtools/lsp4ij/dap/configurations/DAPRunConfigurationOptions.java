@@ -10,6 +10,7 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.dap.configurations;
 
+import com.intellij.execution.util.ProgramParametersUtil;
 import com.intellij.lang.Language;
 import com.intellij.openapi.components.StoredProperty;
 import com.intellij.openapi.project.Project;
@@ -130,17 +131,17 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
     }
 
     /**
-     * Returns the working directory to run with: {@link #getWorkingDirectory()} with a leading {@code ~} expanded to
-     * the user's home directory, and a relative path resolved against the project's directory. An absolute path, or
-     * one which starts with a separator, stays as it is. {@link #getWorkingDirectory()} keeps the text as it is stored,
-     * which the settings editor shows.
+     * Returns the working directory to run with: {@link #getWorkingDirectory()} with IntelliJ's macros expanded, as
+     * {@code $PROJECT_DIR$}, as for the command, a leading {@code ~} expanded to the user's home directory, and a
+     * relative path resolved against the project's directory. An absolute path, or one which starts with a separator,
+     * stays as it is. {@link #getWorkingDirectory()} keeps the text as it is stored, which the settings editor shows.
      *
-     * @param project the project, whose directory a relative path is resolved against, or null if it isn't known: a
-     *                relative path then stays as it is.
+     * @param project the project, whose directory a relative path is resolved against, and whose macros are expanded,
+     *                or null if it isn't known: a relative path and a macro then stay as they are.
      * @return the working directory to run with, or null or blank if none is set.
      */
     public @Nullable String getResolvedWorkingDirectory(@Nullable Project project) {
-        return resolvePath(getWorkingDirectory(), project != null ? project.getBasePath() : null);
+        return resolvePath(expandMacros(getWorkingDirectory(), project), project != null ? project.getBasePath() : null);
     }
 
     /**
@@ -157,14 +158,30 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
      */
     public @Nullable String getResolvedFile(@Nullable Project project) {
         String projectDirectory = project != null ? project.getBasePath() : null;
-        return resolvePath(getFile(), getFileDirectory(getWorkingDirectory(), projectDirectory));
+        return resolvePath(getFile(), getFileDirectory(expandMacros(getWorkingDirectory(), project), projectDirectory));
     }
 
     /**
-     * Returns the directory which a relative file is relative to: the given working directory, resolved as
-     * {@link #getResolvedWorkingDirectory(Project)} resolves it, when one is set, and otherwise the project's directory.
+     * Returns the given path with IntelliJ's macros expanded, as {@code $PROJECT_DIR$} or {@code $USER_HOME$}, as the
+     * command of a debug adapter has them (#2560).
      *
-     * @param workingDirectory the working directory as it is stored, or null.
+     * @param path    the path as it is stored, or null.
+     * @param project the project, or null if it isn't known: the path then stays as it is.
+     * @return the path with its macros expanded, or the given path if it has none.
+     */
+    public static @Nullable String expandMacros(@Nullable String path, @Nullable Project project) {
+        if (path == null || project == null || path.indexOf('$') < 0) {
+            return path;
+        }
+        return ProgramParametersUtil.expandPathAndMacros(path, null, project);
+    }
+
+    /**
+     * Returns the directory which a relative file is relative to: the given working directory, with a leading
+     * {@code ~} expanded and a relative path resolved against the project's directory, when one is set, and otherwise
+     * the project's directory.
+     *
+     * @param workingDirectory the working directory, with its macros expanded ({@link #expandMacros}), or null.
      * @param projectDirectory the project's directory, or null if it isn't known.
      * @return the directory which a relative file is relative to, or null if there is none.
      */
