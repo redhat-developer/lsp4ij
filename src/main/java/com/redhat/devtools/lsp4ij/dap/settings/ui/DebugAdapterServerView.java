@@ -24,7 +24,6 @@ import com.redhat.devtools.lsp4ij.dap.configurations.DAPServerMappingsPanel;
 import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSettings;
-import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import com.redhat.devtools.lsp4ij.settings.ServerTrace;
 import org.jetbrains.annotations.NotNull;
@@ -34,7 +33,6 @@ import javax.swing.*;
 import javax.swing.border.TitledBorder;
 import java.util.List;
 import java.util.Objects;
-import java.util.stream.Collectors;
 
 /**
  * UI view to define a Debug Adapter Server.
@@ -129,23 +127,7 @@ public class DebugAdapterServerView implements Disposable {
                 this.setAttachPort(settings.getAttachPort());
                 this.setAttachStartServer(settings.isAttachStartServer());
                 
-                List<ServerMappingSettings> languageMappings = settings.getMappings()
-                        .stream()
-                        .filter(mapping -> !StringUtils.isEmpty(mapping.getLanguage()))
-                        .collect(Collectors.toList());
-                this.setLanguageMappings(languageMappings);
-
-                List<ServerMappingSettings> fileTypeMappings = settings.getMappings()
-                        .stream()
-                        .filter(mapping -> !StringUtils.isEmpty(mapping.getFileType()))
-                        .collect(Collectors.toList());
-                this.setFileTypeMappings(fileTypeMappings);
-
-                List<ServerMappingSettings> fileNamePatternMappings = settings.getMappings()
-                        .stream()
-                        .filter(mapping -> mapping.getFileNamePatterns() != null)
-                        .collect(Collectors.toList());
-                this.setFileNamePatternMappings(fileNamePatternMappings);
+                mappingPanel.setMappings(settings.getMappings());
 
                 this.setInstallerConfiguration(settings.getInstallerConfiguration());
             }

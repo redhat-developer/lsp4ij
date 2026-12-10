@@ -87,48 +87,53 @@ public class DAPServerMappingsPanel {
      */
     public void refreshMappings(@NotNull List<ServerMappingSettings> languageMappings,
                                 @NotNull List<ServerMappingSettings> allFileTypeMappings) {
-        // refresh language mappings list
-        setLanguageMappings(languageMappings);
+        List<ServerMappingSettings> mappings = new ArrayList<>(languageMappings);
+        mappings.addAll(allFileTypeMappings);
+        setMappings(mappings);
+    }
 
-        // refresh file type mappings
+    /**
+     * Shows each mapping in exactly one table, as a copy: {@link #getAllMappings()} appends the tables, so a mapping
+     * shown in two tables would be saved twice, and doubled again at each reopening and saving.
+     * <p>
+     * File type and file name patterns are defined in the same "fileType" object, as
+     * {@code {"fileType": {"name": "Go", "patterns": ["*.go"]}}}. Such a mapping goes into:
+     * <ul>
+     *     <li>the language table, if it has a language,</li>
+     *     <li>the file type table, if its file type is known, or unknown and without patterns (it is shown as
+     *     unknown rather than lost),</li>
+     *     <li>the file name pattern table otherwise, if it has patterns.</li>
+     * </ul>
+     *
+     * @param mappings all the mappings, as {@link #getAllMappings()} returns them.
+     */
+    public void setMappings(@NotNull List<ServerMappingSettings> mappings) {
+        List<ServerMappingSettings> languageMappings = new ArrayList<>();
         List<ServerMappingSettings> fileTypeMappings = new ArrayList<>();
         List<ServerMappingSettings> fileNamePatternMappings = new ArrayList<>();
-        // File type and file name patterns are defined in the same "fileType" object.
-        // {
-        //  "fileType": {
-        //    "name": "LESS",
-        //    "patterns": [
-        //      "*.less"
-        //    ]
-        //  }
-        //}
-
-        // Collect them by following this strategy:
-        // - case 1: if fileType can be retrieved by the name, create a fileType mapping.
-        // - case 2: if fileType cannot be retrieved, create file name pattern mapping.
-        for (var mapping : allFileTypeMappings) {
-            boolean add = false;
-            String fileType = mapping.getFileType();
-            if (!StringUtils.isEmpty(fileType)) {
-                if (FileTypeManager.getInstance().findFileTypeByName(fileType) != null) {
-                    // The fileType exists, create a file type mapping
-                    fileTypeMappings.add(mapping);
-                    add = true;
-                }
-            }
-            if (!add) {
-                // The fileType doesn't exist, create a file name pattern mapping
-                List<String> patterns = mapping.getFileNamePatterns();
-                if (patterns != null) {
-                    fileNamePatternMappings.add(mapping);
-                }
+        for (var original : mappings) {
+            // A copy, so that an edit in a table changes the given mapping only when it is saved
+            var mapping = original.copy();
+            if (!StringUtils.isEmpty(mapping.getLanguage())) {
+                languageMappings.add(mapping);
+            } else if (isFileTypeMapping(mapping)) {
+                fileTypeMappings.add(mapping);
+            } else if (mapping.getFileNamePatterns() != null) {
+                fileNamePatternMappings.add(mapping);
             }
         }
-
-        // refresh file type mappings list
+        setLanguageMappings(languageMappings);
         setFileTypeMappings(fileTypeMappings);
-        // refresh file name pattern mappings
         setFileNamePatternMappings(fileNamePatternMappings);
+    }
+
+    private static boolean isFileTypeMapping(@NotNull ServerMappingSettings mapping) {
+        String fileType = mapping.getFileType();
+        if (StringUtils.isEmpty(fileType)) {
+            return false;
+        }
+        return FileTypeManager.getInstance().findFileTypeByName(fileType) != null
+                || mapping.getFileNamePatterns() == null;
     }
 
     public List<ServerMappingSettings> getLanguageMappings() {

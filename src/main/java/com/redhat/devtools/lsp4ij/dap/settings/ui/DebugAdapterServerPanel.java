@@ -59,7 +59,6 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
-import java.util.stream.Collectors;
 
 import static com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptorFactory.DEFAULT_ATTACH_CONFIGURATION_ARRAY;
 import static com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptorFactory.DEFAULT_LAUNCH_CONFIGURATION_ARRAY;
@@ -684,23 +683,7 @@ public class DebugAdapterServerPanel implements Disposable {
     }
 
     public void setMappings(@NotNull List<ServerMappingSettings> serverMappings) {
-        List<ServerMappingSettings> languageMappings = serverMappings
-                .stream()
-                .filter(mapping -> !StringUtils.isEmpty(mapping.getLanguage()))
-                .collect(Collectors.toList());
-        mappingsPanel.setLanguageMappings(languageMappings);
-
-        List<ServerMappingSettings> fileTypeMappings = serverMappings
-                .stream()
-                .filter(mapping -> !StringUtils.isEmpty(mapping.getFileType()))
-                .collect(Collectors.toList());
-        mappingsPanel.setFileTypeMappings(fileTypeMappings);
-
-        List<ServerMappingSettings> fileNamePatternMappings = serverMappings
-                .stream()
-                .filter(mapping -> mapping.getFileNamePatterns() != null)
-                .collect(Collectors.toList());
-        mappingsPanel.setFileNamePatternMappings(fileNamePatternMappings);
+        mappingsPanel.setMappings(serverMappings);
     }
 
     public String getWorkingDirectory() {
