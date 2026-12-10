@@ -1296,11 +1296,13 @@ public class LanguageServerManagerInstancesTest extends LSPCodeInsightFixtureTes
         @Override
         public @NotNull StreamConnectionProvider createConnectionProvider(@NotNull Project project,
                                                                           @NotNull WorkspaceFolder instanceRoot) {
-            var provider = (MockConnectionProvider) createConnectionProvider(project);
-            // Each instance publishes a diagnostic that names it
-            servers.get(servers.size() - 1).getTextDocumentService().setPublishDiagnostics(List.of(
+            var server = new MockLanguageServer(MockLanguageServer::defaultServerCapabilities);
+            // Each instance publishes a diagnostic that names it, from its own server: instances which start at once
+            // create their servers at once, on pooled threads, so the server created last can be another one's
+            server.getTextDocumentService().setPublishDiagnostics(List.of(
                     new Diagnostic(new Range(new Position(0, 0), new Position(0, 4)), "from " + instanceRoot.getName())));
-            return provider;
+            servers.add(server);
+            return new MockConnectionProvider(server);
         }
 
         @Override
