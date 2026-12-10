@@ -18,6 +18,7 @@ import com.intellij.openapi.fileTypes.FileType;
 import com.intellij.openapi.fileTypes.FileTypeManager;
 import com.intellij.util.xmlb.annotations.Attribute;
 import com.intellij.util.xmlb.annotations.Tag;
+import com.intellij.util.xmlb.annotations.Transient;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.server.definition.ServerFileNamePatternMapping;
 import com.redhat.devtools.lsp4ij.server.definition.ServerFileTypeMapping;
@@ -89,10 +90,14 @@ public class ServerMappingSettings {
         return language;
     }
 
+    // The accessors of the file type are not stored: the fileType field is. The serializer would store the patterns
+    // once more as an option, whose setter replaces the file type without its name when it is read after it (#2553)
+    @Transient
     public String getFileType() {
         return fileType != null ? fileType.getName() : null;
     }
 
+    @Transient
     public List<String> getFileNamePatterns() {
         return fileType != null ? fileType.getPatterns() : null;
     }
@@ -105,10 +110,12 @@ public class ServerMappingSettings {
         this.language = language;
     }
 
+    @Transient
     public void setFileType(String fileType) {
         this.fileType = new FileTypeSettings(fileType, null);
     }
 
+    @Transient
     public void setFileNamePatterns(List<String> fileNamePatterns) {
         this.fileType = new FileTypeSettings(null, fileNamePatterns);
     }
