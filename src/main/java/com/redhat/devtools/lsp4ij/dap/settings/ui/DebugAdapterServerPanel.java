@@ -586,16 +586,19 @@ public class DebugAdapterServerPanel implements Disposable {
     // Server settings
 
     public void setServerId(@Nullable String serverId) {
-        if (StringUtils.isNotBlank(serverId)) {
-            DebugAdapterServerDefinition serverDefinition = DebugAdapterManager.getInstance().getDebugAdapterServerById(serverId);
-            if (serverDefinition != null) {
-                currentServer = serverDefinition;
-                if (debugAdapterServerCombo != null) {
-                    debugAdapterServerCombo.setSelectedItem(serverDefinition);
-                } else {
-                    if (currentServer instanceof UserDefinedDebugAdapterServerDefinition userDefinedServer) {
-                        loadFromServerDefinition(userDefinedServer);
-                    }
+        // A run configuration without a debug adapter stores the id of NONE, which is only an entry of the drop-down, and
+        // one whose debug adapter was removed stores an id which is no longer found: both get the default configurations,
+        // as a run configuration without a server id does, so that the drop-downs aren't left empty (#2554)
+        DebugAdapterServerDefinition serverDefinition = StringUtils.isNotBlank(serverId)
+                ? DebugAdapterManager.getInstance().getDebugAdapterServerById(serverId)
+                : null;
+        if (serverDefinition != null) {
+            currentServer = serverDefinition;
+            if (debugAdapterServerCombo != null) {
+                debugAdapterServerCombo.setSelectedItem(serverDefinition);
+            } else {
+                if (currentServer instanceof UserDefinedDebugAdapterServerDefinition userDefinedServer) {
+                    loadFromServerDefinition(userDefinedServer);
                 }
             }
         } else {
