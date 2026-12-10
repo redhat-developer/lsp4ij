@@ -426,14 +426,22 @@ public class DebugAdapterServerPanel implements Disposable {
         attachCard.addComponent(attachStartServerCheckBox);
         attachCard.addComponent(DescriptionPanel.create(DAPBundle.message("dap.settings.editor.configuration.attach.startServer.comment")));
 
+        // Each field takes the address or the port itself, or a reference to a value of the DAP parameters, whose value
+        // it shows next to it: a literal value would only be repeated there (#2560)
         attachAddressField = new JBTextField();
+        attachAddressField.setToolTipText(DAPBundle.message("dap.settings.editor.configuration.attach.address.tooltip"));
         attachAddressPreview = new AttachFieldAndPreviewLabel(attachAddressField, field ->
-                LaunchUtils.resolveAttachAddress(field.getText(), getAttachParametersForPreview()));
+                LaunchUtils.getParameterKey(field.getText()) == null ? ""
+                        : LaunchUtils.resolveAttachAddress(field.getText(), getAttachParametersForPreview()));
         attachCard.addLabeledComponent(DAPBundle.message("dap.settings.editor.configuration.attach.address.field"),
                 attachAddressPreview);
 
         attachPortField = new JBTextField();
+        attachPortField.setToolTipText(DAPBundle.message("dap.settings.editor.configuration.attach.port.tooltip"));
         attachPortPreview = new AttachFieldAndPreviewLabel(attachPortField, field -> {
+            if (LaunchUtils.getParameterKey(field.getText()) == null) {
+                return "";
+            }
             int port = LaunchUtils.resolveAttachPort(field.getText(), getAttachParametersForPreview());
             return port != -1 ? String.valueOf(port) : "?";
         });

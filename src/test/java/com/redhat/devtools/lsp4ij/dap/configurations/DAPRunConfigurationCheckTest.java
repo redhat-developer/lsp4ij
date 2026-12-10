@@ -61,6 +61,13 @@ public class DAPRunConfigurationCheckTest extends LightPlatformTestCase {
                 configuration);
     }
 
+    public void testAnAttachWhosePortInBracesHasNoValueInTheDapParametersIsAnError() {
+        var configuration = attach(create(), "${port}", ATTACH_WITHOUT_PORT);
+
+        assertError(DAPBundle.message("dap.settings.editor.configuration.attach.port.unresolved", "port", "${port}"),
+                configuration);
+    }
+
     public void testAnAttachWithoutAPortIsAnError() {
         var configuration = attach(create(), "", ATTACH_WITHOUT_PORT);
 

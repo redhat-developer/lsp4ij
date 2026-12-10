@@ -373,17 +373,17 @@ public class DAPRunConfiguration extends DAPRunConfigurationBase<DAPRunConfigura
     /**
      * Returns the error for the given attach port, which can't be resolved: it names the field and how to fix it.
      *
-     * @param attachPort the attach port: blank, {@code $} and the path of a value in the DAP parameters, or a text which
-     *                   isn't a number.
+     * @param attachPort the attach port: blank, a reference to a value in the DAP parameters ({@code $port} or
+     *                   {@code ${port}}), or a text which isn't a number.
      * @return the error for the given attach port.
      */
     private static @NotNull String getAttachPortError(@Nullable String attachPort) {
         if (StringUtils.isBlank(attachPort)) {
             return DAPBundle.message("dap.settings.editor.configuration.attach.port.missing");
         }
-        if (attachPort.charAt(0) == '$') {
-            return DAPBundle.message("dap.settings.editor.configuration.attach.port.unresolved",
-                    attachPort.substring(1), attachPort);
+        String key = LaunchUtils.getParameterKey(attachPort);
+        if (key != null) {
+            return DAPBundle.message("dap.settings.editor.configuration.attach.port.unresolved", key, attachPort);
         }
         return DAPBundle.message("dap.settings.editor.configuration.attach.port.notNumber", attachPort);
     }
