@@ -333,8 +333,11 @@ public class DebugAdapterServerPanel implements Disposable {
         // The text field which TextFieldWithBrowseButton creates itself, kept for its placeholder
         workingDirectoryTextField = new ExtendableTextField(10);
         // A relative working directory is relative to the project's directory
-        workingDirectoryField = new DAPPathField(workingDirectoryTextField,
+        var workingDirectoryPathField = new DAPPathField(workingDirectoryTextField,
                 FileChooserDescriptorFactory.createSingleFolderDescriptor(), getProject(), () -> getProject().getBasePath());
+        // As the run, which expands IntelliJ's macros in the working directory
+        workingDirectoryPathField.setExpandsMacros(true);
+        workingDirectoryField = workingDirectoryPathField;
         configurationTab.addLabeledComponent(DAPBundle.message("dap.settings.editor.configuration.cwd.field"), workingDirectoryField);
 
         // A file, a folder or a jar, as the deprecated FileChooserDescriptorFactory.createSingleFileDescriptor() lets
@@ -342,7 +345,9 @@ public class DebugAdapterServerPanel implements Disposable {
         var fileDescriptor = new FileChooserDescriptor(true, true, true, true, false, false);
         // A relative file is relative to the working directory, and without one to the project's directory
         fileField = new DAPPathField(new ExtendableTextField(10), fileDescriptor, getProject(),
-                () -> DAPRunConfigurationOptions.getFileDirectory(workingDirectoryField.getText(), getProject().getBasePath()));
+                () -> DAPRunConfigurationOptions.getFileDirectory(
+                        DAPRunConfigurationOptions.expandMacros(workingDirectoryField.getText(), getProject()),
+                        getProject().getBasePath()));
         configurationTab.addLabeledComponent(DAPBundle.message("dap.settings.editor.configuration.file.field"), fileField);
         // The file decides where the Debug Adapter runs without a working directory
         updateWorkingDirectoryEmptyText();

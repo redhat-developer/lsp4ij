@@ -193,6 +193,21 @@ public class DAPConfigurationWorkingDirectoryTest extends HeavyPlatformTestCase 
         assertEquals(realPath(SystemProperties.getUserHome()), workDirectory(configuration));
     }
 
+    public void testAMacroInTheWorkingDirectoryIsExpanded() throws Exception {
+        VirtualFile subdirectory = createChildDirectory(projectDirectory(), "sub");
+        var configuration = create();
+        configuration.setServerId(SERVER_ID);
+        configuration.setCommand(server.getCommandLine());
+        configuration.setWorkingDirectory("$PROJECT_DIR$/sub");
+
+        // As for the command, rather than a directory named "$PROJECT_DIR$", which the run warned about (#2560)
+        assertEquals(realPath(subdirectory.getPath()), workDirectory(configuration));
+        // no warning
+        configuration.checkConfiguration();
+        assertEquals("what is stored, and shown in the settings editor", "$PROJECT_DIR$/sub",
+                configuration.getWorkingDirectory());
+    }
+
     public void testAConfigurationWithAFileRelativeToTheProjectDirectoryIsTheConfigurationOfThatFile() throws Exception {
         VirtualFile file = createChildData(createChildDirectory(projectDirectory(), "sub"), "test." + FILE_EXTENSION);
 
@@ -208,6 +223,8 @@ public class DAPConfigurationWorkingDirectoryTest extends HeavyPlatformTestCase 
         assertExistingConfigurationIsCopied(file, getFilePath(subdirectory), "test." + FILE_EXTENSION);
         // A relative working directory is relative to the project's directory
         assertExistingConfigurationIsCopied(file, "sub", "test." + FILE_EXTENSION);
+        // and its macros are expanded (#2560)
+        assertExistingConfigurationIsCopied(file, "$PROJECT_DIR$/sub", "test." + FILE_EXTENSION);
     }
 
     /**
