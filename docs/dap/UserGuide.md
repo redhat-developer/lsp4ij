@@ -64,7 +64,8 @@ A file matches when one of the mappings applies to it. There are three kinds of 
 
 ### Configuration tab
 
-The `Configuration` tab to specify the working directory and the file you want to run/debug:
+The `Configuration` tab to specify the working directory and the file you want to run/debug, the
+[debug mode](#debug-mode), and the DAP parameters that the client sends to the debug adapter:
 
   ![DAP Configuration Type/Configuration](./images/DAP_config_type_configuration.png)
 
@@ -80,8 +81,10 @@ from its DAP server what a configuration created in this dialog gets: the first 
 DAP server's template gives, with the default one for a mode it gives none for, and its installer.
 
 In the `Working directory` and the `File`, a leading `~` is your home directory, as in `~/docs/ruby-test`, and an
-absolute path is used as it is. A relative `Working directory`, such as `.` or `src`, is relative to the project's
-directory. A relative `File` is relative to the `Working directory`, in which the debug adapter runs, and without one to
+absolute path is used as it is. In the `Working directory`, [IntelliJ macros](#intellij-macro-expansion) such as
+`$PROJECT_DIR$` are expanded as well, as in the `Command`. A relative `Working directory`, such as `.` or `src`, is
+relative to the project's directory. A relative `File` is relative to the `Working directory`, in which the debug
+adapter runs, and without one to
 the project's directory. `${file}` and `${workspaceFolder}` get the paths that this gives. The browse buttons of both
 fields open IntelliJ's file chooser at the path in the field, or, when the field is empty, at the directory that a
 relative path in it is relative to. While you type, both fields suggest the files and folders, or only the folders for
@@ -103,11 +106,58 @@ version of `node`, are the ones that run.
 > - **Windows**: with a working directory, a debug adapter's command without its extension, such as `node` or `npx`, is looked up with the extensions in `PATHEXT`, as Windows does, so that the directory's `node.exe` or `npx.cmd` starts.
 > - **Tools not bundled**: LSP4IJ doesn't bundle mise or direnv. Install the tool and its IntelliJ plugin. The mise plugin customizes the processes of other plugins only with its `useMiseInAllCommandLines` setting, which is off by default.
 
+#### Debug Mode
+
+`Debug Mode` chooses the request that starts the debug session: `Launch`, for the debug adapter to start the program,
+or `Attach`, for it to attach to a program which runs already. The tab shows the fields of the chosen mode only, and
+the run configuration keeps the DAP parameters of both modes, so that switching back and forth loses neither.
+
+#### Launch
+
+In the `Launch` debug mode, the client starts the `Command` of the [Server tab](#server-tab), connects to the debug
+adapter over its standard input and output, over a socket on the port of its `${port}` (see
+[LSP4IJ placeholders](#lsp4ij-placeholders)), or at the address and the port that its `Log pattern before proceeding`
+finds, as for Go Delve, and sends the JSON of `Use the launch DAP parameters (JSON)` as a `launch` request. That JSON is
+what the debug adapter documents as its launch configuration, as the `launch.json` of
+VS Code has it: LSP4IJ replaces its [IntelliJ macros](#intellij-macro-expansion) and its
+[LSP4IJ placeholders](#lsp4ij-placeholders), such as `${file}`, and sends the rest as it is.
+
+#### Predefined configurations
+
+`Use the launch configuration:` and `Use the attach configuration:` list the predefined DAP parameters of the debug
+adapter, for the `Launch` and the `Attach` debug mode. Choosing one fills `Use the launch DAP parameters (JSON)` or
+`Use the attach DAP parameters (JSON)` below with it, which you can then edit: the run configuration keeps the edited
+JSON.
+
+They come from the [template](#templates) of the debug adapter: the files next to its `template.json` whose names start
+with `launch.` or `attach.`, such as `launch.json` or `attach.tcp.json`
+(see [Template descriptor](#template-descriptor)).
+A debug adapter which has none for a debug mode, as a user-defined one created without a template, shows a hint for that
+mode instead of an empty drop-down. Then:
+
+- **Enter the DAP parameters** in `Use the launch DAP parameters (JSON)` or `Use the attach DAP parameters (JSON)`: the
+  run configuration keeps them, and a copy of the run configuration (`Copy Configuration` in
+  `Run > Edit Configurations...`) starts with them.
+- **Create the debug adapter from a template**, with `Choose template...` in the `New Debug Adapter Server` dialog, when
+  LSP4IJ has one for it: it comes with the template's predefined configurations.
+- **Contribute a template** for a debug adapter that LSP4IJ has none for: a folder in
+  [`templates/dap`](https://github.com/redhat-developer/lsp4ij/tree/main/src/main/resources/templates/dap), whose
+  `launch.*` and `attach.*` files are then offered here.
+
+A run configuration without a debug adapter offers LSP4IJ's default configurations, `Launch file` and `Attach file`.
+
 #### Attach
 
 In the `Attach` debug mode, the client sends the JSON of `Use the attach DAP parameters (JSON)` as an `attach` request.
 By default, it starts no process: it connects to a DAP server which already runs, at the `Address` and the `Port` of the
 `Attach` debug mode, as one that `dlv dap --listen` starts, or the debuggee of debugpy.
+
+The `Address` and the `Port` take the address or the port itself, as `localhost` or `5678`, or a reference to a value of
+`Use the attach DAP parameters (JSON)`: `$` and its key, with `.` for a value of a nested object, as `$port` or
+`$connect.host`, or the same in braces, as `${port}` or `${connect.host}`. A reference keeps the field and the JSON the
+same, as for debugpy, whose `connect.host` and `connect.port` are the address of the debug adapter itself. The value of
+a reference is shown next to its field, and `?` when the JSON has no such value. The tooltip of each field says this
+too.
 
 Some debug adapters attach to the program themselves, and talk DAP only over their standard input and output, as GDB,
 edb, netcoredbg and perl-dap do. For these, check `Start the debug adapter, and send it the attach request` in the `Attach` debug mode: the
@@ -159,7 +209,8 @@ Here are some useful standard built-in macros that you can use:
 - `$USER_HOME$`: The user's home directory.
 - `$FilePath$`: The path of the currently selected editor file.
 
-Macro expansion is applied to string values in DAP parameters, including values nested inside objects and arrays.
+Macro expansion is applied to string values in DAP parameters, including values nested inside objects and arrays, and
+to the `Command` and the `Working directory`.
 
 ### LSP4IJ placeholders
 
