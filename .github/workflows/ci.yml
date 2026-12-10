@@ -109,3 +109,44 @@ jobs:
           use_oidc: true
           slug: redhat-developer/lsp4ij
           files: ${{ github.workspace }}/build/reports/kover/report.xml
+
+  # The notebook synchronization with the cells of the IDE's notebooks. testNotebook has its own IDE, IntelliJ IDEA
+  # 2025.3 as IU, which bundles the notebook plugins, and check doesn't run it. The newer releases, which don't bundle
+  # them, are tested by the Latest IJ workflow.
+  notebook:
+    name: Test notebooks
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+        NO_FS_ROOTS_ACCESS_CHECK: true
+    steps:
+      - name: Fetch Sources
+        uses: actions/checkout@v7
+
+      - name: Setup Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: 'temurin'
+          java-version: 21
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v5
+        with:
+          # Leaves the extracted IDEs out of the Actions cache, see the job test
+          gradle-home-cache-excludes: |
+            caches/transforms-4
+            caches/*/transforms
+
+      - name: Run Tests
+        timeout-minutes: 30
+        run: ./gradlew testNotebook -PbuildSearchableOptions=false
+
+      - name: Collect Tests Result
+        if: ${{ success() || failure()}}
+        uses: actions/upload-artifact@v7
+        with:
+          name: tests-result-notebook
+          path: ${{ github.workspace }}/build/reports/tests
