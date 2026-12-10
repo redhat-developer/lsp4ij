@@ -125,6 +125,8 @@ public class MockTextDocumentService implements TextDocumentService {
     // Counted by the threads which read the messages, and read by the tests while they wait for a request
     public final AtomicInteger codeActionRequests = new AtomicInteger();
     public volatile CodeActionParams lastCodeActionParams;
+    // Counted by the threads which read the messages, as codeActionRequests
+    public final AtomicInteger resolveCodeActionRequests = new AtomicInteger();
     // Completes when the replies to textDocument/codeAction may be sent
     private volatile CompletableFuture<Void> codeActionGate = CompletableFuture.completedFuture(null);
     private Function<CompletionItem, CompletableFuture<CompletionItem>> resolveCompletionItemProcessor;
@@ -443,6 +445,7 @@ public class MockTextDocumentService implements TextDocumentService {
 
     @Override
     public CompletableFuture<CodeAction> resolveCodeAction(CodeAction unresolved) {
+        resolveCodeActionRequests.incrementAndGet();
         return CompletableFuture.completedFuture(mockResolvedCodeAction);
     }
 
@@ -582,6 +585,7 @@ public class MockTextDocumentService implements TextDocumentService {
         this.documentSymbols = Collections.emptyList();
         this.foldingRanges = new ArrayList<>();
         this.codeActionRequests.set(0);
+        this.resolveCodeActionRequests.set(0);
         this.lastCodeActionParams = null;
         this.codeActionGate = CompletableFuture.completedFuture(null);
         this.semanticTokensRequests.clear();
