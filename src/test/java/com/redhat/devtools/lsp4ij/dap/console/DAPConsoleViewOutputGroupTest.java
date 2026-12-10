@@ -19,7 +19,7 @@ import java.util.List;
 
 /**
  * The groups of DAP output fold in a console which has no editor yet as they come, as one whose component wasn't
- * created: the console creates its editor for them (#2167).
+ * created: the console creates its editor for them (#2167). A disposed console creates none.
  */
 public class DAPConsoleViewOutputGroupTest extends BasePlatformTestCase {
 
@@ -48,5 +48,18 @@ public class DAPConsoleViewOutputGroupTest extends BasePlatformTestCase {
                         + editor.getDocument().getText(region.getTextRange()))
                 .toList();
         assertEquals(List.of("collapsed:\n  line"), regions);
+    }
+
+    public void testAGroupThatComesOnceTheConsoleIsDisposedDoesNotCreateItsEditor() {
+        var console = new DAPConsoleView(getProject(), GlobalSearchScope.allScope(getProject()), false, false);
+        Disposer.register(getTestRootDisposable(), console);
+        var session = new Object();
+        // As once the tab of the debug session's console is closed
+        Disposer.dispose(console);
+
+        console.startOutputGroup(session, true);
+        console.endOutputGroup(session);
+
+        assertNull("a disposed console must not create its editor again", console.getEditor());
     }
 }

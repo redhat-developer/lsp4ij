@@ -21,7 +21,6 @@ import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.editor.actions.ScrollToTheEndToolbarAction;
 import com.intellij.openapi.project.Project;
-import com.intellij.openapi.util.Disposer;
 import com.intellij.psi.search.GlobalSearchScope;
 import com.redhat.devtools.lsp4ij.console.actions.AutoFoldingAction;
 import com.redhat.devtools.lsp4ij.console.actions.LSPClearConsoleAction;
@@ -46,6 +45,8 @@ public class DAPConsoleView extends ConsoleViewImpl {
     // Whether the standard output of the debug adapter's process is the channel of the DAP messages, which only the DAP
     // client reads, as for a debug adapter that talks over its process's stdio
     private volatile boolean stdioTransport;
+    // Set by dispose(): ConsoleViewImpl doesn't say whether it is disposed, and Disposer.isDisposed is deprecated
+    private volatile boolean disposed;
 
     public DAPConsoleView(@NotNull Project project,
                           @NotNull GlobalSearchScope searchScope,
@@ -297,11 +298,17 @@ public class DAPConsoleView extends ConsoleViewImpl {
      * group then has its lines, and one that starts collapsed is folded once the console is shown.
      */
     private @Nullable Editor getEditorWithOutput() {
-        if (getEditor() == null && !Disposer.isDisposed(this)) {
+        if (getEditor() == null && !disposed) {
             getComponent();
         }
         flushDeferredText();
         return getEditor();
+    }
+
+    @Override
+    public void dispose() {
+        disposed = true;
+        super.dispose();
     }
 
     @Override
