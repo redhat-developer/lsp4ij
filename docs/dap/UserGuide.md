@@ -31,7 +31,7 @@ The `Server` tab to specify the DAP server:
   `Log pattern before proceeding`, a text which the DAP server writes once it is ready.
 
 The client connects to the DAP server with a socket when it knows a port: the port of `${port}` in the command, the one
-which the log pattern finds in the output of the DAP server, or, to attach, the `Port` of the `Attach` tab of the
+which the log pattern finds in the output of the DAP server, or, to attach, the `Port` of the `Attach` debug mode of the
 `Configuration` tab. Otherwise it talks to the DAP server over the standard input and output of its process. An attach
 that starts the DAP server (see [Attach](#attach)) connects to it as a launch does.
 
@@ -105,12 +105,12 @@ version of `node`, are the ones that run.
 
 #### Attach
 
-In the `Attach` debug mode, the client sends the `DAP parameters (JSON)` of the `Attach` tab as an `attach` request.
+In the `Attach` debug mode, the client sends the JSON of `Use the attach DAP parameters (JSON)` as an `attach` request.
 By default, it starts no process: it connects to a DAP server which already runs, at the `Address` and the `Port` of the
-`Attach` tab, as one that `dlv dap --listen` starts, or the debuggee of debugpy.
+`Attach` debug mode, as one that `dlv dap --listen` starts, or the debuggee of debugpy.
 
 Some debug adapters attach to the program themselves, and talk DAP only over their standard input and output, as GDB,
-edb, netcoredbg and perl-dap do. For these, check `Start the debug adapter, and send it the attach request` in the `Attach` tab: the
+edb, netcoredbg and perl-dap do. For these, check `Start the debug adapter, and send it the attach request` in the `Attach` debug mode: the
 attach then starts the `Command` of the `Server` tab, connects to it as a launch does, and sends it the attach request,
 with what the debug adapter attaches to, such as a process id or a node. The `Address` and the `Port` don't apply then.
 Stopping the session ends the debug adapter's process. LSP4IJ disconnects from it without asking it to terminate the
@@ -833,7 +833,7 @@ files, of which only `template.json` is required:
 - `installer.json`: the [installer](../Installer.md) of the DAP server.
 - each file whose name starts with `launch.` or `attach.`, such as `launch.json` or `attach.tcp.json`: a launch or an
   attach configuration, the `DAP parameters (JSON)` of the `Configuration` tab, named by its `name`. The tab offers
-  them in `Use the configuration:`, and fills the first launch and the first attach configuration. A template with
+  them in `Use the launch configuration:` and `Use the attach configuration:`, and fills the first launch and the first attach configuration. A template with
   attach configurations only selects the `Attach` debug mode.
 
 The [Go Delve template](https://github.com/redhat-developer/lsp4ij/tree/main/src/main/resources/templates/dap/go-delve)

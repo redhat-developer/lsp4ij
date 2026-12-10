@@ -46,7 +46,7 @@ doesn't install the DAP server.
 
 edb attaches to a running node with an `attach` request. The template's `Attach to node mynode@localhost` configuration
 starts edb, as a launch does, and sends it that request: the template checks `Start the debug adapter, and send it the
-attach request` in the `Attach` tab (see [Attach](../UserGuide.md#attach)).
+attach request` in the `Attach` debug mode (see [Attach](../UserGuide.md#attach)).
 
 1. Start the node with debugging support, the `+D` flag, a name and a cookie, for instance:
 
@@ -56,9 +56,9 @@ attach request` in the `Attach` tab (see [Attach](../UserGuide.md#attach)).
 
    or `rebar3 shell --sname mynode@localhost --setcookie mycookie` with `+D` in `ERL_FLAGS`.
 
-2. In the `Attach` tab of the `Configuration` tab, set the `node` and the `cookie` of the `DAP parameters (JSON)` to
-   those of the node. `cwd`, `${workspaceFolder}`, is the folder from which edb resolves the node's relative source
-   files.
+2. In the `Configuration` tab, with the `Attach` debug mode, set the `node` and the `cookie` in
+   `Use the attach DAP parameters (JSON)` to those of the node. `cwd`, `${workspaceFolder}`, is the folder from which
+   edb resolves the node's relative source files.
 
 3. Debug the configuration: edb attaches to the node and pauses it. Stopping the session detaches edb, and the node keeps
    running.

@@ -93,7 +93,10 @@ public class DebugAdapterServerPanel implements Disposable {
     // Mappings settings
     private DAPServerMappingsPanel mappingsPanel;
     // Configuration settings
-    private JBTabbedPane parametersTabbedPane;
+    // The parameters of the Launch and of the Attach mode, as cards which the Debug Mode radio buttons switch: no tab
+    // headers, which would show a mode other than the selected one
+    private JPanel parametersCards;
+    private CardLayout parametersCardLayout;
     private JRadioButton launchRadioButton;
     private JRadioButton attachRadioButton;
     // for launch
@@ -362,12 +365,13 @@ public class DebugAdapterServerPanel implements Disposable {
         configurationTab.addLabeledComponent(DAPBundle.message("dap.settings.editor.configuration.debug.mode"), radioPanel);
 
         // Launch / Attach DAP parameters
-        parametersTabbedPane = new JBTabbedPane();
-        // Launch tab
-        createLaunchTab(parametersTabbedPane);
-        // Attach tab
-        createAttachTab(parametersTabbedPane);
-        configurationTab.addComponentFillVertically(parametersTabbedPane, 0);
+        parametersCardLayout = new CardLayout();
+        parametersCards = new JPanel(parametersCardLayout);
+        // Launch card
+        createLaunchCard(parametersCards);
+        // Attach card
+        createAttachCard(parametersCards);
+        configurationTab.addComponentFillVertically(parametersCards, 0);
 
         // Select by default launch debugging type.
         selectLaunchDebugMode();
@@ -390,33 +394,42 @@ public class DebugAdapterServerPanel implements Disposable {
         this.installerPanel.setCommandLineUpdater(commandLineUpdater);
     }
 
-    private void createLaunchTab(@NotNull JBTabbedPane tabbedPane) {
-        FormBuilder launchTab = addTab(tabbedPane, DAPBundle.message("dap.settings.editor.configuration.parameters.launch.tab"));
+    @NotNull
+    private static FormBuilder addCard(@NotNull JPanel cards, @NotNull DebugMode debugMode) {
+        FormBuilder builder = FormBuilder.createFormBuilder();
+        var cardPanel = new BorderLayoutPanel();
+        cardPanel.addToTop(builder.getPanel());
+        cards.add(cardPanel, debugMode.name());
+        return builder;
+    }
+
+    private void createLaunchCard(@NotNull JPanel cards) {
+        FormBuilder launchCard = addCard(cards, DebugMode.LAUNCH);
 
         launchCombo = createLaunchCombo();
         launchCombo.addItemListener(e -> {
             LaunchConfiguration selected = (LaunchConfiguration) e.getItem();
             setLaunchConfiguration(selected.getContent());
         });
-        launchTab.addLabeledComponentFillVertically(DAPBundle.message("dap.settings.editor.configuration.launch.use"), launchCombo);
+        launchCard.addLabeledComponentFillVertically(DAPBundle.message("dap.settings.editor.configuration.launch.use"), launchCombo);
         launchConfigurationField = new SchemaBackedJsonTextField(project);
-        launchTab.addLabeledComponentFillVertically(DAPBundle.message("dap.settings.editor.configuration.parameters.field"), launchConfigurationField);
+        launchCard.addLabeledComponentFillVertically(DAPBundle.message("dap.settings.editor.configuration.launch.parameters.field"), launchConfigurationField);
     }
 
-    private void createAttachTab(@NotNull JBTabbedPane tabbedPane) {
-        FormBuilder attachTab = addTab(tabbedPane, DAPBundle.message("dap.settings.editor.configuration.parameters.attach.tab"));
+    private void createAttachCard(@NotNull JPanel cards) {
+        FormBuilder attachCard = addCard(cards, DebugMode.ATTACH);
 
         // An attach starts the Debug Adapter server, as a launch does, or connects to one which runs at the address and
         // port: these fields apply only then
         attachStartServerCheckBox = new JBCheckBox(DAPBundle.message("dap.settings.editor.configuration.attach.startServer.field"));
         attachStartServerCheckBox.addItemListener(e -> updateAttachFields());
-        attachTab.addComponent(attachStartServerCheckBox);
-        attachTab.addComponent(DescriptionPanel.create(DAPBundle.message("dap.settings.editor.configuration.attach.startServer.comment")));
+        attachCard.addComponent(attachStartServerCheckBox);
+        attachCard.addComponent(DescriptionPanel.create(DAPBundle.message("dap.settings.editor.configuration.attach.startServer.comment")));
 
         attachAddressField = new JBTextField();
         attachAddressPreview = new AttachFieldAndPreviewLabel(attachAddressField, field ->
                 LaunchUtils.resolveAttachAddress(field.getText(), getAttachParametersForPreview()));
-        attachTab.addLabeledComponent(DAPBundle.message("dap.settings.editor.configuration.attach.address.field"),
+        attachCard.addLabeledComponent(DAPBundle.message("dap.settings.editor.configuration.attach.address.field"),
                 attachAddressPreview);
 
         attachPortField = new JBTextField();
@@ -424,7 +437,7 @@ public class DebugAdapterServerPanel implements Disposable {
             int port = LaunchUtils.resolveAttachPort(field.getText(), getAttachParametersForPreview());
             return port != -1 ? String.valueOf(port) : "?";
         });
-        attachTab.addLabeledComponent(DAPBundle.message("dap.settings.editor.configuration.attach.port.field"),
+        attachCard.addLabeledComponent(DAPBundle.message("dap.settings.editor.configuration.attach.port.field"),
                 attachPortPreview);
 
         attachCombo = createLaunchCombo();
@@ -432,7 +445,7 @@ public class DebugAdapterServerPanel implements Disposable {
             LaunchConfiguration selected = (LaunchConfiguration) e.getItem();
             setAttachConfiguration(selected.getContent());
         });
-        attachTab.addLabeledComponentFillVertically(DAPBundle.message("dap.settings.editor.configuration.launch.use"), attachCombo);
+        attachCard.addLabeledComponentFillVertically(DAPBundle.message("dap.settings.editor.configuration.attach.use"), attachCombo);
         attachConfigurationField = new SchemaBackedJsonTextField(project);
         attachConfigurationField
                 .addDocumentListener(new com.intellij.openapi.editor.event.DocumentListener() {
@@ -442,11 +455,11 @@ public class DebugAdapterServerPanel implements Disposable {
                         attachPortPreview.updatePreview();
                     }
                 });
-        attachTab.addLabeledComponentFillVertically(DAPBundle.message("dap.settings.editor.configuration.parameters.field"), attachConfigurationField);
+        attachCard.addLabeledComponentFillVertically(DAPBundle.message("dap.settings.editor.configuration.attach.parameters.field"), attachConfigurationField);
     }
 
     /**
-     * Returns the parameters of the JSON of the Attach tab, for the previews of the address and the port, and none
+     * Returns the parameters of the JSON of the Attach card, for the previews of the address and the port, and none
      * while the JSON is invalid, as while a property is typed: a reference to a parameter is then shown as unresolved
      * ("?"), and the editor of the JSON marks the error (#2420).
      */
@@ -487,12 +500,12 @@ public class DebugAdapterServerPanel implements Disposable {
 
     private void selectAttachDebugMode() {
         attachRadioButton.setSelected(true);
-        parametersTabbedPane.setSelectedIndex(1);
+        parametersCardLayout.show(parametersCards, DebugMode.ATTACH.name());
     }
 
     private void selectLaunchDebugMode() {
         launchRadioButton.setSelected(true);
-        parametersTabbedPane.setSelectedIndex(0);
+        parametersCardLayout.show(parametersCards, DebugMode.LAUNCH.name());
     }
 
     private void createServerUrl(@NotNull FormBuilder serverTab) {

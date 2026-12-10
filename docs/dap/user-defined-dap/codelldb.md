@@ -163,7 +163,7 @@ If you need language support for C++ files (completion, validation, etc.), you c
 # Zig Application
 
 The `CodeLLDB` template maps `*.zig` files, so that you can set breakpoints in them, and has a `Launch Zig program`
-configuration, which you select in `Use the configuration:` of the `Configuration` tab. Build the program with
+configuration, which you select in `Use the launch configuration:` of the `Configuration` tab. Build the program with
 `zig build`, whose default `Debug` mode has the debug information, and select the executable that it makes, such as
 `zig-out/bin/<name>`, in the `File` field, as for a [Rust application](#configure-the-executable-to-rundebug).
 
