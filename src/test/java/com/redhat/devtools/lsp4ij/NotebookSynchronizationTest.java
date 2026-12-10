@@ -427,20 +427,26 @@ public class NotebookSynchronizationTest extends LSPCodeInsightFixtureTestCase {
 
     public void testAStopDuringTheSwitchOfANotebookDoesNotStartTheServerAgain() throws Exception {
         serverSelectsPythonCells();
-        var file = myFixture.configureByText("test.ipynb", "#%% md n\nnote\n#%% a\na = 1");
+        // Without an editor, whose features would ask for the server, and start it again once it is stopped
+        var file = myFixture.addFileToProject("test.ipynb", "#%% md n\nnote\n#%% a\na = 1");
+        var document = FileDocumentManager.getInstance().getDocument(file.getVirtualFile());
+        assertNotNull(document);
         awaitLanguageServers(file);
         await(DidOpenNotebookDocumentParams.class);
         var wrapper = LanguageServiceAccessor.getInstance(myFixture.getProject()).getStartedServers()
                 .iterator().next();
+        var switchBefore = wrapper.getLastNotebookSwitch();
 
         CompletableFuture<Void> stopped;
-        // The switch connects the file again under the wrapper's monitor, which this holds until the server is
-        // stopped, as by a pause between the didClose of the notebook and the didOpen of the text document
+        // Before it connects the file again, the switch checks under the wrapper's monitor that the start of the server
+        // which it read before the didClose of the notebook is still the current one. This holds that monitor from the
+        // edit until it has called stop(), as by a pause between the didClose and the didOpen of the text document
         synchronized (wrapper) {
-            replace("#%% md n\nnote");
+            WriteCommandAction.runWriteCommandAction(myFixture.getProject(), () -> document.setText("#%% md n\nnote"));
             await(DidCloseNotebookDocumentParams.class);
             stopped = wrapper.stop();
         }
+        assertNotSame("the didClose must come from a switch", switchBefore, wrapper.getLastNotebookSwitch());
         wrapper.getLastNotebookSwitch().get(SERVER_START_TIMEOUT_SECONDS, TimeUnit.SECONDS);
         stopped.get(SERVER_START_TIMEOUT_SECONDS, TimeUnit.SECONDS);
 
