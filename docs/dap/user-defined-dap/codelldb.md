@@ -50,23 +50,29 @@ This will generate an executable in the `target/debug` folder.
 
    ![DAP Configuration Type](../images/DAP_config_type.png)
 
-2. In the `Server` tab, click on `create a new server`:
+2. Next to `Debug adapter`, click on `New…`, which creates a debug adapter in
+   `Settings | Build, Execution, Deployment | Debugger | Debug Adapter Protocol`. You can also create it there, with
+   `+`, and then choose it in `Debug adapter`.
 
-   ![Create a new server](../images/DAP_server_create_link.png)
+   ![Create a new debug adapter](../images/DAP_run_configuration_new.png)
 
 3. A new dialog will open to create a DAP server. Select the `CodeLLDB` template:
 
    ![Select Template](../images/codelldb/select_template.png)
 
-4. After clicking the `OK` button, the new server will be selected and the configuration automatically pre-filled:
+4. After clicking the `OK` button, the run configuration uses the new debug adapter:
 
-![Select New server](../images/codelldb/select_new_server.png)
+   ![Select New server](../images/codelldb/select_new_server.png)
 
-The command of the template is `"$USER_HOME$/.lsp4ij/dap/codelldb/extension/adapter/codelldb"` (`codelldb.exe` on
-Windows), where the installer of the template puts CodeLLDB (see [Debugging](#debugging)). To use a CodeLLDB that you
-installed yourself, replace `$USER_HOME$/.lsp4ij/dap/codelldb` with the folder where you extracted the `.vsix` file of a
-[CodeLLDB release](https://github.com/vadimcn/codelldb/releases), and empty the `Installer` tab, so that LSP4IJ doesn't
-install CodeLLDB.
+The template fills the settings of the debug adapter, which `Edit…` opens. The command, in its `Server` tab, is
+`"$USER_HOME$/.lsp4ij/dap/codelldb/extension/adapter/codelldb"` (`codelldb.exe` on Windows), where the installer of the
+template puts CodeLLDB (see [Debugging](#debugging)):
+
+![Server tab](../images/codelldb/server_tab.png)
+
+To use a CodeLLDB that you installed yourself, replace `$USER_HOME$/.lsp4ij/dap/codelldb` with the folder where you
+extracted the `.vsix` file of a [CodeLLDB release](https://github.com/vadimcn/codelldb/releases), and empty the
+`Installer` tab of the debug adapter, so that LSP4IJ doesn't install CodeLLDB.
 
 5. Enable DAP server traces
 
@@ -74,23 +80,24 @@ If you wish to show DAP request/response traces when you will debug:
 
 ![Show DAP traces](../images/codelldb/traces_in_console.png)
 
-you need to select `Trace` with `verbose`.
+you need to select `Trace` with `verbose` in the run configuration.
 
 ![Set verbose traces](../images/codelldb/set_traces.png)
 
 ## Configure file mappings
 
-To allows settings breakpoints to Rust files, you need configure mappings in the `Mappings` tab.
-As you have selected `CodeLLDB` server, it will automatically populate the file mappings like this:
+To allows settings breakpoints to Rust files, the debug adapter needs mappings, in its `Mappings` tab in the settings.
+As you have created it from the `CodeLLDB` template, the template has filled the file mappings like this:
 
 ![File mappings](../images/codelldb/file_mappings.png)
 
 ## Configure the executable to run/debug
 
-Since you selected the `CodeLLDB` server, the `Launch` configuration will be automatically populated like this:
+Since the run configuration uses the `CodeLLDB` debug adapter, it uses its `Launch Rust file` configuration:
 
-1. `Launch` as `Debug mode` should be selected.
-2. The DAP parameters of the launch should look like this:
+1. `Launch` as `Debug Mode` should be selected.
+2. The DAP parameters of the launch, which the run configuration shows read only, with `${file}` and
+   `${workspaceFolder}` filled in, are:
 
 ```json
 {
@@ -104,7 +111,7 @@ Since you selected the `CodeLLDB` server, the `Launch` configuration will be aut
 
 You also need to `select the executable` in the `File` field:
 
-![DAP Configuration/Configuration](../images/codelldb/configuration_tab.png)
+![DAP run configuration](../images/codelldb/run_configuration.png)
 
 ## Set Breakpoint
 
@@ -124,11 +131,14 @@ to `"$USER_HOME$/.lsp4ij/dap/codelldb/extension/adapter/codelldb"` (`codelldb.ex
 
 ![Debugging / Installing](../images/codelldb/server_installing.png)
 
-If you encounter an error during installation, go to the `Installer` tab, update the 
-[Installer Descriptor](https://github.com/redhat-developer/lsp4ij/blob/main/docs/Installer.md)
-, and run `Run Installation` again:
+If you encounter an error during installation, go to the `Installer` tab of the debug session, and run
+`Run Installation` again:
 
 ![Installer](../images/codelldb/installer_tab.png)
+
+To change the [Installer Descriptor](https://github.com/redhat-developer/lsp4ij/blob/main/docs/Installer.md), edit the
+`Installer` tab of the debug adapter in the settings (see
+[Installer tab](../UserGuide.md#installer-tab)).
 
 Once started, you should see DAP traces in the console:
 
@@ -163,7 +173,7 @@ If you need language support for C++ files (completion, validation, etc.), you c
 # Zig Application
 
 The `CodeLLDB` template maps `*.zig` files, so that you can set breakpoints in them, and has a `Launch Zig program`
-configuration, which you select in `Use the launch configuration:` of the `Configuration` tab. Build the program with
+configuration, which you select in `Use the launch configuration:` of the run configuration. Build the program with
 `zig build`, whose default `Debug` mode has the debug information, and select the executable that it makes, such as
 `zig-out/bin/<name>`, in the `File` field, as for a [Rust application](#configure-the-executable-to-rundebug).
 

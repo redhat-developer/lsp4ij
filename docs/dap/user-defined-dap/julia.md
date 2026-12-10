@@ -57,18 +57,23 @@ start_debugger()
 
    ![DAP Configuration Type](../images/DAP_config_type.png)
 
-5. In the `Server` tab, click on `create a new server`:
+5. Next to `Debug adapter`, click on `New…`, which creates a debug adapter in
+   `Settings | Build, Execution, Deployment | Debugger | Debug Adapter Protocol`. You can also create it there, with
+   `+`, and then choose it in `Debug adapter`.
 
-   ![Create a new server](../images/DAP_server_create_link.png)
+   ![Create a new debug adapter](../images/DAP_run_configuration_new.png)
 
 6. It opens a new dialog to create DAP server: click `Choose template...` and select the `Julia` template:
+
    ![Select Template](../images/julia/select_template.png)
 
-7. After clicking on `OK` button, it will select the new server and pre-fill configurations:
+7. After clicking on `OK` button, the run configuration uses the new debug adapter:
 
- ![Select New server](../images/julia/select_new_server.png)
+   ![Select New server](../images/julia/select_new_server.png)
 
-This will automatically populate:
+The template fills the settings of the debug adapter, which `Edit…` opens, in its `Server` tab:
+
+![Server tab](../images/julia/server_tab.png)
 
 * the server `name`
 * the `command` which starts the DAP server which should look like this:
@@ -100,28 +105,29 @@ If you wish to show DAP request/response traces when you will debug:
 
 ![Show DAP traces](../images/julia/traces_in_console.png)
 
-you need to select `Trace` with `verbose`.
+you need to select `Trace` with `verbose` in the run configuration.
 
 ![Set verbose traces](../images/julia/set_traces.png)
 
 ## Configure file mappings
 
-To allows settings breakpoints to Julia files, you need configure mappings in the `Mappings` tab.
-As you have selected `Julia` server, it will automatically populate the file mappings like this:
+To allows settings breakpoints to Julia files, the debug adapter needs mappings, in its `Mappings` tab in the settings.
+As you have created it from the `Julia` template, the template has filled the file mappings like this:
 
 ![File mappings](../images/julia/file_mappings.png)
 
 ## Configure the Julia file to run/debug
 
-1. Fill in the `Configuration` tab:
+1. Fill in the run configuration:
 
-- the `working directory`, or leave it empty: the debug adapter then runs in the directory of the file
-- the path to the `test.jl` file.
+- the `Working directory`, or leave it empty: the debug adapter then runs in the directory of the file
+- the path to the `test.jl` file in `File`.
 
-![DAP Configuration/Configuration](../images/julia/configuration_tab.png)
+![DAP run configuration](../images/julia/run_configuration.png)
 
-2. Select `Launch` as `Debug mode`.
-3. The DAP parameters of the launch should look like this:
+2. Select `Launch` as `Debug Mode`.
+3. The run configuration uses the `Launch Julia file` configuration of the debug adapter, whose DAP parameters it shows
+   read only, with `${file}` and `${workspaceFolder}` filled in. They are:
 
 ```json
 {

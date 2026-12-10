@@ -46,23 +46,27 @@ end
 
    ![DAP Configuration Type](../images/DAP_config_type.png)
 
-5. In the `Server` tab, click on `create a new server`:
+5. Next to `Debug adapter`, click on `New…`, which creates a debug adapter in
+   `Settings | Build, Execution, Deployment | Debugger | Debug Adapter Protocol`. You can also create it there, with
+   `+`, and then choose it in `Debug adapter`.
 
-   ![Create a new server](../images/DAP_server_create_link.png)
+   ![Create a new debug adapter](../images/DAP_run_configuration_new.png)
 
 6. It opens a new dialog to create DAP server: click `Choose template...` and select the `Ruby Debug` template:
+
    ![Select Template](../images/ruby-rdbg/select_template.png)
 
-7. After clicking on `OK` button, it will select the new server and pre-fill configurations:
+7. After clicking on `OK` button, the run configuration uses the new debug adapter:
 
-![Select New server](../images/ruby-rdbg/select_new_server.png)
+   ![Select New server](../images/ruby-rdbg/select_new_server.png)
 
 As [Ruby rdbg](https://github.com/ruby/debug) DAP server is consumed with [attach request](#configure-the-ruby-file-to-rundebug-with-attach),
-the command is empty.
+the command of the debug adapter, in its `Server` tab in the settings, is empty.
 
 8. Enable DAP server traces
 
-If you wish to show DAP request/response traces when you will debug, you need to select `Trace` with `verbose`.
+If you wish to show DAP request/response traces when you will debug, you need to select `Trace` with `verbose` in the
+run configuration.
 
 ![Show DAP traces](../images/ruby-rdbg/traces_in_console.png)
 
@@ -70,19 +74,21 @@ If you wish to show DAP request/response traces when you will debug, you need to
 
 ## Configure file mappings
 
-To allows settings breakpoints to Ruby files, you need configure mappings in the `Mappings` tab.
-As you have selected `Ruby Debug` server, it will automatically populate the file mappings like this:
+To allows settings breakpoints to Ruby files, the debug adapter needs mappings, in its `Mappings` tab in the settings.
+As you have created it from the `Ruby Debug` template, the template has filled the file mappings like this:
 
 ![File mappings](../images/ruby-rdbg/file_mappings.png)
 
 ## Configure the Ruby file to run/debug with attach
 
-As you have selected `Ruby Debug` server, it will automatically populate the `Attach` configuration like this:
+The `Ruby Debug` debug adapter has an `Attach with rdbg` configuration, which the run configuration uses in the `Attach`
+debug mode:
 
-![DAP Configuration/Configuration](../images/ruby-rdbg/configuration_tab.png)
+![DAP run configuration](../images/ruby-rdbg/run_configuration.png)
 
-1. Select `Attach` as `Debug mode`: the template also has a launch configuration, so the dialog opens on `Launch`.
-2. The DAP parameters of the attach configuration should look like this:
+1. Select `Attach` as `Debug Mode`: the template also has a launch configuration, so the run configuration opens on
+   `Launch`.
+2. The DAP parameters of the attach configuration, which the run configuration shows read only, are:
 
 ```json
 {
@@ -100,14 +106,17 @@ another machine, use `localfsMap` instead.
 Leave `Start the debug adapter, and send it the attach request` unchecked: you start `rdbg` yourself in a terminal, and
 the configuration connects to it at the address and port.
 
-`Port input` is pre-filled with `$port`, which means that the `port` of the JSON configuration is used as the port.
-The configuration of the template has no `port`, so add the port of `rdbg` to it, `"port": 12345` for the command
-below. Until then, the dialog shows the error `Attach port is missing`. You can see on the right of the inputs the real
-value of the address and port.
+The `Port` is empty: the run configuration uses the one of the debug adapter, `$port`, which the empty field shows in
+grey, and which means that the `port` of the DAP parameters is the port. The configuration of the template has no
+`port`, so click `Edit DAP parameters`, which gives the run configuration its own copy of the DAP parameters, and add
+the port of `rdbg` to it, `"port": 12345` for the command below. Until then, the dialog shows the error
+`Attach port is missing`. You can see on the right of the field the value of the port:
 
 ![Attach fields preview](../images/ruby-rdbg/attach_fields_preview.png)
 
-If you don't want to use JSON configuration, you can fill directly the real value.
+If you don't want to use the DAP parameters, type the address and the port of `rdbg` in the `Address` and the `Port`
+fields, as `localhost` and `12345`: the run configuration then has its own address and port, which the debug adapter's
+don't change. An empty `Address` connects to the local machine.
 
 ![Attach fields forced](../images/ruby-rdbg/attach_fields_forced.png)
 
@@ -133,9 +142,8 @@ This will make the script wait for a debugger to attach.
 
 ## Debugging
 
-Before starting the configuration, check that your address and port are correct.
-
-![Start program and attach](../images/ruby-rdbg/start_program_and_attach.png)
+Before starting the configuration, check that the port which the run configuration shows next to `Port` is the one
+where `rdbg` listens, `12345`.
 
 You can start the run configuration in either Run or Debug mode. Once started, you should see DAP traces in the console.
 
