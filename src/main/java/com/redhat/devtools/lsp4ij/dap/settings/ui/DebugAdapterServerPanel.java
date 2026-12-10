@@ -25,6 +25,7 @@ import com.intellij.ui.DocumentAdapter;
 import com.intellij.ui.HyperlinkLabel;
 import com.intellij.ui.SimpleListCellRenderer;
 import com.intellij.ui.components.JBCheckBox;
+import com.intellij.ui.components.JBLabel;
 import com.intellij.ui.components.JBScrollPane;
 import com.intellij.ui.components.JBTabbedPane;
 import com.intellij.ui.components.JBTextField;
@@ -68,6 +69,10 @@ import static com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtil
  * UI panel to define a Debug Adapter Server.
  */
 public class DebugAdapterServerPanel implements Disposable {
+
+    // The section of the user guide which says where the predefined configurations of a debug adapter come from
+    private static final String PREDEFINED_CONFIGURATIONS_URL =
+            "https://github.com/redhat-developer/lsp4ij/blob/main/docs/dap/UserGuide.md#predefined-configurations";
 
     private static final int COMMAND_LENGTH_MAX = 140;
 
@@ -416,7 +421,8 @@ public class DebugAdapterServerPanel implements Disposable {
             LaunchConfiguration selected = (LaunchConfiguration) e.getItem();
             setLaunchConfiguration(selected.getContent());
         });
-        launchCard.addLabeledComponentFillVertically(DAPBundle.message("dap.settings.editor.configuration.launch.use"), launchCombo);
+        addConfigurationChoice(launchCard, DAPBundle.message("dap.settings.editor.configuration.launch.use"),
+                DAPBundle.message("dap.settings.editor.configuration.launch.none", PREDEFINED_CONFIGURATIONS_URL), launchCombo);
         launchConfigurationField = new SchemaBackedJsonTextField(project);
         launchCard.addLabeledComponentFillVertically(DAPBundle.message("dap.settings.editor.configuration.launch.parameters.field"), launchConfigurationField);
     }
@@ -458,7 +464,8 @@ public class DebugAdapterServerPanel implements Disposable {
             LaunchConfiguration selected = (LaunchConfiguration) e.getItem();
             setAttachConfiguration(selected.getContent());
         });
-        attachCard.addLabeledComponentFillVertically(DAPBundle.message("dap.settings.editor.configuration.attach.use"), attachCombo);
+        addConfigurationChoice(attachCard, DAPBundle.message("dap.settings.editor.configuration.attach.use"),
+                DAPBundle.message("dap.settings.editor.configuration.attach.none", PREDEFINED_CONFIGURATIONS_URL), attachCombo);
         attachConfigurationField = new SchemaBackedJsonTextField(project);
         attachConfigurationField
                 .addDocumentListener(new com.intellij.openapi.editor.event.DocumentListener() {
@@ -469,6 +476,32 @@ public class DebugAdapterServerPanel implements Disposable {
                     }
                 });
         attachCard.addLabeledComponentFillVertically(DAPBundle.message("dap.settings.editor.configuration.attach.parameters.field"), attachConfigurationField);
+    }
+
+    /**
+     * Adds the drop-down of the predefined configurations of the debug adapter for one debug mode, with its label above
+     * it, which are shown only while it has some. Otherwise the given hint says that the debug adapter has none for that
+     * mode, with a link to how to provide them, as for a user-defined debug adapter created without a template, whose
+     * drop-down was empty (#2567).
+     */
+    private static void addConfigurationChoice(@NotNull FormBuilder card,
+                                               @NotNull String label,
+                                               @NotNull String hint,
+                                               @NotNull ComboBox<LaunchConfiguration> combo) {
+        var comboLabel = new JBLabel(label);
+        comboLabel.setLabelFor(combo);
+        card.addLabeledComponent(comboLabel, combo, true);
+        JComponent none = DescriptionPanel.create(hint);
+        card.addComponent(none);
+        Runnable update = () -> {
+            boolean hasConfigurations = combo.getModel().getSize() > 0;
+            comboLabel.setVisible(hasConfigurations);
+            combo.setVisible(hasConfigurations);
+            none.setVisible(!hasConfigurations);
+        };
+        // The configurations of a debug adapter replace the model of the drop-down
+        combo.addPropertyChangeListener("model", e -> update.run());
+        update.run();
     }
 
     /**
