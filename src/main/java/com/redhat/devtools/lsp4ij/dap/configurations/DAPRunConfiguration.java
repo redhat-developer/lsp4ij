@@ -56,6 +56,9 @@ public class DAPRunConfiguration extends DAPRunConfigurationBase<DAPRunConfigura
                                   @NotNull ConfigurationFactory factory,
                                   @NotNull String name) {
         super(project, factory, name);
+        // A new run configuration, whose own values override those of its debug adapter. Stored options are read into
+        // new ones, without it if an older LSP4IJ stored them
+        getOptions().setRefersToDebugAdapter();
     }
 
     @NotNull
@@ -72,6 +75,20 @@ public class DAPRunConfiguration extends DAPRunConfigurationBase<DAPRunConfigura
 
     public void setServerId(String serverId) {
         getOptions().setServerId(serverId);
+    }
+
+    /**
+     * Makes the run configuration refer to the given debug adapter, as one created from a file does: by its id, with
+     * its name, which names it if it is removed later, and which isn't an own value of its name (#2556).
+     *
+     * @param debugAdapter the debug adapter.
+     */
+    @ApiStatus.Internal
+    public void referTo(@NotNull DebugAdapterServerDefinition debugAdapter) {
+        setServerId(debugAdapter.getId());
+        getOptions().setLastKnownServerName(debugAdapter.getDisplayName());
+        // Made by this LSP4IJ, also from a template which an older one stored as a copy
+        getOptions().setRefersToDebugAdapter();
     }
 
     /**
@@ -110,7 +127,7 @@ public class DAPRunConfiguration extends DAPRunConfigurationBase<DAPRunConfigura
 
     /**
      * Returns the command which starts the debug adapter: the run configuration's own one, if it has one, and otherwise
-     * the one of its debug adapter.
+     * the one of its user-defined debug adapter.
      *
      * @return the command which starts the debug adapter, or an empty string if there is none.
      * @deprecated since 0.31.0, the command belongs to the debug adapter which the run configuration refers to
@@ -133,7 +150,7 @@ public class DAPRunConfiguration extends DAPRunConfigurationBase<DAPRunConfigura
 
     /**
      * Returns the environment variables of the process of the debug adapter: the run configuration's own ones, if it
-     * has some, and otherwise those of its debug adapter.
+     * has some, and otherwise those of its user-defined debug adapter.
      *
      * @return the environment variables of the process of the debug adapter.
      * @deprecated since 0.31.0, the environment variables belong to the debug adapter which the run configuration
@@ -158,7 +175,8 @@ public class DAPRunConfiguration extends DAPRunConfigurationBase<DAPRunConfigura
 
     /**
      * Returns the environment variables of the process of the debug adapter: the run configuration's own ones if it has
-     * some, and otherwise the variables of its user-defined debug adapter, and whether it gets those of the IDE too.
+     * some, and otherwise the variables of its user-defined debug adapter, and whether it gets those of the IDE too,
+     * also for a copy which an older LSP4IJ stored ({@link DAPRunConfigurationOptions#isCopyOfDebugAdapter()}).
      *
      * @return the environment variables of the process of the debug adapter.
      */
@@ -167,6 +185,9 @@ public class DAPRunConfiguration extends DAPRunConfigurationBase<DAPRunConfigura
         if (!EnvironmentVariablesData.DEFAULT.equals(envData)) {
             return envData;
         }
+        // Those of the debug adapter for a copy too: Debug from a file in an older LSP4IJ copied the debug adapter into
+        // the run configuration, but not its environment variables, so that a copy most likely has none only because
+        // they weren't copied
         if (getOptions().getDebugAdapterServer() instanceof UserDefinedDebugAdapterServerDefinition server) {
             return EnvironmentVariablesData.create(server.getUserEnvironmentVariables(),
                     server.isIncludeSystemEnvironmentVariables());
@@ -200,7 +221,9 @@ public class DAPRunConfiguration extends DAPRunConfigurationBase<DAPRunConfigura
 
     /**
      * Removes the run configuration's own values of the settings of the debug adapter: it then uses those of its debug
-     * adapter.
+     * adapter, once it is marked as one which refers to it
+     * ({@link DAPRunConfigurationOptions#setRefersToDebugAdapter()}), which a copy that an older LSP4IJ stored isn't
+     * until the change which clears them is complete.
      */
     @ApiStatus.Internal
     public void clearOwnDebugAdapterFields() {
@@ -210,7 +233,7 @@ public class DAPRunConfiguration extends DAPRunConfigurationBase<DAPRunConfigura
 
     /**
      * Retrieves the current strategy used to wait for the debug server: the run configuration's own one, if it has
-     * one, and otherwise the one of its debug adapter.
+     * one, and otherwise the one of its user-defined debug adapter.
      *
      * @return the current {@link DebugServerWaitStrategy} instance.
      * @deprecated since 0.31.0, how to wait for the debug server belongs to the debug adapter which the run
@@ -230,7 +253,7 @@ public class DAPRunConfiguration extends DAPRunConfigurationBase<DAPRunConfigura
 
     /**
      * Returns the timeout to use when the DAP client must connect to the DAP server, and 0 otherwise: the run
-     * configuration's own one, if it has one, and otherwise the one of its debug adapter.
+     * configuration's own one, if it has one, and otherwise the one of its user-defined debug adapter.
      *
      * @return the timeout to use when the DAP client must connect to the DAP server, and 0 otherwise.
      * @deprecated since 0.31.0, how to wait for the debug server belongs to the debug adapter which the run
@@ -252,7 +275,7 @@ public class DAPRunConfiguration extends DAPRunConfigurationBase<DAPRunConfigura
 
     /**
      * Returns the pattern of the trace which says that the debug server is ready: the run configuration's own one, if
-     * it has one, and otherwise the one of its debug adapter.
+     * it has one, and otherwise the one of its user-defined debug adapter.
      *
      * @return the debug server ready pattern, or an empty string if there is none.
      * @deprecated since 0.31.0, how to wait for the debug server belongs to the debug adapter which the run
@@ -267,9 +290,18 @@ public class DAPRunConfiguration extends DAPRunConfigurationBase<DAPRunConfigura
         getOptions().setDebugServerReadyPattern(debugServerReadyPattern);
     }
 
+    /**
+     * Returns the address which an attach connects to: the run configuration's own one if it has one, and otherwise the
+     * one of the attach of its user-defined debug adapter.
+     *
+     * @return the attach address, or an empty string if there is none.
+     * @implNote Since 0.31.0, it gives the one of the debug adapter when the run configuration has none of its own:
+     * setting what it gives back with {@link #setAttachAddress(String)} would make it its own one, which a later change
+     * of the debug adapter doesn't reach.
+     */
     @Override
     public @Nullable String getAttachAddress() {
-        return getOptions().getAttachAddress();
+        return getOptions().resolveAttachAddress();
     }
 
     @Override
@@ -277,9 +309,18 @@ public class DAPRunConfiguration extends DAPRunConfigurationBase<DAPRunConfigura
         getOptions().setAttachAddress(attachAddress);
     }
 
+    /**
+     * Returns the port which an attach connects to: the run configuration's own one if it has one, and otherwise the
+     * one of the attach of its user-defined debug adapter.
+     *
+     * @return the attach port, or an empty string if there is none.
+     * @implNote Since 0.31.0, it gives the one of the debug adapter when the run configuration has none of its own:
+     * setting what it gives back with {@link #setAttachPort(String)} would make it its own one, which a later change of
+     * the debug adapter doesn't reach.
+     */
     @Override
     public @Nullable String getAttachPort() {
-        return getOptions().getAttachPort();
+        return getOptions().resolveAttachPort();
     }
 
     @Override
@@ -311,14 +352,16 @@ public class DAPRunConfiguration extends DAPRunConfigurationBase<DAPRunConfigura
      * Returns the mappings of the files which the debug adapter debugs: the run configuration's own ones, if it has
      * some, and otherwise the ones of its debug adapter.
      *
-     * @return the mappings.
+     * @return the run configuration's own mappings as they are stored, which a change changes as before 0.31.0, also
+     * when there are none and its debug adapter has none either, or else copies of those of its debug adapter, which
+     * can't be changed.
      * @deprecated since 0.31.0, the mappings belong to the debug adapter which the run configuration refers to
      * ({@link #getServerId()}): a run configuration has its own ones only to override them.
      */
     @NotNull
     @Deprecated(since = "0.31.0")
     public List<ServerMappingSettings> getServerMappings() {
-        return getOptions().resolveServerMappings();
+        return getOptions().getServerMappings();
     }
 
     public void setServerMappings(@NotNull List<ServerMappingSettings> serverMappings) {
@@ -374,8 +417,16 @@ public class DAPRunConfiguration extends DAPRunConfigurationBase<DAPRunConfigura
         getOptions().setLaunchConfigurationId(launchConfigurationId);
     }
 
+    /**
+     * Returns the DAP parameters (JSON) of a launch, see {@link DAPRunConfigurationOptions#getLaunchConfiguration()}.
+     *
+     * @return the DAP parameters of a launch, or an empty string if the launch configuration isn't found.
+     * @implNote Since 0.31.0, it gives those of the debug configuration when the run configuration has none of its
+     * own: setting what it gives back with {@link #setLaunchConfiguration(String)} would make them its own copy, which
+     * a later change of the debug configuration doesn't reach.
+     */
     public String getLaunchConfiguration() {
-        return getOptions().getLaunchConfiguration();
+        return getOptions().resolveLaunchConfiguration();
     }
 
     public void setLaunchConfiguration(String launchConfiguration) {
@@ -390,8 +441,16 @@ public class DAPRunConfiguration extends DAPRunConfigurationBase<DAPRunConfigura
         getOptions().setAttachConfigurationId(attachConfigurationId);
     }
 
+    /**
+     * Returns the DAP parameters (JSON) of an attach, see {@link DAPRunConfigurationOptions#getAttachConfiguration()}.
+     *
+     * @return the DAP parameters of an attach, or an empty string if the attach configuration isn't found.
+     * @implNote Since 0.31.0, it gives those of the debug configuration when the run configuration has none of its
+     * own: setting what it gives back with {@link #setAttachConfiguration(String)} would make them its own copy, which
+     * a later change of the debug configuration doesn't reach.
+     */
     public String getAttachConfiguration() {
-        return getOptions().getAttachConfiguration();
+        return getOptions().resolveAttachConfiguration();
     }
 
     public void setAttachConfiguration(String attachConfiguration) {
@@ -400,7 +459,8 @@ public class DAPRunConfiguration extends DAPRunConfigurationBase<DAPRunConfigura
 
     /**
      * Returns the installer (JSON) of the debug adapter: the run configuration's own one, if it has one, and otherwise
-     * the one of its user-defined debug adapter. No run uses it: the installer of the debug adapter runs.
+     * the one of its user-defined debug adapter. A run doesn't run it as it starts, the installer of its debug adapter
+     * does: only the Installer tab of a debug session whose debug adapter isn't user-defined shows it.
      *
      * @return the installer, or an empty string if there is none.
      * @deprecated since 0.31.0, the installer belongs to the debug adapter which the run configuration refers to
@@ -412,7 +472,8 @@ public class DAPRunConfiguration extends DAPRunConfigurationBase<DAPRunConfigura
     }
 
     /**
-     * Sets the run configuration's own installer (JSON). No run uses it: the installer of the debug adapter runs.
+     * Sets the run configuration's own installer (JSON). A run doesn't run it as it starts, the installer of its debug
+     * adapter does: only the Installer tab of a debug session whose debug adapter isn't user-defined shows it.
      *
      * @param installerConfiguration the installer.
      * @deprecated since 0.31.0, the installer belongs to the debug adapter which the run configuration refers to
@@ -444,13 +505,16 @@ public class DAPRunConfiguration extends DAPRunConfigurationBase<DAPRunConfigura
         checkDebugConfiguration();
         checkAttachPort();
         checkDebugAdapterFound();
+        checkDebugAdapterCommand();
         checkWorkingDirectory();
         checkFile();
     }
 
     /**
      * Reports a run configuration which has no debug adapter to start, as an error: it refers to none, or to one which
-     * isn't found, as one which was removed from the settings, and has no command of its own either.
+     * isn't found, as one which was removed from the settings, and has no command of its own either. Without a debug
+     * adapter, an attach which starts none needs neither: it connects to a debug server which runs, as one which an
+     * older LSP4IJ stored without a debug adapter does.
      *
      * @throws RuntimeConfigurationError if the run configuration has no debug adapter and no command of its own.
      */
@@ -459,10 +523,22 @@ public class DAPRunConfiguration extends DAPRunConfigurationBase<DAPRunConfigura
             return;
         }
         if (getOptions().hasDebugAdapterId()) {
-            throw new RuntimeConfigurationError(
-                    DAPBundle.message("dap.settings.editor.configuration.server.notFound", getServerId()));
+            throw getDebugAdapterNotFoundError();
+        }
+        if (getDebugMode() == DebugMode.ATTACH && !isAttachStartServer()) {
+            // Its address and port are checked as those of any attach which starts no debug adapter
+            return;
         }
         throw new RuntimeConfigurationError(DAPBundle.message("dap.settings.editor.configuration.server.none"));
+    }
+
+    /**
+     * Returns the error of a run configuration which refers to a debug adapter which isn't found, which names it by its
+     * last known name, as the editor does, and by its id.
+     */
+    private @NotNull RuntimeConfigurationError getDebugAdapterNotFoundError() {
+        return new RuntimeConfigurationError(DAPBundle.message("dap.settings.editor.configuration.server.notFound",
+                getOptions().getMissingDebugAdapterLabel(getServerId())));
     }
 
     /**
@@ -474,7 +550,28 @@ public class DAPRunConfiguration extends DAPRunConfigurationBase<DAPRunConfigura
     private void checkDebugAdapterFound() throws RuntimeConfigurationWarning {
         if (getDebugAdapterServer() == null && getOptions().hasDebugAdapterId()) {
             throw new RuntimeConfigurationWarning(
-                    DAPBundle.message("dap.settings.editor.configuration.server.notFound.ownCommand", getServerId()));
+                    DAPBundle.message("dap.settings.editor.configuration.server.notFound.ownCommand",
+                            getOptions().getMissingDebugAdapterLabel(getServerId())));
+        }
+    }
+
+    /**
+     * Reports a user-defined debug adapter which has no command, and no installer which could give it one, as a
+     * warning, when the run starts it, as a launch does, and an attach which starts it: the run then fails, and the
+     * command is entered in the settings of the debug adapter, which the editor of a run configuration doesn't show.
+     * One with an installer gets its command as the installer runs, before the first debug session.
+     *
+     * @throws RuntimeConfigurationWarning if the debug adapter which the run starts has no command.
+     */
+    private void checkDebugAdapterCommand() throws RuntimeConfigurationWarning {
+        if (getDebugMode() == DebugMode.ATTACH && !isAttachStartServer()) {
+            return;
+        }
+        if (getDebugAdapterServer() instanceof UserDefinedDebugAdapterServerDefinition server
+                && StringUtils.isBlank(getOptions().resolveCommand())
+                && StringUtils.isBlank(server.getInstallerConfiguration())) {
+            throw new RuntimeConfigurationWarning(DAPBundle.message(
+                    "dap.settings.editor.configuration.server.noCommand", server.getDisplayName()));
         }
     }
 
@@ -484,7 +581,8 @@ public class DAPRunConfiguration extends DAPRunConfigurationBase<DAPRunConfigura
 
     /**
      * Reports a run configuration whose DAP parameters of its debug mode come from a debug configuration which isn't
-     * found, as one which was removed from its debug adapter, as an error: it has no DAP parameters to send.
+     * found, as one which was removed from its debug adapter, as an error: it has no DAP parameters to send. When the
+     * debug adapter itself isn't found, the error names it instead, as what to fix.
      *
      * @throws RuntimeConfigurationError if the debug configuration which the run configuration refers to isn't found,
      *                                   and it has no DAP parameters of its own.
@@ -493,9 +591,16 @@ public class DAPRunConfiguration extends DAPRunConfigurationBase<DAPRunConfigura
         var options = getOptions();
         DebugMode debugMode = getDebugMode();
         boolean attach = debugMode == DebugMode.ATTACH;
-        String own = attach ? options.getOwnAttachConfiguration() : options.getOwnLaunchConfiguration();
+        // Through the getters of the options, which those of a plugin may override, as the run reads them: the run
+        // configuration's own ones, else those of the debug configuration
+        String parameters = attach ? options.getAttachConfiguration() : options.getLaunchConfiguration();
         String id = attach ? getAttachConfigurationId() : getLaunchConfigurationId();
-        if (StringUtils.isBlank(own) && StringUtils.isNotBlank(id) && options.findDebugConfiguration(debugMode) == null) {
+        if (StringUtils.isBlank(parameters) && StringUtils.isNotBlank(id)
+                && options.findDebugConfiguration(debugMode) == null) {
+            if (getDebugAdapterServer() == null && options.hasDebugAdapterId()) {
+                // The debug configuration is one of the debug adapter which isn't found, which is the cause to fix
+                throw getDebugAdapterNotFoundError();
+            }
             throw new RuntimeConfigurationError(DAPBundle.message(attach
                     ? "dap.settings.editor.configuration.attach.notFound"
                     : "dap.settings.editor.configuration.launch.notFound", id));
@@ -554,7 +659,7 @@ public class DAPRunConfiguration extends DAPRunConfigurationBase<DAPRunConfigura
             // DAP parameters which aren't valid JSON fail as the run starts, with the message of the parser
             return;
         }
-        String attachPort = getAttachPort();
+        String attachPort = getOptions().resolveAttachPort();
         if (LaunchUtils.resolveAttachPort(attachPort, parameters) == -1) {
             throw new RuntimeConfigurationError(getAttachPortError(attachPort));
         }

@@ -338,17 +338,25 @@ public abstract class DebugAdapterDescriptor implements DebuggableFile {
     public ServerReadyConfig getServerReadyConfig(@NotNull DebugMode debugMode) {
         if (options instanceof AttachConfigurable dapOptions && !dapOptions.isAttachStartServer()) {
             if (debugMode == DebugMode.ATTACH) {
-                String address = LaunchUtils.resolveAttachAddress(dapOptions.getAttachAddress(), getDapParameters());
-                int port = LaunchUtils.resolveAttachPort(dapOptions.getAttachPort(), getDapParameters());
+                // Those of a DAP run configuration, else those of its user-defined debug adapter
+                String attachAddress = options instanceof DAPRunConfigurationOptions runOptions
+                        ? runOptions.resolveAttachAddress()
+                        : dapOptions.getAttachAddress();
+                String attachPort = options instanceof DAPRunConfigurationOptions runOptions
+                        ? runOptions.resolveAttachPort()
+                        : dapOptions.getAttachPort();
+                String address = LaunchUtils.resolveAttachAddress(attachAddress, getDapParameters());
+                int port = LaunchUtils.resolveAttachPort(attachPort, getDapParameters());
                 return new ServerReadyConfig(address, port);
             }
         }
         if (options instanceof DAPRunConfigurationOptions dapOptions) {
-            // As the run configuration waits, else as its debug adapter does
+            // As the run configuration waits, else as its debug adapter does: read once, as the settings of the debug
+            // adapter may change meanwhile
             var wait = dapOptions.resolveDebugServerWait();
             return switch (wait.strategy()) {
                 case TIMEOUT -> new ServerReadyConfig(wait.connectTimeout());
-                case TRACE -> new ServerReadyConfig(dapOptions.getNetworkAddressExtractor());
+                case TRACE -> new ServerReadyConfig(dapOptions.getNetworkAddressExtractor(wait.readyPattern()));
                 default -> new ServerReadyConfig(0);
             };
         }

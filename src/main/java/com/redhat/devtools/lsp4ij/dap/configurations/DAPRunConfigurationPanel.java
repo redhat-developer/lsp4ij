@@ -10,6 +10,7 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.dap.configurations;
 
+import com.intellij.execution.RunManager;
 import com.intellij.ide.nls.NlsMessages;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.application.ApplicationManager;
@@ -41,7 +42,10 @@ import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Nls;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
+import javax.swing.Box;
 import javax.swing.DefaultComboBoxModel;
 import javax.swing.JButton;
 import javax.swing.JComponent;
@@ -62,12 +66,20 @@ import java.util.stream.Stream;
  * <p>
  * What belongs to the debug adapter, as its command, its environment variables or its mappings, is edited in Settings |
  * Build, Execution, Deployment | Debugger | Debug Adapter Protocol, and never copied into the run configuration: the
- * getters of the run configuration give the values of its debug adapter when it has none of its own, and the options
- * serializer writes what they give, so the editor writes only what the user sets, and removes its own values only when
- * the user asks for it.
+ * getters of the run configuration give the values of its debug adapter when it has none of its own, and a value which
+ * the editor set from them would become an own value, which the options serializer then writes, and which a later
+ * change of the debug adapter wouldn't reach. So the editor writes only what the user sets, and removes the own values
+ * of the run configuration only when the user asks for it, or chooses another debug adapter, which they were copied
+ * for.
+ * <p>
+ * A run configuration which the migration of #2556 leaves with its own values, since it is stored in a shared file, or
+ * which runs with them without a debug adapter, can be converted on request, as the migration converts the others
+ * ({@link DAPRunConfigurationMigration#convert}).
  */
 @ApiStatus.Internal
 public final class DAPRunConfigurationPanel implements Disposable {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(DAPRunConfigurationPanel.class);
 
     /**
      * An entry of the drop-down of the debug adapters: one of the settings, or the one which the run configuration
@@ -89,6 +101,8 @@ public final class DAPRunConfigurationPanel implements Disposable {
     private final @NotNull BorderLayoutPanel overrideText = new BorderLayoutPanel();
     private final @NotNull HyperlinkLabel useDebugAdapterSettingsLink =
             new HyperlinkLabel(DAPBundle.message("dap.settings.editor.override.use"));
+    private final @NotNull HyperlinkLabel convertLink =
+            new HyperlinkLabel(DAPBundle.message("dap.settings.editor.override.convert"));
     private final @NotNull DebugSessionPanel sessionPanel;
     private final @NotNull ComboBox<ServerTrace> serverTraceComboBox =
             new ComboBox<>(new DefaultComboBoxModel<>(ServerTrace.values()));
@@ -114,10 +128,29 @@ public final class DAPRunConfigurationPanel implements Disposable {
     // The id of the debug adapter which the run configuration refers to, as it stores it: blank, or the one of NONE,
     // which an older LSP4IJ stored, for none
     private @NotNull String serverId = "";
+    // The id of the debug adapter which the shown run configuration refers to, as it is stored
+    private @NotNull String storedServerId = "";
+    // How the drop-down names the debug adapter which the run configuration refers to, if it isn't found
+    private @NotNull String missingDebugAdapterLabel = "";
     // The settings of the debug adapter which the run configuration overrides with its own values
     private @NotNull EnumSet<DebugAdapterField> ownFields = EnumSet.noneOf(DebugAdapterField.class);
+    // Whether an older LSP4IJ stored the run configuration with a copy of its debug adapter, whose wait it runs with
+    // also when it has none
+    private boolean copyOfDebugAdapter;
     // Whether the user asked to remove the own values of the run configuration, which applying it then does
-    private boolean clearOwnFields;
+    private boolean clearOwnFieldsRequested;
+    // The conversion which the user asked for, which the log tells once the shown run configuration is applied
+    private @Nullable DAPRunConfigurationMigration.Conversion conversion;
+    // The own installer which the conversion of a run configuration without a debug adapter keeps, as the migration
+    // keeps it, unused, with the id of the debug adapter which the run configuration then refers to
+    private @NotNull String convertedInstaller = "";
+    private @NotNull String convertedServerId = "";
+    // The run configuration which the editor shows, whose own values a conversion takes, as the editor doesn't edit them
+    private @Nullable DAPRunConfiguration shown;
+    // Whether the run configuration is one of LSP4IJ itself, which can be converted, not one of a plugin
+    private boolean ofLsp4ij;
+    // Whether the run configuration is stored in a shared file, which the migration leaves as it is
+    private boolean shared;
     // Set while the panel changes the drop-down of the debug adapters itself, which isn't then a choice of the user
     private boolean updating;
     private boolean disposed;
@@ -135,7 +168,7 @@ public final class DAPRunConfigurationPanel implements Disposable {
         FormBuilder builder = FormBuilder.createFormBuilder();
 
         // Debug adapter, with Edit… and New…
-        debugAdapterCombo.setRenderer(SimpleListCellRenderer.create("", DAPRunConfigurationPanel::getText));
+        debugAdapterCombo.setRenderer(SimpleListCellRenderer.create("", this::getText));
         debugAdapterCombo.addItemListener(e -> {
             if (e.getStateChange() == ItemEvent.SELECTED && !updating
                     && e.getItem() instanceof DebugAdapterChoice choice) {
@@ -157,8 +190,13 @@ public final class DAPRunConfigurationPanel implements Disposable {
 
         // Own values of the settings of the debug adapter, which override them
         useDebugAdapterSettingsLink.addHyperlinkListener(e -> useDebugAdapterSettings());
+        convertLink.addHyperlinkListener(e -> convert());
+        // It adds the debug adapter at once, as New… does
+        convertLink.setToolTipText(DAPBundle.message("dap.settings.editor.override.convert.tooltip"));
         var linkPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
         linkPanel.add(useDebugAdapterSettingsLink);
+        linkPanel.add(Box.createHorizontalStrut(JBUI.scale(UIUtil.DEFAULT_HGAP * 2)));
+        linkPanel.add(convertLink);
         overrideHint.addToCenter(overrideText);
         overrideHint.addToBottom(linkPanel);
         builder.addComponentToRightColumn(overrideHint);
@@ -190,8 +228,17 @@ public final class DAPRunConfigurationPanel implements Disposable {
     public void reset(@NotNull DAPRunConfiguration configuration) {
         var options = configuration.getOptions();
         serverId = Objects.requireNonNullElse(configuration.getServerId(), "");
+        storedServerId = serverId;
+        missingDebugAdapterLabel = options.getMissingDebugAdapterLabel(serverId);
         ownFields = configuration.getOwnDebugAdapterFields();
-        clearOwnFields = false;
+        copyOfDebugAdapter = options.isCopyOfDebugAdapter();
+        clearOwnFieldsRequested = false;
+        conversion = null;
+        convertedInstaller = "";
+        convertedServerId = "";
+        shown = configuration;
+        ofLsp4ij = DAPRunConfigurationMigration.isOfLsp4ij(configuration);
+        shared = isShared(configuration);
         sessionPanel.setWorkingDirectory(configuration.getWorkingDirectory());
         sessionPanel.setFile(configuration.getFile());
         sessionPanel.setDebugMode(configuration.getDebugMode());
@@ -210,12 +257,20 @@ public final class DAPRunConfigurationPanel implements Disposable {
     /**
      * Stores what the user set in the given run configuration: the references to its debug adapter and to its debug
      * configurations, and the settings of its debug session, but no setting of its debug adapter, whose own values it
-     * removes only when the user asked for it.
+     * removes only when the user asked for it, or chose another debug adapter. The dialog applies the editor to a copy
+     * of the run configuration too, as it checks it, which isn't the shown run configuration.
      *
      * @param configuration the run configuration.
      */
     public void apply(@NotNull DAPRunConfiguration configuration) {
+        boolean chosen = !Objects.requireNonNullElse(configuration.getServerId(), "").equals(serverId);
         setIfEdited(configuration.getServerId(), serverId, configuration::setServerId);
+        boolean clearOwnFields = isClearingOwnFields();
+        var debugAdapter = findDebugAdapter();
+        if ((chosen || clearOwnFields) && debugAdapter != null) {
+            // Which names it if it is removed later
+            configuration.getOptions().setLastKnownServerName(debugAdapter.getDisplayName());
+        }
         configuration.setDebugMode(sessionPanel.getDebugMode());
         setIfEdited(configuration.getWorkingDirectory(), sessionPanel.getWorkingDirectory(),
                 configuration::setWorkingDirectory);
@@ -235,7 +290,27 @@ public final class DAPRunConfigurationPanel implements Disposable {
                 ServerTrace.getDefaultValue()));
         if (clearOwnFields) {
             configuration.clearOwnDebugAdapterFields();
+            if (!convertedInstaller.isEmpty() && convertedServerId.equals(serverId)) {
+                // As the migration keeps it: no run runs it, and the debug adapter doesn't get it, but the deprecated
+                // getInstallerConfiguration() still gives it
+                configuration.getOptions().setOwnInstallerConfiguration(convertedInstaller);
+            }
+            // Without own values, it uses those of its debug adapter, also if an older LSP4IJ stored it as a copy
+            configuration.getOptions().setRefersToDebugAdapter();
+            if (configuration == shown && conversion != null && conversion.debugAdapter().getId().equals(serverId)) {
+                // Once, as the run configuration which the user converted is applied
+                DAPRunConfigurationMigration.logConversion(configuration.getName(), conversion);
+                conversion = null;
+            }
         }
+    }
+
+    /**
+     * Returns true if applying the run configuration removes its own values of the settings of its debug adapter: the
+     * user asked for it, or chose another debug adapter than the one which it refers to, which they were copied for.
+     */
+    private boolean isClearingOwnFields() {
+        return clearOwnFieldsRequested || !serverId.equals(storedServerId);
     }
 
     /**
@@ -298,10 +373,22 @@ public final class DAPRunConfigurationPanel implements Disposable {
         }
     }
 
+    /**
+     * Returns true if the given run configuration is stored in a shared file: in {@code .run} or in
+     * {@code .idea/runConfigurations}, as its stored settings say. One which isn't stored yet isn't.
+     */
+    private boolean isShared(@NotNull DAPRunConfiguration configuration) {
+        if (project.isDefault()) {
+            return false;
+        }
+        var settings = RunManager.getInstance(project).findSettings(configuration);
+        return settings != null && settings.isShared();
+    }
+
     private void showDebugAdapter(@Nullable DebugAdapterServerDefinition debugAdapter) {
         sessionPanel.setDebugAdapter(debugAdapter);
-        // The settings have no page for the debug adapters in the templates of run configurations, which the default
-        // project has
+        // The settings have no page for the debug adapters in the templates for new projects, which the default project
+        // has
         editButton.setEnabled(debugAdapter != null && !project.isDefault());
         editButton.setToolTipText(DAPBundle.message(project.isDefault()
                 ? "dap.settings.editor.server.edit.tooltip.defaultProject"
@@ -324,9 +411,11 @@ public final class DAPRunConfigurationPanel implements Disposable {
      * Makes the run configuration refer to the debug adapter which the user chose, as a run configuration created from
      * a file does: to its first launch and attach configurations, the defaults for a mode which it has none for (#2482),
      * and to whether an attach starts it, which it says until it has a transport (#2563). It copies nothing else
-     * (#2556), and keeps its own DAP parameters, and its own address and port of an attach. A debug adapter which has
-     * predefined debug configurations for one debug mode only selects that debug mode, as Attach for one which only
-     * attaches.
+     * (#2556), and keeps its own DAP parameters, and its own address and port of an attach. Its own values of the
+     * settings of the debug adapter, which were copies meant for the debug adapter which it refers to, as an older
+     * LSP4IJ, or a preset of a plugin, made them, are removed once it is applied, so that it uses those of the chosen
+     * one. A debug adapter which has predefined debug configurations for one debug mode only selects that debug mode,
+     * as Attach for one which only attaches.
      */
     private void chooseDebugAdapter(@NotNull DebugAdapterChoice choice) {
         serverId = choice.id();
@@ -389,24 +478,105 @@ public final class DAPRunConfigurationPanel implements Disposable {
     /**
      * Shows which settings of the debug adapter the run configuration overrides with its own values, as a plugin sets
      * them, or as a run configuration of an older LSP4IJ copied them, with a link which removes them. Without a debug
-     * adapter, the run configuration runs with them.
+     * adapter, the run configuration runs with them. An own URL or installer, which a run doesn't use, is named apart.
+     * A run configuration of LSP4IJ itself which the migration converts ({@link DAPRunConfigurationMigration#canConvert}),
+     * with a user-defined debug adapter or with none, has a link which converts it the same way: one in a shared file,
+     * which the migration leaves as it is, one which runs with its own values without a debug adapter, and one which
+     * has own values since the project opened, as one which is no longer shared. Only own values which a run uses, or a
+     * copy of a user-defined debug adapter without a wait of its own, which runs without the one of its debug adapter,
+     * have it: a name, a URL or an installer alone are only dropped, as the migration drops them.
      */
     private void updateOverrideHint(@Nullable DebugAdapterServerDefinition debugAdapter) {
         overrideText.removeAll();
-        boolean hasOwnFields = !clearOwnFields && !ownFields.isEmpty();
-        overrideHint.setVisible(hasOwnFields);
-        if (hasOwnFields) {
-            String fields = ownFields.stream()
-                    .map(DAPRunConfigurationPanel::getFieldName)
-                    .collect(NlsMessages.joiningAnd());
-            overrideText.addToCenter(DescriptionPanel.create(DAPBundle.message(debugAdapter != null
+        boolean hasOwnFields = !isClearingOwnFields() && !ownFields.isEmpty();
+        // A copy of a user-defined debug adapter without a wait of its own runs without the wait of its debug adapter,
+        // also without other own values, as one in a shared file which the migration left as it is
+        boolean copyOfUserDefined = !isClearingOwnFields() && copyOfDebugAdapter
+                && debugAdapter instanceof UserDefinedDebugAdapterServerDefinition
+                && !ownFields.contains(DebugAdapterField.DEBUG_SERVER_WAIT);
+        overrideHint.setVisible(hasOwnFields || copyOfUserDefined);
+        if (hasOwnFields || copyOfUserDefined) {
+            // Those which a run uses, and the URL and the installer, which it doesn't
+            var unusedFields = EnumSet.of(DebugAdapterField.SERVER_URL, DebugAdapterField.INSTALLER_CONFIGURATION);
+            var usedFields = EnumSet.copyOf(ownFields);
+            usedFields.removeAll(unusedFields);
+            unusedFields.retainAll(ownFields);
+            String hint = usedFields.isEmpty() ? "" : DAPBundle.message(debugAdapter != null
                     ? "dap.settings.editor.override.hint"
-                    : "dap.settings.editor.override.hint.noDebugAdapter", fields)));
+                    : "dap.settings.editor.override.hint.noDebugAdapter", toNames(usedFields));
+            if (copyOfUserDefined) {
+                String copyHint = DAPBundle.message("dap.settings.editor.override.hint.copy");
+                hint = hint.isEmpty() ? copyHint : hint + " " + copyHint;
+            }
+            if (!unusedFields.isEmpty()) {
+                hint = usedFields.isEmpty()
+                        ? DAPBundle.message("dap.settings.editor.override.hint.unusedOnly", toNames(unusedFields))
+                        : hint + " " + DAPBundle.message("dap.settings.editor.override.hint.unused",
+                        toNames(unusedFields));
+            }
+            // Not for a name, a URL or an installer alone, which a run doesn't use, and which "Use the debug adapter's
+            // settings" drops: the migration keeps the own installer of a run configuration without a debug adapter, so
+            // that each one which it converted would offer it
+            var runFields = EnumSet.of(DebugAdapterField.COMMAND, DebugAdapterField.ENVIRONMENT_VARIABLES,
+                    DebugAdapterField.DEBUG_SERVER_WAIT, DebugAdapterField.SERVER_MAPPINGS);
+            runFields.retainAll(ownFields);
+            boolean canConvert = ofLsp4ij
+                    && (DAPRunConfigurationMigration.canConvert(debugAdapter, runFields) || copyOfUserDefined);
+            if (canConvert && shared) {
+                hint = DAPBundle.message("dap.settings.editor.override.hint.shared", hint);
+            }
+            overrideText.addToCenter(DescriptionPanel.create(hint));
             // Without a debug adapter, the run configuration has nothing else to run with
             useDebugAdapterSettingsLink.setVisible(debugAdapter != null);
+            convertLink.setVisible(canConvert);
         }
         overrideHint.revalidate();
         overrideHint.repaint();
+    }
+
+    /**
+     * Converts the run configuration as it is edited, as the migration of #2556 converts the others: it then uses a
+     * debug adapter of the settings with its own values, the one which it refers to if they equal its settings, else
+     * an equal one, and otherwise one which the conversion adds to the settings, as New… does, and which the
+     * drop-down then shows. Applying the run configuration removes its own values, but the own installer of one
+     * without a debug adapter, which it keeps, unused, as the migration does.
+     */
+    private void convert() {
+        var configuration = shown;
+        if (configuration == null) {
+            return;
+        }
+        // The own values of the run configuration, which the editor doesn't change, with what the user edited
+        var converted = (DAPRunConfiguration) DAPConfigurationType.getInstance().getConfigurationFactories()[0]
+                .createTemplateConfiguration(project);
+        converted.setName(configuration.getName());
+        configuration.copyTo(converted);
+        apply(converted);
+        var converting = DAPRunConfigurationMigration.convert(converted, configuration.getName(), true);
+        if (converting == null) {
+            // The link is shown only for a run configuration which can be converted
+            LOGGER.warn("The DAP run configuration '{}' could not be converted to use a debug adapter of the settings",
+                    configuration.getName());
+            return;
+        }
+        conversion = converting;
+        var options = converted.getOptions();
+        serverId = Objects.requireNonNullElse(converted.getServerId(), "");
+        convertedInstaller = options.getOwnInstallerConfiguration();
+        convertedServerId = serverId;
+        ownFields = converted.getOwnDebugAdapterFields();
+        clearOwnFieldsRequested = true;
+        for (var debugMode : DebugMode.values()) {
+            boolean attach = debugMode == DebugMode.ATTACH;
+            sessionPanel.setConfigurationId(debugMode,
+                    attach ? converted.getAttachConfigurationId() : converted.getLaunchConfigurationId());
+            sessionPanel.setOwnParameters(debugMode,
+                    attach ? options.getOwnAttachConfiguration() : options.getOwnLaunchConfiguration());
+        }
+        sessionPanel.setAttachAddress(options.getOwnAttachAddress());
+        sessionPanel.setAttachPort(options.getOwnAttachPort());
+        refreshDebugAdapters();
+        changeListener.run();
     }
 
     /**
@@ -414,9 +584,17 @@ public final class DAPRunConfigurationPanel implements Disposable {
      * those of its debug adapter.
      */
     private void useDebugAdapterSettings() {
-        clearOwnFields = true;
+        clearOwnFieldsRequested = true;
+        // Which drops the own installer too
+        convertedInstaller = "";
         updateOverrideHint(findDebugAdapter());
         changeListener.run();
+    }
+
+    private static @NotNull @Nls String toNames(@NotNull EnumSet<DebugAdapterField> fields) {
+        return fields.stream()
+                .map(DAPRunConfigurationPanel::getFieldName)
+                .collect(NlsMessages.joiningAnd());
     }
 
     private static @NotNull @Nls String getFieldName(@NotNull DebugAdapterField field) {
@@ -431,14 +609,17 @@ public final class DAPRunConfigurationPanel implements Disposable {
         });
     }
 
-    private static @NotNull @Nls String getText(@Nullable DebugAdapterChoice choice) {
+    private @NotNull @Nls String getText(@Nullable DebugAdapterChoice choice) {
         if (choice == null) {
             return "";
         }
         var debugAdapter = choice.debugAdapter();
-        return debugAdapter != null
-                ? debugAdapter.getDisplayName()
-                : DAPBundle.message("dap.settings.editor.server.missing", choice.id());
+        if (debugAdapter != null) {
+            return debugAdapter.getDisplayName();
+        }
+        // By its last known name too, as the run configuration which refers to it knows it
+        return DAPBundle.message("dap.settings.editor.server.missing",
+                choice.id().equals(storedServerId) ? missingDebugAdapterLabel : choice.id());
     }
 
     @Override

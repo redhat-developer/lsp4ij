@@ -1316,6 +1316,14 @@
                 class="com.redhat.devtools.lsp4ij.dap.DAPProjectLifecycleListener"/>
     </applicationListeners>
 
+    <!-- DAP project listeners -->
+    <projectListeners>
+        <!-- Migrates a DAP run configuration which is added once the project is open, as one which is imported (#2556) -->
+        <listener
+                topic="com.intellij.execution.RunManagerListener"
+                class="com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfigurationMigration$AddedRunConfigurationListener"/>
+    </projectListeners>
+
     <extensionPoints>
 
         <!-- Debug adapter server extension point -->
@@ -1339,6 +1347,9 @@
                        implementation="com.redhat.devtools.lsp4ij.dap.DAPDebugRunner"/>
         <configurationType
                 implementation="com.redhat.devtools.lsp4ij.dap.configurations.DAPConfigurationType"/>
+        <!-- Migrates the DAP run configurations which copied their debug adapter, once the project is open (#2556) -->
+        <postStartupActivity
+                implementation="com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfigurationMigration$MigrationActivity"/>
         <xdebugger.breakpointType
                 implementation="com.redhat.devtools.lsp4ij.dap.breakpoints.DAPBreakpointType"/>
         <xdebugger.breakpointType
