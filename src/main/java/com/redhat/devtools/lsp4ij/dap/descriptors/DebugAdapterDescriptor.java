@@ -16,7 +16,6 @@ import com.intellij.execution.configurations.RunConfigurationOptions;
 import com.intellij.execution.process.NopProcessHandler;
 import com.intellij.execution.process.OSProcessHandler;
 import com.intellij.execution.process.ProcessHandler;
-import com.intellij.execution.process.ProcessHandlerFactory;
 import com.intellij.execution.runners.ExecutionEnvironment;
 import com.intellij.openapi.fileTypes.FileType;
 import com.intellij.openapi.project.Project;
@@ -28,6 +27,7 @@ import com.intellij.xdebugger.XSourcePosition;
 import com.intellij.xdebugger.breakpoints.XBreakpoint;
 import com.intellij.xdebugger.breakpoints.XLineBreakpoint;
 import com.intellij.xdebugger.evaluation.XDebuggerEditorsProvider;
+import com.redhat.devtools.lsp4ij.dap.DAPAdapterProcessHandler;
 import com.redhat.devtools.lsp4ij.dap.DAPDebugProcess;
 import com.redhat.devtools.lsp4ij.dap.DAPDebuggerEditorsProvider;
 import com.redhat.devtools.lsp4ij.dap.DebugMode;
@@ -126,13 +126,13 @@ public abstract class DebugAdapterDescriptor implements DebuggableFile {
      * @throws ExecutionException
      */
     protected @NotNull OSProcessHandler startServer(@NotNull GeneralCommandLine commandLine) throws ExecutionException {
-        OSProcessHandler processHandler =
-                ProcessHandlerFactory.getInstance()
-                        .createColoredProcessHandler(commandLine);
+        DAPAdapterProcessHandler processHandler = new DAPAdapterProcessHandler(commandLine);
         DAPProcessTerminatedListener.attach(processHandler);
         Integer port = commandLine.getUserData(SERVER_PORT);
         if (port != null) {
             processHandler.putUserData(SERVER_PORT, port);
+            // It talks DAP over a socket on that port, and doesn't read its stdin
+            processHandler.setSocketTransport();
         }
         return processHandler;
     }
