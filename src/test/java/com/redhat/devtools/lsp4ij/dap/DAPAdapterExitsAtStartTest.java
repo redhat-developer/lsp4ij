@@ -59,7 +59,7 @@ public class DAPAdapterExitsAtStartTest extends HeavyPlatformTestCase {
      * Bounds the waits for the session and the debug adapter, so that a test fails instead of hanging.
      */
     private static final int BOUND_SECONDS = 120;
-    private static final String DISCONNECTED = "Disconnected successfully from the debug server.";
+    private static final String DISCONNECTED = "Debug session ended.";
 
     private final AtomicReference<XDebugSession> session = new AtomicReference<>();
     private final List<Notification> notifications = new CopyOnWriteArrayList<>();
@@ -92,6 +92,11 @@ public class DAPAdapterExitsAtStartTest extends HeavyPlatformTestCase {
             }
             PlatformTestUtil.waitWithEventsDispatching("the connection to the debug adapter closes",
                     DAPAdapterExitsAtStartTest::isConnectionClosed, BOUND_SECONDS);
+            if (debugSession != null) {
+                // Protocol EOF can precede the owned process's bounded EOF grace. Join it before checking thread leaks.
+                PlatformTestUtil.waitWithEventsDispatching("the owned debug adapter process exits",
+                        () -> debugSession.getDebugProcess().getProcessHandler().isProcessTerminated(), BOUND_SECONDS);
+            }
         } finally {
             super.tearDown();
         }

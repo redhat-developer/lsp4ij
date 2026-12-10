@@ -38,7 +38,7 @@ that starts the DAP server (see [Attach](#attach)) connects to it as a launch do
 A DAP server whose process exits by itself before it answered the `initialize` request, as vscode-js-debug when its
 `node` is a version manager's shim without a version for the directory, is reported as a DAP server which didn't start,
 in the console and in a balloon, with its exit code and the last lines of its error output, instead of
-`Disconnected successfully from the debug server.` So is a DAP server which closes its connection before it answered,
+`Debug session ended.` So is a DAP server which closes its connection before it answered,
 while its process goes on running for more than two seconds, or which LSP4IJ didn't start, as one that an attach
 connects to: the session says that it closed its connection before the debug session could start, with the last lines
 of its error output, if it has one. A
@@ -113,8 +113,16 @@ Some debug adapters attach to the program themselves, and talk DAP only over the
 edb, netcoredbg and perl-dap do. For these, check `Start the debug adapter, and send it the attach request` in the `Attach` tab: the
 attach then starts the `Command` of the `Server` tab, connects to it as a launch does, and sends it the attach request,
 with what the debug adapter attaches to, such as a process id or a node. The `Address` and the `Port` don't apply then.
-Stopping the session ends the debug adapter's process. LSP4IJ disconnects from it without asking it to terminate the
-program it attached to. The templates of these debug adapters check it, with `"attach": {"startServer": true}` (see
+Stopping the session ends the debug adapter's process. For an adapter process started by LSP4IJ, Stop first waits for
+its DAP `terminate` or `disconnect` request to finish. A refused or unanswered end request is reported as an error,
+once the adapter answered `initialize`; an adapter which closes its connection instead ends the session normally.
+An adapter which talks DAP over a socket, as with `${port}`, is then ended at once, as it doesn't read its standard
+input. An adapter which talks DAP over its standard input and output gets EOF on its input, and has up to ten seconds to
+exit. If it still does not exit, the console explicitly reports that its process tree is being forcibly terminated.
+This happens at the latest 16 seconds after Stop, also when the adapter no longer reads its input. The UI remains
+responsive during these waits; repeated Stop requests share the same shutdown. An attach to an already running DAP server closes
+only that connection, without owning or killing the server process. LSP4IJ disconnects without asking the adapter to
+terminate the program it attached to. The templates of these debug adapters check it, with `"attach": {"startServer": true}` (see
 [Template descriptor](#template-descriptor)).
 
 ### Installer tab

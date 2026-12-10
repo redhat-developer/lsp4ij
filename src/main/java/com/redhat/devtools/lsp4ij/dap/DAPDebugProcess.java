@@ -237,6 +237,7 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
     private Supplier<TransportStreams> streamsSupplier;
     // Set by the task which starts the debug session, and read by stop(), which another thread can run
     private volatile DAPClient parentClient;
+    private final CompletableFuture<Void> stopCompletion = new CompletableFuture<>();
     // Whether the debug adapter's process ended by itself, and what it wrote to its error output
     private final @NotNull DAPAdapterExitListener adapterExit;
     // How long a debug session which stops before its debug adapter answered 'initialize' waits for the process of the
@@ -274,6 +275,9 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
         this.loadedSourcesPanel = new LoadedSourcesPanel<>(this::openLoadedSource);
         this.modulesPanel = new ModulesPanel<>();
         this.status = Status.NONE;
+        if (executionResult.getProcessHandler() instanceof DAPAdapterProcessHandler handler) {
+            handler.setStopAction(this::beginStop);
+        }
 
         // At this step, the DAP server process is launched (but we don't know if the process is started correctly)
         serverReadyFuture = DAPServerReadyTracker.getServerReadyTracker(getProcessHandler());
@@ -486,6 +490,10 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
                 // The DAP messages go through the socket, so the process output carries none
                 console.setSocketTransport();
             }
+            if (executionResult.getProcessHandler() instanceof DAPAdapterProcessHandler adapterProcess) {
+                // As a debug adapter started on a port of its configuration: its stop won't wait for an EOF it doesn't read
+                adapterProcess.setSocketTransport();
+            }
             // Without an address, both loopback addresses, as a DAP server which listens on localhost can have either
             return new TransportStreams.SocketTransportStreams(address, port);
         }
@@ -560,36 +568,60 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
 
     @Override
     public void stop() {
+        beginStop();
+    }
+
+    private @NotNull CompletableFuture<Void> beginStop() {
         runToCursorBreakpoint.ended();
         if (!markStopping()) {
-            return;
+            return stopCompletion;
         }
-        ApplicationManager.getApplication()
-                .executeOnPooledThread(() -> {
-                    try {
-                        // Before the client is disposed, which ends the debug adapter: one which ended by itself before
-                        // it answered 'initialize' didn't start. In this thread, as it may wait for the process to end
-                        String startFailure = getStartFailure();
-                        if (startFailure != null) {
-                            print(startFailure, ConsoleViewContentType.ERROR_OUTPUT);
-                            notifyStartFailure(startFailure);
-                        }
-                        dispose();
-                        if (startFailure == null) {
-                            print("Disconnected successfully from the debug server.",
-                                    ConsoleViewContentType.SYSTEM_OUTPUT);
-                        }
-                    } catch (Exception e) {
-                        print("Disconnected exceptionally from the debug server: " + e.getMessage(),
-                                ConsoleViewContentType.ERROR_OUTPUT);
-                    } finally {
-                        XDebugSession session = getSession();
-                        if (session != null) {
-                            session.stop();
-                        }
-                        status = Status.STOPPED;
+        ApplicationManager.getApplication().executeOnPooledThread(() -> {
+            Throwable failure = null;
+            try {
+                String startFailure = getStartFailure();
+                if (startFailure != null) {
+                    print(startFailure, ConsoleViewContentType.ERROR_OUTPUT);
+                    notifyStartFailure(startFailure);
+                }
+                DAPClient client = parentClient;
+                if (client != null) {
+                    var handler = getProcessHandler();
+                    if (handler instanceof BaseProcessHandler<?> process && !process.getProcess().isAlive()) {
+                        // A normal adapter exit can be observed before the protocol reader sees its EOF.
+                        client.dispose();
+                    } else {
+                        client.terminateAsync().get();
                     }
-                });
+                }
+                if (startFailure == null) {
+                    // Neutral wording: a session may end before it connected. Process exit is reported by its handler.
+                    print(DAPBundle.message("dap.shutdown.session.ended"), ConsoleViewContentType.SYSTEM_OUTPUT);
+                }
+            } catch (Exception e) {
+                failure = e;
+                print(DAPBundle.message("dap.shutdown.request.failed", e.getMessage()), ConsoleViewContentType.ERROR_OUTPUT);
+            } finally {
+                try {
+                    dispose();
+                } catch (RuntimeException e) {
+                    failure = e;
+                    print(DAPBundle.message("dap.shutdown.cleanup.failed", e.getMessage()), ConsoleViewContentType.ERROR_OUTPUT);
+                }
+                status = Status.STOPPED;
+                if (failure == null) {
+                    stopCompletion.complete(null);
+                } else {
+                    stopCompletion.completeExceptionally(failure);
+                }
+                // Completion must precede session.stop(): it can reenter the owned process handler.
+                XDebugSession session = getSession();
+                if (session != null) {
+                    session.stop();
+                }
+            }
+        });
+        return stopCompletion;
     }
 
     /**

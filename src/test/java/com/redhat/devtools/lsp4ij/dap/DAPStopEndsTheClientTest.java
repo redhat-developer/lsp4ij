@@ -45,6 +45,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -108,7 +109,7 @@ public class DAPStopEndsTheClientTest extends HeavyPlatformTestCase {
 
         session.stop();
         // The stop ends the debug process before it has a client
-        waitForConsoleLine("Disconnected successfully from the debug server.");
+        waitForConsoleLine("Debug session ended.");
         serverDefinition.mayCreateClient.complete(null);
 
         waitForTheStop("the client which the debug process created meanwhile ends", serverDefinition.clientDisposed::isDone);
@@ -124,13 +125,36 @@ public class DAPStopEndsTheClientTest extends HeavyPlatformTestCase {
 
         session.stop();
         // The stop ends the debug process before it has the future of the connection
-        waitForConsoleLine("Disconnected successfully from the debug server.");
+        waitForTheStop("the client ends after its bounded shutdown", serverDefinition.clientDisposed::isDone);
         serverDefinition.mayFinishConnecting.complete(null);
 
         // The debug adapter never answers 'initialize': the task which starts the session waits for that answer until
         // the future is cancelled
         waitForTheStop("the start of the session ends", () -> serverDefinition.connecting.join().isCancelled());
         waitForTheStop("the client ends", serverDefinition.clientDisposed::isDone);
+    }
+
+    public void testDisposeFailureBeforeConnectCompletesTheSharedTerminationFuture() throws Exception {
+        debug(true, true);
+        PlatformTestUtil.waitWithEventsDispatching("the first client connects",
+                () -> server.hasRead("\"initialize\""), BOUND_SECONDS);
+        // A separate client owns a new connection but has not started its message loop: server == null.
+        var client = new DAPClient((DAPDebugProcess) session.getDebugProcess(), Map.of(), true,
+                DebugMode.ATTACH, ServerTrace.off, null) {
+            @Override
+            public void dispose() {
+                super.dispose();
+                throw new IllegalStateException("fixture cleanup failure");
+            }
+        };
+        var completion = client.terminateAsync();
+        assertSame(completion, client.terminateAsync());
+        try {
+            completion.get(5, TimeUnit.SECONDS);
+            fail("cleanup failure must complete exceptionally");
+        } catch (ExecutionException expected) {
+            assertEquals("fixture cleanup failure", expected.getCause().getMessage());
+        }
     }
 
     /**
