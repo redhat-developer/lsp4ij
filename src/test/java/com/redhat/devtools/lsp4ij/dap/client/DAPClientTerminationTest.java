@@ -103,7 +103,7 @@ public class DAPClientTerminationTest {
         // The debug adapter closes the connection without an answer
         threads.submit(() -> termination.connectionClosed(false)).get(BOUND_SECONDS, TimeUnit.SECONDS);
         assertFalse(termination.completion().isDone(), "the call which sends the request decides once it returned");
-        assertEquals(1, disposals.get(), "the client is disposed, which ends a write that blocks");
+        assertEquals(1, disposals.get(), "the client is disposed, which ends a write that blocks on a socket");
         maySendReturn.countDown();
         sending.get(BOUND_SECONDS, TimeUnit.SECONDS);
 
@@ -114,14 +114,41 @@ public class DAPClientTerminationTest {
     }
 
     @Test
-    void aSendWhichFailsOnceTheConnectionClosedIsTheExpectedEnd() throws Exception {
+    void aWriteWhichFailsOnceTheConnectionClosedLeavesTheTerminationToTheAnswer() throws Exception {
         termination.requestSending();
         termination.connectionClosed(false);
+        // The dispose of the client closed the stream which the request was written to: LSP4J's RemoteEndpoint.request
+        // catches the failed write, and completes the answer with its error, rather than throwing
+        var answer = new CompletableFuture<>();
+        answer.completeExceptionally(new IllegalStateException("stream closed"));
 
-        // The dispose of the client closed the stream which the request was written to
-        termination.requestFailed(new IllegalStateException("stream closed"));
+        termination.requestSent(answer);
+        assertFalse(termination.completion().isDone(), "the caller of the answer decides");
+        // As the callback of terminateAsync() does for an answer which failed once the connection closed
+        termination.finish(null);
 
         termination.completion().get(BOUND_SECONDS, TimeUnit.SECONDS);
+    }
+
+    @Test
+    void aDisposeWhichFailsAtTheEndOfTheConnectionWhileTheRequestIsSentFailsTheTermination() {
+        var failure = new IllegalStateException("cleanup failure");
+        // As DAPClient.dispose(), it runs once: a second call does nothing
+        var disposed = new AtomicInteger();
+        var failingTermination = new DAPClientTermination(() -> {
+            if (disposed.getAndIncrement() == 0) {
+                throw failure;
+            }
+        });
+        failingTermination.requestSending();
+
+        failingTermination.connectionClosed(false);
+        assertFalse(failingTermination.completion().isDone());
+        failingTermination.requestSent(new CompletableFuture<>());
+
+        var error = assertThrows(ExecutionException.class,
+                () -> failingTermination.completion().get(BOUND_SECONDS, TimeUnit.SECONDS));
+        assertSame(failure, error.getCause());
     }
 
     @Test

@@ -1708,8 +1708,9 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
         }
 
         // A debug adapter which sent 'terminated' still gets 'disconnect', as VS Code sends it, so that it ends the
-        // session and cleans up, as a DAP server which goes on running for the next attach does; not 'terminate', as
-        // its debuggee has ended
+        // session and cleans up, as a DAP server which goes on running for the next attach does. Not 'terminate', and
+        // with terminateDebuggee false: 'terminated' ends the debug session, which doesn't mean that the debuggee
+        // exited, and without the field the debug adapter decides, which for a launch mostly ends the debuggee
         boolean shouldSendTerminateRequest = !sentTerminateRequest
                 && !terminatedReceived
                 && isSupportsTerminateRequest()
@@ -1722,7 +1723,12 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
                 answer = server.terminate(new TerminateArguments());
             } else {
                 // Preserve attach ownership: do not ask the adapter to terminate the attached program.
-                answer = server.disconnect(new DisconnectArguments());
+                var arguments = new DisconnectArguments();
+                if (terminatedReceived) {
+                    // As VS Code sends it after 'terminated'
+                    arguments.setTerminateDebuggee(false);
+                }
+                answer = server.disconnect(arguments);
             }
         } catch (RuntimeException e) {
             end.requestFailed(e);

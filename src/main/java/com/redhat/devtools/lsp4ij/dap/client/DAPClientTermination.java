@@ -31,6 +31,9 @@ final class DAPClientTermination {
     private boolean sending;
     private boolean connectionClosed;
     private @Nullable CompletableFuture<?> answer;
+    // The failure of a dispose of the client before the termination completed, which it completes with: the dispose
+    // runs once, so the one in finish() wouldn't fail again
+    private @Nullable RuntimeException disposeFailure;
 
     DAPClientTermination(@NotNull Runnable dispose) {
         this.dispose = dispose;
@@ -71,38 +74,36 @@ final class DAPClientTermination {
     }
 
     /**
-     * Says that the call which sends the request which ends the session failed. Once the connection closed, that is
-     * the expected end, as when the dispose of the client at the end of the connection closed the stream which the
-     * request was written to; otherwise the termination completes with the error.
+     * Says that the call which sends the request which ends the session threw: the termination completes with its
+     * error. A write which fails doesn't get here, as when the end of the connection closed the stream meanwhile:
+     * LSP4J completes the answer with that error, which goes to {@link #requestSent} and the caller of the answer.
      *
      * @param error the error of the call.
      */
     void requestFailed(@NotNull RuntimeException error) {
         synchronized (lock) {
             sending = false;
-            finish(connectionClosed ? null : error);
+            finish(error);
         }
     }
 
     /**
      * Says that the connection to the debug adapter closed: no answer will come anymore. The termination completes now
      * unless the answer came, a refusal included, whose caller completes it, or the request is still being sent, whose
-     * {@link #requestSent} or {@link #requestFailed} decides: the client is disposed then, which ends a write that
-     * blocks, but the termination doesn't complete.
+     * {@link #requestSent} or {@link #requestFailed} decides. The client is disposed then all the same, but the
+     * termination doesn't complete: over a socket, the dispose ends a write that blocks. Over the stdin of the debug
+     * adapter's process, it waits for that write, which ends once the debug adapter exits, or is killed at the deadline
+     * of its stop.
      *
      * @param clientDisposed true if the client was disposed already, as when the termination closed the connection.
      */
     void connectionClosed(boolean clientDisposed) {
         synchronized (lock) {
             connectionClosed = true;
-            if (sending) {
-                dispose.run();
-                return;
-            }
-            if (!clientDisposed && (answer == null || !answer.isDone())) {
+            if (!sending && !clientDisposed && (answer == null || !answer.isDone())) {
                 finish(null);
-            } else {
-                dispose.run();
+            } else if (!completion.isDone()) {
+                disposeKeepingItsFailure();
             }
         }
     }
@@ -118,19 +119,31 @@ final class DAPClientTermination {
             if (completion.isDone()) {
                 return;
             }
-            try {
-                dispose.run();
-            } catch (RuntimeException e) {
+            disposeKeepingItsFailure();
+            var failure = disposeFailure;
+            if (failure != null) {
                 if (error == null) {
-                    error = e;
-                } else if (error != e) {
-                    error.addSuppressed(e);
+                    error = failure;
+                } else if (error != failure) {
+                    error.addSuppressed(failure);
                 }
             }
             if (error == null) {
                 completion.complete(null);
             } else {
                 completion.completeExceptionally(error);
+            }
+        }
+    }
+
+    private void disposeKeepingItsFailure() {
+        try {
+            dispose.run();
+        } catch (RuntimeException e) {
+            if (disposeFailure == null) {
+                disposeFailure = e;
+            } else if (disposeFailure != e) {
+                disposeFailure.addSuppressed(e);
             }
         }
     }

@@ -131,12 +131,14 @@ public class DAPAdapterStopTest extends HeavyPlatformTestCase {
     }
 
     public void testAnAdapterWhichSentTerminatedStillGetsDisconnectButNotTerminate() throws Exception {
-        // As VS Code does: 'disconnect' lets the adapter end the session and clean up, its debuggee has ended
+        // As VS Code does: 'disconnect' lets the adapter end the session and clean up, and terminateDebuggee false
+        // leaves the debuggee running, which 'terminated' doesn't say has exited
         debug("terminated-event");
         waitForExit();
         PlatformTestUtil.waitWithEventsDispatching(() -> console(), () -> console().contains("Debug session ended."), 10);
         assertEquals(0, session.getDebugProcess().getProcessHandler().getExitCode().intValue());
-        assertEquals(List.of("launch", "terminated", "disconnect", "response", "eof"), Files.readAllLines(trace));
+        assertEquals(List.of("launch", "terminated", "disconnect terminateDebuggee=false", "response", "eof"),
+                Files.readAllLines(trace));
         assertFalse(console(), console().contains("DAP shutdown"));
     }
 
@@ -306,7 +308,7 @@ public class DAPAdapterStopTest extends HeavyPlatformTestCase {
             record("launch");
             if (mode.equals("terminated-event")) {
                 // Its program ends by itself a moment after the launch
-                new java.lang.Thread(() -> {
+                new Thread(() -> {
                     try {
                         TimeUnit.MILLISECONDS.sleep(300);
                     } catch (InterruptedException ignored) {
@@ -327,7 +329,8 @@ public class DAPAdapterStopTest extends HeavyPlatformTestCase {
 
         @Override
         public CompletableFuture<Void> disconnect(DisconnectArguments args) {
-            record("disconnect");
+            record(mode.equals("terminated-event") ? "disconnect terminateDebuggee=" + args.getTerminateDebuggee()
+                    : "disconnect");
             if (mode.equals("silent")) {
                 return new CompletableFuture<>();
             }
