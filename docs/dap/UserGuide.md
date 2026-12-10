@@ -182,6 +182,10 @@ configuration took when it was created. Without any installer, it says that the 
 links. When the JSON of the installer is empty or
 isn't a JSON object, the links say so in the console of the tab and in a notification.
 
+The `Installer` tab of a user-defined debug adapter in the [DAP settings](#dap-settings) has the same three links, with
+a console, to check or run its installer by hand, without starting a debug session, as the LSP console does for a
+language server. A run configuration doesn't run its copy of the installer, which isn't the one that runs.
+
 ### IntelliJ macro expansion
 
 You can use [built-in IntelliJ macros](https://www.jetbrains.com/help/idea/built-in-macros.html) in DAP configuration parameters. This allows you to reference project and file paths without hardcoding absolute paths.

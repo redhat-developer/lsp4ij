@@ -74,8 +74,9 @@ public class DebugAdapterServerListConfigurable extends MasterDetailsComponent i
                         var configurable = ((DebugAdapterServerConfigurable) selectedNode.getConfigurable());
                         var current = configurable.getEditableObject();
                         if (current == serverDefinition) {
-                            // -> the command field in the UI must be updated accordingly
-                            ApplicationManager.getApplication().invokeLater(configurable::reset);
+                            // -> the command field in the UI must be updated accordingly, and only it: the other
+                            // fields keep their edits, which aren't applied yet
+                            ApplicationManager.getApplication().invokeLater(configurable::resetCommandLine);
                         }
                     }
                 }

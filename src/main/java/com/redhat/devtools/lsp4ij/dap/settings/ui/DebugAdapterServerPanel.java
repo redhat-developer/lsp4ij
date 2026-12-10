@@ -19,6 +19,7 @@ import com.intellij.openapi.fileChooser.FileChooserDescriptorFactory;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.ComboBox;
 import com.intellij.openapi.ui.TextFieldWithBrowseButton;
+import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.NlsContexts;
 import com.intellij.openapi.util.NlsSafe;
 import com.intellij.ui.DocumentAdapter;
@@ -245,8 +246,10 @@ public class DebugAdapterServerPanel implements Disposable {
         // Configuration tab
         addConfigurationTab(mainTabbedPane);
         if (mode != EditionMode.EDIT_EXTENSION) {
-            // Installer tab
-            addInstallerTab(mainTabbedPane);
+            // Installer tab, which runs the installer on the settings page of a user-defined debug adapter, as the LSP
+            // console does for a language server (#2570). Not in a run configuration, whose copy of the installer isn't
+            // the one that runs, nor in the dialog of a new debug adapter, which isn't created yet
+            addInstallerTab(mainTabbedPane, mode == EditionMode.EDIT_USER_DEFINED && !showFactoryCombo);
         }
     }
 
@@ -395,9 +398,9 @@ public class DebugAdapterServerPanel implements Disposable {
 
     }
 
-    private void addInstallerTab(@NotNull JBTabbedPane tabbedPane) {
+    private void addInstallerTab(@NotNull JBTabbedPane tabbedPane, boolean canExecuteInstaller) {
         FormBuilder installerTab = addTab(tabbedPane, DAPBundle.message("dap.settings.editor.installer.tab"), false);
-        this.installerPanel = new InstallerPanel(installerTab, false, project);
+        this.installerPanel = new InstallerPanel(installerTab, canExecuteInstaller, project);
     }
 
     public void setCommandLineUpdater(@Nullable CommandLineUpdater commandLineUpdater) {
@@ -919,7 +922,9 @@ public class DebugAdapterServerPanel implements Disposable {
     @Override
     public void dispose() {
         if (installerPanel != null) {
-            installerPanel.dispose();
+            // Through the Disposer, which disposes its console too, as the settings page of a user-defined debug adapter
+            // has one, rather than only the panel
+            Disposer.dispose(installerPanel);
         }
     }
 
