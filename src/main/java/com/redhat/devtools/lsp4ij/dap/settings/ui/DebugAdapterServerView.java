@@ -132,43 +132,8 @@ public class DebugAdapterServerView implements Disposable {
                 this.setInstallerConfiguration(settings.getInstallerConfiguration());
             }
         } else {
-            // TODO : extension point
-            /*List<LanguageServerFileAssociation> mappings = LanguageServersRegistry.getInstance().findLanguageServerDefinitionFor(languageServerId);
-            List<ServerMappingSettings> languageMappings = mappings
-                    .stream()
-                    .filter(mapping -> mapping.getLanguage() != null)
-                    .map(mapping -> {
-                        Language language = mapping.getLanguage();
-                        String languageId = mapping.getLanguageId();
-                        return ServerMappingSettings.createLanguageMappingSettings(language.getID(), languageId);
-                    })
-                    .collect(Collectors.toList());
-            this.setLanguageMappings(languageMappings);
-
-            List<ServerMappingSettings> fileTypeMappings = mappings
-                    .stream()
-                    .filter(mapping -> mapping.getFileType() != null)
-                    .map(mapping -> {
-                        FileType fileType = mapping.getFileType();
-                        String languageId = mapping.getLanguageId();
-                        return ServerMappingSettings.createFileTypeMappingSettings(fileType.getName(), languageId);
-                    })
-                    .collect(Collectors.toList());
-            this.setFileTypeMappings(fileTypeMappings);
-
-            List<ServerMappingSettings> fileNamePatternMappings = mappings
-                    .stream()
-                    .filter(mapping -> mapping.getFileNameMatchers() != null)
-                    .map(mapping -> {
-                        List<FileNameMatcher> matchers = mapping.getFileNameMatchers();
-                        String languageId = mapping.getLanguageId();
-                        return ServerMappingSettings.createFileNamePatternsMappingSettings(matchers.
-                                stream()
-                                .map(FileNameMatcher::getPresentableString)
-                                .toList(), languageId);
-                    })
-                    .collect(Collectors.toList());
-            this.setFileNamePatternMappings(fileNamePatternMappings);*/
+            // A debug adapter that a plugin brings: its mappings from the extension points, which the tab shows read only
+            mappingPanel.setMappings(debugAdapterServer.getMappingSettings());
         }
         debugAdapterServerPanel.setServerId(debugAdapterServerId);
     }
