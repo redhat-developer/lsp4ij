@@ -189,11 +189,8 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
     // dispose() runs once: the end of the connection, which it causes, may dispose the client too
     private final AtomicBoolean disposed = new AtomicBoolean();
     private boolean sentTerminateRequest;
-    private volatile CompletableFuture<Void> termination;
-    // The answer to 'terminate' or 'disconnect': once it came, the end of the connection doesn't decide the termination
-    private volatile CompletableFuture<?> endAnswer;
-    // Held while the termination disposes the client and completes, so that it completes once the dispose finished
-    private final Object terminationLock = new Object();
+    // The end of the session with 'terminate' or 'disconnect', once terminate() started it
+    private volatile DAPClientTermination termination;
     // Whether the loaded sources and modules were asked for. They are asked for at the first stop, and then follow the
     // 'loadedSource' and 'module' events: asking at each stop would get all of them again at each step.
     private final AtomicBoolean loadedSourcesAndModulesAsked = new AtomicBoolean();
@@ -1583,16 +1580,13 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
                 // END_ANSWER_TIMEOUT_MILLIS: the debug adapter exited or crashed meanwhile, so no answer will come,
                 // as LSP4J doesn't complete a pending request when its stream closes. The closed connection is the
                 // expected end: the termination completes now, rather than failing after the timeout. Unless the
-                // client's own dispose() closed it, as finishTermination() does before it completes the termination.
-                // Nor once the answer came, a refusal included: its callback completes the termination.
+                // client's own dispose() closed it, as the termination does before it completes. Nor once the answer
+                // came, a refusal included, or while the request is still being sent: see DAPClientTermination.
                 var pending = termination;
-                var answer = endAnswer;
-                if (pending != null && !disposed.get() && (answer == null || !answer.isDone())) {
-                    finishTermination(pending, null);
+                if (pending != null) {
+                    pending.connectionClosed(disposed.get());
                 } else {
-                    synchronized (terminationLock) {
-                        dispose();
-                    }
+                    dispose();
                 }
                 return;
             }
@@ -1702,15 +1696,15 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
     @ApiStatus.Internal
     public synchronized @NotNull CompletableFuture<Void> terminateAsync() {
         if (termination != null) {
-            return termination;
+            return termination.completion();
         }
-        var completion = new CompletableFuture<Void>();
-        termination = completion;
+        var end = new DAPClientTermination(this::dispose);
+        termination = end;
         ending = true;
         IDebugProtocolServer server = getDebugProtocolServer();
         if (server == null || isConnectionClosed()) {
-            finishTermination(completion, null);
-            return completion;
+            end.finish(null);
+            return end.completion();
         }
 
         // A debug adapter which sent 'terminated' still gets 'disconnect', as VS Code sends it, so that it ends the
@@ -1721,6 +1715,7 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
                 && isSupportsTerminateRequest()
                 && debugMode == DebugMode.LAUNCH;
         CompletableFuture<?> answer;
+        end.requestSending();
         try {
             if (shouldSendTerminateRequest) {
                 sentTerminateRequest = true;
@@ -1730,11 +1725,11 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
                 answer = server.disconnect(new DisconnectArguments());
             }
         } catch (RuntimeException e) {
-            finishTermination(completion, e);
-            return completion;
+            end.requestFailed(e);
+            return end.completion();
         }
         String request = shouldSendTerminateRequest ? "terminate" : "disconnect";
-        endAnswer = answer;
+        end.requestSent(answer);
         answer.orTimeout(END_ANSWER_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
                 .whenCompleteAsync((result, error) -> {
                     // Once the connection closed, a missing answer is the expected end, not a failure (#2509), unlike a
@@ -1746,33 +1741,9 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
                         LOGGER.warn("The debug adapter of '{}' did not complete '{}': {}",
                                 getConfigName(), request, error.toString());
                     }
-                    finishTermination(completion, failed ? error : null);
+                    end.finish(failed ? error : null);
                 }, AppExecutorUtil.getAppExecutorService());
-        return completion;
-    }
-
-    private void finishTermination(CompletableFuture<Void> completion, @Nullable Throwable error) {
-        // Once: a second caller, as the timeout of the answer while the end of the connection disposes the client,
-        // waits until the dispose finished, so that the termination doesn't complete before it.
-        synchronized (terminationLock) {
-            if (completion.isDone()) {
-                return;
-            }
-            try {
-                dispose();
-            } catch (RuntimeException e) {
-                if (error == null) {
-                    error = e;
-                } else if (error != e) {
-                    error.addSuppressed(e);
-                }
-            }
-            if (error == null) {
-                completion.complete(null);
-            } else {
-                completion.completeExceptionally(error);
-            }
-        }
+        return end.completion();
     }
 
     /**
