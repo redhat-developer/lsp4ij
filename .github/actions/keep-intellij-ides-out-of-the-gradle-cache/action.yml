@@ -1,0 +1,112 @@
+# Removes the IntelliJ IDEs from the Gradle User Home before setup-gradle saves it after the job, so that its cache
+# entries hold the libraries of the build and no IDE: with them, a job saved up to 8.5 GB (the IDEs which the plugin
+# verifier checks against), more than the repository's 10 GB together, and GitHub evicted the other jobs' entries, so
+# that they downloaded everything again and failed when a repository failed.
+#
+# With save, it first saves each IDE which the build downloaded as a Maven artifact (com.jetbrains.intellij.idea), and
+# which isn't in the Actions cache yet, as an entry of its own which restore-intellij-ides restores on every OS. The
+# installers which the plugin verifier downloads (the group idea) differ by OS and are never cached.
+#
+# Runs as the last step of the job, also when an earlier one failed (if: always()).
+name: Keep the IntelliJ IDEs out of the Gradle cache
+description: Saves the IntelliJ IDEs of the build to the Actions cache, and removes them from the Gradle User Home
+inputs:
+  save:
+    description: >-
+      'true' to save the IDEs which aren't in the Actions cache yet: on a push to main only, as setup-gradle saves its
+      entries, so that pull requests don't fill the repository's cache.
+    required: false
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: List the IDEs to save
+      id: list
+      shell: bash
+      env:
+        SAVE: ${{ inputs.save }}
+      run: |
+        home="${GRADLE_USER_HOME:-$HOME/.gradle}"
+        if command -v cygpath > /dev/null; then
+          home="$(cygpath -u "$home")"
+        fi
+        echo "home=$home" >> "$GITHUB_OUTPUT"
+        source="$home/caches/modules-2/files-2.1/com.jetbrains.intellij.idea"
+        n=0
+        if [ "$SAVE" = true ]; then
+          for dir in "$source"/*/*; do
+            [ -d "$dir" ] || continue
+            artifact="$(basename "$(dirname "$dir")")"
+            version="$(basename "$dir")"
+            n=$((n + 1))
+            if [ "$n" -gt 3 ]; then
+              echo "::warning::Only 3 IDEs are saved to the cache: $artifact $version isn't"
+              break
+            fi
+            mkdir -p "../intellij-ides/$artifact"
+            mv "$dir" "../intellij-ides/$artifact/$version"
+            echo "ide$n=$artifact/$version" >> "$GITHUB_OUTPUT"
+            echo "key$n=intellij-ide-v1-$artifact-$version" >> "$GITHUB_OUTPUT"
+          done
+        fi
+
+    # Only an IDE which isn't in the cache yet is saved: an entry can't be overwritten
+    - name: Look up ${{ steps.list.outputs.ide1 }}
+      id: lookup1
+      if: steps.list.outputs.ide1 != ''
+      uses: actions/cache/restore@v6
+      with:
+        path: ../intellij-ides/${{ steps.list.outputs.ide1 }}
+        key: ${{ steps.list.outputs.key1 }}
+        enableCrossOsArchive: true
+        lookup-only: true
+    - name: Save ${{ steps.list.outputs.ide1 }}
+      if: steps.list.outputs.ide1 != '' && steps.lookup1.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: ../intellij-ides/${{ steps.list.outputs.ide1 }}
+        key: ${{ steps.list.outputs.key1 }}
+        enableCrossOsArchive: true
+
+    - name: Look up ${{ steps.list.outputs.ide2 }}
+      id: lookup2
+      if: steps.list.outputs.ide2 != ''
+      uses: actions/cache/restore@v6
+      with:
+        path: ../intellij-ides/${{ steps.list.outputs.ide2 }}
+        key: ${{ steps.list.outputs.key2 }}
+        enableCrossOsArchive: true
+        lookup-only: true
+    - name: Save ${{ steps.list.outputs.ide2 }}
+      if: steps.list.outputs.ide2 != '' && steps.lookup2.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: ../intellij-ides/${{ steps.list.outputs.ide2 }}
+        key: ${{ steps.list.outputs.key2 }}
+        enableCrossOsArchive: true
+
+    - name: Look up ${{ steps.list.outputs.ide3 }}
+      id: lookup3
+      if: steps.list.outputs.ide3 != ''
+      uses: actions/cache/restore@v6
+      with:
+        path: ../intellij-ides/${{ steps.list.outputs.ide3 }}
+        key: ${{ steps.list.outputs.key3 }}
+        enableCrossOsArchive: true
+        lookup-only: true
+    - name: Save ${{ steps.list.outputs.ide3 }}
+      if: steps.list.outputs.ide3 != '' && steps.lookup3.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: ../intellij-ides/${{ steps.list.outputs.ide3 }}
+        key: ${{ steps.list.outputs.key3 }}
+        enableCrossOsArchive: true
+
+    - name: Remove the IDEs from the Gradle User Home
+      shell: bash
+      env:
+        GRADLE_HOME_DIR: ${{ steps.list.outputs.home }}
+      run: |
+        files="$GRADLE_HOME_DIR/caches/modules-2/files-2.1"
+        du -sh "$files/com.jetbrains.intellij.idea" "$files/idea" 2> /dev/null || true
+        rm -rf "$files/com.jetbrains.intellij.idea" "$files/idea" ../intellij-ides

@@ -1,0 +1,106 @@
+# Restores the IntelliJ IDEs which the build downloads as Maven artifacts (com.jetbrains.intellij.idea, with
+# useInstaller = false) from the Actions cache into the Gradle User Home. Such an IDE is the same zip on Linux, Windows
+# and macOS, so one cache entry of each IDE serves every job on every OS. The step
+# keep-intellij-ides-out-of-the-gradle-cache saves them, from main, and keeps them out of the cache entries of
+# setup-gradle, of up to 8.5 GB a job with them, which exceeded the repository's 10 GB, so that GitHub evicted the
+# other jobs' downloads.
+#
+# Gradle reuses a restored IDE without downloading it again: it downloads its POM and checksum, and finds the zip by its
+# checksum ("Found locally available resource with matching checksum"), also without the metadata of the job which
+# downloaded it. An IDE which isn't in the cache, as a new version before main has saved it, is downloaded as before.
+#
+# Runs after setup-gradle, which sets GRADLE_USER_HOME and restores the Gradle User Home.
+name: Restore the IntelliJ IDEs
+description: Restores the IntelliJ IDEs of the build from the Actions cache into the Gradle User Home
+inputs:
+  ides:
+    description: >-
+      The IDEs which the job builds or tests with, up to 3, separated by spaces: as <artifact>/<version>, the
+      directories under caches/modules-2/files-2.1/com.jetbrains.intellij.idea of the Gradle User Home (ideaIC/2025.3
+      for IntelliJ IDEA Community 2025.3, idea/2026.3 for IntelliJ IDEA 2026.3), or "project" for the IDE of
+      platformType and platformVersion of gradle.properties, or "notebook" for the IDE which the notebook module builds
+      with (notebook/build.gradle.kts), so that a new version of either needs no change here.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: List the IDEs
+      id: list
+      shell: bash
+      env:
+        IDES: ${{ inputs.ides }}
+      run: |
+        prop() { sed -n "s/^$1=//p" gradle.properties | tr -d '\r' | head -n 1; }
+        # IntelliJ IDEA Ultimate is the unified IntelliJ IDEA (idea) since 2025.3, the oldest release LSP4IJ supports
+        case "$(prop platformType)" in
+          IC) project="ideaIC/$(prop platformVersion)" ;;
+          IU) project="idea/$(prop platformVersion)" ;;
+          *) project="" ;;
+        esac
+        notebook="$(sed -n 's/.*IntelliJPlatformType\.IntellijIdea, "\([^"]*\)".*/idea\/\1/p' notebook/build.gradle.kts | head -n 1)"
+        ides=()
+        for ide in $IDES; do
+          case "$ide" in
+            project) ide="$project" ;;
+            notebook) ide="$notebook" ;;
+          esac
+          if [ -n "$ide" ] && [[ " ${ides[*]} " != *" $ide "* ]]; then
+            ides+=("$ide")
+          fi
+        done
+        echo "IDEs: ${ides[*]}"
+        if [ "${#ides[@]}" -gt 3 ]; then
+          echo "::warning::Only the first 3 of the IDEs '$IDES' are restored from the cache"
+        fi
+        for i in 1 2 3; do
+          ide="${ides[$((i - 1))]:-}"
+          echo "ide$i=$ide" >> "$GITHUB_OUTPUT"
+          echo "key$i=intellij-ide-v1-${ide/\//-}" >> "$GITHUB_OUTPUT"
+        done
+
+    # The path is relative to the workspace and the same on every OS, as a cache entry for every OS needs
+    - name: Restore ${{ steps.list.outputs.ide1 }}
+      if: steps.list.outputs.ide1 != ''
+      uses: actions/cache/restore@v6
+      with:
+        path: ../intellij-ides/${{ steps.list.outputs.ide1 }}
+        key: ${{ steps.list.outputs.key1 }}
+        enableCrossOsArchive: true
+
+    - name: Restore ${{ steps.list.outputs.ide2 }}
+      if: steps.list.outputs.ide2 != ''
+      uses: actions/cache/restore@v6
+      with:
+        path: ../intellij-ides/${{ steps.list.outputs.ide2 }}
+        key: ${{ steps.list.outputs.key2 }}
+        enableCrossOsArchive: true
+
+    - name: Restore ${{ steps.list.outputs.ide3 }}
+      if: steps.list.outputs.ide3 != ''
+      uses: actions/cache/restore@v6
+      with:
+        path: ../intellij-ides/${{ steps.list.outputs.ide3 }}
+        key: ${{ steps.list.outputs.key3 }}
+        enableCrossOsArchive: true
+
+    - name: Move the IDEs into the Gradle User Home
+      shell: bash
+      run: |
+        home="${GRADLE_USER_HOME:-$HOME/.gradle}"
+        if command -v cygpath > /dev/null; then
+          home="$(cygpath -u "$home")"
+        fi
+        target="$home/caches/modules-2/files-2.1/com.jetbrains.intellij.idea"
+        for dir in ../intellij-ides/*/*; do
+          [ -d "$dir" ] || continue
+          artifact="$(basename "$(dirname "$dir")")"
+          version="$(basename "$dir")"
+          if [ -e "$target/$artifact/$version" ]; then
+            echo "$artifact $version is in the Gradle User Home already"
+            continue
+          fi
+          mkdir -p "$target/$artifact"
+          mv "$dir" "$target/$artifact/$version"
+          echo "Restored $artifact $version"
+        done
+        rm -rf ../intellij-ides

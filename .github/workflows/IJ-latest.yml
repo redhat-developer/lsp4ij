@@ -41,6 +41,9 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v5
         with:
+          # Restores the entries of ci.yml and IJ.yml and saves none: this job's downloads would add entries of
+          # their own to the repository's 10 GB, and evict those of the jobs which run on each pull request
+          cache-read-only: true
           # Leaves the extracted IDEs out of the Actions cache, see ci.yml
           gradle-home-cache-excludes: |
             caches/transforms-4
@@ -154,6 +157,12 @@ jobs:
           echo "Supported releases that neither ci.yml nor newest-release tests, tested by the job supported-releases: $UNTESTED_LIST" >> "$GITHUB_STEP_SUMMARY"
           echo "untested-releases=$UNTESTED" >> "$GITHUB_OUTPUT"
 
+      # Last, also after a failure: removes the IDEs before setup-gradle saves the Gradle User Home
+      - name: Keep the IntelliJ IDEs out of the Gradle cache
+        if: always()
+        continue-on-error: true
+        uses: ./.github/actions/keep-intellij-ides-out-of-the-gradle-cache
+
   # Tests the newest build, often an EAP
   build:
     needs: discover
@@ -172,10 +181,19 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v5
         with:
+          # Restores the entries of ci.yml and IJ.yml and saves none: this job's downloads would add entries of
+          # their own to the repository's 10 GB, and evict those of the jobs which run on each pull request
+          cache-read-only: true
           # Leaves the extracted IDEs out of the Actions cache, see ci.yml
           gradle-home-cache-excludes: |
             caches/transforms-4
             caches/*/transforms
+
+      # The IntelliJ IDEs of the build, which the last step keeps out of the cache of setup-gradle
+      - name: Restore the IntelliJ IDEs
+        uses: ./.github/actions/restore-intellij-ides
+        with:
+          ides: idea/${{ needs.discover.outputs.version }} notebook
 
       - name: Build with Gradle
         run: ./gradlew check -PplatformType=IU -PplatformVersion=${{ needs.discover.outputs.version }}
@@ -188,6 +206,12 @@ jobs:
           path: |
             ${{ github.workspace }}/build/reports/tests
             ${{ github.workspace }}/build/jacoco/
+
+      # Last, also after a failure: removes the IDEs before setup-gradle saves the Gradle User Home
+      - name: Keep the IntelliJ IDEs out of the Gradle cache
+        if: always()
+        continue-on-error: true
+        uses: ./.github/actions/keep-intellij-ides-out-of-the-gradle-cache
 
   # Tests the notebook synchronization on the newest release and the newest build, with the notebook plugins from the
   # Marketplace, since these IDEs don't bundle them. The plugin verifier skips the notebook module on such an IDE, so this
@@ -216,10 +240,19 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v5
         with:
+          # Restores the entries of ci.yml and IJ.yml and saves none: this job's downloads would add entries of
+          # their own to the repository's 10 GB, and evict those of the jobs which run on each pull request
+          cache-read-only: true
           # Leaves the extracted IDEs out of the Actions cache, see ci.yml
           gradle-home-cache-excludes: |
             caches/transforms-4
             caches/*/transforms
+
+      # The IntelliJ IDEs of the build, which the last step keeps out of the cache of setup-gradle
+      - name: Restore the IntelliJ IDEs
+        uses: ./.github/actions/restore-intellij-ides
+        with:
+          ides: project notebook idea/${{ matrix.version }}
 
       - name: Test with Gradle
         id: test
@@ -251,6 +284,12 @@ jobs:
           name: test-reports-notebook-${{ matrix.version }}
           path: ${{ github.workspace }}/build/reports/tests
 
+      # Last, also after a failure: removes the IDEs before setup-gradle saves the Gradle User Home
+      - name: Keep the IntelliJ IDEs out of the Gradle cache
+        if: always()
+        continue-on-error: true
+        uses: ./.github/actions/keep-intellij-ides-out-of-the-gradle-cache
+
   # While ci.yml tests an older IntelliJ IDEA (IU) release than the newest, tests the newest release too, and says
   # whether ci.yml can move to it: if it passes, that's a one-line change of ci.yml, and if it doesn't, the log shows
   # what fails before a pull request runs into it (#2062)
@@ -272,10 +311,19 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v5
         with:
+          # Restores the entries of ci.yml and IJ.yml and saves none: this job's downloads would add entries of
+          # their own to the repository's 10 GB, and evict those of the jobs which run on each pull request
+          cache-read-only: true
           # Leaves the extracted IDEs out of the Actions cache, see ci.yml
           gradle-home-cache-excludes: |
             caches/transforms-4
             caches/*/transforms
+
+      # The IntelliJ IDEs of the build, which the last step keeps out of the cache of setup-gradle
+      - name: Restore the IntelliJ IDEs
+        uses: ./.github/actions/restore-intellij-ides
+        with:
+          ides: idea/${{ needs.discover.outputs.newest-release }} notebook
 
       - name: Build with Gradle
         id: check
@@ -308,6 +356,12 @@ jobs:
             ${{ github.workspace }}/build/reports/tests
             ${{ github.workspace }}/build/jacoco/
 
+      # Last, also after a failure: removes the IDEs before setup-gradle saves the Gradle User Home
+      - name: Keep the IntelliJ IDEs out of the Gradle cache
+        if: always()
+        continue-on-error: true
+        uses: ./.github/actions/keep-intellij-ides-out-of-the-gradle-cache
+
   # Tests the newest build of each IntelliJ IDEA release that LSP4IJ supports and that neither ci.yml nor the job
   # newest-release tests, such as 2026.1 and 2026.2. ci.yml tests the oldest supported release, 2025.3, and the
   # newest release, which together run both sides of each version check in LSP4IJ's code. But the platform behaves
@@ -336,10 +390,19 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v5
         with:
+          # Restores the entries of ci.yml and IJ.yml and saves none: this job's downloads would add entries of
+          # their own to the repository's 10 GB, and evict those of the jobs which run on each pull request
+          cache-read-only: true
           # Leaves the extracted IDEs out of the Actions cache, see ci.yml
           gradle-home-cache-excludes: |
             caches/transforms-4
             caches/*/transforms
+
+      # The IntelliJ IDEs of the build, which the last step keeps out of the cache of setup-gradle
+      - name: Restore the IntelliJ IDEs
+        uses: ./.github/actions/restore-intellij-ides
+        with:
+          ides: idea/${{ matrix.version }} notebook
 
       # Bounded as the tests of ci.yml are: a test that hangs would otherwise hold the job for 6 hours
       - name: Build with Gradle
@@ -369,6 +432,12 @@ jobs:
           path: |
             ${{ github.workspace }}/build/reports/tests
             ${{ github.workspace }}/build/jacoco/
+
+      # Last, also after a failure: removes the IDEs before setup-gradle saves the Gradle User Home
+      - name: Keep the IntelliJ IDEs out of the Gradle cache
+        if: always()
+        continue-on-error: true
+        uses: ./.github/actions/keep-intellij-ides-out-of-the-gradle-cache
 
   # Fails the run when the supported releases that ci.yml doesn't test couldn't be found: the job supported-releases
   # then doesn't run, and the run would otherwise be green

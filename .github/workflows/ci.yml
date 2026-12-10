@@ -81,6 +81,12 @@ jobs:
             caches/transforms-4
             caches/*/transforms
 
+      # The IntelliJ IDEs of the build, which the last step keeps out of the cache of setup-gradle
+      - name: Restore the IntelliJ IDEs
+        uses: ./.github/actions/restore-intellij-ides
+        with:
+          ides: ${{ matrix.platformType == 'IU' && format('idea/{0}', matrix.platformVersion) || 'project' }} notebook
+
       # Run tests. In the 490 runs from 2026-11-11 to 11-25, this step took at most 23 minutes, on macOS (20 with an empty
       # Gradle cache), 16 on Linux and 14 on Windows. When test after test fails at a wait, as when each waits 30 s for a
       # language server that doesn't start, the step stops after 45 minutes instead of running for up to GitHub's
@@ -109,6 +115,14 @@ jobs:
           use_oidc: true
           slug: redhat-developer/lsp4ij
           files: ${{ github.workspace }}/build/reports/kover/report.xml
+
+      # Last, also after a failure: removes the IDEs before setup-gradle saves the Gradle User Home
+      - name: Keep the IntelliJ IDEs out of the Gradle cache
+        if: always()
+        continue-on-error: true
+        uses: ./.github/actions/keep-intellij-ides-out-of-the-gradle-cache
+        with:
+          save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
   # The notebook synchronization with the cells of the IDE's notebooks. testNotebook has its own IDE, IntelliJ IDEA
   # 2025.3 as IU, which bundles the notebook plugins, and check doesn't run it. The newer releases, which don't bundle
@@ -140,6 +154,12 @@ jobs:
             caches/transforms-4
             caches/*/transforms
 
+      # The IntelliJ IDEs of the build, which the last step keeps out of the cache of setup-gradle
+      - name: Restore the IntelliJ IDEs
+        uses: ./.github/actions/restore-intellij-ides
+        with:
+          ides: project notebook
+
       - name: Run Tests
         timeout-minutes: 30
         run: ./gradlew testNotebook -PbuildSearchableOptions=false
@@ -150,3 +170,11 @@ jobs:
         with:
           name: tests-result-notebook
           path: ${{ github.workspace }}/build/reports/tests
+
+      # Last, also after a failure: removes the IDEs before setup-gradle saves the Gradle User Home
+      - name: Keep the IntelliJ IDEs out of the Gradle cache
+        if: always()
+        continue-on-error: true
+        uses: ./.github/actions/keep-intellij-ides-out-of-the-gradle-cache
+        with:
+          save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
