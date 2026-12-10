@@ -64,4 +64,16 @@ public class LSPTargetElementEvaluator extends TargetElementEvaluatorEx2 {
         TextRange targetTextRange = LSPIJUtils.getWordRangeAt(editor.getDocument(), file, offset);
         return targetTextRange != null ? new LSPPsiElement(file, targetTextRange) : null;
     }
+
+    /**
+     * Go to Implementation leaves out the element of LSP4IJ at the caret, which this evaluator gives for the word at
+     * the caret or a semantic token, and which is of any language, so that IntelliJ asks this evaluator also for a
+     * language with its own PSI: the answer of the language server to textDocument/implementation is the whole list, in
+     * which the word at the caret is only when the language server says so. Included, it made a chooser of a single
+     * implementation (#2596).
+     */
+    @Override
+    public boolean includeSelfInGotoImplementation(@NotNull PsiElement element) {
+        return !(element instanceof LSPPsiElement) && super.includeSelfInGotoImplementation(element);
+    }
 }
