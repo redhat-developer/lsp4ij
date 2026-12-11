@@ -93,8 +93,9 @@ public class DefaultDebugAdapterDescriptor extends DebugAdapterDescriptor {
             Project project = environment.getProject();
             String workingDirectory = LaunchUtils.getWorkingDirectory(dapOptions.getResolvedWorkingDirectory(project),
                     dapOptions.getResolvedFile(project), project);
-            // The command of the run configuration, else the current one of its debug adapter
-            String command = dapOptions.resolveCommand();
+            // The command of the run configuration, else the current one of its debug adapter, through the getter,
+            // which the options of a plugin may override
+            String command = dapOptions.getRunCommand();
             if (StringUtils.isBlank(command) && dapOptions.getDebugAdapterServer() instanceof
                     UserDefinedDebugAdapterServerDefinition server) {
                 // Its command is entered in the settings of the debug adapter, which the run configuration doesn't show

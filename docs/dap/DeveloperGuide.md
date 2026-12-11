@@ -499,10 +499,11 @@ plugin which creates, fills or reads such configurations, as a preset of its own
   session without a user-defined DAP server shows it.
 * LSP4IJ itself reads the values of a generic configuration which belong to the DAP server with internal methods, not
   with these getters: a subclass of `DAPRunConfiguration` or of `DAPRunConfigurationOptions` which overrides one of
-  them, as `getCommand()`, no longer changes what a run uses. Set the value with its setter instead. A run still reads
-  the environment variables through `getEnvData()` of `DAPRunConfiguration`, and the DAP parameters, as the check of
-  the configuration does, through `getLaunchConfiguration()` and `getAttachConfiguration()` of
-  `DAPRunConfigurationOptions`, so that an override of them in a subclass of the options, which your factory's
+  them, as `getServerMappings()`, no longer changes what a run uses. Set the value with its setter instead. A run, as
+  the check of the configuration, still reads the command which starts the DAP server through `getCommand()` of
+  `DAPRunConfigurationOptions`, the environment variables through `getEnvData()` of `DAPRunConfiguration`, and the DAP
+  parameters through `getDapParameters()` of `DAPRunConfigurationOptions`, which calls its `getLaunchConfiguration()`
+  or `getAttachConfiguration()`, so that an override of them in a subclass of the options, which your factory's
   `getOptionsClass()` returns, changes what it uses, as before.
 * A value which a preset sets with a setter, as `setCommand` or `setServerMappings`, is the configuration's own: it
   overrides the DAP server, and the editor of the configuration says which values it overrides (see

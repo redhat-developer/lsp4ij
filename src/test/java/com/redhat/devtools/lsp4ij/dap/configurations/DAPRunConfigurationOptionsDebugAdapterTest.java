@@ -10,15 +10,18 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.dap.configurations;
 
+import com.intellij.execution.ExecutionException;
 import com.intellij.execution.configuration.EnvironmentVariablesData;
 import com.intellij.execution.configurations.ConfigurationFactory;
 import com.intellij.execution.configurations.ConfigurationTypeUtil;
+import com.intellij.execution.configurations.GeneralCommandLine;
 import com.intellij.execution.configurations.RunConfiguration;
 import com.intellij.execution.executors.DefaultDebugExecutor;
 import com.intellij.execution.runners.ExecutionEnvironmentBuilder;
 import com.intellij.openapi.components.BaseState;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.JDOMUtil;
+import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.testFramework.LightPlatformTestCase;
 import com.intellij.testFramework.LightVirtualFile;
 import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager;
@@ -26,6 +29,7 @@ import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager.UpdateDebugAdapterServ
 import com.redhat.devtools.lsp4ij.dap.DebugMode;
 import com.redhat.devtools.lsp4ij.dap.DebugServerWaitStrategy;
 import com.redhat.devtools.lsp4ij.dap.LaunchConfiguration;
+import com.redhat.devtools.lsp4ij.dap.client.LaunchUtils;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfigurationOptions.DebugAdapterField;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfigurationOptions.DebugServerWait;
 import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
@@ -547,6 +551,34 @@ public class DAPRunConfigurationOptionsDebugAdapterTest extends LightPlatformTes
         assertFalse(descriptor.isDebuggableFile(new LightVirtualFile("main.other"), getProject()));
     }
 
+    public void testWithoutOwnMappingsItsDebugAdapterDecidesWhichFilesItDebugs() {
+        // As a plugin whose factory rejects a file which the mappings of its debug adapter match
+        var pluginServer = new PluginDebugAdapterServer() {
+            @Override
+            protected @NotNull DebugAdapterDescriptorFactory createFactory() {
+                return new DebugAdapterDescriptorFactory() {
+                    @Override
+                    public boolean isDebuggableFile(@NotNull VirtualFile file, @NotNull Project project) {
+                        return !"generated.plugin".equals(file.getName()) && super.isDebuggableFile(file, project);
+                    }
+                };
+            }
+        };
+        register(pluginServer);
+        var configuration = create(PLUGIN_SERVER_ID);
+
+        assertTrue(configuration.isDebuggableFile(new LightVirtualFile("main.plugin"), getProject()));
+        assertFalse("the factory of the debug adapter rejects it",
+                configuration.isDebuggableFile(new LightVirtualFile("generated.plugin"), getProject()));
+
+        // Its own mappings decide it themselves
+        configuration.setServerMappings(new ArrayList<>(List.of(fileNamePatterns("*.plugin"))));
+        assertTrue(configuration.isDebuggableFile(new LightVirtualFile("generated.plugin"), getProject()));
+        // And without a debug adapter, nothing does
+        var withoutDebugAdapter = create("");
+        assertFalse(withoutDebugAdapter.isDebuggableFile(new LightVirtualFile("main.plugin"), getProject()));
+    }
+
     public void testTheEnvironmentComesThroughTheGetterWhichAPluginOverrides() throws Exception {
         var type = ConfigurationTypeUtil.findConfigurationType("DAPConfiguration");
         assertNotNull(type);
@@ -597,6 +629,74 @@ public class DAPRunConfigurationOptionsDebugAdapterTest extends LightPlatformTes
         assertEquals("{\"plugin\": true}", configuration.getOptions().getDapParameters());
     }
 
+    public void testTheCheckAcceptsDapParametersWhichTheOptionsOfAPluginGiveForTheDebugMode() throws Exception {
+        var configuration = createWithOptions(PluginDapParametersOptions.class);
+        configuration.setServerId(SERVER_ID);
+        // An id which the debug adapter doesn't have, with DAP parameters which the options of the plugin give for
+        // the debug mode, as the run reads them
+        configuration.setLaunchConfigurationId("plugin_launch");
+
+        configuration.checkConfiguration();
+
+        assertEquals("what the run sends", Map.of("plugin", true),
+                LaunchUtils.getDapParameters(configuration.getOptions()));
+    }
+
+    public void testTheCheckAndTheRunUseTheCommandWhichTheOptionsOfAPluginGive() throws Exception {
+        // Without a debug adapter and without a command of its own, as the options of the plugin give it
+        var configuration = createWithOptions(PluginCommandOptions.class);
+
+        configuration.checkConfiguration();
+
+        var environment = ExecutionEnvironmentBuilder.create(getProject(),
+                DefaultDebugExecutor.getDebugExecutorInstance(), configuration).build();
+        var state = (DAPCommandLineState) environment.getState();
+        assertNotNull(state);
+        assertEquals(PluginCommandOptions.COMMAND, state.getStartCommand());
+        var descriptor = new DefaultDebugAdapterDescriptor(configuration.getOptions(), environment, "Plugin") {
+            GeneralCommandLine commandLine() throws ExecutionException {
+                return createStartServerCommandLine(configuration.getOptions());
+            }
+        };
+        var commandLine = descriptor.commandLine();
+        assertNotNull(commandLine);
+        assertEquals(List.of("--stdio"), commandLine.getParametersList().getList());
+        assertTrue(commandLine.getExePath(), commandLine.getExePath().endsWith("plugin-dap-server"));
+
+        // Nor is a user-defined debug adapter without a command a warning then
+        var withoutCommand = new UserDefinedDebugAdapterServerDefinition("dap-run-configuration-no-command-test",
+                "No command", "", List.of(), List.of());
+        register(withoutCommand);
+        configuration.setServerId(withoutCommand.getId());
+        configuration.checkConfiguration();
+    }
+
+    /**
+     * Creates a DAP run configuration whose options are of the given class, as the factory of a plugin gives them.
+     */
+    private @NotNull DAPRunConfiguration createWithOptions(
+            @NotNull Class<? extends DAPRunConfigurationOptions> options) {
+        var type = ConfigurationTypeUtil.findConfigurationType("DAPConfiguration");
+        assertNotNull(type);
+        var factory = new ConfigurationFactory(type) {
+            @Override
+            public @NotNull String getId() {
+                return "DAPPluginOptionsTest";
+            }
+
+            @Override
+            public @NotNull RunConfiguration createTemplateConfiguration(@NotNull Project project) {
+                return new DAPRunConfiguration(project, this, "Plugin");
+            }
+
+            @Override
+            public @NotNull Class<? extends BaseState> getOptionsClass() {
+                return options;
+            }
+        };
+        return (DAPRunConfiguration) factory.createTemplateConfiguration(getProject());
+    }
+
     /**
      * Options of a plugin, which give the DAP parameters of a launch themselves.
      */
@@ -604,6 +704,30 @@ public class DAPRunConfigurationOptionsDebugAdapterTest extends LightPlatformTes
         @Override
         public String getLaunchConfiguration() {
             return "{\"plugin\": true}";
+        }
+    }
+
+    /**
+     * Options of a plugin, which give the DAP parameters of the debug mode themselves.
+     */
+    public static class PluginDapParametersOptions extends DAPRunConfigurationOptions {
+        @Override
+        public String getDapParameters() {
+            return "{\"plugin\": true}";
+        }
+    }
+
+    /**
+     * Options of a plugin, which give the command of the debug adapter themselves, through the getter which LSP4IJ
+     * before 0.31.0 read: an override of the deprecated getter, on purpose.
+     */
+    public static class PluginCommandOptions extends DAPRunConfigurationOptions {
+
+        static final String COMMAND = "plugin-dap-server --stdio";
+
+        @Override
+        public String getCommand() {
+            return COMMAND;
         }
     }
 

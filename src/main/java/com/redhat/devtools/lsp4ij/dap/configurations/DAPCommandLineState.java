@@ -174,7 +174,8 @@ public class DAPCommandLineState extends CommandLineState implements CommandLine
      */
     public @Nullable String getStartCommand() {
         if (options instanceof DAPRunConfigurationOptions dapOptions) {
-            String command = dapOptions.resolveCommand();
+            // As the descriptor starts it, through the getter, which the options of a plugin may override
+            String command = dapOptions.getRunCommand();
             return StringUtils.isBlank(command) ? null : command;
         }
         return getCommandLine();

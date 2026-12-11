@@ -744,7 +744,8 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
     @Override
     @Deprecated(since = "0.31.0")
     public String getCommandLine() {
-        return resolveCommand();
+        // Through getCommand(), which a plugin may override, as before 0.31.0
+        return getRunCommand();
     }
 
     /**
@@ -804,6 +805,20 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
         return getDebugAdapterServer() instanceof CommandLineUpdater server
                 ? Objects.requireNonNullElse(server.getCommandLine(), "")
                 : "";
+    }
+
+    /**
+     * Returns the command which a run starts the debug adapter with, and which the check of the run configuration
+     * checks: the one of {@link #getCommand()}, which the options of a plugin may override to give it, as before
+     * 0.31.0, and which otherwise gives the one of {@link #resolveCommand()}. What copies or removes the own command
+     * reads the stored one instead ({@link #getOwnCommand()}).
+     *
+     * @return the command which starts the debug adapter, or an empty string if there is none.
+     */
+    @ApiStatus.Internal
+    public @NotNull String getRunCommand() {
+        // Through the deprecated getter, which a subclass of the options may override
+        return Objects.requireNonNullElse(getCommand(), "");
     }
 
     /**
@@ -1345,8 +1360,15 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
 
     @Override
     public boolean isDebuggableFile(@NotNull VirtualFile file, @NotNull Project project) {
+        List<ServerMappingSettings> own = serverMappings.getValue(this);
+        if (own == null || own.isEmpty()) {
+            // Without mappings of its own, the files which its debug adapter debugs, as the debug adapter decides
+            // it: the factory of a plugin may reject a file which its mappings match
+            var server = getDebugAdapterServer();
+            return server != null && server.getFactory().isDebuggableFile(file, project);
+        }
         // Match mappings?
-        for (var mapping : resolveServerMappings()) {
+        for (var mapping : own) {
             // Match file type?
             String fileType = mapping.getFileType();
             if (StringUtils.isNotBlank(fileType)) {
