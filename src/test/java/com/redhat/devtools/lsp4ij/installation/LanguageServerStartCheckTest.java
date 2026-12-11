@@ -111,13 +111,13 @@ public class LanguageServerStartCheckTest extends BasePlatformTestCase {
                     wrapper.getServerError() instanceof StartCheckFailedException);
             // The notification that the start failed comes after the error, once the language server stopped: it must
             // come during this test, not during the next one, which shares the project
-            PlatformTestUtil.waitWithEventsDispatching("the notification that the start failed",
-                    () -> notifications.stream().anyMatch(this::saysThatThisStartFailed), BOUND_SECONDS);
+            PlatformTestUtil.waitWithEventsDispatching("the notification that the server stopped unexpectedly",
+                    () -> notifications.stream().anyMatch(this::saysThatThisServerStoppedUnexpectedly), BOUND_SECONDS);
             // Its unexpected stop shows in the group of start errors, not in the one of the messages of the language
             // servers
-            var notification = notifications.stream().filter(this::saysThatThisStartFailed).findFirst().orElseThrow();
+            var notification = notifications.stream().filter(this::saysThatThisServerStoppedUnexpectedly).findFirst()
+                    .orElseThrow();
             assertEquals(LSPNotificationConstants.LANGUAGE_SERVER_START_ERRORS_ID, notification.getGroupId());
-            assertEquals("The server was stopped unexpectedly.", notification.getContent());
             // And it ran: an error of the check would end the start too
             assertTrue(log.output(), log.lines().stream().anyMatch(line -> line.endsWith("the check before the start passed")));
         }
@@ -193,6 +193,15 @@ public class LanguageServerStartCheckTest extends BasePlatformTestCase {
      */
     private boolean saysThatThisStartFailed(@NotNull Notification notification) {
         return "Cannot start server".equals(notification.getSubtitle()) && serverName.equals(notification.getTitle());
+    }
+
+    /**
+     * Returns whether the notification says that this test's language server stopped unexpectedly: a failed initialize
+     * of the stopped process shows a notification that its start failed too, with another message, and it can come
+     * first.
+     */
+    private boolean saysThatThisServerStoppedUnexpectedly(@NotNull Notification notification) {
+        return saysThatThisStartFailed(notification) && "The server was stopped unexpectedly.".equals(notification.getContent());
     }
 
     /**
