@@ -58,12 +58,13 @@ runs:
           echo "key$i=intellij-ide-v1-${ide/\//-}" >> "$GITHUB_OUTPUT"
         done
 
-    # The path is relative to the workspace and the same on every OS, as a cache entry for every OS needs
+    # The path is in the workspace, and the same on every OS, as a cache entry for every OS needs: actions/cache
+    # takes no path with ".." ("Relative pathing '.' and '..' is not allowed")
     - name: Restore ${{ steps.list.outputs.ide1 }}
       if: steps.list.outputs.ide1 != ''
       uses: actions/cache/restore@v6
       with:
-        path: ../intellij-ides/${{ steps.list.outputs.ide1 }}
+        path: .intellij-ides/${{ steps.list.outputs.ide1 }}
         key: ${{ steps.list.outputs.key1 }}
         enableCrossOsArchive: true
 
@@ -71,7 +72,7 @@ runs:
       if: steps.list.outputs.ide2 != ''
       uses: actions/cache/restore@v6
       with:
-        path: ../intellij-ides/${{ steps.list.outputs.ide2 }}
+        path: .intellij-ides/${{ steps.list.outputs.ide2 }}
         key: ${{ steps.list.outputs.key2 }}
         enableCrossOsArchive: true
 
@@ -79,7 +80,7 @@ runs:
       if: steps.list.outputs.ide3 != ''
       uses: actions/cache/restore@v6
       with:
-        path: ../intellij-ides/${{ steps.list.outputs.ide3 }}
+        path: .intellij-ides/${{ steps.list.outputs.ide3 }}
         key: ${{ steps.list.outputs.key3 }}
         enableCrossOsArchive: true
 
@@ -91,7 +92,7 @@ runs:
           home="$(cygpath -u "$home")"
         fi
         target="$home/caches/modules-2/files-2.1/com.jetbrains.intellij.idea"
-        for dir in ../intellij-ides/*/*; do
+        for dir in .intellij-ides/*/*; do
           [ -d "$dir" ] || continue
           artifact="$(basename "$(dirname "$dir")")"
           version="$(basename "$dir")"
@@ -103,4 +104,4 @@ runs:
           mv "$dir" "$target/$artifact/$version"
           echo "Restored $artifact $version"
         done
-        rm -rf ../intellij-ides
+        rm -rf .intellij-ides
