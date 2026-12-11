@@ -14,15 +14,20 @@ import com.intellij.execution.RunManager;
 import com.intellij.execution.configurations.ConfigurationType;
 import com.intellij.execution.configurations.RunConfigurationOptions;
 import com.intellij.execution.executors.DefaultDebugExecutor;
-import com.intellij.execution.impl.ConsoleViewImpl;
 import com.intellij.execution.runners.ExecutionEnvironment;
 import com.intellij.execution.runners.ExecutionEnvironmentBuilder;
+import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.progress.ProgressIndicator;
+import com.intellij.openapi.util.Disposer;
 import com.intellij.testFramework.HeavyPlatformTestCase;
 import com.intellij.testFramework.PlatformTestUtil;
+import com.intellij.xdebugger.XDebugProcess;
+import com.intellij.xdebugger.XDebugProcessStarter;
 import com.intellij.xdebugger.XDebugSession;
 import com.intellij.xdebugger.XDebuggerManager;
+import com.intellij.xdebugger.XDebuggerManagerListener;
 import com.redhat.devtools.lsp4ij.dap.client.DAPClient;
+import com.redhat.devtools.lsp4ij.dap.configurations.DAPCommandLineState;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfiguration;
 import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptor;
@@ -67,6 +72,7 @@ public class DAPStopEndsTheClientTest extends HeavyPlatformTestCase {
     private SilentDebugAdapterServer server;
     private StopTestServerDefinition serverDefinition;
     private XDebugSession session;
+    private DebugSessionConsoleText consoleText;
 
     @Override
     protected void tearDown() throws Exception {
@@ -134,6 +140,63 @@ public class DAPStopEndsTheClientTest extends HeavyPlatformTestCase {
         waitForTheStop("the client ends", serverDefinition.clientDisposed::isDone);
     }
 
+    /**
+     * IntelliJ 2026.3 disposes the console of a session which stops before its tab has a client, as the session of a
+     * test which stops as soon as it starts may: on the EDT, once the session has stopped, which can be after the stop
+     * printed its last line. The console then loses what it showed, that line included, and a wait for that line
+     * waited for good (#2543). Here IntelliJ disposes the console of a session without its tab, as it stops, after the
+     * stop printed its last line: {@link DebugSessionConsoleText}, which the tests read the console with, has that line
+     * all the same.
+     */
+    public void testTheLastLineOfAStopIsReadAlsoOnceIntelliJDisposedTheConsoleAfterIt() throws Exception {
+        var configuration = attachConfiguration(false, true);
+        var env = ExecutionEnvironmentBuilder.create(getProject(), DefaultDebugExecutor.getDebugExecutorInstance(),
+                configuration).build();
+        var state = (DAPCommandLineState) configuration.getState(env.getExecutor(), env);
+        assertNotNull(state);
+        // As a plugin which starts a DAP debug process in a session that shows its tool window only once it is
+        // suspended: IntelliJ disposes the console of such a session, which it never showed, as the session stops
+        XDebuggerManager.getInstance(getProject()).startSessionAndShowTab("stop", null, true,
+                new XDebugProcessStarter() {
+                    @Override
+                    public @NotNull XDebugProcess start(@NotNull XDebugSession newSession)
+                            throws com.intellij.execution.ExecutionException {
+                        return new DAPDebugProcess(state, newSession,
+                                state.execute(env.getExecutor(), env.getRunner()), true);
+                    }
+                });
+        waitForTheSession();
+        PlatformTestUtil.waitWithEventsDispatching("the debug process creates its client",
+                serverDefinition.creatingClient::isDone, BOUND_SECONDS);
+
+        // The stop, without a client to end, prints its last line and then disposes the debug process
+        var processDisposed = new CompletableFuture<Void>();
+        var alternativeSourceHandler = ((DAPDebugProcess) session.getDebugProcess()).getAlternativeSourceHandler();
+        assertNotNull(alternativeSourceHandler);
+        Disposer.register(alternativeSourceHandler, () -> processDisposed.complete(null));
+        var consoleDisposed = new CompletableFuture<Void>();
+        Disposer.register(session.getConsoleView(), () -> consoleDisposed.complete(null));
+        // The session publishes its stop on the thread which stopped it, and then has the EDT dispose its console. Held
+        // until the stop has disposed the debug process, which it does once it has sent its last line to the EDT, that
+        // disposal comes after the line
+        getProject().getMessageBus().connect(getTestRootDisposable()).subscribe(XDebuggerManager.TOPIC,
+                new XDebuggerManagerListener() {
+                    @Override
+                    public void processStopped(@NotNull XDebugProcess debugProcess) {
+                        processDisposed.orTimeout(BOUND_SECONDS, TimeUnit.SECONDS).join();
+                    }
+                });
+        ApplicationManager.getApplication().executeOnPooledThread(session::stop);
+
+        waitForTheStop("IntelliJ disposes the console", consoleDisposed::isDone);
+        String console = getConsoleText();
+        assertTrue("the console says that the session ended, not:\n" + console,
+                console.contains("Debug session ended."));
+        serverDefinition.mayCreateClient.complete(null);
+        waitForTheStop("the client which the debug process created meanwhile ends",
+                serverDefinition.clientDisposed::isDone);
+    }
+
     public void testDisposeFailureBeforeConnectCompletesTheSharedTerminationFuture() throws Exception {
         debug(true, true);
         PlatformTestUtil.waitWithEventsDispatching("the first client connects",
@@ -168,6 +231,26 @@ public class DAPStopEndsTheClientTest extends HeavyPlatformTestCase {
      *                         {@link StopTestServerDefinition#mayFinishConnecting}.
      */
     private void debug(boolean createClient, boolean finishConnecting) throws Exception {
+        var configuration = attachConfiguration(createClient, finishConnecting);
+        // the debug process creates and connects its client in the background, as it does outside tests
+        PlatformTestUtil.withSystemProperty("intellij.progress.task.ignoreHeadless", "true", () ->
+                ExecutionEnvironmentBuilder.create(getProject(), DefaultDebugExecutor.getDebugExecutorInstance(), configuration)
+                        .buildAndExecute());
+        waitForTheSession();
+    }
+
+    /**
+     * Returns a run configuration which attaches to a new {@link SilentDebugAdapterServer} with the client of a new
+     * {@link StopTestServerDefinition}.
+     *
+     * @param createClient     true to create the client of the session at once, and false to hold it back until the
+     *                         test completes {@link StopTestServerDefinition#mayCreateClient}.
+     * @param finishConnecting true to let the client finish connecting at once, and false to hold it back, once it
+     *                         has sent 'initialize', until the test completes
+     *                         {@link StopTestServerDefinition#mayFinishConnecting}.
+     */
+    private @NotNull DAPRunConfiguration attachConfiguration(boolean createClient, boolean finishConnecting)
+            throws Exception {
         server = new SilentDebugAdapterServer();
         serverDefinition = new StopTestServerDefinition();
         if (createClient) {
@@ -186,16 +269,20 @@ public class DAPStopEndsTheClientTest extends HeavyPlatformTestCase {
         configuration.setAttachPort(String.valueOf(server.getPort()));
         configuration.setAttachConfiguration("{}");
         configuration.setServerId(serverDefinition.getId());
-        // the debug process creates and connects its client in the background, as it does outside tests
-        PlatformTestUtil.withSystemProperty("intellij.progress.task.ignoreHeadless", "true", () ->
-                ExecutionEnvironmentBuilder.create(getProject(), DefaultDebugExecutor.getDebugExecutorInstance(), configuration)
-                        .buildAndExecute());
+        return configuration;
+    }
+
+    /**
+     * Waits for the debug session, and keeps what its console prints, also once IntelliJ disposes it (#2543).
+     */
+    private void waitForTheSession() {
         PlatformTestUtil.waitWithEventsDispatching("the debug session starts", () -> {
             // no session tab is selected in tests, so there is no current session
             var sessions = XDebuggerManager.getInstance(getProject()).getDebugSessions();
             session = sessions.length == 1 ? sessions[0] : null;
             return session != null;
         }, BOUND_SECONDS);
+        consoleText = DebugSessionConsoleText.keep(session, getTestRootDisposable());
     }
 
     private void waitForConsoleLine(@NotNull String line) {
@@ -249,15 +336,7 @@ public class DAPStopEndsTheClientTest extends HeavyPlatformTestCase {
     }
 
     private @NotNull String getConsoleText() {
-        var console = (ConsoleViewImpl) session.getConsoleView();
-        if (console == null) {
-            return "";
-        }
-        // The console's editor exists once its component does
-        console.getComponent();
-        console.flushDeferredText();
-        var editor = console.getEditor();
-        return editor != null ? editor.getDocument().getText() : "";
+        return consoleText != null ? consoleText.get() : "";
     }
 
     /**

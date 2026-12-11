@@ -11,7 +11,6 @@ import com.google.gson.Gson;
 import com.intellij.execution.RunManager;
 import com.intellij.execution.configurations.ConfigurationType;
 import com.intellij.execution.executors.DefaultDebugExecutor;
-import com.intellij.execution.impl.ConsoleViewImpl;
 import com.intellij.execution.runners.ExecutionEnvironmentBuilder;
 import com.intellij.openapi.application.PathManager;
 import com.intellij.testFramework.HeavyPlatformTestCase;
@@ -57,6 +56,8 @@ import java.util.stream.Stream;
  */
 public class DAPAdapterStopTest extends HeavyPlatformTestCase {
     private XDebugSession session;
+    // What the console of the session prints, also once IntelliJ disposed it as the session stopped (#2543)
+    private DebugSessionConsoleText consoleText;
     private Path trace;
 
     @Override
@@ -199,9 +200,11 @@ public class DAPAdapterStopTest extends HeavyPlatformTestCase {
             var started = Arrays.stream(XDebuggerManager.getInstance(getProject()).getDebugSessions())
                     .filter(listed -> !earlier.contains(listed))
                     .findFirst().orElse(null);
-            if (started != null) {
-                // Kept once it ended too, so that a failure shows its console
+            if (started != null && started != session) {
+                // Kept once it ended too, so that a failure shows its console. Found as the run starts it, before its
+                // debug adapter, which has yet to start, can end it
                 session = started;
+                consoleText = DebugSessionConsoleText.keep(started, getTestRootDisposable());
             }
             try {
                 return session != null && Files.readString(trace).contains("launch");
@@ -220,13 +223,7 @@ public class DAPAdapterStopTest extends HeavyPlatformTestCase {
     }
 
     private String console() {
-        var c = session != null ? (ConsoleViewImpl) session.getConsoleView() : null;
-        if (c == null) {
-            return "";
-        }
-        c.getComponent();
-        c.flushDeferredText();
-        return c.getEditor() != null ? c.getEditor().getDocument().getText() : "";
+        return consoleText != null ? consoleText.get() : "";
     }
 
     private static String quote(String s) {

@@ -14,7 +14,6 @@ import com.google.gson.Gson;
 import com.intellij.execution.RunManager;
 import com.intellij.execution.configurations.ConfigurationType;
 import com.intellij.execution.executors.DefaultDebugExecutor;
-import com.intellij.execution.impl.ConsoleViewImpl;
 import com.intellij.execution.runners.ExecutionEnvironmentBuilder;
 import com.intellij.notification.Notification;
 import com.intellij.notification.Notifications;
@@ -68,6 +67,8 @@ public class DAPAdapterExitsAtStartTest extends HeavyPlatformTestCase {
     private static final String DISCONNECTED = "Debug session ended.";
 
     private final AtomicReference<XDebugSession> session = new AtomicReference<>();
+    // What the console of the last session prints, also once IntelliJ disposed it as the session stopped (#2543)
+    private DebugSessionConsoleText consoleText;
     private final List<Notification> notifications = new CopyOnWriteArrayList<>();
 
     @Override
@@ -274,6 +275,9 @@ public class DAPAdapterExitsAtStartTest extends HeavyPlatformTestCase {
         PlatformTestUtil.withSystemProperty("intellij.progress.task.ignoreHeadless", "true", () ->
                 ExecutionEnvironmentBuilder.create(getProject(), DefaultDebugExecutor.getDebugExecutorInstance(), configuration)
                         .buildAndExecute());
+        // The run has started the session, which can stop only once the events of the EDT are dispatched
+        assertNotNull("the run starts its debug session", session.get());
+        consoleText = DebugSessionConsoleText.keep(session.get(), getTestRootDisposable());
     }
 
     /**
@@ -294,16 +298,7 @@ public class DAPAdapterExitsAtStartTest extends HeavyPlatformTestCase {
     }
 
     private @NotNull String getConsoleText() {
-        var debugSession = session.get();
-        var console = debugSession != null ? (ConsoleViewImpl) debugSession.getConsoleView() : null;
-        if (console == null) {
-            return "";
-        }
-        // The console's editor exists once its component does
-        console.getComponent();
-        console.flushDeferredText();
-        var editor = console.getEditor();
-        return editor != null ? editor.getDocument().getText() : "";
+        return consoleText != null ? consoleText.get() : "";
     }
 
     /**
