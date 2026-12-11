@@ -25,12 +25,13 @@ A DAP run configuration has, on one page, what belongs to one debug session, and
 ![DAP run configuration](./images/DAP_run_configuration.png)
 
 - `Debug adapter`: the debug adapter to debug with, with `Edit…` and `New…`, see [Debug adapter](#debug-adapter).
-- `Debug Mode`: `Launch` or `Attach`, see [Debug Mode](#debug-mode).
+- `Debug Mode`: `Launch` or `Attach`, with the `Address` and the `Port` of an attach under `Attach`, see
+  [Debug Mode](#debug-mode) and [Attach](#attach).
 - `Working directory` and `File`: where the debug adapter runs, and what it runs or debugs, see
   [Working directory and file](#working-directory-and-file).
-- `Use the launch configuration:` and `Use the launch DAP parameters (JSON)`, or those of the attach: the debug
-  configuration of the debug adapter which the run configuration uses, and the DAP parameters which the client sends,
-  see [Predefined configurations](#predefined-configurations) and [DAP parameters](#dap-parameters).
+- `Debug configuration:` and `DAP parameters (JSON)`: the debug configuration of the debug adapter which the run
+  configuration uses in its debug mode, and the DAP parameters which the client sends, see
+  [Predefined configurations](#predefined-configurations) and [DAP parameters](#dap-parameters).
 - `Command`: the command which starts the debug adapter, read only, when the run starts it, see
   [Debug adapter](#debug-adapter).
 - `Trace`: whether the console shows the DAP messages, see [DAP server traces](#dap-server-traces).
@@ -43,15 +44,15 @@ configuration which uses it, but one which has its own value of that setting (se
 ### Debug adapter
 
 `Debug adapter` lists the debug adapters of the [DAP settings](#dap-settings), the user-defined ones and those which
-plugins bring. Choosing one makes the run configuration use its first launch configuration and its first attach
-configuration, or LSP4IJ's default one for a mode it has none for, and take whether an attach starts it (see
-[Attach](#attach)). Choosing the one which the run configuration uses again, before you apply it, restores its debug
-mode, its debug configurations and whether an attach starts it, and after `Move them to a debug adapter of the settings`
-(see [Settings of its own](#settings-of-its-own)), its values of its own. The run configuration copies nothing else of
-the debug adapter: it uses the debug adapter as it is when it runs. It only remembers the name of the debug adapter,
-which it shows if the debug adapter goes missing, and the id of the [template](#templates) which the debug adapter was
-created from, which finds it in another IDE, or one created again in yours once it was removed (see
-[Shared run configurations](#shared-run-configurations)).
+plugins bring. Choosing one makes the run configuration use its first debug configuration of the debug mode, or
+LSP4IJ's default one when it has none for that mode, and take whether an attach starts it (see [Attach](#attach)).
+Choosing the one which the run configuration uses again, before you apply it, restores its debug mode, its debug
+configuration and whether an attach starts it, and its own DAP parameters, which a change of the debug mode dropped
+meanwhile, and after `Move them to a debug adapter of the settings` (see [Settings of its own](#settings-of-its-own)),
+its values of its own. The run configuration copies nothing else of the debug adapter: it uses the debug adapter as it
+is when it runs. It only remembers the name of the debug adapter, which it shows if the debug adapter goes missing,
+and the id of the [template](#templates) which the debug adapter was created from, which finds it in another IDE, or
+one created again in yours once it was removed (see [Shared run configurations](#shared-run-configurations)).
 
 - `Edit…` opens the chosen debug adapter in the settings. What you change there shows in the run configuration at
   once. It is disabled in the templates for new projects
@@ -63,17 +64,17 @@ created from, which finds it in another IDE, or one created again in yours once 
   ![Create a new debug adapter](./images/DAP_run_configuration_new.png)
 
 Choosing another debug adapter keeps the run configuration's own DAP parameters (see [DAP parameters](#dap-parameters)),
-with which the drop-down of the debug configurations stays disabled, and its own `Address` and `Port` of an attach (see
-[Attach](#attach)). Its own command, environment variables, wait, mappings, name, URL and installer (see
-[Settings of its own](#settings-of-its-own)), which were meant for the debug adapter it used before, are dropped when
-you apply the run configuration.
+with which the drop-down of the debug configurations stays disabled, unless the debug mode changes with it (see
+[Debug Mode](#debug-mode)), and its own `Address` and `Port` of an attach (see [Attach](#attach)). Its own command,
+environment variables, wait, mappings, name, URL and installer (see [Settings of its own](#settings-of-its-own)), which
+were meant for the debug adapter it used before, are dropped when you apply the run configuration.
 
 A run configuration created from a file, with `Current File` in the run widget or `Debug` in the editor's context menu,
-uses the debug adapter whose [mappings](#mappings-tab) match the file, with its first launch and attach configurations,
-as when you choose it in `Debug adapter`, but always in the `Launch` debug mode, even for a debug adapter which has
-attach configurations only. This is when no saved DAP run configuration matches the file: when one whose `File` is that
-file, and whose mappings, or those of its debug adapter, match it, is saved, `Debug` uses a copy of it, with its debug
-adapter, its debug configurations and its debug mode, which can be `Attach`. `Debug` in the editor's context menu also
+uses the debug adapter whose [mappings](#mappings-tab) match the file, with its first launch configuration, as when you
+choose it in `Debug adapter`, but always in the `Launch` debug mode, even for a debug adapter which has attach
+configurations only. This is when no saved DAP run configuration matches the file: when one whose `File` is that file,
+and whose mappings, or those of its debug adapter, match it, is saved, `Debug` uses a copy of it, with its debug
+adapter, its debug configuration and its debug mode, which can be `Attach`. `Debug` in the editor's context menu also
 reuses a saved one without a `File`, which debugs the file of the editor, but not one which stores another file.
 
 A run configuration without a debug adapter doesn't run: its check says `No debug adapter is chosen`. Neither does one
@@ -188,7 +189,9 @@ A copy without environment variables gets those of its debug adapter: `Debug` fr
 them, so that a copy most likely has none only because they weren't copied. A copy without a wait, which `Debug` from a
 file did copy, ran without one: it has none, rather than the wait of its debug adapter. Its mappings are its own and
 those of its debug adapter together, as a run used both. A copy whose only own value is its debug adapter is converted
-too.
+too. An earlier LSP4IJ stored a launch and an attach configuration, and DAP parameters of each: a converted run
+configuration keeps those of its debug mode, which a run sent, and only these are compared (see
+[Debug Mode](#debug-mode)).
 
 - A copy whose command, environment variables, wait and mappings equal those of its user-defined debug adapter is
   dropped: the run configuration uses the debug adapter of the settings, whose changes now reach it. A name, a URL or an
@@ -208,13 +211,13 @@ too.
 - A run configuration without a debug adapter, or whose user-defined debug adapter was removed, which runs with a
   command of its own, uses a debug adapter of the settings with its values: an equal one, or else one made from its
   values, named after its own name of the debug adapter, or else after the run configuration, with its DAP parameters
-  as the debug configurations. An equal one has no installer, and the one made from its values gets none: a run
-  without a debug adapter never ran the installer of its copy, which the run configuration keeps, unused. If that
-  installer has the id of a template of LSP4IJ, or the one which its installer had before LSP4IJ 0.30.3, the debug
-  adapter made from its values remembers that [template](#templates). This is so also when a debug adapter created
-  since from the same template, or with the same name, stands in for the removed one as the run configuration runs
-  (see [Shared run configurations](#shared-run-configurations)): the conversion takes the debug adapter of the id of
-  the run configuration only, and uses that other one only if it is an equal one.
+  of its debug mode as its debug configuration. An equal one has no installer, and the one made from its values gets
+  none: a run without a debug adapter never ran the installer of its copy, which the run configuration keeps, unused.
+  If that installer has the id of a template of LSP4IJ, or the one which its installer had before LSP4IJ 0.30.3, the
+  debug adapter made from its values remembers that [template](#templates). This is so also when a debug adapter
+  created since from the same template, or with the same name, stands in for the removed one as the run configuration
+  runs (see [Shared run configurations](#shared-run-configurations)): the conversion takes the debug adapter of the id
+  of the run configuration only, and uses that other one only if it is an equal one.
 - The debug adapter which a run configuration then uses gets the exception breakpoints which you chose in its debug
   sessions, unless it has some already.
 - Its own DAP parameters, address and port of an attach which equal those of the debug adapter which it then uses are
@@ -241,7 +244,10 @@ These run configurations are left as they are, with their [settings of their own
   by its template or its name (see [Shared run configurations](#shared-run-configurations)). Its editor says so, and
   `Move them to a debug adapter of the settings` converts it (see [Settings of its own](#settings-of-its-own)): once you
   apply the run configuration, the file refers to a debug adapter of your settings. Until then, it runs as before,
-  without a wait when it has none of its own, and with the environment variables of its debug adapter when it has none;
+  without a wait when it has none of its own, and with the environment variables of its debug adapter when it has none,
+  and it keeps the debug configurations of both debug modes while you don't change its debug mode or its debug adapter,
+  or click `Use the debug adapter's settings`: once you apply it after any of these, it keeps the debug configuration
+  and the own DAP parameters of its debug mode only;
 - one whose debug adapter a plugin brings: a plugin sets its own values on purpose. Values which an earlier LSP4IJ
   stored in it, as the name of the debug adapter, stay too (see [Settings of its own](#settings-of-its-own)), and its
   own mappings still add to those of the debug adapter;
@@ -295,28 +301,45 @@ version of `node`, are the ones that run.
 #### Debug Mode
 
 `Debug Mode` chooses the request that starts the debug session: `Launch`, for the debug adapter to start the program,
-or `Attach`, for it to attach to a program which runs already. The page shows the fields of the chosen mode only, and
-the run configuration keeps the debug configurations of both modes, so that switching back and forth loses neither.
+or `Attach`, for it to attach to a program which runs already. Both are one form, as the `Transport` of a language
+server: under `Attach` are what only an attach has, its `Address`, its `Port` on the line below, and below them
+`Start the debug adapter, and send it the attach request` (see [Attach](#attach)). They are disabled for `Launch`,
+rather than hidden, so that they don't move when you switch: only the comment under the check box, which says what an
+attach does, shows for `Attach` only. Below them, `Debug configuration:` and `DAP parameters (JSON)` are those of the
+selected debug mode.
+
+A run configuration stores one debug configuration, of its debug mode, and its own DAP parameters once, as a language
+server stores one command. Switching the debug mode uses the first debug configuration of the new debug mode, as a new
+run configuration does, without the run configuration's own DAP parameters (see [DAP parameters](#dap-parameters)),
+which were meant for the other debug mode: a launch and an attach take different ones. Switching back before you apply
+the run configuration brings back the debug configuration and the own DAP parameters which you had in that debug mode,
+so that switching doesn't lose what you edited. Once you apply it, it stores those of its debug mode only.
 
 Choosing a debug adapter which has [predefined configurations](#predefined-configurations) for one debug mode only
-selects that mode: `Attach` for one with attach configurations only, `Launch` for one with launch configurations only.
-With both, or none, the debug mode stays as it is.
+selects that mode, as switching does: `Attach` for one with attach configurations only, `Launch` for one with launch
+configurations only. With both, or none, the debug mode stays as it is.
+
+A run configuration of an earlier LSP4IJ stored a launch and an attach configuration, and DAP parameters of each: it
+keeps those of its debug mode, which a run sends, as it did, and drops the others once you change its debug mode or
+its debug adapter, or once it is [converted](#run-configurations-of-an-earlier-lsp4ij). Saved without such a change,
+as one in a shared file which others use with an earlier LSP4IJ, it is stored as it was.
 
 #### Launch
 
 In the `Launch` debug mode, the client starts the `Command` of the [Server tab](#server-tab) of the debug adapter,
 connects to the debug adapter over its standard input and output, over a socket on the port of its `${port}` (see
 [LSP4IJ placeholders](#lsp4ij-placeholders)), or at the address and the port that its `Log pattern before proceeding`
-finds, as for Go Delve, and sends the JSON of `Use the launch DAP parameters (JSON)` as a `launch` request. That JSON is
+finds, as for Go Delve, and sends the JSON of `DAP parameters (JSON)` as a `launch` request. That JSON is
 what the debug adapter documents as its launch configuration, as the `launch.json` of
 VS Code has it: LSP4IJ replaces its [IntelliJ macros](#intellij-macro-expansion) and its
 [LSP4IJ placeholders](#lsp4ij-placeholders), such as `${file}`, and sends the rest as it is.
 
 #### Predefined configurations
 
-`Use the launch configuration:` and `Use the attach configuration:` list the predefined debug configurations of the
-debug adapter, for the `Launch` and the `Attach` debug mode. The run configuration uses the one which you choose, and
-shows its DAP parameters below it (see [DAP parameters](#dap-parameters)).
+`Debug configuration:` lists the predefined debug configurations of the debug adapter for the selected debug mode, its
+launch configurations for `Launch`, and its attach configurations for `Attach`. The run configuration uses the one
+which you choose, and shows its DAP parameters below it (see [DAP parameters](#dap-parameters)), unless it has DAP
+parameters of its own, as its tooltip says.
 
 They come from the [template](#templates) of the debug adapter: the files next to its `template.json` whose names start
 with `launch.` or `attach.`, such as `launch.json` or `attach.tcp.json`
@@ -341,31 +364,32 @@ one, or to give the run configuration its own DAP parameters with `Edit DAP para
 
 #### DAP parameters
 
-`Use the launch DAP parameters (JSON)` and `Use the attach DAP parameters (JSON)` show, read only, the DAP parameters of
-the debug configuration which the run configuration uses, with `${file}` and `${workspaceFolder}` filled in from the
-`File` and the `Working directory`, as the run fills them (see [LSP4IJ placeholders](#lsp4ij-placeholders)). Without a
-`File`, `${file}` stays as it is: the run takes the file of the selected editor. The field is as high as its JSON, up to
-15 lines: longer DAP parameters scroll in the field, which follows the caret.
+`DAP parameters (JSON)` shows, read only, the DAP parameters of the debug configuration which the run configuration
+uses, with `${file}` and `${workspaceFolder}` filled in from the `File` and the `Working directory`, as the run fills
+them (see [LSP4IJ placeholders](#lsp4ij-placeholders)). Without a `File`, `${file}` stays as it is: the run takes the
+file of the selected editor. The field is as high as its JSON, up to 15 lines: longer DAP parameters scroll in the
+field, which follows the caret.
 
 `Edit DAP parameters` gives the run configuration its own copy of these DAP parameters, as the debug configuration has
 them, with `${file}` and `${workspaceFolder}`, to edit, as to add an argument of the program or the `port` of an
-attach. The run configuration then sends its own copy, and the drop-down of the debug configurations is disabled.
-`Reset to the debug configuration` removes the copy: the run configuration uses the debug configuration again.
+attach. The run configuration then sends its own copy, and `Debug configuration:` is disabled.
+`Reset to the debug configuration` removes the copy: the run configuration uses the debug configuration again. The copy
+belongs to the debug mode: the run configuration stores the one of its debug mode only (see [Debug Mode](#debug-mode)).
 
 ![Own DAP parameters](./images/DAP_run_configuration_own_parameters.png)
 
 #### Attach
 
-In the `Attach` debug mode, the client sends the JSON of `Use the attach DAP parameters (JSON)` as an `attach` request.
-By default, it starts no process: it connects to a DAP server which already runs, at the `Address` and the `Port` of the
-`Attach` debug mode, as one that `dlv dap --listen` starts, or the debuggee of debugpy.
+In the `Attach` debug mode, the client sends the JSON of `DAP parameters (JSON)` as an `attach` request. By default, it
+starts no process: it connects to a DAP server which already runs, at the `Address` and the `Port` under `Attach`, as
+one that `dlv dap --listen` starts, or the debuggee of debugpy. Both are disabled for `Launch`.
 
 The `Address` and the `Port` take the address or the port itself, as `localhost` or `5678`, or a reference to a value of
-`Use the attach DAP parameters (JSON)`: `$` and its key, with `.` for a value of a nested object, as `$port` or
+the `DAP parameters (JSON)` of the attach: `$` and its key, with `.` for a value of a nested object, as `$port` or
 `$connect.host`, or the same in braces, as `${port}` or `${connect.host}`. A reference keeps the field and the JSON the
 same, as for debugpy, whose `connect.host` and `connect.port` are the address of the debug adapter itself. The value of
-a reference is shown next to its field, and `?` when the JSON has no such value. The tooltip of each field says this
-too.
+a reference is shown next to its field, for an attach, and `?` when the JSON has no such value. The tooltip of each
+field says this too.
 
 An empty `Address` or `Port` takes the one of the debug adapter, which the [Configuration tab](#configuration-tab) of
 its settings has, as its template gives it, as `$connect.host` and `$connect.port` for Python - Debugpy: the empty
@@ -375,7 +399,8 @@ A run configuration of an earlier LSP4IJ which isn't converted yet (see
 `localhost`, as it did, and not to the address of its debug adapter: its empty `Address` shows `localhost`.
 
 Some debug adapters attach to the program themselves, and talk DAP only over their standard input and output, as GDB,
-edb, netcoredbg and perl-dap do. For these, check `Start the debug adapter, and send it the attach request` in the `Attach` debug mode: the
+edb, netcoredbg and perl-dap do. For these, check `Start the debug adapter, and send it the attach request` under
+`Attach`: the
 attach then starts the `Command` of the `Server` tab of the debug adapter, connects to it as a launch does, and sends it
 the attach request, with what the debug adapter attaches to, such as a process id or a node. The `Address` and the
 `Port` don't apply then. Stopping the session ends the debug adapter's process. For an adapter process started by
@@ -499,7 +524,7 @@ The `Trace` of this tab isn't kept: each run configuration has its own `Trace` (
 [DAP server traces](#dap-server-traces)).
 
 The client connects to the DAP server with a socket when it knows a port: the port of `${port}` in the command, the one
-which the log pattern finds in the output of the DAP server, or, to attach, the `Port` of the `Attach` debug mode of the
+which the log pattern finds in the output of the DAP server, or, to attach, the `Port` under `Attach` of the
 run configuration, or else of the debug adapter. Otherwise it talks to the DAP server over the standard input and output
 of its process. An attach that starts the DAP server (see [Attach](#attach)) connects to it as a launch does.
 
@@ -541,16 +566,19 @@ A file matches when one of the mappings applies to it. There are three kinds of 
 
 ### Configuration tab
 
-The `Configuration` tab shows the debug configurations of the debug adapter, which its [template](#templates) gives,
-and has the attach settings of the debug adapter: the `Address` and the `Port` which an attach connects to, which a run
-configuration uses while its own are empty, and `Start the debug adapter, and send it the attach request`, which a run
-configuration takes when you choose the debug adapter (see [Attach](#attach)).
+The `Configuration` tab has the form of a run configuration (see [Debug Mode](#debug-mode)): `Debug configuration:`
+shows the debug configurations of the debug adapter for the selected debug mode, which its [template](#templates)
+gives, with the DAP parameters of the one which you choose, and the lines under `Attach` have the attach settings of
+the debug adapter: the `Address` and the `Port` which an attach connects to, which a run configuration uses while its
+own are empty, and `Start the debug adapter, and send it the attach request`, which a run configuration takes when you
+choose the debug adapter (see [Attach](#attach)).
 
 ![DAP settings/Configuration](./images/DAP_settings_configuration.png)
 
 Its `Working directory`, `File` and `Debug Mode`, and the DAP parameters which you change there, aren't kept: they
 belong to a run configuration, which can have its own DAP parameters with `Edit DAP parameters` (see
-[DAP parameters](#dap-parameters)).
+[DAP parameters](#dap-parameters)). While the page is open, switching the debug mode and back brings back the debug
+configuration and the DAP parameters which you had in that debug mode.
 
 ### Installer tab
 
@@ -1225,11 +1253,10 @@ files, of which only `template.json` is required:
 - `installer.json`: the [installer](../Installer.md) of the DAP server.
 - each file whose name starts with `launch.` or `attach.`, such as `launch.json` or `attach.tcp.json`: a launch or an
   attach configuration, with its DAP parameters, named by its `name`. A run configuration offers them in
-  `Use the launch configuration:` and `Use the attach configuration:`, and uses the first launch and the first attach
-  configuration when you choose the debug adapter (see [Predefined configurations](#predefined-configurations)), and
-  the `Attach` debug mode for a template with attach configurations only (see [Debug Mode](#debug-mode)). The
-  `Configuration` tab of the debug adapter in the settings shows them too, and selects the `Attach` debug mode for such
-  a template as well.
+  `Debug configuration:`, those of its debug mode, and uses the first one of its debug mode when you choose the debug
+  adapter (see [Predefined configurations](#predefined-configurations)), and the `Attach` debug mode for a template with
+  attach configurations only (see [Debug Mode](#debug-mode)). The `Configuration` tab of the debug adapter in the
+  settings shows them too, and selects the `Attach` debug mode for such a template as well.
 
 The [Go Delve template](https://github.com/redhat-developer/lsp4ij/tree/main/src/main/resources/templates/dap/go-delve)
 has these fields in its `template.json`:
