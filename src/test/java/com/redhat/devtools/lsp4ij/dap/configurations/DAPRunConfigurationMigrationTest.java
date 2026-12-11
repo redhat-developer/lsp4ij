@@ -1220,6 +1220,49 @@ public class DAPRunConfigurationMigrationTest extends BasePlatformTestCase {
         }
     }
 
+    public void testTheOwnExceptionFiltersOfARunConfigurationWithoutADebugAdapterGoToItsNewDebugAdapter() {
+        // Its own, which it took when it was read, or which its sessions chose since (#2603), and not those which the
+        // settings keep under its name, which a run configuration of the same name in another project chose since
+        var filterSettings = UserDefinedDebugAdapterServerSettings.getInstance();
+        var underItsName = new UserDefinedDebugAdapterServerSettings.FilterItemSettings();
+        var caught = new ExceptionBreakpointsFilter();
+        caught.setFilter("caught");
+        underItsName.setExceptionBreakpointsFilters(List.of(caught));
+        filterSettings.setFilterSettings("own-filters.js", underItsName);
+        String debugAdapterId = null;
+        try {
+            var settings = createSettings("own-filters.js");
+            var configuration = configuration(settings);
+            configuration.setCommand(OTHER_COMMAND);
+            var own = new UserDefinedDebugAdapterServerSettings.FilterItemSettings();
+            // Without a label, as a DAP server which gives none stores it: its copy has none either
+            var uncaught = new ExceptionBreakpointsFilter();
+            uncaught.setFilter("uncaught");
+            uncaught.setDefault_(true);
+            own.setExceptionBreakpointsFilters(new ArrayList<>(List.of(uncaught)));
+            own.setExceptionBreakpointsFilterConditions(new TreeMap<>(Map.of("uncaught", "error.code == 42")));
+            configuration.getOptions().setExceptionFilters(own);
+
+            var debugAdapter = assertOneCreated(migrate(settings), "own-filters.js", "own-filters.js");
+            debugAdapterId = debugAdapter.getId();
+
+            var copied = filterSettings.getFilterSettings(debugAdapterId);
+            assertNotNull("the sessions of the debug adapter find the filters", copied);
+            assertEquals(List.of("uncaught"), copied.getExceptionBreakpointsFilters().stream()
+                    .map(ExceptionBreakpointsFilter::getFilter).toList());
+            assertEquals(Map.of("uncaught", "error.code == 42"), copied.getExceptionBreakpointsFilterConditions());
+            assertNotSame("a copy", uncaught, copied.getExceptionBreakpointsFilters().iterator().next());
+            assertSame("the run configuration keeps its own, which its sessions use without a debug adapter", own,
+                    configuration.getOptions().getExceptionFilters());
+            assertSame(underItsName, filterSettings.getFilterSettings("own-filters.js"));
+        } finally {
+            filterSettings.removeSettings("own-filters.js");
+            if (debugAdapterId != null) {
+                filterSettings.removeSettings(debugAdapterId);
+            }
+        }
+    }
+
     public void testTheExceptionFiltersOfItsDebugAdapterGoToTheOneWhichARunConfigurationNowUses() {
         // Stored under the id of the debug adapter of the test, which the debug sessions of its run configurations have
         var filterSettings = UserDefinedDebugAdapterServerSettings.getInstance();

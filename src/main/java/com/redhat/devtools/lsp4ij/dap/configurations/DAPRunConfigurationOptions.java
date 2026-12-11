@@ -29,6 +29,8 @@ import com.redhat.devtools.lsp4ij.dap.configurations.options.FileOptionConfigura
 import com.redhat.devtools.lsp4ij.dap.configurations.options.WorkingDirectoryConfigurable;
 import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
+import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSettings;
+import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSettings.FilterItemSettings;
 import com.redhat.devtools.lsp4ij.installation.CommandLineUpdater;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
@@ -213,6 +215,12 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
     // Installer settings
     private final StoredProperty<String> installerConfiguration = string(null)
             .provideDelegate(this, "installerConfiguration");
+
+    // The exception breakpoint filters which the debug sessions of the run configuration chose without a debug adapter,
+    // with their conditions: not a setting of a debug adapter, whose own filters the settings of the IDE keep (#2603)
+    private final StoredProperty<FilterItemSettings> exceptionFilters =
+            this.<FilterItemSettings>property(null, filters -> filters == null)
+                    .provideDelegate(this, "exceptionFilters");
 
     private static final int COPIES_DEBUG_ADAPTER = 0;
 
@@ -1116,6 +1124,80 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
         return extractor;
     }
 
+    // Exception breakpoints
+
+    /**
+     * Returns the exception breakpoint filters which the debug sessions of the run configuration chose while it had no
+     * debug adapter, with their conditions, as they are stored, for the serializer. Without a debug adapter, its debug
+     * sessions keep them in the run configuration, with which they are shared, copied, renamed and deleted (#2603);
+     * with one, the settings of the IDE keep them under the id of the debug adapter, for all its run configurations.
+     *
+     * @return the exception breakpoint filters, or null if the run configuration has none.
+     */
+    @ApiStatus.Internal
+    public @Nullable FilterItemSettings getExceptionFilters() {
+        return exceptionFilters.getValue(this);
+    }
+
+    /**
+     * Sets the exception breakpoint filters of the run configuration, for the serializer: see
+     * {@link #getExceptionFilters()}.
+     *
+     * @param exceptionFilters the exception breakpoint filters, or null for none.
+     */
+    @ApiStatus.Internal
+    public void setExceptionFilters(@Nullable FilterItemSettings exceptionFilters) {
+        this.exceptionFilters.setValue(this, exceptionFilters);
+    }
+
+    /**
+     * Returns the exception breakpoint filters of the run configuration (see {@link #getExceptionFilters()}), which
+     * it gets, without any, when a debug session asks for them first. The Exception Breakpoints tab of the session
+     * changes them in place, and the run configuration writes them when the project is saved.
+     *
+     * @return the exception breakpoint filters of the run configuration.
+     */
+    @ApiStatus.Internal
+    public @NotNull FilterItemSettings getOrCreateExceptionFilters() {
+        var filters = exceptionFilters.getValue(this);
+        if (filters == null) {
+            filters = new FilterItemSettings();
+            exceptionFilters.setValue(this, filters);
+        }
+        return filters;
+    }
+
+    /**
+     * Gives the run configuration, when it has none, a copy of the exception breakpoint filters which the settings of
+     * the IDE keep under the given id: its name, under which an LSP4IJ before 0.31.0 kept those of its debug sessions
+     * without a debug adapter. The settings keep them: a run configuration of the same name in another project may use
+     * them too.
+     *
+     * @param descriptorId the id under which the settings keep the filters.
+     */
+    @ApiStatus.Internal
+    public void takeExceptionFiltersOf(@NotNull String descriptorId) {
+        if (exceptionFilters.getValue(this) != null) {
+            return;
+        }
+        var filters = UserDefinedDebugAdapterServerSettings.getInstance().getFilterSettings(descriptorId);
+        if (filters != null) {
+            exceptionFilters.setValue(this, filters.copy());
+        }
+    }
+
+    /**
+     * Makes the exception breakpoint filters of the run configuration a copy of their own: the platform copies the
+     * options of a run configuration, as for a copy of it, with a reference to the same filters, which a debug session
+     * changes in place.
+     */
+    void unshareExceptionFilters() {
+        var filters = exceptionFilters.getValue(this);
+        if (filters != null) {
+            exceptionFilters.setValue(this, filters.copy());
+        }
+    }
+
     // Own values
 
     /**
@@ -1230,8 +1312,8 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
 
     /**
      * Copies the stored values of these options into the given ones, as they are stored: the references to the debug
-     * adapter and to its debug configurations, and the own values, which stay own values, without the values that they
-     * refer to.
+     * adapter and to its debug configurations, the own values, which stay own values, without the values that they
+     * refer to, and a copy of the exception breakpoint filters.
      *
      * @param target the options to copy into.
      */
@@ -1270,6 +1352,10 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
 
         // Installer
         target.installerConfiguration.setValue(installerConfiguration);
+
+        // The exception breakpoint filters, as a copy, which the two run configurations don't share
+        FilterItemSettings filters = exceptionFilters.getValue(this);
+        target.exceptionFilters.setValue(target, filters != null ? filters.copy() : null);
 
         target.referenceFormat.setValue(referenceFormat);
     }

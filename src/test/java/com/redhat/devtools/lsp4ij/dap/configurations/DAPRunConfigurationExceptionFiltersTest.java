@@ -1,0 +1,305 @@
+/*******************************************************************************
+ * Copyright (c) 2026 Red Hat, Inc.
+ * Distributed under license by Red Hat, Inc. All rights reserved.
+ * This program is made available under the terms of the
+ * Eclipse Public License v2.0 which accompanies this distribution,
+ * and is available at https://www.eclipse.org/legal/epl-v20.html
+ *
+ * Contributors:
+ * Red Hat, Inc. - initial API and implementation
+ ******************************************************************************/
+package com.redhat.devtools.lsp4ij.dap.configurations;
+
+import com.intellij.execution.executors.DefaultDebugExecutor;
+import com.intellij.execution.runners.ExecutionEnvironmentBuilder;
+import com.intellij.openapi.util.Disposer;
+import com.intellij.openapi.util.JDOMUtil;
+import com.intellij.testFramework.fixtures.BasePlatformTestCase;
+import com.intellij.ui.table.TableView;
+import com.intellij.util.ui.UIUtil;
+import com.intellij.xdebugger.XDebugSession;
+import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager;
+import com.redhat.devtools.lsp4ij.dap.breakpoints.DAPExceptionBreakpointsPanel;
+import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
+import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSettings;
+import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSettings.FilterItemSettings;
+import org.eclipse.lsp4j.debug.ExceptionBreakpointsFilter;
+import org.jdom.Element;
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
+
+import java.io.InputStream;
+import java.lang.reflect.Proxy;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.UUID;
+import java.util.stream.Collectors;
+
+/**
+ * The exception breakpoint filters which the debug sessions of a DAP run configuration without a debug adapter choose,
+ * with their conditions, are kept in the run configuration, with which they are shared, copied, renamed and deleted,
+ * and not under its name, the id of the descriptor of its sessions, in the settings of the IDE. Those which an LSP4IJ
+ * before 0.31.0 kept under its name move into it when it is read. A run configuration with a debug adapter keeps them
+ * under the id of its debug adapter, for all its run configurations, as before (#2603).
+ */
+public class DAPRunConfigurationExceptionFiltersTest extends BasePlatformTestCase {
+
+    private static final String NAME = "exception-filters.js";
+    private static final String OTHER_NAME = "other-exception-filters.js";
+    private static final String FIXTURE = "/dap/run-configuration-0.30.3.xml";
+
+    private UserDefinedDebugAdapterServerDefinition debugAdapter;
+
+    @Override
+    protected void tearDown() throws Exception {
+        try {
+            // The settings are the application's, which the next tests share
+            var settings = UserDefinedDebugAdapterServerSettings.getInstance();
+            settings.removeSettings(NAME);
+            settings.removeSettings(OTHER_NAME);
+            if (debugAdapter != null) {
+                DebugAdapterManager.getInstance().removeDebugAdapterServer(debugAdapter);
+            }
+        } catch (Throwable e) {
+            addSuppressedException(e);
+        } finally {
+            super.tearDown();
+        }
+    }
+
+    public void testTheFiltersWhichItsSessionsChooseAreStoredInTheRunConfiguration() throws Exception {
+        var configuration = createConfiguration(NAME);
+        var panel = exceptionBreakpointsOfASession(configuration);
+        // As the DAP server gives them when it is initialized, and as the user then chooses them
+        panel.refresh(filters());
+        setEnabled(panel, "uncaught", true);
+        setEnabled(panel, "caught", false);
+        panel.setCondition("uncaught", "IllegalArgument");
+
+        var stored = configuration.getOptions().getExceptionFilters();
+        assertNotNull("the run configuration has them", stored);
+        assertEquals(Map.of("uncaught", true, "caught", false), enabled(stored));
+        assertEquals(Map.of("uncaught", "IllegalArgument"), stored.getExceptionBreakpointsFilterConditions());
+        assertNull("the settings of the IDE keep none under its name",
+                UserDefinedDebugAdapterServerSettings.getInstance().getFilterSettings(NAME));
+
+        // The next session of the run configuration finds them, over the defaults of the DAP server
+        var next = exceptionBreakpointsOfASession(configuration);
+        assertEquals("IllegalArgument", next.getCondition("uncaught"));
+        assertEquals(List.of("uncaught"), next.refresh(filters()).stream().map(ExceptionBreakpointsFilter::getFilter)
+                .toList());
+
+        // They are written with the run configuration, and read with it
+        var element = new Element("configuration");
+        configuration.writeExternal(element);
+        String written = JDOMUtil.write(element);
+        assertTrue("they are written: " + written, written.contains("<option name=\"exceptionFilters\">")
+                && written.contains("IllegalArgument"));
+        var read = read(NAME, element).getOptions().getExceptionFilters();
+        assertNotNull("they are read", read);
+        assertEquals(enabled(stored), enabled(read));
+        assertEquals(stored.getExceptionBreakpointsFilterConditions(), read.getExceptionBreakpointsFilterConditions());
+
+        // They aren't a setting of a debug adapter, which the editor removes when another debug adapter is chosen
+        configuration.clearOwnDebugAdapterFields();
+        assertSame(stored, configuration.getOptions().getExceptionFilters());
+    }
+
+    public void testARenamedRunConfigurationKeepsThem() throws Exception {
+        var configuration = createConfiguration(NAME);
+        exceptionBreakpointsOfASession(configuration).setCondition("uncaught", "IllegalArgument");
+
+        configuration.setName(OTHER_NAME);
+
+        assertEquals("IllegalArgument", exceptionBreakpointsOfASession(configuration).getCondition("uncaught"));
+        var settings = UserDefinedDebugAdapterServerSettings.getInstance();
+        assertNull(settings.getFilterSettings(NAME));
+        assertNull(settings.getFilterSettings(OTHER_NAME));
+    }
+
+    public void testACopyOfTheRunConfigurationHasThemAsItsOwn() throws Exception {
+        var configuration = createConfiguration(NAME);
+        var panel = exceptionBreakpointsOfASession(configuration);
+        panel.refresh(filters());
+        panel.setCondition("uncaught", "IllegalArgument");
+
+        // As Copy Configuration copies it, and as a run configuration is made from a file which another one debugs
+        var clone = (DAPRunConfiguration) configuration.clone();
+        clone.setName(OTHER_NAME);
+        var copy = createConfiguration(OTHER_NAME);
+        configuration.copyTo(copy);
+
+        for (var copied : List.of(clone, copy)) {
+            var copiedPanel = exceptionBreakpointsOfASession(copied);
+            assertEquals("IllegalArgument", copiedPanel.getCondition("uncaught"));
+            assertEquals(enabled(configuration.getOptions().getExceptionFilters()),
+                    enabled(copied.getOptions().getExceptionFilters()));
+            // A session of the copy changes its own only
+            copiedPanel.setCondition("uncaught", "OutOfBounds");
+            setEnabled(copiedPanel, "caught", false);
+            assertEquals("IllegalArgument", exceptionBreakpointsOfASession(configuration).getCondition("uncaught"));
+            assertEquals(Map.of("uncaught", false, "caught", true),
+                    enabled(configuration.getOptions().getExceptionFilters()));
+        }
+    }
+
+    public void testTheFiltersWhichTheSettingsKeepUnderItsNameMoveIntoItWhenItIsRead() throws Exception {
+        var settings = UserDefinedDebugAdapterServerSettings.getInstance();
+        var underItsName = filterSettings("uncaught", "IllegalArgument");
+        settings.setFilterSettings(NAME, underItsName);
+
+        // As an LSP4IJ before 0.31.0 stored it, with a copy of a debug adapter which isn't in the settings: it runs
+        // with its own command, without a debug adapter
+        var configuration = read(NAME, fixture());
+
+        var taken = configuration.getOptions().getExceptionFilters();
+        assertNotNull("the run configuration has them", taken);
+        assertNotSame("a copy", underItsName, taken);
+        assertNotSame("which shares no filter", underItsName.getExceptionBreakpointsFilters().iterator().next(),
+                taken.getExceptionBreakpointsFilters().iterator().next());
+        assertEquals(Map.of("uncaught", true), enabled(taken));
+        assertEquals("IllegalArgument", exceptionBreakpointsOfASession(configuration).getCondition("uncaught"));
+        assertSame("the settings keep them, for a run configuration of the same name in another project",
+                underItsName, settings.getFilterSettings(NAME));
+        assertTrue("it is still a copy of its debug adapter, which the migration converts",
+                configuration.getOptions().isCopyOfDebugAdapter());
+
+        // A run configuration which has its own ones keeps them when it is read again
+        underItsName.setExceptionBreakpointsFilterConditions(new TreeMap<>(Map.of("uncaught", "OutOfBounds")));
+        var element = new Element("configuration");
+        configuration.writeExternal(element);
+        assertEquals("IllegalArgument", read(NAME, element).getOptions().getExceptionFilters()
+                .getExceptionBreakpointsFilterConditions().get("uncaught"));
+
+        // A run configuration with a debug adapter doesn't take them: its sessions use those of its debug adapter
+        addDebugAdapter();
+        var withDebugAdapter = createConfiguration(NAME);
+        withDebugAdapter.setServerId(debugAdapter.getId());
+        var stored = new Element("configuration");
+        withDebugAdapter.writeExternal(stored);
+        assertNull(read(NAME, stored).getOptions().getExceptionFilters());
+    }
+
+    public void testARunConfigurationWithADebugAdapterKeepsThemUnderTheIdOfItsDebugAdapter() throws Exception {
+        addDebugAdapter();
+        var configuration = createConfiguration(NAME);
+        configuration.setServerId(debugAdapter.getId());
+
+        exceptionBreakpointsOfASession(configuration).setCondition("uncaught", "IllegalArgument");
+
+        var settings = UserDefinedDebugAdapterServerSettings.getInstance();
+        var underItsId = settings.getFilterSettings(debugAdapter.getId());
+        assertNotNull("the settings keep them under the id of the debug adapter", underItsId);
+        assertEquals(Map.of("uncaught", "IllegalArgument"), underItsId.getExceptionBreakpointsFilterConditions());
+        assertNull("the run configuration keeps none", configuration.getOptions().getExceptionFilters());
+        assertNull(settings.getFilterSettings(NAME));
+        // The sessions of another run configuration of the debug adapter find them
+        var other = createConfiguration(OTHER_NAME);
+        other.setServerId(debugAdapter.getId());
+        assertEquals("IllegalArgument", exceptionBreakpointsOfASession(other).getCondition("uncaught"));
+    }
+
+    /**
+     * Returns the Exception Breakpoints tab of a debug session of the given run configuration, with the descriptor
+     * which its run creates, without a debug adapter which runs.
+     */
+    private @NotNull DAPExceptionBreakpointsPanel exceptionBreakpointsOfASession(
+            @NotNull DAPRunConfiguration configuration) throws Exception {
+        var executor = DefaultDebugExecutor.getDebugExecutorInstance();
+        var environment = ExecutionEnvironmentBuilder.create(getProject(), executor, configuration).build();
+        var state = (DAPCommandLineState) configuration.getState(executor, environment);
+        assertNotNull(state);
+        var session = (XDebugSession) Proxy.newProxyInstance(XDebugSession.class.getClassLoader(),
+                new Class<?>[]{XDebugSession.class}, (proxy, method, args) -> null);
+        var handler = state.getServerDescriptor().createBreakpointHandler(session, getProject());
+        Disposer.register(getTestRootDisposable(), handler);
+        return handler.getExceptionBreakpointsPanel();
+    }
+
+    /**
+     * Checks or unchecks the given filter in the table of the given Exception Breakpoints tab, as the user does.
+     */
+    private static void setEnabled(@NotNull DAPExceptionBreakpointsPanel panel, @NotNull String filter,
+                                   boolean enabled) {
+        TableView<?> table = UIUtil.findComponentOfType(panel, TableView.class);
+        assertNotNull(table);
+        var model = table.getListTableModel();
+        for (int row = 0; row < model.getRowCount(); row++) {
+            if (model.getItem(row) instanceof ExceptionBreakpointsFilter item && filter.equals(item.getFilter())) {
+                model.setValueAt(enabled, row, 0);
+                return;
+            }
+        }
+        fail("The tab has no filter " + filter);
+    }
+
+    private @NotNull DAPRunConfiguration createConfiguration(@NotNull String name) {
+        var factory = DAPConfigurationType.getInstance().getConfigurationFactories()[0];
+        var template = factory.createTemplateConfiguration(getProject());
+        return (DAPRunConfiguration) factory.createConfiguration(name, template);
+    }
+
+    /**
+     * Reads the given element into a new run configuration of the given name, as the platform reads a stored one.
+     */
+    private @NotNull DAPRunConfiguration read(@NotNull String name, @NotNull Element element) {
+        var configuration = (DAPRunConfiguration) DAPConfigurationType.getInstance().getConfigurationFactories()[0]
+                .createTemplateConfiguration(getProject());
+        configuration.setName(name);
+        configuration.readExternal(element);
+        return configuration;
+    }
+
+    private void addDebugAdapter() {
+        debugAdapter = new UserDefinedDebugAdapterServerDefinition(UUID.randomUUID().toString(),
+                "Debug adapter with exception filters", "node adapter.js", List.of(), List.of());
+        DebugAdapterManager.getInstance().addDebugAdapterServerWithoutNotification(debugAdapter);
+    }
+
+    /**
+     * Returns the filters which a DAP server gives, with their defaults: 'uncaught', which supports a condition, off,
+     * and 'caught' on.
+     */
+    private static ExceptionBreakpointsFilter @NotNull [] filters() {
+        return new ExceptionBreakpointsFilter[]{filter("uncaught", false), filter("caught", true)};
+    }
+
+    private static @NotNull ExceptionBreakpointsFilter filter(@NotNull String id, boolean enabled) {
+        var filter = new ExceptionBreakpointsFilter();
+        filter.setFilter(id);
+        filter.setLabel(id);
+        filter.setDefault_(enabled);
+        filter.setSupportsCondition(true);
+        return filter;
+    }
+
+    /**
+     * Returns the settings of the given enabled filter, with the given condition, as an LSP4IJ before 0.31.0 stored
+     * those of the sessions of a run configuration without a debug adapter.
+     */
+    private static @NotNull FilterItemSettings filterSettings(@NotNull String id, @NotNull String condition) {
+        var settings = new FilterItemSettings();
+        settings.setExceptionBreakpointsFilters(new ArrayList<>(List.of(filter(id, true))));
+        settings.setExceptionBreakpointsFilterConditions(new TreeMap<>(Map.of(id, condition)));
+        return settings;
+    }
+
+    /**
+     * Returns whether each of the given filters is on.
+     */
+    private static @NotNull Map<String, Boolean> enabled(@Nullable FilterItemSettings settings) {
+        assertNotNull(settings);
+        return settings.getExceptionBreakpointsFilters().stream()
+                .collect(Collectors.toMap(ExceptionBreakpointsFilter::getFilter,
+                        ExceptionBreakpointsFilter::getDefault_));
+    }
+
+    private static @NotNull Element fixture() throws Exception {
+        try (InputStream stream = DAPRunConfigurationExceptionFiltersTest.class.getResourceAsStream(FIXTURE)) {
+            assertNotNull("The fixture " + FIXTURE + " is on the class path", stream);
+            return JDOMUtil.load(stream);
+        }
+    }
+}

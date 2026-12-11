@@ -719,5 +719,11 @@ public class DAPRunConfiguration extends DAPRunConfigurationBase<DAPRunConfigura
     public void readExternal(@NotNull Element element) throws InvalidDataException {
         super.readExternal(element);
         envData = EnvironmentVariablesData.readExternal(element);
+        if (getDebugAdapterServer() == null) {
+            // Its debug sessions run without a debug adapter, and keep their exception breakpoint filters in the run
+            // configuration. An LSP4IJ before 0.31.0 kept them under its name, the id of their descriptor, in the
+            // settings of the IDE, which it takes when it has none of its own (#2603)
+            getOptions().takeExceptionFiltersOf(getName());
+        }
     }
 }

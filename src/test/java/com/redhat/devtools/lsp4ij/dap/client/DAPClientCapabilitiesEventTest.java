@@ -35,7 +35,6 @@ import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfiguration;
 import com.redhat.devtools.lsp4ij.dap.disassembly.DisassemblyFile;
 import com.redhat.devtools.lsp4ij.dap.disassembly.breakpoints.DisassemblyBreakpointProperties;
 import com.redhat.devtools.lsp4ij.dap.disassembly.breakpoints.DisassemblyBreakpointType;
-import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSettings;
 import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSettings.FilterItemSettings;
 import org.eclipse.lsp4j.debug.Breakpoint;
 import org.eclipse.lsp4j.debug.Capabilities;
@@ -65,6 +64,7 @@ import org.eclipse.lsp4j.debug.services.IDebugProtocolClient;
 import org.eclipse.lsp4j.debug.services.IDebugProtocolServer;
 import org.eclipse.lsp4j.jsonrpc.RemoteEndpoint;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import javax.swing.JTable;
 import java.io.IOException;
@@ -101,19 +101,20 @@ public class DAPClientCapabilitiesEventTest extends HeavyPlatformTestCase {
      */
     private static final int BOUND_SECONDS = 120;
     /**
-     * The name of the run configuration, which is the id of its debug adapter: the user's choices of exception
-     * breakpoint filters are kept under it, and the data breakpoints which can persist are sent to it.
+     * The name of the run configuration, which has no debug adapter, and which is the id of the descriptor of its debug
+     * sessions: the data breakpoints which can persist are sent to it. The user's choices of exception breakpoint
+     * filters are kept in the run configuration (#2603).
      */
     private static final String CONFIGURATION_NAME = "capabilities-events";
 
     private AdapterServer server;
     private XDebugSession session;
+    // The choices of exception breakpoint filters of an earlier session of the run configuration, or null
+    private @Nullable FilterItemSettings chosenExceptionFilters;
 
     @Override
     protected void setUp() throws Exception {
         super.setUp();
-        // The settings are the application's: no choice of an earlier test is kept
-        UserDefinedDebugAdapterServerSettings.getInstance().setFilterSettings(CONFIGURATION_NAME, new FilterItemSettings());
         server = new AdapterServer();
     }
 
@@ -126,7 +127,6 @@ public class DAPClientCapabilitiesEventTest extends HeavyPlatformTestCase {
             if (server != null) {
                 server.close();
             }
-            UserDefinedDebugAdapterServerSettings.getInstance().setFilterSettings(CONFIGURATION_NAME, new FilterItemSettings());
         } finally {
             super.tearDown();
         }
@@ -312,13 +312,14 @@ public class DAPClientCapabilitiesEventTest extends HeavyPlatformTestCase {
     }
 
     /**
-     * Keeps the given exception breakpoint filters and conditions as the user's choices, as a debug session keeps them.
+     * Gives the run configuration, once it is created, the given choices of exception breakpoint filters, as an earlier
+     * session of it kept them.
      */
-    private static void chooseExceptionFilters(Map<String, String> conditions, ExceptionBreakpointsFilter... filters) {
+    private void chooseExceptionFilters(Map<String, String> conditions, ExceptionBreakpointsFilter... filters) {
         var settings = new FilterItemSettings();
         settings.setExceptionBreakpointsFilters(new ArrayList<>(List.of(filters)));
         settings.setExceptionBreakpointsFilterConditions(new TreeMap<>(conditions));
-        UserDefinedDebugAdapterServerSettings.getInstance().setFilterSettings(CONFIGURATION_NAME, settings);
+        chosenExceptionFilters = settings;
     }
 
     private void addFunctionBreakpoint(String name) {
@@ -372,6 +373,7 @@ public class DAPClientCapabilitiesEventTest extends HeavyPlatformTestCase {
         configuration.setAttachAddress(InetAddress.getLoopbackAddress().getHostAddress());
         configuration.setAttachPort(String.valueOf(server.getPort()));
         configuration.setAttachConfiguration("{}");
+        configuration.getState().setExceptionFilters(chosenExceptionFilters);
         // the debug process connects to the DAP server in the background, as it does outside tests
         PlatformTestUtil.withSystemProperty("intellij.progress.task.ignoreHeadless", "true", () ->
                 ExecutionEnvironmentBuilder.create(getProject(), executor, configuration).buildAndExecute());
