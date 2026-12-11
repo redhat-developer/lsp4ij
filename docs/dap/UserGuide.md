@@ -149,6 +149,11 @@ too.
   `<debug adapter> (<run configuration>)`, with the command, environment variables, wait and mappings of the run
   configuration, and the URL, debug configurations, attach and installer of its debug adapter. Run configurations with
   the same copy use the same debug adapter.
+- A copy whose command differs from the one of its debug adapter, whose installer checks or installs it with
+  `${server.command}`, as the installers of the GDB and Go - Delve templates check it, keeps its command as its own: the
+  installer checked the command of the debug adapter before each run, which then started the command of the run
+  configuration, and still does. Its other values are converted as above, and a copy of its debug adapter has the
+  command of its debug adapter.
 - A run configuration without a debug adapter, or whose user-defined debug adapter was removed, which runs with a
   command of its own, uses a debug adapter of the settings with its values: an equal one, or else one made from its
   values, named after its own name of the debug adapter, or else after the run configuration, with its DAP parameters
