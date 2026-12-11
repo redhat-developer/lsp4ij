@@ -11,29 +11,55 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
 import com.intellij.notification.Notification;
 import com.intellij.notification.Notifications;
+import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.application.PathMacros;
 import com.intellij.openapi.components.PathMacroManager;
+import com.intellij.openapi.util.Disposer;
+import com.intellij.openapi.util.JDOMUtil;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
+import com.intellij.util.xmlb.XmlSerializer;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
+import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
+import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.stream.Collectors;
 
 /**
  * The settings of a project hold its configuration of each language server (#2305): they keep the path macros which
  * the storage of the project expands when it loads them, and only those; a load after a change of the shared file
  * tells the language servers whose configuration changed; an update of other fields keeps the configuration; and the
- * configuration of a project is read only as a JSON object, a broken one being told once.
+ * configuration of a project is read only as a JSON object, a broken one being told once. The settings of a
+ * user-defined language server store its template and its name, which find it in another IDE, where its id differs
+ * (#2587): they apply there to the only one which matches, never to one of several, until the user chooses one, and
+ * keep the id which they are stored with.
  */
 public class ProjectLanguageServerSettingsTest extends BasePlatformTestCase {
 
     private static final String ID = "project-settings-test-server";
     private static final String PATH_VARIABLE = "LSP4IJ_PROJECT_SETTINGS_TEST_TOOLS";
+    // The id of a user-defined language server of another IDE, which the shared file stores
+    private static final String OTHER_IDE_ID = "6f5e4d3c-2b1a-4f0e-9d8c-7b6a5f4e3d2c";
+
+    @Override
+    protected void tearDown() throws Exception {
+        try {
+            // The choices of the user, which the workspace of the project of the tests keeps
+            ServerReferenceChoices.getInstance(getProject()).loadState(new ServerReferenceChoices.ChoicesState());
+        } catch (Throwable e) {
+            addSuppressedException(e);
+        } finally {
+            super.tearDown();
+        }
+    }
 
     // Path macro round trips: what the user typed, which the storage expanded, is shown and saved as typed
 
@@ -239,6 +265,227 @@ public class ProjectLanguageServerSettingsTest extends BasePlatformTestCase {
                 notifications.get(1).getContent());
     }
 
+    // Settings which another IDE stored for a user-defined language server, which has another id here (#2587)
+
+    public void testTheSettingsOfAUserDefinedLanguageServerStoreItsTemplateAndItsName() {
+        var server = addUserDefined("Luau Language Server", "luau-lsp");
+        var settings = new ProjectLanguageServerSettings(getProject());
+
+        settings.updateSettings(server.getId(), trace(ServerTrace.messages), false);
+
+        var stored = settings.getState().myState.get(server.getId());
+        assertEquals("luau-lsp", stored.getServerTemplateId());
+        assertEquals("Luau Language Server", stored.getServerName());
+        String xml = JDOMUtil.write(XmlSerializer.serialize(settings.getState()));
+        assertTrue(xml, xml.contains("\"serverTemplateId\" value=\"luau-lsp\""));
+        assertTrue(xml, xml.contains("\"serverName\" value=\"Luau Language Server\""));
+        // Without a template, the name only
+        var withoutTemplate = addUserDefined("My server", null);
+        settings.updateSettings(withoutTemplate.getId(), trace(ServerTrace.messages), false);
+        assertNull(settings.getState().myState.get(withoutTemplate.getId()).getServerTemplateId());
+        assertEquals("My server", settings.getState().myState.get(withoutTemplate.getId()).getServerName());
+    }
+
+    public void testTheSettingsWhichAnEarlierLsp4ijSavedGetTheTemplateAndTheNameOfTheirLanguageServerAsTheyLoad() {
+        var server = addUserDefined("Luau Language Server", "luau-lsp");
+        var withoutTemplate = addUserDefined("My server", null);
+        var settings = new ProjectLanguageServerSettings(getProject());
+
+        // As an LSP4IJ before 0.31.0 saved them, by the id of the language server alone, with those of another IDE
+        settings.loadState(state(Map.of(server.getId(), "{\"a\": 1}", withoutTemplate.getId(), "{\"b\": 2}",
+                OTHER_IDE_ID, "{\"c\": 3}")));
+
+        var loaded = settings.getState().myState;
+        assertEquals("luau-lsp", loaded.get(server.getId()).getServerTemplateId());
+        assertEquals("Luau Language Server", loaded.get(server.getId()).getServerName());
+        assertNull(loaded.get(withoutTemplate.getId()).getServerTemplateId());
+        assertEquals("My server", loaded.get(withoutTemplate.getId()).getServerName());
+        assertNull("not the settings of another IDE", loaded.get(OTHER_IDE_ID).getServerTemplateId());
+        assertNull(loaded.get(OTHER_IDE_ID).getServerName());
+        // Which the next save of the project writes
+        String xml = JDOMUtil.write(XmlSerializer.serialize(settings.getState()));
+        assertTrue(xml, xml.contains("\"serverTemplateId\" value=\"luau-lsp\""));
+        assertTrue(xml, xml.contains("\"serverName\" value=\"Luau Language Server\""));
+        assertTrue(xml, xml.contains("\"serverName\" value=\"My server\""));
+
+        // And a later load, as after a pull
+        settings.initializeComponent();
+        settings.loadState(state(Map.of(server.getId(), "{\"a\": 2}")));
+        assertEquals("luau-lsp", settings.getState().myState.get(server.getId()).getServerTemplateId());
+        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+    }
+
+    public void testSettingsWhichStoreANameKeepItAsTheyLoad() {
+        var server = addUserDefined("Luau Language Server", "luau-lsp");
+        var stored = state(Map.of(server.getId(), "{\"a\": 1}"));
+        // As it was named when the settings were saved: Apply in this IDE updates it
+        stored.myState.get(server.getId()).setServerName("Luau");
+        var settings = new ProjectLanguageServerSettings(getProject());
+
+        settings.loadState(stored);
+
+        assertEquals("Luau", settings.getState().myState.get(server.getId()).getServerName());
+        assertNull(settings.getState().myState.get(server.getId()).getServerTemplateId());
+    }
+
+    public void testTheSettingsOfAnotherIdeApplyToTheOnlyLanguageServerOfTheirTemplate() {
+        var server = addUserDefined("My Luau", "luau-lsp");
+        var settings = loadedFromAnotherIde("luau-lsp", "Luau Language Server");
+
+        var applied = settings.getLanguageServerSettings(server.getId());
+        assertNotNull(applied);
+        assertEquals("{\"a\": 1}", applied.getConfigurationContent());
+        assertEquals(json("{\"a\": 1}"), settings.getLanguageServerConfiguration(server.getId(), getProject(), true));
+
+        // An update keeps the id of the other IDE, and the template and the name which it stored
+        settings.updateSettings(server.getId(), trace(ServerTrace.verbose), false);
+        assertEquals(Set.of(OTHER_IDE_ID), settings.getState().myState.keySet());
+        var stored = settings.getState().myState.get(OTHER_IDE_ID);
+        assertEquals(ServerTrace.verbose, stored.getServerTrace());
+        assertEquals("{\"a\": 1}", stored.getConfigurationContent());
+        assertEquals("Luau Language Server", stored.getServerName());
+    }
+
+    public void testWithoutALanguageServerOfTheirTemplateTheSettingsApplyToTheOnlyOneOfTheirName() {
+        var server = addUserDefined("Luau Language Server", null);
+
+        assertNotNull(loadedFromAnotherIde(null, "Luau Language Server").getLanguageServerSettings(server.getId()));
+        assertNotNull("no language server of their template",
+                loadedFromAnotherIde("luau-lsp", "Luau Language Server").getLanguageServerSettings(server.getId()));
+        assertNull("another name", loadedFromAnotherIde(null, "Luau").getLanguageServerSettings(server.getId()));
+    }
+
+    public void testTheSettingsOfItsOwnIdComeFirst() {
+        var server = addUserDefined("Luau Language Server", "luau-lsp");
+        var settings = loadedFromAnotherIde("luau-lsp", "Luau Language Server");
+        var own = new LanguageServerSettings.LanguageServerDefinitionSettings();
+        own.setConfigurationContent("{\"own\": true}");
+        // Stored with its id, as the settings of a language server which matches none
+        settings.getState().myState.put(server.getId(), own);
+
+        assertEquals("{\"own\": true}", settings.getLanguageServerSettings(server.getId()).getConfigurationContent());
+    }
+
+    public void testSettingsWhichSeveralLanguageServersMatchApplyToNoneUntilTheUserChoosesOne() {
+        var first = addUserDefined("Luau Language Server", "luau-lsp");
+        var second = addUserDefined("Luau Language Server (nightly)", "luau-lsp");
+        var settings = loadedFromAnotherIde("luau-lsp", "Luau Language Server");
+        List<Notification> notifications = listenToNotifications();
+        List<LanguageServerSettingsListener.LanguageServerSettingsChangedEvent> events = listen(settings);
+
+        assertNull("never one of them silently", settings.getLanguageServerSettings(first.getId()));
+        assertNull(settings.getLanguageServerSettings(second.getId()));
+        assertNull(settings.getLanguageServerSettings(first.getId()));
+
+        PlatformTestUtil.waitWithEventsDispatching("the settings which several language servers match must be told",
+                () -> !notifications.isEmpty(), 10);
+        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+        assertSize(1, notifications);
+        var notification = notifications.get(0);
+        assertEquals(LanguageServerBundle.message("language.server.project.settings.ambiguous.notification",
+                "Luau Language Server", "\"Luau Language Server\" and \"Luau Language Server (nightly)\""),
+                notification.getContent());
+        assertEquals(List.of(
+                        LanguageServerBundle.message("language.server.project.settings.ambiguous.choose",
+                                "Luau Language Server"),
+                        LanguageServerBundle.message("language.server.project.settings.ambiguous.choose",
+                                "Luau Language Server (nightly)")),
+                notification.getActions().stream().map(AnAction::getTemplateText).toList());
+
+        // As the action of the notification
+        settings.choose(OTHER_IDE_ID, second);
+
+        assertEquals("{\"a\": 1}", settings.getLanguageServerSettings(second.getId()).getConfigurationContent());
+        assertNull(settings.getLanguageServerSettings(first.getId()));
+        assertEquals(second.getId(), ServerReferenceChoices.getInstance(getProject())
+                .getChosenId(ServerReferenceChoices.Kind.LANGUAGE_SERVER, OTHER_IDE_ID));
+        assertEquals("the shared file keeps its id", Set.of(OTHER_IDE_ID), settings.getState().myState.keySet());
+        assertEquals("told as after Apply", List.of(second.getId()), events.stream()
+                .map(LanguageServerSettingsListener.LanguageServerSettingsChangedEvent::languageServerId)
+                .toList());
+    }
+
+    public void testALaterLoadTellsTheLanguageServerWhichTheChangedSettingsApplyTo() {
+        var server = addUserDefined("My Luau", "luau-lsp");
+        var settings = loadedFromAnotherIde("luau-lsp", "Luau Language Server");
+        settings.initializeComponent();
+        List<LanguageServerSettingsListener.LanguageServerSettingsChangedEvent> events = listen(settings);
+
+        // As after a pull from version control
+        settings.loadState(fromAnotherIde("luau-lsp", "Luau Language Server", "{\"a\": 2}"));
+
+        PlatformTestUtil.waitWithEventsDispatching("the changed configuration must be told", () -> !events.isEmpty(),
+                10);
+        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+        assertEquals(List.of(server.getId()), events.stream()
+                .map(LanguageServerSettingsListener.LanguageServerSettingsChangedEvent::languageServerId)
+                .toList());
+        assertEquals("{\"a\": 2}", settings.getLanguageServerSettings(server.getId()).getConfigurationContent());
+    }
+
+    public void testALaterLoadWhichChangesOnlyTheTemplateOfTheSettingsTellsTheLanguageServerTheyLeaveAndTheOneTheyGoTo() {
+        var luau = addUserDefined("My Luau", "luau-lsp");
+        var other = addUserDefined("My Other", "other-lsp");
+        var settings = loadedFromAnotherIde("luau-lsp", "Luau Language Server");
+        settings.initializeComponent();
+        List<LanguageServerSettingsListener.LanguageServerSettingsChangedEvent> events = listen(settings);
+
+        // As after a pull from version control which changed the language server which the settings are for, and not
+        // their configuration
+        settings.loadState(fromAnotherIde("other-lsp", "Other Language Server", "{\"a\": 1}"));
+
+        PlatformTestUtil.waitWithEventsDispatching("both language servers must be told", () -> events.size() >= 2, 10);
+        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+        assertEquals(Set.of(luau.getId(), other.getId()), events.stream()
+                .map(LanguageServerSettingsListener.LanguageServerSettingsChangedEvent::languageServerId)
+                .collect(Collectors.toSet()));
+        assertNull("the settings no longer apply to the language server which they were for",
+                settings.getLanguageServerSettings(luau.getId()));
+        assertEquals("{\"a\": 1}", settings.getLanguageServerSettings(other.getId()).getConfigurationContent());
+    }
+
+    /**
+     * Adds a user-defined language server, created from the template of the given id, or from none, until the test
+     * ends.
+     */
+    private @NotNull UserDefinedLanguageServerDefinition addUserDefined(@NotNull String name,
+                                                                        @Nullable String templateId) {
+        var definition = new UserDefinedLanguageServerDefinition(UUID.randomUUID().toString(), templateId, name,
+                null, null, "luau-lsp lsp", null, Map.of(), false, null, false, null, null, null, null, null, null);
+        var registry = LanguageServersRegistry.getInstance();
+        registry.addServerDefinition(getProject(), definition, List.of());
+        Disposer.register(getTestRootDisposable(), () -> registry.removeServerDefinition(getProject(), definition));
+        return definition;
+    }
+
+    /**
+     * Returns the settings of the project, as another IDE stored them for a user-defined language server of the given
+     * template and name, whose id is none of this IDE.
+     */
+    private @NotNull ProjectLanguageServerSettings loadedFromAnotherIde(@Nullable String templateId,
+                                                                        @NotNull String name) {
+        var settings = new ProjectLanguageServerSettings(getProject());
+        settings.loadState(fromAnotherIde(templateId, name, "{\"a\": 1}"));
+        return settings;
+    }
+
+    /**
+     * Returns the update of the trace alone, as the console sets it.
+     */
+    private static @NotNull LanguageServerSettings.LanguageServerDefinitionSettings trace(@NotNull ServerTrace trace) {
+        return new LanguageServerSettings.LanguageServerDefinitionSettings().setServerTrace(trace);
+    }
+
+    private static @NotNull LanguageServerSettings.MyState fromAnotherIde(@Nullable String templateId,
+                                                                          @NotNull String name,
+                                                                          @NotNull String configuration) {
+        var state = state(Map.of(OTHER_IDE_ID, configuration));
+        var stored = state.myState.get(OTHER_IDE_ID);
+        stored.setServerTemplateId(templateId);
+        stored.setServerName(name);
+        return state;
+    }
+
     private @NotNull List<Notification> listenToNotifications() {
         List<Notification> notifications = new CopyOnWriteArrayList<>();
         getProject().getMessageBus().connect(getTestRootDisposable()).subscribe(Notifications.TOPIC, new Notifications() {
@@ -327,6 +574,8 @@ public class ProjectLanguageServerSettingsTest extends BasePlatformTestCase {
         settings.setServerTrace(ServerTrace.verbose);
         settings.setErrorReportingKind(ErrorReportingKind.in_log);
         settings.setWorkspaceFolderStrategyConfiguration("{\"rootType\": \"SOURCE_ROOTS\"}");
+        settings.setServerTemplateId("luau-lsp");
+        settings.setServerName("Luau Language Server");
         return settings;
     }
 
@@ -342,6 +591,8 @@ public class ProjectLanguageServerSettingsTest extends BasePlatformTestCase {
         assertEquals(expected.getServerTrace(), actual.getServerTrace());
         assertEquals(expected.getErrorReportingKind(), actual.getErrorReportingKind());
         assertEquals(expected.getWorkspaceFolderStrategyConfiguration(), actual.getWorkspaceFolderStrategyConfiguration());
+        assertEquals(expected.getServerTemplateId(), actual.getServerTemplateId());
+        assertEquals(expected.getServerName(), actual.getServerName());
     }
 
     private static @NotNull JsonElement json(@NotNull String content) {

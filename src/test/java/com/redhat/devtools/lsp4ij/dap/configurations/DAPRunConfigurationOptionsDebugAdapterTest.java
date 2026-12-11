@@ -24,6 +24,7 @@ import com.intellij.openapi.util.JDOMUtil;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.testFramework.LightPlatformTestCase;
 import com.intellij.testFramework.LightVirtualFile;
+import com.intellij.util.xmlb.XmlSerializer;
 import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager;
 import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager.UpdateDebugAdapterServerRequest;
 import com.redhat.devtools.lsp4ij.dap.DebugMode;
@@ -37,6 +38,7 @@ import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAd
 import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptorFactory;
 import com.redhat.devtools.lsp4ij.dap.descriptors.DefaultDebugAdapterDescriptor;
 import com.redhat.devtools.lsp4ij.server.definition.ServerMapping;
+import com.redhat.devtools.lsp4ij.settings.ServerReferenceChoices;
 import com.redhat.devtools.lsp4ij.settings.ServerTrace;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import org.jdom.Element;
@@ -65,6 +67,12 @@ public class DAPRunConfigurationOptionsDebugAdapterTest extends LightPlatformTes
     private static final String COMMAND = "node dapDebugServer.js ${port}";
     private static final String URL = "https://github.com/microsoft/vscode-js-debug";
     private static final String INSTALLER = "{\"name\": \"Refers test\"}";
+
+    // The ids of user-defined debug adapters: the one which another IDE stored in a shared run configuration, and those
+    // of this IDE
+    private static final String OTHER_IDE_ID = "0d9c3f4e-2b1a-4c5d-8e7f-6a5b4c3d2e1f";
+    private static final String FIRST_ID = "1a2b3c4d-5e6f-4a1b-9c2d-3e4f5a6b7c8d";
+    private static final String SECOND_ID = "2b3c4d5e-6f7a-4b2c-8d3e-4f5a6b7c8d9e";
 
     // As the launch and attach configurations of the vscode-js-debug template
     private static final LaunchConfiguration LAUNCH = new LaunchConfiguration("launch_js", "Launch JavaScript file", """
@@ -115,6 +123,8 @@ public class DAPRunConfigurationOptionsDebugAdapterTest extends LightPlatformTes
     protected void tearDown() throws Exception {
         try {
             servers.forEach(DebugAdapterManager.getInstance()::removeDebugAdapterServer);
+            // The choices of the user, which the workspace of the project of the tests keeps
+            ServerReferenceChoices.getInstance(getProject()).loadState(new ServerReferenceChoices.ChoicesState());
         } catch (Throwable e) {
             addSuppressedException(e);
         } finally {
@@ -393,11 +403,16 @@ public class DAPRunConfigurationOptionsDebugAdapterTest extends LightPlatformTes
         original.setCommand("own-dap-server");
         original.setServerMappings(new ArrayList<>(List.of(fileNamePatterns("*.own"))));
         original.setEnvData(EnvironmentVariablesData.create(Map.of("DAP_REFERS_TEST", "own"), true));
+        // What finds the debug adapter in another IDE (#2587)
+        original.getOptions().setLastKnownServerName("Refers test");
+        original.getOptions().setServerTemplateId("vscode-js-debug");
         var copy = create(null);
 
         original.copyTo(copy);
 
         assertEquals(serialize(original), serialize(copy));
+        assertEquals("Refers test", copy.getOptions().getLastKnownServerName());
+        assertEquals("vscode-js-debug", copy.getOptions().getServerTemplateId());
         assertEquals(EnumSet.of(DebugAdapterField.COMMAND, DebugAdapterField.SERVER_MAPPINGS,
                 DebugAdapterField.ENVIRONMENT_VARIABLES), copy.getOwnDebugAdapterFields());
         assertEquals("no copy of the DAP parameters of the debug configuration", "",
@@ -729,6 +744,157 @@ public class DAPRunConfigurationOptionsDebugAdapterTest extends LightPlatformTes
         public String getCommand() {
             return COMMAND;
         }
+    }
+
+    // A run configuration of a shared file in another IDE, where its user-defined debug adapter has another id (#2587)
+
+    public void testReferringToADebugAdapterStoresItsTemplateWhichIsNoOwnValue() throws Exception {
+        server.setTemplateId("vscode-js-debug");
+        var configuration = create(null);
+
+        // As a run configuration created from a file
+        configuration.referTo(server);
+
+        var options = configuration.getOptions();
+        assertEquals(SERVER_ID, configuration.getServerId());
+        assertEquals("vscode-js-debug", options.getServerTemplateId());
+        assertEquals("Refers test", options.getLastKnownServerName());
+        assertEmpty(configuration.getOwnDebugAdapterFields());
+        String stored = serialize(configuration);
+        assertTrue(stored, stored.contains("<option name=\"serverTemplateId\" value=\"vscode-js-debug\" />"));
+        var read = create(null);
+        read.readExternal(JDOMUtil.load(stored));
+        assertEquals("vscode-js-debug", read.getOptions().getServerTemplateId());
+
+        // One without a template, as the debug adapter of a plugin, stores none
+        configuration.referTo(new PluginDebugAdapterServer());
+        assertNull(options.getServerTemplateId());
+        assertFalse(serialize(configuration).contains("serverTemplateId"));
+    }
+
+    public void testTheDebugAdapterOfItsIdIsUsedWhateverOthersMatch() {
+        server.setTemplateId("vscode-js-debug");
+        register(userDefined(FIRST_ID, "Refers test", "vscode-js-debug"));
+        var configuration = create(SERVER_ID);
+        configuration.getOptions().rememberDebugAdapter(server);
+
+        var resolution = configuration.getOptions().resolveDebugAdapter();
+
+        assertSame(server, resolution.server());
+        assertEmpty(resolution.candidates());
+    }
+
+    public void testInAnotherIdeTheOnlyDebugAdapterOfItsTemplateIsUsed() throws Exception {
+        var local = userDefined(FIRST_ID, "My JS Debug", "vscode-js-debug");
+        local.setCommandLine("node my-js-debug.js ${port}");
+        register(local);
+        var configuration = sharedByAnotherIde("vscode-js-debug", "VSCode JS Debug");
+        String stored = serialize(configuration);
+
+        var options = configuration.getOptions();
+        assertSame(local, options.getDebugAdapterServer());
+        assertEquals("its settings", "node my-js-debug.js ${port}", options.resolveCommand());
+        assertEquals("My JS Debug", options.resolveServerName());
+        // The shared file keeps the id of the other IDE
+        assertEquals(OTHER_IDE_ID, configuration.getServerId());
+        assertEquals(stored, serialize(configuration));
+        assertFalse(stored.contains(FIRST_ID));
+    }
+
+    public void testSeveralDebugAdaptersOfItsTemplateAreNoneUntilTheUserChoosesOne() throws Exception {
+        var first = userDefined(FIRST_ID, "VSCode JS Debug", "vscode-js-debug");
+        var second = userDefined(SECOND_ID, "VSCode JS Debug (Insiders)", "vscode-js-debug");
+        register(second);
+        register(first);
+        // And one of its name, which the template comes before
+        register(userDefined("3c4d5e6f-7a8b-4c3d-9e4f-5a6b7c8d9e0f", "VSCode JS Debug", null));
+        var configuration = sharedByAnotherIde("vscode-js-debug", "VSCode JS Debug");
+        String stored = serialize(configuration);
+        var options = configuration.getOptions();
+
+        assertNull("never one of them silently", options.getDebugAdapterServer());
+        var resolution = options.resolveDebugAdapter();
+        assertTrue(resolution.isAmbiguous());
+        assertEquals("in the order of their names", List.of(first, second), resolution.candidates());
+
+        // As the fix of the check, or the editor, keeps the choice of the user
+        ServerReferenceChoices.getInstance(getProject()).choose(ServerReferenceChoices.Kind.DEBUG_ADAPTER,
+                OTHER_IDE_ID, SECOND_ID);
+
+        assertSame(second, options.getDebugAdapterServer());
+        assertEquals("the other candidates stay known", List.of(first, second),
+                options.resolveDebugAdapter().candidates());
+        // In the workspace of the project, and not in the shared file
+        assertEquals(stored, serialize(configuration));
+        String workspace = JDOMUtil.write(XmlSerializer.serialize(
+                ServerReferenceChoices.getInstance(getProject()).getState()));
+        assertTrue(workspace, workspace.contains(OTHER_IDE_ID) && workspace.contains(SECOND_ID));
+    }
+
+    public void testWithoutADebugAdapterOfItsTemplateTheOnlyOneOfItsNameIsUsed() {
+        var local = userDefined(FIRST_ID, "VSCode JS Debug", null);
+        register(local);
+        // Created from a template which none of this IDE was created from, or from none
+        var fromTemplate = sharedByAnotherIde("vscode-js-debug", "VSCode JS Debug");
+        var withoutTemplate = sharedByAnotherIde(null, " VSCode JS Debug ");
+
+        assertSame(local, fromTemplate.getOptions().getDebugAdapterServer());
+        assertSame(local, withoutTemplate.getOptions().getDebugAdapterServer());
+
+        // Two of its name: none
+        var second = userDefined(SECOND_ID, "VSCode JS Debug", null);
+        register(second);
+        var resolution = withoutTemplate.getOptions().resolveDebugAdapter();
+        assertNull(resolution.server());
+        assertEquals(List.of(local, second), resolution.candidates());
+    }
+
+    public void testTheNameWhichAnOlderLsp4ijCopiedFindsItToo() {
+        var local = userDefined(FIRST_ID, "VSCode JS Debug", null);
+        register(local);
+        var configuration = create(OTHER_IDE_ID);
+        // As an LSP4IJ before 0.31.0 copied the name of the debug adapter
+        configuration.setServerName("VSCode JS Debug");
+
+        assertSame(local, configuration.getOptions().getDebugAdapterServer());
+    }
+
+    public void testNoUserDefinedDebugAdapterStandsInForOneOfAPlugin() {
+        register(userDefined(FIRST_ID, "Plugin debug adapter", null));
+        var configuration = create("com.example.plugin.notInstalled");
+        configuration.getOptions().setLastKnownServerName("Plugin debug adapter");
+
+        assertNull(configuration.getOptions().getDebugAdapterServer());
+        assertFalse(configuration.getOptions().resolveDebugAdapter().isAmbiguous());
+    }
+
+    public void testWithoutATemplateOrANameNothingStandsIn() {
+        register(userDefined(FIRST_ID, "VSCode JS Debug", "vscode-js-debug"));
+        var configuration = create(OTHER_IDE_ID);
+
+        assertNull(configuration.getOptions().getDebugAdapterServer());
+        assertEmpty(configuration.getOptions().resolveDebugAdapter().candidates());
+    }
+
+    /**
+     * Returns a run configuration which another IDE stored in a shared file, which refers to a debug adapter of its
+     * settings, with the given template and name.
+     */
+    private @NotNull DAPRunConfiguration sharedByAnotherIde(@Nullable String templateId, @NotNull String name) {
+        var configuration = create(OTHER_IDE_ID);
+        configuration.getOptions().setLastKnownServerName(name);
+        configuration.getOptions().setServerTemplateId(templateId);
+        configuration.setLaunchConfigurationId(LAUNCH.getId());
+        return configuration;
+    }
+
+    private static @NotNull UserDefinedDebugAdapterServerDefinition userDefined(@NotNull String id,
+                                                                                @NotNull String name,
+                                                                                @Nullable String templateId) {
+        var debugAdapter = new UserDefinedDebugAdapterServerDefinition(id, name, COMMAND, List.of(), List.of());
+        debugAdapter.setTemplateId(templateId);
+        debugAdapter.setLaunchConfigurations(List.of(LAUNCH, ATTACH));
+        return debugAdapter;
     }
 
     private void register(@NotNull DebugAdapterServerDefinition serverDefinition) {

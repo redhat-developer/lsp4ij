@@ -178,6 +178,22 @@ public class UserDefinedDebugAdapterConfigurationFromFileTest extends HeavyPlatf
         assertEmpty(configuration.getOwnDebugAdapterFields());
     }
 
+    public void testAConfigurationCreatedFromAFileStoresTheTemplateOfItsDebugAdapter() throws Exception {
+        server.setTemplateId("vscode-js-debug");
+
+        var configuration = createFromFile();
+
+        var stored = new Element("configuration");
+        configuration.writeExternal(stored);
+        // Which finds the debug adapter in another IDE, where its id differs, as a shared file does (#2587)
+        assertEquals("vscode-js-debug", stored.getChildren("option").stream()
+                .filter(option -> "serverTemplateId".equals(option.getAttributeValue("name")))
+                .map(option -> option.getAttributeValue("value"))
+                .findFirst()
+                .orElse(null));
+        assertEmpty(configuration.getOwnDebugAdapterFields());
+    }
+
     public void testAConfigurationCreatedFromAFileUsesTheCurrentSettingsOfItsDebugAdapter() throws Exception {
         server.setLaunchConfigurations(List.of(LAUNCH, ATTACH));
         var configuration = createFromFile();

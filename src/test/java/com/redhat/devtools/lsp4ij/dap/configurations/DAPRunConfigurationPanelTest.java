@@ -17,6 +17,7 @@ import com.intellij.openapi.project.Project;
 import com.intellij.openapi.project.ProjectManager;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.JDOMUtil;
+import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.intellij.ui.HyperlinkLabel;
 import com.intellij.ui.components.JBList;
@@ -33,6 +34,7 @@ import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAd
 import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptorFactory;
 import com.redhat.devtools.lsp4ij.server.definition.ServerMapping;
 import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
+import com.redhat.devtools.lsp4ij.settings.ServerReferenceChoices;
 import com.redhat.devtools.lsp4ij.settings.ui.CommandLineWidget;
 import com.redhat.devtools.lsp4ij.settings.ui.JsonTextField;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
@@ -67,7 +69,9 @@ import java.util.stream.IntStream;
  * parameters of its debug configuration are shown read only, with {@code ${file}} and {@code ${workspaceFolder}} filled
  * in, and "Edit DAP parameters" gives it its own copy. A hint names the settings of the debug adapter which it
  * overrides with its own values, and removes them on request. The command which the run starts the debug adapter with
- * is shown read only when the run starts it, with a hint when it has none (#2634).
+ * is shown read only when the run starts it, with a hint when it has none (#2634). A shared run configuration in
+ * another IDE shows the debug adapter which stands in for its own, and keeps the id which it stores; choosing one of
+ * several which match keeps it in the workspace (#2587).
  */
 public class DAPRunConfigurationPanelTest extends BasePlatformTestCase {
 
@@ -105,6 +109,9 @@ public class DAPRunConfigurationPanelTest extends BasePlatformTestCase {
     private static final String FIXTURE = "/dap/run-configuration-0.30.3.xml";
     private static final String FIXTURE_SERVER_ID = "5c1e2bd2-6f5e-4bb4-9e83-0b1e1d6d6a10";
 
+    // The id of a user-defined debug adapter of another IDE, which a shared run configuration stores (#2587)
+    private static final String OTHER_IDE_ID = "4d3c2b1a-0f9e-4d8c-b7a6-5f4e3d2c1b0a";
+
     private UserDefinedDebugAdapterServerDefinition server;
     private UserDefinedDebugAdapterServerDefinition otherServer;
     private DAPSettingsEditor editor;
@@ -138,6 +145,8 @@ public class DAPRunConfigurationPanelTest extends BasePlatformTestCase {
         try {
             DebugAdapterManager.getInstance().removeDebugAdapterServer(server);
             DebugAdapterManager.getInstance().removeDebugAdapterServer(otherServer);
+            // The choices of the user, which the workspace of the project of the tests keeps
+            ServerReferenceChoices.getInstance(getProject()).loadState(new ServerReferenceChoices.ChoicesState());
         } catch (Throwable e) {
             addSuppressedException(e);
         } finally {
@@ -164,6 +173,20 @@ public class DAPRunConfigurationPanelTest extends BasePlatformTestCase {
         assertEquals("launch_one", configuration.getLaunchConfigurationId());
         assertEquals("attach_one", configuration.getAttachConfigurationId());
         assertTrue(configuration.isAttachStartServer());
+        assertEquals(EnumSet.noneOf(DebugAdapterField.class), configuration.getOwnDebugAdapterFields());
+    }
+
+    public void testChoosingADebugAdapterStoresItsTemplate() throws Exception {
+        server.setTemplateId("go-delve");
+        var configuration = create();
+        editor.resetFrom(configuration);
+
+        chooseDebugAdapter("Panel test");
+        editor.applyTo(configuration);
+
+        // Which finds it in another IDE (#2587), and isn't an own value
+        assertEquals("go-delve", configuration.getOptions().getServerTemplateId());
+        assertContainsElements(optionNames(store(configuration)), "serverTemplateId");
         assertEquals(EnumSet.noneOf(DebugAdapterField.class), configuration.getOwnDebugAdapterFields());
     }
 
@@ -234,6 +257,60 @@ public class DAPRunConfigurationPanelTest extends BasePlatformTestCase {
         editor.applyTo(configuration);
 
         assertEquals("a-debug-adapter-which-was-removed", configuration.getServerId());
+    }
+
+    public void testTheDebugAdapterWhichStandsInForTheOneOfAnotherIdeIsShownAndTheFileKept() throws Exception {
+        server.setTemplateId("go-delve");
+        var configuration = sharedByAnotherIde();
+        Element before = store(configuration);
+
+        editor.resetFrom(configuration);
+        assertEquals("Panel test", selectedDebugAdapter());
+        assertTrue(button("dap.settings.editor.server.edit").isEnabled());
+        editor.applyTo(configuration);
+
+        assertEquals(JDOMUtil.write(before), JDOMUtil.write(store(configuration)));
+    }
+
+    public void testChoosingOneOfTheDebugAdaptersWhichMatchKeepsItInTheWorkspace() throws Exception {
+        server.setTemplateId("go-delve");
+        var second = debugAdapter("5e4d3c2b-1a0f-4e9d-8c7b-6a5f4e3d2c1b", "Panel test (2)",
+                new LaunchConfiguration("launch_one", "Launch one", LAUNCH_ONE, DebugMode.LAUNCH));
+        second.setTemplateId("go-delve");
+        addToTheSettings(second, false);
+        var configuration = sharedByAnotherIde();
+        Element before = store(configuration);
+        String ambiguous = DAPBundle.message("dap.settings.editor.server.ambiguous",
+                DAPBundle.message("dap.settings.editor.server.nameAndId", "Go Delve", OTHER_IDE_ID));
+
+        editor.resetFrom(configuration);
+        assertEquals(ambiguous, selectedDebugAdapter());
+        chooseDebugAdapter("Panel test (2)");
+        editor.applyTo(configuration);
+
+        assertEquals(second.getId(), ServerReferenceChoices.getInstance(getProject())
+                .getChosenId(ServerReferenceChoices.Kind.DEBUG_ADAPTER, OTHER_IDE_ID));
+        assertSame(second, configuration.getOptions().getDebugAdapterServer());
+        assertEquals("the shared file is unchanged", JDOMUtil.write(before), JDOMUtil.write(store(configuration)));
+        // Once the drop-down is refreshed, it has no entry for the debug adapter of the other IDE
+        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+        assertEquals("Panel test (2)", selectedDebugAdapter());
+        assertDoesntContain(debugAdapterEntries(), ambiguous);
+    }
+
+    public void testChoosingADebugAdapterWhichDoesNotMatchRefersToIt() throws Exception {
+        server.setTemplateId("go-delve");
+        var configuration = sharedByAnotherIde();
+        editor.resetFrom(configuration);
+
+        chooseDebugAdapter("Panel test without configurations");
+        editor.applyTo(configuration);
+
+        assertEquals(OTHER_SERVER_ID, configuration.getServerId());
+        assertEquals("Panel test without configurations", configuration.getOptions().getLastKnownServerName());
+        assertNull("it has no template", configuration.getOptions().getServerTemplateId());
+        assertNull(ServerReferenceChoices.getInstance(getProject())
+                .getChosenId(ServerReferenceChoices.Kind.DEBUG_ADAPTER, OTHER_IDE_ID));
     }
 
     public void testThereIsNoEntryForNone() throws Exception {
@@ -936,6 +1013,19 @@ public class DAPRunConfigurationPanelTest extends BasePlatformTestCase {
     }
 
     // Helpers
+
+    /**
+     * Returns a run configuration which another IDE stored in a shared file, whose debug adapter, created from the Go
+     * Delve template, has another id in this IDE.
+     */
+    private @NotNull DAPRunConfiguration sharedByAnotherIde() {
+        var configuration = create();
+        configuration.setServerId(OTHER_IDE_ID);
+        configuration.getOptions().setLastKnownServerName("Go Delve");
+        configuration.getOptions().setServerTemplateId("go-delve");
+        configuration.setLaunchConfigurationId("launch_one");
+        return configuration;
+    }
 
     private @NotNull DAPSettingsEditor createEditor(@NotNull Project project) {
         var created = new DAPSettingsEditor(project);

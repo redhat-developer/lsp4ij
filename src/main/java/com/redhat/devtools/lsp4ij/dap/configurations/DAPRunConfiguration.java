@@ -64,7 +64,11 @@ public class DAPRunConfiguration extends DAPRunConfigurationBase<DAPRunConfigura
     @NotNull
     @Override
     protected DAPRunConfigurationOptions getOptions() {
-        return (DAPRunConfigurationOptions) super.getOptions();
+        var options = (DAPRunConfigurationOptions) super.getOptions();
+        // The platform replaces the options as it reads the stored ones, and as it clones the run configuration: those
+        // in use get the project, whose workspace keeps the debug adapter which the user chose in this IDE (#2587)
+        options.attachProject(getProject());
+        return options;
     }
 
     // Server settings
@@ -79,14 +83,15 @@ public class DAPRunConfiguration extends DAPRunConfigurationBase<DAPRunConfigura
 
     /**
      * Makes the run configuration refer to the given debug adapter, as one created from a file does: by its id, with
-     * its name, which names it if it is removed later, and which isn't an own value of its name (#2556).
+     * its name, which names it if it is removed later, and which isn't an own value of its name (#2556), and with the
+     * id of its template, which finds it in another IDE (#2587).
      *
      * @param debugAdapter the debug adapter.
      */
     @ApiStatus.Internal
     public void referTo(@NotNull DebugAdapterServerDefinition debugAdapter) {
         setServerId(debugAdapter.getId());
-        getOptions().setLastKnownServerName(debugAdapter.getDisplayName());
+        getOptions().rememberDebugAdapter(debugAdapter);
         // Made by this LSP4IJ, also from a template which an older one stored as a copy
         getOptions().setRefersToDebugAdapter();
     }
@@ -537,25 +542,44 @@ public class DAPRunConfiguration extends DAPRunConfigurationBase<DAPRunConfigura
 
     /**
      * Returns the error of a run configuration which refers to a debug adapter which isn't found, which names it by its
-     * last known name, as the editor does, and by its id.
+     * last known name, as the editor does, and by its id. When several debug adapters of the settings match it, as a
+     * shared run configuration in another IDE (#2587), the error names them, and its fix chooses one.
      */
     private @NotNull RuntimeConfigurationError getDebugAdapterNotFoundError() {
+        String label = getOptions().getMissingDebugAdapterLabel(getServerId());
+        var resolution = getOptions().resolveDebugAdapter();
+        if (resolution.isAmbiguous()) {
+            return new RuntimeConfigurationError(DAPBundle.message("dap.settings.editor.configuration.server.ambiguous",
+                    label, ChooseDebugAdapterFix.toNames(resolution.candidates())),
+                    new ChooseDebugAdapterFix(getProject(), getServerId(), label, resolution.candidates()));
+        }
         return new RuntimeConfigurationError(DAPBundle.message("dap.settings.editor.configuration.server.notFound",
-                getOptions().getMissingDebugAdapterLabel(getServerId())));
+                label));
     }
 
     /**
      * Reports a run configuration which refers to a debug adapter which isn't found, but has a command of its own, as a
-     * warning: it runs with its own values, without the settings of that debug adapter.
+     * warning: it runs with its own values, without the settings of that debug adapter. When several debug adapters of
+     * the settings match it, the warning names them, and its fix chooses one.
      *
      * @throws RuntimeConfigurationWarning if the run configuration refers to a debug adapter which isn't found.
      */
     private void checkDebugAdapterFound() throws RuntimeConfigurationWarning {
-        if (getDebugAdapterServer() == null && getOptions().hasDebugAdapterId()) {
-            throw new RuntimeConfigurationWarning(
-                    DAPBundle.message("dap.settings.editor.configuration.server.notFound.ownCommand",
-                            getOptions().getMissingDebugAdapterLabel(getServerId())));
+        if (getDebugAdapterServer() != null || !getOptions().hasDebugAdapterId()) {
+            return;
         }
+        String label = getOptions().getMissingDebugAdapterLabel(getServerId());
+        var resolution = getOptions().resolveDebugAdapter();
+        if (resolution.isAmbiguous()) {
+            var warning = new RuntimeConfigurationWarning(DAPBundle.message(
+                    "dap.settings.editor.configuration.server.ambiguous.ownCommand", label,
+                    ChooseDebugAdapterFix.toNames(resolution.candidates())));
+            warning.setQuickFix(new ChooseDebugAdapterFix(getProject(), getServerId(), label,
+                    resolution.candidates()));
+            throw warning;
+        }
+        throw new RuntimeConfigurationWarning(
+                DAPBundle.message("dap.settings.editor.configuration.server.notFound.ownCommand", label));
     }
 
     /**

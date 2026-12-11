@@ -242,6 +242,23 @@ public class DAPRunConfigurationMigrationTest extends BasePlatformTestCase {
         var stored = UserDefinedDebugAdapterServerSettings.getInstance().getSettings(copy.getId());
         assertNotNull(stored);
         assertEquals("the settings store it", "vscode-js-debug", stored.getTemplateId());
+        // Which finds it in another IDE (#2587)
+        assertEquals("vscode-js-debug", configuration(settings).getOptions().getServerTemplateId());
+    }
+
+    public void testAConvertedRunConfigurationStoresTheTemplateOfItsDebugAdapter() {
+        server.setTemplateId("vscode-js-debug");
+        var settings = createSettings("index.js");
+        var configuration = copyOfServer(settings);
+
+        assertEmpty(migrate(settings));
+
+        assertTheCopyIsDropped(configuration);
+        // Which finds its debug adapter in another IDE (#2587), and isn't an own value
+        assertEquals("vscode-js-debug", configuration.getOptions().getServerTemplateId());
+        assertEquals(Set.of("referenceFormat", "serverId", "lastKnownServerName", "serverTemplateId", "file",
+                        "launchConfigurationId", "attachConfigurationId"),
+                optionNames(store(configuration)));
     }
 
     public void testRunConfigurationsWithTheSameCopyUseTheSameDebugAdapter() {
@@ -349,6 +366,48 @@ public class DAPRunConfigurationMigrationTest extends BasePlatformTestCase {
         assertEquals(OTHER_COMMAND, debugAdapter.getCommandLine());
     }
 
+    public void testARemovedDebugAdapterIsMadeAgainFromTheValuesThoughOneOfItsNameStandsInForIt() {
+        // The exception breakpoint filters of the sessions of the debug adapter of the test, which the run
+        // configuration never ran with
+        var filterSettings = UserDefinedDebugAdapterServerSettings.getInstance();
+        filterSettings.setFilterSettings(SERVER_ID, new UserDefinedDebugAdapterServerSettings.FilterItemSettings());
+        String debugAdapterId = null;
+        try {
+            // A copy of 0.30 whose debug adapter was removed, and which has the name of the debug adapter of the test
+            // as its own
+            var settings = createSettings("index.js");
+            copyOfServer(settings).setServerId("0b4f5c8e-1d2a-4e3b-9c7d-6a5f4e3d2c1b");
+            configuration(settings).setCommand(OTHER_COMMAND);
+
+            var debugAdapter = assertMadeFromItsValues(settings, SERVER_NAME + " (2)");
+            debugAdapterId = debugAdapter.getId();
+
+            assertNull("not the exception breakpoint filters of the one which stands in for it",
+                    filterSettings.getFilterSettings(debugAdapterId));
+        } finally {
+            filterSettings.removeSettings(SERVER_ID);
+            if (debugAdapterId != null) {
+                filterSettings.removeSettings(debugAdapterId);
+            }
+        }
+    }
+
+    public void testARemovedDebugAdapterIsMadeAgainFromTheValuesThoughOneOfItsTemplateStandsInForIt() {
+        server.setTemplateId("vscode-js-debug");
+        // A copy whose debug adapter was removed, of another name than the debug adapter of the test, with the template
+        // of that one, which a copy of 0.30 doesn't store, but which the migration doesn't follow either
+        var settings = createSettings("index.js");
+        var configuration = copyOfServer(settings);
+        configuration.setServerId("0b4f5c8e-1d2a-4e3b-9c7d-6a5f4e3d2c1b");
+        configuration.setCommand(OTHER_COMMAND);
+        configuration.setServerName("My JS Debug");
+        configuration.getOptions().setServerTemplateId("vscode-js-debug");
+
+        var debugAdapter = assertMadeFromItsValues(settings, "My JS Debug");
+
+        assertNull("not the template of the one which stands in for it", debugAdapter.getTemplateId());
+    }
+
     public void testAMissingDebugAdapterOfAPluginIsKeptWithTheOwnValues() {
         var settings = createSettings("index.js");
         var configuration = configuration(settings);
@@ -398,6 +457,22 @@ public class DAPRunConfigurationMigrationTest extends BasePlatformTestCase {
         assertEmpty(migrate(settings));
 
         assertEquals(before, JDOMUtil.write(store(configuration(settings))));
+    }
+
+    public void testASharedRunConfigurationOfAnotherIdeIsKeptThoughItsTemplateFindsADebugAdapter() {
+        // In this IDE, the debug adapter of the run configuration has another id (#2587)
+        server.setTemplateId("vscode-js-debug");
+        var settings = createSettings("index.js");
+        var configuration = copyOfServer(settings);
+        configuration.setServerId("0e1d2c3b-4a59-4687-9e8f-7a6b5c4d3e2f");
+        configuration.getOptions().setServerTemplateId("vscode-js-debug");
+        settings.storeInDotIdeaFolder();
+        String before = JDOMUtil.write(store(configuration));
+        assertSame(server, configuration.getOptions().getDebugAdapterServer());
+
+        assertEmpty(migrate(settings));
+
+        assertEquals(before, JDOMUtil.write(store(configuration)));
     }
 
     public void testARunConfigurationOfAPluginIsKept() {
@@ -786,6 +861,33 @@ public class DAPRunConfigurationMigrationTest extends BasePlatformTestCase {
         assertEquals(normalize(DAPBundle.message("dap.settings.editor.override.hint",
                 DAPBundle.message("dap.settings.editor.override.debugServerWait"))), hintText(editor));
         assertTrue(link(editor, "dap.settings.editor.override.convert").isVisible());
+    }
+
+    public void testConvertingASharedRunConfigurationByHandStoresTheTemplateOfItsDebugAdapter() throws Exception {
+        // So that the IDEs of the others who use the file, which don't have the debug adapter of this id, find theirs
+        // created from the same template
+        server.setTemplateId("vscode-js-debug");
+        var settings = createSettings("index.js");
+        var configuration = configuration(settings);
+        configuration.setServerId(SERVER_ID);
+        configuration.setFile(FILE);
+        configuration.setLaunchConfigurationId("launch_js");
+        configuration.setAttachConfigurationId("attach_js");
+        configuration.setCommand(OTHER_COMMAND);
+        settings.storeInDotIdeaFolder();
+        addToRunManager(settings);
+        var editor = createEditor();
+        editor.resetFrom(configuration);
+
+        link(editor, "dap.settings.editor.override.convert").doClick();
+        editor.applyTo(configuration);
+
+        var copy = (UserDefinedDebugAdapterServerDefinition) DebugAdapterManager.getInstance()
+                .getDebugAdapterServerById(configuration.getServerId());
+        assertEquals("the copy is created from the template of its debug adapter", "vscode-js-debug",
+                copy.getTemplateId());
+        assertEquals("vscode-js-debug", configuration.getOptions().getServerTemplateId());
+        assertContainsElements(optionNames(store(configuration)), "serverTemplateId", "lastKnownServerName");
     }
 
     public void testTheEditorOfARunConfigurationWithoutADebugAdapterConvertsIt() throws Exception {
@@ -1835,6 +1937,33 @@ public class DAPRunConfigurationMigrationTest extends BasePlatformTestCase {
         assertEquals(SERVER_ID, configuration.getServerId());
         assertEquals(EnumSet.noneOf(DebugAdapterField.class), configuration.getOwnDebugAdapterFields());
         assertEquals(SERVER_ID + " is the only debug adapter of the test", 1, createdDebugAdapters().size());
+    }
+
+    /**
+     * Migrates the given run configuration, a copy of 0.30 whose user-defined debug adapter was removed, which has a
+     * command of its own, and for which the debug adapter of the test stands in when it runs (#2587). Asserts that the
+     * migration makes a debug adapter from its own values, as for a removed debug adapter, and not a copy of the one
+     * which stands in for it, with its installer and debug configurations, nor refers to that one.
+     */
+    private @NotNull UserDefinedDebugAdapterServerDefinition assertMadeFromItsValues(
+            @NotNull RunnerAndConfigurationSettings settings,
+            @NotNull String name) {
+        var configuration = configuration(settings);
+        assertSame("the debug adapter of the test stands in for the removed one when it runs", server,
+                configuration.getOptions().getDebugAdapterServer());
+
+        var result = migrateAll(settings);
+
+        var debugAdapter = assertOneCreated(result.created(), name, settings.getName());
+        assertEmpty("no existing debug adapter is used instead", result.reused().keySet());
+        assertEquals(debugAdapter.getId(), configuration.getServerId());
+        assertEquals(OTHER_COMMAND, debugAdapter.getCommandLine());
+        assertNull("no installer, neither its own nor the one of the debug adapter which stands in for it",
+                debugAdapter.getInstallerConfiguration());
+        assertNull("no debug configurations of the debug adapter which stands in for it",
+                debugAdapter.getLaunchConfigurations());
+        assertEquals(COMMAND, server.getCommandLine());
+        return debugAdapter;
     }
 
     /**

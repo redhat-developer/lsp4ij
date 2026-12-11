@@ -33,6 +33,9 @@ import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSett
 import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSettings.FilterItemSettings;
 import com.redhat.devtools.lsp4ij.installation.CommandLineUpdater;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
+import com.redhat.devtools.lsp4ij.settings.ServerReference;
+import com.redhat.devtools.lsp4ij.settings.ServerReferenceChoices;
+import com.redhat.devtools.lsp4ij.settings.ServerReferenceChoices.Kind;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
@@ -43,6 +46,7 @@ import org.jetbrains.jps.model.fileTypes.FileNameMatcherFactory;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Objects;
@@ -188,6 +192,11 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
     private final StoredProperty<String> lastKnownServerName = string(null)
             .provideDelegate(this, "lastKnownServerName");
 
+    // The id of the template which the debug adapter was created from, when the run configuration was made to refer to
+    // it, which finds it in another IDE, where its id differs (#2587): not an own value either
+    private final StoredProperty<String> serverTemplateId = string(null)
+            .provideDelegate(this, "serverTemplateId");
+
     private final StoredProperty<String> serverUrl = string(null)
             .provideDelegate(this, "serverUrl");
 
@@ -233,6 +242,11 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
     // plugin, a subclass of these, may have
     private final StoredProperty<Integer> referenceFormat = property(COPIES_DEBUG_ADAPTER)
             .provideDelegate(this, "referenceFormat");
+
+    // The project of the run configuration, whose workspace keeps the debug adapter which the user chose in this IDE
+    // for one which several match (#2587): not stored. The platform replaces the options as it reads the stored ones,
+    // and as it clones the run configuration, which gives it to them again (DAPRunConfiguration#getOptions())
+    private transient volatile @Nullable Project project;
 
     // Configuration settings
 
@@ -689,6 +703,42 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
     @ApiStatus.Internal
     public void setLastKnownServerName(@Nullable String lastKnownServerName) {
         this.lastKnownServerName.setValue(this, ownValue(lastKnownServerName));
+    }
+
+    /**
+     * Returns the id of the template which the debug adapter was created from, when the run configuration was made to
+     * refer to it, like its last known name: it finds the debug adapter in another IDE, where its id differs, as the
+     * run configuration of a shared file does (#2587). It isn't an own value.
+     *
+     * @return the id of the template, or null if the debug adapter wasn't created from a template, or isn't known.
+     */
+    @ApiStatus.Internal
+    public @Nullable String getServerTemplateId() {
+        return serverTemplateId.getValue(this);
+    }
+
+    /**
+     * Sets the id of the template which the debug adapter was created from ({@link #getServerTemplateId()}).
+     *
+     * @param serverTemplateId the id of the template, or a blank value for none.
+     */
+    @ApiStatus.Internal
+    public void setServerTemplateId(@Nullable String serverTemplateId) {
+        this.serverTemplateId.setValue(this, ownValue(serverTemplateId));
+    }
+
+    /**
+     * Stores what finds the given debug adapter, which the run configuration is made to refer to, besides its id: its
+     * name, which names it if it isn't found, and the id of its template, which finds it in another IDE (#2587).
+     * Neither is an own value.
+     *
+     * @param debugAdapter the debug adapter which the run configuration refers to.
+     */
+    @ApiStatus.Internal
+    public void rememberDebugAdapter(@NotNull DebugAdapterServerDefinition debugAdapter) {
+        var reference = referenceOf(debugAdapter);
+        setLastKnownServerName(reference.name());
+        setServerTemplateId(reference.templateId());
     }
 
     /**
@@ -1360,6 +1410,7 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
         target.serverId.setValue(serverId);
         target.serverName.setValue(serverName);
         target.lastKnownServerName.setValue(lastKnownServerName);
+        target.serverTemplateId.setValue(serverTemplateId);
         target.serverUrl.setValue(serverUrl);
         target.command.setValue(command);
         target.debugServerWaitStrategy.setValue(debugServerWaitStrategy);
@@ -1432,17 +1483,115 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
     }
 
     /**
-     * Returns the debug adapter which the run configuration refers to, and null otherwise.
+     * Returns the debug adapter which the run configuration refers to, and null otherwise: the one of its id, and in
+     * another IDE, where a user-defined debug adapter has another id, as the one of a shared run configuration has, or
+     * in this IDE once it was removed, the one which the user chose in this IDE, else the only one created from its
+     * template, else the only one of its name ({@link #resolveDebugAdapter()}).
      *
-     * @return the debug adapter which the run configuration refers to, or null if it refers to none, or if the one of
-     * its id isn't found, as one which was removed from the settings, or whose plugin isn't installed.
+     * @return the debug adapter which the run configuration refers to, or null if it refers to none, if the one of its
+     * id isn't found, as one which was removed from the settings, or whose plugin isn't installed, and none stands in
+     * for it, or if several do.
      */
     public @Nullable DebugAdapterServerDefinition getDebugAdapterServer() {
+        return resolveDebugAdapter().server();
+    }
+
+    /**
+     * Resolves the debug adapter which the run configuration refers to, as {@link ServerReference} says: by its id, and
+     * in another IDE, where a user-defined debug adapter has another id, by the choice of the user in this IDE, by the
+     * template which the debug adapter was created from, or by its name. The run configuration keeps the id which it
+     * stores: a shared file which stored the id of this IDE would change with each commit of another IDE.
+     *
+     * @return what the reference of the run configuration to its debug adapter resolves to, without a server and
+     * candidates if it refers to none.
+     */
+    @ApiStatus.Internal
+    public @NotNull ServerReference.Resolution<DebugAdapterServerDefinition> resolveDebugAdapter() {
         if (!hasDebugAdapterId()) {
             // No id, or the id of NONE, which the settings editor of an older LSP4IJ stored for none
-            return null;
+            return new ServerReference.Resolution<>(null, List.of());
         }
-        return DebugAdapterManager.getInstance().getDebugAdapterServerById(getServerId());
+        return resolveDebugAdapter(getServerReference(), project);
+    }
+
+    /**
+     * Resolves the given reference to a debug adapter, as {@link #resolveDebugAdapter()} does.
+     *
+     * @param reference the reference to a debug adapter.
+     * @param project   the project, whose workspace keeps the debug adapter which the user chose in this IDE, or null
+     *                  if it isn't known: no choice is then read.
+     * @return what the reference resolves to.
+     */
+    @ApiStatus.Internal
+    public static @NotNull ServerReference.Resolution<DebugAdapterServerDefinition> resolveDebugAdapter(
+            @NotNull ServerReference reference,
+            @Nullable Project project) {
+        var manager = DebugAdapterManager.getInstance();
+        return reference.resolve(new ServerReference.Servers<>() {
+            @Override
+            public @Nullable DebugAdapterServerDefinition findById(@NotNull String id) {
+                return manager.getDebugAdapterServerById(id);
+            }
+
+            @Override
+            public @Nullable String getChosenId(@NotNull String storedId) {
+                return project != null && !project.isDisposed()
+                        ? ServerReferenceChoices.getInstance(project).getChosenId(Kind.DEBUG_ADAPTER, storedId)
+                        : null;
+            }
+
+            @Override
+            public @NotNull Collection<DebugAdapterServerDefinition> getUserDefined() {
+                return manager.getDebugAdapterServers().stream()
+                        .filter(UserDefinedDebugAdapterServerDefinition.class::isInstance)
+                        .toList();
+            }
+
+            @Override
+            public @NotNull ServerReference getReference(@NotNull DebugAdapterServerDefinition server) {
+                return referenceOf(server);
+            }
+        });
+    }
+
+    /**
+     * Returns the reference of the run configuration to its debug adapter: its id, the id of the template of the debug
+     * adapter, and its last known name, else the own name of a run configuration of an older LSP4IJ, which copied it.
+     *
+     * @return the reference to the debug adapter.
+     */
+    @ApiStatus.Internal
+    public @NotNull ServerReference getServerReference() {
+        String name = StringUtils.isNotBlank(getLastKnownServerName()) ? getLastKnownServerName() : getOwnServerName();
+        return new ServerReference(Objects.requireNonNullElse(getServerId(), ""), getServerTemplateId(),
+                StringUtils.isNotBlank(name) ? name : null);
+    }
+
+    /**
+     * Returns the reference which a run configuration which refers to the given debug adapter stores.
+     *
+     * @param debugAdapter the debug adapter.
+     * @return the reference to the debug adapter.
+     */
+    @ApiStatus.Internal
+    public static @NotNull ServerReference referenceOf(@NotNull DebugAdapterServerDefinition debugAdapter) {
+        return new ServerReference(debugAdapter.getId(),
+                debugAdapter instanceof UserDefinedDebugAdapterServerDefinition userDefined
+                        ? userDefined.getTemplateId()
+                        : null,
+                debugAdapter.getDisplayName());
+    }
+
+    /**
+     * Gives the options the project of their run configuration, whose workspace keeps the debug adapter which the user
+     * chose in this IDE for one which several match.
+     *
+     * @param project the project of the run configuration.
+     */
+    void attachProject(@NotNull Project project) {
+        if (this.project != project) {
+            this.project = project;
+        }
     }
 
     @Override
