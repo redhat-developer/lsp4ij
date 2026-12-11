@@ -46,9 +46,11 @@ import static com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptorF
 
 /**
  * A DAP run configuration created from a file, as "Current File" or Debug in the editor's context menu creates it, refers
- * to what a run configuration created in the dialog refers to: the first launch and attach configurations of its debug
- * adapter, as its template gives them, and the defaults only for a mode it has none for (#2482). It stores nothing but
- * these references, and uses the current settings of its debug adapter, as its installer, when it runs (#2556).
+ * to what a run configuration created in the dialog refers to: the first launch configuration of its debug adapter, of
+ * the Launch debug mode which it is created in, as its template gives it, and the default one only when it has none
+ * (#2482). It stores the debug configuration of its debug mode only (#2559), and nothing but these references, and uses
+ * the current settings of its debug adapter, as its installer, when it runs (#2556). Switched to Attach, it uses the
+ * first attach configuration, or the default one.
  */
 public class UserDefinedDebugAdapterConfigurationFromFileTest extends HeavyPlatformTestCase {
 
@@ -115,17 +117,19 @@ public class UserDefinedDebugAdapterConfigurationFromFileTest extends HeavyPlatf
         }
     }
 
-    public void testAConfigurationCreatedFromAFileHasTheFirstLaunchAndAttachConfigurationsOfItsDebugAdapter() throws Exception {
+    public void testAConfigurationCreatedFromAFileHasTheFirstLaunchConfigurationOfItsDebugAdapter() throws Exception {
         server.setLaunchConfigurations(List.of(LAUNCH, ATTACH, OTHER_LAUNCH));
 
         var configuration = createFromFile();
 
         // not the default, whose "type": "undefined" no debug adapter knows
-        assertEquals(LAUNCH.getContent(), configuration.getLaunchConfiguration());
-        assertEquals(LAUNCH.getId(), configuration.getLaunchConfigurationId());
-        assertEquals(ATTACH.getContent(), configuration.getAttachConfiguration());
-        assertEquals(ATTACH.getId(), configuration.getAttachConfigurationId());
         assertEquals(DebugMode.LAUNCH, configuration.getDebugMode());
+        assertEquals(LAUNCH.getContent(), configuration.getDapParameters());
+        assertEquals(LAUNCH.getId(), configuration.getDebugConfigurationId());
+        // Switched to Attach, the first attach configuration
+        configuration.setDebugMode(DebugMode.ATTACH);
+        assertEquals("", configuration.getDebugConfigurationId());
+        assertEquals(ATTACH.getContent(), configuration.getDapParameters());
     }
 
     public void testTheFactoryOfADebugAdapterGivesItsLaunchConfigurations() {
@@ -140,8 +144,9 @@ public class UserDefinedDebugAdapterConfigurationFromFileTest extends HeavyPlatf
 
             var configuration = createFromFile();
 
-            assertEquals(DEFAULT_LAUNCH_CONFIGURATION_ARRAY[0].getContent(), configuration.getLaunchConfiguration());
-            assertEquals(DEFAULT_ATTACH_CONFIGURATION_ARRAY[0].getContent(), configuration.getAttachConfiguration());
+            assertEquals(DEFAULT_LAUNCH_CONFIGURATION_ARRAY[0].getContent(), configuration.getDapParameters());
+            configuration.setDebugMode(DebugMode.ATTACH);
+            assertEquals(DEFAULT_ATTACH_CONFIGURATION_ARRAY[0].getContent(), configuration.getDapParameters());
         }
     }
 
@@ -150,8 +155,9 @@ public class UserDefinedDebugAdapterConfigurationFromFileTest extends HeavyPlatf
 
         var configuration = createFromFile();
 
-        assertEquals(LAUNCH.getContent(), configuration.getLaunchConfiguration());
-        assertEquals(DEFAULT_ATTACH_CONFIGURATION_ARRAY[0].getContent(), configuration.getAttachConfiguration());
+        assertEquals(LAUNCH.getContent(), configuration.getDapParameters());
+        configuration.setDebugMode(DebugMode.ATTACH);
+        assertEquals(DEFAULT_ATTACH_CONFIGURATION_ARRAY[0].getContent(), configuration.getDapParameters());
     }
 
     public void testAConfigurationCreatedFromAFileStoresNothingButItsReferences() throws Exception {
@@ -169,9 +175,9 @@ public class UserDefinedDebugAdapterConfigurationFromFileTest extends HeavyPlatf
         Set<String> options = stored.getChildren("option").stream()
                 .map(option -> option.getAttributeValue("name"))
                 .collect(Collectors.toSet());
-        // The name of the debug adapter names it if it is removed later, and isn't an own value of its name
-        assertEquals(Set.of("referenceFormat", "serverId", "lastKnownServerName", "file", "launchConfigurationId",
-                        "attachConfigurationId"),
+        // The name of the debug adapter names it if it is removed later, and isn't an own value of its name. The debug
+        // configuration of its debug mode only (#2559)
+        assertEquals(Set.of("referenceFormat", "serverId", "lastKnownServerName", "file", "launchConfigurationId"),
                 options);
         var envs = stored.getChild("envs");
         assertTrue("no environment variables", envs == null || envs.getChildren().isEmpty());
@@ -215,7 +221,8 @@ public class UserDefinedDebugAdapterConfigurationFromFileTest extends HeavyPlatf
                 configuration.resolveEnvData());
         assertEquals("localhost", configuration.getAttachAddress());
         assertEquals("9229", configuration.getAttachPort());
-        assertEquals(ATTACH.getContent(), configuration.getAttachConfiguration());
+        configuration.setDebugMode(DebugMode.ATTACH);
+        assertEquals(ATTACH.getContent(), configuration.getDapParameters());
     }
 
     public void testAConfigurationCreatedFromAFileTakesWhetherAnAttachStartsTheDebugAdapter() throws Exception {

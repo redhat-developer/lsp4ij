@@ -109,19 +109,24 @@ import static com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptorF
  *     its values: an equal one, or else one which the migration creates. The id of a debug adapter of a plugin which
  *     isn't installed is kept, and so are the values: they are the plugin's own.</li>
  * </ul>
- * It then drops its own values, but the own installer of one without a debug adapter, which it keeps, unused, and its
- * own DAP parameters, address and port of an attach which equal those of the debug adapter which it refers to, as they
- * are written, the DAP parameters with the same variables. A copy without an address of an attach, which connected to
- * the loopback addresses, gets {@code localhost} when its debug adapter has another address, so that it keeps
- * connecting there. A copy runs without a wait when it has none of its own, as an older LSP4IJ copied the wait of its
- * debug adapter, but with the environment variables of its debug adapter when it has none, which Debug from a file
- * didn't copy, and with its mappings and those of its debug adapter together: it is compared with what it runs with,
- * also a copy of a user-defined debug adapter without own values. Each run configuration is converted once: a new one,
- * one which a migration converted, and a template which it leaves as it is, which new run configurations are made from,
- * are marked ({@link DAPRunConfigurationOptions#isCopyOfDebugAdapter()}), so that an own value which equals the one of
- * its debug adapter on purpose stays. Another one which it leaves as it is stays a copy, which runs as before. An equal
- * debug adapter is used only if it gives the run configuration the DAP parameters, and the address and port of an
- * attach, which it runs with now, and if it has the installer which the run checks now.
+ * It keeps the debug configuration and the own DAP parameters of its debug mode only, which the run used, as a run
+ * configuration stores them once (#2559): an equal debug adapter must give the same DAP parameters of its debug mode
+ * only, and a debug adapter made from a run configuration without one gets those of its debug mode. It then drops its
+ * own values, but the own installer of one without a debug adapter, which it keeps, unused, and its own DAP parameters,
+ * address and port of an attach which equal those of the debug adapter which it refers to, as they are written, the
+ * DAP parameters with the same variables. A copy without an address of an attach, which connected to the loopback
+ * addresses, gets {@code localhost} when its debug adapter has another address, so that it keeps connecting there. A
+ * copy runs without a wait when it has none of its own, as an older LSP4IJ copied the wait of its debug adapter, but
+ * with the environment variables of its debug adapter when it has none, which Debug from a file didn't copy, and with
+ * its mappings and those of its debug adapter together: it is compared with what it runs with, also a copy of a
+ * user-defined debug adapter without own values. Each run configuration is converted once: a new one, one which a
+ * migration converted, and a template which it leaves as it is, which new run configurations are made from, are
+ * marked ({@link DAPRunConfigurationOptions#isCopyOfDebugAdapter()}), so that an own value which equals the one of its
+ * debug adapter on purpose stays. Another one which it leaves as it is stays a copy, which runs as before, with the
+ * debug configurations of both debug modes which it stored. An equal debug adapter is used only if it gives the run
+ * configuration the DAP parameters, and the address and port of an attach, which it runs with now, and if it has the
+ * installer which the run checks now. A run configuration which a nightly build of 0.31.0 stored refers to its debug
+ * adapter already, with the debug configurations of both debug modes: it only keeps the one of its debug mode.
  * <p>
  * The migration runs on the EDT once the project is open, over the run configurations of the project and the template
  * of LSP4IJ, and then for each run configuration which is added, as one which is imported. A shared run configuration
@@ -533,9 +538,14 @@ public final class DAPRunConfigurationMigration {
                 continue;
             }
             var configuration = (DAPRunConfiguration) configurationSettings.getConfiguration();
-            if (!configuration.getOptions().isCopyOfDebugAdapter()) {
+            var options = configuration.getOptions();
+            if (!options.isCopyOfDebugAdapter()) {
                 // A new one, or one which a migration converted: its own values override its debug adapter on purpose,
-                // also those which equal the debug adapter's
+                // also those which equal the debug adapter's. One which a nightly build of 0.31.0 stored keeps the
+                // debug configuration of its debug mode, which the run uses, as it is stored once (#2559)
+                if (options.mayStoreBothDebugConfigurations()) {
+                    options.keepDebugConfigurationOfDebugModeOnly();
+                }
                 continue;
             }
             String name = getName(configurationSettings);
@@ -750,6 +760,10 @@ public final class DAPRunConfigurationMigration {
             // the deprecated getInstallerConfiguration() still gives
             options.setOwnInstallerConfiguration(ownInstaller);
         }
+        // The debug configuration of its debug mode only, which the run used, as it stores it once (#2559): the one of
+        // the other debug mode, which the run never sent, isn't compared, nor becomes a debug configuration of a debug
+        // adapter made from it
+        options.keepDebugConfigurationOfDebugModeOnly();
         // Last: a conversion which failed before is tried again the next time
         options.setRefersToDebugAdapter();
         // The exception breakpoint filters of its debug sessions, which the debug adapter gets once the run
@@ -941,21 +955,21 @@ public final class DAPRunConfigurationMigration {
     }
 
     /**
-     * Returns true if the run configuration gets the same DAP parameters, address and port of an attach, from the
-     * given candidate as from the debug adapter which it refers to, for those which it doesn't have of its own.
+     * Returns true if the run configuration gets the same DAP parameters of its debug mode, address and port of an
+     * attach, from the given candidate as from the debug adapter which it refers to, for those which it doesn't have of
+     * its own.
      */
     private static boolean keepsDebugSession(@NotNull DAPRunConfiguration configuration,
                                              @Nullable UserDefinedDebugAdapterServerDefinition current,
                                              @NotNull UserDefinedDebugAdapterServerDefinition candidate) {
         var options = configuration.getOptions();
-        for (var debugMode : DebugMode.values()) {
-            if (StringUtils.isBlank(getOwnParameters(options, debugMode))) {
-                String id = getConfigurationId(options, debugMode);
-                if (!Objects.equals(
-                        getContent(DAPRunConfigurationOptions.findDebugConfiguration(current, debugMode, id)),
-                        getContent(DAPRunConfigurationOptions.findDebugConfiguration(candidate, debugMode, id)))) {
-                    return false;
-                }
+        if (StringUtils.isBlank(options.getOwnDapParameters())) {
+            DebugMode debugMode = options.getDebugMode();
+            String id = options.getDebugConfigurationId();
+            if (!Objects.equals(
+                    getContent(DAPRunConfigurationOptions.findDebugConfiguration(current, debugMode, id)),
+                    getContent(DAPRunConfigurationOptions.findDebugConfiguration(candidate, debugMode, id)))) {
+                return false;
             }
         }
         // A copy without an address connects to the loopback addresses, whatever the address of its debug adapter
@@ -996,9 +1010,9 @@ public final class DAPRunConfigurationMigration {
 
     /**
      * Creates a debug adapter from the own values of a run configuration without a debug adapter, named after its own
-     * name of the debug adapter, or else after the run configuration. Its own DAP parameters become the debug
-     * configurations of the debug adapter, which the run configuration then refers to. It was created from the template
-     * which its own installer names, if one of LSP4IJ, as the copy of a debug adapter created from it (#2604).
+     * name of the debug adapter, or else after the run configuration. Its own DAP parameters of its debug mode become
+     * the debug configuration of the debug adapter, which the run configuration then refers to. It was created from the
+     * template which its own installer names, if one of LSP4IJ, as the copy of a debug adapter created from it (#2604).
      */
     private static @NotNull UserDefinedDebugAdapterServerDefinition createFrom(
             @NotNull DAPRunConfiguration configuration,
@@ -1015,30 +1029,26 @@ public final class DAPRunConfigurationMigration {
         // each debug session, and a failing check would stop the command which ran before. Its template, which the
         // installer names, only says where the debug adapter came from
         created.setTemplateId(DAPTemplateManager.findTemplateIdOfInstaller(options.getOwnInstallerConfiguration()));
-        List<LaunchConfiguration> debugConfigurations = new ArrayList<>();
-        for (var debugMode : DebugMode.values()) {
-            String parameters = getOwnParameters(options, debugMode);
-            if (StringUtils.isBlank(parameters)) {
-                continue;
-            }
-            String id = getConfigurationId(options, debugMode);
+        String parameters = options.getOwnDapParameters();
+        if (StringUtils.isNotBlank(parameters)) {
+            DebugMode debugMode = options.getDebugMode();
+            String id = options.getDebugConfigurationId();
             if (StringUtils.isBlank(id) || isDefaultConfigurationId(id)) {
                 // An id of its own in the debug adapter, rather than the one of the default debug configuration,
                 // which the run configuration then refers to
                 id = CREATED_CONFIGURATION_IDS.get(debugMode);
-                setConfigurationId(configuration, debugMode, id);
+                options.setDebugConfigurationId(id);
             }
-            debugConfigurations.add(new LaunchConfiguration(id, getConfigurationName(parameters, name), parameters,
-                    debugMode));
+            created.setLaunchConfigurations(new ArrayList<>(List.of(new LaunchConfiguration(id,
+                    getConfigurationName(parameters, name), parameters, debugMode))));
         }
-        created.setLaunchConfigurations(debugConfigurations.isEmpty() ? null : debugConfigurations);
         return created;
     }
 
     /**
      * Makes the run configuration refer to the given debug adapter, without its own values of the settings of its
-     * debug adapter, and without its own DAP parameters, address and port of an attach which equal those of the debug
-     * adapter.
+     * debug adapter, and without its own DAP parameters of its debug mode, address and port of an attach which equal
+     * those of the debug adapter.
      */
     private static void referTo(@NotNull DAPRunConfiguration configuration,
                                 @NotNull UserDefinedDebugAdapterServerDefinition debugAdapter) {
@@ -1055,17 +1065,11 @@ public final class DAPRunConfigurationMigration {
         if (isSameText(options.getOwnAttachPort(), debugAdapter.getAttachPort())) {
             configuration.setAttachPort("");
         }
-        for (var debugMode : DebugMode.values()) {
-            String own = getOwnParameters(options, debugMode);
-            var referred = DAPRunConfigurationOptions.findDebugConfiguration(debugAdapter, debugMode,
-                    getConfigurationId(options, debugMode));
-            if (StringUtils.isNotBlank(own) && referred != null && isSameParameters(own, referred.getContent())) {
-                if (debugMode == DebugMode.ATTACH) {
-                    configuration.setAttachConfiguration("");
-                } else {
-                    configuration.setLaunchConfiguration("");
-                }
-            }
+        String own = options.getOwnDapParameters();
+        var referred = DAPRunConfigurationOptions.findDebugConfiguration(debugAdapter, options.getDebugMode(),
+                options.getDebugConfigurationId());
+        if (StringUtils.isNotBlank(own) && referred != null && isSameParameters(own, referred.getContent())) {
+            options.setDapParameters("");
         }
     }
 
@@ -1285,25 +1289,5 @@ public final class DAPRunConfigurationMigration {
     private static @NotNull String getAttachPort(@Nullable UserDefinedDebugAdapterServerDefinition debugAdapter) {
         String port = debugAdapter != null ? debugAdapter.getAttachPort() : null;
         return StringUtils.isNotBlank(port) ? port : "";
-    }
-
-    private static @NotNull String getOwnParameters(@NotNull DAPRunConfigurationOptions options,
-                                                    @NotNull DebugMode debugMode) {
-        return debugMode == DebugMode.ATTACH ? options.getOwnAttachConfiguration() : options.getOwnLaunchConfiguration();
-    }
-
-    private static @Nullable String getConfigurationId(@NotNull DAPRunConfigurationOptions options,
-                                                       @NotNull DebugMode debugMode) {
-        return debugMode == DebugMode.ATTACH ? options.getAttachConfigurationId() : options.getLaunchConfigurationId();
-    }
-
-    private static void setConfigurationId(@NotNull DAPRunConfiguration configuration,
-                                           @NotNull DebugMode debugMode,
-                                           @NotNull String id) {
-        if (debugMode == DebugMode.ATTACH) {
-            configuration.setAttachConfigurationId(id);
-        } else {
-            configuration.setLaunchConfigurationId(id);
-        }
     }
 }

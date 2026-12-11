@@ -158,7 +158,7 @@ public class DAPInstallerMessageRunTest extends HeavyPlatformTestCase {
         var configuration = (DAPRunConfiguration) settings.getConfiguration();
         configuration.setServerId(debugAdapter.getId());
         configuration.setDebugMode(DebugMode.LAUNCH);
-        configuration.setLaunchConfiguration("{\"request\": \"launch\"}");
+        configuration.setDapParameters("{\"request\": \"launch\"}");
 
         // the installer runs in the background, as it does outside tests
         PlatformTestUtil.withSystemProperty("intellij.progress.task.ignoreHeadless", "true", () ->

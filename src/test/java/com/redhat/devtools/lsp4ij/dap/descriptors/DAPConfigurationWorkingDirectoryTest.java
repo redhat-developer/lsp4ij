@@ -126,7 +126,7 @@ public class DAPConfigurationWorkingDirectoryTest extends HeavyPlatformTestCase 
         var configuration = create();
         configuration.setServerId(SERVER_ID);
         configuration.setCommand(server.getCommandLine());
-        configuration.setLaunchConfiguration("{\"cwd\": \"${workspaceFolder}\"}");
+        configuration.setDapParameters("{\"cwd\": \"${workspaceFolder}\"}");
 
         assertTrue(StringUtils.isBlank(configuration.getWorkingDirectory()));
         assertEquals(realPath(projectDirectory().getPath()), workDirectory(configuration));
@@ -189,7 +189,7 @@ public class DAPConfigurationWorkingDirectoryTest extends HeavyPlatformTestCase 
         var configuration = create();
         configuration.setServerId(SERVER_ID);
         configuration.setCommand(server.getCommandLine());
-        configuration.setLaunchConfiguration("{\"cwd\": \"${workspaceFolder}\"}");
+        configuration.setDapParameters("{\"cwd\": \"${workspaceFolder}\"}");
         configuration.setWorkingDirectory("sub");
 
         // not the IDE's working directory, where it was dropped without a word as it isn't a directory there
@@ -258,13 +258,13 @@ public class DAPConfigurationWorkingDirectoryTest extends HeavyPlatformTestCase 
         existing.setFile(relativeFile);
         // which a configuration prepared for the file without the existing one doesn't get
         String launchConfiguration = "{\"name\": \"existing\"}";
-        existing.setLaunchConfiguration(launchConfiguration);
+        existing.setDapParameters(launchConfiguration);
         runManager.addConfiguration(runManager.createConfiguration(existing, existing.getFactory()));
 
         var copy = create();
         assertTrue(DebugAdapterManager.getInstance().prepareConfiguration(copy, file, getProject()));
 
-        assertEquals("the existing configuration is copied", launchConfiguration, copy.getLaunchConfiguration());
+        assertEquals("the existing configuration is copied", launchConfiguration, copy.getDapParameters());
         assertEquals(relativeFile, copy.getFile());
     }
 

@@ -310,19 +310,19 @@ public class DAPRunConfigurationCheckTest extends LightPlatformTestCase {
 
     public void testALaunchConfigurationWhichIsNotFoundIsAnError() throws RuntimeConfigurationException {
         var configuration = launch(create());
-        configuration.setLaunchConfigurationId("a-launch-configuration-which-was-removed");
+        configuration.setDebugConfigurationId("a-launch-configuration-which-was-removed");
 
         assertError(DAPBundle.message("dap.settings.editor.configuration.launch.notFound",
                 "a-launch-configuration-which-was-removed"), configuration);
 
         // DAP parameters of its own don't need it
-        configuration.setLaunchConfiguration("{\"request\": \"launch\"}");
+        configuration.setDapParameters("{\"request\": \"launch\"}");
         configuration.checkConfiguration();
     }
 
     public void testAnAttachConfigurationWhichIsNotFoundIsAnError() {
         var configuration = attach(create(), "12345", "");
-        configuration.setAttachConfigurationId("an-attach-configuration-which-was-removed");
+        configuration.setDebugConfigurationId("an-attach-configuration-which-was-removed");
 
         assertError(DAPBundle.message("dap.settings.editor.configuration.attach.notFound",
                 "an-attach-configuration-which-was-removed"), configuration);
@@ -330,6 +330,8 @@ public class DAPRunConfigurationCheckTest extends LightPlatformTestCase {
 
     public void testOnlyTheDebugConfigurationOfTheDebugModeIsChecked() throws RuntimeConfigurationException {
         var configuration = launch(create());
+        // As an LSP4IJ before 0.31.0 stored the debug configuration of the other debug mode too, which a run doesn't
+        // use
         configuration.setAttachConfigurationId("an-attach-configuration-which-was-removed");
 
         configuration.checkConfiguration();
@@ -465,7 +467,7 @@ public class DAPRunConfigurationCheckTest extends LightPlatformTestCase {
         configuration.setCommand("dap-server");
         configuration.setDebugMode(DebugMode.ATTACH);
         configuration.setAttachPort(attachPort);
-        configuration.setAttachConfiguration(attachConfiguration);
+        configuration.setDapParameters(attachConfiguration);
         return configuration;
     }
 

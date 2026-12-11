@@ -123,7 +123,7 @@ public class DAPUnresolvedParametersSessionTest extends HeavyPlatformTestCase {
         var configuration = (DAPRunConfiguration) settings.getConfiguration();
         configuration.setDebugMode(DebugMode.LAUNCH);
         configuration.setCommand(adapterCommand(record));
-        configuration.setLaunchConfiguration(dapParameters);
+        configuration.setDapParameters(dapParameters);
 
         // the debug process connects to the debug adapter in the background, as it does outside tests
         PlatformTestUtil.withSystemProperty("intellij.progress.task.ignoreHeadless", "true", () ->

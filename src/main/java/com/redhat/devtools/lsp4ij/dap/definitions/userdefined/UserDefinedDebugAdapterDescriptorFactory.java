@@ -25,7 +25,6 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
 
-import static com.redhat.devtools.lsp4ij.dap.LaunchConfiguration.findAttachConfiguration;
 import static com.redhat.devtools.lsp4ij.dap.LaunchConfiguration.findLaunchConfiguration;
 
 /**
@@ -44,15 +43,14 @@ public class UserDefinedDebugAdapterDescriptorFactory extends DebugAdapterDescri
                                         @NotNull Project project) {
         if (super.prepareConfiguration(configuration, file, project)) {
             if (configuration instanceof DAPRunConfiguration dapConfiguration) {
-                // The run configuration refers to the first launch and attach configurations of the debug adapter, as
-                // one created in the dialog does, and to the defaults for a mode it has none for (#2482). It copies
+                // The run configuration refers to the first launch configuration of the debug adapter, of the Launch
+                // debug mode which it is created in, as one created in the dialog does, and to the default one when it
+                // has none (#2482). It sets the debug configuration of its debug mode only (#2559), and copies
                 // nothing else: it uses the debug adapter as it is when it runs (#2556)
                 var launchConfiguration = orDefault(findLaunchConfiguration(getLaunchConfigurations()),
                         findLaunchConfiguration(DEFAULT_LAUNCH_CONFIGURATIONS));
-                dapConfiguration.setLaunchConfigurationId(launchConfiguration != null ? launchConfiguration.getId() : "");
-                var attachConfiguration = orDefault(findAttachConfiguration(getLaunchConfigurations()),
-                        findAttachConfiguration(DEFAULT_LAUNCH_CONFIGURATIONS));
-                dapConfiguration.setAttachConfigurationId(attachConfiguration != null ? attachConfiguration.getId() : "");
+                dapConfiguration.setDebugConfigurationId(
+                        launchConfiguration != null ? launchConfiguration.getId() : "");
                 // A setting of the run configuration, which the debug adapter only gives it a value for, until the debug
                 // adapter has a transport (#2563)
                 dapConfiguration.setAttachStartServer(getServerDefinition().isAttachStartServer());

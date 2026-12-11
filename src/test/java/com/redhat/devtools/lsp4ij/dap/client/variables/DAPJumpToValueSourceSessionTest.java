@@ -337,7 +337,7 @@ public class DAPJumpToValueSourceSessionTest extends HeavyPlatformTestCase {
         configuration.setDebugMode(DebugMode.ATTACH);
         configuration.setAttachAddress(InetAddress.getLoopbackAddress().getHostAddress());
         configuration.setAttachPort(String.valueOf(server.getPort()));
-        configuration.setAttachConfiguration("{}");
+        configuration.setDapParameters("{}");
         // the debug process connects to the DAP server in the background, as it does outside tests
         PlatformTestUtil.withSystemProperty("intellij.progress.task.ignoreHeadless", "true", () ->
                 ExecutionEnvironmentBuilder.create(getProject(), DefaultDebugExecutor.getDebugExecutorInstance(), configuration)

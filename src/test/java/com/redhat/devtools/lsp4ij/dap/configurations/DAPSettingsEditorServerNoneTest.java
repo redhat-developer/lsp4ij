@@ -43,9 +43,9 @@ public class DAPSettingsEditorServerNoneTest extends BasePlatformTestCase {
                                                        @Nullable String expectedServerId) throws Exception {
         var configuration = create();
         configuration.setServerId(serverId);
-        // As a run configuration created from a file of a debug adapter without debug configurations refers to them
-        configuration.setLaunchConfigurationId("default_launch");
-        configuration.setAttachConfigurationId("default_attach");
+        // As a run configuration created from a file of a debug adapter without debug configurations refers to the
+        // default one of its debug mode
+        configuration.setDebugConfigurationId("default_launch");
 
         // A new editor for each opening, as the IDE creates one for each time the dialog opens
         for (int round = 1; round <= 3; round++) {
@@ -55,8 +55,7 @@ public class DAPSettingsEditorServerNoneTest extends BasePlatformTestCase {
             editor.applyTo(configuration);
 
             assertEquals("after round " + round, expectedServerId, configuration.getServerId());
-            assertEquals("after round " + round, "default_launch", configuration.getLaunchConfigurationId());
-            assertEquals("after round " + round, "default_attach", configuration.getAttachConfigurationId());
+            assertEquals("after round " + round, "default_launch", configuration.getDebugConfigurationId());
         }
     }
 

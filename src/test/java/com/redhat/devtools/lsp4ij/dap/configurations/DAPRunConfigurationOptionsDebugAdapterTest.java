@@ -50,6 +50,7 @@ import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 import static com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptorFactory.DEFAULT_ATTACH_CONFIGURATION_ARRAY;
 import static com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptorFactory.DEFAULT_LAUNCH_CONFIGURATION_ARRAY;
@@ -348,15 +349,14 @@ public class DAPRunConfigurationOptionsDebugAdapterTest extends LightPlatformTes
 
     public void testTheDapParametersAreThoseOfTheDebugConfigurationOfItsIdAsTheyAreWritten() {
         var options = create(SERVER_ID).getOptions();
-        options.setLaunchConfigurationId(OTHER_LAUNCH.getId());
-        options.setAttachConfigurationId(ATTACH.getId());
+        options.setDebugConfigurationId(OTHER_LAUNCH.getId());
 
         assertSame(OTHER_LAUNCH, options.findDebugConfiguration(DebugMode.LAUNCH));
         // with ${file} not filled in: the run fills it, and takes the file of the selected editor without a File
-        assertEquals(OTHER_LAUNCH.getContent(), options.getLaunchConfiguration());
-        assertTrue(options.getLaunchConfiguration().contains("${file}"));
         assertEquals(OTHER_LAUNCH.getContent(), options.getDapParameters());
+        assertTrue(options.getDapParameters().contains("${file}"));
         options.setDebugMode(DebugMode.ATTACH);
+        options.setDebugConfigurationId(ATTACH.getId());
         assertEquals(ATTACH.getContent(), options.getDapParameters());
     }
 
@@ -369,21 +369,22 @@ public class DAPRunConfigurationOptionsDebugAdapterTest extends LightPlatformTes
 
     public void testADebugConfigurationIdWhichIsNotFoundGivesNoDapParameters() {
         var options = create(SERVER_ID).getOptions();
-        options.setLaunchConfigurationId("a-launch-configuration-which-was-removed");
+        options.setDebugConfigurationId("a-launch-configuration-which-was-removed");
 
         assertNull(options.findDebugConfiguration(DebugMode.LAUNCH));
-        assertEquals("", options.getLaunchConfiguration());
+        assertEquals("", options.getDapParameters());
 
         // Own DAP parameters don't need it
-        options.setLaunchConfiguration("{\"request\": \"launch\"}");
-        assertEquals("{\"request\": \"launch\"}", options.getLaunchConfiguration());
+        options.setDapParameters("{\"request\": \"launch\"}");
+        assertEquals("{\"request\": \"launch\"}", options.getDapParameters());
     }
 
     public void testTheIdOfADefaultDebugConfigurationStillFindsItOnceTheDebugAdapterHasOneOfItsMode() {
         // As a run configuration created from a file of a debug adapter which had no attach configuration (#2482)
         server.setLaunchConfigurations(List.of(LAUNCH));
         var options = create(SERVER_ID).getOptions();
-        options.setAttachConfigurationId(DEFAULT_ATTACH_CONFIGURATION_ARRAY[0].getId());
+        options.setDebugMode(DebugMode.ATTACH);
+        options.setDebugConfigurationId(DEFAULT_ATTACH_CONFIGURATION_ARRAY[0].getId());
 
         server.setLaunchConfigurations(List.of(LAUNCH, ATTACH));
 
@@ -395,8 +396,7 @@ public class DAPRunConfigurationOptionsDebugAdapterTest extends LightPlatformTes
         original.setDebugMode(DebugMode.ATTACH);
         original.setFile("src/index.js");
         original.setWorkingDirectory("$PROJECT_DIR$");
-        original.setLaunchConfigurationId(OTHER_LAUNCH.getId());
-        original.setAttachConfigurationId(ATTACH.getId());
+        original.setDebugConfigurationId(ATTACH.getId());
         original.setAttachStartServer(true);
         original.setServerTrace(ServerTrace.verbose);
         // Own values, as a plugin sets them
@@ -416,13 +416,108 @@ public class DAPRunConfigurationOptionsDebugAdapterTest extends LightPlatformTes
         assertEquals(EnumSet.of(DebugAdapterField.COMMAND, DebugAdapterField.SERVER_MAPPINGS,
                 DebugAdapterField.ENVIRONMENT_VARIABLES), copy.getOwnDebugAdapterFields());
         assertEquals("no copy of the DAP parameters of the debug configuration", "",
-                copy.getOptions().getOwnAttachConfiguration());
+                copy.getOptions().getOwnDapParameters());
         assertNotSame("the copy has its own mappings", original.getOptions().resolveServerMappings().get(0),
                 copy.getOptions().resolveServerMappings().get(0));
         // The copy refers to the debug adapter: a later change reaches it
         server.setUrl("https://example.org/changed");
         assertEquals("https://example.org/changed", copy.getOptions().resolveServerUrl());
         assertEquals(ATTACH.getContent(), copy.getOptions().getDapParameters());
+    }
+
+    public void testTheDebugConfigurationOfTheDebugModeIsStoredOnce() throws Exception {
+        var configuration = create(SERVER_ID);
+        configuration.setDebugMode(DebugMode.ATTACH);
+        configuration.setDebugConfigurationId(ATTACH.getId());
+        configuration.setDapParameters("{\"request\": \"attach\", \"own\": true}");
+
+        Element stored = JDOMUtil.load(serialize(configuration));
+
+        // Under the names of an attach, which an earlier LSP4IJ and the plugins read, and none of a launch (#2559)
+        assertEquals(ATTACH.getId(), option(stored, "attachConfigurationId"));
+        assertEquals("{\"request\": \"attach\", \"own\": true}", option(stored, "attachConfiguration"));
+        assertNull(option(stored, "launchConfigurationId"));
+        assertNull(option(stored, "launchConfiguration"));
+        // The accessors of the one debug configuration aren't stored options of their own
+        assertNull(option(stored, "debugConfigurationId"));
+        assertNull(option(stored, "dapParameters"));
+        var read = create(null);
+        read.readExternal(stored);
+        assertEquals(DebugMode.ATTACH, read.getDebugMode());
+        assertEquals(ATTACH.getId(), read.getDebugConfigurationId());
+        assertEquals("{\"request\": \"attach\", \"own\": true}", read.getDapParameters());
+        assertEquals(serialize(configuration), serialize(read));
+    }
+
+    public void testABlankDebugConfigurationIdIsStoredAsNone() throws Exception {
+        var configuration = create(SERVER_ID);
+        String referring = serialize(configuration);
+
+        configuration.setDebugConfigurationId(LAUNCH.getId());
+        configuration.setDebugConfigurationId("");
+        configuration.setDapParameters(" ");
+
+        assertEquals("the first debug configuration of the debug mode", "", configuration.getDebugConfigurationId());
+        assertSame(LAUNCH, configuration.getOptions().findDebugConfiguration(DebugMode.LAUNCH));
+        assertEquals(referring, serialize(configuration));
+    }
+
+    public void testKeepingTheDebugConfigurationOfTheDebugModeDropsTheOneOfTheOtherDebugMode() throws Exception {
+        // As an LSP4IJ before 0.31.0, a nightly build of 0.31.0, or a preset of a plugin, set them
+        var configuration = create(SERVER_ID);
+        var options = configuration.getOptions();
+        options.setStoredByANightlyBuild();
+        options.setDebugMode(DebugMode.ATTACH);
+        options.setDebugConfigurationId(ATTACH.getId());
+        options.setDapParameters("{\"request\": \"attach\", \"own\": true}");
+        options.setDebugMode(DebugMode.LAUNCH);
+        options.setDebugConfigurationId(OTHER_LAUNCH.getId());
+        options.setDapParameters("{\"request\": \"launch\", \"own\": true}");
+        options.setDebugMode(DebugMode.ATTACH);
+        assertTrue(options.mayStoreBothDebugConfigurations());
+
+        options.keepDebugConfigurationOfDebugModeOnly();
+
+        assertEquals(ATTACH.getId(), options.getDebugConfigurationId());
+        assertEquals("{\"request\": \"attach\", \"own\": true}", options.getDapParameters());
+        assertEquals("", options.getDebugConfigurationId(DebugMode.LAUNCH));
+        assertEquals("", options.getOwnDapParameters(DebugMode.LAUNCH));
+        assertFalse("it is stored once from now on", options.mayStoreBothDebugConfigurations());
+        Element stored = JDOMUtil.load(serialize(configuration));
+        assertNull(option(stored, "launchConfigurationId"));
+        assertNull(option(stored, "launchConfiguration"));
+    }
+
+    public void testACopyOfAnOlderLsp4ijKeepsBothDebugConfigurationsUntilItIsConverted() {
+        // Its environment variables and its wait are those of its copy, and a debug configuration of the other debug
+        // mode, which it never sends, is dropped when it is converted, and not before: marking it as one which refers
+        // to its debug adapter keeps it, as a preset of a plugin may set it before LSP4IJ marks a new one
+        var configuration = create(SERVER_ID);
+        var options = configuration.getOptions();
+        options.setCopyOfDebugAdapter();
+        options.setDebugMode(DebugMode.ATTACH);
+        options.setDebugConfigurationId(ATTACH.getId());
+        options.setDebugMode(DebugMode.LAUNCH);
+        options.setDebugConfigurationId(OTHER_LAUNCH.getId());
+
+        options.keepDebugConfigurationOfDebugModeOnly();
+        assertTrue("still a copy", options.isCopyOfDebugAdapter());
+        assertTrue(options.mayStoreBothDebugConfigurations());
+        assertEquals("", options.getDebugConfigurationId(DebugMode.ATTACH));
+
+        options.setDebugMode(DebugMode.ATTACH);
+        options.setDebugConfigurationId(ATTACH.getId());
+        options.setDebugMode(DebugMode.LAUNCH);
+        options.setRefersToDebugAdapter();
+        assertFalse(options.isCopyOfDebugAdapter());
+        assertFalse(options.mayStoreBothDebugConfigurations());
+        assertEquals(OTHER_LAUNCH.getId(), options.getDebugConfigurationId());
+        assertEquals("kept", ATTACH.getId(), options.getDebugConfigurationId(DebugMode.ATTACH));
+
+        // As the migration and the editor drop it once they convert or change it
+        options.keepDebugConfigurationOfDebugModeOnly();
+        assertEquals(OTHER_LAUNCH.getId(), options.getDebugConfigurationId());
+        assertEquals("", options.getDebugConfigurationId(DebugMode.ATTACH));
     }
 
     public void testANewRunConfigurationIsStoredAsOneWhichRefersToItsDebugAdapter() throws Exception {
@@ -908,6 +1003,18 @@ public class DAPRunConfigurationOptionsDebugAdapterTest extends LightPlatformTes
         var configuration = (DAPRunConfiguration) type.getConfigurationFactories()[0].createTemplateConfiguration(getProject());
         configuration.setServerId(serverId);
         return configuration;
+    }
+
+    /**
+     * Returns the value of the stored option of the given name, an empty string for one without a value, or null if it
+     * isn't stored.
+     */
+    private static @Nullable String option(@NotNull Element stored, @NotNull String name) {
+        return stored.getChildren("option").stream()
+                .filter(option -> name.equals(option.getAttributeValue("name")))
+                .map(option -> Objects.requireNonNullElse(option.getAttributeValue("value"), ""))
+                .findFirst()
+                .orElse(null);
     }
 
     private static @NotNull String serialize(@NotNull DAPRunConfiguration configuration) {

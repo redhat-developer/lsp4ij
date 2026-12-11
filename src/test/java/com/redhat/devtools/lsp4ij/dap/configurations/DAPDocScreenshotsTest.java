@@ -187,7 +187,7 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
         shots.add(runConfiguration("DAP_run_configuration_own_parameters.png", "Debug JS", "vscode-js-debug")
                 .with(c -> {
                     c.setFile(PROJECT + "/test.js");
-                    c.setLaunchConfiguration("""
+                    c.setDapParameters("""
                             {
                               "type": "pwa-node",
                               "name": "Launch JavaScript file",
@@ -270,7 +270,7 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
                 .with(c -> {
                     c.setFile(PROJECT + "/hello.rb");
                     c.setDebugMode(DebugMode.ATTACH);
-                    c.setAttachConfiguration("""
+                    c.setDapParameters("""
                             {
                               "type": "rdbg",
                               "name": "Attach with rdbg",
@@ -292,7 +292,7 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
         shots.add(runConfiguration("vscode-js-debug/run_configuration_ts.png", "Debug TS", "vscode-js-debug")
                 .with(c -> {
                     c.setFile(PROJECT + "/test.ts");
-                    c.setLaunchConfigurationId(idOf(c, "Launch TypeScript file"));
+                    c.setDebugConfigurationId(idOf(c, "Launch TypeScript file"));
                 })
                 .callout(ui -> ui.labelled("Use the launch configuration:"))
                 .callout(ui -> ui.labelled("File:")));
@@ -306,7 +306,7 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
                 "buildx-dockerfile")
                 .with(c -> {
                     c.setFile(PROJECT + "/Dockerfile");
-                    c.setLaunchConfiguration("""
+                    c.setDapParameters("""
                             {
                               "request": "launch",
                               "dockerfile": "${file}",
@@ -510,14 +510,17 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
         if (debugAdapter != null) {
             // As choosing it in the editor, or creating a run configuration from a file, does
             configuration.setServerId(debugAdapter.getId());
-            configuration.setLaunchConfigurationId(firstId(debugAdapter, DebugMode.LAUNCH));
-            configuration.setAttachConfigurationId(firstId(debugAdapter, DebugMode.ATTACH));
             configuration.setAttachStartServer(debugAdapter instanceof UserDefinedDebugAdapterServerDefinition userDefined
                     && userDefined.isAttachStartServer());
             // ${workspaceFolder} is the working directory, rather than the directory of the project of the tests
             configuration.setWorkingDirectory(PROJECT);
         }
         shot.setup.accept(configuration);
+        if (debugAdapter != null && configuration.getDebugConfigurationId().isEmpty()) {
+            // The first debug configuration of the debug mode which the screenshot shows, as choosing the debug adapter
+            // refers to it, the one of its debug mode only (#2559)
+            configuration.setDebugConfigurationId(firstId(debugAdapter, configuration.getDebugMode()));
+        }
         if (shot.shared) {
             // Stored in a shared file, as a run configuration of 0.30 which the migration leaves as it is
             settings.storeInDotIdeaFolder();

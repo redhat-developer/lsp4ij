@@ -142,10 +142,10 @@ public class DAPFileOfTheSelectedEditorTest extends BasePlatformTestCase {
     public void testAnAttachWhoseDapParametersUseTheFileIsCheckedToo() {
         var options = options(LAUNCH);
         options.setDebugMode(DebugMode.ATTACH);
-        options.setAttachConfiguration("{\"program\": \"${file}\", \"port\": 9229}");
+        options.setDapParameters("{\"program\": \"${file}\", \"port\": 9229}");
 
         assertTrue(LaunchUtils.isFileUnresolved(options, getProject(), null));
-        options.setAttachConfiguration("{\"port\": 9229}");
+        options.setDapParameters("{\"port\": 9229}");
         assertFalse("an attach uses its own configuration, not the one of a launch",
                 LaunchUtils.isFileUnresolved(options, getProject(), null));
     }
@@ -161,7 +161,7 @@ public class DAPFileOfTheSelectedEditorTest extends BasePlatformTestCase {
         configuration.setCommand("dap-server");
         configuration.setDebugMode(DebugMode.LAUNCH);
         configuration.setFile(file);
-        configuration.setLaunchConfiguration(LAUNCH);
+        configuration.setDapParameters(LAUNCH);
         return configuration;
     }
 
@@ -204,7 +204,7 @@ public class DAPFileOfTheSelectedEditorTest extends BasePlatformTestCase {
         options.setCommand("dap-server");
         options.setDebugMode(DebugMode.LAUNCH);
         options.setFile("");
-        options.setLaunchConfiguration(launchConfiguration);
+        options.setDapParameters(launchConfiguration);
         return options;
     }
 
