@@ -13,8 +13,6 @@ package com.redhat.devtools.lsp4ij.installation;
 import com.intellij.notification.Notification;
 import com.intellij.notification.NotificationType;
 import com.intellij.notification.Notifications;
-import com.intellij.openapi.application.ApplicationManager;
-import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.progress.Task;
@@ -243,7 +241,7 @@ public abstract class ServerInstallerBase implements ServerInstaller {
     private void runInBackground(@NotNull ServerInstallationContext context,
                                  @NotNull CompletableFuture<ServerInstallationStatus> installFuture,
                                  @NotNull InstallationPart part) {
-        Runnable startTask = () -> ProgressManager.getInstance().run(new Task.Backgroundable(getProject(), getInstallationTaskTitle(), canBeCancelled()) {
+        ProgressManager.getInstance().run(new Task.Backgroundable(getProject(), getInstallationTaskTitle(), canBeCancelled()) {
             @Override
             public void run(@NotNull ProgressIndicator taskIndicator) {
                 var task = new RunningTask(installFuture, taskIndicator, Thread.currentThread(), new CompletableFuture<>());
@@ -309,13 +307,6 @@ public abstract class ServerInstallerBase implements ServerInstaller {
                 }
             }
         });
-        var app = ApplicationManager.getApplication();
-        if (!app.isDispatchThread()
-                && (!app.isHeadlessEnvironment() || Boolean.getBoolean("intellij.progress.task.ignoreHeadless"))) {
-            app.invokeLater(startTask, ModalityState.any());
-        } else {
-            startTask.run();
-        }
     }
 
     /**

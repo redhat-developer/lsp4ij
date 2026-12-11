@@ -11,6 +11,7 @@
 package com.redhat.devtools.lsp4ij.installation;
 
 import com.intellij.notification.Notification;
+import com.intellij.notification.NotificationType;
 import com.intellij.notification.Notifications;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.progress.ProcessCanceledException;
@@ -447,7 +448,7 @@ public class GlobalInstallerQuestionTest extends BasePlatformTestCase {
                             LSPNotificationConstants.LSP4IJ_GENERAL_NOTIFICATIONS_ID,
                             "Second context check",
                             "Context preserved",
-                            com.intellij.notification.NotificationType.INFORMATION));
+                            NotificationType.INFORMATION));
                 }
                 return true;
             }

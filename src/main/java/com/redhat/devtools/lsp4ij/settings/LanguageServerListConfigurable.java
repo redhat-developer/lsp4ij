@@ -674,8 +674,9 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
             closeButton.setOpaque(false);
             closeButton.setMargin(JBUI.emptyInsets());
             closeButton.setBorder(JBUI.Borders.empty(2));
-            closeButton.setToolTipText("Close");
-            closeButton.getAccessibleContext().setAccessibleName("Close");
+            closeButton.setToolTipText(LanguageServerBundle.message("language.server.feedback.close"));
+            closeButton.getAccessibleContext().setAccessibleName(
+                    LanguageServerBundle.message("language.server.feedback.close"));
             closeButton.addActionListener(actionEvent -> {
                 if (!actionHandled.get() && !notification.isExpired()) {
                     notification.expire();

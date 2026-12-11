@@ -9,6 +9,7 @@ package com.redhat.devtools.lsp4ij.settings;
 
 import com.google.gson.JsonParser;
 import com.intellij.notification.Notification;
+import com.intellij.notification.NotificationAction;
 import com.intellij.notification.NotificationType;
 import com.intellij.notification.Notifications;
 import com.intellij.openapi.actionSystem.ActionGroup;
@@ -20,6 +21,7 @@ import com.intellij.openapi.actionSystem.DataContext;
 import com.intellij.openapi.actionSystem.PlatformDataKeys;
 import com.intellij.openapi.actionSystem.Presentation;
 import com.intellij.openapi.actionSystem.Separator;
+import com.intellij.openapi.actionSystem.ex.ActionUtil;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.impl.LaterInvocator;
 import com.intellij.openapi.command.WriteCommandAction;
@@ -53,6 +55,7 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.intellij.ui.components.ActionLink;
 import com.intellij.ui.components.JBTextField;
 import com.intellij.ui.treeStructure.Tree;
+import com.intellij.util.concurrency.AppExecutorUtil;
 import com.intellij.util.ui.UIUtil;
 import com.redhat.devtools.lsp4ij.LSPNotificationConstants;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
@@ -120,10 +123,10 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
 import java.util.logging.Handler;
 import java.util.logging.LogRecord;
 import java.util.zip.ZipFile;
@@ -1936,7 +1939,7 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
                 "Expired Prompt",
                 "Should not appear",
                 NotificationType.ERROR);
-        expiredNotification.addAction(com.intellij.notification.NotificationAction.createSimple("Run Fix",
+        expiredNotification.addAction(NotificationAction.createSimple("Run Fix",
                 () -> expiredActionRan.set(true)));
         expiredNotification.expire();
 
@@ -1956,7 +1959,7 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
                 "Live Prompt",
                 "Click action below",
                 NotificationType.ERROR);
-        liveNotification.addAction(com.intellij.notification.NotificationAction.createSimple("Live Fix",
+        liveNotification.addAction(NotificationAction.createSimple("Live Fix",
                 () -> liveActionRan.set(true)));
 
         configurable.showSettingsFeedback(event, liveNotification);
@@ -2004,7 +2007,7 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
                 "Installation failed",
                 "Check log",
                 NotificationType.ERROR);
-        installFailed.addAction(com.intellij.notification.NotificationAction.createSimple("Show Log",
+        installFailed.addAction(NotificationAction.createSimple("Show Log",
                 showLogCount::incrementAndGet));
         assertFalse("Ordinary notification with actions must not be classified as waiting installer prompt",
                 ShowMessageTask.isWaitingInstallerPrompt(installFailed));
@@ -2038,7 +2041,7 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
                 "Install error",
                 "Malformed installer",
                 NotificationType.ERROR);
-        installError.addAction(com.intellij.notification.NotificationAction.createSimple("Show Log",
+        installError.addAction(NotificationAction.createSimple("Show Log",
                 showLogCount::incrementAndGet));
         assertFalse("Install error with Show Log must not be classified as waiting installer prompt",
                 ShowMessageTask.isWaitingInstallerPrompt(installError));
@@ -2085,11 +2088,14 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
             List<Notification> busPrompts = captureNotifications(
                     ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID, "Missing tool");
             PlatformTestUtil.withSystemProperty("intellij.progress.task.ignoreHeadless", "true", () -> {
-                var installFuture = server.getServerInstaller().checkInstallation(
-                        new ServerInstallationContext()
-                                .setForceInstall(true)
-                                .setUserInitiated(true)
-                                .setNotificationListener(n -> disposableConfigurable.showSettingsFeedback(event, n)));
+                var installContext = new ServerInstallationContext()
+                        .setForceInstall(true)
+                        .setUserInitiated(true)
+                        .setNotificationListener(n -> disposableConfigurable.showSettingsFeedback(event, n));
+                var installFuture = CompletableFuture.supplyAsync(
+                                () -> server.getServerInstaller().checkInstallation(installContext),
+                                AppExecutorUtil.getAppExecutorService())
+                        .thenCompose(Function.identity());
                 PlatformTestUtil.waitWithEventsDispatching("Waiting for genuine ShowMessageTask prompt",
                         () -> !busPrompts.isEmpty(), 10);
                 Notification prompt = busPrompts.get(0);
@@ -2098,7 +2104,7 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
                 assertFalse("Prompt arriving after Settings closed must stay active", prompt.isExpired());
                 assertEquals(ServerInstallationStatus.INSTALLING, server.getServerInstaller().getStatus());
 
-                com.intellij.openapi.actionSystem.ex.ActionUtil.invokeAction(
+                ActionUtil.invokeAction(
                         prompt.getActions().get(0),
                         TestActionEvent.createTestEvent(prompt.getActions().get(0)),
                         null);
@@ -2186,10 +2192,23 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
         selectDefinitions(userWithActionTask);
 
         List<FeedbackRecord> records = new CopyOnWriteArrayList<>();
-        configurable.setFeedbackObserver((anchor, notification) -> records.add(new FeedbackRecord(anchor, notification)));
+        AtomicBoolean inModal = new AtomicBoolean();
+        Runnable enterModalIfNeeded = () -> {
+            if (inModal.compareAndSet(false, true)) {
+                LaterInvocator.enterModal(modalToken);
+            }
+        };
+        Runnable leaveModalIfActive = () -> {
+            if (inModal.compareAndSet(true, false)) {
+                LaterInvocator.leaveModal(modalToken);
+            }
+        };
+        configurable.setFeedbackObserver((anchor, notification) -> {
+            enterModalIfNeeded.run();
+            records.add(new FeedbackRecord(anchor, notification));
+        });
 
         AnAction reinstallAction = actionByText(toolbarActions, "action.lsp.console.explorer.reinstall.server.text");
-        LaterInvocator.enterModal(modalToken);
         try {
             PlatformTestUtil.withSystemProperty("intellij.progress.task.ignoreHeadless", "true", () -> {
             performWithComponent(reinstallAction, showingAnchor);
@@ -2251,6 +2270,7 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
             // Closing the Settings balloon without clicking an action must expire the notification, unblock ShowMessageTask,
             // mark installation as failed (not left in INSTALLING), and never execute the unchosen action
             int beforeDismissRecords = records.size();
+            leaveModalIfActive.run();
             performWithComponent(reinstallAction, showingAnchor);
             PlatformTestUtil.waitWithEventsDispatching("Expected second modal showMessage feedback before closing balloon",
                     () -> records.size() > beforeDismissRecords
@@ -2266,7 +2286,8 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
             JPanel dismissPanel = configurable.getLastFeedbackPanel();
             assertNotNull(dismissPanel);
             JButton closeButton = UIUtil.findComponentsOfType(dismissPanel, JButton.class).stream()
-                    .filter(btn -> "Close".equals(btn.getAccessibleContext().getAccessibleName()))
+                    .filter(btn -> LanguageServerBundle.message("language.server.feedback.close")
+                            .equals(btn.getAccessibleContext().getAccessibleName()))
                     .findFirst()
                     .orElseThrow();
             closeButton.doClick();
@@ -2291,6 +2312,7 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
 
             // Cancelling installation while waiting in ShowMessageTask must expire the notification and close the Settings balloon
             int beforeCancelRecords = records.size();
+            leaveModalIfActive.run();
             performWithComponent(reinstallAction, showingAnchor);
             PlatformTestUtil.waitWithEventsDispatching("Expected modal showMessage feedback before cancelling installer",
                     () -> records.size() > beforeCancelRecords
@@ -2312,6 +2334,7 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
             assertEquals(1, fixTaskRunCount.get());
 
             // Disposing the Settings dialog while ShowMessageTask is waiting must also expire the notification and unblock installation
+            leaveModalIfActive.run();
             LanguageServerListConfigurable disposableConfigurable = new LanguageServerListConfigurable(getProject());
             try {
                 disposableConfigurable.createComponent();
@@ -2319,7 +2342,10 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
                 disposableConfigurable.selectNodeAndInitializeDetails(userWithActionTask);
                 List<FeedbackRecord> disposeRecords = new CopyOnWriteArrayList<>();
                 disposableConfigurable.setFeedbackObserver(
-                        (anchor, notification) -> disposeRecords.add(new FeedbackRecord(anchor, notification)));
+                        (anchor, notification) -> {
+                            enterModalIfNeeded.run();
+                            disposeRecords.add(new FeedbackRecord(anchor, notification));
+                        });
                 ActionToolbar disposableToolbar = UIUtil.uiTraverser(disposableConfigurable.getMaster())
                         .filter(ActionToolbar.class)
                         .first();
@@ -2355,7 +2381,7 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
                 assertEquals("Disposing Settings without action click must not run Fix Now", 1, fixTaskRunCount.get());
 
                 // Answer the active prompt through the IDE notification after Settings closed
-                com.intellij.openapi.actionSystem.ex.ActionUtil.invokeAction(
+                ActionUtil.invokeAction(
                         disposeNotification.getActions().get(0),
                         TestActionEvent.createTestEvent(disposeNotification.getActions().get(0)),
                         null);
@@ -2376,6 +2402,7 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
                     System.currentTimeMillis(), 0, 1, 1, 1, false);
             var mixedEvent = TestActionEvent.createTestEvent(reinstallAction, showingContext, hiddenMouseEvent);
             int beforeMixed = records.size();
+            leaveModalIfActive.run();
             reinstallAction.actionPerformed(mixedEvent);
             PlatformTestUtil.waitWithEventsDispatching("Showing CONTEXT_COMPONENT fallback expected",
                     () -> records.size() > beforeMixed, 10);
@@ -2393,6 +2420,7 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
                 return Messages.OK;
             });
             try {
+                leaveModalIfActive.run();
                 var broken = addUserDefined("Modal Broken", "modal-broken --stdio", "{bad");
                 configurable.reset();
                 selectDefinitions(broken);
@@ -2410,80 +2438,8 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
             }
             });
         } finally {
-            LaterInvocator.leaveModal(modalToken);
+            leaveModalIfActive.run();
             ServerInstallerManager.getInstance().unregisterFactory(modalFixTask);
-        }
-    }
-
-    public void testConsecutiveInstallationsPreserveActiveInstallationContext() throws Exception {
-        String blockingTaskName = "blockingContextTask";
-        var firstStarted = new CountDownLatch(1);
-        var releaseFirst = new CountDownLatch(1);
-        AtomicInteger runCount = new AtomicInteger();
-        ServerInstallerManager.getInstance().registerFactory(blockingTaskName, (json, descriptor) ->
-                new InstallerTask(null, "Blocking Context Task", null, null, descriptor) {
-            @Override
-            public boolean run(@NotNull InstallerContext context) {
-                int run = runCount.incrementAndGet();
-                if (run == 1) {
-                    firstStarted.countDown();
-                    try {
-                        releaseFirst.await(10, TimeUnit.SECONDS);
-                    } catch (InterruptedException ignored) {
-                        Thread.currentThread().interrupt();
-                    }
-                    return true;
-                }
-                var listener = context.getNotificationListener();
-                Notification secondNotification = new Notification(
-                        ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID,
-                        "Second Install Feedback",
-                        "Context preserved",
-                        NotificationType.INFORMATION);
-                if (listener != null) {
-                    listener.accept(secondNotification);
-                }
-                return true;
-            }
-        });
-        try {
-            String installerJson = """
-                    {
-                      "name": "Consecutive Context Installer",
-                      "run": { "blockingContextTask": {} }
-                    }""";
-            var server = addUserDefined("Consecutive Context Server", "ctx-ls --stdio", installerJson);
-            configurable.reset();
-            selectDefinitions(server);
-
-            List<FeedbackRecord> feedback = new CopyOnWriteArrayList<>();
-            configurable.setFeedbackObserver((anchor, notification) -> feedback.add(new FeedbackRecord(anchor, notification)));
-
-            AnAction reinstallAction = actionByText(toolbarActions, "action.lsp.console.explorer.reinstall.server.text");
-
-            PlatformTestUtil.withSystemProperty("intellij.progress.task.ignoreHeadless", "true", () -> {
-                // Start first installation (without Settings feedback observer trigger needed) and wait until it is running
-                var firstFuture = server.getServerInstaller().checkInstallation(
-                        new ServerInstallationContext().setForceInstall(true).setStartServerAfterInstallation(false));
-                assertTrue("First installation must start", firstStarted.await(10, TimeUnit.SECONDS));
-
-                // Reset and trigger second user-initiated installation while the first is still finishing
-                server.getServerInstaller().reset();
-                perform(reinstallAction);
-
-                // Release first installation; its finally block must NOT clear the second installation's active context
-                releaseFirst.countDown();
-                firstFuture.handle((s, err) -> null).get(10, TimeUnit.SECONDS);
-
-                PlatformTestUtil.waitWithEventsDispatching(
-                        "Second installation must preserve its activeInstallationContext and reach Settings feedback",
-                        () -> feedback.stream().anyMatch(r -> "Second Install Feedback".equals(r.notification().getTitle()))
-                                && server.getServerInstaller().getStatus() == ServerInstallationStatus.INSTALLED,
-                        10);
-            });
-        } finally {
-            releaseFirst.countDown();
-            ServerInstallerManager.getInstance().unregisterFactory(blockingTaskName);
         }
     }
 
