@@ -93,6 +93,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.IntConsumer;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
@@ -225,6 +226,10 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
     // The answers to the 'source' requests of the loads of source references which are in flight, by source reference:
     // a load which starts before the one which asked has stored its answer gets that answer, without asking again
     private final Map<Integer, CompletableFuture<SourceResponse>> sourceLoads = new ConcurrentHashMap<>();
+    // Runs as a load of a source reference starts, before it asks the debug adapter or gets the answer of a load in
+    // flight: a test holds a load there
+    private volatile @NotNull IntConsumer sourceLoadStarting = sourceReference -> {
+    };
 
     public DAPClient(@NotNull DAPDebugProcess debugProcess,
                      @NotNull Map<String, Object> dapParameters,
@@ -534,20 +539,35 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
      * reference which run at once ask once: a load which starts before the one which asked has stored its answer, as
      * when the session and the Frames view ask for the position of a frame at the same time, or two frames of the
      * source do, gets that answer. A load which starts once it is stored, or once the request failed, asks again, as
-     * the debug adapter may give another text.
+     * the debug adapter may give another text, unless the given supplier says, as the load starts, that the answer of
+     * an earlier load is stored, and still is. A load ends once its answer is stored: a load which starts after the end
+     * of another finds its answer stored, as when the session and the editor ask for the position of a stack frame at
+     * the same time, and the load of one of them starts once the one of the other has ended, although it found that
+     * the text wasn't stored before it started.
      *
      * @param sourceReference the source reference.
+     * @param isStored        returns whether the answer of an earlier load is stored, and still is: it's asked as the
+     *                        load starts, at once with the end of the loads of the source reference.
      * @param store           stores the answer of the debug adapter, and returns the future of the store.
      * @param <T>             the type of the result of the store.
-     * @return the future of the store of the answer.
+     * @return the future of the store of the answer, or null if the answer of an earlier load is stored, and the load
+     * didn't ask for it.
      */
-    public <T> @NotNull CompletableFuture<T> loadSource(int sourceReference,
-                                                        @NotNull Function<SourceResponse, CompletableFuture<T>> store) {
+    public <T> @Nullable CompletableFuture<T> loadSource(int sourceReference,
+                                                         @NotNull BooleanSupplier isStored,
+                                                         @NotNull Function<SourceResponse, CompletableFuture<T>> store) {
+        sourceLoadStarting.accept(sourceReference);
         var answer = new CompletableFuture<SourceResponse>();
-        var inFlight = sourceLoads.putIfAbsent(sourceReference, answer);
-        if (inFlight != null) {
+        // The load in flight, whose answer this one gets, this one, which asks, or none, when the answer is stored.
+        // Decided at once with the end of a load, which removes it once its answer is stored.
+        var load = sourceLoads.compute(sourceReference, (reference, inFlight) ->
+                inFlight != null ? inFlight : isStored.getAsBoolean() ? null : answer);
+        if (load == null) {
+            return null;
+        }
+        if (load != answer) {
             // Not on the thread of the caller, as the EDT asking for the position of a frame, when the answer is there
-            return inFlight.thenComposeAsync(store, AppExecutorUtil.getAppExecutorService());
+            return load.thenComposeAsync(store, AppExecutorUtil.getAppExecutorService());
         }
         var args = new SourceArguments();
         args.setSourceReference(sourceReference);
@@ -571,6 +591,17 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
         return request.thenCompose(store)
                 .whenComplete((stored, error) -> sourceLoads.remove(sourceReference, answer))
                 .copy();
+    }
+
+    /**
+     * Sets what runs as a load of a source reference starts ({@link #loadSource}), before it asks the debug adapter or
+     * gets the answer of a load in flight, so that a test can hold a load there.
+     *
+     * @param sourceLoadStarting runs with the source reference of the load.
+     */
+    @TestOnly
+    void setSourceLoadStarting(@NotNull IntConsumer sourceLoadStarting) {
+        this.sourceLoadStarting = sourceLoadStarting;
     }
 
 
