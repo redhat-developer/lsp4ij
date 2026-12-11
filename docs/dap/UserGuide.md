@@ -616,6 +616,12 @@ says the condition means. The condition is sent with the
 [exception filter options](https://microsoft.github.io/debug-adapter-protocol//specification.html#Types_ExceptionFilterOptions)
 when the DAP server supports them (`supportsExceptionFilterOptions`), and kept with the selected exception breakpoints.
 
+The selected exception breakpoints and their conditions are kept for the debug adapter, in the settings of the IDE: the
+debug sessions of every run configuration which uses it share them. A run configuration without a debug adapter, which
+runs with a command of its own, keeps them itself: they are stored with it, also in a shared file, a copy of it has
+them, a rename keeps them, and they go when it is deleted. An LSP4IJ before 0.31.0 kept them under the name of the run
+configuration, in the settings of the IDE: the run configuration takes a copy of those when it is read without its own.
+
 Take a sample JavaScript file containing an error:
 
 ![DAP exception breakpoint / Syntax error](./images/DAP_exception_breakpoint_sample.png)

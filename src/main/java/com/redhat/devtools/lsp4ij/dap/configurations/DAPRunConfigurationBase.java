@@ -53,6 +53,18 @@ public abstract class DAPRunConfigurationBase<T> extends RunConfigurationBase<T>
         return new DAPCommandLineState(serverDescriptor, getOptions(), environment);
     }
 
+    @Override
+    protected void doCopyOptionsFrom(@NotNull RunConfigurationBase<T> template) {
+        super.doCopyOptionsFrom(template);
+        if (getOptions() instanceof DAPRunConfigurationOptions options) {
+            // The platform copies the options with references to the same values: a copy of the run configuration gets
+            // its own exception breakpoint filters, which a debug session changes in place (#2603). Unmodified, as the
+            // platform leaves a copy
+            options.unshareExceptionFilters();
+            options.resetModificationCount();
+        }
+    }
+
     /**
      * Returns the server DAP factory descriptor and null otherwise.
      *

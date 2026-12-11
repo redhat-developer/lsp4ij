@@ -43,11 +43,14 @@ import com.redhat.devtools.lsp4ij.dap.configurations.options.AttachConfigurable;
 import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.disassembly.breakpoints.DisassemblyBreakpointHandler;
 import com.redhat.devtools.lsp4ij.dap.disassembly.breakpoints.DisassemblyBreakpointHandlerBase;
+import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSettings;
+import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSettings.FilterItemSettings;
 import com.redhat.devtools.lsp4ij.internal.IntelliJPlatformUtils;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.settings.ServerTrace;
 import org.eclipse.lsp4j.debug.InitializeRequestArguments;
 import org.eclipse.lsp4j.debug.InitializeRequestArgumentsPathFormat;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -377,6 +380,25 @@ public abstract class DebugAdapterDescriptor implements DebuggableFile {
 
     public @Nullable DebugAdapterServerDefinition getServerDefinition() {
         return serverDefinition;
+    }
+
+    /**
+     * Returns the exception breakpoint filters which the debug sessions of this descriptor chose, with their
+     * conditions, which the Exception Breakpoints tab of a session shows and changes in place: those which the settings
+     * of the IDE keep under the id of this descriptor, or new ones, which they then keep there.
+     *
+     * @return the exception breakpoint filters of the debug sessions of this descriptor.
+     */
+    @ApiStatus.Internal
+    public @NotNull FilterItemSettings getExceptionFilterSettings() {
+        var settings = UserDefinedDebugAdapterServerSettings.getInstance();
+        String id = getId();
+        var filters = settings.getFilterSettings(id);
+        if (filters == null) {
+            filters = new FilterItemSettings();
+            settings.setFilterSettings(id, filters);
+        }
+        return filters;
     }
 
     @Override
