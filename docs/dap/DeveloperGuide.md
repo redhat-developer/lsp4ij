@@ -756,8 +756,10 @@ Most screenshots of the DAP guides which show the editor of a run configuration,
 templates, so that they can be made again whenever the UI changes. These are the ones which its `shots()` lists:
 
 - in `docs/dap/images`: `DAP_run_configuration.png`, `DAP_run_configuration_new.png`,
-  `DAP_run_configuration_own_parameters.png`, `DAP_run_configuration_own_values.png`, `DAP_settings_server.png`,
-  `DAP_settings_mappings.png`, `DAP_settings_configuration.png` and `DAP_settings_installer.png`;
+  `DAP_run_configuration_own_parameters.png`, `DAP_run_configuration_own_values.png`, `DAP_settings.png` (the
+  `Debug Adapter Protocol` page with its list of debug adapters, the part of the `Settings` dialog at the right of its
+  tree), `DAP_settings_server.png`, `DAP_settings_mappings.png`, `DAP_settings_configuration.png` and
+  `DAP_settings_installer.png`;
 - in `developer-guide`: `DAP_generic_interface_server.png` and `DAP_test_step1.png`;
 - in the folder of each template page, `codelldb`, `go-delve`, `julia`, `swift-lldb`, `vscode-js-debug`,
   `python-debugpy` and `ruby-rdbg`: `select_new_server.png`, `run_configuration.png`, `set_traces.png`,
@@ -765,13 +767,15 @@ templates, so that they can be made again whenever the UI changes. These are the
   `file_mappings_tab.png`);
 - `python-debugpy/attach_fields_preview.png` and `attach_fields_forced.png`, the same two of `ruby-rdbg`,
   `vscode-js-debug/run_configuration_ts.png`, and `buildx-dockerfile/setup-05-file-selection.png` and
-  `config-01-dap-parameters.png`.
+  `config-01-dap-parameters.png`;
+- in `docs/images`, for the user guide of LSP4IJ: `LanguageServerPreferencesMappings.png`, the `Language Servers` page
+  with the `Mappings` tab of a language server of a template.
 
-The others are made by hand, and must be made again by hand when what they show changes: the whole `Settings` dialog
-(`DAP_settings.png`), the `New Debug Adapter Server` dialog (`*/select_template.png`), the types of run configurations
-(`DAP_config_type.png`), the other steps of the Docker Buildx page (`buildx-dockerfile/setup-01-create-config.png`,
-`setup-03-template-selection.png`, `setup-04-env-var.png` and `setup-06-start-debug.png`), and the screenshots of
-debug sessions, as `codelldb/installer_tab.png` or `*/traces_in_console.png`.
+The others are made by hand, and must be made again by hand when what they show changes: the `New Debug Adapter Server`
+dialog (`*/select_template.png`), the types of run configurations (`DAP_config_type.png`), the other steps of the
+Docker Buildx page (`buildx-dockerfile/setup-01-create-config.png`, `setup-03-template-selection.png`,
+`setup-04-env-var.png` and `setup-06-start-debug.png`), and the screenshots of debug sessions, as
+`codelldb/installer_tab.png` or `*/traces_in_console.png`.
 
 To make the screenshots of the test, run it alone, with `--tests`, and with the environment variable
 `LSP4IJ_DOC_SCREENSHOTS` set to the images directory of the DAP guides:

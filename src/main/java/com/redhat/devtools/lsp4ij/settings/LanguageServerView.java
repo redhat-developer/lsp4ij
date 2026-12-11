@@ -13,6 +13,7 @@
  *******************************************************************************/
 package com.redhat.devtools.lsp4ij.settings;
 
+import com.intellij.diff.requests.SimpleDiffRequest;
 import com.intellij.execution.configuration.EnvironmentVariablesData;
 import com.intellij.lang.Language;
 import com.intellij.openapi.Disposable;
@@ -26,6 +27,7 @@ import com.intellij.openapi.ui.ValidationInfo;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.text.HtmlBuilder;
 import com.intellij.openapi.util.text.HtmlChunk;
+import com.intellij.ui.components.ActionLink;
 import com.intellij.ui.components.JBCheckBox;
 import com.intellij.ui.components.JBLabel;
 import com.intellij.util.ui.FormBuilder;
@@ -37,6 +39,7 @@ import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.launching.UserDefinedInputSettings;
 import com.redhat.devtools.lsp4ij.launching.UserDefinedLanguageServerSettings;
+import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateManager;
 import com.redhat.devtools.lsp4ij.launching.ui.UICommandLineUpdater;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
@@ -45,16 +48,21 @@ import com.redhat.devtools.lsp4ij.server.definition.LanguageServerFileAssociatio
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
 import com.redhat.devtools.lsp4ij.settings.LanguageServerEnablement.Scope;
+import com.redhat.devtools.lsp4ij.settings.ui.JsonTextField;
 import com.redhat.devtools.lsp4ij.settings.ui.LanguageServerPanel;
 import com.redhat.devtools.lsp4ij.settings.ui.ServerMappingsPanel;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
+import com.redhat.devtools.lsp4ij.templates.TemplateComparison;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.PropertyKey;
 import org.jetbrains.annotations.TestOnly;
+import org.jetbrains.annotations.VisibleForTesting;
 
 import javax.swing.*;
 import java.awt.FlowLayout;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -85,6 +93,8 @@ public class LanguageServerView implements Disposable {
     private final JBCheckBox enabledInThisProjectCheckBox = new JBCheckBox(LanguageServerBundle.message("language.server.enabled.in.this.project"));
     private LanguageServerPanel languageServerPanel;
     private ServerMappingsPanel mappingPanel;
+    // Compare with template, for a user-defined language server created from a template (#2604), or null
+    private @Nullable ActionLink compareWithTemplateLink;
     private final Set<JComponent> validatedComponents = new LinkedHashSet<>();
     private boolean suppressValidation;
     private boolean disposed;
@@ -723,7 +733,92 @@ public class LanguageServerView implements Disposable {
         panel.add(enabledInAllProjectsCheckBox);
         panel.add(Box.createHorizontalStrut(JBUI.scale(20)));
         panel.add(enabledInThisProjectCheckBox);
+        if (languageServerDefinition instanceof UserDefinedLanguageServerDefinition userDefined
+                && userDefined.getTemplateId() != null) {
+            // Above the tabs, as it compares the values of several of them
+            compareWithTemplateLink = TemplateComparison.createLink(userDefined.getTemplateId(), findTemplate(),
+                    LanguageServerBundle.message("language.server.compare.with.template.tooltip"),
+                    this::compareWithTemplate);
+            panel.add(Box.createHorizontalStrut(JBUI.scale(20)));
+            panel.add(compareWithTemplateLink);
+        }
         return panel;
+    }
+
+    /**
+     * Returns the template which the user-defined language server was created from.
+     *
+     * @return the template, or null for a language server created without a template, or from one which LSP4IJ doesn't
+     * have, as an imported one.
+     */
+    private @Nullable LanguageServerTemplate findTemplate() {
+        String templateId = languageServerDefinition instanceof UserDefinedLanguageServerDefinition userDefined
+                ? userDefined.getTemplateId()
+                : null;
+        return templateId != null ? LanguageServerTemplateManager.getInstance().findTemplateById(templateId) : null;
+    }
+
+    /**
+     * Shows the values of the language server, as the page has them, against those of its template, in the diff viewer.
+     */
+    private void compareWithTemplate() {
+        var template = findTemplate();
+        if (template != null && compareWithTemplateLink != null) {
+            TemplateComparison.show(project, compareWithTemplateLink, template, getDisplayName(),
+                    createTemplateDiffRequests(template));
+        }
+    }
+
+    /**
+     * Returns the diff requests of Compare with template, in the order of the tabs of the page: one for each part of
+     * the language server which differs from its template. The diff viewer edits the configuration, the initialization
+     * options, the client configuration and the installer through their editors on the page, and the JSON Schema of the
+     * configuration as Edit JSON Schema does: what the user takes over changes the page, which Apply saves. The mappings,
+     * which tables edit, are shown read only.
+     *
+     * @param template the template which the language server was created from.
+     * @return the diff requests of the parts which differ.
+     */
+    @VisibleForTesting
+    @NotNull List<SimpleDiffRequest> createTemplateDiffRequests(@NotNull LanguageServerTemplate template) {
+        List<TemplateComparison.Part> parts = new ArrayList<>();
+        parts.add(TemplateComparison.Part.readOnly(project,
+                LanguageServerBundle.message("template.compare.part.mappings"),
+                ServerMappingSettings.toTemplateJson(template.getAllMappings()),
+                ServerMappingSettings.toTemplateJson(getMappings())));
+        addEditedPart(parts, "template.compare.part.configuration", template.getConfiguration(),
+                languageServerPanel.getConfigurationWidget());
+        parts.add(TemplateComparison.Part.edited(project,
+                LanguageServerBundle.message("template.compare.part.configurationSchema"),
+                template.getConfigurationSchema(),
+                getConfigurationSchemaContent(),
+                schema -> {
+                    // As Edit JSON Schema sets it, which the configuration is then checked against
+                    if (!disposed) {
+                        setConfigurationSchemaContent(schema);
+                    }
+                },
+                this));
+        addEditedPart(parts, "template.compare.part.initializationOptions", template.getInitializationOptions(),
+                languageServerPanel.getInitializationOptionsWidget());
+        addEditedPart(parts, "template.compare.part.clientConfiguration", template.getClientConfiguration(),
+                languageServerPanel.getClientConfigurationWidget());
+        addEditedPart(parts, "template.compare.part.installer", template.getInstallerConfiguration(),
+                languageServerPanel.getInstallerConfigurationWidget());
+        return TemplateComparison.createRequests(project, template, getDisplayName(),
+                LanguageServerBundle.message("language.server.compare.with.template.server", getDisplayName()), parts);
+    }
+
+    /**
+     * Adds the part of the given JSON editor of the page, which the diff viewer edits, if the page shows it.
+     */
+    private void addEditedPart(@NotNull List<TemplateComparison.Part> parts,
+                               @NotNull @PropertyKey(resourceBundle = LanguageServerBundle.BUNDLE) String titleKey,
+                               @Nullable String template,
+                               @Nullable JsonTextField field) {
+        if (field != null) {
+            parts.add(TemplateComparison.Part.edited(project, LanguageServerBundle.message(titleKey), template, field));
+        }
     }
 
     private UIConfiguration createUIConfiguration() {

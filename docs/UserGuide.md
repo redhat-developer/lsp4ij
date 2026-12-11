@@ -145,6 +145,30 @@ plugin starts it with them when it builds its command with
 A [user-defined language server](./UserDefinedLanguageServer.md#debug-tab) is started by its own command, so its
 `Debug` tab doesn't show them.
 
+#### Compare with template
+
+A user-defined language server created from a [template](./UserDefinedLanguageServer.md#using-template) copies the
+values of the template once: a later LSP4IJ can improve the template, as with a new JSON Schema of its configuration,
+and the language server keeps its copy. `Compare with template`, at the top of its page, next to the check boxes, shows
+its values against those which the template has in this LSP4IJ, in the diff viewer of the IDE, for each of these parts
+which differs, one after the other, in the order of the tabs:
+
+* the mappings,
+* the configuration and its JSON Schema,
+* the initialization options,
+* the client configuration,
+* the installer.
+
+The template is on the left, read only, and the page on the right: take over what you want with the arrows of the diff
+viewer, or edit it there, and the page has it, which `Apply` saves, as any change of the page, and `Cancel` drops.
+Nothing changes otherwise. The mappings are shown read only: change them in the `Mappings` tab. The command, the working
+directory and the environment variables, which have your own paths, aren't compared. A language server which has the
+values of its template says so in a message.
+
+It works for language servers created by an earlier LSP4IJ too. The link is disabled, with a tooltip which says why, for
+a language server whose template this LSP4IJ doesn't have, as one created from an imported template, and the page of a
+language server created without a template doesn't have it.
+
 ### Configuration of a project
 
 The `Configuration` tab of a language server which takes a configuration, as a user-defined language server does,

@@ -11,28 +11,42 @@
 package com.redhat.devtools.lsp4ij.dap.settings.ui;
 
 import com.google.common.collect.Streams;
+import com.intellij.diff.requests.SimpleDiffRequest;
 import com.intellij.execution.configuration.EnvironmentVariablesData;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.project.Project;
 import com.intellij.ui.IdeBorderFactory;
+import com.intellij.ui.components.ActionLink;
 import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.JBUI;
+import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.settings.ui.DescriptionPanel;
+import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager;
 import com.redhat.devtools.lsp4ij.dap.LaunchConfiguration;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPServerMappingsPanel;
 import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
+import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplate;
+import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplateManager;
 import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSettings;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
+import com.redhat.devtools.lsp4ij.templates.TemplateComparison;
 import com.redhat.devtools.lsp4ij.settings.ServerTrace;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.VisibleForTesting;
 
 import javax.swing.*;
 import javax.swing.border.TitledBorder;
+import java.awt.FlowLayout;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * UI view to define a Debug Adapter Server.
@@ -53,6 +67,9 @@ public class DebugAdapterServerView implements Disposable {
     private DebugAdapterServerPanel debugAdapterServerPanel;
 
     private DAPServerMappingsPanel mappingPanel;
+
+    // Compare with template, for a user-defined debug adapter created from a template (#2604), or null
+    private @Nullable ActionLink compareWithTemplateLink;
 
     public DebugAdapterServerView(@NotNull DebugAdapterServerDefinition debugAdapterServer,
                                   @Nullable DebugAdapterServerView.DebugAdapterServerNameProvider dapDescriptorFactoryNameProvider,
@@ -178,6 +195,15 @@ public class DebugAdapterServerView implements Disposable {
         FormBuilder builder = FormBuilder
                 .createFormBuilder()
                 .setFormLeftIndent(10);
+        if (debugAdapterServer instanceof UserDefinedDebugAdapterServerDefinition userDefined
+                && userDefined.getTemplateId() != null) {
+            // Above the tabs, as it compares the values of several of them
+            compareWithTemplateLink = TemplateComparison.createLink(userDefined.getTemplateId(), findTemplate(),
+                    DAPBundle.message("dap.settings.compare.with.template.tooltip"), this::compareWithTemplate);
+            JPanel row = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+            row.add(compareWithTemplateLink);
+            builder.addComponent(row);
+        }
         this.debugAdapterServerPanel = new DebugAdapterServerPanel(builder,
                 description,
                 launchingServerDefinition ? DebugAdapterServerPanel.EditionMode.EDIT_USER_DEFINED :
@@ -189,6 +215,82 @@ public class DebugAdapterServerView implements Disposable {
         return builder.getPanel();
     }
 
+
+    /**
+     * Returns the template which the user-defined debug adapter was created from.
+     *
+     * @return the template, or null for a debug adapter created without a template, or from one which LSP4IJ doesn't
+     * have.
+     */
+    private @Nullable DAPTemplate findTemplate() {
+        String templateId = debugAdapterServer instanceof UserDefinedDebugAdapterServerDefinition userDefined
+                ? userDefined.getTemplateId()
+                : null;
+        return templateId != null ? DAPTemplateManager.getInstance().findTemplateById(templateId) : null;
+    }
+
+    /**
+     * Shows the values of the debug adapter, as the page has them, against those of its template, in the diff viewer.
+     */
+    private void compareWithTemplate() {
+        var template = findTemplate();
+        if (template != null && compareWithTemplateLink != null) {
+            TemplateComparison.show(project, compareWithTemplateLink, template, getDisplayName(),
+                    createTemplateDiffRequests(template));
+        }
+    }
+
+    /**
+     * Returns the diff requests of Compare with template, in the order of the tabs of the page: one for each part of
+     * the debug adapter which differs from its template. The diff viewer edits the installer through its editor on the
+     * page: what the user takes over changes the page, which Apply saves. The mappings, which tables edit, and the debug
+     * configurations, which the page shows but doesn't keep changes of, are shown read only, each debug configuration
+     * by the name of its file in the template.
+     *
+     * @param template the template which the debug adapter was created from.
+     * @return the diff requests of the parts which differ.
+     */
+    @VisibleForTesting
+    @NotNull List<SimpleDiffRequest> createTemplateDiffRequests(@NotNull DAPTemplate template) {
+        List<TemplateComparison.Part> parts = new ArrayList<>();
+        parts.add(TemplateComparison.Part.readOnly(project,
+                LanguageServerBundle.message("template.compare.part.mappings"),
+                ServerMappingSettings.toTemplateJson(template.getAllMappings()),
+                ServerMappingSettings.toTemplateJson(getMappings())));
+        Map<String, LaunchConfiguration> templateConfigurations = byId(template.getLaunchConfigurations());
+        Map<String, LaunchConfiguration> serverConfigurations = byId(getLaunchConfigurations());
+        Set<String> ids = new LinkedHashSet<>(templateConfigurations.keySet());
+        ids.addAll(serverConfigurations.keySet());
+        for (String id : ids) {
+            var templateConfiguration = templateConfigurations.get(id);
+            var serverConfiguration = serverConfigurations.get(id);
+            String name = (templateConfiguration != null ? templateConfiguration : serverConfiguration).getName();
+            parts.add(TemplateComparison.Part.readOnly(project,
+                    DAPBundle.message("dap.settings.compare.with.template.debugConfiguration", name, id),
+                    templateConfiguration != null ? templateConfiguration.getContent() : null,
+                    serverConfiguration != null ? serverConfiguration.getContent() : null));
+        }
+        var installer = debugAdapterServerPanel.getInstallerConfigurationWidget();
+        if (installer != null) {
+            parts.add(TemplateComparison.Part.edited(project,
+                    LanguageServerBundle.message("template.compare.part.installer"),
+                    template.getInstallerConfiguration(), installer));
+        }
+        return TemplateComparison.createRequests(project, template, getDisplayName(),
+                DAPBundle.message("dap.settings.compare.with.template.server", getDisplayName()), parts);
+    }
+
+    /**
+     * Returns the given debug configurations by their ids, in their order.
+     */
+    private static @NotNull Map<String, LaunchConfiguration> byId(@Nullable List<LaunchConfiguration> configurations) {
+        Map<String, LaunchConfiguration> byId = new LinkedHashMap<>();
+        if (configurations != null) {
+            configurations.forEach(configuration ->
+                    byId.putIfAbsent(Objects.requireNonNullElse(configuration.getId(), ""), configuration));
+        }
+        return byId;
+    }
 
     public void setEnvData(@Nullable EnvironmentVariablesData envData) {
         debugAdapterServerPanel.setEnvData(envData);
