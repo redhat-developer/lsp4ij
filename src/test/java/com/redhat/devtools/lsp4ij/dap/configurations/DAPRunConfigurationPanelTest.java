@@ -461,6 +461,37 @@ public class DAPRunConfigurationPanelTest extends BasePlatformTestCase {
         assertEquals(EnumSet.of(DebugAdapterField.COMMAND), configuration.getOwnDebugAdapterFields());
     }
 
+    public void testChoosingItsDebugAdapterAgainRestoresWhatTheRunConfigurationChoseForIt() throws Exception {
+        addToTheSettings(debugAdapter(LAUNCH_ONLY_SERVER_ID, "Launch only",
+                new LaunchConfiguration("launch_only", "Launch only", LAUNCH_ONE, DebugMode.LAUNCH)), false);
+        var configuration = create();
+        configuration.setServerId(SERVER_ID);
+        configuration.setDebugMode(DebugMode.ATTACH);
+        configuration.setLaunchConfigurationId("launch_two");
+        configuration.setAttachConfigurationId("attach_one");
+        configuration.setAttachStartServer(false);
+        editor.resetFrom(configuration);
+
+        // Another one, whose defaults it takes, and its own again
+        chooseDebugAdapter("Launch only");
+        assertEquals(DebugMode.LAUNCH, shownDebugMode());
+        chooseDebugAdapter("Panel test");
+
+        assertEquals(DebugMode.ATTACH, shownDebugMode());
+        editor.applyTo(configuration);
+        assertEquals(SERVER_ID, configuration.getServerId());
+        assertEquals(DebugMode.ATTACH, configuration.getDebugMode());
+        assertEquals("launch_two", configuration.getLaunchConfigurationId());
+        assertEquals("attach_one", configuration.getAttachConfigurationId());
+        assertFalse("not the default of the debug adapter", configuration.isAttachStartServer());
+
+        // Another one which it didn't refer to gets the defaults of that one
+        editor.resetFrom(configuration);
+        chooseDebugAdapter("Launch only");
+        editor.applyTo(configuration);
+        assertEquals("launch_only", configuration.getLaunchConfigurationId());
+    }
+
     public void testWithoutADebugAdapterTheHintSaysThatItRunsWithItsOwnValues() throws Exception {
         var configuration = create();
         configuration.setCommand("node dapDebugServer.js ${port}");
@@ -640,6 +671,28 @@ public class DAPRunConfigurationPanelTest extends BasePlatformTestCase {
         assertEquals(DAPBundle.message("dap.settings.editor.configuration.attach.address.tooltip"), address.getToolTipText());
         editor.applyTo(configuration);
         assertEquals("", configuration.getOptions().getOwnAttachAddress());
+        assertEquals("$host", configuration.getAttachAddress());
+    }
+
+    public void testTheEmptyAddressOfACopyWhichIsNotConvertedShowsWhereItConnects() throws Exception {
+        // A copy which an older LSP4IJ stored without an address connects to the loopback addresses, not to the address
+        // of its debug adapter, until it is converted
+        var configuration = create();
+        configuration.setServerId(SERVER_ID);
+        configuration.setDebugMode(DebugMode.ATTACH);
+        configuration.getOptions().setCopyOfDebugAdapter();
+
+        editor.resetFrom(configuration);
+
+        var address = attachField("dap.settings.editor.configuration.attach.address.field");
+        assertEquals("localhost", address.getEmptyText().getText());
+        var port = attachField("dap.settings.editor.configuration.attach.port.field");
+        assertEquals("$port", port.getEmptyText().getText());
+        // Once it uses the settings of its debug adapter, as it does once it is applied, the address of its debug
+        // adapter
+        useTheDebugAdaptersSettings().doClick();
+        assertEquals("$host", address.getEmptyText().getText());
+        editor.applyTo(configuration);
         assertEquals("$host", configuration.getAttachAddress());
     }
 

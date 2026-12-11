@@ -43,8 +43,10 @@ configuration which uses it, but one which has its own value of that setting (se
 `Debug adapter` lists the debug adapters of the [DAP settings](#dap-settings), the user-defined ones and those which
 plugins bring. Choosing one makes the run configuration use its first launch configuration and its first attach
 configuration, or LSP4IJ's default one for a mode it has none for, and take whether an attach starts it (see
-[Attach](#attach)). The run configuration copies nothing else of the debug adapter: it uses the debug adapter as it is
-when it runs. It only remembers the name of the debug adapter, which it shows if the debug adapter goes missing.
+[Attach](#attach)). Choosing the one which the run configuration uses again, before you apply it, restores its debug
+mode, its debug configurations and whether an attach starts it. The run configuration copies nothing else of the debug
+adapter: it uses the debug adapter as it is when it runs. It only remembers the name of the debug adapter, which it
+shows if the debug adapter goes missing.
 
 - `Edit…` opens the chosen debug adapter in the settings. What you change there shows in the run configuration at
   once. It is disabled in the templates for new projects
@@ -309,7 +311,7 @@ its settings has, as its template gives it, as `$connect.host` and `$connect.por
 field shows it in grey, and the value of a reference next to it. A value which you type is the run configuration's own.
 A run configuration of an earlier LSP4IJ which isn't converted yet (see
 [Run configurations of an earlier LSP4IJ](#run-configurations-of-an-earlier-lsp4ij)) connects without an `Address` to
-`localhost`, as it did, and not to the address of its debug adapter.
+`localhost`, as it did, and not to the address of its debug adapter: its empty `Address` shows `localhost`.
 
 Some debug adapters attach to the program themselves, and talk DAP only over their standard input and output, as GDB,
 edb, netcoredbg and perl-dap do. For these, check `Start the debug adapter, and send it the attach request` in the `Attach` debug mode: the

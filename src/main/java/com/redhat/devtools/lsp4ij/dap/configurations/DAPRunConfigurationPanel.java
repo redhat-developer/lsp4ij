@@ -91,6 +91,20 @@ public final class DAPRunConfigurationPanel implements Disposable {
     private record DebugAdapterChoice(@NotNull String id, @Nullable DebugAdapterServerDefinition debugAdapter) {
     }
 
+    /**
+     * What the run configuration chose for its debug sessions with a debug adapter.
+     *
+     * @param debugMode             the debug mode.
+     * @param launchConfigurationId the id of the launch configuration.
+     * @param attachConfigurationId the id of the attach configuration.
+     * @param attachStartServer     whether an attach starts the debug adapter.
+     */
+    private record SessionChoices(@NotNull DebugMode debugMode,
+                                  @NotNull String launchConfigurationId,
+                                  @NotNull String attachConfigurationId,
+                                  boolean attachStartServer) {
+    }
+
     private final @NotNull Project project;
     private final @NotNull JComponent component;
     private final @NotNull ComboBox<DebugAdapterChoice> debugAdapterCombo = new ComboBox<>();
@@ -130,6 +144,9 @@ public final class DAPRunConfigurationPanel implements Disposable {
     private @NotNull String serverId = "";
     // The id of the debug adapter which the shown run configuration refers to, as it is stored
     private @NotNull String storedServerId = "";
+    // What the run configuration chose for the debug adapter which it refers to, as it is stored, once the user chose
+    // another one: choosing it again restores it, rather than the defaults of the debug adapter
+    private @Nullable SessionChoices storedSessionChoices;
     // How the drop-down names the debug adapter which the run configuration refers to, if it isn't found
     private @NotNull String missingDebugAdapterLabel = "";
     // The settings of the debug adapter which the run configuration overrides with its own values
@@ -229,6 +246,7 @@ public final class DAPRunConfigurationPanel implements Disposable {
         var options = configuration.getOptions();
         serverId = Objects.requireNonNullElse(configuration.getServerId(), "");
         storedServerId = serverId;
+        storedSessionChoices = null;
         missingDebugAdapterLabel = options.getMissingDebugAdapterLabel(serverId);
         ownFields = configuration.getOwnDebugAdapterFields();
         copyOfDebugAdapter = options.isCopyOfDebugAdapter();
@@ -298,7 +316,9 @@ public final class DAPRunConfigurationPanel implements Disposable {
             // Without own values, it uses those of its debug adapter, also if an older LSP4IJ stored it as a copy
             configuration.getOptions().setRefersToDebugAdapter();
             if (configuration == shown && conversion != null && conversion.debugAdapter().getId().equals(serverId)) {
-                // Once, as the run configuration which the user converted is applied
+                // Once, as the run configuration which the user converted is applied: the debug adapter, which other
+                // run configurations may use, gets its exception breakpoint filters only then
+                conversion.copyExceptionFilters();
                 DAPRunConfigurationMigration.logConversion(configuration.getName(), conversion);
                 conversion = null;
             }
@@ -311,6 +331,15 @@ public final class DAPRunConfigurationPanel implements Disposable {
      */
     private boolean isClearingOwnFields() {
         return clearOwnFieldsRequested || !serverId.equals(storedServerId);
+    }
+
+    /**
+     * Returns true if an empty address of an attach connects to the loopback addresses, rather than to the address of
+     * the debug adapter: the run configuration is a copy which an older LSP4IJ stored, which applying it doesn't make
+     * refer to its debug adapter.
+     */
+    private boolean isLoopbackAttachAddress() {
+        return copyOfDebugAdapter && !isClearingOwnFields();
     }
 
     /**
@@ -386,6 +415,7 @@ public final class DAPRunConfigurationPanel implements Disposable {
     }
 
     private void showDebugAdapter(@Nullable DebugAdapterServerDefinition debugAdapter) {
+        sessionPanel.setLoopbackAttachAddress(isLoopbackAttachAddress());
         sessionPanel.setDebugAdapter(debugAdapter);
         // The settings have no page for the debug adapters in the templates for new projects, which the default project
         // has
@@ -415,20 +445,46 @@ public final class DAPRunConfigurationPanel implements Disposable {
      * settings of the debug adapter, which were copies meant for the debug adapter which it refers to, as an older
      * LSP4IJ, or a preset of a plugin, made them, are removed once it is applied, so that it uses those of the chosen
      * one. A debug adapter which has predefined debug configurations for one debug mode only selects that debug mode,
-     * as Attach for one which only attaches.
+     * as Attach for one which only attaches. Choosing the debug adapter which the run configuration refers to again,
+     * before it is applied, restores what it chose for it, its debug mode, debug configurations and whether an attach
+     * starts it, rather than the defaults of the debug adapter.
      */
     private void chooseDebugAdapter(@NotNull DebugAdapterChoice choice) {
+        rememberStoredSessionChoices();
         serverId = choice.id();
         var debugAdapter = choice.debugAdapter();
-        if (debugAdapter != null) {
+        var restored = serverId.equals(storedServerId) ? storedSessionChoices : null;
+        if (restored != null) {
+            sessionPanel.setConfigurationId(DebugMode.LAUNCH, restored.launchConfigurationId());
+            sessionPanel.setConfigurationId(DebugMode.ATTACH, restored.attachConfigurationId());
+            sessionPanel.setAttachStartServer(restored.attachStartServer());
+        } else if (debugAdapter != null) {
             sessionPanel.setConfigurationId(DebugMode.LAUNCH, getFirstConfigurationId(debugAdapter, DebugMode.LAUNCH));
             sessionPanel.setConfigurationId(DebugMode.ATTACH, getFirstConfigurationId(debugAdapter, DebugMode.ATTACH));
             sessionPanel.setAttachStartServer(debugAdapter instanceof UserDefinedDebugAdapterServerDefinition userDefined
                     && userDefined.isAttachStartServer());
         }
         showDebugAdapter(debugAdapter);
-        sessionPanel.selectDebugModeOfDebugAdapter();
+        if (restored != null) {
+            sessionPanel.setDebugMode(restored.debugMode());
+        } else {
+            sessionPanel.selectDebugModeOfDebugAdapter();
+        }
         changeListener.run();
+    }
+
+    /**
+     * Remembers what the run configuration chose for the debug adapter which it refers to, with what the user changed
+     * since, when the editor leaves that debug adapter, by the drop-down or by a conversion, so that choosing it again
+     * restores them.
+     */
+    private void rememberStoredSessionChoices() {
+        if (serverId.equals(storedServerId)) {
+            storedSessionChoices = new SessionChoices(sessionPanel.getDebugMode(),
+                    sessionPanel.getConfigurationId(DebugMode.LAUNCH),
+                    sessionPanel.getConfigurationId(DebugMode.ATTACH),
+                    sessionPanel.isAttachStartServer());
+        }
     }
 
     private static @NotNull String getFirstConfigurationId(@NotNull DebugAdapterServerDefinition debugAdapter,
@@ -446,8 +502,9 @@ public final class DAPRunConfigurationPanel implements Disposable {
         if (debugAdapter == null || project.isDefault()) {
             return;
         }
+        // By its id: two debug adapters may have the same name
         ShowSettingsUtil.getInstance().showSettingsDialog(project, DebugAdapterServerListConfigurable.class,
-                configurable -> configurable.setDisplayNodeName(debugAdapter.getDisplayName()));
+                configurable -> configurable.setDisplayNodeId(debugAdapter.getId()));
     }
 
     /**
@@ -561,6 +618,7 @@ public final class DAPRunConfigurationPanel implements Disposable {
         }
         conversion = converting;
         var options = converted.getOptions();
+        rememberStoredSessionChoices();
         serverId = Objects.requireNonNullElse(converted.getServerId(), "");
         convertedInstaller = options.getOwnInstallerConfiguration();
         convertedServerId = serverId;
@@ -587,6 +645,8 @@ public final class DAPRunConfigurationPanel implements Disposable {
         clearOwnFieldsRequested = true;
         // Which drops the own installer too
         convertedInstaller = "";
+        // An empty address then connects to the address of the debug adapter
+        sessionPanel.setLoopbackAttachAddress(isLoopbackAttachAddress());
         updateOverrideHint(findDebugAdapter());
         changeListener.run();
     }
