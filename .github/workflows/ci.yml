@@ -27,7 +27,7 @@ jobs:
 
   # Run tests and upload a code coverage report
   test:
-    name: Test (${{ matrix.os }}${{ matrix.platformVersion && format(', {0}', matrix.platformVersion) || '' }})
+    name: Test (${{ matrix.os }}${{ matrix.platformVersion && format(', {0}', matrix.platformVersion) || '' }}${{ matrix.shard && format(', {0}/{1}', matrix.shard, matrix.shards) || '' }})
     needs: changes
     if: needs.changes.outputs.docs_only != 'true'
     runs-on: ${{ matrix.os }}
@@ -45,10 +45,24 @@ jobs:
         # A pull request tests macOS too, as a push to main does: a test which fails only on macOS, as #2465 did, then
         # shows in its pull request rather than first on main. The organization shares a small pool of macOS runners, so
         # a macOS job may wait for one (from 13 minutes to over 1.5 hours when the pool was short, #2298).
-        os: [ 'ubuntu-latest', 'windows-latest', 'macos-latest' ]
+        os: [ 'ubuntu-latest', 'windows-latest' ]
         # The platform version of gradle.properties: IntelliJ IDEA Community 2025.3, the oldest that LSP4IJ supports
         platformVersion: [ '' ]
         include:
+          # macOS as two jobs that run alongside each other, each with half of the test classes (-PtestShard, see
+          # build.gradle.kts). Its runner (3 CPUs, 7 GB) holds one test JVM, where the Linux and Windows runners run 3,
+          # so as one job it took about 30 minutes in December, two to three times as long as the others. Each half
+          # takes a runner of the pool: while the pool was short, in November, the two waited for theirs apart, and
+          # macOS ran as one job again (#2308). From 2026-12-04 to 12-11, none of the 177 macOS jobs waited more than
+          # 2 minutes.
+          - os: macos-latest
+            platformVersion: ''
+            shard: 1
+            shards: 2
+          - os: macos-latest
+            platformVersion: ''
+            shard: 2
+            shards: 2
           # One more release, on Linux only, as a job of its own that runs alongside the others: the newest release,
           # 2026.3, of the unified IntelliJ IDEA (IU)
           - os: ubuntu-latest
@@ -80,6 +94,9 @@ jobs:
           gradle-home-cache-excludes: |
             caches/transforms-4
             caches/*/transforms
+          # The second half of macOS saves no entry of its own, which would duplicate the first half's. Otherwise, as by
+          # default, only main saves entries.
+          cache-read-only: ${{ matrix.shard == 2 || (github.event.repository != null && github.ref_name != github.event.repository.default_branch) }}
 
       # The IntelliJ IDEs of the build, which the last step keeps out of the cache of setup-gradle
       - name: Restore the IntelliJ IDEs
@@ -90,22 +107,23 @@ jobs:
       # Run tests. In the 490 runs from 2026-11-11 to 11-25, this step took at most 23 minutes, on macOS (20 with an empty
       # Gradle cache), 16 on Linux and 14 on Windows. When test after test fails at a wait, as when each waits 30 s for a
       # language server that doesn't start, the step stops after 45 minutes instead of running for up to GitHub's
-      # 6 hours. The log shows each test that failed until then, with its error.
+      # 6 hours. The log shows each test that failed until then, with its error. A half of macOS stops after 30 minutes:
+      # as one job, it took up to 32 from 2026-12-10 to 12-11, of which about 2.5 went to the build around the tests.
       # A pull request leaves out the plugin's searchable options, which no test reads, and which start an IDE when the
       # build cache hasn't got them. A push to main builds them, as do the Build Plugin zip workflow and releases.
       # GitHub's Linux and Windows runners (4 CPUs, 16 GB) run 3 test JVMs, where the CPUs would give 2. On #2291, at
       # least 4.7 GB stayed available and no swap was used, with the 4 JVMs of the IU job, and the jobs took 0.4 to 2
       # minutes less on Linux and 1.6 on Windows. The build's own default, as used locally, stays at half the CPUs.
       - name: Run Tests
-        timeout-minutes: 45
-        run: ./gradlew check ${{ matrix.platformVersion && format('-PplatformVersion={0}', matrix.platformVersion) || '' }} ${{ matrix.platformType && format('-PplatformType={0}', matrix.platformType) || '' }} ${{ github.event_name == 'pull_request' && '-PbuildSearchableOptions=false' || '' }} ${{ (runner.os == 'Linux' || runner.os == 'Windows') && '-PtestForks=3' || '' }}
+        timeout-minutes: ${{ matrix.shard && 30 || 45 }}
+        run: ./gradlew check ${{ matrix.platformVersion && format('-PplatformVersion={0}', matrix.platformVersion) || '' }} ${{ matrix.platformType && format('-PplatformType={0}', matrix.platformType) || '' }} ${{ github.event_name == 'pull_request' && '-PbuildSearchableOptions=false' || '' }} ${{ (runner.os == 'Linux' || runner.os == 'Windows') && '-PtestForks=3' || '' }} ${{ matrix.shard && format('-PtestShard={0}/{1}', matrix.shard, matrix.shards) || '' }}
 
       # Collect Tests Result
       - name: Collect Tests Result
         if: ${{ success() || failure()}}
         uses: actions/upload-artifact@v7
         with:
-          name: tests-result-${{runner.os}}${{ matrix.platformVersion && format('-{0}', matrix.platformVersion) || '' }}
+          name: tests-result-${{runner.os}}${{ matrix.platformVersion && format('-{0}', matrix.platformVersion) || '' }}${{ matrix.shard && format('-{0}of{1}', matrix.shard, matrix.shards) || '' }}
           path: ${{ github.workspace }}/build/reports/tests
 
       - name: Upload coverage reports to Codecov
