@@ -135,7 +135,8 @@ public class DAPRunConfiguration extends DAPRunConfigurationBase<DAPRunConfigura
      */
     @Deprecated(since = "0.31.0")
     public String getCommand() {
-        return getOptions().resolveCommand();
+        // As the run starts it: through the options, whose getCommand() a plugin may override
+        return getOptions().getRunCommand();
     }
 
     /**
@@ -512,14 +513,16 @@ public class DAPRunConfiguration extends DAPRunConfigurationBase<DAPRunConfigura
 
     /**
      * Reports a run configuration which has no debug adapter to start, as an error: it refers to none, or to one which
-     * isn't found, as one which was removed from the settings, and has no command of its own either. Without a debug
-     * adapter, an attach which starts none needs neither: it connects to a debug server which runs, as one which an
-     * older LSP4IJ stored without a debug adapter does.
+     * isn't found, as one which was removed from the settings, and has no command either, of its own or from the
+     * options of a plugin, which may override {@link DAPRunConfigurationOptions#getCommand()}. Without a debug adapter,
+     * an attach which starts none needs neither: it connects to a debug server which runs, as one which an older LSP4IJ
+     * stored without a debug adapter does.
      *
-     * @throws RuntimeConfigurationError if the run configuration has no debug adapter and no command of its own.
+     * @throws RuntimeConfigurationError if the run configuration has no debug adapter and no command.
      */
     private void checkDebugAdapter() throws RuntimeConfigurationError {
-        if (getDebugAdapterServer() != null || hasOwnCommand()) {
+        // The command which the run starts, as the options of a plugin may give it
+        if (getDebugAdapterServer() != null || StringUtils.isNotBlank(getOptions().getRunCommand())) {
             return;
         }
         if (getOptions().hasDebugAdapterId()) {
@@ -568,15 +571,11 @@ public class DAPRunConfiguration extends DAPRunConfigurationBase<DAPRunConfigura
             return;
         }
         if (getDebugAdapterServer() instanceof UserDefinedDebugAdapterServerDefinition server
-                && StringUtils.isBlank(getOptions().resolveCommand())
+                && StringUtils.isBlank(getOptions().getRunCommand())
                 && StringUtils.isBlank(server.getInstallerConfiguration())) {
             throw new RuntimeConfigurationWarning(DAPBundle.message(
                     "dap.settings.editor.configuration.server.noCommand", server.getDisplayName()));
         }
-    }
-
-    private boolean hasOwnCommand() {
-        return getOptions().getOwnDebugAdapterFields().contains(DebugAdapterField.COMMAND);
     }
 
     /**
@@ -591,9 +590,10 @@ public class DAPRunConfiguration extends DAPRunConfigurationBase<DAPRunConfigura
         var options = getOptions();
         DebugMode debugMode = getDebugMode();
         boolean attach = debugMode == DebugMode.ATTACH;
-        // Through the getters of the options, which those of a plugin may override, as the run reads them: the run
-        // configuration's own ones, else those of the debug configuration
-        String parameters = attach ? options.getAttachConfiguration() : options.getLaunchConfiguration();
+        // Through the getter of the options which the run reads them with, which those of a plugin may override, as the
+        // getters of each debug mode which it calls: the run configuration's own ones, else those of the debug
+        // configuration
+        String parameters = options.getDapParameters();
         String id = attach ? getAttachConfigurationId() : getLaunchConfigurationId();
         if (StringUtils.isBlank(parameters) && StringUtils.isNotBlank(id)
                 && options.findDebugConfiguration(debugMode) == null) {
