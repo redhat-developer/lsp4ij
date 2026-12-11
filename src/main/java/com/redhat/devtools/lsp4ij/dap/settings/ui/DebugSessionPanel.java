@@ -174,7 +174,8 @@ public final class DebugSessionPanel {
     private final @NotNull AttachFieldAndPreviewLabel attachPortPreview;
     // The debug configuration of the debug mode and its DAP parameters, once, for either debug mode
     private final @NotNull ComboBox<LaunchConfiguration> combo = createLaunchCombo();
-    private final @NotNull JBLabel comboLabel = new JBLabel();
+    private final @NotNull JBLabel comboLabel =
+            new JBLabel(DAPBundle.message("dap.settings.editor.configuration.debugConfiguration.field"));
     // Say that the debug adapter has no predefined debug configurations of the debug mode, one for each debug mode
     private final @NotNull Map<DebugMode, JComponent> noneHints = new EnumMap<>(DebugMode.class);
     // REFER: says that the run configuration has no debug adapter, or one which isn't found
@@ -308,8 +309,14 @@ public final class DebugSessionPanel {
         // The drop-down of the predefined configurations of the debug adapter for the debug mode, with its label above
         // it, which are shown only while it has some. Otherwise a hint says that the debug adapter has none for that
         // mode, with a link to how to provide them, as for a user-defined debug adapter created without a template,
-        // whose drop-down was empty (#2567), or, in a run configuration, that it has no debug adapter
+        // whose drop-down was empty (#2567), or, in a run configuration, that it has no debug adapter. Its tooltip says
+        // what it is (#2562): in a run configuration, what it refers to, and in the settings, what it shows
         comboLabel.setLabelFor(combo);
+        String comboTooltip = DAPBundle.message(mode == Mode.REFER
+                ? "dap.settings.editor.configuration.debugConfiguration.tooltip"
+                : "dap.settings.editor.configuration.debugConfiguration.tooltip.settings");
+        comboLabel.setToolTipText(comboTooltip);
+        combo.setToolTipText(comboTooltip);
         builder.addLabeledComponent(comboLabel, combo, true);
         for (var hintMode : DebugMode.values()) {
             var hint = DescriptionPanel.create(
@@ -893,9 +900,6 @@ public final class DebugSessionPanel {
     private void showDebugMode(@NotNull DebugMode newDebugMode) {
         debugMode = newDebugMode;
         (newDebugMode == DebugMode.ATTACH ? attachRadioButton : launchRadioButton).setSelected(true);
-        comboLabel.setText(DAPBundle.message(newDebugMode == DebugMode.ATTACH
-                ? "dap.settings.editor.configuration.attach.use"
-                : "dap.settings.editor.configuration.launch.use"));
         updateAttachFields();
         if (mode == Mode.REFER) {
             showPredefinedConfigurations();
