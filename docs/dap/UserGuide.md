@@ -470,7 +470,10 @@ the DAP server, as its [template](#templates) gives it. Before the first debug s
 session, LSP4IJ runs the `check` of the installer, and its `run` if the check fails, in a console, and then starts the
 debug session (see [When the installer runs](../Installer.md#when-the-installer-runs)). An installer which sets the
 `Command` sets it in the `Server` tab of the debug adapter, for every run configuration which uses it, and in the run
-configuration of the debug session when it has a command of its own.
+configuration of the debug session when it has a command of its own. An installer with a `start` checks before each
+debug session that the debug adapter can start, with its command (see
+[Before each start](../Installer.md#before-each-start)), and the debug session starts the command which it checked: a
+`Command` which you apply in the settings while the check runs is used from the next debug session on.
 
 ![DAP settings/Installer](./images/DAP_settings_installer.png)
 

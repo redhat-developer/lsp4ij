@@ -93,8 +93,11 @@ public class DefaultDebugAdapterDescriptor extends DebugAdapterDescriptor {
             Project project = environment.getProject();
             String workingDirectory = LaunchUtils.getWorkingDirectory(dapOptions.getResolvedWorkingDirectory(project),
                     dapOptions.getResolvedFile(project), project);
-            // The command of the run configuration, else the current one of its debug adapter
-            String command = dapOptions.resolveCommand();
+            // The command which the start check of the installer checked before this run, also when the settings of the
+            // debug adapter have another one since. Else the command of the run configuration, else the current one of
+            // its debug adapter
+            String checkedCommand = environment.getUserData(CHECKED_COMMAND);
+            String command = checkedCommand != null ? checkedCommand : dapOptions.resolveCommand();
             if (StringUtils.isBlank(command) && dapOptions.getDebugAdapterServer() instanceof
                     UserDefinedDebugAdapterServerDefinition server) {
                 // Its command is entered in the settings of the debug adapter, which the run configuration doesn't show
@@ -159,6 +162,17 @@ public class DefaultDebugAdapterDescriptor extends DebugAdapterDescriptor {
      */
     @ApiStatus.Internal
     public static final Key<String> EDITOR_FILE = Key.create("lsp4ij.dap.editorFile");
+
+    /**
+     * The command which the {@code start} check of the installer of the debug adapter checked before this run (#2502),
+     * empty if it checked without one, which the run then starts. A run configuration without a command of its own
+     * uses the current one of its debug adapter, which the user can change in the settings while the check runs: the
+     * run starts the command which was checked, and not the new one (#2607). The runner sets it for each run which
+     * checks its start, and removes it at the start of every run, so that a run without that check, as the next run
+     * whose debug adapter no longer checks its start, resolves the current command again.
+     */
+    @ApiStatus.Internal
+    public static final Key<String> CHECKED_COMMAND = Key.create("lsp4ij.dap.checkedCommand");
 
     /**
      * Starts the Debug Adapter server, unless the DAP parameters use {@code ${file}} and nothing gives it a value (see
