@@ -355,7 +355,7 @@ public class DAPRunConfigurationPanelTest extends BasePlatformTestCase {
         configuration.setServerId(SERVER_ID);
         configuration.setLaunchConfigurationId("launch_two");
         editor.resetFrom(configuration);
-        assertEquals(LAUNCH_TWO, parameters(DebugMode.LAUNCH).getText());
+        assertEquals(LAUNCH_TWO, parameters().getText());
 
         // As the settings page applies a change of the debug adapter, which tells the listeners
         String changed = LAUNCH_TWO.replace("two", "changed");
@@ -366,7 +366,7 @@ public class DAPRunConfigurationPanelTest extends BasePlatformTestCase {
                 List.of(new LaunchConfiguration("launch_two", "Launch two", changed, DebugMode.LAUNCH)),
                 "debug.example.org", "4711", true, server.getInstallerConfiguration()), true);
 
-        assertEquals(changed, parameters(DebugMode.LAUNCH).getText());
+        assertEquals(changed, parameters().getText());
         assertEquals("debug.example.org", attachField("dap.settings.editor.configuration.attach.address.field")
                 .getEmptyText().getText());
         assertEquals("4711", attachField("dap.settings.editor.configuration.attach.port.field").getEmptyText().getText());
@@ -386,8 +386,7 @@ public class DAPRunConfigurationPanelTest extends BasePlatformTestCase {
         chooseDebugAdapter("Attach only");
 
         assertEquals(DebugMode.ATTACH, shownDebugMode());
-        assertTrue("the attach card is shown", isShown(parameters(DebugMode.ATTACH)));
-        assertEquals(ATTACH_ONE, parameters(DebugMode.ATTACH).getText());
+        assertEquals(ATTACH_ONE, parameters().getText());
         editor.applyTo(configuration);
         assertEquals(DebugMode.ATTACH, configuration.getDebugMode());
     }
@@ -403,7 +402,7 @@ public class DAPRunConfigurationPanelTest extends BasePlatformTestCase {
         chooseDebugAdapter("Launch only");
 
         assertEquals(DebugMode.LAUNCH, shownDebugMode());
-        assertTrue("the launch card is shown", isShown(parameters(DebugMode.LAUNCH)));
+        assertEquals("launch_only", ((LaunchConfiguration) debugConfigurationCombo().getSelectedItem()).getId());
         editor.applyTo(configuration);
         assertEquals(DebugMode.LAUNCH, configuration.getDebugMode());
     }
@@ -609,12 +608,12 @@ public class DAPRunConfigurationPanelTest extends BasePlatformTestCase {
 
         editor.resetFrom(configuration);
 
-        var launch = parameters(DebugMode.LAUNCH);
+        var launch = parameters();
         assertTrue("read only", launch.isViewer());
         assertEquals(LAUNCH_ONE.replace("${file}", FILE).replace("${workspaceFolder}", WORKING_DIRECTORY),
                 launch.getText());
-        assertTrue(isShown(link(DebugMode.LAUNCH, "dap.settings.editor.configuration.parameters.edit")));
-        assertFalse(isShown(link(DebugMode.LAUNCH, "dap.settings.editor.configuration.parameters.reset")));
+        assertTrue(isShown(link("dap.settings.editor.configuration.parameters.edit")));
+        assertFalse(isShown(link("dap.settings.editor.configuration.parameters.reset")));
     }
 
     public void testWithoutAFileTheVariableOfTheFileStays() throws Exception {
@@ -625,7 +624,7 @@ public class DAPRunConfigurationPanelTest extends BasePlatformTestCase {
 
         editor.resetFrom(configuration);
 
-        assertEquals(LAUNCH_ONE.replace("${workspaceFolder}", WORKING_DIRECTORY), parameters(DebugMode.LAUNCH).getText());
+        assertEquals(LAUNCH_ONE.replace("${workspaceFolder}", WORKING_DIRECTORY), parameters().getText());
     }
 
     public void testTheFilledInValuesFollowTheFileAsItIsEdited() throws Exception {
@@ -637,7 +636,7 @@ public class DAPRunConfigurationPanelTest extends BasePlatformTestCase {
         fileField().setText(FILE);
 
         assertEquals(LAUNCH_ONE.replace("${file}", FILE).replace("${workspaceFolder}", WORKING_DIRECTORY),
-                parameters(DebugMode.LAUNCH).getText());
+                parameters().getText());
     }
 
     public void testEditDapParametersGivesTheRunConfigurationItsOwnCopy() throws Exception {
@@ -646,14 +645,14 @@ public class DAPRunConfigurationPanelTest extends BasePlatformTestCase {
         configuration.setFile(FILE);
         editor.resetFrom(configuration);
 
-        link(DebugMode.LAUNCH, "dap.settings.editor.configuration.parameters.edit").doClick();
+        link("dap.settings.editor.configuration.parameters.edit").doClick();
 
-        var launch = parameters(DebugMode.LAUNCH);
+        var launch = parameters();
         assertFalse("editable", launch.isViewer());
         assertEquals("as the debug configuration writes them", LAUNCH_ONE, launch.getText());
-        assertTrue(isShown(link(DebugMode.LAUNCH, "dap.settings.editor.configuration.parameters.reset")));
-        assertFalse(isShown(link(DebugMode.LAUNCH, "dap.settings.editor.configuration.parameters.edit")));
-        assertFalse("the debug configuration isn't used", debugConfigurationCombo(DebugMode.LAUNCH).isEnabled());
+        assertTrue(isShown(link("dap.settings.editor.configuration.parameters.reset")));
+        assertFalse(isShown(link("dap.settings.editor.configuration.parameters.edit")));
+        assertFalse("the debug configuration isn't used", debugConfigurationCombo().isEnabled());
         editor.applyTo(configuration);
         assertEquals(LAUNCH_ONE, configuration.getOptions().getOwnLaunchConfiguration());
         assertEquals("the attach still refers to its debug configuration", "",
@@ -665,15 +664,15 @@ public class DAPRunConfigurationPanelTest extends BasePlatformTestCase {
         configuration.setServerId(SERVER_ID);
         configuration.setLaunchConfiguration("{\"request\": \"launch\", \"own\": true}");
         editor.resetFrom(configuration);
-        assertEquals("{\"request\": \"launch\", \"own\": true}", parameters(DebugMode.LAUNCH).getText());
-        assertFalse(parameters(DebugMode.LAUNCH).isViewer());
+        assertEquals("{\"request\": \"launch\", \"own\": true}", parameters().getText());
+        assertFalse(parameters().isViewer());
 
-        link(DebugMode.LAUNCH, "dap.settings.editor.configuration.parameters.reset").doClick();
+        link("dap.settings.editor.configuration.parameters.reset").doClick();
 
-        assertTrue(parameters(DebugMode.LAUNCH).isViewer());
+        assertTrue(parameters().isViewer());
         // Without a working directory, the run takes the project's directory
         assertEquals(LAUNCH_ONE.replace("${workspaceFolder}", LaunchUtils.getWorkspaceFolder(null, getProject())),
-                parameters(DebugMode.LAUNCH).getText());
+                parameters().getText());
         editor.applyTo(configuration);
         assertEquals("", configuration.getOptions().getOwnLaunchConfiguration());
         assertDoesntContain(optionNames(store(configuration)), "launchConfiguration");
@@ -683,13 +682,13 @@ public class DAPRunConfigurationPanelTest extends BasePlatformTestCase {
         var configuration = create();
         configuration.setServerId(SERVER_ID);
         editor.resetFrom(configuration);
-        var combo = debugConfigurationCombo(DebugMode.LAUNCH);
+        var combo = debugConfigurationCombo();
         assertEquals("the first one, for a run configuration which names none", "launch_one",
                 ((LaunchConfiguration) combo.getSelectedItem()).getId());
 
         combo.setSelectedIndex(1);
 
-        assertEquals(LAUNCH_TWO, parameters(DebugMode.LAUNCH).getText());
+        assertEquals(LAUNCH_TWO, parameters().getText());
         editor.applyTo(configuration);
         assertEquals("launch_two", configuration.getLaunchConfigurationId());
         assertEquals("", configuration.getOptions().getOwnLaunchConfiguration());
@@ -702,8 +701,8 @@ public class DAPRunConfigurationPanelTest extends BasePlatformTestCase {
 
         debugModeButton("dap.settings.editor.configuration.debug.mode.attach").doClick();
 
-        assertTrue(parameters(DebugMode.ATTACH).isViewer());
-        assertEquals(ATTACH_ONE, parameters(DebugMode.ATTACH).getText());
+        assertTrue(parameters().isViewer());
+        assertEquals(ATTACH_ONE, parameters().getText());
         editor.applyTo(configuration);
         assertEquals(DebugMode.ATTACH, configuration.getDebugMode());
     }
@@ -715,8 +714,8 @@ public class DAPRunConfigurationPanelTest extends BasePlatformTestCase {
 
         editor.resetFrom(configuration);
 
-        assertFalse("no drop-down without predefined configurations", debugConfigurationCombo(DebugMode.LAUNCH).isVisible());
-        assertTrue(parameters(DebugMode.LAUNCH).getText().contains("\"request\": \"launch\""));
+        assertFalse("no drop-down without predefined configurations", debugConfigurationCombo().isVisible());
+        assertTrue(parameters().getText().contains("\"request\": \"launch\""));
         editor.applyTo(configuration);
         assertEquals("default_launch", configuration.getLaunchConfigurationId());
     }
@@ -730,12 +729,45 @@ public class DAPRunConfigurationPanelTest extends BasePlatformTestCase {
 
         assertEquals(withoutMarkup(DAPBundle.message(
                         "dap.settings.editor.configuration.launch.none.runConfiguration", "")),
-                predefinedConfigurationsHint(DebugMode.LAUNCH));
+                predefinedConfigurationsHint());
         debugModeButton("dap.settings.editor.configuration.debug.mode.attach").doClick();
         assertEquals(withoutMarkup(DAPBundle.message(
                         "dap.settings.editor.configuration.attach.none.runConfiguration", "")),
-                predefinedConfigurationsHint(DebugMode.ATTACH));
-        assertFalse(predefinedConfigurationsHint(DebugMode.ATTACH).contains("a run configuration uses"));
+                predefinedConfigurationsHint());
+        assertFalse(predefinedConfigurationsHint().contains("a run configuration uses"));
+    }
+
+    public void testTheDebugConfigurationAndItsDapParametersAreShownOnce() throws Exception {
+        var configuration = create();
+        configuration.setServerId(SERVER_ID);
+        editor.resetFrom(configuration);
+
+        // One form for both debug modes (#2558)
+        assertEquals(1, UIUtil.findComponentsOfType(editor.getComponent(), JsonTextField.class).size());
+        assertEquals(1, UIUtil.findComponentsOfType(editor.getComponent(), JComboBox.class).stream()
+                .filter(combo -> combo.getItemCount() > 0 && combo.getItemAt(0) instanceof LaunchConfiguration)
+                .count());
+        debugModeButton("dap.settings.editor.configuration.debug.mode.attach").doClick();
+        assertEquals(List.of("attach_one"), debugConfigurationIds());
+        debugModeButton("dap.settings.editor.configuration.debug.mode.launch").doClick();
+        assertEquals(List.of("launch_one", "launch_two"), debugConfigurationIds());
+    }
+
+    public void testSwitchingTheDebugModeShowsTheDebugConfigurationOfThatDebugMode() throws Exception {
+        var configuration = create();
+        configuration.setServerId(SERVER_ID);
+        configuration.setLaunchConfigurationId("launch_two");
+        configuration.setAttachConfiguration("{\"request\": \"attach\", \"own\": true}");
+        editor.resetFrom(configuration);
+        assertEquals(LAUNCH_TWO, parameters().getText());
+
+        debugModeButton("dap.settings.editor.configuration.debug.mode.attach").doClick();
+
+        assertEquals("{\"request\": \"attach\", \"own\": true}", parameters().getText());
+        assertFalse("its own copy is edited", parameters().isViewer());
+        debugModeButton("dap.settings.editor.configuration.debug.mode.launch").doClick();
+        assertEquals(LAUNCH_TWO, parameters().getText());
+        assertTrue(parameters().isViewer());
     }
 
     // Attach
@@ -1173,28 +1205,42 @@ public class DAPRunConfigurationPanelTest extends BasePlatformTestCase {
         return UIUtil.findComponentOfType(labeled("dap.settings.editor.configuration.file.field"), JTextField.class);
     }
 
-    private @NotNull JsonTextField parameters(@NotNull DebugMode debugMode) {
-        return (JsonTextField) labeled(debugMode == DebugMode.ATTACH
-                ? "dap.settings.editor.configuration.attach.parameters.field"
-                : "dap.settings.editor.configuration.launch.parameters.field");
+    /**
+     * Returns the one editor of the DAP parameters, of the debug mode which the form shows (#2558).
+     */
+    private @NotNull JsonTextField parameters() {
+        return (JsonTextField) labeled("dap.settings.editor.configuration.parameters.field");
     }
 
-    private @NotNull JComboBox<?> debugConfigurationCombo(@NotNull DebugMode debugMode) {
-        return (JComboBox<?>) labeled(debugMode == DebugMode.ATTACH
+    /**
+     * Returns the one drop-down of the debug configurations, whose label names the debug mode which the form shows.
+     */
+    private @NotNull JComboBox<?> debugConfigurationCombo() {
+        return (JComboBox<?>) labeled(shownDebugMode() == DebugMode.ATTACH
                 ? "dap.settings.editor.configuration.attach.use"
                 : "dap.settings.editor.configuration.launch.use");
     }
 
     /**
-     * Returns the link of the given key in the card of the given debug mode.
+     * Returns the ids of the debug configurations which the drop-down offers.
      */
-    private @NotNull HyperlinkLabel link(@NotNull DebugMode debugMode, @NotNull String key) {
-        var card = (JComponent) parameters(debugMode).getParent();
+    private @NotNull List<String> debugConfigurationIds() {
+        var combo = debugConfigurationCombo();
+        return IntStream.range(0, combo.getItemCount())
+                .mapToObj(i -> ((LaunchConfiguration) combo.getItemAt(i)).getId())
+                .toList();
+    }
+
+    /**
+     * Returns the link of the given key under the DAP parameters.
+     */
+    private @NotNull HyperlinkLabel link(@NotNull String key) {
         String text = DAPBundle.message(key);
-        return UIUtil.findComponentsOfType(card, HyperlinkLabel.class).stream()
+        var links = UIUtil.findComponentsOfType(editor.getComponent(), HyperlinkLabel.class).stream()
                 .filter(link -> text.equals(link.getText()))
-                .findFirst()
-                .orElseThrow(() -> new AssertionError("No link " + text));
+                .toList();
+        assertEquals("one link " + text, 1, links.size());
+        return links.get(0);
     }
 
     private @NotNull HyperlinkLabel useTheDebugAdaptersSettings() {
@@ -1224,17 +1270,16 @@ public class DAPRunConfigurationPanelTest extends BasePlatformTestCase {
     }
 
     /**
-     * Returns the hint of the card of the given debug mode which says that the debug adapter has no predefined debug
-     * configurations for it, without its markup, as it is shown.
+     * Returns the hint which says that the debug adapter has no predefined debug configurations for the debug mode
+     * which the form shows, without its markup, as it is shown.
      */
-    private @NotNull String predefinedConfigurationsHint(@NotNull DebugMode debugMode) {
-        var card = (JComponent) parameters(debugMode).getParent();
-        var hints = UIUtil.findComponentsOfType(card, JEditorPane.class).stream()
+    private @NotNull String predefinedConfigurationsHint() {
+        var hints = UIUtil.findComponentsOfType(editor.getComponent(), JEditorPane.class).stream()
                 .filter(this::isShown)
                 .map(DAPRunConfigurationPanelTest::textOf)
                 .filter(text -> text.contains("no predefined"))
                 .toList();
-        assertEquals("one hint is shown in the card of " + debugMode, 1, hints.size());
+        assertEquals("one hint is shown", 1, hints.size());
         return hints.get(0);
     }
 

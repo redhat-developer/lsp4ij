@@ -14,6 +14,7 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.UIUtil;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
+import com.redhat.devtools.lsp4ij.dap.DebugMode;
 import org.jetbrains.annotations.NotNull;
 
 import javax.swing.*;
@@ -22,7 +23,7 @@ import java.util.List;
 /**
  * The previews next to the address and the port of the Attach debug mode resolve their references to the parameters of
  * its JSON, and show them as unresolved while the JSON is invalid, as while a property is typed, instead of logging an
- * error at each typed character (#2420).
+ * error at each typed character (#2420). A launch, whose JSON isn't the one of an attach, shows none (#2558).
  */
 public class AttachPreviewTest extends BasePlatformTestCase {
 
@@ -43,25 +44,26 @@ public class AttachPreviewTest extends BasePlatformTestCase {
         component = builder.getPanel();
         panel.setAttachAddress("$host");
         panel.setAttachPort("$port");
+        panel.setDebugMode(DebugMode.ATTACH);
     }
 
     public void testThePreviewsResolveTheParametersOfTheJson() {
-        panel.setAttachConfiguration(JSON);
+        panel.setDapParameters(JSON);
 
         assertEquals(List.of("127.0.0.1", "12345"), previews());
     }
 
     public void testThePreviewsOfAnInvalidJsonAreUnresolved() {
-        panel.setAttachConfiguration(JSON);
+        panel.setDapParameters(JSON);
 
         // As while the property "port" is typed on a new line, which the issue reported: no error is logged
-        panel.setAttachConfiguration(JSON.replace("\n}", ",\n  \"po\n}"));
+        panel.setDapParameters(JSON.replace("\n}", ",\n  \"po\n}"));
 
         assertEquals(List.of("?", "?"), previews());
     }
 
     public void testAnAddressAndAPortWithoutReferencesShowNothingBesideThem() {
-        panel.setAttachConfiguration("{\"host\": ");
+        panel.setDapParameters("{\"host\": ");
         panel.setAttachAddress("localhost");
         panel.setAttachPort("4711");
 
@@ -70,7 +72,7 @@ public class AttachPreviewTest extends BasePlatformTestCase {
     }
 
     public void testReferencesInBracesAreResolvedToo() {
-        panel.setAttachConfiguration(JSON);
+        panel.setDapParameters(JSON);
         panel.setAttachAddress("${host}");
         panel.setAttachPort("${port}");
 
@@ -86,8 +88,18 @@ public class AttachPreviewTest extends BasePlatformTestCase {
                 DAPBundle.message("dap.settings.editor.configuration.attach.port.tooltip")), fields);
     }
 
+    public void testALaunchShowsNoPreviews() {
+        panel.setDapParameters(JSON);
+
+        // The fields of an attach stay, disabled, and the JSON of a launch has no address or port of an attach
+        panel.setDebugMode(DebugMode.LAUNCH);
+        panel.setDapParameters(JSON);
+
+        assertEquals(List.of("", ""), previews());
+    }
+
     public void testAJsonWhichIsNotAnObjectLeavesTheReferencesUnresolved() {
-        panel.setAttachConfiguration("[1, 2]");
+        panel.setDapParameters("[1, 2]");
 
         assertEquals(List.of("?", "?"), previews());
     }
