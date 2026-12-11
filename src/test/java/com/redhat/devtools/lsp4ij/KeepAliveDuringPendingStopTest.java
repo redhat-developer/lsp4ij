@@ -29,16 +29,21 @@ import org.eclipse.lsp4j.services.LanguageServer;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.lang.management.ManagementFactory;
+import java.lang.management.ThreadInfo;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 
 /**
  * Once its last document has disconnected, a language server is stopped after lastDocumentDisconnectedTimeout,
@@ -48,7 +53,9 @@ import java.util.concurrent.atomic.AtomicInteger;
  * keeps the server running across a restart until it ends. A stop for idleness asked for while a restart connects the
  * open documents again, as by the end of a lease, is decided once they are connected or the start has ended without
  * that: the restarting server isn't stopped as it starts, and a restarted server that no stop was asked for keeps
- * running.
+ * running. So is a stop that comes due while a document connects, once it is connected or the connection has ended
+ * without that: a connection cancels the pending stop only once it has connected its document, so that one which
+ * connects nothing leaves it pending, and one asked for before a restart leaves it to the reconnection.
  */
 public class KeepAliveDuringPendingStopTest extends UsefulTestCase {
     // How long a stop scheduled after the last document stays pending: until the test runs it, or the tear down cancels
@@ -201,7 +208,7 @@ public class KeepAliveDuringPendingStopTest extends UsefulTestCase {
         try {
             wrapper.restart();
             var restarted = new LanguageServerItem(wrapper.getInitializedServer().get(10, TimeUnit.SECONDS), wrapper);
-            awaitTheEndOfTheReconnection(wrapper);
+            awaitNoIdleStopHold(wrapper);
             assertSame(item, heldAcross.get());
             definition.statusChanges.clear();
 
@@ -220,7 +227,7 @@ public class KeepAliveDuringPendingStopTest extends UsefulTestCase {
         var wrapper = start().getServerWrapper();
         wrapper.restart();
         var item = new LanguageServerItem(wrapper.getInitializedServer().get(10, TimeUnit.SECONDS), wrapper);
-        awaitTheEndOfTheReconnection(wrapper);
+        awaitNoIdleStopHold(wrapper);
         definition.statusChanges.clear();
 
         item.keepAlive().dispose();
@@ -253,7 +260,7 @@ public class KeepAliveDuringPendingStopTest extends UsefulTestCase {
 
         wrapper.restart();
         assertNotNull(wrapper.getInitializedServer().get(10, TimeUnit.SECONDS));
-        awaitTheEndOfTheReconnection(wrapper);
+        awaitNoIdleStopHold(wrapper);
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
 
         assertEquals(ServerStatus.started, wrapper.getServerStatus());
@@ -269,7 +276,7 @@ public class KeepAliveDuringPendingStopTest extends UsefulTestCase {
         wrapper.restart();
         PlatformTestUtil.waitWithEventsDispatching("the start of the restart must fail",
                 () -> wrapper.getServerError() != null && wrapper.getServerStatus() == ServerStatus.stopped, 10);
-        awaitTheEndOfTheReconnection(wrapper);
+        awaitNoIdleStopHold(wrapper);
         definition.statusChanges.clear();
 
         // Nothing holds off a stop for idleness any longer
@@ -291,7 +298,7 @@ public class KeepAliveDuringPendingStopTest extends UsefulTestCase {
         } finally {
             initialize.complete(null);
         }
-        awaitTheEndOfTheReconnection(wrapper);
+        awaitNoIdleStopHold(wrapper);
     }
 
     public void testTheReconnectionOfARestartEndsWhenTheRestartIsStopped() throws Exception {
@@ -304,7 +311,7 @@ public class KeepAliveDuringPendingStopTest extends UsefulTestCase {
         } finally {
             initialize.complete(null);
         }
-        awaitTheEndOfTheReconnection(wrapper);
+        awaitNoIdleStopHold(wrapper);
         PlatformTestUtil.waitWithEventsDispatching("the stopped restart must end",
                 () -> wrapper.getServerStatus() == ServerStatus.stopped, 10);
         definition.statusChanges.clear();
@@ -369,6 +376,16 @@ public class KeepAliveDuringPendingStopTest extends UsefulTestCase {
         assertTrue(wrapper.isActive());
     }
 
+    public void testAStopForIdlenessAskedForWhenTheKeepAliveCheckFailsLeavesTheServerRunning() throws Exception {
+        var wrapper = start().getServerWrapper();
+        definition.keepAliveFailure = new IllegalStateException("keepServerAlive() failed");
+
+        // As the end of a lease, or of a connection that a stop came due during, asks for it
+        wrapper.maybeShutdown();
+        assertEquals(ServerStatus.started, wrapper.getServerStatus());
+        assertTrue(wrapper.isActive());
+    }
+
     public void testAScheduledStopThatComesDueWhenTheKeepAliveCheckFailsClearsPendingStopTime() throws Exception {
         var wrapper = start().getServerWrapper();
         var clock = new MutableClock(Instant.parse("2026-11-29T10:15:00Z"), ZoneOffset.UTC);
@@ -401,7 +418,7 @@ public class KeepAliveDuringPendingStopTest extends UsefulTestCase {
             initialize.complete(null);
         }
         assertNotNull(wrapper.getInitializedServer().get(10, TimeUnit.SECONDS));
-        awaitTheEndOfTheReconnection(wrapper);
+        awaitNoIdleStopHold(wrapper);
         assertNull(wrapper.getPendingStopAt());
         assertEquals(ServerStatus.started, wrapper.getServerStatus());
     }
@@ -534,7 +551,7 @@ public class KeepAliveDuringPendingStopTest extends UsefulTestCase {
             wrapper.restart();
             definition.statusChanges.clear();
             restarted = wrapper.getInitializedServer();
-            assertTrue("Expected reconnection in progress", reconnectionsCount(wrapper) > 0);
+            assertTrue("the restart must hold off the stops for idleness until it has reconnected", idleStopHolds(wrapper) > 0);
 
             startStopTimer(wrapper);
             Instant scheduledStopAt = wrapper.getPendingStopAt();
@@ -553,12 +570,12 @@ public class KeepAliveDuringPendingStopTest extends UsefulTestCase {
             assertFalse("The callback must not stop or cancel the restarting server during reconnection",
                     restarted.isDone());
             assertFalse(definition.statusChanges.contains(ServerStatus.stopping));
-            assertTrue(idleStopAskedWhileReconnecting(wrapper));
+            assertTrue(idleStopAskedWhileHeld(wrapper));
         } finally {
             initialize.complete(null);
         }
 
-        awaitTheEndOfTheReconnection(wrapper);
+        awaitNoIdleStopHold(wrapper);
         PlatformTestUtil.waitWithEventsDispatching("the restarted server must stop once reconnection completes",
                 () -> definition.statusChanges.contains(ServerStatus.stopped)
                         && wrapper.getServerStatus() == ServerStatus.stopped, 10);
@@ -568,7 +585,7 @@ public class KeepAliveDuringPendingStopTest extends UsefulTestCase {
         assertTrue("the restarted server must start before the deferred idle stop runs: " + definition.statusChanges,
                 started >= 0 && stopping > started && stopped > stopping);
         assertEquals(ServerStatus.stopped, wrapper.getServerStatus());
-        assertFalse(idleStopAskedWhileReconnecting(wrapper));
+        assertFalse(idleStopAskedWhileHeld(wrapper));
     }
 
     public void testAScheduledStopThatFiresWhileReconnectingKeepsServerRunningWhenDocumentReconnects() throws Exception {
@@ -589,15 +606,16 @@ public class KeepAliveDuringPendingStopTest extends UsefulTestCase {
             wrapper.restart();
             definition.statusChanges.clear();
             restarted = wrapper.getInitializedServer();
-            assertTrue("Expected reconnection in progress", reconnectionsCount(wrapper) > 0);
+            assertTrue("the restart must hold off the stops for idleness until it has reconnected", idleStopHolds(wrapper) > 0);
             // The restart disconnects the open document before it connects it again: until then, the open document
             // keeps the server alive, and the stop that fires isn't asked for at all, as on a slow machine
             PlatformTestUtil.waitWithEventsDispatching("the restart must disconnect the open document",
                     () -> wrapper.getOpenedDocuments().isEmpty(), 10);
 
+            // The stop that this schedules, also when something cancels it right after
+            long stopTimer = stopTimerGeneration(wrapper) + 1;
             startStopTimer(wrapper);
             assertNotNull(wrapper.getPendingStopAt());
-            long stopTimer = stopTimerGeneration(wrapper);
 
             clock.advanceBy(Duration.ofSeconds(PENDING_STOP_SECONDS));
             stopAlarm(wrapper).drainRequestsInTest();
@@ -605,23 +623,334 @@ public class KeepAliveDuringPendingStopTest extends UsefulTestCase {
             assertNull(wrapper.getPendingStopAt());
             assertFalse(restarted.isDone());
             assertFalse(definition.statusChanges.contains(ServerStatus.stopping));
-            // Failed once on IntelliJ IDEA 2026.3.1, with nothing to tell why: either something kept the server alive as
-            // the stop fired, or something cancelled the stop before it fired, as a connecting document or a lease does
+            // Failed three times on CI (#2487): a connection of the open document asked for before the restart, as by
+            // its editor or its code lens, reached the language server only now, and cancelled the stop before it fired
             assertTrue("the stop must be held off for the reconnection, but " + whatKeepsTheServerAlive(wrapper)
                             + (stopTimerGeneration(wrapper) != stopTimer ? ", and the stop was cancelled before it fired" : ""),
-                    idleStopAskedWhileReconnecting(wrapper));
+                    idleStopAskedWhileHeld(wrapper));
         } finally {
             initialize.complete(null);
         }
 
         assertNotNull(restarted.get(10, TimeUnit.SECONDS));
-        awaitTheEndOfTheReconnection(wrapper);
+        awaitNoIdleStopHold(wrapper);
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
 
         assertEquals(ServerStatus.started, wrapper.getServerStatus());
         assertNull(wrapper.getPendingStopAt());
         assertFalse(definition.statusChanges.contains(ServerStatus.stopping));
         assertTrue(wrapper.isConnectedTo(wrapper.toUri(psiFile.getVirtualFile())));
+    }
+
+    public void testAConnectionAskedForBeforeARestartLeavesTheStopThatFiresWhileReconnectingToTheReconnection() throws Exception {
+        var psiFile = fixture.configureByText("asked.kept", "");
+        var file = psiFile.getVirtualFile();
+        fixture.openFileInEditor(file);
+        var item = LanguageServerManager.getInstance(fixture.getProject()).getLanguageServer(definition.getId())
+                .get(10, TimeUnit.SECONDS);
+        assertNotNull(item);
+        var wrapper = item.getServerWrapper();
+        var clock = new MutableClock(Instant.parse("2026-11-29T10:15:00Z"), ZoneOffset.UTC);
+        wrapper.setClock(clock);
+        PlatformTestUtil.waitWithEventsDispatching("the open document must connect",
+                () -> wrapper.isConnectedTo(wrapper.toUri(file)), 10);
+        // A feature of the open file asks for its language server before the restart, as the selection of its editor
+        // does, and the connection that it asks for then reaches the language server only once the restart has begun
+        int editorCloses = ConnectDocumentToLanguageServerSetupParticipant.getEditorCloses(file);
+        String url = file.getUrl();
+
+        var initialize = definition.getServer().holdInitialize();
+        CompletableFuture<LanguageServer> restarted;
+        CompletableFuture<LanguageServer> askedBefore;
+        try {
+            wrapper.restart();
+            definition.statusChanges.clear();
+            restarted = wrapper.getInitializedServer();
+            startStopTimer(wrapper);
+            Instant stopAt = wrapper.getPendingStopAt();
+            assertNotNull(stopAt);
+
+            askedBefore = wrapper.connect(file, new LanguageServerWrapper.LSPFileConnectionInfo(null, null, null, true),
+                    editorCloses, url);
+            assertFalse("the connection must wait for the restarted server", askedBefore.isDone());
+            assertEquals("a connection that hasn't connected the document must leave the stop pending", stopAt,
+                    wrapper.getPendingStopAt());
+
+            clock.advanceBy(Duration.ofSeconds(PENDING_STOP_SECONDS));
+            stopAlarm(wrapper).drainRequestsInTest();
+
+            assertNull(wrapper.getPendingStopAt());
+            assertFalse(restarted.isDone());
+            assertFalse(definition.statusChanges.contains(ServerStatus.stopping));
+            assertTrue("the stop must be held off for the reconnection", idleStopAskedWhileHeld(wrapper));
+        } finally {
+            initialize.complete(null);
+        }
+
+        assertNotNull(askedBefore.get(10, TimeUnit.SECONDS));
+        assertNotNull(restarted.get(10, TimeUnit.SECONDS));
+        awaitNoIdleStopHold(wrapper);
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+
+        assertEquals(ServerStatus.started, wrapper.getServerStatus());
+        assertNull(wrapper.getPendingStopAt());
+        assertFalse(definition.statusChanges.contains(ServerStatus.stopping));
+        assertTrue(wrapper.isConnectedTo(wrapper.toUri(file)));
+    }
+
+    public void testAConnectionThatConnectsNothingLeavesThePendingStop() throws Exception {
+        var wrapper = start().getServerWrapper();
+        var clock = new MutableClock(Instant.parse("2026-11-29T10:15:00Z"), ZoneOffset.UTC);
+        wrapper.setClock(clock);
+        var file = fixture.addFileToProject("closed.kept", "").getVirtualFile();
+        // A feature of the file asks for its language server just before the last editor of the file closes, whose
+        // disconnection, the last document's, schedules the stop
+        int editorCloses = ConnectDocumentToLanguageServerSetupParticipant.getEditorCloses(file);
+        ConnectDocumentToLanguageServerSetupParticipant.countEditorClose(file);
+        startStopTimer(wrapper);
+        Instant stopAt = wrapper.getPendingStopAt();
+        assertNotNull(stopAt);
+        definition.statusChanges.clear();
+
+        // The connection that the feature asked for reaches the language server only now, and leaves the file
+        // disconnected, as its last editor has closed since
+        assertNull(wrapper.connect(file, new LanguageServerWrapper.LSPFileConnectionInfo(null, null, null, true),
+                editorCloses, file.getUrl()).get(10, TimeUnit.SECONDS));
+
+        assertEquals("the connection, which connected nothing, must leave the stop pending", stopAt,
+                wrapper.getPendingStopAt());
+        assertEquals(1, stopAlarm(wrapper).getActiveRequestCount());
+        clock.advanceBy(Duration.ofSeconds(PENDING_STOP_SECONDS));
+        stopAlarm(wrapper).drainRequestsInTest();
+        PlatformTestUtil.waitWithEventsDispatching("the server, which has no document, must stop",
+                () -> definition.statusChanges.contains(ServerStatus.stopped), 10);
+        assertEquals(List.of(ServerStatus.stopping, ServerStatus.stopped), definition.statusChanges);
+    }
+
+    public void testAStopThatComesDueWhileADocumentConnectsIsHeldOffUntilTheDocumentIsConnected() throws Exception {
+        var wrapper = start().getServerWrapper();
+        var clock = new MutableClock(Instant.parse("2026-11-29T10:15:00Z"), ZoneOffset.UTC);
+        wrapper.setClock(clock);
+        startStopTimer(wrapper);
+        Instant stopAt = wrapper.getPendingStopAt();
+        assertNotNull(stopAt);
+        definition.statusChanges.clear();
+        var file = fixture.addFileToProject("connecting.kept", "").getVirtualFile();
+        // The connection registers the document only once a pooled thread runs it
+        var queued = new CopyOnWriteArrayList<Runnable>();
+        wrapper.setConnectionExecutor(queued::add);
+
+        var connection = wrapper.connect(file, new LanguageServerWrapper.LSPFileConnectionInfo(null, null, null, true));
+        assertEquals(1, queued.size());
+        assertEquals("the connection must leave the stop pending until it has connected the document", stopAt,
+                wrapper.getPendingStopAt());
+        clock.advanceBy(Duration.ofSeconds(PENDING_STOP_SECONDS));
+        stopAlarm(wrapper).drainRequestsInTest();
+        assertFalse("the stop that comes due must not stop the server under the connection",
+                definition.statusChanges.contains(ServerStatus.stopping));
+
+        queued.forEach(Runnable::run);
+        assertNotNull(connection.get(10, TimeUnit.SECONDS));
+        awaitNoIdleStopHold(wrapper);
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+
+        assertEquals(ServerStatus.started, wrapper.getServerStatus());
+        assertNull(wrapper.getPendingStopAt());
+        assertEquals(0, stopAlarm(wrapper).getActiveRequestCount());
+        assertFalse(definition.statusChanges.contains(ServerStatus.stopping));
+        assertTrue(wrapper.isConnectedTo(wrapper.toUri(file)));
+    }
+
+    public void testAConnectionThatConnectsNothingAfterAStopCameDueDuringItStopsTheServer() throws Exception {
+        var wrapper = start().getServerWrapper();
+        var clock = new MutableClock(Instant.parse("2026-11-29T10:15:00Z"), ZoneOffset.UTC);
+        wrapper.setClock(clock);
+        startStopTimer(wrapper);
+        var file = fixture.addFileToProject("closing.kept", "").getVirtualFile();
+        // A feature of the file asks for its language server, and the connection registers the document only once a
+        // pooled thread runs it
+        int editorCloses = ConnectDocumentToLanguageServerSetupParticipant.getEditorCloses(file);
+        var queued = new CopyOnWriteArrayList<Runnable>();
+        wrapper.setConnectionExecutor(queued::add);
+        var connection = wrapper.connect(file, new LanguageServerWrapper.LSPFileConnectionInfo(null, null, null, true),
+                editorCloses, file.getUrl());
+        assertEquals(1, queued.size());
+        definition.statusChanges.clear();
+
+        clock.advanceBy(Duration.ofSeconds(PENDING_STOP_SECONDS));
+        stopAlarm(wrapper).drainRequestsInTest();
+        assertTrue("the stop that comes due must be held off for the connection", idleStopAskedWhileHeld(wrapper));
+        assertFalse(definition.statusChanges.contains(ServerStatus.stopping));
+
+        // The last editor of the file closes before the connection registers the document, which it then doesn't
+        ConnectDocumentToLanguageServerSetupParticipant.countEditorClose(file);
+        queued.forEach(Runnable::run);
+        assertNull(connection.get(10, TimeUnit.SECONDS));
+
+        // The end of the connection decides the stop: nothing keeps the server, which has no document
+        PlatformTestUtil.waitWithEventsDispatching("the server, which has no document, must stop once the connection ends",
+                () -> definition.statusChanges.contains(ServerStatus.stopped), 10);
+        assertEquals(List.of(ServerStatus.stopping, ServerStatus.stopped), definition.statusChanges);
+    }
+
+    public void testALeaseThatEndsAsADocumentConnectsLeavesTheServerToTheConnectedDocument() throws Exception {
+        // As the end of a lease does
+        assertAStopForIdlenessFindsTheDocumentThatConnectedSinceItsFirstCheck("lease.kept", LanguageServerWrapper::maybeShutdown);
+    }
+
+    public void testAStopThatComesDueAsADocumentConnectsLeavesTheServerToTheConnectedDocument() throws Exception {
+        // As the stop scheduled after the last document does when it comes due
+        assertAStopForIdlenessFindsTheDocumentThatConnectedSinceItsFirstCheck("due.kept",
+                LanguageServerWrapper::stopIfNotKeptAlive);
+    }
+
+    /**
+     * Runs the given stop for idleness on a thread of its own as a document connects. It finds nothing keeping the
+     * language server alive, and then waits for the monitor of the language server, which this thread holds, as a stop
+     * or a start can, while the connection registers the document and ends its hold. The stop then must find the
+     * document, and leave the server running.
+     */
+    private void assertAStopForIdlenessFindsTheDocumentThatConnectedSinceItsFirstCheck(
+            @NotNull String fileName, @NotNull Consumer<LanguageServerWrapper> stopForIdleness) throws Exception {
+        var wrapper = start().getServerWrapper();
+        definition.statusChanges.clear();
+        var file = fixture.addFileToProject(fileName, "").getVirtualFile();
+        // The connection registers the document only once a pooled thread runs it
+        var queued = new CopyOnWriteArrayList<Runnable>();
+        wrapper.setConnectionExecutor(queued::add);
+        var connection = wrapper.connect(file, new LanguageServerWrapper.LSPFileConnectionInfo(null, null, null, true));
+        assertEquals(1, queued.size());
+
+        var stop = new Thread(() -> stopForIdleness.accept(wrapper), "stop for idleness of " + fileName);
+        synchronized (wrapper) {
+            stop.start();
+            PlatformTestUtil.waitWithEventsDispatching("the stop must find nothing keeping the server alive, and wait for its monitor",
+                    () -> isWaitingForTheMonitorOf(stop, wrapper), 10);
+            queued.forEach(Runnable::run);
+            assertTrue(wrapper.isConnectedTo(wrapper.toUri(file)));
+            assertEquals("the connection, which connected the document, must have ended its hold", 0,
+                    idleStopHolds(wrapper));
+        }
+        stop.join(TimeUnit.SECONDS.toMillis(10));
+        assertFalse("the stop must end", stop.isAlive());
+
+        assertNotNull("the connection must give the language server", connection.get(10, TimeUnit.SECONDS));
+        assertEquals(ServerStatus.started, wrapper.getServerStatus());
+        assertFalse("the stop must not stop the server, which has the connected document",
+                definition.statusChanges.contains(ServerStatus.stopping));
+        assertTrue(wrapper.isConnectedTo(wrapper.toUri(file)));
+    }
+
+    private static boolean isWaitingForTheMonitorOf(@NotNull Thread thread, @NotNull Object monitor) {
+        var info = ManagementFactory.getThreadMXBean().getThreadInfo(thread.threadId());
+        return info != null && info.getThreadState() == Thread.State.BLOCKED && info.getLockInfo() != null
+                && info.getLockInfo().getIdentityHashCode() == System.identityHashCode(monitor);
+    }
+
+    public void testAnExplicitStopDuringAConnectionDecidesTheStopForIdlenessHeldOffForIt() throws Exception {
+        var wrapper = start().getServerWrapper();
+        var clock = new MutableClock(Instant.parse("2026-11-29T10:15:00Z"), ZoneOffset.UTC);
+        wrapper.setClock(clock);
+        startStopTimer(wrapper);
+        var file = fixture.addFileToProject("stopped.kept", "").getVirtualFile();
+        // The connection registers the document only once a pooled thread runs it
+        var queued = new CopyOnWriteArrayList<Runnable>();
+        wrapper.setConnectionExecutor(queued::add);
+        var connection = wrapper.connect(file, new LanguageServerWrapper.LSPFileConnectionInfo(null, null, null, true));
+        assertEquals(1, queued.size());
+        clock.advanceBy(Duration.ofSeconds(PENDING_STOP_SECONDS));
+        stopAlarm(wrapper).drainRequestsInTest();
+        assertTrue("the stop that comes due must be held off for the connection", idleStopAskedWhileHeld(wrapper));
+
+        // The user stops the language server, and it starts again without a document, as LanguageServerManager.start()
+        // starts it
+        wrapper.stop().get(10, TimeUnit.SECONDS);
+        assertFalse("the explicit stop must decide the stop for idleness held off for the connection",
+                idleStopAskedWhileHeld(wrapper));
+        assertNotNull(wrapper.getInitializedServer().get(10, TimeUnit.SECONDS));
+        assertEquals(ServerStatus.started, wrapper.getServerStatus());
+        definition.statusChanges.clear();
+
+        // The connection, which was for the stopped start, ends without the document
+        queued.forEach(Runnable::run);
+        assertNull(connection.get(10, TimeUnit.SECONDS));
+        awaitNoIdleStopHold(wrapper);
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+
+        assertEquals(ServerStatus.started, wrapper.getServerStatus());
+        assertNull(wrapper.getPendingStopAt());
+        assertFalse("the end of the connection must not stop the later start",
+                definition.statusChanges.contains(ServerStatus.stopping));
+    }
+
+    public void testAnExplicitStopAsAConnectionEndsDecidesTheStopForIdlenessHeldOffForIt() throws Exception {
+        var wrapper = start().getServerWrapper();
+        var file = fixture.addFileToProject("ending.kept", "").getVirtualFile();
+        // A feature of the file asks for its language server, and the connection registers the document only once a
+        // pooled thread runs it
+        int editorCloses = ConnectDocumentToLanguageServerSetupParticipant.getEditorCloses(file);
+        var queued = new CopyOnWriteArrayList<Runnable>();
+        wrapper.setConnectionExecutor(queued::add);
+        var connection = wrapper.connect(file, new LanguageServerWrapper.LSPFileConnectionInfo(null, null, null, true),
+                editorCloses, file.getUrl());
+        assertEquals(1, queued.size());
+        // As the end of a lease does
+        wrapper.maybeShutdown();
+        assertTrue("the stop for idleness must be held off for the connection", idleStopAskedWhileHeld(wrapper));
+        // The last editor of the file closes before the connection registers the document, which it then doesn't
+        ConnectDocumentToLanguageServerSetupParticipant.countEditorClose(file);
+
+        long ending;
+        CompletableFuture<LanguageServer> restarted;
+        synchronized (wrapper) {
+            queued.forEach(Runnable::run);
+            assertNull(connection.get(10, TimeUnit.SECONDS));
+            // The end of the connection takes the stop for idleness held off for it, finds nothing keeping the server
+            // alive, and waits for the monitor of the language server, which this thread holds, as a stop or a start can
+            ending = awaitAThreadWaitingForTheMonitorIn(wrapper, "maybeShutdown");
+            // Meanwhile the user stops the language server, and it starts again without a document, as
+            // LanguageServerManager.start() starts it
+            wrapper.stop();
+            restarted = wrapper.getInitializedServer();
+            definition.statusChanges.clear();
+        }
+        PlatformTestUtil.waitWithEventsDispatching("the end of the connection must decide the stop for idleness",
+                () -> !runsIn(ManagementFactory.getThreadMXBean().getThreadInfo(ending, Integer.MAX_VALUE),
+                        "maybeShutdown"), 10);
+
+        assertNotNull("the end of the connection must not stop the later start, which has no document",
+                restarted.exceptionally(error -> null).get(10, TimeUnit.SECONDS));
+        assertFalse(definition.statusChanges.contains(ServerStatus.stopping));
+        assertEquals(ServerStatus.started, wrapper.getServerStatus());
+    }
+
+    /**
+     * Waits until a thread waits for the monitor of the language server, which the caller holds, in the given method of
+     * it, and returns the id of that thread.
+     */
+    private static long awaitAThreadWaitingForTheMonitorIn(@NotNull LanguageServerWrapper wrapper,
+                                                           @NotNull String method) {
+        var waiting = new AtomicLong(-1);
+        PlatformTestUtil.waitWithEventsDispatching("a thread must wait for the monitor of the language server in " + method,
+                () -> {
+                    Arrays.stream(ManagementFactory.getThreadMXBean().dumpAllThreads(false, false))
+                            .filter(info -> info.getThreadState() == Thread.State.BLOCKED && info.getLockInfo() != null
+                                    && info.getLockInfo().getIdentityHashCode() == System.identityHashCode(wrapper)
+                                    && runsIn(info, method))
+                            .findFirst()
+                            .ifPresent(info -> waiting.set(info.getThreadId()));
+                    return waiting.get() >= 0;
+                }, 10);
+        return waiting.get();
+    }
+
+    /**
+     * Returns true if the thread runs the given method of the language server, and false if it doesn't, or has ended.
+     */
+    private static boolean runsIn(@Nullable ThreadInfo thread, @NotNull String method) {
+        return thread != null && Arrays.stream(thread.getStackTrace())
+                .anyMatch(frame -> frame.getClassName().equals(LanguageServerWrapper.class.getName())
+                        && frame.getMethodName().equals(method));
     }
 
     public void testAStopThatComesDueDuringAnExplicitStopLeavesItStopping() throws Exception {
@@ -669,19 +998,18 @@ public class KeepAliveDuringPendingStopTest extends UsefulTestCase {
     }
 
     /**
-     * Waits until no start of the language server connects its open documents again, as a restart does, which holds
-     * off the stops for idleness.
+     * Waits until nothing holds off the stops for idleness of the language server: no start connects its open
+     * documents again, as a restart does, and no connection of a document is under way.
      */
-    private static void awaitTheEndOfTheReconnection(LanguageServerWrapper wrapper) throws ReflectiveOperationException {
-        var reconnections = LanguageServerWrapper.class.getDeclaredField("reconnections");
-        reconnections.setAccessible(true);
-        PlatformTestUtil.waitWithEventsDispatching("the reconnection of the restart must end", () -> {
-            try {
-                return reconnections.getInt(wrapper) == 0;
-            } catch (IllegalAccessException e) {
-                throw new IllegalStateException(e);
-            }
-        }, 10);
+    private static void awaitNoIdleStopHold(LanguageServerWrapper wrapper) {
+        PlatformTestUtil.waitWithEventsDispatching(
+                "the connections that hold off the stops for idleness, as the reconnection of a restart, must end", () -> {
+                    try {
+                        return idleStopHolds(wrapper) == 0;
+                    } catch (ReflectiveOperationException e) {
+                        throw new IllegalStateException(e);
+                    }
+                }, 10);
     }
 
     /**
@@ -706,13 +1034,13 @@ public class KeepAliveDuringPendingStopTest extends UsefulTestCase {
         return field.getLong(wrapper);
     }
 
-    private static int reconnectionsCount(LanguageServerWrapper wrapper) throws ReflectiveOperationException {
-        var field = LanguageServerWrapper.class.getDeclaredField("reconnections");
+    private static int idleStopHolds(LanguageServerWrapper wrapper) throws ReflectiveOperationException {
+        var field = LanguageServerWrapper.class.getDeclaredField("idleStopHolds");
         field.setAccessible(true);
         return field.getInt(wrapper);
     }
 
-    // What keeps the language server alive, as LanguageServerWrapper.keepAlive() decides
+    // What keeps the language server alive, as LanguageServerWrapper.isKeptAlive() decides
     private static String whatKeepsTheServerAlive(LanguageServerWrapper wrapper) throws ReflectiveOperationException {
         var field = LanguageServerWrapper.class.getDeclaredField("keepAliveCounter");
         field.setAccessible(true);
@@ -721,8 +1049,8 @@ public class KeepAliveDuringPendingStopTest extends UsefulTestCase {
                 + ", keepServerAlive() " + wrapper.getClientFeatures().keepServerAlive();
     }
 
-    private static boolean idleStopAskedWhileReconnecting(LanguageServerWrapper wrapper) throws ReflectiveOperationException {
-        var field = LanguageServerWrapper.class.getDeclaredField("idleStopAskedWhileReconnecting");
+    private static boolean idleStopAskedWhileHeld(LanguageServerWrapper wrapper) throws ReflectiveOperationException {
+        var field = LanguageServerWrapper.class.getDeclaredField("idleStopAskedWhileHeld");
         field.setAccessible(true);
         return field.getBoolean(wrapper);
     }
