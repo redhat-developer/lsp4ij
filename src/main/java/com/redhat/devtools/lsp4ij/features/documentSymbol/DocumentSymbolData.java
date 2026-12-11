@@ -125,23 +125,30 @@ public class DocumentSymbolData extends FakePsiElement {
         return selectionTextRange;
     }
 
-    // Still calls the deprecated matchesPsiElement, so that a client that overrides it keeps its behaviour until it is
-    // removed (#2285)
+    /**
+     * Returns true if the given object is a document symbol data of an equal document symbol, and false otherwise.
+     * It compares the document symbols only, which {@link #hashCode()} hashes, so that it is symmetric and consistent
+     * with the hash code. Before 0.31.0, a document symbol data was also equal to any PSI element that
+     * {@code LSPDocumentSymbolFeature.matchesPsiElement} accepted, such as the file for a document symbol whose
+     * selection range is the whole file, though the file was not equal to it (#2285).
+     *
+     * @param o the object to compare with.
+     * @return true if the given object is a document symbol data of an equal document symbol, and false otherwise.
+     */
     @Override
     public boolean equals(Object o) {
-        if (o == null) {
-            return false;
+        if (this == o) {
+            return true;
         }
-        if (getClass() == o.getClass()) {
-            DocumentSymbolData that = (DocumentSymbolData) o;
-            return Objects.equals(documentSymbol, that.documentSymbol);
-        }
-        if (o instanceof PsiElement psiElement) {
-            return getClientFeatures().getDocumentSymbolFeature().matchesPsiElement(this, psiElement);
-        }
-        return false;
+        return o != null && getClass() == o.getClass()
+                && Objects.equals(documentSymbol, ((DocumentSymbolData) o).documentSymbol);
     }
 
+    /**
+     * Returns the hash code of the document symbol, which is all that {@link #equals(Object)} compares.
+     *
+     * @return the hash code of the document symbol.
+     */
     @Override
     public int hashCode() {
         return Objects.hashCode(documentSymbol);
