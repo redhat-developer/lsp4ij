@@ -61,8 +61,8 @@ attach request` in the `Attach` debug mode, which a run configuration takes when
    or `rebar3 shell --sname mynode@localhost --setcookie mycookie` with `+D` in `ERL_FLAGS`.
 
 2. In the run configuration, with the `Attach` debug mode, click `Edit DAP parameters`, and set the `node` and the
-   `cookie` in `Use the attach DAP parameters (JSON)` to those of the node. `cwd`, `${workspaceFolder}`, is the folder
-   from which edb resolves the node's relative source files.
+   `cookie` in `DAP parameters (JSON)` to those of the node. `cwd`, `${workspaceFolder}`, is the folder from which edb
+   resolves the node's relative source files.
 
 3. Debug the configuration: edb attaches to the node and pauses it. Stopping the session detaches edb, and the node keeps
    running.

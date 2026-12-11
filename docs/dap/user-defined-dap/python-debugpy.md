@@ -127,9 +127,10 @@ debug mode:
 }
 ```
 
-The `Address` and the `Port` are empty: the run configuration uses those of the debug adapter, `$connect.host` and
-`$connect.port`, which the empty fields show in grey, and which mean that the `connect.host` and the `connect.port` of
-the DAP parameters are the address and the port. You can see on the right of the fields their values:
+The `Address` and the `Port`, on the line under `Attach`, are empty: the run configuration uses those of the debug
+adapter, `$connect.host` and `$connect.port`, which the empty fields show in grey, and which mean that the
+`connect.host` and the `connect.port` of the DAP parameters are the address and the port. You can see on the right of
+the fields their values:
 
 ![Attach fields preview](../images/python-debugpy/attach_fields_preview.png)
 

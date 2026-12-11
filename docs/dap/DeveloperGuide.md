@@ -302,8 +302,8 @@ It should start your DAP server and execute the TypeScript file. The run configu
 LSP4IJ's default launch configuration, since the factory doesn't override `getLaunchConfigurations()`: your
 descriptor's `getDapParameters()` gives those which the client sends. It also shows the hint that the debug adapter has
 no predefined launch configurations, whose link is about the templates of user-defined debug adapters. To offer debug
-configurations of your own in `Use the launch configuration:` and `Use the attach configuration:`, override
-`getLaunchConfigurations()` in your factory.
+configurations of your own in `Debug configuration:`, for each debug mode, override `getLaunchConfigurations()` in your
+factory.
 
 # Starting the DAP server
 
@@ -470,10 +470,10 @@ For a launch, extend `DAPRunConfigurationBase<T>` with options that extend `DAPR
 ## The generic DAP Run/Debug configuration
 
 Since LSP4IJ 0.31.0, a generic DAP Run/Debug configuration (`DAPRunConfiguration`) refers to its DAP server by its id,
-`getServerId()`, and to a launch and an attach configuration of it by their ids, `getLaunchConfigurationId()` and
-`getAttachConfigurationId()`, instead of copying the DAP server: the user edits the DAP server in the settings, and the
-changes reach every configuration which uses it (see the [user guide](./UserGuide.md#dap-configuration-type)). For a
-plugin which creates, fills or reads such configurations, as a preset of its own, or a subclass of `DAPRunConfiguration`:
+`getServerId()`, and to the debug configuration of its debug mode by its id, `getDebugConfigurationId()`, instead of
+copying the DAP server: the user edits the DAP server in the settings, and the changes reach every configuration which
+uses it (see the [user guide](./UserGuide.md#dap-configuration-type)). For a plugin which creates, fills or reads such
+configurations, as a preset of its own, or a subclass of `DAPRunConfiguration`:
 
 * The options are the same, with the same names, so `readExternal` reads what an earlier LSP4IJ wrote. `writeExternal`
   writes only what the configuration stores: its references, the settings of its debug session, its own values, the
@@ -518,14 +518,33 @@ plugin which creates, fills or reads such configurations, as a preset of its own
   itself no longer sets them: `DebugAdapterDescriptorFactory.prepareConfiguration` sets the id of the DAP server, its
   last known name and the id of its template, instead of the server name.
 * Don't write back what a getter returns, as `setCommand(getCommand())`, `setServerMappings(getServerMappings())`,
-  `setEnvData(getEnvData())` or `setLaunchConfiguration(getLaunchConfiguration())`: the current value of the DAP server
+  `setEnvData(getEnvData())` or `setDapParameters(getDapParameters())`: the current value of the DAP server
   would become the configuration's own value, which overrides the DAP server from then on, and which no later change of
   the DAP server reaches. A `SettingsEditor` of your own, which your factory's `getConfigurationEditor` returns for the
   generic configuration too, must write only what the user changed, as `DAPSettingsEditor` does.
-* `getLaunchConfiguration()` and `getAttachConfiguration()` return the configuration's own DAP parameters, if it has
+* A configuration stores one debug configuration, of its debug mode, and its own DAP parameters once, as a language
+  server stores one command: `getDebugConfigurationId()` and `setDebugConfigurationId(String)` of `DAPRunConfiguration`
+  and of `DAPRunConfigurationOptions` give and set the id of the debug configuration of the debug mode, and
+  `getDapParameters()` and `setDapParameters(String)` its DAP parameters: the configuration's own ones, if it has
   some, and otherwise those of the debug configuration which it refers to, as they are written: `${file}` and
   `${workspaceFolder}` are not filled in, the run fills them. Without a DAP server, they are those of LSP4IJ's default
-  debug configurations. `setLaunchConfiguration` and `setAttachConfiguration` set the configuration's own ones.
+  debug configurations. Set the debug mode first: `setDebugMode(DebugMode.LAUNCH)`, then
+  `setDebugConfigurationId(...)` and `setDapParameters(...)`.
+* They are stored under the names of their debug mode, `launchConfigurationId` and `launchConfiguration` in the
+  `Launch` debug mode, `attachConfigurationId` and `attachConfiguration` in the `Attach` one, which an earlier LSP4IJ
+  reads. `getLaunchConfigurationId`, `setLaunchConfigurationId`, `getLaunchConfiguration`, `setLaunchConfiguration`,
+  `getAttachConfigurationId`, `setAttachConfigurationId`, `getAttachConfiguration` and `setAttachConfiguration` are
+  deprecated since 0.31.0, not for removal: they read and write the stored values of their debug mode, so that a
+  preset which sets the launch values of a configuration in the `Launch` debug mode works as before, in whatever order
+  it calls them, also before `prepareConfiguration` of the factory sets the debug mode. In the other debug mode, a run
+  doesn't use what they set: the configuration stores it as it is set, until its editor changes its debug mode or its
+  DAP server, or the conversion of a configuration of an earlier LSP4IJ converts it, which drop it. There, a getter
+  returns the stored value of that debug mode: an id getter the stored id, an empty string if there is none, and a
+  getter of DAP parameters the configuration's own ones of that debug mode, else those of the debug configuration of
+  the stored id, the first one of that debug mode without one. A run, its check and its editor read the id of the
+  debug configuration of the debug mode through `getLaunchConfigurationId()` or `getAttachConfigurationId()` of
+  `DAPRunConfigurationOptions`, as they read the DAP parameters through `getLaunchConfiguration()` or
+  `getAttachConfiguration()`, so that an override of them in a subclass of the options still changes what they use.
   `getAttachAddress()` and `getAttachPort()` return the configuration's own address and port of an attach, if it has
   them, and otherwise those of the `Configuration` tab of its user-defined DAP server. These getters aren't deprecated,
   but they too return the DAP server's value when the configuration has none of its own, and LSP4IJ reads them with
@@ -537,7 +556,10 @@ plugin which creates, fills or reads such configurations, as a preset of its own
   deprecated getters take from the DAP server, so it keeps the values which a preset sets. The constructor of
   `DebugAdapterServerPanel` which takes `showFactoryCombo` is deprecated since 0.31.0, and ignores it, and so is its
   `updateSelectedTab(String)`, which does nothing: the editor of a run configuration no longer uses this panel, which
-  has no drop-down of the DAP servers any more.
+  has no drop-down of the DAP servers any more. Its `Configuration` tab is one form for both debug modes, which shows
+  the debug configuration of its debug mode: its getters and setters of a launch and of an attach configuration and of
+  their ids are deprecated since 0.31.0, and apply in their debug mode only; use `getDebugMode()`,
+  `getDebugConfigurationId()` and `getDapParameters()` of the panel, and their setters, instead.
 * The conversion of the configurations which an earlier LSP4IJ stored with a copy of their DAP server (see
   [Run configurations of an earlier LSP4IJ](./UserGuide.md#run-configurations-of-an-earlier-lsp4ij)) converts only
   those of LSP4IJ's own type whose class is `DAPRunConfiguration` itself: the configurations of a plugin's own type, and

@@ -106,11 +106,11 @@ another machine, use `localfsMap` instead.
 Leave `Start the debug adapter, and send it the attach request` unchecked: you start `rdbg` yourself in a terminal, and
 the configuration connects to it at the address and port.
 
-The `Port` is empty: the run configuration uses the one of the debug adapter, `$port`, which the empty field shows in
-grey, and which means that the `port` of the DAP parameters is the port. The configuration of the template has no
-`port`, so click `Edit DAP parameters`, which gives the run configuration its own copy of the DAP parameters, and add
-the port of `rdbg` to it, `"port": 12345` for the command below. Until then, the dialog shows the error
-`Attach port is missing`. You can see on the right of the field the value of the port:
+The `Port`, on the line under `Attach`, is empty: the run configuration uses the one of the debug adapter, `$port`,
+which the empty field shows in grey, and which means that the `port` of the DAP parameters is the port. The
+configuration of the template has no `port`, so click `Edit DAP parameters`, which gives the run configuration its own
+copy of the DAP parameters, and add the port of `rdbg` to it, `"port": 12345` for the command below. Until then, the
+dialog shows the error `Attach port is missing`. You can see on the right of the field the value of the port:
 
 ![Attach fields preview](../images/ruby-rdbg/attach_fields_preview.png)
 

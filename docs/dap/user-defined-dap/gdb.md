@@ -41,8 +41,8 @@ The template's two attach configurations start GDB's debug adapter, as a launch 
 the template checks `Start the debug adapter, and send it the attach request` in the `Attach` debug mode, which a run
 configuration takes when you choose the debug adapter (see [Attach](../UserGuide.md#attach)). Unlike `launch`, `attach`
 works with GDB 15 too. In the run configuration, select `Attach` as `Debug Mode`, choose the attach configuration in
-`Use the attach configuration:`, and then click `Edit DAP parameters`, which copies the chosen one, to set the value
-which it needs:
+`Debug configuration:`, and then click `Edit DAP parameters`, which copies the chosen one, to set the value which it
+needs:
 
 - `Attach to a process`: set `pid` to the id of the process, which `ps` gives. On Linux, attaching to a process which
   GDB didn't start needs the right to trace it: most distributions allow it only to root, unless
