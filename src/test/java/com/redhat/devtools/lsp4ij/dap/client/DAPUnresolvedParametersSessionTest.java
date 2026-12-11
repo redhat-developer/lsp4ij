@@ -13,7 +13,6 @@ package com.redhat.devtools.lsp4ij.dap.client;
 import com.intellij.execution.RunManager;
 import com.intellij.execution.configurations.ConfigurationType;
 import com.intellij.execution.executors.DefaultDebugExecutor;
-import com.intellij.execution.impl.ConsoleViewImpl;
 import com.intellij.execution.runners.ExecutionEnvironmentBuilder;
 import com.intellij.testFramework.HeavyPlatformTestCase;
 import com.intellij.testFramework.PlatformTestUtil;
@@ -23,6 +22,7 @@ import com.intellij.xdebugger.XDebuggerManager;
 import com.intellij.xdebugger.XDebuggerManagerListener;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.dap.DebugMode;
+import com.redhat.devtools.lsp4ij.dap.DebugSessionConsoleText;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfiguration;
 import org.jetbrains.annotations.NotNull;
 
@@ -48,6 +48,8 @@ public class DAPUnresolvedParametersSessionTest extends HeavyPlatformTestCase {
     private static final int BOUND_SECONDS = 120;
 
     private final AtomicReference<XDebugSession> session = new AtomicReference<>();
+    // What the console of the session prints, also once IntelliJ disposed it as the session stopped (#2543)
+    private DebugSessionConsoleText consoleText;
 
     @Override
     protected void setUp() throws Exception {
@@ -127,18 +129,12 @@ public class DAPUnresolvedParametersSessionTest extends HeavyPlatformTestCase {
         PlatformTestUtil.withSystemProperty("intellij.progress.task.ignoreHeadless", "true", () ->
                 ExecutionEnvironmentBuilder.create(getProject(), DefaultDebugExecutor.getDebugExecutorInstance(), configuration)
                         .buildAndExecute());
+        // The run has started the session, which can stop only once the events of the EDT are dispatched
+        assertNotNull("the run starts its debug session", session.get());
+        consoleText = DebugSessionConsoleText.keep(session.get(), getTestRootDisposable());
     }
 
     private @NotNull String getConsoleText() {
-        var debugSession = session.get();
-        var console = debugSession != null ? (ConsoleViewImpl) debugSession.getConsoleView() : null;
-        if (console == null) {
-            return "";
-        }
-        // The console's editor exists once its component does
-        console.getComponent();
-        console.flushDeferredText();
-        var editor = console.getEditor();
-        return editor != null ? editor.getDocument().getText() : "";
+        return consoleText != null ? consoleText.get() : "";
     }
 }
