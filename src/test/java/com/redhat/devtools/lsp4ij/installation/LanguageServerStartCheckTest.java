@@ -113,6 +113,11 @@ public class LanguageServerStartCheckTest extends BasePlatformTestCase {
             // come during this test, not during the next one, which shares the project
             PlatformTestUtil.waitWithEventsDispatching("the notification that the start failed",
                     () -> notifications.stream().anyMatch(this::saysThatThisStartFailed), BOUND_SECONDS);
+            // Its unexpected stop shows in the group of start errors, not in the one of the messages of the language
+            // servers
+            var notification = notifications.stream().filter(this::saysThatThisStartFailed).findFirst().orElseThrow();
+            assertEquals(LSPNotificationConstants.LANGUAGE_SERVER_START_ERRORS_ID, notification.getGroupId());
+            assertEquals("The server was stopped unexpectedly.", notification.getContent());
             // And it ran: an error of the check would end the start too
             assertTrue(log.output(), log.lines().stream().anyMatch(line -> line.endsWith("the check before the start passed")));
         }

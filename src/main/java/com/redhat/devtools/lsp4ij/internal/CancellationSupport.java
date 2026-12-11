@@ -255,7 +255,8 @@ public class CancellationSupport implements CancelChecker {
     }
 
     /**
-     * Shows an error which prevents a language server from starting in its own notification group.
+     * Shows an error of a language server's start, or of its unexpected stop, in the notification group of start
+     * errors.
      *
      * @param languageServer the language server which couldn't start.
      * @param subtitle       the notification subtitle.
