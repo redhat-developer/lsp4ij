@@ -129,13 +129,15 @@ public class LanguageServerStartCheckTest extends BasePlatformTestCase {
     }
 
     public void testALanguageServerWhoseProcessEndsWhileItRunsShowsThatItStoppedUnexpectedly() throws Exception {
-        // A process which runs until the test ends it: the start sees that it runs, and doesn't stop it
+        // A process which runs until the test ends it, and which says when the initialize request comes: the start
+        // sends it once it has seen that the process runs, so the start doesn't stop it any more
         String classes = Objects.requireNonNull(PathManager.getJarPathForClass(Sleeper.class));
+        Path initialized = createDirectory("lsp4ij-initialize").resolve("initialize-came");
         create(createDirectory("lsp4ij-start-check"), "\\\"${server.command.program}\\\" -version",
-                "\"" + javaExecutable() + "\" -cp \"" + classes + "\" " + Sleeper.class.getName());
+                "\"" + javaExecutable() + "\" -cp \"" + classes + "\" " + Sleeper.class.getName() + " \"" + initialized + "\"");
         wrapper.start();
-        PlatformTestUtil.waitWithEventsDispatching("the process runs", () -> wrapper.getCurrentProcessId() != null,
-                BOUND_SECONDS);
+        PlatformTestUtil.waitWithEventsDispatching("the initialize request comes to the process",
+                () -> Files.exists(initialized), BOUND_SECONDS);
         ProcessHandle process = ProcessHandle.of(wrapper.getCurrentProcessId()).orElseThrow();
 
         process.destroyForcibly();
@@ -248,10 +250,14 @@ public class LanguageServerStartCheckTest extends BasePlatformTestCase {
     }
 
     /**
-     * The process of a language server which runs, without answering, until the test ends it.
+     * The process of a language server which runs, without answering, until the test ends it: it creates the file
+     * which its argument names once the first request, the initialize one, comes.
      */
     public static final class Sleeper {
-        public static void main(String[] args) throws InterruptedException {
+        public static void main(String[] args) throws IOException, InterruptedException {
+            if (System.in.read() != -1) {
+                Files.createFile(Path.of(args[0]));
+            }
             Thread.sleep(Duration.ofMinutes(2).toMillis());
         }
     }
