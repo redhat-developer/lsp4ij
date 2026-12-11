@@ -19,7 +19,7 @@ public class LaunchUtilsPlatformTest extends BasePlatformTestCase {
         Project project = myFixture.getProject();
 
         DAPRunConfigurationOptions options = new DAPRunConfigurationOptions();
-        options.setLaunchConfiguration("""
+        options.setDapParameters("""
                 {
                     "program": "$PROJECT_DIR$/src/main.js"
                 }
@@ -44,7 +44,7 @@ public class LaunchUtilsPlatformTest extends BasePlatformTestCase {
         VirtualFile selectedFile = psiFile.getVirtualFile();
 
         DAPRunConfigurationOptions options = new DAPRunConfigurationOptions();
-        options.setLaunchConfiguration("""
+        options.setDapParameters("""
                 {
                     "program": "$FilePath$"
                 }
@@ -66,7 +66,7 @@ public class LaunchUtilsPlatformTest extends BasePlatformTestCase {
 
         DAPRunConfigurationOptions options = new DAPRunConfigurationOptions();
         options.setFile("/project/sub/test.js");
-        options.setLaunchConfiguration("""
+        options.setDapParameters("""
                 {
                     "cwd": "${workspaceFolder}"
                 }
@@ -87,7 +87,7 @@ public class LaunchUtilsPlatformTest extends BasePlatformTestCase {
 
         DAPRunConfigurationOptions options = new DAPRunConfigurationOptions();
         options.setFile("hello.rb");
-        options.setLaunchConfiguration("""
+        options.setDapParameters("""
                 {
                     "program": "${file}",
                     "cwd": "${workspaceFolder}"

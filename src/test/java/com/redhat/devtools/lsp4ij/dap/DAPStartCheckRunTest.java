@@ -320,11 +320,12 @@ public class DAPStartCheckRunTest extends HeavyPlatformTestCase {
         configuration.setCommand(javaCommand(SilentDebugAdapter.class));
         configuration.setWorkingDirectory(workingDirectory.toString());
         configuration.setDebugMode(debugMode);
-        configuration.setLaunchConfiguration("{\"request\": \"launch\"}");
         if (debugMode == DebugMode.ATTACH) {
             configuration.setAttachAddress(InetAddress.getLoopbackAddress().getHostAddress());
             configuration.setAttachPort(String.valueOf(freePort()));
-            configuration.setAttachConfiguration("{}");
+            configuration.setDapParameters("{}");
+        } else {
+            configuration.setDapParameters("{\"request\": \"launch\"}");
         }
 
         execute(configuration);

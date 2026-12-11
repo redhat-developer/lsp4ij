@@ -266,7 +266,7 @@ public class DAPRestartSessionTest extends HeavyPlatformTestCase {
         configuration.setDebugMode(DebugMode.ATTACH);
         configuration.setAttachAddress(InetAddress.getLoopbackAddress().getHostAddress());
         configuration.setAttachPort(String.valueOf(server.getPort()));
-        configuration.setAttachConfiguration(CONFIGURATION);
+        configuration.setDapParameters(CONFIGURATION);
         ExecutionEnvironmentBuilder.create(getProject(), DefaultDebugExecutor.getDebugExecutorInstance(), configuration)
                 .buildAndExecute();
         PlatformTestUtil.waitWithEventsDispatching("the debug session starts and is configured", () -> {

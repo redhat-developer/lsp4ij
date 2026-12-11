@@ -69,7 +69,7 @@ public class DAPAttachStartsTheDebugAdapterSessionTest extends HeavyPlatformTest
         configuration.setDebugMode(DebugMode.ATTACH);
         configuration.setAttachStartServer(true);
         configuration.setCommand(adapterCommand(record));
-        configuration.setAttachConfiguration("{\"processId\": 4242}");
+        configuration.setDapParameters("{\"processId\": 4242}");
 
         // the debug process connects to the debug adapter in the background, as it does outside tests
         PlatformTestUtil.withSystemProperty("intellij.progress.task.ignoreHeadless", "true", () ->

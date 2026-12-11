@@ -222,9 +222,9 @@ public class DAPRunConfigurationLayoutTest extends BasePlatformTestCase {
                 .createConfiguration("Debug Ruby", factory)
                 .getConfiguration();
         configuration.setServerId(serverId);
-        configuration.setAttachConfigurationId("attach_rdbg");
         configuration.setDebugMode(DebugMode.ATTACH);
-        configuration.setAttachConfiguration(parameters);
+        configuration.setDebugConfigurationId("attach_rdbg");
+        configuration.setDapParameters(parameters);
         return configuration;
     }
 

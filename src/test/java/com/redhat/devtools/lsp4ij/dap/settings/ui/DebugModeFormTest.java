@@ -55,6 +55,8 @@ public class DebugModeFormTest extends BasePlatformTestCase {
 
     private static final String LAUNCH_JSON = "{\"request\": \"launch\"}";
     private static final String ATTACH_JSON = "{\"request\": \"attach\"}";
+    private static final String OTHER_LAUNCH_JSON = "{\"request\": \"launch\", \"program\": \"other\"}";
+    private static final String EDITED_JSON = "{\"request\": \"launch\", \"program\": \"edited\"}";
 
     private DebugAdapterServerPanel panel;
     private JPanel component;
@@ -106,6 +108,59 @@ public class DebugModeFormTest extends BasePlatformTestCase {
 
         assertEquals(DebugMode.LAUNCH, panel.getDebugMode());
         assertEquals(List.of("launch.json"), debugConfigurationIds());
+        assertEquals("launch.json", panel.getDebugConfigurationId());
+        assertEquals(LAUNCH_JSON, panel.getDapParameters());
+    }
+
+    public void testSwitchingBackToADebugModeBringsBackTheDebugConfigurationAndTheDapParametersEditedInIt() {
+        panel.refreshLaunchConfigurations(List.of(
+                new LaunchConfiguration("launch.json", "Launch", LAUNCH_JSON, DebugMode.LAUNCH),
+                new LaunchConfiguration("other.json", "Other", OTHER_LAUNCH_JSON, DebugMode.LAUNCH),
+                new LaunchConfiguration("attach.json", "Attach", ATTACH_JSON, DebugMode.ATTACH)));
+        panel.setDebugMode(DebugMode.LAUNCH);
+        panel.setDebugConfigurationId("other.json");
+        panel.setDapParameters(EDITED_JSON);
+
+        attachButton(component).doClick();
+        assertEquals(ATTACH_JSON, panel.getDapParameters());
+        radioButton(component, "dap.settings.editor.configuration.debug.mode.launch").doClick();
+
+        assertEquals("other.json", panel.getDebugConfigurationId());
+        assertEquals(EDITED_JSON, panel.getDapParameters());
+    }
+
+    public void testSettingTheDebugModeKeepsWhatIsEditedInItAsSwitchingDoes() {
+        panel.refreshLaunchConfigurations(List.of(
+                new LaunchConfiguration("launch.json", "Launch", LAUNCH_JSON, DebugMode.LAUNCH),
+                new LaunchConfiguration("other.json", "Other", OTHER_LAUNCH_JSON, DebugMode.LAUNCH),
+                new LaunchConfiguration("attach.json", "Attach", ATTACH_JSON, DebugMode.ATTACH)));
+        panel.setDebugMode(DebugMode.LAUNCH);
+        panel.setDebugConfigurationId("other.json");
+        panel.setDapParameters(EDITED_JSON);
+
+        // As a plugin may, which the forms of Launch and Attach let keep what each showed
+        panel.setDebugMode(DebugMode.LAUNCH);
+        assertEquals("other.json", panel.getDebugConfigurationId());
+        assertEquals(EDITED_JSON, panel.getDapParameters());
+        panel.setDebugMode(DebugMode.ATTACH);
+        assertEquals(ATTACH_JSON, panel.getDapParameters());
+        panel.setDebugMode(DebugMode.LAUNCH);
+
+        assertEquals("other.json", panel.getDebugConfigurationId());
+        assertEquals(EDITED_JSON, panel.getDapParameters());
+    }
+
+    public void testOtherDebugConfigurationsForgetTheDapParametersEditedInTheOtherDebugMode() {
+        panel.setDebugMode(DebugMode.LAUNCH);
+        panel.setDapParameters(EDITED_JSON);
+        attachButton(component).doClick();
+
+        // As the debug adapter is reset, or another template is chosen in the dialog of a new one
+        panel.refreshLaunchConfigurations(List.of(
+                new LaunchConfiguration("launch.json", "Launch", LAUNCH_JSON, DebugMode.LAUNCH),
+                new LaunchConfiguration("attach.json", "Attach", ATTACH_JSON, DebugMode.ATTACH)));
+        radioButton(component, "dap.settings.editor.configuration.debug.mode.launch").doClick();
+
         assertEquals("launch.json", panel.getDebugConfigurationId());
         assertEquals(LAUNCH_JSON, panel.getDapParameters());
     }

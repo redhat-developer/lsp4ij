@@ -158,7 +158,7 @@ public class DAPEvaluationCancelSessionTest extends HeavyPlatformTestCase {
         configuration.setDebugMode(DebugMode.ATTACH);
         configuration.setAttachAddress(InetAddress.getLoopbackAddress().getHostAddress());
         configuration.setAttachPort(String.valueOf(server.getPort()));
-        configuration.setAttachConfiguration("{}");
+        configuration.setDapParameters("{}");
         // The debug process connects to the DAP server in the background, as it does outside tests. Headless, its task
         // would run inside the constructor of the debug process, and the stop which the server sends during
         // configurationDone could reach the session before it has its debug process (a NullPointerException in

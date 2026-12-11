@@ -18,6 +18,7 @@ import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.InvalidDataException;
 import com.intellij.openapi.util.JDOMUtil;
 import com.intellij.testFramework.LightPlatformTestCase;
+import com.intellij.testFramework.LightVirtualFile;
 import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager;
 import com.redhat.devtools.lsp4ij.dap.DebugMode;
 import com.redhat.devtools.lsp4ij.dap.DebugServerWaitStrategy;
@@ -36,7 +37,9 @@ import java.util.Map;
  * refers to its debug adapter (#2556): the getters which are deprecated give the values of the debug adapter, what a
  * preset sets with the setters stays as an override, a subclass which overrides {@code copyTo} still copies, and a
  * subclass which overrides {@code readExternal} and {@code writeExternal} sees the same options. Its calls of the
- * deprecated API are on purpose: they are the API which these plugins call.
+ * deprecated API are on purpose: they are the API which these plugins call. The getters and setters of a launch and of
+ * an attach configuration give and set the debug configuration of their debug mode, which a run configuration stores
+ * once (#2559), in whatever order a preset sets the debug mode.
  */
 public class DAPRunConfigurationApiCompatibilityTest extends LightPlatformTestCase {
 
@@ -46,6 +49,8 @@ public class DAPRunConfigurationApiCompatibilityTest extends LightPlatformTestCa
             {"type": "api-test", "request": "launch", "program": "${file}"}""", DebugMode.LAUNCH);
     private static final LaunchConfiguration ATTACH = new LaunchConfiguration("attach", "Attach", """
             {"type": "api-test", "request": "attach", "port": 4711}""", DebugMode.ATTACH);
+    private static final LaunchConfiguration OTHER_LAUNCH = new LaunchConfiguration("other", "Other launch", """
+            {"type": "api-test", "request": "launch", "program": "other"}""", DebugMode.LAUNCH);
 
     private UserDefinedDebugAdapterServerDefinition server;
 
@@ -58,7 +63,7 @@ public class DAPRunConfigurationApiCompatibilityTest extends LightPlatformTestCa
         server.setDebugServerReadyPattern("listening on ${port}");
         server.setUrl("https://example.org/api-test");
         server.setInstallerConfiguration("{\"name\": \"API test\"}");
-        server.setLaunchConfigurations(List.of(LAUNCH, ATTACH));
+        server.setLaunchConfigurations(List.of(LAUNCH, ATTACH, OTHER_LAUNCH));
         DebugAdapterManager.getInstance().addDebugAdapterServerWithoutNotification(server);
     }
 
@@ -122,6 +127,118 @@ public class DAPRunConfigurationApiCompatibilityTest extends LightPlatformTestCa
         assertEquals("$PROJECT_DIR$", configuration.getWorkingDirectory());
         // What it doesn't set comes from the debug adapter
         assertEquals("https://example.org/api-test", configuration.getServerUrl());
+    }
+
+    public void testAPresetSetsTheValuesOfItsDebugModeInWhateverOrderItSetsTheDebugMode() throws Exception {
+        // The debug mode last, as a preset may set it after the DAP parameters
+        var configuration = new PresetRunConfiguration(getProject(), factory());
+        configuration.setServerId(SERVER_ID);
+        configuration.setAttachConfigurationId(ATTACH.getId());
+        configuration.setAttachConfiguration("{\"request\": \"attach\", \"preset\": true}");
+        configuration.setDebugMode(DebugMode.ATTACH);
+
+        assertEquals(ATTACH.getId(), configuration.getDebugConfigurationId());
+        assertEquals("{\"request\": \"attach\", \"preset\": true}", configuration.getDapParameters());
+        assertEquals("{\"request\": \"attach\", \"preset\": true}", configuration.getOptions().getDapParameters());
+        // Stored once, under the names of an attach, and read again
+        var element = new Element("configuration");
+        configuration.writeExternal(element);
+        var read = new PresetRunConfiguration(getProject(), factory());
+        read.readExternal(element);
+        assertEquals(ATTACH.getId(), read.getAttachConfigurationId());
+        assertEquals("{\"request\": \"attach\", \"preset\": true}", read.getAttachConfiguration());
+        assertEquals("", read.getLaunchConfigurationId());
+    }
+
+    public void testTheGettersOfTheOtherDebugModeGiveWhatItStoresOfThatDebugMode() {
+        // As the run configuration of a launch which a plugin's descriptor asks for the DAP parameters of an attach
+        var configuration = new PresetRunConfiguration(getProject(), factory());
+        configuration.setServerId(SERVER_ID);
+        configuration.setDebugMode(DebugMode.LAUNCH);
+        configuration.setDebugConfigurationId(LAUNCH.getId());
+
+        assertEquals(LAUNCH.getId(), configuration.getLaunchConfigurationId());
+        assertEquals(LAUNCH.getContent(), configuration.getLaunchConfiguration());
+        assertEquals("it stores no attach configuration", "", configuration.getAttachConfigurationId());
+        assertEquals("the first one, without a stored id", ATTACH.getContent(), configuration.getAttachConfiguration());
+
+        // What a preset stores for an attach, which the run of a launch doesn't use
+        configuration.setAttachConfiguration("{\"request\": \"attach\", \"preset\": true}");
+        assertEquals("{\"request\": \"attach\", \"preset\": true}", configuration.getAttachConfiguration());
+        assertEquals(LAUNCH.getContent(), configuration.getDapParameters());
+    }
+
+    public void testAPresetWhichSetsTheOtherDebugModeBeforePreparingTheConfigurationKeepsIt() {
+        // As a preset which sets the values of an attach, then lets LSP4IJ prepare the run configuration for a file,
+        // which refers to the debug adapter in the Launch debug mode, and then sets the Attach debug mode
+        var configuration = new PresetRunConfiguration(getProject(), factory());
+        configuration.setAttachConfigurationId("preset_attach");
+        configuration.setAttachConfiguration("{\"request\": \"attach\", \"preset\": true}");
+        var file = new LightVirtualFile("main.api", "");
+        assertTrue(server.getFactory().prepareConfiguration(configuration, file, getProject()));
+        assertEquals(DebugMode.LAUNCH, configuration.getDebugMode());
+
+        configuration.setDebugMode(DebugMode.ATTACH);
+
+        // The attach which the run sends
+        assertEquals("preset_attach", configuration.getDebugConfigurationId());
+        assertEquals("{\"request\": \"attach\", \"preset\": true}", configuration.getOptions().getDapParameters());
+        assertFalse(configuration.getOptions().isCopyOfDebugAdapter());
+    }
+
+    public void testOptionsWhichOverrideTheIdOfADebugConfigurationStillChooseIt() {
+        // As the options of a plugin, a subclass of those of LSP4IJ, which give the id of the launch configuration
+        var options = new DAPRunConfigurationOptions() {
+            @Override
+            public String getLaunchConfigurationId() {
+                return OTHER_LAUNCH.getId();
+            }
+        };
+        options.setServerId(SERVER_ID);
+        options.setDebugMode(DebugMode.LAUNCH);
+
+        // The run, its check and its editor read it as the run reads the DAP parameters
+        assertEquals(OTHER_LAUNCH.getId(), options.getDebugConfigurationId());
+        var found = options.findDebugConfiguration(DebugMode.LAUNCH);
+        assertNotNull(found);
+        assertEquals(OTHER_LAUNCH.getId(), found.getId());
+        assertEquals(OTHER_LAUNCH.getContent(), options.getDapParameters());
+    }
+
+    public void testOptionsWhichOverrideTheIdOfTheDebugConfigurationOfTheirDebugModeStillChooseIt() {
+        // As the options of a plugin which override the getter of LSP4IJ 0.31.0, rather than the deprecated ones
+        var options = new DAPRunConfigurationOptions() {
+            @Override
+            public @NotNull String getDebugConfigurationId() {
+                return OTHER_LAUNCH.getId();
+            }
+        };
+        options.setServerId(SERVER_ID);
+        options.setDebugMode(DebugMode.LAUNCH);
+
+        // The run reads it as its check and its editor do
+        var found = options.findDebugConfiguration(DebugMode.LAUNCH);
+        assertNotNull(found);
+        assertEquals(OTHER_LAUNCH.getId(), found.getId());
+        assertEquals(OTHER_LAUNCH.getContent(), options.getDapParameters());
+    }
+
+    public void testTheDebugConfigurationOfTheDebugModeIsSetWithoutTheDeprecatedSetters() throws Exception {
+        var configuration = new PresetRunConfiguration(getProject(), factory());
+        configuration.setServerId(SERVER_ID);
+        configuration.setDebugMode(DebugMode.ATTACH);
+        configuration.setDebugConfigurationId(ATTACH.getId());
+        configuration.setDapParameters("{\"request\": \"attach\", \"own\": true}");
+        var element = new Element("configuration");
+
+        configuration.writeExternal(element);
+
+        // The names which an earlier LSP4IJ, and the deprecated getters, read
+        var read = new PresetRunConfiguration(getProject(), factory());
+        read.readExternal(element);
+        assertEquals(ATTACH.getId(), read.getAttachConfigurationId());
+        assertEquals("{\"request\": \"attach\", \"own\": true}", read.getAttachConfiguration());
+        assertEquals(DebugMode.ATTACH, read.getDebugMode());
     }
 
     public void testASubclassWhichOverridesCopyToStillCopies() {
