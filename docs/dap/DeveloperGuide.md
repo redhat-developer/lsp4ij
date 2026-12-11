@@ -477,10 +477,11 @@ plugin which creates, fills or reads such configurations, as a preset of its own
 
 * The options are the same, with the same names, so `readExternal` reads what an earlier LSP4IJ wrote. `writeExternal`
   writes only what the configuration stores: its references, the settings of its debug session, its own values, the
-  last known name of its DAP server, which isn't an own value, and the option `referenceFormat`, which says that it
-  refers to its DAP server, and which an earlier LSP4IJ ignores. It never writes the values of the DAP server which the
-  getters below return. A configuration read without `referenceFormat`, as an earlier LSP4IJ or a plugin wrote it, is a
-  copy of its DAP server: it runs with its own wait also when it has none, and its own mappings add to those of the DAP
+  last known name of its DAP server and the id of the template which it was created from (`lastKnownServerName` and
+  `serverTemplateId`), which aren't own values, and the option `referenceFormat`, which says that it refers to its DAP
+  server. An earlier LSP4IJ ignores these three options. It never writes the values of the DAP server which the getters
+  below return. A configuration read without `referenceFormat`, as an earlier LSP4IJ or a plugin wrote it, is a copy
+  of its DAP server: it runs with its own wait also when it has none, and its own mappings add to those of the DAP
   server, until it is converted. Without environment variables of its own, it gets those of its DAP server, which
   `Debug` from a file in an earlier LSP4IJ didn't copy.
 * The getters of what belongs to the DAP server return the configuration's own value, if it has one, and otherwise the
@@ -489,11 +490,13 @@ plugin which creates, fills or reads such configurations, as a preset of its own
   `DAPRunConfigurationOptions`, `getEnvData` of `DAPRunConfiguration`, and `getCommandLine` of
   `DAPRunConfigurationOptions`. Only a user-defined DAP server gives them all: with the DAP server of a plugin, only the
   mappings and the name come from it, and the command, the URL and the environment variables are empty, and the wait is
-  `TIMEOUT` with no timeout. They are deprecated since 0.31.0: the values belong to the DAP server,
-  `DebugAdapterManager.getInstance().getDebugAdapterServerById(getServerId())`. `getServerMappings()` returns the
-  configuration's own mappings, which a change changes, as before, and else copies of those of the DAP server, in a
-  list which can't be changed: set them with `setServerMappings`. Without mappings of the DAP server either, it returns
-  the configuration's own empty list, as before.
+  `TIMEOUT` with no timeout. They are deprecated since 0.31.0: the values belong to the DAP server, which
+  `getDebugAdapterServer()` of `DAPRunConfigurationOptions` returns: the one of `getServerId()`, and in another IDE,
+  where a user-defined DAP server has another id, or in this IDE once it was removed, the one which stands in for it,
+  as for a shared configuration (see [Shared run configurations](./UserGuide.md#shared-run-configurations)).
+  `getServerMappings()` returns the configuration's own mappings, which a change changes, as before, and else copies of
+  those of the DAP server, in a list which can't be changed: set them with `setServerMappings`. Without mappings of the
+  DAP server either, it returns the configuration's own empty list, as before.
   `getInstallerConfiguration` and `setInstallerConfiguration` are deprecated for removal: a run doesn't run the
   installer of a configuration when it starts, but the one of its DAP server. Only the `Installer` tab of a debug
   session without a user-defined DAP server shows it.
@@ -512,8 +515,8 @@ plugin which creates, fills or reads such configurations, as a preset of its own
   0.31.0, also in a configuration which 0.31.0 creates. Setting no value refers to the DAP server's value again: a blank
   text, no mappings, `EnvironmentVariablesData.DEFAULT` for the environment variables, and `TIMEOUT`, 0 and a blank
   pattern together for the wait, with which a configuration read without `referenceFormat` waits for nothing. LSP4IJ
-  itself no longer sets them: `DebugAdapterDescriptorFactory.prepareConfiguration` sets the id of the DAP server and its
-  last known name, instead of the server name.
+  itself no longer sets them: `DebugAdapterDescriptorFactory.prepareConfiguration` sets the id of the DAP server, its
+  last known name and the id of its template, instead of the server name.
 * Don't write back what a getter returns, as `setCommand(getCommand())`, `setServerMappings(getServerMappings())`,
   `setEnvData(getEnvData())` or `setLaunchConfiguration(getLaunchConfiguration())`: the current value of the DAP server
   would become the configuration's own value, which overrides the DAP server from then on, and which no later change of

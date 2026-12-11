@@ -1180,6 +1180,9 @@
                 serviceImplementation="com.redhat.devtools.lsp4ij.settings.DisabledLanguageServers$InProject"/>
         <applicationService
                 serviceImplementation="com.redhat.devtools.lsp4ij.settings.DisabledLanguageServers$InAllProjects"/>
+        <!-- The servers which the user chose for the references of shared files which several servers match (#2587) -->
+        <projectService
+                serviceImplementation="com.redhat.devtools.lsp4ij.settings.ServerReferenceChoices"/>
         <applicationService
                 id="com.redhat.devtools.lsp4ij.settings.GlobalLanguageServerSettings"
                 serviceImplementation="com.redhat.devtools.lsp4ij.settings.GlobalLanguageServerSettings"/>

@@ -25,6 +25,7 @@ import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptorFactory;
 import com.redhat.devtools.lsp4ij.server.definition.ServerMapping;
+import com.redhat.devtools.lsp4ij.settings.ServerReferenceChoices;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -43,13 +44,37 @@ import java.util.List;
  * debug adapter can't run (#2483). A run configuration refers to its debug adapter and to a debug configuration of it
  * (#2556): without a debug adapter, or with one which isn't found, and without a command of its own, it has nothing
  * to start, and without the debug configuration, and without DAP parameters of its own, nothing to send, which are
- * errors.
+ * errors. A shared run configuration in another IDE, whose debug adapter several of the settings match, names them in
+ * its error, whose fix chooses one (#2587).
  */
 public class DAPRunConfigurationCheckTest extends LightPlatformTestCase {
+
+    // The id of the debug adapter which another IDE stored in a shared run configuration, and those of this IDE
+    private static final String OTHER_IDE_ID = "7e6d5c4b-3a29-4180-9f7e-6d5c4b3a2918";
+    private static final String FIRST_ID = "8f7e6d5c-4b3a-4291-8a0f-7e6d5c4b3a29";
+    private static final String SECOND_ID = "9a8f7e6d-5c4b-43a2-9b1a-0f7e6d5c4b3a";
 
     // As the attach configuration of the ruby-rdbg template, without a port
     private static final String ATTACH_WITHOUT_PORT = """
             {"type": "rdbg", "name": "Attach with rdbg", "request": "attach", "localfs": true}""";
+
+    @Override
+    protected void tearDown() throws Exception {
+        try {
+            for (String id : List.of(FIRST_ID, SECOND_ID)) {
+                var added = DebugAdapterManager.getInstance().getDebugAdapterServerById(id);
+                if (added != null) {
+                    DebugAdapterManager.getInstance().removeDebugAdapterServer(added);
+                }
+            }
+            // The choices of the user, which the workspace of the project of the tests keeps
+            ServerReferenceChoices.getInstance(getProject()).loadState(new ServerReferenceChoices.ChoicesState());
+        } catch (Throwable e) {
+            addSuppressedException(e);
+        } finally {
+            super.tearDown();
+        }
+    }
 
     public void testAnAttachWhosePortHasNoValueInTheDapParametersIsAnError() {
         var configuration = attach(create(), "$port", ATTACH_WITHOUT_PORT);
@@ -310,28 +335,116 @@ public class DAPRunConfigurationCheckTest extends LightPlatformTestCase {
         configuration.checkConfiguration();
     }
 
-    private static void assertError(@NotNull String expected, @NotNull DAPRunConfiguration configuration) {
+    public void testSeveralDebugAdaptersWhichMatchAreAnErrorWhoseFixChoosesOne() throws Exception {
+        var first = addFromTemplate(FIRST_ID, "Python - Debugpy");
+        var second = addFromTemplate(SECOND_ID, "Python - Debugpy (2)");
+        var configuration = sharedByAnotherIde();
+
+        var error = assertError(DAPBundle.message("dap.settings.editor.configuration.server.ambiguous",
+                DAPBundle.message("dap.settings.editor.server.nameAndId", "Python - Debugpy", OTHER_IDE_ID),
+                "\"Python - Debugpy\" and \"Python - Debugpy (2)\""), configuration);
+
+        var fix = assertInstanceOf(error.getConfigurationQuickFix(), ChooseDebugAdapterFix.class);
+        assertEquals(List.of(first, second), fix.getCandidates());
+        // As the user chooses it in the popup of the fix
+        fix.choose(second);
+
+        configuration.checkConfiguration();
+        assertSame(second, configuration.getOptions().getDebugAdapterServer());
+        assertEquals("it keeps the id which it stores", OTHER_IDE_ID, configuration.getServerId());
+    }
+
+    public void testSeveralDebugAdaptersWhichMatchARunConfigurationWithACommandOfItsOwnAreAWarning() throws Exception {
+        addFromTemplate(FIRST_ID, "Python - Debugpy");
+        var second = addFromTemplate(SECOND_ID, "Python - Debugpy (2)");
+        var configuration = launch(sharedByAnotherIde());
+
+        // It runs with its own command
+        var warning = assertWarning(DAPBundle.message(
+                "dap.settings.editor.configuration.server.ambiguous.ownCommand",
+                DAPBundle.message("dap.settings.editor.server.nameAndId", "Python - Debugpy", OTHER_IDE_ID),
+                "\"Python - Debugpy\" and \"Python - Debugpy (2)\""), configuration);
+
+        assertInstanceOf(warning.getConfigurationQuickFix(), ChooseDebugAdapterFix.class).choose(second);
+        configuration.checkConfiguration();
+    }
+
+    public void testDebugAdaptersOfTheSameNameAreNamedWithTheirIds() {
+        // As those which match a run configuration whose debug adapter wasn't created from a template
+        addDebugAdapter(FIRST_ID, "Python - Debugpy", null);
+        addDebugAdapter(SECOND_ID, "Python - Debugpy", null);
+        var configuration = sharedByAnotherIde();
+        configuration.getOptions().setServerTemplateId(null);
+
+        assertError(DAPBundle.message("dap.settings.editor.configuration.server.ambiguous",
+                DAPBundle.message("dap.settings.editor.server.nameAndId", "Python - Debugpy", OTHER_IDE_ID),
+                "\"Python - Debugpy (" + FIRST_ID + ")\" and \"Python - Debugpy (" + SECOND_ID + ")\""),
+                configuration);
+    }
+
+    public void testTheOnlyDebugAdapterWhichMatchesIsUsed() throws Exception {
+        var only = addFromTemplate(FIRST_ID, "Python - Debugpy");
+        var configuration = sharedByAnotherIde();
+
+        configuration.checkConfiguration();
+        assertSame(only, configuration.getOptions().getDebugAdapterServer());
+    }
+
+    /**
+     * Returns a run configuration which another IDE stored in a shared file, whose debug adapter, created from the
+     * Python - Debugpy template, has another id in this IDE.
+     */
+    private @NotNull DAPRunConfiguration sharedByAnotherIde() {
+        var configuration = create();
+        configuration.setServerId(OTHER_IDE_ID);
+        configuration.getOptions().setLastKnownServerName("Python - Debugpy");
+        configuration.getOptions().setServerTemplateId("python-debugpy");
+        return configuration;
+    }
+
+    private static @NotNull UserDefinedDebugAdapterServerDefinition addFromTemplate(@NotNull String id,
+                                                                                    @NotNull String name) {
+        return addDebugAdapter(id, name, "python-debugpy");
+    }
+
+    private static @NotNull UserDefinedDebugAdapterServerDefinition addDebugAdapter(@NotNull String id,
+                                                                                    @NotNull String name,
+                                                                                    @Nullable String templateId) {
+        var debugAdapter = new UserDefinedDebugAdapterServerDefinition(id, name, "python -m debugpy.adapter",
+                List.of(), List.of());
+        debugAdapter.setTemplateId(templateId);
+        DebugAdapterManager.getInstance().addDebugAdapterServerWithoutNotification(debugAdapter);
+        return debugAdapter;
+    }
+
+    private static @NotNull RuntimeConfigurationError assertError(@NotNull String expected,
+                                                                  @NotNull DAPRunConfiguration configuration) {
         try {
             configuration.checkConfiguration();
             fail("checkConfiguration() reported no error, expected: " + expected);
         } catch (RuntimeConfigurationError e) {
             assertEquals(expected, e.getLocalizedMessage());
+            return e;
         } catch (RuntimeConfigurationException e) {
             fail("checkConfiguration() reported \"" + e.getLocalizedMessage() + "\" as "
                     + e.getClass().getSimpleName() + ", expected the error: " + expected);
         }
+        throw new AssertionError("unreachable");
     }
 
-    private static void assertWarning(@NotNull String expected, @NotNull DAPRunConfiguration configuration) {
+    private static @NotNull RuntimeConfigurationWarning assertWarning(@NotNull String expected,
+                                                                      @NotNull DAPRunConfiguration configuration) {
         try {
             configuration.checkConfiguration();
             fail("checkConfiguration() reported no warning, expected: " + expected);
         } catch (RuntimeConfigurationWarning e) {
             assertEquals(expected, e.getLocalizedMessage());
+            return e;
         } catch (RuntimeConfigurationException e) {
             fail("checkConfiguration() reported \"" + e.getLocalizedMessage() + "\" as "
                     + e.getClass().getSimpleName() + ", expected the warning: " + expected);
         }
+        throw new AssertionError("unreachable");
     }
 
     private static @NotNull DAPRunConfiguration launch(@NotNull DAPRunConfiguration configuration) {

@@ -48,7 +48,9 @@ configuration, or LSP4IJ's default one for a mode it has none for, and take whet
 [Attach](#attach)). Choosing the one which the run configuration uses again, before you apply it, restores its debug
 mode, its debug configurations and whether an attach starts it. The run configuration copies nothing else of the debug
 adapter: it uses the debug adapter as it is when it runs. It only remembers the name of the debug adapter, which it
-shows if the debug adapter goes missing.
+shows if the debug adapter goes missing, and the id of the [template](#templates) which the debug adapter was created
+from, which finds it in another IDE, or one created again in yours once it was removed (see
+[Shared run configurations](#shared-run-configurations)).
 
 - `Edit…` opens the chosen debug adapter in the settings. What you change there shows in the run configuration at
   once. It is disabled in the templates for new projects
@@ -75,7 +77,8 @@ reuses a saved one without a `File`, which debugs the file of the editor, but no
 
 A run configuration without a debug adapter doesn't run: its check says `No debug adapter is chosen`. Neither does one
 whose debug adapter isn't in the settings any more, as one which was removed, or one which a plugin that isn't installed
-brings: `Debug adapter` shows it as `Missing: <name> (<id>)`, with the last name which the run configuration knew it
+brings, unless another debug adapter stands in for it (see [Shared run configurations](#shared-run-configurations)):
+`Debug adapter` shows it as `Missing: <name> (<id>)`, with the last name which the run configuration knew it
 by, or as `Missing: <id>` without one, and the check says, with the same name and id, that it is not in the settings.
 Choose another debug adapter. A run configuration without a debug adapter which attaches without starting one (see
 [Attach](#attach)) runs all the same, as one of an earlier LSP4IJ did: it connects to a DAP server which runs, at its
@@ -94,6 +97,38 @@ A run configuration whose user-defined debug adapter has no command, and no inst
 for a launch, or for an attach which starts the debug adapter: `Debug adapter "<name>" has no command to start it`.
 Enter its command in the [Server tab](#server-tab) of its settings, which `Edit…` opens. A run which has no command to
 start the debug adapter with fails with the same message.
+
+### Shared run configurations
+
+A run configuration stored in a shared file (`Store as project file`, in `.run` or `.idea/runConfigurations`) refers to
+its debug adapter by its id, as any run configuration. A user-defined debug adapter has an id of its own in each IDE,
+also one created from the same [template](#templates), so the run configuration stores too the id of the template which
+its debug adapter was created from (`serverTemplateId`) and the name of the debug adapter (`lastKnownServerName`), and
+where no debug adapter of the settings has its id, in another IDE, or in yours once you removed its debug adapter, it
+uses:
+
+1. the debug adapter which you chose for it in that IDE, see below;
+2. else the only user-defined debug adapter created from its template;
+3. else, if its debug adapter wasn't created from a template, or no debug adapter of the settings was, the only
+   user-defined debug adapter of its name. A run configuration of an earlier LSP4IJ, which stored the name of its debug
+   adapter as its own, is found by that name.
+
+`Debug adapter` then shows that debug adapter, and the shared file keeps the id which it stores: it isn't written with
+the id of the debug adapter of your IDE, which each member of the team would then change again with their commits. The
+id of a debug adapter which a plugin brings is the same in each IDE: a user-defined debug adapter never stands in for
+it. Any run configuration, also one which isn't shared, finds its debug adapter in the same way: once you remove its
+user-defined debug adapter, one which you create again from the same template, or with the same name, stands in for it.
+
+When several debug adapters of the settings match, the run configuration uses none of them. `Debug adapter` shows
+`Several match: <name> (<id>)`, and the check of the run configuration names them:
+`Debug adapter "<name> (<id>)" is not in Settings | Build, Execution, Deployment | Debugger | Debug Adapter Protocol, and
+several debug adapters there match it: "<name>" and "<name> (2)". Choose the one which this run configuration uses in
+this IDE`. Its `Fix` lists them, and so does `Debug adapter`: the one which you choose is kept at once in
+`.idea/workspace.xml`, which IntelliJ keeps out of version control, for every run configuration of the project which
+stores the same id, and the shared file stays as it is. Debug adapters of the same name are listed with their ids. A
+run configuration which has a command of its own (see [Settings of its own](#settings-of-its-own)) runs with it until
+you choose one, and its check says so as a warning. Choosing a debug adapter which doesn't match makes the run
+configuration refer to it, in the shared file too, as in the IDE which stored it.
 
 ### Settings of its own
 
@@ -122,13 +157,14 @@ so the run configuration names them until you click `Use the debug adapter's set
 environment variables, wait or mappings, which a run uses, shows when it uses a user-defined debug adapter, or none and
 a command of its own, makes it use a debug adapter of the settings with these values, as the
 [conversion](#run-configurations-of-an-earlier-lsp4ij) of the run configurations of an earlier LSP4IJ does: its own
-debug adapter if its values are those of the debug adapter, else an equal one, and otherwise one which it adds to the
-settings at once, as `New…` does: `Cancel` doesn't remove it from the settings, and the tooltip of the link says so. The
-run configuration uses it, without values of its own, once you apply it. A name, a URL or an installer of its own alone
-doesn't show it: `Use the debug adapter's settings` drops them, as the conversion does. A run configuration of an
-earlier LSP4IJ, which the conversion left as it is, with a user-defined debug adapter and without a wait of its own,
-shows it too, also without other values of its own, and says that it connects at once, without the wait of its debug
-adapter.
+debug adapter, which `Debug adapter` shows, also one which stands in for another (see
+[Shared run configurations](#shared-run-configurations)), if its values are those of the debug adapter, else an equal
+one, and otherwise one which it adds to the settings at once, as `New…` does: `Cancel` doesn't remove it from the
+settings, and the tooltip of the link says so. The run configuration uses it, without values of its own, once you apply
+it. A name, a URL or an installer of its own alone doesn't show it: `Use the debug adapter's settings` drops them, as
+the conversion does. A run configuration of an earlier LSP4IJ, which the conversion left as it is, with a user-defined
+debug adapter and without a wait of its own, shows it too, also without other values of its own, and says that it
+connects at once, without the wait of its debug adapter.
 
 ### Run configurations of an earlier LSP4IJ
 
@@ -170,7 +206,10 @@ too.
   as the debug configurations. An equal one has no installer, and the one made from its values gets none: a run
   without a debug adapter never ran the installer of its copy, which the run configuration keeps, unused. If that
   installer has the id of a template of LSP4IJ, or the one which its installer had before LSP4IJ 0.30.3, the debug
-  adapter made from its values remembers that [template](#templates).
+  adapter made from its values remembers that [template](#templates). This is so also when a debug adapter created
+  since from the same template, or with the same name, stands in for the removed one as the run configuration runs
+  (see [Shared run configurations](#shared-run-configurations)): the conversion takes the debug adapter of the id of
+  the run configuration only, and uses that other one only if it is an equal one.
 - The debug adapter which a run configuration then uses gets the exception breakpoints which you chose in its debug
   sessions, unless it has some already.
 - Its own DAP parameters, address and port of an attach which equal those of the debug adapter which it then uses are
@@ -188,7 +227,8 @@ settings. There is no notification when every converted run configuration kept i
 These run configurations are left as they are, with their [settings of their own](#settings-of-its-own):
 
 - one stored in a shared file (`Store as project file`, in `.run` or `.idea/runConfigurations`): the id of a
-  user-defined debug adapter is yours, and the others who use the file don't have it. Its editor says so, and
+  user-defined debug adapter is yours, and the others who use the file don't have it, though their IDEs may find one
+  by its template or its name (see [Shared run configurations](#shared-run-configurations)). Its editor says so, and
   `Move them to a debug adapter of the settings` converts it (see [Settings of its own](#settings-of-its-own)): once you
   apply the run configuration, the file refers to a debug adapter of your settings. Until then, it runs as before,
   without a wait when it has none of its own, and with the environment variables of its debug adapter when it has none;

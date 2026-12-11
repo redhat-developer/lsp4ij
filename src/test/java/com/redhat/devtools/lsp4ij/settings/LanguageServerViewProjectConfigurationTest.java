@@ -274,6 +274,8 @@ public class LanguageServerViewProjectConfigurationTest extends BasePlatformTest
         ProjectLanguageServerSettings.getInstance(getProject()).updateSettings(definition.getId(), stored.copy(), false);
         var event = TestActionEvent.createTestEvent(SimpleDataContext.getProjectContext(getProject()));
 
+        // What finds the user-defined language server in another IDE, which the settings store with its own (#2587)
+        stored.setServerName(definition.getDisplayName());
         new DisableLanguageServerErrorAction(notification(), definition, getProject()).actionPerformed(event);
         stored.setErrorReportingKind(ErrorReportingKind.none);
         ProjectLanguageServerSettingsTest.assertSameFields(stored, storedProjectSettings(getProject()));

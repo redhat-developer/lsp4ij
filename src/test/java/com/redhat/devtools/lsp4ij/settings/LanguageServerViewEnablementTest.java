@@ -110,6 +110,10 @@ public class LanguageServerViewEnablementTest extends LSPCodeInsightFixtureTestC
             for (var languageServerDefinition : definitions) {
                 LanguageServersRegistry.getInstance().removeServerDefinition(project, languageServerDefinition);
                 GlobalLanguageServerSettings.getInstance().getState().myState.remove(languageServerDefinition.getId());
+                // The light project outlives the test: the settings of the project which it left for its removed
+                // language server would apply to the next one of the same name (#2587)
+                ProjectLanguageServerSettings.getInstance(project).getState().myState
+                        .remove(languageServerDefinition.getId());
                 // The settings of the IDE outlive the test
                 DisabledLanguageServers.InAllProjects.getInstance().setDisabled(languageServerDefinition.getId(), false);
             }

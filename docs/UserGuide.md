@@ -219,10 +219,18 @@ project opens again.
 
 Before you share the file, mind that:
 
- * the configuration of a project reaches the other members of the team only for a language server which has the same
-   id in each IDE, as the language servers of plugins do. A
-   [user-defined language server](./UserDefinedLanguageServer.md) has an id of its own in each IDE, so its
-   configuration of the project applies in your IDE only;
+ * the file keeps the settings of each language server by its id, which is the same in each IDE for the language
+   servers of plugins. A [user-defined language server](./UserDefinedLanguageServer.md) has an id of its own in each
+   IDE, also one created from the same template, so its settings store too the id of its template and its name. In an
+   IDE where no language server has their id, another member's, or yours once you removed that language server, they
+   apply to the only user-defined language server created from that template, or else, without one, to the only
+   user-defined one of that name, unless that language server has settings of its own in the file: the settings of a
+   language server which you removed apply to the one which you create again from the same template, or with the same
+   name. The file keeps the id which it stores. When several language servers match, the settings apply to none of
+   them, and a notification names them, once, with `Apply to <name>` for each: the one which you choose is kept in
+   `.idea/workspace.xml`, which IntelliJ keeps out of version control, for your IDE only. The settings which an earlier
+   LSP4IJ saved, by the id alone, get the template and the name of their language server when the IDE which saved them
+   opens the project, and its next save of the project writes them;
  * the same file also holds the `Debug` tab of each language server: its debug port, `Suspend and wait for a debugger?`,
    `Trace` and error reporting, which are your own choices.
 

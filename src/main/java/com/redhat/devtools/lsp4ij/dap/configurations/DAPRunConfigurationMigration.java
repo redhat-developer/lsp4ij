@@ -51,6 +51,7 @@ import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSett
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
+import com.redhat.devtools.lsp4ij.settings.ServerReference;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import kotlin.Unit;
 import kotlin.coroutines.Continuation;
@@ -140,10 +141,6 @@ public final class DAPRunConfigurationMigration {
     // configuration which refers to none of its own
     private static final Map<DebugMode, String> CREATED_CONFIGURATION_IDS =
             Map.of(DebugMode.LAUNCH, "launch", DebugMode.ATTACH, "attach");
-
-    // A user-defined debug adapter has a random UUID as its id, see NewDebugAdapterServerDialog
-    private static final Pattern USER_DEFINED_ID =
-            Pattern.compile("\\p{XDigit}{8}-\\p{XDigit}{4}-\\p{XDigit}{4}-\\p{XDigit}{4}-\\p{XDigit}{12}");
 
     private static final Pattern WHITESPACES = Pattern.compile("\\s+");
 
@@ -596,7 +593,9 @@ public final class DAPRunConfigurationMigration {
      * @param configuration the run configuration.
      * @param name          the name of the run configuration, which a debug adapter created for it takes.
      * @param requested     true if the user asked for it in the editor of the run configuration: a debug adapter
-     *                      which isn't found, as one of a plugin which isn't installed, is then replaced too.
+     *                      which isn't found, as one of a plugin which isn't installed, is then replaced too, and the
+     *                      debug adapter which it is converted from is the one which the editor shows
+     *                      ({@link #findConvertedDebugAdapter}).
      * @return the debug adapter which the run configuration refers to, or null if it is left as it is: it has no own
      * values, or it refers to a debug adapter of a plugin, or without a debug adapter, it has no command of its own.
      */
@@ -605,7 +604,7 @@ public final class DAPRunConfigurationMigration {
                                         boolean requested) {
         var own = configuration.getOwnDebugAdapterFields();
         var options = configuration.getOptions();
-        var debugAdapter = options.getDebugAdapterServer();
+        var debugAdapter = findConvertedDebugAdapter(options, requested);
         // A copy of a user-defined debug adapter without own values runs without its wait, as one with own values
         // does: it is compared too
         boolean copyOfUserDefined = options.isCopyOfDebugAdapter()
@@ -616,7 +615,7 @@ public final class DAPRunConfigurationMigration {
             return null;
         }
         if (debugAdapter == null && !requested && options.hasDebugAdapterId()
-                && !USER_DEFINED_ID.matcher(options.getServerId()).matches()) {
+                && !ServerReference.isUserDefinedId(options.getServerId())) {
             // The debug adapter of a plugin which isn't installed: with the plugin, it comes back with these values
             return null;
         }
@@ -682,6 +681,32 @@ public final class DAPRunConfigurationMigration {
         return new Conversion(target, created, ownValues,
                 userDefined != null ? userDefined.getId() : configuration.getName(),
                 userDefined == null ? options.getExceptionFilters() : null);
+    }
+
+    /**
+     * Returns the debug adapter which a run configuration is converted from. The migration takes the one of the id
+     * which the run configuration stores, as the run found it until #2587, and none when it was removed: not one which
+     * stands in for it now, created since from the same template or with the same name, which the run configuration
+     * never ran with. As its documentation says of a removed debug adapter, the run configuration then gets one made
+     * from its own values, without an installer, rather than a copy of the one which stands in, with its installer,
+     * which would check it before each debug session, and with the exception breakpoint filters of its sessions. The
+     * editor converts on request from the debug adapter which it shows, as the run finds it: the user sees which one.
+     * The values which the conversion compares and copies are those which the run configuration stores, and those of
+     * this debug adapter, never those which the getters of the options resolve.
+     *
+     * @param options   the options of the run configuration.
+     * @param requested true if the user asked for the conversion in the editor of the run configuration.
+     * @return the debug adapter, or null if the run configuration refers to none, or if it isn't found.
+     */
+    private static @Nullable DebugAdapterServerDefinition findConvertedDebugAdapter(
+            @NotNull DAPRunConfigurationOptions options,
+            boolean requested) {
+        if (requested) {
+            return options.getDebugAdapterServer();
+        }
+        return options.hasDebugAdapterId()
+                ? DebugAdapterManager.getInstance().getDebugAdapterServerById(options.getServerId())
+                : null;
     }
 
     /**
@@ -939,8 +964,8 @@ public final class DAPRunConfigurationMigration {
         }
         configuration.clearOwnDebugAdapterFields();
         var options = configuration.getOptions();
-        // Which names it if it is removed later
-        options.setLastKnownServerName(debugAdapter.getDisplayName());
+        // Which names it if it is removed later, and finds it in another IDE by its template (#2587)
+        options.rememberDebugAdapter(debugAdapter);
         if (isSameText(options.getOwnAttachAddress(), debugAdapter.getAttachAddress())) {
             configuration.setAttachAddress("");
         }

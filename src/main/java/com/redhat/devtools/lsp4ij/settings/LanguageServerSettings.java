@@ -441,6 +441,11 @@ public abstract class LanguageServerSettings implements PersistentStateComponent
 
         private String workspaceFolderStrategyConfiguration;
 
+        // The id of the template of a user-defined language server, and its name, which find it in another IDE, where
+        // its id, which the settings of a project which a team shares are kept by, differs (#2587)
+        private String serverTemplateId;
+        private String serverName;
+
         public String getConfigurationContent() {
             return configurationContent;
         }
@@ -517,6 +522,8 @@ public abstract class LanguageServerSettings implements PersistentStateComponent
             copy.setServerTrace(serverTrace);
             copy.setErrorReportingKind(errorReportingKind);
             copy.setWorkspaceFolderStrategyConfiguration(workspaceFolderStrategyConfiguration);
+            copy.setServerTemplateId(serverTemplateId);
+            copy.setServerName(serverName);
             return copy;
         }
 
@@ -642,6 +649,38 @@ public abstract class LanguageServerSettings implements PersistentStateComponent
         public LanguageServerDefinitionSettings setWorkspaceFolderStrategyConfiguration(String workspaceFolderStrategyConfiguration) {
             this.workspaceFolderStrategyConfiguration = workspaceFolderStrategyConfiguration;
             return this;
+        }
+
+        /**
+         * Returns the id of the template which the user-defined language server of these settings was created from,
+         * which the settings of a project store, so that another IDE, where the language server has another id, finds
+         * it (see {@link ServerReference}).
+         *
+         * @return the id of the template, or null if the language server wasn't created from a template, isn't a
+         * user-defined one, or if an earlier LSP4IJ stored these settings.
+         */
+        public String getServerTemplateId() {
+            return serverTemplateId;
+        }
+
+        public void setServerTemplateId(String serverTemplateId) {
+            this.serverTemplateId = serverTemplateId;
+        }
+
+        /**
+         * Returns the name of the user-defined language server of these settings, which the settings of a project
+         * store, so that another IDE, where the language server has another id, finds it when it wasn't created from a
+         * template (see {@link ServerReference}).
+         *
+         * @return the name of the language server, or null if it isn't a user-defined one, or if an earlier LSP4IJ
+         * stored these settings.
+         */
+        public String getServerName() {
+            return serverName;
+        }
+
+        public void setServerName(String serverName) {
+            this.serverName = serverName;
         }
 
     }

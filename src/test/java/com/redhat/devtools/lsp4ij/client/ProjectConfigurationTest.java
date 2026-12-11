@@ -133,6 +133,10 @@ public class ProjectConfigurationTest extends LSPCodeInsightFixtureTestCase {
     protected void tearDown() throws Exception {
         try {
             servers.values().forEach(MockLanguageServer::waitBeforeTearDown);
+            // The light project outlives the test: the settings of the project which it left for its removed language
+            // server would apply to the next one of the same name (#2587)
+            ProjectLanguageServerSettings.getInstance(myFixture.getProject()).getState().myState
+                    .remove(definition.getId());
             LanguageServersRegistry.getInstance().removeServerDefinition(myFixture.getProject(), definition);
         } catch (Throwable e) {
             addSuppressedException(e);
