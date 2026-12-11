@@ -25,6 +25,7 @@ import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplate;
+import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplateBase;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -52,6 +53,9 @@ public class NewDebugAdapterServerDialog extends DialogWrapper {
     private UserDefinedDebugAdapterServerDefinition createdServer;
     // The id of the template which the fields were loaded from, which the created debug adapter keeps (#2604)
     private @Nullable String templateId;
+    // The values of that template, as it has them now, whatever the user changes in the dialog: a later update from the
+    // template merges what the template changed since with what the user changed (#2604)
+    private @Nullable DAPTemplateBase templateBase;
 
     public NewDebugAdapterServerDialog(@Nullable Project project) {
         super(project);
@@ -119,6 +123,7 @@ public class NewDebugAdapterServerDialog extends DialogWrapper {
         }
         // None for DAPTemplate.NONE, which has no id
         templateId = StringUtils.isNotBlank(template.getId()) ? template.getId() : null;
+        templateBase = templateId != null ? DAPTemplateBase.of(template) : null;
         // Update name
         var serverName = this.debugAdapterServerPanel.getServerNameField();
         serverName.setText(template.getName() != null ? template.getName() : "");
@@ -223,6 +228,7 @@ public class NewDebugAdapterServerDialog extends DialogWrapper {
         createdServer.setAttachStartServer(attachStartServer);
         createdServer.setInstallerConfiguration(installerConfiguration);
         createdServer.setTemplateId(templateId);
+        createdServer.setTemplateBase(templateBase);
         DebugAdapterManager.getInstance().addDebugAdapterServer(createdServer);
     }
 

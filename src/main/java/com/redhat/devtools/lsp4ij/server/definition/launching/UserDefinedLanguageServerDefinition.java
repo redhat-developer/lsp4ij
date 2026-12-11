@@ -24,6 +24,7 @@ import com.redhat.devtools.lsp4ij.installation.ServerInstaller;
 import com.redhat.devtools.lsp4ij.installation.ServerStarter;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerManager;
+import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateBase;
 import com.redhat.devtools.lsp4ij.server.SocketStreamConnectionProvider;
 import com.redhat.devtools.lsp4ij.server.StreamConnectionProvider;
 import com.redhat.devtools.lsp4ij.server.definition.ClientConfigurableLanguageServerDefinition;
@@ -65,6 +66,8 @@ public class UserDefinedLanguageServerDefinition extends LanguageServerDefinitio
      */
     public static final @NotNull String INSTANCE_ROOT_MACRO = "${instanceRoot}";
     private final String templateId;
+    // The values of the template which the language server was created from, which its settings store (#2604)
+    private @Nullable LanguageServerTemplateBase templateBase;
     @SerializedName("displayName")
     private String name;
     private String url;
@@ -288,6 +291,26 @@ public class UserDefinedLanguageServerDefinition extends LanguageServerDefinitio
     @Nullable
     public String getTemplateId() {
         return templateId;
+    }
+
+    /**
+     * Returns the values of the template which the language server was created from, as the template had them then,
+     * and the version of the template, which a later update from the template needs (#2604).
+     *
+     * @return the base of the language server, or null if it was created without a template, or by an LSP4IJ before
+     * 0.31.0.
+     */
+    public @Nullable LanguageServerTemplateBase getTemplateBase() {
+        return templateBase;
+    }
+
+    /**
+     * Sets the values of the template which the language server is created from ({@link #getTemplateBase()}).
+     *
+     * @param templateBase the base of the language server, or null if it is created without a template.
+     */
+    public void setTemplateBase(@Nullable LanguageServerTemplateBase templateBase) {
+        this.templateBase = templateBase;
     }
 
     public void setName(String name) {

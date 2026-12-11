@@ -14,11 +14,15 @@ import com.intellij.openapi.application.PathManager;
 import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager;
+import com.redhat.devtools.lsp4ij.dap.LaunchConfiguration;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplate;
+import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplateBase;
 import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplateManager;
 import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSettings;
 import org.jetbrains.annotations.NotNull;
+
+import java.util.List;
 
 /**
  * The debug adapter which the New Debug Adapter Server dialog adds from a template remembers the id of the template
@@ -64,13 +68,64 @@ public class NewDebugAdapterServerDialogTemplateTest extends BasePlatformTestCas
         }
     }
 
+    public void testTheAddedDebugAdapterStoresTheValuesOfItsTemplate() {
+        var template = template("python-debugpy");
+        var dialog = new NewDebugAdapterServerDialog(getProject());
+        dialog.loadFromTemplate(template);
+
+        var added = add(dialog);
+        try {
+            var stored = UserDefinedDebugAdapterServerSettings.getInstance().getSettings(added.getId());
+            assertNotNull(stored);
+            var base = stored.getTemplateBase();
+            assertNotNull(base);
+            assertSame(base, added.getTemplateBase());
+            assertEquals(DAPTemplateBase.of(template).getTemplateVersion(), base.getTemplateVersion());
+            assertEquals(template.getInstallerConfiguration(), base.getInstallerConfiguration());
+            assertEquals(template.getAllMappings(), base.getMappings());
+            assertEquals(template.getLaunchConfigurations().stream().map(LaunchConfiguration::getContent).toList(),
+                    base.getLaunchConfigurations().stream().map(LaunchConfiguration::getContent).toList());
+            assertEquals(List.of("attach.json", "launch.json"),
+                    base.getLaunchConfigurations().stream().map(LaunchConfiguration::getId).toList());
+        } finally {
+            DebugAdapterManager.getInstance().removeDebugAdapterServer(added);
+        }
+    }
+
+    public void testTheBaseIsTheOneOfTheLastLoadedTemplate() {
+        var dialog = new NewDebugAdapterServerDialog(getProject());
+        dialog.loadFromTemplate(template("go-delve"));
+        dialog.loadFromTemplate(template("vscode-js-debug"));
+
+        var added = add(dialog);
+        try {
+            assertNotNull(added.getTemplateBase());
+            assertEquals(DAPTemplateBase.of(template("vscode-js-debug")).getTemplateVersion(),
+                    added.getTemplateBase().getTemplateVersion());
+        } finally {
+            DebugAdapterManager.getInstance().removeDebugAdapterServer(added);
+        }
+        // None, which has no id, leaves none
+        dialog = new NewDebugAdapterServerDialog(getProject());
+        dialog.loadFromTemplate(template("go-delve"));
+        dialog.loadFromTemplate(DAPTemplate.NONE);
+        added = add(dialog);
+        try {
+            assertNull(added.getTemplateBase());
+        } finally {
+            DebugAdapterManager.getInstance().removeDebugAdapterServer(added);
+        }
+    }
+
     public void testADebugAdapterCreatedWithoutATemplateHasNone() {
         var added = add(new NewDebugAdapterServerDialog(getProject()));
         try {
             assertNull(added.getTemplateId());
+            assertNull(added.getTemplateBase());
             var stored = UserDefinedDebugAdapterServerSettings.getInstance().getSettings(added.getId());
             assertNotNull(stored);
             assertNull(stored.getTemplateId());
+            assertNull(stored.getTemplateBase());
         } finally {
             DebugAdapterManager.getInstance().removeDebugAdapterServer(added);
         }
