@@ -22,12 +22,14 @@ import com.intellij.ide.nls.NlsMessages;
 import com.intellij.notification.Notification;
 import com.intellij.notification.NotificationType;
 import com.intellij.notification.Notifications;
+import com.intellij.openapi.application.PathManager;
 import com.intellij.openapi.components.BaseState;
 import com.intellij.openapi.components.PathMacroManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.JDOMUtil;
 import com.intellij.openapi.util.NotNullLazyValue;
+import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess;
 import com.intellij.testFramework.LoggedErrorProcessor;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
@@ -45,6 +47,7 @@ import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfigurationOptions.
 import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptorFactory;
+import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplateManager;
 import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSettings;
 import com.redhat.devtools.lsp4ij.server.definition.ServerMapping;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
@@ -228,6 +231,19 @@ public class DAPRunConfigurationMigrationTest extends BasePlatformTestCase {
         assertEquals(COMMAND, server.getCommandLine());
     }
 
+    public void testTheCopyOfADebugAdapterCreatedFromATemplateIsCreatedFromItToo() {
+        server.setTemplateId("vscode-js-debug");
+        var settings = createSettings("index.js");
+        copyOfServer(settings).setCommand(OTHER_COMMAND);
+
+        var copy = assertOneCreated(migrate(settings), SERVER_NAME + " (index.js)", "index.js");
+
+        assertEquals("vscode-js-debug", copy.getTemplateId());
+        var stored = UserDefinedDebugAdapterServerSettings.getInstance().getSettings(copy.getId());
+        assertNotNull(stored);
+        assertEquals("the settings store it", "vscode-js-debug", stored.getTemplateId());
+    }
+
     public void testRunConfigurationsWithTheSameCopyUseTheSameDebugAdapter() {
         var first = createSettings("first.js");
         copyOfServer(first).setCommand(OTHER_COMMAND);
@@ -273,6 +289,7 @@ public class DAPRunConfigurationMigrationTest extends BasePlatformTestCase {
         assertEquals(URL, debugAdapter.getUrl());
         assertNull("not its own installer, which a run without a debug adapter never ran",
                 debugAdapter.getInstallerConfiguration());
+        assertNull("its own installer names no template", debugAdapter.getTemplateId());
         assertEquals(DebugServerWaitStrategy.TRACE, debugAdapter.getDebugServerWaitStrategy());
         assertEquals(READY_PATTERN, debugAdapter.getDebugServerReadyPattern());
         assertTrue(debugAdapter.isIncludeSystemEnvironmentVariables());
@@ -296,6 +313,25 @@ public class DAPRunConfigurationMigrationTest extends BasePlatformTestCase {
         assertEquals(Set.of("referenceFormat", "serverId", "lastKnownServerName", "file", "launchConfigurationId",
                         "attachConfigurationId", "installerConfiguration"),
                 optionNames(store(configuration)));
+    }
+
+    public void testADebugAdapterMadeFromItsValuesIsCreatedFromTheTemplateWhichItsInstallerNames() {
+        // The bundled templates are read from the jar of LSP4IJ in the test sandbox, outside the roots that a test may
+        // read
+        String templates = PathManager.getResourceRoot(DAPTemplateManager.class, "/templates/dap");
+        assertNotNull(templates);
+        VfsRootAccess.allowRootAccess(getTestRootDisposable(), templates);
+        var settings = createSettings("main.js");
+        var configuration = configuration(settings);
+        configuration.setCommand(COMMAND);
+        // As an LSP4IJ before 0.31.0 copied the installer of the VSCode JS Debug template
+        configuration.getOptions().setOwnInstallerConfiguration("""
+                {"id": "vscode-js-debug", "name": "VSCode JS Debug"}""");
+
+        var debugAdapter = assertOneCreated(migrate(settings), "main.js", "main.js");
+
+        assertEquals("vscode-js-debug", debugAdapter.getTemplateId());
+        assertNull("still not its own installer", debugAdapter.getInstallerConfiguration());
     }
 
     public void testAMissingUserDefinedDebugAdapterIsMadeAgainFromTheCommand() {

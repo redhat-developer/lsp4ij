@@ -157,8 +157,8 @@ too.
   adapter of the settings with its values: an equal one, which has the same installer, or else a copy of its debug
   adapter, named
   `<debug adapter> (<run configuration>)`, with the command, environment variables, wait and mappings of the run
-  configuration, and the URL, debug configurations, attach and installer of its debug adapter. Run configurations with
-  the same copy use the same debug adapter.
+  configuration, and the URL, debug configurations, attach, installer and [template](#templates) of its debug adapter.
+  Run configurations with the same copy use the same debug adapter.
 - A copy whose command differs from the one of its debug adapter, whose installer checks or installs it with
   `${server.command}`, as the installers of the GDB and Go - Delve templates check it, keeps its command as its own: the
   installer checked the command of the debug adapter before each run, which then started the command of the run
@@ -168,7 +168,9 @@ too.
   command of its own, uses a debug adapter of the settings with its values: an equal one, or else one made from its
   values, named after its own name of the debug adapter, or else after the run configuration, with its DAP parameters
   as the debug configurations. An equal one has no installer, and the one made from its values gets none: a run
-  without a debug adapter never ran the installer of its copy, which the run configuration keeps, unused.
+  without a debug adapter never ran the installer of its copy, which the run configuration keeps, unused. If that
+  installer has the id of a template of LSP4IJ, or the one which its installer had before LSP4IJ 0.30.3, the debug
+  adapter made from its values remembers that [template](#templates).
 - The debug adapter which a run configuration then uses gets the exception breakpoints which you chose in its debug
   sessions, unless it has some already.
 - Its own DAP parameters, address and port of an attach which equal those of the debug adapter which it then uses are
@@ -1133,6 +1135,13 @@ LSP4IJ provides DAP templates that allow to initialize a given DAP server very q
 
 To create a DAP server from a template, click `Choose template...` in the `New Debug Adapter Server` dialog, which the
 `+` of the [DAP settings](#dap-settings) and `New…` of a [run configuration](#debug-adapter) open.
+
+A DAP server created from a template remembers the id of the template, which the settings store, as a user-defined
+language server does: unlike the id of the DAP server, which is random, the id of a template is the same in every IDE.
+A DAP server which an LSP4IJ before 0.31.0 created from a template didn't store it: it gets the id which its installer
+has, if that is exactly the id of a template of LSP4IJ, as `python-debugpy`, or the id which the installer of that
+template had before LSP4IJ 0.30.3: `debugpy` for `python-debugpy`, `vscode-js-debug-installer` for `vscode-js-debug`,
+`erlang-edb-installer` for `erlang-edb` and `perl-dap-installer` for `perl-dap`.
 
 ### Template descriptor
 

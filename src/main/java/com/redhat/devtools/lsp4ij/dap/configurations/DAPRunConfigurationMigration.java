@@ -45,6 +45,7 @@ import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfigurationOptions.
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfigurationOptions.DebugServerWait;
 import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
+import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplateManager;
 import com.redhat.devtools.lsp4ij.dap.settings.DebugAdapterServerListConfigurable;
 import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSettings;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
@@ -860,7 +861,7 @@ public final class DAPRunConfigurationMigration {
     /**
      * Creates a copy of the given debug adapter with the values which the run configuration runs with, named after
      * both: the URL, the debug configurations, the attach and the installer of the debug adapter, which the run
-     * configuration keeps using.
+     * configuration keeps using, and the template which the debug adapter was created from (#2604).
      */
     private static @NotNull UserDefinedDebugAdapterServerDefinition createCopy(
             @NotNull UserDefinedDebugAdapterServerDefinition debugAdapter,
@@ -881,13 +882,15 @@ public final class DAPRunConfigurationMigration {
         copy.setAttachPort(debugAdapter.getAttachPort());
         copy.setAttachStartServer(debugAdapter.isAttachStartServer());
         copy.setInstallerConfiguration(debugAdapter.getInstallerConfiguration());
+        copy.setTemplateId(debugAdapter.getTemplateId());
         return copy;
     }
 
     /**
      * Creates a debug adapter from the own values of a run configuration without a debug adapter, named after its own
      * name of the debug adapter, or else after the run configuration. Its own DAP parameters become the debug
-     * configurations of the debug adapter, which the run configuration then refers to.
+     * configurations of the debug adapter, which the run configuration then refers to. It was created from the template
+     * which its own installer names, if one of LSP4IJ, as the copy of a debug adapter created from it (#2604).
      */
     private static @NotNull UserDefinedDebugAdapterServerDefinition createFrom(
             @NotNull DAPRunConfiguration configuration,
@@ -901,7 +904,9 @@ public final class DAPRunConfigurationMigration {
         values.applyTo(created);
         created.setUrl(StringUtils.isNotBlank(options.getOwnServerUrl()) ? options.getOwnServerUrl() : null);
         // Not its own installer, which a run without a debug adapter never ran: the debug adapter would run it before
-        // each debug session, and a failing check would stop the command which ran before
+        // each debug session, and a failing check would stop the command which ran before. Its template, which the
+        // installer names, only says where the debug adapter came from
+        created.setTemplateId(DAPTemplateManager.findTemplateIdOfInstaller(options.getOwnInstallerConfiguration()));
         List<LaunchConfiguration> debugConfigurations = new ArrayList<>();
         for (var debugMode : DebugMode.values()) {
             String parameters = getOwnParameters(options, debugMode);

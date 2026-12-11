@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -31,6 +32,7 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.vfs.VfsUtilCore;
@@ -47,6 +49,17 @@ public class DAPTemplateManager extends ServerTemplateManager<DAPTemplate> {
     private static final Logger LOGGER = LoggerFactory.getLogger(DAPTemplateManager.class);
 
     private static final String TEMPLATES_DIR = "templates/dap";
+
+    // The ids which the installers of the templates had until LSP4IJ 0.30.3 gave each the id of its template, mapped to
+    // that id: a debug adapter created from a template before then has a copy of its installer with the old id. Taken
+    // from the history of src/main/resources/templates/dap/*/installer.json, and of
+    // src/main/resources/dap/templates/*/installer.json before 2025-05-24. The installer of ruby-rdbg always had its
+    // id: ruby-lsp, which git shows when it follows the copy, is the one of the installer of a language server
+    private static final Map<String, String> TEMPLATE_IDS_BY_FORMER_INSTALLER_ID = Map.of(
+            "debugpy", "python-debugpy",
+            "erlang-edb-installer", "erlang-edb",
+            "perl-dap-installer", "perl-dap",
+            "vscode-js-debug-installer", "vscode-js-debug");
 
     public static DAPTemplateManager getInstance() {
         return ApplicationManager.getApplication().getService(DAPTemplateManager.class);
@@ -136,6 +149,41 @@ public class DAPTemplateManager extends ServerTemplateManager<DAPTemplate> {
             LOGGER.warn("Error while loading DAP template", e);
             return null;
         }
+    }
+
+    /**
+     * Returns the id of the template of LSP4IJ which the given installer names: a debug adapter created from a template
+     * before LSP4IJ stored the id of its template copied its installer, whose {@code "id"} is the id of the template,
+     * as {@code "python-debugpy"}, or the id which the installer of the template had before LSP4IJ 0.30.3, as
+     * {@code "debugpy"}. Only an id which is exactly one of these is taken. The templates are read only for an
+     * installer which has an id.
+     *
+     * @param installerConfiguration the installer (JSON) of a debug adapter, or null if it has none.
+     * @return the id of the template, or null if the installer names none of LSP4IJ, or isn't a JSON object.
+     */
+    public static @Nullable String findTemplateIdOfInstaller(@Nullable String installerConfiguration) {
+        String id = getInstallerId(installerConfiguration);
+        if (id == null) {
+            return null;
+        }
+        String templateId = TEMPLATE_IDS_BY_FORMER_INSTALLER_ID.getOrDefault(id, id);
+        return getInstance().findTemplateById(templateId) != null ? templateId : null;
+    }
+
+    private static @Nullable String getInstallerId(@Nullable String installerConfiguration) {
+        if (installerConfiguration == null || installerConfiguration.isBlank()) {
+            return null;
+        }
+        try {
+            JsonElement installer = JsonParser.parseString(installerConfiguration);
+            if (installer.isJsonObject() && installer.getAsJsonObject().get("id") instanceof JsonElement id
+                    && id.isJsonPrimitive() && id.getAsJsonPrimitive().isString() && !id.getAsString().isBlank()) {
+                return id.getAsString();
+            }
+        } catch (JsonParseException e) {
+            // An installer which isn't valid JSON names no template
+        }
+        return null;
     }
 
     @Nullable
