@@ -99,6 +99,15 @@ public class DebugModeFormTest extends BasePlatformTestCase {
                         .count());
     }
 
+    public void testTheDropDownOfTheSettingsSaysWhatItShows() {
+        // Not the tooltip of a run configuration, which refers to the debug configuration which its run uses (#2562)
+        var label = label(component, "dap.settings.editor.configuration.debugConfiguration.field");
+
+        assertEquals(DAPBundle.message("dap.settings.editor.configuration.debugConfiguration.tooltip.settings"),
+                label.getToolTipText());
+        assertEquals(label.getToolTipText(), ((JComponent) label.getLabelFor()).getToolTipText());
+    }
+
     public void testTheDebugModeShowsTheDebugConfigurationsOfItsMode() {
         panel.setDebugMode(DebugMode.ATTACH);
         assertEquals(List.of("attach.json"), debugConfigurationIds());

@@ -294,7 +294,7 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
                     c.setFile(PROJECT + "/test.ts");
                     c.setDebugConfigurationId(idOf(c, "Launch TypeScript file"));
                 })
-                .callout(ui -> ui.labelled("Use the launch configuration:"))
+                .callout(ui -> ui.labelled("Debug configuration:"))
                 .callout(ui -> ui.labelled("File:")));
 
         // Docker: Dockerfile Build Debugging

@@ -94,9 +94,7 @@ public class PredefinedConfigurationsHintTest extends BasePlatformTestCase {
      * Returns whether the drop-down of the debug configurations, with its label, is shown.
      */
     private boolean dropDownShown() {
-        var label = label(panel.getDebugMode() == DebugMode.ATTACH
-                ? "dap.settings.editor.configuration.attach.use"
-                : "dap.settings.editor.configuration.launch.use");
+        var label = label("dap.settings.editor.configuration.debugConfiguration.field");
         assertNotNull(label.getLabelFor());
         assertEquals("the drop-down follows its label", label.isVisible(), label.getLabelFor().isVisible());
         return label.isVisible();

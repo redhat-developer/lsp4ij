@@ -1017,6 +1017,29 @@ public class DAPRunConfigurationPanelTest extends BasePlatformTestCase {
         assertEquals("", configuration.getOptions().getOwnDapParameters(DebugMode.LAUNCH));
     }
 
+    public void testTheDropDownIsTheDebugConfigurationWhichTheRunConfigurationUses() throws Exception {
+        var configuration = create();
+        configuration.setServerId(SERVER_ID);
+        editor.resetFrom(configuration);
+        String tooltip = DAPBundle.message("dap.settings.editor.configuration.debugConfiguration.tooltip");
+
+        // One label for both debug modes, and a tooltip which says what it is (#2562)
+        for (String button : List.of("dap.settings.editor.configuration.debug.mode.attach",
+                "dap.settings.editor.configuration.debug.mode.launch")) {
+            debugModeButton(button).doClick();
+            var combo = debugConfigurationCombo();
+            assertTrue(combo.isVisible());
+            assertEquals(tooltip, combo.getToolTipText());
+        }
+        var label = UIUtil.findComponentsOfType(editor.getComponent(), JLabel.class).stream()
+                .filter(candidate -> candidate.getLabelFor() == debugConfigurationCombo())
+                .findFirst()
+                .orElseThrow();
+        assertEquals("Debug configuration:", label.getText());
+        assertEquals(tooltip, label.getToolTipText());
+        assertTrue(tooltip.contains("Edit DAP parameters"));
+    }
+
     // Attach
 
     public void testTheEmptyAddressAndPortShowThoseOfTheDebugAdapter() throws Exception {
@@ -1477,12 +1500,10 @@ public class DAPRunConfigurationPanelTest extends BasePlatformTestCase {
     }
 
     /**
-     * Returns the one drop-down of the debug configurations, whose label names the debug mode which the form shows.
+     * Returns the one drop-down of the debug configurations.
      */
     private @NotNull JComboBox<?> debugConfigurationCombo() {
-        return (JComboBox<?>) labeled(shownDebugMode() == DebugMode.ATTACH
-                ? "dap.settings.editor.configuration.attach.use"
-                : "dap.settings.editor.configuration.launch.use");
+        return (JComboBox<?>) labeled("dap.settings.editor.configuration.debugConfiguration.field");
     }
 
     /**
