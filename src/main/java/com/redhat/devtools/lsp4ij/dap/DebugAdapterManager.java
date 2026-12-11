@@ -46,7 +46,7 @@ import java.util.*;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.stream.Stream;
 
-import static com.redhat.devtools.lsp4ij.dap.DAPIJUtils.getFilePath;
+import static com.redhat.devtools.lsp4ij.dap.DAPIJUtils.isFilePath;
 
 /**
  * This class is responsible for managing Debug Adapter Protocol (DAP) servers and configurations.
@@ -380,9 +380,9 @@ public class DebugAdapterManager implements DebuggableFile {
                 if (dapConfig.isDebuggableFile(file, project)) {
                     if (checkFile) {
                         String existingFile = dapConfig.getResolvedFile();
-                        if (!getFilePath(file).equals(existingFile)) {
+                        if (!isFilePath(file, existingFile)) {
                             // One for another file, whose mappings match this one too, as those of its debug adapter:
-                            // a later one may be for this file
+                            // a later one may be for this file. A path written otherwise, as with a "./", is this file
                             continue;
                         }
                     }

@@ -33,6 +33,7 @@ import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import org.jdom.Element;
 import org.jetbrains.annotations.NotNull;
 
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -241,6 +242,22 @@ public class UserDefinedDebugAdapterConfigurationFromFileTest extends HeavyPlatf
         // Without a file, it debugs the file of the selected editor
         saved.setFile("");
         assertTrue(producer.isConfigurationFromContext(saved, context(second)));
+    }
+
+    public void testDebugInTheEditorReusesASavedRunConfigurationOfTheSameFileWrittenOtherwise() throws Exception {
+        var file = createFile("first." + FILE_EXTENSION);
+        var saved = save("first", file, "{\"request\": \"launch\", \"name\": \"first\"}");
+        // The same file, with a "." in its path
+        var path = Path.of(getFilePath(file));
+        saved.setFile(path.getParent().resolve(".").resolve(path.getFileName()).toString());
+        var producer = RunConfigurationProducer.getInstance(DAPRunConfigurationProvider.class);
+
+        assertTrue(producer.isConfigurationFromContext(saved, context(file)));
+        var configuration = (DAPRunConfiguration) RunManager.getInstance(getProject())
+                .createConfiguration("test", factory()).getConfiguration();
+        assertTrue(DebugAdapterManager.getInstance().prepareConfiguration(configuration, file, getProject()));
+        assertEquals("its own DAP parameters", "{\"request\": \"launch\", \"name\": \"first\"}",
+                configuration.getLaunchConfiguration());
     }
 
     private @NotNull VirtualFile createFile(@NotNull String name) throws Exception {

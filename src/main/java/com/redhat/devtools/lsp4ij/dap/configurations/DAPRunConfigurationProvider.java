@@ -19,7 +19,7 @@ import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import org.jetbrains.annotations.NotNull;
 
-import static com.redhat.devtools.lsp4ij.dap.DAPIJUtils.getFilePath;
+import static com.redhat.devtools.lsp4ij.dap.DAPIJUtils.isFilePath;
 
 /**
  * Default Debug Adapter Protocol (DAP) run configuration provider.
@@ -62,9 +62,10 @@ public class DAPRunConfigurationProvider extends LazyRunConfigurationProducer<DA
             return false;
         }
         // One which stores another file debugs that file, also when its mappings, as those of its debug adapter, match
-        // this one too. One without a file debugs the file of the selected editor
+        // this one too. One without a file debugs the file of the selected editor. A path written otherwise, as with
+        // a "./", is the same file
         String storedFile = configuration.getResolvedFile();
-        if (StringUtils.isNotBlank(storedFile) && !getFilePath(file).equals(storedFile)) {
+        if (StringUtils.isNotBlank(storedFile) && !isFilePath(file, storedFile)) {
             return false;
         }
         return configuration.isDebuggableFile(file, configuration.getProject());
