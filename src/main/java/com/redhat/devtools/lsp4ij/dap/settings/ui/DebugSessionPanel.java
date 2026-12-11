@@ -107,6 +107,9 @@ public final class DebugSessionPanel {
     // doesn't widen the page
     private static final int ATTACH_FIELD_COLUMNS = 16;
 
+    // Where an attach without an address connects: the loopback addresses
+    private static final String LOOPBACK_ADDRESS = "localhost";
+
     private final @NotNull Project project;
     private final @NotNull Mode mode;
     // The text field which TextFieldWithBrowseButton creates itself, kept for its placeholder
@@ -139,6 +142,10 @@ public final class DebugSessionPanel {
     // and which their placeholders show
     private @NotNull String debugAdapterAttachAddress = "";
     private @NotNull String debugAdapterAttachPort = "";
+    // REFER: whether an empty address connects to the loopback addresses rather than to the address of the debug
+    // adapter, as a run configuration which an older LSP4IJ stored with a copy of its debug adapter does until it is
+    // converted
+    private boolean loopbackAttachAddress;
     // REFER: set while the panel changes a drop-down itself, which isn't then a choice of the user
     private boolean updating;
     // REFER: told of a change which the watcher of the run configuration editor doesn't see, as a click on a link
@@ -406,9 +413,31 @@ public final class DebugSessionPanel {
         this.debugAdapter = debugAdapter;
         launch.showPredefinedConfigurations();
         attach.showPredefinedConfigurations();
+        showAttachOfDebugAdapter();
+    }
+
+    /**
+     * Sets whether an empty address of an attach connects to the loopback addresses ({@link Mode#REFER}), rather than
+     * to the address of the debug adapter, as a run configuration which an older LSP4IJ stored with a copy of its debug
+     * adapter does until it is converted: the placeholder of the empty field then shows {@code localhost}, where it
+     * connects.
+     *
+     * @param loopbackAttachAddress true if an empty address connects to the loopback addresses.
+     */
+    public void setLoopbackAttachAddress(boolean loopbackAttachAddress) {
+        requireMode(Mode.REFER);
+        this.loopbackAttachAddress = loopbackAttachAddress;
+        showAttachOfDebugAdapter();
+    }
+
+    /**
+     * Shows the address and the port of an attach which the run uses while the fields are empty, those of the debug
+     * adapter, in their placeholders and previews.
+     */
+    private void showAttachOfDebugAdapter() {
         var userDefined = debugAdapter instanceof UserDefinedDebugAdapterServerDefinition server ? server : null;
-        debugAdapterAttachAddress = userDefined != null
-                ? Objects.requireNonNullElse(userDefined.getAttachAddress(), "") : "";
+        debugAdapterAttachAddress = loopbackAttachAddress ? LOOPBACK_ADDRESS
+                : userDefined != null ? Objects.requireNonNullElse(userDefined.getAttachAddress(), "") : "";
         debugAdapterAttachPort = userDefined != null ? Objects.requireNonNullElse(userDefined.getAttachPort(), "") : "";
         attachAddressField.getEmptyText().setText(debugAdapterAttachAddress);
         attachPortField.getEmptyText().setText(debugAdapterAttachPort);

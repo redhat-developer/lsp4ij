@@ -51,6 +51,7 @@ public class DebugAdapterServerListConfigurable extends MasterDetailsComponent i
     private static final String ID = "debugAdapterDescriptorFactories";
     private final Project project;
     private String displayNodeName = null;
+    private String displayNodeId = null;
     private final DebugAdapterServerListener listener = new DebugAdapterServerListener() {
 
         @Override
@@ -191,6 +192,19 @@ public class DebugAdapterServerListConfigurable extends MasterDetailsComponent i
                 displayNodeName = null;
             });
         }
+        // Or by its id, which tells apart debug adapters of the same name
+        String id = displayNodeId;
+        if (id != null) {
+            ApplicationManager.getApplication().invokeLater(() -> {
+                var node = findNodeByCondition(myRoot, configurable -> configurable instanceof
+                        DebugAdapterServerConfigurable serverConfigurable
+                        && id.equals(serverConfigurable.getEditableObject().getId()));
+                if (node != null) {
+                    selectNodeInTree(node);
+                }
+                displayNodeId = null;
+            });
+        }
     }
 
     /**
@@ -200,6 +214,16 @@ public class DebugAdapterServerListConfigurable extends MasterDetailsComponent i
      */
     public void setDisplayNodeName(String displayNodeName) {
         this.displayNodeName = displayNodeName;
+    }
+
+    /**
+     * Sets the debug adapter which should be displayed when opening the settings, by its id, which, unlike its name,
+     * is unique.
+     *
+     * @param displayNodeId the id of the debug adapter.
+     */
+    public void setDisplayNodeId(@NotNull String displayNodeId) {
+        this.displayNodeId = displayNodeId;
     }
 
     @Override

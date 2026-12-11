@@ -164,13 +164,25 @@ public final class DAPRunConfigurationMigration {
     /**
      * The debug adapter which a run configuration refers to once it is converted.
      *
-     * @param debugAdapter the debug adapter of the settings.
-     * @param created      whether the conversion created it.
-     * @param ownValues    the own values which the run configuration had, as the log says them, without those which
-     *                     may hold secrets.
+     * @param debugAdapter       the debug adapter of the settings.
+     * @param created            whether the conversion created it.
+     * @param ownValues          the own values which the run configuration had, as the log says them, without those
+     *                           which may hold secrets.
+     * @param exceptionFiltersId the id under which the debug sessions of the run configuration stored their exception
+     *                           breakpoint filters, which the debug adapter gets ({@link #copyExceptionFilters()}).
      */
     record Conversion(@NotNull UserDefinedDebugAdapterServerDefinition debugAdapter, boolean created,
-                      @NotNull String ownValues) {
+                      @NotNull String ownValues, @NotNull String exceptionFiltersId) {
+
+        /**
+         * Gives the debug adapter the exception breakpoint filters of the debug sessions of the run configuration,
+         * unless it has some, once the run configuration uses it: as the migration converts it, or as its editor
+         * applies it, so that a conversion in the editor which isn't applied doesn't change the debug adapter, which
+         * other run configurations may use.
+         */
+        void copyExceptionFilters() {
+            DAPRunConfigurationMigration.copyExceptionFilters(exceptionFiltersId, debugAdapter);
+        }
     }
 
     /**
@@ -490,6 +502,7 @@ public final class DAPRunConfigurationMigration {
                 // mappings its own ones add to
                 continue;
             }
+            conversion.copyExceptionFilters();
             logConversion(name, conversion);
             var debugAdapter = conversion.debugAdapter();
             if (conversion.created()) {
@@ -657,12 +670,13 @@ public final class DAPRunConfigurationMigration {
             // the deprecated getInstallerConfiguration() still gives
             options.setOwnInstallerConfiguration(ownInstaller);
         }
-        // The exception breakpoint filters of its debug sessions, stored under the id of their descriptor: the one of
-        // the debug adapter which it used, or its name without one
-        copyExceptionFilters(userDefined != null ? userDefined.getId() : configuration.getName(), target);
         // Last: a conversion which failed before is tried again the next time
         options.setRefersToDebugAdapter();
-        return new Conversion(target, created, ownValues);
+        // The exception breakpoint filters of its debug sessions, stored under the id of their descriptor: the one of
+        // the debug adapter which it used, or its name without one, which the debug adapter gets once the run
+        // configuration uses it
+        return new Conversion(target, created, ownValues,
+                userDefined != null ? userDefined.getId() : configuration.getName());
     }
 
     /**

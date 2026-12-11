@@ -68,6 +68,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 /**
  * The DAP run configurations which an LSP4IJ before 0.31.0 stored with a copy of their debug adapter are migrated once
@@ -1287,6 +1288,79 @@ public class DAPRunConfigurationMigrationTest extends BasePlatformTestCase {
         }
     }
 
+    public void testTheEditorGivesTheExceptionFiltersToTheDebugAdapterOnlyOnceItIsApplied() throws Exception {
+        // Stored under the id of the debug adapter of the test, which the debug sessions of its run configurations have
+        var filterSettings = UserDefinedDebugAdapterServerSettings.getInstance();
+        var filters = new UserDefinedDebugAdapterServerSettings.FilterItemSettings();
+        var uncaught = new ExceptionBreakpointsFilter();
+        uncaught.setFilter("uncaught");
+        uncaught.setLabel("Uncaught Exceptions");
+        filters.setExceptionBreakpointsFilters(List.of(uncaught));
+        filterSettings.setFilterSettings(SERVER_ID, filters);
+        // An equal debug adapter, which other run configurations may use
+        var equal = equalDebugAdapter("equal-editor-filters", "Equal for the editor");
+        try {
+            var settings = createSettings("index.js");
+            copyOfServer(settings).setCommand(OTHER_COMMAND);
+            settings.storeInDotIdeaFolder();
+            addToRunManager(settings);
+            var configuration = configuration(settings);
+            var editor = createEditor();
+            editor.resetFrom(configuration);
+
+            link(editor, "dap.settings.editor.override.convert").doClick();
+
+            assertNull("not while the conversion isn't applied", filterSettings.getFilterSettings(equal.getId()));
+            editor.applyTo(configuration);
+            assertEquals(equal.getId(), configuration.getServerId());
+            var copied = filterSettings.getFilterSettings(equal.getId());
+            assertNotNull("the sessions of the debug adapter find the filters", copied);
+            assertEquals(List.of("uncaught"), copied.getExceptionBreakpointsFilters().stream()
+                    .map(ExceptionBreakpointsFilter::getFilter)
+                    .toList());
+
+            // Filters which the debug adapter got meanwhile, as from a debug session of another run configuration, stay
+            filterSettings.removeSettings(equal.getId());
+            var other = createSettings("other.js");
+            copyOfServer(other).setCommand(OTHER_COMMAND);
+            other.storeInDotIdeaFolder();
+            addToRunManager(other);
+            editor.resetFrom(configuration(other));
+            link(editor, "dap.settings.editor.override.convert").doClick();
+            var meanwhile = new UserDefinedDebugAdapterServerSettings.FilterItemSettings();
+            filterSettings.setFilterSettings(equal.getId(), meanwhile);
+            editor.applyTo(configuration(other));
+            assertSame(meanwhile, filterSettings.getFilterSettings(equal.getId()));
+        } finally {
+            filterSettings.removeSettings(SERVER_ID);
+            filterSettings.removeSettings(equal.getId());
+        }
+    }
+
+    public void testChoosingItsDebugAdapterAgainAfterMovingItsValuesRestoresWhatItChoseForIt() throws Exception {
+        var settings = createSettings("index.js");
+        var configuration = copyOfServer(settings);
+        configuration.setCommand(OTHER_COMMAND);
+        configuration.setDebugMode(DebugMode.ATTACH);
+        boolean attachStartServer = !server.isAttachStartServer();
+        configuration.setAttachStartServer(attachStartServer);
+        settings.storeInDotIdeaFolder();
+        addToRunManager(settings);
+        var editor = createEditor();
+        editor.resetFrom(configuration);
+
+        // Its values go to another debug adapter, which the drop-down then shows, and the user chooses its own again
+        link(editor, "dap.settings.editor.override.convert").doClick();
+        assertFalse("the drop-down shows the debug adapter of its values",
+                SERVER_NAME.equals(selectedDebugAdapter(editor)));
+        chooseDebugAdapter(editor, SERVER_NAME);
+        editor.applyTo(configuration);
+
+        assertEquals(SERVER_ID, configuration.getServerId());
+        assertEquals(DebugMode.ATTACH, configuration.getDebugMode());
+        assertEquals("not the default of the debug adapter", attachStartServer, configuration.isAttachStartServer());
+    }
+
     public void testACommandOfItsOwnWhichTheInstallerOfItsDebugAdapterDoesNotCheckStaysItsOwn() {
         // As the check of the GDB and go-delve templates runs ${server.command}: it ran the command of the debug
         // adapter before each run, which then started the run configuration's own one
@@ -1892,16 +1966,38 @@ public class DAPRunConfigurationMigrationTest extends BasePlatformTestCase {
         return text.replaceAll("<[^>]+>", "").replaceAll("\\s+", " ").trim();
     }
 
-    @SuppressWarnings("unchecked")
     private static @NotNull String selectedDebugAdapter(@NotNull DAPSettingsEditor editor) {
+        var combo = debugAdapterCombo(editor);
+        return render(combo, combo.getSelectedItem());
+    }
+
+    /**
+     * Chooses the debug adapter of the given name in the drop-down of the editor, as the user does.
+     */
+    private static void chooseDebugAdapter(@NotNull DAPSettingsEditor editor, @NotNull String name) {
+        var combo = debugAdapterCombo(editor);
+        var entry = IntStream.range(0, combo.getItemCount())
+                .mapToObj(combo::getItemAt)
+                .filter(candidate -> name.equals(render(combo, candidate)))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("No debug adapter " + name));
+        combo.setSelectedItem(entry);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static @NotNull JComboBox<Object> debugAdapterCombo(@NotNull DAPSettingsEditor editor) {
         String label = DAPBundle.message("dap.settings.editor.server.field");
-        var combo = UIUtil.findComponentsOfType(editor.getComponent(), JLabel.class).stream()
+        return UIUtil.findComponentsOfType(editor.getComponent(), JLabel.class).stream()
                 .filter(candidate -> label.equals(candidate.getText()))
                 .map(candidate -> (JComboBox<Object>) candidate.getLabelFor())
                 .findFirst()
                 .orElseThrow(() -> new AssertionError("No field labeled " + label));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static @NotNull String render(@NotNull JComboBox<Object> combo, @Nullable Object entry) {
         var renderer = (ListCellRenderer<Object>) combo.getRenderer();
-        var rendered = renderer.getListCellRendererComponent(new JBList<>(), combo.getSelectedItem(), 0, false, false);
+        var rendered = renderer.getListCellRendererComponent(new JBList<>(), entry, 0, false, false);
         return ((JLabel) rendered).getText();
     }
 
