@@ -84,6 +84,9 @@ public class UserDefinedDebugAdapterServerDefinition extends DebugAdapterServerD
     private @Nullable String url;
     private @Nullable ServerInstallerDescriptor serverInstallerDescriptor;
 
+    // The id of the template which the debug adapter was created from, which is the same on every machine (#2604)
+    private @Nullable String templateId;
+
     /**
      * Creates a user-defined debug adapter server definition.
      *
@@ -367,6 +370,26 @@ public class UserDefinedDebugAdapterServerDefinition extends DebugAdapterServerD
 
     public void setUrl(@Nullable String url) {
         this.url = url;
+    }
+
+    /**
+     * Returns the id of the template which the debug adapter was created from, as a user-defined language server has
+     * it: a template of LSP4IJ, whose id is the same on every machine, unlike the id of the debug adapter, which is
+     * random.
+     *
+     * @return the id of the template, or null if the debug adapter wasn't created from a template.
+     */
+    public @Nullable String getTemplateId() {
+        return templateId;
+    }
+
+    /**
+     * Sets the id of the template which the debug adapter was created from ({@link #getTemplateId()}).
+     *
+     * @param templateId the id of the template, or null if the debug adapter wasn't created from a template.
+     */
+    public void setTemplateId(@Nullable String templateId) {
+        this.templateId = StringUtils.isNotBlank(templateId) ? templateId : null;
     }
 
     @Nullable

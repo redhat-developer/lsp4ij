@@ -180,6 +180,8 @@ public class UserDefinedDebugAdapterServerSettings implements PersistentStateCom
 
         private String installerConfiguration;
 
+        private String templateId;
+
         public String getServerId() {
             return debugAdapterServerId;
         }
@@ -311,6 +313,20 @@ public class UserDefinedDebugAdapterServerSettings implements PersistentStateCom
 
         public void setInstallerConfiguration(String installerConfiguration) {
             this.installerConfiguration = installerConfiguration;
+        }
+
+        /**
+         * Returns the id of the template which the debug adapter was created from.
+         *
+         * @return the id of the template, or null if the debug adapter wasn't created from a template, or was stored
+         * by an LSP4IJ before 0.31.0, which didn't store it.
+         */
+        public String getTemplateId() {
+            return templateId;
+        }
+
+        public void setTemplateId(String templateId) {
+            this.templateId = templateId;
         }
     }
 

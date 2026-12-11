@@ -27,6 +27,7 @@ import com.redhat.devtools.lsp4ij.dap.definitions.extension.DebugAdapterServerEx
 import com.redhat.devtools.lsp4ij.dap.definitions.extension.ExtensionDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterServerListener;
+import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplateManager;
 import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSettings;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
@@ -139,6 +140,7 @@ public class DebugAdapterManager implements DebuggableFile {
             settings.setAttachPort(definitionFromSettings.getAttachPort());
             settings.setAttachStartServer(definitionFromSettings.isAttachStartServer());
             settings.setInstallerConfiguration(definitionFromSettings.getInstallerConfiguration());
+            settings.setTemplateId(definitionFromSettings.getTemplateId());
             UserDefinedDebugAdapterServerSettings.getInstance().setSettings(debugAdapterServerId, settings);
         }
     }
@@ -487,61 +489,76 @@ public class DebugAdapterManager implements DebuggableFile {
     private void loadFromSettings() {
         try {
             for (var setting : UserDefinedDebugAdapterServerSettings.getInstance().getSettings()) {
-                String debugAdapterServerId = setting.getServerId();
-                List<ServerMappingSettings> languageMappings = new ArrayList<>();
-                List<ServerMappingSettings> fileTypeMappings = new ArrayList<>();
-                var mappingSettings = setting.getMappings();
-                if (mappingSettings != null && !mappingSettings.isEmpty()) {
-                    for (var mapping : mappingSettings) {
-                        String mappingLanguage = mapping.getLanguage();
-                        if (!StringUtils.isEmpty(mappingLanguage)) {
-                            Language language = Language.findLanguageByID(mappingLanguage);
-                            if (language != null) {
-                                languageMappings.add(mapping);
-                            }
-                        } else {
-                            boolean fileTypeMappingCreated = false;
-                            String mappingFileType = mapping.getFileType();
-                            if (!StringUtils.isEmpty(mappingFileType)) {
-                                FileType fileType = FileTypeManager.getInstance().findFileTypeByName(mappingFileType);
-                                if (fileType != null) {
-                                    // Register file type mapping from settings
-                                    fileTypeMappings.add(mapping);
-                                    fileTypeMappingCreated = true;
-                                }
-                            }
-                            if (!fileTypeMappingCreated) {
-                                List<String> patterns = mapping.getFileNamePatterns();
-                                if (patterns != null) {
-                                    // Register file name patterns mapping from settings
-                                    fileTypeMappings.add(mapping);
-                                }
-                            }
-                        }
-                    }
-                }
-
                 // Register Debug Adapter server from settings
-                var serverDefinition = new UserDefinedDebugAdapterServerDefinition(debugAdapterServerId,
-                        setting.getServerName(),
-                        setting.getCommandLine(),
-                        languageMappings,
-                        fileTypeMappings);
-                serverDefinition.setUrl(setting.getServerUrl());
-                serverDefinition.setUserEnvironmentVariables(setting.getUserEnvironmentVariables());
-                serverDefinition.setIncludeSystemEnvironmentVariables(setting.isIncludeSystemEnvironmentVariables());
-                serverDefinition.setConnectTimeout(setting.getConnectTimeout());
-                serverDefinition.setDebugServerReadyPattern(setting.getDebugServerReadyPattern());
-                serverDefinition.setLaunchConfigurations(setting.getLaunchConfigurations());
-                serverDefinition.setAttachAddress(setting.getAttachAddress());
-                serverDefinition.setAttachPort(setting.getAttachPort());
-                serverDefinition.setAttachStartServer(setting.isAttachStartServer());
-                serverDefinition.setInstallerConfiguration(setting.getInstallerConfiguration());
-                addDebugAdapterServerWithoutNotification(serverDefinition);
+                addDebugAdapterServerWithoutNotification(createUserDefinedServerDefinition(setting));
             }
         } catch (Exception e) {
             LOGGER.error("Error while loading user defined debug adapter server from settings", e);
         }
+    }
+
+    /**
+     * Returns the definition of a user-defined debug adapter, from its settings. A debug adapter which an LSP4IJ before
+     * 0.31.0 created from a template, which didn't store the id of its template, gets the one which its installer
+     * names, if it is the id of a template of LSP4IJ (#2604): the debug adapter then stores it as it is registered.
+     *
+     * @param setting the settings of the user-defined debug adapter.
+     * @return the definition of the user-defined debug adapter.
+     */
+    static @NotNull UserDefinedDebugAdapterServerDefinition createUserDefinedServerDefinition(
+            @NotNull UserDefinedDebugAdapterServerSettings.ItemSettings setting) {
+        List<ServerMappingSettings> languageMappings = new ArrayList<>();
+        List<ServerMappingSettings> fileTypeMappings = new ArrayList<>();
+        var mappingSettings = setting.getMappings();
+        if (mappingSettings != null && !mappingSettings.isEmpty()) {
+            for (var mapping : mappingSettings) {
+                String mappingLanguage = mapping.getLanguage();
+                if (!StringUtils.isEmpty(mappingLanguage)) {
+                    Language language = Language.findLanguageByID(mappingLanguage);
+                    if (language != null) {
+                        languageMappings.add(mapping);
+                    }
+                } else {
+                    boolean fileTypeMappingCreated = false;
+                    String mappingFileType = mapping.getFileType();
+                    if (!StringUtils.isEmpty(mappingFileType)) {
+                        FileType fileType = FileTypeManager.getInstance().findFileTypeByName(mappingFileType);
+                        if (fileType != null) {
+                            // Register file type mapping from settings
+                            fileTypeMappings.add(mapping);
+                            fileTypeMappingCreated = true;
+                        }
+                    }
+                    if (!fileTypeMappingCreated) {
+                        List<String> patterns = mapping.getFileNamePatterns();
+                        if (patterns != null) {
+                            // Register file name patterns mapping from settings
+                            fileTypeMappings.add(mapping);
+                        }
+                    }
+                }
+            }
+        }
+
+        var serverDefinition = new UserDefinedDebugAdapterServerDefinition(setting.getServerId(),
+                setting.getServerName(),
+                setting.getCommandLine(),
+                languageMappings,
+                fileTypeMappings);
+        serverDefinition.setUrl(setting.getServerUrl());
+        serverDefinition.setUserEnvironmentVariables(setting.getUserEnvironmentVariables());
+        serverDefinition.setIncludeSystemEnvironmentVariables(setting.isIncludeSystemEnvironmentVariables());
+        serverDefinition.setConnectTimeout(setting.getConnectTimeout());
+        serverDefinition.setDebugServerReadyPattern(setting.getDebugServerReadyPattern());
+        serverDefinition.setLaunchConfigurations(setting.getLaunchConfigurations());
+        serverDefinition.setAttachAddress(setting.getAttachAddress());
+        serverDefinition.setAttachPort(setting.getAttachPort());
+        serverDefinition.setAttachStartServer(setting.isAttachStartServer());
+        serverDefinition.setInstallerConfiguration(setting.getInstallerConfiguration());
+        serverDefinition.setTemplateId(StringUtils.isNotBlank(setting.getTemplateId())
+                ? setting.getTemplateId()
+                : DAPTemplateManager.findTemplateIdOfInstaller(setting.getInstallerConfiguration()));
+        return serverDefinition;
     }
 
 }
