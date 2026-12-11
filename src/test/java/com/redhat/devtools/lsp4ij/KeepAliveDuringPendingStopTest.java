@@ -30,16 +30,19 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.lang.management.ManagementFactory;
+import java.lang.management.ThreadInfo;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 
 /**
@@ -878,6 +881,76 @@ public class KeepAliveDuringPendingStopTest extends UsefulTestCase {
         assertNull(wrapper.getPendingStopAt());
         assertFalse("the end of the connection must not stop the later start",
                 definition.statusChanges.contains(ServerStatus.stopping));
+    }
+
+    public void testAnExplicitStopAsAConnectionEndsDecidesTheStopForIdlenessHeldOffForIt() throws Exception {
+        var wrapper = start().getServerWrapper();
+        var file = fixture.addFileToProject("ending.kept", "").getVirtualFile();
+        // A feature of the file asks for its language server, and the connection registers the document only once a
+        // pooled thread runs it
+        int editorCloses = ConnectDocumentToLanguageServerSetupParticipant.getEditorCloses(file);
+        var queued = new CopyOnWriteArrayList<Runnable>();
+        wrapper.setConnectionExecutor(queued::add);
+        var connection = wrapper.connect(file, new LanguageServerWrapper.LSPFileConnectionInfo(null, null, null, true),
+                editorCloses, file.getUrl());
+        assertEquals(1, queued.size());
+        // As the end of a lease does
+        wrapper.maybeShutdown();
+        assertTrue("the stop for idleness must be held off for the connection", idleStopAskedWhileHeld(wrapper));
+        // The last editor of the file closes before the connection registers the document, which it then doesn't
+        ConnectDocumentToLanguageServerSetupParticipant.countEditorClose(file);
+
+        long ending;
+        CompletableFuture<LanguageServer> restarted;
+        synchronized (wrapper) {
+            queued.forEach(Runnable::run);
+            assertNull(connection.get(10, TimeUnit.SECONDS));
+            // The end of the connection takes the stop for idleness held off for it, finds nothing keeping the server
+            // alive, and waits for the monitor of the language server, which this thread holds, as a stop or a start can
+            ending = awaitAThreadWaitingForTheMonitorIn(wrapper, "maybeShutdown");
+            // Meanwhile the user stops the language server, and it starts again without a document, as
+            // LanguageServerManager.start() starts it
+            wrapper.stop();
+            restarted = wrapper.getInitializedServer();
+            definition.statusChanges.clear();
+        }
+        PlatformTestUtil.waitWithEventsDispatching("the end of the connection must decide the stop for idleness",
+                () -> !runsIn(ManagementFactory.getThreadMXBean().getThreadInfo(ending, Integer.MAX_VALUE),
+                        "maybeShutdown"), 10);
+
+        assertNotNull("the end of the connection must not stop the later start, which has no document",
+                restarted.exceptionally(error -> null).get(10, TimeUnit.SECONDS));
+        assertFalse(definition.statusChanges.contains(ServerStatus.stopping));
+        assertEquals(ServerStatus.started, wrapper.getServerStatus());
+    }
+
+    /**
+     * Waits until a thread waits for the monitor of the language server, which the caller holds, in the given method of
+     * it, and returns the id of that thread.
+     */
+    private static long awaitAThreadWaitingForTheMonitorIn(@NotNull LanguageServerWrapper wrapper,
+                                                           @NotNull String method) {
+        var waiting = new AtomicLong(-1);
+        PlatformTestUtil.waitWithEventsDispatching("a thread must wait for the monitor of the language server in " + method,
+                () -> {
+                    Arrays.stream(ManagementFactory.getThreadMXBean().dumpAllThreads(false, false))
+                            .filter(info -> info.getThreadState() == Thread.State.BLOCKED && info.getLockInfo() != null
+                                    && info.getLockInfo().getIdentityHashCode() == System.identityHashCode(wrapper)
+                                    && runsIn(info, method))
+                            .findFirst()
+                            .ifPresent(info -> waiting.set(info.getThreadId()));
+                    return waiting.get() >= 0;
+                }, 10);
+        return waiting.get();
+    }
+
+    /**
+     * Returns true if the thread runs the given method of the language server, and false if it doesn't, or has ended.
+     */
+    private static boolean runsIn(@Nullable ThreadInfo thread, @NotNull String method) {
+        return thread != null && Arrays.stream(thread.getStackTrace())
+                .anyMatch(frame -> frame.getClassName().equals(LanguageServerWrapper.class.getName())
+                        && frame.getMethodName().equals(method));
     }
 
     public void testAStopThatComesDueDuringAnExplicitStopLeavesItStopping() throws Exception {

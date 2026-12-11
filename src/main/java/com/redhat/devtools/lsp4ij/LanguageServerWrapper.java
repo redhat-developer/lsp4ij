@@ -96,6 +96,7 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
@@ -209,6 +210,9 @@ public class LanguageServerWrapper implements Disposable {
     private final Object idleStopHoldLock = new Object();
     private int idleStopHolds;
     private boolean idleStopAskedWhileHeld;
+    // The starts that a stop has stopped so far, under idleStopHoldLock. That stop decides the stop for idleness asked
+    // for before it, also one that the end of the connections took already, which waits for this wrapper's monitor
+    private int stoppedStarts;
     protected StreamConnectionProvider lspStreamProvider;
     private volatile MessageBusConnection messageBusConnection;
     private Future<?> launcherFuture;
@@ -2320,6 +2324,14 @@ public class LanguageServerWrapper implements Disposable {
      * takes this wrapper's monitor before it.
      */
     void maybeShutdown() {
+        maybeShutdown(() -> true);
+    }
+
+    /**
+     * Stops this language server as {@link #maybeShutdown()} does, if the given check, made under this wrapper's
+     * monitor, says that the stop is still asked for.
+     */
+    private void maybeShutdown(@NotNull BooleanSupplier stillAsked) {
         if (isKeptAlive()) {
             return;
         }
@@ -2327,7 +2339,7 @@ public class LanguageServerWrapper implements Disposable {
         // scheduling, which the stop of the restart cancels
         synchronized (this) {
             // Asked again: a connection that ended its hold since the check above has registered its document
-            if (deferIdleStopWhileHeld() || isKeptByDocumentsOrLeases()) {
+            if (!stillAsked.getAsBoolean() || deferIdleStopWhileHeld() || isKeptByDocumentsOrLeases()) {
                 return;
             }
             if (this.serverDefinition.getLastDocumentDisconnectedTimeout() > 0 && !ApplicationManager.getApplication().isUnitTestMode()) {
@@ -2356,14 +2368,22 @@ public class LanguageServerWrapper implements Disposable {
                 return;
             }
             boolean asked;
+            int stopped;
             synchronized (idleStopHoldLock) {
                 asked = --idleStopHolds == 0 && idleStopAskedWhileHeld;
                 if (idleStopHolds == 0) {
                     idleStopAskedWhileHeld = false;
                 }
+                stopped = stoppedStarts;
             }
             if (asked && !isDisposed()) {
-                maybeShutdown();
+                // Under the monitor, unless a stop of the start has come since, as by the Pause action of the LSP
+                // console, which a start without a document can follow: that stop decides it
+                maybeShutdown(() -> {
+                    synchronized (idleStopHoldLock) {
+                        return stoppedStarts == stopped;
+                    }
+                });
             }
         };
     }
@@ -3827,9 +3847,11 @@ public class LanguageServerWrapper implements Disposable {
             if (current) {
                 currentInitializingContext = null;
                 // This stop decides the stop for idleness asked for while a connection held it off: the end of that
-                // connection must not stop the stopped server again, nor a later start that has no document
+                // connection must not stop the stopped server again, nor a later start that has no document. It also
+                // decides one that the end of the connections has taken already, and that waits for this monitor
                 synchronized (idleStopHoldLock) {
                     idleStopAskedWhileHeld = false;
+                    stoppedStarts++;
                 }
                 if (this.initializeFuture != null) {
                     CancellationSupport.cancel(this.initializeFuture);
