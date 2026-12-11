@@ -213,7 +213,8 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
                         ui.link("Move them to a debug adapter of the settings"))));
         shots.add(settings("DAP_settings_server.png", "vscode-js-debug", "Server"));
         shots.add(settings("DAP_settings_mappings.png", "vscode-js-debug", "Mappings").height(420));
-        shots.add(settings("DAP_settings_configuration.png", "vscode-js-debug", "Configuration"));
+        // As high as the JSON editor's text, which takes the rest of the tab
+        shots.add(settings("DAP_settings_configuration.png", "vscode-js-debug", "Configuration").height(468));
         shots.add(settings("DAP_settings_installer.png", "vscode-js-debug", "Installer").height(560));
 
         // Developer guide
