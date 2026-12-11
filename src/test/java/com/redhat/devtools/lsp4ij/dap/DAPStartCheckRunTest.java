@@ -16,11 +16,15 @@ import com.intellij.execution.ExecutionManager;
 import com.intellij.execution.RunManager;
 import com.intellij.execution.configurations.ConfigurationType;
 import com.intellij.execution.executors.DefaultDebugExecutor;
+import com.intellij.execution.process.OSProcessHandler;
 import com.intellij.execution.runners.ExecutionEnvironment;
 import com.intellij.execution.runners.ExecutionEnvironmentBuilder;
+import com.intellij.execution.runners.ExecutionUtil;
 import com.intellij.notification.Notification;
 import com.intellij.notification.Notifications;
 import com.intellij.openapi.application.PathManager;
+import com.intellij.openapi.progress.ProgressIndicator;
+import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.testFramework.HeavyPlatformTestCase;
 import com.intellij.testFramework.PlatformTestUtil;
@@ -32,7 +36,10 @@ import com.redhat.devtools.lsp4ij.ServerMessageHandler;
 import com.redhat.devtools.lsp4ij.dap.client.DAPClient;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfiguration;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
+import com.redhat.devtools.lsp4ij.dap.installation.DebugAdapterServerInstallerBase;
 import com.redhat.devtools.lsp4ij.installation.InstallerMessageShownException;
+import com.redhat.devtools.lsp4ij.installation.ServerInstaller;
+import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -42,8 +49,11 @@ import java.net.ServerSocket;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -51,7 +61,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * the debug adapter needs runs, with the program of its command and in the directory where it starts: the working
  * directory of the run configuration (#2502). When it doesn't run, a balloon says so, and the debug run ends without a
  * debug session and without a balloon of IntelliJ, as when the installer shows what is missing (#2481); when it runs,
- * the debug session starts.
+ * the debug session starts, with the command which the check checked (#2607).
  */
 public class DAPStartCheckRunTest extends HeavyPlatformTestCase {
 
@@ -61,11 +71,14 @@ public class DAPStartCheckRunTest extends HeavyPlatformTestCase {
     // The tasks of the check and of the debug process run in the background, as they do outside tests: the debug
     // session starts once the check has passed, after the run was started
     private static final String IGNORE_HEADLESS = "intellij.progress.task.ignoreHeadless";
+    // What the tests add to the command of the debug adapter, which the debug adapter ignores
+    private static final String CHANGED = "--changed-in-the-settings";
 
     private final List<Notification> notifications = new CopyOnWriteArrayList<>();
     private final List<Throwable> notStartedCauses = new CopyOnWriteArrayList<>();
     private final AtomicReference<XDebugSession> session = new AtomicReference<>();
     private UserDefinedDebugAdapterServerDefinition debugAdapter;
+    private BlockingStartCheck blockingStartCheck;
     private Path workingDirectory;
     private String ignoreHeadless;
 
@@ -99,6 +112,10 @@ public class DAPStartCheckRunTest extends HeavyPlatformTestCase {
     @Override
     protected void tearDown() throws Exception {
         try {
+            if (blockingStartCheck != null) {
+                // A test which failed before it released the check doesn't leave its task waiting
+                blockingStartCheck.release.countDown();
+            }
             var debugSession = session.get();
             if (debugSession != null && !debugSession.isStopped()) {
                 debugSession.stop();
@@ -181,6 +198,98 @@ public class DAPStartCheckRunTest extends HeavyPlatformTestCase {
                 .anyMatch(notification -> TITLE.equals(notification.getTitle())));
     }
 
+    public void testADebugSessionStartsTheCommandWhichTheStartCheckChecked() throws Exception {
+        String command = javaCommand(SilentDebugAdapter.class);
+        execute(configurationOfTheDebugAdapter(command));
+
+        PlatformTestUtil.waitWithEventsDispatching("the start check runs",
+                () -> blockingStartCheck.checking.getCount() == 0, BOUND_SECONDS);
+        // Applied in the settings of the debug adapter while the check runs, as
+        // DebugAdapterManager.updateServerDefinition sets it: the run configuration has no command of its own, and uses
+        // the one of its debug adapter
+        debugAdapter.setCommandLine(command + " " + CHANGED);
+        blockingStartCheck.release.countDown();
+
+        PlatformTestUtil.waitWithEventsDispatching("the debug session starts", () -> session.get() != null,
+                BOUND_SECONDS);
+        assertEquals("the check checks the command of the debug adapter", List.of(command),
+                blockingStartCheck.commands);
+        String started = startedCommand(session.get());
+        assertTrue("the process starts the command which the check checked: " + started,
+                started.endsWith(SilentDebugAdapter.class.getName()));
+        // Before the end of the test, which stops the session (#2509)
+        waitUntilConnected();
+    }
+
+    public void testARunWithoutAStartCheckStartsTheCurrentCommand() throws Exception {
+        String command = javaCommand(SilentDebugAdapter.class);
+        var environment = ExecutionEnvironmentBuilder.create(getProject(),
+                DefaultDebugExecutor.getDebugExecutorInstance(), configurationOfTheDebugAdapter(command)).build();
+        blockingStartCheck.release.countDown();
+        environment.getRunner().execute(environment);
+        PlatformTestUtil.waitWithEventsDispatching("the debug session starts", () -> session.get() != null,
+                BOUND_SECONDS);
+        var first = session.get();
+        assertEquals(List.of(command), blockingStartCheck.commands);
+        assertTrue(startedCommand(first).endsWith(SilentDebugAdapter.class.getName()));
+        waitUntilConnected();
+        first.stop();
+        PlatformTestUtil.waitWithEventsDispatching("the connection to the first debug adapter closes",
+                DAPStartCheckRunTest::isConnectionClosed, BOUND_SECONDS);
+
+        // The debug adapter no longer checks its start, and has another command, which the run of the same environment,
+        // whose user data has the command which the first run checked, as the Rerun button runs it, starts
+        blockingStartCheck.startCheck = false;
+        debugAdapter.setCommandLine(command + " " + CHANGED);
+        ExecutionUtil.restart(environment);
+
+        PlatformTestUtil.waitWithEventsDispatching("the debug session of the rerun starts",
+                () -> session.get() != first, BOUND_SECONDS);
+        assertEquals("the rerun isn't checked", List.of(command), blockingStartCheck.commands);
+        String started = startedCommand(session.get());
+        assertTrue("the rerun starts the current command of the debug adapter: " + started, started.endsWith(CHANGED));
+        waitUntilConnected();
+    }
+
+    /**
+     * Returns a run configuration without a command of its own, whose debug adapter has the given command, and whose
+     * installer, which says that it is installed, checks the start of each debug session with
+     * {@link BlockingStartCheck}.
+     */
+    private @NotNull DAPRunConfiguration configurationOfTheDebugAdapter(@NotNull String command) {
+        blockingStartCheck = new BlockingStartCheck();
+        debugAdapter = new DebugAdapterWithInstaller(UUID.randomUUID().toString(), NAME, command, blockingStartCheck);
+        DebugAdapterManager.getInstance().addDebugAdapterServerWithoutNotification(debugAdapter);
+
+        var type = Arrays.stream(ConfigurationType.CONFIGURATION_TYPE_EP.getExtensions())
+                .filter(t -> t.getId().equals("DAPConfiguration")).findFirst().orElseThrow();
+        var settings = RunManager.getInstance(getProject()).createConfiguration("checked-command",
+                type.getConfigurationFactories()[0]);
+        var configuration = (DAPRunConfiguration) settings.getConfiguration();
+        configuration.setServerId(debugAdapter.getId());
+        configuration.setWorkingDirectory(workingDirectory.toString());
+        configuration.setDebugMode(DebugMode.LAUNCH);
+        configuration.setLaunchConfiguration("{\"request\": \"launch\"}");
+        return configuration;
+    }
+
+    /**
+     * Waits until the session is connected to the debug adapter: a stop while the debug adapter still started came
+     * before the wait for the end of its connection began, and on Windows CI the process outlived the stop (#2509).
+     */
+    private static void waitUntilConnected() {
+        PlatformTestUtil.waitWithEventsDispatching("the session is connected to the debug adapter",
+                () -> !isConnectionClosed(), BOUND_SECONDS);
+    }
+
+    /**
+     * Returns the command line of the process of the debug adapter of the given debug session.
+     */
+    private static @NotNull String startedCommand(@NotNull XDebugSession debugSession) {
+        return assertInstanceOf(debugSession.getDebugProcess().getProcessHandler(), OSProcessHandler.class)
+                .getCommandLine();
+    }
+
     /**
      * Debugs a run configuration whose debug adapter, which never answers, runs in the working directory of the test,
      * and whose installer checks, before the session, with the given command. An attach connects to a port where no
@@ -256,6 +365,70 @@ public class DAPStartCheckRunTest extends HeavyPlatformTestCase {
     private static @NotNull String javaExecutable() {
         return ProcessHandle.current().info().command()
                 .orElse(Path.of(System.getProperty("java.home"), "bin", "java").toString());
+    }
+
+    /**
+     * A user-defined debug adapter with the given installer.
+     */
+    private static final class DebugAdapterWithInstaller extends UserDefinedDebugAdapterServerDefinition {
+
+        private final @NotNull ServerInstaller installer;
+
+        DebugAdapterWithInstaller(@NotNull String id, @NotNull String name, @NotNull String command,
+                                  @NotNull ServerInstaller installer) {
+            super(id, name, command, List.of(), List.of());
+            this.installer = installer;
+        }
+
+        @Override
+        public @NotNull ServerInstaller getServerInstaller() {
+            return installer;
+        }
+    }
+
+    /**
+     * The installer of a debug adapter which is installed, whose check before each debug session, while
+     * {@link #startCheck} is true, records the command which it checks, and passes once the test releases it.
+     */
+    private static final class BlockingStartCheck extends DebugAdapterServerInstallerBase {
+
+        private final List<String> commands = new CopyOnWriteArrayList<>();
+        private final CountDownLatch checking = new CountDownLatch(1);
+        private final CountDownLatch release = new CountDownLatch(1);
+        private volatile boolean startCheck = true;
+
+        @Override
+        protected boolean checkServerInstalled(@NotNull ProgressIndicator indicator) {
+            return true;
+        }
+
+        @Override
+        protected void install(@NotNull ProgressIndicator indicator) {
+        }
+
+        @Override
+        public boolean hasStartCheck() {
+            return startCheck;
+        }
+
+        @Override
+        public @Nullable InstallerContext.StartFailure checkStart(@Nullable Project project,
+                                                                 @Nullable String commandLine,
+                                                                 @Nullable String startDirectory,
+                                                                 @Nullable Map<String, String> environment,
+                                                                 @Nullable Runnable startAgain) {
+            commands.add(String.valueOf(commandLine));
+            checking.countDown();
+            try {
+                if (!release.await(BOUND_SECONDS, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("The test didn't release the start check");
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException(e);
+            }
+            return null;
+        }
     }
 
     /**

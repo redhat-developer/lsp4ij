@@ -35,6 +35,7 @@ import com.intellij.openapi.project.Project;
 import com.intellij.xdebugger.*;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPCommandLineState;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfigurationBase;
+import com.redhat.devtools.lsp4ij.dap.descriptors.DefaultDebugAdapterDescriptor;
 import com.redhat.devtools.lsp4ij.dap.installation.DebugAdapterServerInstallerBase;
 import com.redhat.devtools.lsp4ij.installation.CommandLineUpdater;
 import com.redhat.devtools.lsp4ij.installation.InstallerMessageShownException;
@@ -51,6 +52,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletionException;
@@ -124,6 +126,9 @@ public class DAPDebugRunner extends AsyncProgramRunner<RunnerSettings> {
     private @NotNull Promise<@Nullable RunContentDescriptor> executeSaved(@NotNull ExecutionEnvironment env,
                                                                           @NotNull RunProfileState state) {
         final DAPCommandLineState dapState = (DAPCommandLineState) state;
+        // The environment of a rerun, and the copy which a run again copies, may still have the command which the start
+        // check of an earlier run checked: this run starts the current command, unless it checks its start too (#2607)
+        env.putUserData(DefaultDebugAdapterDescriptor.CHECKED_COMMAND, null);
         var serverDefinition = dapState.getServerDescriptor().getServerDefinition();
         final ServerInstaller installer = serverDefinition != null ? serverDefinition.getServerInstaller() : null;
 
@@ -262,6 +267,9 @@ public class DAPDebugRunner extends AsyncProgramRunner<RunnerSettings> {
         });
         Project project = env.getProject();
         String command = dapState.getStartCommand();
+        // The descriptor starts the command which the check checks, and not the one which the user may give the debug
+        // adapter in its settings while the check runs (#2607)
+        env.putUserData(DefaultDebugAdapterDescriptor.CHECKED_COMMAND, Objects.requireNonNullElse(command, ""));
         String directory = dapState.getStartDirectory();
         Map<String, String> environment = dapState.getStartEnvironment();
         String serverName = dapState.getServerName();
