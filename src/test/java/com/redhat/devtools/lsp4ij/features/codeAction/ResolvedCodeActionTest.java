@@ -12,12 +12,14 @@ import com.intellij.codeInsight.hint.HintUtil;
 import com.intellij.codeInsight.intention.IntentionAction;
 import com.intellij.openapi.actionSystem.IdeActions;
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.command.WriteCommandAction;
 import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.openapi.vfs.VirtualFile;
+import com.intellij.psi.PsiDocumentManager;
 import com.intellij.psi.PsiManager;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.ui.HintHint;
@@ -75,10 +77,14 @@ public class ResolvedCodeActionTest extends LSPCodeActionFixtureTestCase {
                 });
     }
 
-    public void testUndoRevertsTheResolvedEditAlone() {
+    public void testUndoRevertsTheResolvedEditAlone() throws Exception {
         var intention = greetingIntention();
         resolveTo("hello ");
         type("!");
+        // IntelliJ checks an intention again before it invokes it: the intention offers its code action for the new
+        // text, as it applies none that it offered for the old one
+        PsiDocumentManager.getInstance(myFixture.getProject()).commitAllDocuments();
+        assertTrue(isAvailable(intention));
 
         invoke(intention);
         waitUntilTheResolvedEditIsAppliedOrRefused();
@@ -179,6 +185,17 @@ public class ResolvedCodeActionTest extends LSPCodeActionFixtureTestCase {
         return assertFindIntentionByText(TITLE, actions);
     }
 
+    /**
+     * Returns whether the intention is available, asked as the intention pass asks, in a read action off the EDT, where
+     * it waits for the code actions.
+     */
+    private boolean isAvailable(IntentionAction intention) throws Exception {
+        return ApplicationManager.getApplication()
+                .executeOnPooledThread(() -> ReadAction.compute(() ->
+                        intention.isAvailable(myFixture.getProject(), myFixture.getEditor(), myFixture.getFile())))
+                .get(IN_MEMORY_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+    }
+
     /** Invokes the intention as IntelliJ does for one that starts in a write action, in a command. */
     private void invoke(IntentionAction intention) {
         WriteCommandAction.runWriteCommandAction(myFixture.getProject(), TITLE, null,
@@ -207,10 +224,15 @@ public class ResolvedCodeActionTest extends LSPCodeActionFixtureTestCase {
 
     /**
      * Asserts that the resolved edit was refused, for the reason that the given message of the bundle gives for the
-     * given file, and for no other.
+     * given file, and for no other. When it wasn't, the failure says whether the intention asked the language server to
+     * resolve the code action, and the text that the file has: whether the edit was queued at all, and whether it was
+     * applied.
      */
     private void assertRefused(@NotNull String reasonKey, @NotNull VirtualFile file) {
-        assertEquals("The resolved edit must be refused, for this reason alone",
+        assertEquals("The resolved edit must be refused, for this reason alone. The language server was asked to resolve "
+                        + MockLanguageServer.INSTANCE.getTextDocumentService().resolveCodeActionRequests.get()
+                        + " code action(s), and " + file.getName() + " has the text '"
+                        + LSPIJUtils.getDocument(file).getText() + "'",
                 List.of(LanguageServerBundle.message(reasonKey, LSPIJUtils.toUriAsString(file))), hints);
     }
 
