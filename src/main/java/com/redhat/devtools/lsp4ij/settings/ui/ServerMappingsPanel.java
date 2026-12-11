@@ -23,6 +23,7 @@ import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.*;
+import java.util.stream.Collectors;
 
 /**
  * UI panel which display in a tabbed pane the mappings in three tabs:
@@ -84,8 +85,11 @@ public class ServerMappingsPanel {
      * @param template the language server template.
      */
     public void refreshMappings(@NotNull LanguageServerTemplate template) {
-        // refresh language mappings list
-        setLanguageMappings(template.getLanguageMappings());
+        // refresh language mappings list. Copies, which the tables edit, and not the template's own mappings, which
+        // the next use of the template, and the values of it which a server created from it stores (#2604), would get
+        setLanguageMappings(template.getLanguageMappings().stream()
+                .map(ServerMappingSettings::copy)
+                .collect(Collectors.toCollection(ArrayList::new)));
 
         // refresh file type mappings
         List<ServerMappingSettings> fileTypeMappings = new ArrayList<>();
@@ -110,7 +114,7 @@ public class ServerMappingsPanel {
             if (!StringUtils.isEmpty(fileType)) {
                 if (FileTypeManager.getInstance().findFileTypeByName(fileType) != null) {
                     // The fileType exists, create a file type mapping
-                    fileTypeMappings.add(mapping);
+                    fileTypeMappings.add(mapping.copy());
                     add = true;
                 }
             }
@@ -118,7 +122,7 @@ public class ServerMappingsPanel {
                 // The fileType doesn't exist, create a file name pattern mapping
                 List<String> patterns = mapping.getFileNamePatterns();
                 if (patterns != null) {
-                    fileNamePatternMappings.add(mapping);
+                    fileNamePatternMappings.add(mapping.copy());
                 }
             }
         }

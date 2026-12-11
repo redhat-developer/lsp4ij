@@ -21,6 +21,7 @@ import com.intellij.util.containers.ContainerUtil;
 import com.intellij.util.xmlb.annotations.Tag;
 import com.intellij.util.xmlb.annotations.Transient;
 import com.intellij.util.xmlb.annotations.XCollection;
+import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateBase;
 import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
@@ -70,6 +71,12 @@ public class UserDefinedLanguageServerSettings implements PersistentStateCompone
                 Map<String, String> collapsed = new HashMap<>();
                 inputValues.forEach((id, value) -> collapsed.put(id, CommandUtils.collapsePathMacros(value)));
                 settings.setInputValues(collapsed);
+            }
+            // And the values of the template which it was created from, which the base keeps as the template has
+            // them (#2604)
+            var templateBase = settings.getTemplateBase();
+            if (templateBase != null) {
+                templateBase.collapsePathMacros();
             }
         });
         myState = state;
@@ -126,6 +133,10 @@ public class UserDefinedLanguageServerSettings implements PersistentStateCompone
 
         private String templateId;
 
+        // The values of the template which the language server was created from, and its version, for a later update
+        // from the template (#2604). Null for a language server created without a template, or before LSP4IJ 0.31.0
+        private LanguageServerTemplateBase templateBase;
+
         private String serverName;
 
         private String serverUrl;
@@ -178,6 +189,21 @@ public class UserDefinedLanguageServerSettings implements PersistentStateCompone
 
         public void setTemplateId(String templateId) {
             this.templateId = templateId;
+        }
+
+        /**
+         * Returns the values of the template which the language server was created from, as the template had them
+         * then, and the version of the template.
+         *
+         * @return the base of the language server, or null if it was created without a template, or by an LSP4IJ
+         * before 0.31.0, which didn't store it.
+         */
+        public @Nullable LanguageServerTemplateBase getTemplateBase() {
+            return templateBase;
+        }
+
+        public void setTemplateBase(@Nullable LanguageServerTemplateBase templateBase) {
+            this.templateBase = templateBase;
         }
 
         public String getServerName() {

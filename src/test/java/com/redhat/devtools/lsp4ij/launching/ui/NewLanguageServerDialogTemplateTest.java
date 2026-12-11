@@ -17,10 +17,13 @@ import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.launching.UserDefinedLanguageServerSettings;
 import com.redhat.devtools.lsp4ij.launching.UserDefinedInputSettings;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate;
+import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateBase;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedInput;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
+import com.redhat.devtools.lsp4ij.settings.ui.AbstractServerMappingTablePanel;
 import com.redhat.devtools.lsp4ij.settings.ui.InputsTablePanel;
+import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import com.redhat.devtools.lsp4ij.templates.ServerTemplate;
 import org.jetbrains.annotations.NotNull;
 
@@ -166,6 +169,95 @@ public class NewLanguageServerDialogTemplateTest extends BasePlatformTestCase {
         }
     }
 
+    public void testTheAddedLanguageServerStoresTheValuesOfItsTemplate() {
+        var template = template(t -> {
+            t.setId("template-server");
+            t.setClientConfiguration("{\"trace\": true}");
+            t.setConfiguration("{\"server\": {\"lint\": true}}");
+            t.setConfigurationSchema("{\"type\": \"object\"}");
+            t.setInitializationOptions("{\"provideFormatter\": true}");
+            t.setInstallerConfiguration("{\"id\": \"template-server\"}");
+            t.addLanguageMapping(ServerMappingSettings.createLanguageMappingSettings("TEXT", "text"));
+        });
+        var dialog = new NewLanguageServerDialog(getProject());
+        dialog.loadFromTemplate(template);
+
+        var added = add(dialog);
+        try {
+            var expected = LanguageServerTemplateBase.of(template);
+            var stored = settings(added).getTemplateBase();
+            assertNotNull(stored);
+            assertEquals(expected.getTemplateVersion(), stored.getTemplateVersion());
+            assertEquals("{\"trace\": true}", stored.getClientConfiguration());
+            assertEquals("{\"server\": {\"lint\": true}}", stored.getConfiguration());
+            assertEquals("{\"type\": \"object\"}", stored.getConfigurationSchema());
+            assertEquals("{\"provideFormatter\": true}", stored.getInitializationOptions());
+            assertEquals("{\"id\": \"template-server\"}", stored.getInstallerConfiguration());
+            assertEquals(template.getAllMappings(), stored.getMappings());
+            assertSame(stored, added.getTemplateBase());
+
+            // The user's changes in the settings of the language server don't change it
+            LanguageServersRegistry.getInstance().updateServerDefinition(
+                    new LanguageServersRegistry.UpdateServerDefinitionRequest(getProject(), added, NAME, null,
+                            "server --stdio --log", null, Map.of(), true, List.of(), "{\"trace\": false}", null, null,
+                            UserDefinedTransport.STDIO), false);
+            assertSame(stored, settings(added).getTemplateBase());
+            assertEquals("{\"trace\": true}", stored.getClientConfiguration());
+            assertEquals(expected.getTemplateVersion(), stored.getTemplateVersion());
+        } finally {
+            remove(added);
+        }
+    }
+
+    public void testAMappingEditedInTheDialogChangesNeitherTheTemplateNorItsValuesWhichTheLanguageServerStores() {
+        var template = template(t -> {
+            t.setId("template-server");
+            t.addLanguageMapping(ServerMappingSettings.createLanguageMappingSettings("TEXT", "text"));
+        });
+        var expected = LanguageServerTemplateBase.of(template);
+        var dialog = new NewLanguageServerDialog(getProject());
+        dialog.loadFromTemplate(template);
+        // As the table of the language mappings sets the cell which the user edited
+        UIUtil.findComponentsOfType((JComponent) top(dialog), AbstractServerMappingTablePanel.class).stream()
+                .flatMap(panel -> panel.getServerMappings().stream())
+                .filter(mapping -> "text".equals(mapping.getLanguageId()))
+                .findFirst()
+                .orElseThrow()
+                .setLanguageId("edited");
+
+        var added = add(dialog);
+        try {
+            assertEquals("text", template.getLanguageMappings().get(0).getLanguageId());
+            var stored = settings(added).getTemplateBase();
+            assertNotNull(stored);
+            assertEquals(expected.getMappings(), stored.getMappings());
+            assertEquals(expected.getTemplateVersion(), stored.getTemplateVersion());
+        } finally {
+            remove(added);
+        }
+    }
+
+    public void testALanguageServerAddedWithoutATemplateStoresNoBase() {
+        var dialog = new NewLanguageServerDialog(getProject());
+        ((JBTextField) dialog.getPreferredFocusedComponent()).setText(NAME);
+        var added = add(dialog);
+        try {
+            assertNull(added.getTemplateId());
+            assertNull(added.getTemplateBase());
+            assertNull(settings(added).getTemplateBase());
+        } finally {
+            remove(added);
+        }
+        // Nor one added from an imported template without an id, which an update can't find
+        added = add(template -> {});
+        try {
+            assertNull(added.getTemplateId());
+            assertNull(settings(added).getTemplateBase());
+        } finally {
+            remove(added);
+        }
+    }
+
     /**
      * A template whose command takes a JDK which the user fills in, the JAR which the installer sets, and optional type
      * definitions.
@@ -236,6 +328,14 @@ public class NewLanguageServerDialogTemplateTest extends BasePlatformTestCase {
                 .map(UserDefinedLanguageServerDefinition.class::cast)
                 .findFirst()
                 .orElseThrow();
+    }
+
+    private static @NotNull UserDefinedLanguageServerSettings.UserDefinedLanguageServerItemSettings settings(
+            @NotNull UserDefinedLanguageServerDefinition added) {
+        var settings = UserDefinedLanguageServerSettings.getInstance()
+                .getUserDefinedLanguageServerSettings(added.getId());
+        assertNotNull(settings);
+        return settings;
     }
 
     private void remove(@NotNull UserDefinedLanguageServerDefinition added) {

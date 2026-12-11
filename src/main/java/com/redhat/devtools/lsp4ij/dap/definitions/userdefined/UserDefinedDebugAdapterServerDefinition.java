@@ -17,6 +17,7 @@ import com.redhat.devtools.lsp4ij.dap.LaunchConfiguration;
 import com.redhat.devtools.lsp4ij.dap.configurations.extractors.NetworkAddressExtractor;
 import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptorFactory;
+import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplateBase;
 import com.redhat.devtools.lsp4ij.installation.CommandLineUpdater;
 import com.redhat.devtools.lsp4ij.installation.ServerStarter;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
@@ -87,6 +88,8 @@ public class UserDefinedDebugAdapterServerDefinition extends DebugAdapterServerD
 
     // The id of the template which the debug adapter was created from, which is the same on every machine (#2604)
     private @Nullable String templateId;
+    // The values of the template which the debug adapter was created from, which its settings store (#2604)
+    private @Nullable DAPTemplateBase templateBase;
 
     // Set by the migration of the DAP run configurations for the debug adapters which it creates, and kept by the
     // settings, where editing the debug adapter doesn't change it: Debug from a file chooses such a debug adapter, made
@@ -396,6 +399,26 @@ public class UserDefinedDebugAdapterServerDefinition extends DebugAdapterServerD
      */
     public void setTemplateId(@Nullable String templateId) {
         this.templateId = StringUtils.isNotBlank(templateId) ? templateId : null;
+    }
+
+    /**
+     * Returns the values of the template which the debug adapter was created from, as the template had them then, and
+     * the version of the template, which a later update from the template needs (#2604).
+     *
+     * @return the base of the debug adapter, or null if it was created without a template, or by an LSP4IJ before
+     * 0.31.0.
+     */
+    public @Nullable DAPTemplateBase getTemplateBase() {
+        return templateBase;
+    }
+
+    /**
+     * Sets the values of the template which the debug adapter is created from ({@link #getTemplateBase()}).
+     *
+     * @param templateBase the base of the debug adapter, or null if it is created without a template.
+     */
+    public void setTemplateBase(@Nullable DAPTemplateBase templateBase) {
+        this.templateBase = templateBase;
     }
 
     @Nullable

@@ -294,6 +294,7 @@ public class LanguageServersRegistry implements Disposable {
         definition.setTransport(settings.getTransport());
         definition.setInputs(UserDefinedInputSettings.toInputs(settings.getInputs()));
         definition.setInputValues(settings.getInputValues());
+        definition.setTemplateBase(settings.getTemplateBase());
         return definition;
     }
 
@@ -649,6 +650,7 @@ public class LanguageServersRegistry implements Disposable {
             if (serverDefinition instanceof UserDefinedLanguageServerDefinition userDefinedServer) {
                 UserDefinedLanguageServerSettings.UserDefinedLanguageServerItemSettings settings = new UserDefinedLanguageServerSettings.UserDefinedLanguageServerItemSettings();
                 settings.setTemplateId(userDefinedServer.getTemplateId());
+                settings.setTemplateBase(userDefinedServer.getTemplateBase());
                 settings.setServerId(languageServerId);
                 settings.setServerName(userDefinedServer.getDisplayName());
                 settings.setServerUrl(userDefinedServer.getUrl());
