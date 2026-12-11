@@ -48,6 +48,7 @@ import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.settings.DebugAdapterServerListConfigurable;
 import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSettings;
+import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
@@ -65,6 +66,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -76,6 +78,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -96,7 +99,10 @@ import static com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptorF
  *     the run configuration's own ones, drops them. A name, a URL or an installer of its own alone, which don't change
  *     how a run debugs (a name only labels its messages), changes nothing else;</li>
  *     <li>with a user-defined debug adapter from which these differ, refers to a debug adapter of the settings which
- *     has them: an equal one, or else a copy of its debug adapter with them, which the migration creates;</li>
+ *     has them: an equal one, or else a copy of its debug adapter with them, which the migration creates. A command of
+ *     its own which differs from the one of a debug adapter whose installer checks or installs it with
+ *     {@code ${server.command}} stays its own, and the debug adapter has the command of its debug adapter: the
+ *     installer checked that one before each run, which started the run configuration's own one;</li>
  *     <li>without a debug adapter, but with a command of its own, refers to a debug adapter of the settings made from
  *     its values: an equal one, or else one which the migration creates. The id of a debug adapter of a plugin which
  *     isn't installed is kept, and so are the values: they are the plugin's own.</li>
@@ -141,11 +147,16 @@ public final class DAPRunConfigurationMigration {
 
     private static final Pattern WHITESPACES = Pattern.compile("\\s+");
 
-    // The start of a variable, as ${file}, which the run fills in the DAP parameters as they are written, before it
-    // parses them, and a mark of it, which a variable whose dollar sign is written with a JSON escape doesn't get: the
-    // run sends that one as it is
-    private static final String VARIABLE_START = "${";
-    private static final String MARKED_VARIABLE_START = "$\uE000{";
+    // A variable, as ${file}, which the run fills in the DAP parameters as they are written, before it parses them, and
+    // the start and the end of a mark of it, with a number for each variable as it is written: a variable whose dollar
+    // sign is written with a JSON escape doesn't get one, as the run sends it as it is, and two which JSON reads alike,
+    // as ${file} and one whose name is written with a JSON escape, get two, as the run fills only the first one
+    private static final Pattern VARIABLE = Pattern.compile("\\$\\{[^}]*}");
+    private static final String VARIABLE_MARK_START = "\uE000";
+    private static final String VARIABLE_MARK_END = "\uE001";
+
+    // The start of ${server.command} and ${server.command.program} in an installer
+    private static final String SERVER_COMMAND_PROPERTY_START = "${" + InstallerContext.SERVER_COMMAND_PROPERTY;
 
     // The address of an attach with which a copy which had none connects to the loopback addresses, as it did
     private static final String LOOPBACK_ADDRESS = "localhost";
@@ -257,6 +268,14 @@ public final class DAPRunConfigurationMigration {
                     : debugAdapterValues != null ? debugAdapterValues.mappings() : List.of();
             return new DebugAdapterValues(command, environment.getEnvs(), environment.isPassParentEnvs(),
                     connectTimeout, readyPattern, mappings);
+        }
+
+        /**
+         * Returns these values with the given command.
+         */
+        @NotNull DebugAdapterValues withCommand(@NotNull String command) {
+            return new DebugAdapterValues(command, environmentVariables, includeSystemEnvironmentVariables,
+                    connectTimeout, debugServerReadyPattern, mappings);
         }
 
         /**
@@ -393,16 +412,24 @@ public final class DAPRunConfigurationMigration {
     private void migrateScheduled() {
         scheduled.set(false);
         Set<RunnerAndConfigurationSettings> toMigrate = new LinkedHashSet<>();
+        var runManager = RunManager.getInstance(project);
         if (migrateAll) {
             migrateAll = false;
-            var runManager = RunManager.getInstance(project);
             toMigrate.addAll(runManager.getAllSettings());
             toMigrate.add(runManager.getConfigurationTemplate(
                     DAPConfigurationType.getInstance().getConfigurationFactories()[0]));
         }
+        Set<RunnerAndConfigurationSettings> registered = null;
         RunnerAndConfigurationSettings settings;
         while ((settings = added.poll()) != null) {
-            toMigrate.add(settings);
+            if (registered == null) {
+                registered = new HashSet<>(runManager.getAllSettings());
+            }
+            // Only one which is still there: one which was removed since it was added, as an import may do, would
+            // otherwise get a debug adapter in the settings, and be listed as converted
+            if (registered.contains(settings)) {
+                toMigrate.add(settings);
+            }
         }
         migrate(toMigrate);
     }
@@ -581,6 +608,22 @@ public final class DAPRunConfigurationMigration {
         String ownValues = describeOwnValues(configuration);
         String ownInstaller = options.getOwnInstallerConfiguration();
         var values = DebugAdapterValues.of(configuration, userDefined);
+        // A command of its own which the installer of its debug adapter doesn't get: the installer checks and installs
+        // with the command of the debug adapter, as ${server.command}, before each run, which then starts the run
+        // configuration's own one. It stays its own, rather than going to a debug adapter with that installer, which
+        // would check it instead
+        String keptCommand = null;
+        if (!requested && userDefined != null && own.contains(DebugAdapterField.COMMAND)
+                && usesServerCommand(userDefined.getInstallerConfiguration())) {
+            var debugAdapterValues = DebugAdapterValues.of(userDefined);
+            if (!values.inEffect(configuration.getProject()).command()
+                    .equals(debugAdapterValues.inEffect(configuration.getProject()).command())) {
+                keptCommand = options.getOwnCommand();
+                values = values.withCommand(debugAdapterValues.command());
+                ownValues += " (it keeps its own command, as the installer of its debug adapter checks the command of"
+                        + " the debug adapter)";
+            }
+        }
         var inEffect = values.inEffect(configuration.getProject());
         UserDefinedDebugAdapterServerDefinition target;
         boolean created = false;
@@ -602,6 +645,9 @@ public final class DAPRunConfigurationMigration {
         // A copy without an address connected to the loopback addresses, as an older LSP4IJ ran it
         boolean loopback = options.isCopyOfDebugAdapter() && StringUtils.isBlank(options.getOwnAttachAddress());
         referTo(configuration, target);
+        if (keptCommand != null) {
+            configuration.setCommand(keptCommand);
+        }
         if (loopback && !isLoopback(getAttachAddress(target))) {
             // Which it keeps connecting to, rather than to the address of its debug adapter
             configuration.setAttachAddress(LOOPBACK_ADDRESS);
@@ -718,6 +764,31 @@ public final class DAPRunConfigurationMigration {
                 .filter(candidate -> hasSameInstaller(current, candidate))
                 .findFirst()
                 .orElse(null);
+    }
+
+    /**
+     * Returns true if the given installer of a debug adapter checks or installs it with its command, as
+     * {@code ${server.command}} or {@code ${server.command.program}}: the run gives its check and its run the command
+     * of the debug adapter, and its start the command which it starts, which may be the run configuration's own one.
+     * One which can't be read is taken to use it if its text has it.
+     */
+    private static boolean usesServerCommand(@Nullable String installer) {
+        if (StringUtils.isBlank(installer)) {
+            return false;
+        }
+        try {
+            JsonElement parsed = JsonParser.parseString(installer);
+            if (parsed.isJsonObject()) {
+                var members = parsed.getAsJsonObject();
+                return Stream.of("check", "run")
+                        .map(members::get)
+                        .filter(Objects::nonNull)
+                        .anyMatch(tasks -> tasks.toString().contains(SERVER_COMMAND_PROPERTY_START));
+            }
+        } catch (JsonParseException e) {
+            // As its text, below
+        }
+        return installer.contains(SERVER_COMMAND_PROPERTY_START);
     }
 
     /**
@@ -976,13 +1047,26 @@ public final class DAPRunConfigurationMigration {
 
     /**
      * Returns true if the given DAP parameters are the same JSON ({@link #isSameJson(String, String)}) once the run has
-     * filled their variables: with the same variables where they are written as such, and not with a JSON escape of
-     * their dollar sign, which the run sends as it is.
+     * filled their variables: with the same variables, each written the same, where they are written as such, and not
+     * with a JSON escape, which the run sends as it is.
      */
     @VisibleForTesting
     static boolean isSameParameters(@NotNull String parameters, @Nullable String other) {
-        return other != null && isSameJson(parameters.replace(VARIABLE_START, MARKED_VARIABLE_START),
-                other.replace(VARIABLE_START, MARKED_VARIABLE_START));
+        if (other == null) {
+            return false;
+        }
+        // The same mark for a variable written the same in both
+        Map<String, String> marks = new HashMap<>();
+        return isSameJson(markVariables(parameters, marks), markVariables(other, marks));
+    }
+
+    /**
+     * Returns the given DAP parameters with each variable, as it is written, replaced by its mark in the given marks,
+     * which a variable which they don't have yet is added to.
+     */
+    private static @NotNull String markVariables(@NotNull String parameters, @NotNull Map<String, String> marks) {
+        return VARIABLE.matcher(parameters).replaceAll(variable -> Matcher.quoteReplacement(marks.computeIfAbsent(
+                variable.group(), ignored -> VARIABLE_MARK_START + marks.size() + VARIABLE_MARK_END)));
     }
 
     private static @NotNull String normalizeWhitespaces(@NotNull String text) {

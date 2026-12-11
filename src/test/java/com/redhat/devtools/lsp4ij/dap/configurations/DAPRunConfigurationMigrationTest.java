@@ -512,6 +512,31 @@ public class DAPRunConfigurationMigrationTest extends BasePlatformTestCase {
         assertTrue(DAPRunConfigurationMigration.isSameParameters(LAUNCH.replace(" ", ""), LAUNCH));
     }
 
+    public void testDapParametersWithAVariableWhoseNameIsWrittenWithAnEscapeAreKept() {
+        // The same JSON, but the run fills ${file} only where it is written as such, and sends the other one as it is
+        var settings = createSettings("index.js");
+        var configuration = copyOfServer(settings);
+        String escaped = """
+                {"type": "pwa-node", "request": "launch", "program": "${fil\\u0065}"}""";
+        configuration.setLaunchConfiguration(escaped);
+
+        migrate(settings);
+
+        assertEquals(escaped, configuration.getOptions().getOwnLaunchConfiguration());
+        assertTrue(DAPRunConfigurationMigration.isSameJson(escaped, LAUNCH));
+        assertFalse(DAPRunConfigurationMigration.isSameParameters(escaped, LAUNCH));
+        // The same variables, each written the same, in another layout and order of members
+        assertTrue(DAPRunConfigurationMigration.isSameParameters("""
+                {"cwd": "${workspaceFolder}", "program": "${file}"}""", """
+                {
+                  "program": "${file}",
+                  "cwd": "${workspaceFolder}"
+                }"""));
+        assertFalse(DAPRunConfigurationMigration.isSameParameters("""
+                {"cwd": "${workspaceFolder}", "program": "${file}"}""", """
+                {"cwd": "${file}", "program": "${workspaceFolder}"}"""));
+    }
+
     public void testACopyWithoutAnAddressKeepsConnectingToTheLoopbackAddresses() {
         // As an older LSP4IJ ran it: without an address of its own, at the loopback addresses, and not at the address
         // which its debug adapter has since
@@ -1262,6 +1287,51 @@ public class DAPRunConfigurationMigrationTest extends BasePlatformTestCase {
         }
     }
 
+    public void testACommandOfItsOwnWhichTheInstallerOfItsDebugAdapterDoesNotCheckStaysItsOwn() {
+        // As the check of the GDB and go-delve templates runs ${server.command}: it ran the command of the debug
+        // adapter before each run, which then started the run configuration's own one
+        server.setInstallerConfiguration("""
+                {"check": {"exec": {"command": "${server.command}"}}, "run": {"exec": {"command": "install"}}}""");
+        var settings = createSettings("index.js");
+        var configuration = copyOfServer(settings);
+        configuration.setCommand(OTHER_COMMAND);
+
+        assertEmpty(migrate(settings));
+
+        assertEquals(SERVER_ID, configuration.getServerId());
+        assertEquals(EnumSet.of(DebugAdapterField.COMMAND), configuration.getOwnDebugAdapterFields());
+        assertEquals(OTHER_COMMAND, configuration.getOptions().getOwnCommand());
+        assertFalse("converted", configuration.getOptions().isCopyOfDebugAdapter());
+
+        // With other values of its own, a copy of its debug adapter has them, with the command of the debug adapter
+        var other = createSettings("other.js");
+        var otherConfiguration = copyOfServer(other);
+        otherConfiguration.setCommand(OTHER_COMMAND);
+        otherConfiguration.setEnvData(EnvironmentVariablesData.create(Map.of("DEBUG", "1"), true));
+
+        var copy = assertOneCreated(migrate(other), SERVER_NAME + " (other.js)", "other.js");
+
+        assertEquals(copy.getId(), otherConfiguration.getServerId());
+        assertEquals(COMMAND, copy.getCommandLine());
+        assertEquals(Map.of("DEBUG", "1"), copy.getUserEnvironmentVariables());
+        assertEquals(EnumSet.of(DebugAdapterField.COMMAND), otherConfiguration.getOwnDebugAdapterFields());
+        assertEquals(OTHER_COMMAND, otherConfiguration.getOptions().getOwnCommand());
+    }
+
+    public void testACommandOfItsOwnGoesToTheDebugAdapterWhenOnlyTheStartOfTheInstallerUsesIt() {
+        // The start of the installer gets the command which the run starts, the run configuration's own one, as before
+        server.setInstallerConfiguration("""
+                {"start": {"checkRuntime": {"command": "\\"${server.command.program}\\" --version"}}}""");
+        var settings = createSettings("index.js");
+        var configuration = copyOfServer(settings);
+        configuration.setCommand(OTHER_COMMAND);
+
+        var copy = assertOneCreated(migrate(settings), SERVER_NAME + " (index.js)", "index.js");
+
+        assertEquals(OTHER_COMMAND, copy.getCommandLine());
+        assertEquals(EnumSet.noneOf(DebugAdapterField.class), configuration.getOwnDebugAdapterFields());
+    }
+
     public void testAnEqualDebugAdapterWithAnInstallerIsNotUsedForARunConfigurationWithoutADebugAdapter() {
         // Without its installer, the equal debug adapter is used: nothing else tells them apart
         var equal = equalDebugAdapter("equal-installer", "Equal with an installer");
@@ -1470,6 +1540,39 @@ public class DAPRunConfigurationMigrationTest extends BasePlatformTestCase {
                 () -> configuration(kept).getOwnDebugAdapterFields().isEmpty(), 10);
         assertEquals(EnumSet.allOf(DebugAdapterField.class), configuration(temporary).getOwnDebugAdapterFields());
         assertEquals(SERVER_ID, configuration(temporary).getServerId());
+    }
+
+    // A run configuration which is removed before it is migrated
+
+    public void testARunConfigurationRemovedBeforeItIsMigratedIsNotMigrated() {
+        // The migration of the run configurations of the project, once it is open, is over
+        var before = addToRunManager(createSettings("before.js"));
+        copyOfServer(before);
+        DAPRunConfigurationMigration.getInstance(getProject()).migrateAllLater();
+        PlatformTestUtil.waitWithEventsDispatching("the run configurations of the project must be migrated",
+                () -> configuration(before).getOwnDebugAdapterFields().isEmpty(), 10);
+        // Added and removed before the migration runs, as an import may do, without a debug adapter, which would get
+        // one in the settings
+        var removed = createSettings("removed.js");
+        configuration(removed).setCommand(OTHER_COMMAND);
+        var kept = createSettings("kept.js");
+        copyOfServer(kept).setCommand(OTHER_COMMAND);
+        var notifications = collectNotifications();
+
+        addToRunManager(removed);
+        RunManager.getInstance(getProject()).removeConfiguration(removed);
+        addToRunManager(kept);
+
+        // The one which is migrated was added after the removed one
+        PlatformTestUtil.waitWithEventsDispatching("the run configuration which was added must be migrated",
+                () -> configuration(kept).getOwnDebugAdapterFields().isEmpty(), 10);
+        assertEquals(EnumSet.of(DebugAdapterField.COMMAND), configuration(removed).getOwnDebugAdapterFields());
+        assertFalse(configuration(removed).getOptions().hasDebugAdapterId());
+        assertEquals("only the copy of the one which was kept", List.of(SERVER_NAME + " (kept.js)"),
+                createdDebugAdapters().stream().map(DebugAdapterServerDefinition::getDisplayName)
+                        .filter(name -> !name.equals(SERVER_NAME)).toList());
+        assertSize(1, notifications);
+        assertFalse(notifications.get(0).getContent(), notifications.get(0).getContent().contains("removed.js"));
     }
 
     // Helpers
