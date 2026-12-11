@@ -19,12 +19,15 @@ import com.intellij.openapi.components.State;
 import com.intellij.openapi.components.Storage;
 import com.intellij.openapi.diagnostic.ControlFlowException;
 import com.intellij.util.containers.ContainerUtil;
+import com.intellij.util.xmlb.SkipDefaultsSerializationFilter;
+import com.intellij.util.xmlb.XmlSerializer;
 import com.intellij.util.xmlb.annotations.Tag;
 import com.intellij.util.xmlb.annotations.XCollection;
 import com.redhat.devtools.lsp4ij.dap.LaunchConfiguration;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import org.eclipse.lsp4j.debug.ExceptionBreakpointsFilter;
 import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
@@ -334,6 +337,20 @@ public class UserDefinedDebugAdapterServerSettings implements PersistentStateCom
 
         public Map<String, String> getExceptionBreakpointsFilterConditions() {
             return exceptionBreakpointsFilterConditions;
+        }
+
+        /**
+         * Returns a copy of these settings as they are stored, which shares no filter with them: the Exception
+         * Breakpoints tab of a debug session changes the filters which it shows in place.
+         *
+         * @return a copy of these settings.
+         */
+        @ApiStatus.Internal
+        public @NotNull FilterItemSettings copy() {
+            // Without the values which a filter doesn't have, as the settings store them: a filter without a label, of
+            // a DAP server which gave none, isn't read back with a null one, which its setter refuses
+            return XmlSerializer.deserialize(XmlSerializer.serialize(this, new SkipDefaultsSerializationFilter()),
+                    FilterItemSettings.class);
         }
     }
 
