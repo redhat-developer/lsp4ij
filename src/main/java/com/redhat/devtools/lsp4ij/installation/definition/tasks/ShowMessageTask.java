@@ -77,10 +77,15 @@ public class ShowMessageTask extends InstallerTask {
                     List.of()));
             return false;
         }
-        Notification notification = new Notification(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID,
-                title,
-                content,
-                NotificationType.ERROR);
+        Notification notification = !actions.isEmpty()
+                ? new WaitingInstallerPromptNotification(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID,
+                        title,
+                        content,
+                        NotificationType.ERROR)
+                : new Notification(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID,
+                        title,
+                        content,
+                        NotificationType.ERROR);
         notification.setListener(NotificationListener.URL_OPENING_LISTENER);
 
         for (var action : actions) {
@@ -142,6 +147,20 @@ public class ShowMessageTask extends InstallerTask {
             return stepAction.execute(context);
         }
         return false;
+    }
+
+    @ApiStatus.Internal
+    public static boolean isWaitingInstallerPrompt(@NotNull Notification notification) {
+        return notification instanceof WaitingInstallerPromptNotification;
+    }
+
+    private static final class WaitingInstallerPromptNotification extends Notification {
+        private WaitingInstallerPromptNotification(@NotNull String groupId,
+                                                   @NotNull String title,
+                                                   @NotNull String content,
+                                                   @NotNull NotificationType type) {
+            super(groupId, title, content, type);
+        }
     }
 
     /**

@@ -429,6 +429,87 @@ public class GlobalInstallerQuestionTest extends BasePlatformTestCase {
         assertTrue("The installation which the reset ended stays cancelled", end(first).isCompletedExceptionally());
     }
 
+    public void testSecondInstallationWaitingForFirstPreservesActiveInstallationContext() throws Exception {
+        String contextRaceTask = "consecutiveContextRaceTask";
+        CompletableFuture<Void> firstStarted = new CompletableFuture<>();
+        CompletableFuture<Void> releaseFirst = new CompletableFuture<>();
+        ServerInstallerManager.getInstance().registerFactory(contextRaceTask, (json, descriptor) ->
+                new InstallerTask(null, "Consecutive Context Task", null, null, descriptor) {
+            @Override
+            public boolean run(@NotNull InstallerContext context) {
+                if (firstStarted.complete(null)) {
+                    releaseFirst.join();
+                    return true;
+                }
+                var listener = context.getNotificationListener();
+                if (listener != null) {
+                    listener.accept(new Notification(
+                            LSPNotificationConstants.LSP4IJ_GENERAL_NOTIFICATIONS_ID,
+                            "Second context check",
+                            "Context preserved",
+                            com.intellij.notification.NotificationType.INFORMATION));
+                }
+                return true;
+            }
+        });
+        try {
+            var serverDefinition = new UserDefinedLanguageServerDefinition(UUID.randomUUID().toString(),
+                    null,
+                    "Consecutive Context Server",
+                    null,
+                    null,
+                    "cmd",
+                    null,
+                    Map.of(),
+                    false,
+                    null,
+                    false,
+                    null,
+                    null,
+                    null,
+                    null,
+                    """
+                            {
+                              "name": "Consecutive Context Installer",
+                              "check": {
+                                "globalInstallerQuestionTestTask": { "name": "check" }
+                              },
+                              "run": {
+                                "consecutiveContextRaceTask": {}
+                              }
+                            }""",
+                    null);
+            otherDefinitions.add(serverDefinition);
+            LanguageServersRegistry.getInstance().addServerDefinition(getProject(), serverDefinition, List.of());
+            ServerInstallerBase installer = new UserDefinedLanguageServerInstaller(serverDefinition);
+
+            var first = installFromAPooledThread(installer);
+            PlatformTestUtil.waitWithEventsDispatching("The first installation must run and block",
+                    firstStarted::isDone, TIMEOUT);
+
+            installer.reset();
+            List<Notification> secondFeedback = new CopyOnWriteArrayList<>();
+            var secondContext = new ServerInstallationContext()
+                    .setForceInstall(true)
+                    .setUserInitiated(true)
+                    .setNotificationListener(secondFeedback::add);
+            var second = CompletableFuture.supplyAsync(() -> installer.checkInstallation(secondContext),
+                            AppExecutorUtil.getAppExecutorService())
+                    .thenCompose(Function.identity());
+            PlatformTestUtil.waitWithEventsDispatching("The second installation must enter waitForTheEndOf",
+                    installer::isWaitingForAnEndingTask, TIMEOUT);
+
+            releaseFirst.complete(null);
+            assertTrue("The first installation must end cancelled", end(first).isCompletedExceptionally());
+            assertEquals(ServerInstallationStatus.INSTALLED, end(second).get());
+            assertTrue("Second installation must preserve activeInstallationContext and deliver feedback",
+                    secondFeedback.stream().anyMatch(n -> "Second context check".equals(n.getTitle())));
+        } finally {
+            releaseFirst.complete(null);
+            ServerInstallerManager.getInstance().unregisterFactory(contextRaceTask);
+        }
+    }
+
     public void testACheckDoesNotTakeTheServerForInstalledWhileAReinstallWaits() throws Exception {
         var stubborn = addDefinition(false, "stubborn");
         otherDefinitions.add(stubborn);

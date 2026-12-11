@@ -74,6 +74,7 @@ import com.redhat.devtools.lsp4ij.installation.ServerInstaller;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerTask;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerManager;
+import com.redhat.devtools.lsp4ij.installation.definition.tasks.ShowMessageTask;
 import com.redhat.devtools.lsp4ij.launching.UserDefinedInputSettings;
 import com.redhat.devtools.lsp4ij.launching.UserDefinedLanguageServerSettings;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateManager;
@@ -100,6 +101,7 @@ import javax.swing.tree.DefaultTreeModel;
 import javax.swing.tree.TreePath;
 import java.awt.Component;
 import java.awt.datatransfer.DataFlavor;
+import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
 import java.io.File;
 import java.io.IOException;
@@ -118,6 +120,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -1403,7 +1406,7 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
         assertNotNull(LanguageServersRegistry.getInstance().getServerDefinition(builtIn.getId()));
     }
 
-    public void testBrokenInstallerOnRunningServerKeepsNotInstalledAndRestarts() throws Exception {
+    public void testBrokenInstallerOnRunningServerKeepsInstalledAndRestarts() throws Exception {
         String brokenInstallerJson = "{broken";
         List<Notification> autoNotifications = captureNotifications(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID, null);
         List<FeedbackRecord> settingsFeedback = new CopyOnWriteArrayList<>();
@@ -1979,6 +1982,138 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
                 10);
     }
 
+    public void testNotificationHistoryPreservedAcrossBalloonCloseAndSettingsDisposal() throws Exception {
+        JButton showingAnchor = new JButton("Showing Anchor") {
+            @Override
+            public boolean isShowing() {
+                return true;
+            }
+        };
+        showingAnchor.setSize(100, 24);
+        JRootPane rootPane = new JRootPane();
+        rootPane.getContentPane().add(showingAnchor);
+        var event = TestActionEvent.createTestEvent(
+                actionByText(toolbarActions, "action.lsp.console.explorer.reinstall.server.text"),
+                dataId -> PlatformDataKeys.CONTEXT_COMPONENT.is(dataId) ? showingAnchor : null,
+                new MouseEvent(showingAnchor, MouseEvent.MOUSE_CLICKED, System.currentTimeMillis(), 0, 1, 1, 1, false));
+
+        // 1 & 8. Ordinary "Installation failed" notification with action stays unexpired after balloon close and action click
+        AtomicInteger showLogCount = new AtomicInteger();
+        Notification installFailed = new Notification(
+                ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID,
+                "Installation failed",
+                "Check log",
+                NotificationType.ERROR);
+        installFailed.addAction(com.intellij.notification.NotificationAction.createSimple("Show Log",
+                showLogCount::incrementAndGet));
+        assertFalse("Ordinary notification with actions must not be classified as waiting installer prompt",
+                ShowMessageTask.isWaitingInstallerPrompt(installFailed));
+
+        configurable.showSettingsFeedback(event, installFailed);
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        Balloon failedBalloon = configurable.getLastFeedbackBalloon();
+        assertNotNull(failedBalloon);
+        failedBalloon.hide();
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        assertFalse("Closing ordinary Settings balloon must not expire Installation failed notification",
+                installFailed.isExpired());
+
+        configurable.showSettingsFeedback(event, installFailed);
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        JPanel failedPanel = configurable.getLastFeedbackPanel();
+        assertNotNull(failedPanel);
+        ActionLink showLogLink = UIUtil.findComponentsOfType(failedPanel, ActionLink.class).stream()
+                .filter(link -> "Show Log".equals(link.getText()))
+                .findFirst()
+                .orElseThrow();
+        showLogLink.doClick();
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        assertEquals("Ordinary notification action must run", 1, showLogCount.get());
+        assertFalse("Clicking ordinary notification action must not expire notification history",
+                installFailed.isExpired());
+
+        // 2 & 3. "Install error" with Show Log is not a waiting prompt and stays unexpired after disposeUIResources()
+        Notification installError = new Notification(
+                ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID,
+                "Install error",
+                "Malformed installer",
+                NotificationType.ERROR);
+        installError.addAction(com.intellij.notification.NotificationAction.createSimple("Show Log",
+                showLogCount::incrementAndGet));
+        assertFalse("Install error with Show Log must not be classified as waiting installer prompt",
+                ShowMessageTask.isWaitingInstallerPrompt(installError));
+
+        LanguageServerListConfigurable disposableConfigurable = new LanguageServerListConfigurable(getProject());
+        disposableConfigurable.createComponent();
+        disposableConfigurable.reset();
+        disposableConfigurable.showSettingsFeedback(event, installError);
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        Balloon errorBalloon = disposableConfigurable.getLastFeedbackBalloon();
+        assertNotNull(errorBalloon);
+
+        disposableConfigurable.disposeUIResources();
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        assertTrue("Disposing Settings must dispose its balloon", errorBalloon.isDisposed());
+        assertFalse("Disposing Settings must not expire Install error notification", installError.isExpired());
+        assertFalse("Disposing Settings must not expire Installation failed notification", installFailed.isExpired());
+
+        // 5. Genuine ShowMessageTask prompt arriving after Settings has closed stays active and answerable via IDE notification
+        String postCloseTask = "postClosePromptTask";
+        AtomicInteger postCloseTaskRuns = new AtomicInteger();
+        ServerInstallerManager.getInstance().registerFactory(postCloseTask, (json, descriptor) ->
+                new InstallerTask(null, "Fix After Close", null, null, descriptor) {
+            @Override
+            public boolean run(@NotNull InstallerContext context) {
+                postCloseTaskRuns.incrementAndGet();
+                return true;
+            }
+        });
+        try {
+            var server = addUserDefined("Post Close Prompt Server", "post-close --stdio", """
+                    {
+                      "name": "Post Close Prompt Server",
+                      "run": {
+                        "showMessage": {
+                          "name": "Missing tool",
+                          "content": "Install missing tool",
+                          "actions": [
+                            { "postClosePromptTask": { "name": "Fix Now" } }
+                          ]
+                        }
+                      }
+                    }""");
+            List<Notification> busPrompts = captureNotifications(
+                    ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID, "Missing tool");
+            PlatformTestUtil.withSystemProperty("intellij.progress.task.ignoreHeadless", "true", () -> {
+                var installFuture = server.getServerInstaller().checkInstallation(
+                        new ServerInstallationContext()
+                                .setForceInstall(true)
+                                .setUserInitiated(true)
+                                .setNotificationListener(n -> disposableConfigurable.showSettingsFeedback(event, n)));
+                PlatformTestUtil.waitWithEventsDispatching("Waiting for genuine ShowMessageTask prompt",
+                        () -> !busPrompts.isEmpty(), 10);
+                Notification prompt = busPrompts.get(0);
+                assertTrue("ShowMessageTask prompt with actions must be identified as waiting prompt",
+                        ShowMessageTask.isWaitingInstallerPrompt(prompt));
+                assertFalse("Prompt arriving after Settings closed must stay active", prompt.isExpired());
+                assertEquals(ServerInstallationStatus.INSTALLING, server.getServerInstaller().getStatus());
+
+                com.intellij.openapi.actionSystem.ex.ActionUtil.invokeAction(
+                        prompt.getActions().get(0),
+                        TestActionEvent.createTestEvent(prompt.getActions().get(0)),
+                        null);
+                PlatformTestUtil.waitWithEventsDispatching("Answering prompt via IDE notification must finish install",
+                        () -> installFuture.isDone()
+                                && postCloseTaskRuns.get() == 1
+                                && server.getServerInstaller().getStatus() == ServerInstallationStatus.INSTALLED,
+                        10);
+                assertFalse("Answered prompt must remain in notification history", prompt.isExpired());
+            });
+        } finally {
+            ServerInstallerManager.getInstance().unregisterFactory(postCloseTask);
+        }
+    }
+
     public void testModalSettingsFeedbackPreservesActionsHtmlEscapingFadeoutAndFallbacks() throws Exception {
         // D6: HTML escaping preserves trusted tags & escapes untrusted / plain-text characters
         Notification htmlCheck = new Notification(LSPNotificationConstants.LSP4IJ_GENERAL_NOTIFICATIONS_ID,
@@ -2071,8 +2206,8 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
             // Outside click and outside key press must not dismiss an actionable prompt
             showingAnchor.dispatchEvent(new MouseEvent(showingAnchor, MouseEvent.MOUSE_PRESSED,
                     System.currentTimeMillis(), 0, 1, 1, 1, false));
-            showingAnchor.dispatchEvent(new java.awt.event.KeyEvent(showingAnchor, java.awt.event.KeyEvent.KEY_PRESSED,
-                    System.currentTimeMillis(), 0, java.awt.event.KeyEvent.VK_ESCAPE, java.awt.event.KeyEvent.CHAR_UNDEFINED));
+            showingAnchor.dispatchEvent(new KeyEvent(showingAnchor, KeyEvent.KEY_PRESSED,
+                    System.currentTimeMillis(), 0, KeyEvent.VK_ESCAPE, KeyEvent.CHAR_UNDEFINED));
             PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
             assertFalse("Outside click/key must not dispose actionable balloon", balloon.isDisposed());
             assertFalse("Outside click/key must not expire actionable notification", shownNotification.isExpired());
@@ -2128,9 +2263,15 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
             assertEquals(ServerInstallationStatus.INSTALLING, userWithActionTask.getServerInstaller().getStatus());
             assertFalse(dismissNotification.isExpired());
 
-            dismissBalloon.hide();
+            JPanel dismissPanel = configurable.getLastFeedbackPanel();
+            assertNotNull(dismissPanel);
+            JButton closeButton = UIUtil.findComponentsOfType(dismissPanel, JButton.class).stream()
+                    .filter(btn -> "Close".equals(btn.getAccessibleContext().getAccessibleName()))
+                    .findFirst()
+                    .orElseThrow();
+            closeButton.doClick();
             PlatformTestUtil.waitWithEventsDispatching(
-                    "Closing Settings balloon must expire notification and finish installer cleanly",
+                    "Explicitly closing Settings prompt must expire notification and finish installer cleanly",
                     () -> dismissNotification.isExpired()
                             && dismissBalloon.isDisposed()
                             && records.size() >= beforeDismissRecords + 2
@@ -2205,16 +2346,26 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
 
                 disposableConfigurable.disposeUIResources();
                 PlatformTestUtil.waitWithEventsDispatching(
-                        "Disposing Settings must expire notification, dispose balloon, and complete installer failure cleanly",
-                        () -> disposeNotification.isExpired()
-                                && disposeBalloon.isDisposed()
-                                && userWithActionTask.getServerInstaller().getStatus() == ServerInstallationStatus.INSTALLED
-                                && userWithActionTask.getServerInstaller().checkInstallation().isDone()
-                                && failureBusNotifications.size() >= beforeBusCount + 2,
+                        "Disposing Settings must dispose balloon while leaving genuine prompt active in notification history",
+                        () -> disposeBalloon.isDisposed(),
                         10);
+                assertFalse("Disposing Settings must NOT expire genuine ShowMessageTask prompt",
+                        disposeNotification.isExpired());
+                assertEquals(ServerInstallationStatus.INSTALLING, userWithActionTask.getServerInstaller().getStatus());
                 assertEquals("Disposing Settings without action click must not run Fix Now", 1, fixTaskRunCount.get());
-                assertFalse("Disposed dismissal must leave installAlreadyDone false",
-                        actionTaskSettings.isInstallAlreadyDone());
+
+                // Answer the active prompt through the IDE notification after Settings closed
+                com.intellij.openapi.actionSystem.ex.ActionUtil.invokeAction(
+                        disposeNotification.getActions().get(0),
+                        TestActionEvent.createTestEvent(disposeNotification.getActions().get(0)),
+                        null);
+                PlatformTestUtil.waitWithEventsDispatching(
+                        "Answering prompt via IDE notification after Settings disposal must complete installation",
+                        () -> fixTaskRunCount.get() == 2
+                                && userWithActionTask.getServerInstaller().getStatus() == ServerInstallationStatus.INSTALLED
+                                && userWithActionTask.getServerInstaller().checkInstallation().isDone(),
+                        10);
+                assertFalse("Answered prompt must remain in notification history", disposeNotification.isExpired());
             } finally {
                 disposableConfigurable.disposeUIResources();
             }
@@ -2266,8 +2417,8 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
 
     public void testConsecutiveInstallationsPreserveActiveInstallationContext() throws Exception {
         String blockingTaskName = "blockingContextTask";
-        var firstStarted = new java.util.concurrent.CountDownLatch(1);
-        var releaseFirst = new java.util.concurrent.CountDownLatch(1);
+        var firstStarted = new CountDownLatch(1);
+        var releaseFirst = new CountDownLatch(1);
         AtomicInteger runCount = new AtomicInteger();
         ServerInstallerManager.getInstance().registerFactory(blockingTaskName, (json, descriptor) ->
                 new InstallerTask(null, "Blocking Context Task", null, null, descriptor) {

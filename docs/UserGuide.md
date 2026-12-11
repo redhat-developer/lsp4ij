@@ -139,7 +139,7 @@ The toolbar and context menu provide setup actions alongside the existing LSP co
 * `Import...`: Import an extracted custom template folder (containing `template.json`) into the New Language Server dialog.
 * `Export Server` / `Export Servers` and `Export All`: Export selected or all user-defined language servers to a `.zip` archive.
 * `Install if Needed` and `Reinstall`: Run or force the server's installer (enabled once pending edits are applied).
-* `Copy Configured Start Command`: Copy the configured start command with macros and placeholders unresolved (while `Copy Start Command` in the LSP console copies the resolved command of a running process).
+* `Copy Configured Start Command`: Copy the configured start command with configured inputs and path macros resolved, while runtime placeholders (such as `${port}`) remain unresolved until the server starts (while `Copy Start Command` in the LSP console copies the resolved command of an already-running process).
 
 The `Mappings` tab shows the file associations with the language server:
 

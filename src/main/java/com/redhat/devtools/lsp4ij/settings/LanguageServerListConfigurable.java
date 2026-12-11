@@ -41,8 +41,6 @@ import com.intellij.openapi.ui.MessageType;
 import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.ui.popup.Balloon;
 import com.intellij.openapi.ui.popup.JBPopupFactory;
-import com.intellij.openapi.ui.popup.JBPopupListener;
-import com.intellij.openapi.ui.popup.LightweightWindowEvent;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.NlsContexts;
 import com.intellij.openapi.vfs.VirtualFile;
@@ -76,6 +74,7 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.TestOnly;
 
+import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JEditorPane;
 import javax.swing.JLabel;
@@ -506,9 +505,6 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
                 return;
             }
             if (project.isDisposed() || Disposer.isDisposed(balloonDisposable)) {
-                if (!notification.getActions().isEmpty() && !notification.isExpired()) {
-                    notification.expire();
-                }
                 return;
             }
             Component anchor = resolveAnchorComponent(e);
@@ -522,37 +518,22 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
                     default -> MessageType.INFO;
                 };
                 boolean hasActions = !notification.getActions().isEmpty();
+                boolean isWaitingPrompt = ShowMessageTask.isWaitingInstallerPrompt(notification);
                 Balloon[] balloonRef = new Balloon[1];
                 AtomicBoolean actionHandled = new AtomicBoolean();
-                JPanel contentPanel = createFeedbackBalloonContent(jc, notification, messageType, balloonRef, actionHandled);
+                JPanel contentPanel = createFeedbackBalloonContent(jc, notification, messageType, balloonRef, actionHandled, isWaitingPrompt);
                 long fadeoutTime = (notification.getType() == NotificationType.ERROR || hasActions) ? 0L : 7000L;
                 Balloon balloon = JBPopupFactory.getInstance()
                         .createBalloonBuilder(contentPanel)
                         .setFillColor(messageType.getPopupBackground())
                         .setBorderColor(messageType.getBorderColor())
                         .setFadeoutTime(fadeoutTime)
-                        .setHideOnClickOutside(!hasActions)
-                        .setHideOnKeyOutside(!hasActions)
-                        .setCloseButtonEnabled(true)
+                        .setHideOnClickOutside(!isWaitingPrompt)
+                        .setHideOnKeyOutside(!isWaitingPrompt)
+                        .setCloseButtonEnabled(!isWaitingPrompt)
                         .setDisposable(balloonDisposable)
                         .createBalloon();
                 balloonRef[0] = balloon;
-                if (hasActions) {
-                    Disposable closeOrDisposeExpiry = () -> {
-                        // Only explicit close or Settings disposal of an unhandled actionable prompt
-                        // cancels the waiting installer task; ordinary non-actionable notifications stay in history.
-                        if (!actionHandled.get() && !notification.isExpired()) {
-                            notification.expire();
-                        }
-                    };
-                    Disposer.register(balloonDisposable, closeOrDisposeExpiry);
-                    balloon.addListener(new JBPopupListener() {
-                        @Override
-                        public void onClosed(@NotNull LightweightWindowEvent event) {
-                            Disposer.dispose(closeOrDisposeExpiry);
-                        }
-                    });
-                }
                 if (!notification.isExpired()) {
                     notification.whenExpired(() -> {
                         Runnable hideBalloon = () -> {
@@ -602,7 +583,8 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
                                                          @NotNull Notification notification,
                                                          @NotNull MessageType messageType,
                                                          @NotNull Balloon[] balloonRef,
-                                                         @NotNull AtomicBoolean actionHandled) {
+                                                         @NotNull AtomicBoolean actionHandled,
+                                                         boolean isWaitingPrompt) {
         Color background = messageType.getPopupBackground();
         JPanel root = new JPanel(new BorderLayout(JBUI.scale(8), 0));
         root.setBackground(background);
@@ -683,6 +665,31 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
         }
 
         root.add(body, BorderLayout.CENTER);
+        if (isWaitingPrompt) {
+            JButton closeButton = new JButton(AllIcons.Actions.Close);
+            closeButton.setRolloverIcon(AllIcons.Actions.CloseHovered);
+            closeButton.setBorderPainted(false);
+            closeButton.setContentAreaFilled(false);
+            closeButton.setFocusPainted(false);
+            closeButton.setOpaque(false);
+            closeButton.setMargin(JBUI.emptyInsets());
+            closeButton.setBorder(JBUI.Borders.empty(2));
+            closeButton.setToolTipText("Close");
+            closeButton.getAccessibleContext().setAccessibleName("Close");
+            closeButton.addActionListener(actionEvent -> {
+                if (!actionHandled.get() && !notification.isExpired()) {
+                    notification.expire();
+                }
+                Balloon balloon = balloonRef[0];
+                if (balloon != null && !balloon.isDisposed()) {
+                    balloon.hide(true);
+                }
+            });
+            JPanel closeWrapper = new JPanel(new BorderLayout());
+            closeWrapper.setOpaque(false);
+            closeWrapper.add(closeButton, BorderLayout.NORTH);
+            root.add(closeWrapper, BorderLayout.EAST);
+        }
         return root;
     }
 

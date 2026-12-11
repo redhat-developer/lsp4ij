@@ -13,6 +13,8 @@ package com.redhat.devtools.lsp4ij.installation;
 import com.intellij.notification.Notification;
 import com.intellij.notification.NotificationType;
 import com.intellij.notification.Notifications;
+import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.progress.Task;
@@ -151,7 +153,7 @@ public abstract class ServerInstallerBase implements ServerInstaller {
             // Server is already installed, return completed future. Not for a reinstall, nor while an installation is
             // in progress: an installation which a reset withdrew at its end may have said installed since the reset,
             // as the next one, which a reinstall started, waits for it to end
-            if (context.isUserInitiated() && shouldNotifyAlreadyInstalled()) {
+            if (context.isUserInitiated()) {
                 notifyAlreadyInstalled(context);
             }
             return INSTALLED_FUTURE;
@@ -210,7 +212,7 @@ public abstract class ServerInstallerBase implements ServerInstaller {
             if (!context.isForceInstall()) {
                 // Checking if the server is installed
                 if (checkServerInstalled(indicator)) {
-                    if (context.isUserInitiated() && shouldNotifyAlreadyInstalled()) {
+                    if (context.isUserInitiated()) {
                         notifyAlreadyInstalled(context);
                     }
                     markAsInstalled(context, installFuture);
@@ -241,7 +243,7 @@ public abstract class ServerInstallerBase implements ServerInstaller {
     private void runInBackground(@NotNull ServerInstallationContext context,
                                  @NotNull CompletableFuture<ServerInstallationStatus> installFuture,
                                  @NotNull InstallationPart part) {
-        ProgressManager.getInstance().run(new Task.Backgroundable(getProject(), getInstallationTaskTitle(), canBeCancelled()) {
+        Runnable startTask = () -> ProgressManager.getInstance().run(new Task.Backgroundable(getProject(), getInstallationTaskTitle(), canBeCancelled()) {
             @Override
             public void run(@NotNull ProgressIndicator taskIndicator) {
                 var task = new RunningTask(installFuture, taskIndicator, Thread.currentThread(), new CompletableFuture<>());
@@ -307,6 +309,13 @@ public abstract class ServerInstallerBase implements ServerInstaller {
                 }
             }
         });
+        var app = ApplicationManager.getApplication();
+        if (!app.isDispatchThread()
+                && (!app.isHeadlessEnvironment() || Boolean.getBoolean("intellij.progress.task.ignoreHeadless"))) {
+            app.invokeLater(startTask, ModalityState.any());
+        } else {
+            startTask.run();
+        }
     }
 
     /**
@@ -502,29 +511,12 @@ public abstract class ServerInstallerBase implements ServerInstaller {
             // A reset came at its end: the next installation says whether the server is installed
             return;
         }
-        ServerInstallationStatus finalStatus = getFinalInstallationStatus();
-        updateStatus(finalStatus);
-        if (finalStatus == ServerInstallationStatus.INSTALLED) {
-            var afterCode = getAfterCode(context);
-            if (afterCode != null) {
-                afterCode.run();
-            }
+        updateStatus(ServerInstallationStatus.INSTALLED);
+        var afterCode = getAfterCode(context);
+        if (afterCode != null) {
+            afterCode.run();
         }
         installFuture.complete(status);
-    }
-
-    /**
-     * Returns the status to record when an installation flow finishes normally.
-     */
-    protected @NotNull ServerInstallationStatus getFinalInstallationStatus() {
-        return ServerInstallationStatus.INSTALLED;
-    }
-
-    /**
-     * Returns whether an explicit user check should report that the server is already installed.
-     */
-    protected boolean shouldNotifyAlreadyInstalled() {
-        return true;
     }
 
     /**
