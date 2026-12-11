@@ -147,8 +147,10 @@ public final class DebugSessionPanel {
     public DebugSessionPanel(@NotNull FormBuilder builder, @NotNull Mode mode, @NotNull Project project) {
         this.project = project;
         this.mode = mode;
-        // In a run configuration, what follows the cards follows the shown one, rather than the highest one
-        parametersCardLayout = mode == Mode.REFER ? new ShownCardLayout() : new CardLayout();
+        // As high as the shown card, rather than as the highest one: in a run configuration, what follows the cards
+        // follows the shown one, and the Configuration tab of a debug adapter scrolls only when the shown one doesn't
+        // fit (#2561)
+        parametersCardLayout = new ShownCardLayout();
         parametersCards = new JPanel(parametersCardLayout);
 
         // A relative working directory is relative to the project's directory
@@ -252,10 +254,16 @@ public final class DebugSessionPanel {
     }
 
     @NotNull
-    private static FormBuilder addCard(@NotNull JPanel cards, @NotNull DebugMode debugMode) {
+    private FormBuilder addCard(@NotNull JPanel cards, @NotNull DebugMode debugMode) {
         FormBuilder builder = FormBuilder.createFormBuilder();
         var cardPanel = new BorderLayoutPanel();
-        cardPanel.addToTop(builder.getPanel());
+        if (mode == Mode.REFER) {
+            cardPanel.addToTop(builder.getPanel());
+        } else {
+            // The JSON editor of the DAP parameters takes the rest of the Configuration tab of a debug adapter, and
+            // scrolls itself, rather than being as high as its text and cut off at the bottom of the tab (#2561)
+            cardPanel.addToCenter(builder.getPanel());
+        }
         cards.add(cardPanel, debugMode.name());
         return builder;
     }
@@ -575,7 +583,7 @@ public final class DebugSessionPanel {
 
     private void showCard(@NotNull DebugMode debugMode) {
         parametersCardLayout.show(parametersCards, debugMode.name());
-        // The height of the cards of a run configuration follows the shown one
+        // The height of the cards follows the shown one
         parametersCards.revalidate();
         parametersCards.repaint();
     }
@@ -728,9 +736,10 @@ public final class DebugSessionPanel {
     }
 
     /**
-     * The layout of the cards of a run configuration, as high as the shown card, rather than as the highest one, the
-     * attach card, so that the trace follows the card of a launch too, without a gap. It is as wide as the widest one,
-     * so that the page doesn't change its width when the debug mode changes.
+     * The layout of the cards, as high as the shown card, rather than as the highest one, the attach card: in a run
+     * configuration, so that the trace follows the card of a launch too, without a gap, and in the Configuration tab of
+     * a debug adapter, so that the tab scrolls only when the card of the debug mode doesn't fit in it (#2561). It is as
+     * wide as the widest one, so that the page doesn't change its width when the debug mode changes.
      */
     private static final class ShownCardLayout extends CardLayout {
 
