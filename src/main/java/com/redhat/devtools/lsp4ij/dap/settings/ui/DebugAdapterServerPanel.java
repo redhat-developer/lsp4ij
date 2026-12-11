@@ -41,6 +41,7 @@ import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.settings.ServerTrace;
 import com.redhat.devtools.lsp4ij.settings.ui.CommandLineWidget;
 import com.redhat.devtools.lsp4ij.settings.ui.InstallerPanel;
+import com.redhat.devtools.lsp4ij.settings.ui.JsonTextField;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
@@ -646,6 +647,15 @@ public class DebugAdapterServerPanel implements Disposable {
 
     public ComboBox<ServerTrace> getServerTraceComboBox() {
         return serverTraceComboBox;
+    }
+
+    /**
+     * Returns the editor of the installer, which Compare with template edits as the user does (#2604).
+     *
+     * @return the editor of the installer, or null for a debug adapter of a plugin, which has no installer tab.
+     */
+    public @Nullable JsonTextField getInstallerConfigurationWidget() {
+        return installerPanel != null ? installerPanel.getInstallerConfigurationWidget() : null;
     }
 
     public @Nullable String getInstallerConfiguration() {

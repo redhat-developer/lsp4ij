@@ -505,6 +505,28 @@ settings which a run configuration has of its own (see [Settings of its own](#se
   debug adapter in it, as its own setting (see [Attach](#attach)), until debug adapters get a transport of their own
   ([#2563](https://github.com/redhat-developer/lsp4ij/issues/2563)).
 
+### Compare with template
+
+A user-defined debug adapter created from a [template](#templates) copies the values of the template once: a later
+LSP4IJ can improve the template, and the debug adapter keeps its copy. `Compare with template`, above the tabs of its
+page, shows its values against those which the template has in this LSP4IJ, in the diff viewer of the IDE, for each of
+these parts which differs, one after the other, in the order of the tabs:
+
+- the mappings,
+- each debug configuration, by the name of its file in the template, as `launch.json`,
+- the installer.
+
+The template is on the left, read only, and the page on the right. Take over what you want into the installer with the
+arrows of the diff viewer, or edit it there, and the `Installer` tab has it, which `Apply` saves, as any change of the
+page, and `Cancel` drops. Nothing changes otherwise. The mappings and the debug configurations are shown read only: the
+`Mappings` tab changes the mappings, and the `Configuration` tab doesn't keep changes of the debug configurations. The
+command and the environment variables, which have your own paths, aren't compared. A debug adapter which has the values
+of its template says so in a message.
+
+It works for debug adapters created by an earlier LSP4IJ too, once they know their template (see
+[Templates](#templates)). The link is disabled, with a tooltip which says why, for a debug adapter whose template this
+LSP4IJ doesn't have, and the page of a debug adapter created without a template doesn't have it.
+
 ### Server tab
 
 The `Server` tab specifies how the DAP server starts:
@@ -1242,6 +1264,9 @@ A DAP server which an LSP4IJ before 0.31.0 created from a template didn't store 
 has, if that is exactly the id of a template of LSP4IJ, as `python-debugpy`, or the id which the installer of that
 template had before LSP4IJ 0.30.3: `debugpy` for `python-debugpy`, `vscode-js-debug-installer` for `vscode-js-debug`,
 `erlang-edb-installer` for `erlang-edb` and `perl-dap-installer` for `perl-dap`.
+
+[Compare with template](#compare-with-template), in the settings of a DAP server created from a template, shows what
+differs from the template which this LSP4IJ has.
 
 ### Template descriptor
 

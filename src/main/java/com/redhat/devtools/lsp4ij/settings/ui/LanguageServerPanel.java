@@ -929,6 +929,43 @@ public class LanguageServerPanel implements Disposable {
         }
     }
 
+    /**
+     * Returns the editor of the configuration of all projects, which Compare with template edits as the user does
+     * (#2604).
+     *
+     * @return the editor of the configuration, or null if the panel doesn't show it.
+     */
+    public @Nullable JsonTextField getConfigurationWidget() {
+        return configurationWidget;
+    }
+
+    /**
+     * Returns the editor of the initialization options, which Compare with template edits as the user does (#2604).
+     *
+     * @return the editor of the initialization options, or null if the panel doesn't show it.
+     */
+    public @Nullable JsonTextField getInitializationOptionsWidget() {
+        return initializationOptionsWidget;
+    }
+
+    /**
+     * Returns the editor of the client configuration, which Compare with template edits as the user does (#2604).
+     *
+     * @return the editor of the client configuration, or null if the panel doesn't show it.
+     */
+    public @Nullable JsonTextField getClientConfigurationWidget() {
+        return clientConfigurationWidget;
+    }
+
+    /**
+     * Returns the editor of the installer, which Compare with template edits as the user does (#2604).
+     *
+     * @return the editor of the installer, or null if the panel doesn't show it.
+     */
+    public @Nullable JsonTextField getInstallerConfigurationWidget() {
+        return installerPanel != null ? installerPanel.getInstallerConfigurationWidget() : null;
+    }
+
     public @Nullable String getInitializationOptionsContent() {
         return initializationOptionsWidget != null ? initializationOptionsWidget.getText() : null;
     }
