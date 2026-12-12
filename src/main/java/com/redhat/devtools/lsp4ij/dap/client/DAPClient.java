@@ -3379,6 +3379,32 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
     }
 
     /**
+     * Returns true if the debug adapter supports the 'cancel' request, with which a request that it has not answered
+     * yet is cancelled, and false otherwise.
+     *
+     * @return true if the debug adapter supports the 'cancel' request and false otherwise.
+     */
+    public boolean isSupportsCancelRequest() {
+        return Boolean.TRUE.equals(getCapabilities().getSupportsCancelRequest());
+    }
+
+    /**
+     * Returns the clients of the tree of DAP sessions of this client ('startDebugging') which have no child session:
+     * this client if it has none, and else the leaves of its child sessions. A debug adapter which starts child
+     * sessions, as vscode-js-debug does for each JavaScript target, debugs the program in them, not in the session which
+     * started them. Child sessions which sent 'terminated' are no longer in the tree.
+     *
+     * @return the clients of this tree of DAP sessions which have no child session.
+     */
+    public @NotNull List<DAPClient> getLeafClients() {
+        List<DAPClient> children = List.copyOf(childrenClient);
+        if (children.isEmpty()) {
+            return List.of(this);
+        }
+        return children.stream().flatMap(child -> child.getLeafClients().stream()).toList();
+    }
+
+    /**
      * Returns true if the debug adapter supports the 'stepInTargets' request and false otherwise.
      *
      * @return true if the debug adapter supports the 'stepInTargets' request and false otherwise.
