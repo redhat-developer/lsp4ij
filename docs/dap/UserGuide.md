@@ -229,6 +229,11 @@ the settings, which has the same settings as their copy, and the run configurati
 keep their copy: the log of the IDE says why, and the notification is then a warning. `Open Settings` opens the
 settings. There is no notification when every converted run configuration kept its debug adapter.
 
+`Debug` from a file, for a file without a saved run configuration, chooses a debug adapter which the conversion
+created, with the command of a run configuration of one project, only when no other debug adapter matches the file,
+also after a restart and once you edit it in the settings; a run configuration which uses it still does. One which
+`Move them to a debug adapter of the settings` creates is chosen as any other.
+
 These run configurations are left as they are, with their [settings of their own](#settings-of-its-own):
 
 - one stored in a shared file (`Store as project file`, in `.run` or `.idea/runConfigurations`): the id of a

@@ -657,8 +657,10 @@ public final class DAPRunConfigurationMigration {
      *                      debug adapter which it is converted from is the one which the editor shows
      *                      ({@link #findConvertedDebugAdapter}), and a debug adapter which it creates isn't added to
      *                      the settings, which the editor does once the run configuration is applied
-     *                      ({@link Conversion#addCreatedDebugAdapter()}). An equal one which such a conversion of
-     *                      another run configuration created is used too ({@link Conversion#hold()}).
+     *                      ({@link Conversion#addCreatedDebugAdapter()}), nor marked as created by the migration
+     *                      ({@link UserDefinedDebugAdapterServerDefinition#isCreatedByMigration()}). An equal one which
+     *                      such a conversion of another run configuration created is used too
+     *                      ({@link Conversion#hold()}).
      * @return the debug adapter which the run configuration refers to, or null if it is left as it is: it has no own
      * values, or it refers to a debug adapter of a plugin, or without a debug adapter, it has no command of its own.
      */
@@ -717,6 +719,10 @@ public final class DAPRunConfigurationMigration {
                 target = userDefined != null
                         ? createCopy(userDefined, values, name)
                         : createFrom(configuration, values, name);
+                // One which the migration creates, without the user, has the command of a run configuration of this
+                // project: Debug from a file chooses it only for a file which no other debug adapter matches (#2610).
+                // One which the user asks for in the editor is theirs, as one which New… creates
+                target.setCreatedByMigration(!requested);
                 created = true;
                 if (!requested) {
                     // Before the run configuration refers to it, and so that the next run configuration which the

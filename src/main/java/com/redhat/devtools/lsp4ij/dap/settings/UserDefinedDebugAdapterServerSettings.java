@@ -180,6 +180,7 @@ public class UserDefinedDebugAdapterServerSettings implements PersistentStateCom
         private String installerConfiguration;
 
         private String templateId;
+        private boolean createdByMigration;
 
         public String getServerId() {
             return debugAdapterServerId;
@@ -326,6 +327,22 @@ public class UserDefinedDebugAdapterServerSettings implements PersistentStateCom
 
         public void setTemplateId(String templateId) {
             this.templateId = templateId;
+        }
+
+        /**
+         * Returns true if the migration of the DAP run configurations of an earlier LSP4IJ created this debug adapter
+         * (#2556): Debug from a file then chooses it only for a file which no other debug adapter matches (#2610).
+         *
+         * @return true if the migration of the DAP run configurations created this debug adapter.
+         */
+        @ApiStatus.Internal
+        public boolean isCreatedByMigration() {
+            return createdByMigration;
+        }
+
+        @ApiStatus.Internal
+        public void setCreatedByMigration(boolean createdByMigration) {
+            this.createdByMigration = createdByMigration;
         }
     }
 

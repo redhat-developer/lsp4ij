@@ -229,6 +229,10 @@ public class DAPRunConfigurationMigrationTest extends BasePlatformTestCase {
         assertNotNull("the settings store the copy", stored);
         assertEquals(OTHER_COMMAND, stored.getCommandLine());
         assertEquals(List.of(languageMapping(), fileTypeMapping(), patternMapping()), stored.getMappings());
+        // Which Debug from a file chooses only for a file which no other debug adapter matches (#2610)
+        assertTrue(copy.isCreatedByMigration());
+        assertTrue("the settings store that the migration created it", stored.isCreatedByMigration());
+        assertFalse(server.isCreatedByMigration());
         // Its debug adapter stays as it was
         assertEquals(COMMAND, server.getCommandLine());
     }
@@ -304,6 +308,10 @@ public class DAPRunConfigurationMigrationTest extends BasePlatformTestCase {
 
         var debugAdapter = assertOneCreated(created, SERVER_NAME + " (2)", "main.txt");
         assertEquals(debugAdapter.getId(), configuration.getServerId());
+        // Which Debug from a file chooses only for a file which no other debug adapter matches (#2610)
+        assertTrue(debugAdapter.isCreatedByMigration());
+        assertTrue(UserDefinedDebugAdapterServerSettings.getInstance().getSettings(debugAdapter.getId())
+                .isCreatedByMigration());
         assertEquals(COMMAND, debugAdapter.getCommandLine());
         assertEquals(URL, debugAdapter.getUrl());
         assertNull("not its own installer, which a run without a debug adapter never ran",
@@ -843,6 +851,10 @@ public class DAPRunConfigurationMigrationTest extends BasePlatformTestCase {
         assertInstanceOf(copy, UserDefinedDebugAdapterServerDefinition.class);
         assertEquals(SERVER_NAME + " (index.js)", copy.getDisplayName());
         assertEquals(OTHER_COMMAND, ((UserDefinedDebugAdapterServerDefinition) copy).getCommandLine());
+        // The user asked for it: Debug from a file chooses it as any other, as one which New… creates (#2610)
+        assertFalse(((UserDefinedDebugAdapterServerDefinition) copy).isCreatedByMigration());
+        assertFalse(UserDefinedDebugAdapterServerSettings.getInstance().getSettings(copy.getId())
+                .isCreatedByMigration());
         assertEquals(SERVER_NAME + " (index.js)", selectedDebugAdapter(editor));
         assertEquals(EnumSet.noneOf(DebugAdapterField.class), configuration.getOwnDebugAdapterFields());
         assertEquals(Set.of("referenceFormat", "serverId", "lastKnownServerName", "file", "launchConfigurationId",
@@ -909,6 +921,8 @@ public class DAPRunConfigurationMigrationTest extends BasePlatformTestCase {
         var created = DebugAdapterManager.getInstance().getDebugAdapterServerById(configuration.getServerId());
         assertInstanceOf(created, UserDefinedDebugAdapterServerDefinition.class);
         assertEquals("main.py", created.getDisplayName());
+        // The user asked for it: Debug from a file chooses it as any other (#2610)
+        assertFalse(((UserDefinedDebugAdapterServerDefinition) created).isCreatedByMigration());
         assertEquals("python -m debugpy.adapter", ((UserDefinedDebugAdapterServerDefinition) created).getCommandLine());
         assertEquals("Python file",
                 ((UserDefinedDebugAdapterServerDefinition) created).getLaunchConfigurations().get(0).getName());

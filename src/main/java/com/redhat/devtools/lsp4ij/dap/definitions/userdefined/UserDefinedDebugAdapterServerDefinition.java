@@ -24,6 +24,7 @@ import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerManager
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import com.redhat.devtools.lsp4ij.server.definition.ServerMapping;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -86,6 +87,11 @@ public class UserDefinedDebugAdapterServerDefinition extends DebugAdapterServerD
 
     // The id of the template which the debug adapter was created from, which is the same on every machine (#2604)
     private @Nullable String templateId;
+
+    // Set by the migration of the DAP run configurations for the debug adapters which it creates, and kept by the
+    // settings, where editing the debug adapter doesn't change it: Debug from a file chooses such a debug adapter, made
+    // from the run configuration of one project, only for a file which no other debug adapter matches (#2610)
+    private boolean createdByMigration;
 
     /**
      * Creates a user-defined debug adapter server definition.
@@ -402,6 +408,24 @@ public class UserDefinedDebugAdapterServerDefinition extends DebugAdapterServerD
             }
         }
         return serverInstallerDescriptor;
+    }
+
+    /**
+     * Returns true if the migration of the DAP run configurations of an earlier LSP4IJ created this debug adapter
+     * (#2556). Debug from a file, which chooses the debug adapter of a file without a run configuration which names
+     * one, chooses it only for a file which no other debug adapter matches (#2610). A run configuration which refers
+     * to it by its id uses it as any other.
+     *
+     * @return true if the migration of the DAP run configurations created this debug adapter.
+     */
+    @ApiStatus.Internal
+    public boolean isCreatedByMigration() {
+        return createdByMigration;
+    }
+
+    @ApiStatus.Internal
+    public void setCreatedByMigration(boolean createdByMigration) {
+        this.createdByMigration = createdByMigration;
     }
 
 }
