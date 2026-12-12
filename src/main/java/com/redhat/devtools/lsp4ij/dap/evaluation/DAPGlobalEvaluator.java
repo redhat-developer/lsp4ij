@@ -62,7 +62,9 @@ import java.util.function.Supplier;
  *     <li>the timeout, if the debug adapter has not answered by then: whether the expression ran, and its result, are
  *     then unknown;</li>
  *     <li>the end of the debug session;</li>
- *     <li>IntelliJ saying that its callback is obsolete, as when the Evaluate dialog is closed.</li>
+ *     <li>its callback saying that it is obsolete, for a callback which implements {@link Obsolescent}, as
+ *     {@link DAPDebuggerEvaluator} checks it too. The callback of the Evaluate dialog doesn't implement it in IntelliJ
+ *     2025.3: closing the dialog doesn't end the evaluation, which ends with one of the others.</li>
  * </ul>
  * An answer which comes after that is dropped. When the evaluation ends without its answer, the 'evaluate' request is
  * cancelled with the 'cancel' request, if the debug adapter supports it: that is a request to stop evaluating, which the
