@@ -3389,19 +3389,26 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
     }
 
     /**
-     * Returns the clients of the tree of DAP sessions of this client ('startDebugging') which have no child session:
-     * this client if it has none, and else the leaves of its child sessions. A debug adapter which starts child
-     * sessions, as vscode-js-debug does for each JavaScript target, debugs the program in them, not in the session which
-     * started them. Child sessions which sent 'terminated' are no longer in the tree.
+     * Returns the clients of the tree of DAP sessions of this client ('startDebugging') which have not sent
+     * 'terminated' and have no such session below them: the live leaves of its live child sessions, and else this
+     * client, unless it has sent 'terminated'. A debug adapter which starts child sessions, as vscode-js-debug does for
+     * each JavaScript target, debugs the program in them, not in the session which started them. A session which sent
+     * 'terminated' is never returned, but a live session below it is, as {@link #hasLiveSession()} counts it.
      *
-     * @return the clients of this tree of DAP sessions which have no child session.
+     * @return the live clients of this tree of DAP sessions which have no live session below them.
      */
     public @NotNull List<DAPClient> getLeafClients() {
-        List<DAPClient> children = List.copyOf(childrenClient);
-        if (children.isEmpty()) {
-            return List.of(this);
+        List<DAPClient> leaves = new ArrayList<>();
+        // A terminated child may still have live children of its own
+        for (List<DAPClient> children : List.of(childrenClient, terminatedChildren)) {
+            for (DAPClient child : children) {
+                leaves.addAll(child.getLeafClients());
+            }
         }
-        return children.stream().flatMap(child -> child.getLeafClients().stream()).toList();
+        if (leaves.isEmpty() && !terminatedReceived) {
+            leaves.add(this);
+        }
+        return leaves;
     }
 
     /**

@@ -18,12 +18,16 @@ import com.intellij.testFramework.HeavyPlatformTestCase;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.xdebugger.XDebugSession;
 import com.intellij.xdebugger.XDebuggerManager;
+import com.intellij.xdebugger.evaluation.XDebuggerEvaluator;
+import com.intellij.xdebugger.frame.XValue;
 import com.redhat.devtools.lsp4ij.dap.DAPDebugProcess;
 import com.redhat.devtools.lsp4ij.dap.DebugMode;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfiguration;
 import org.eclipse.lsp4j.debug.Capabilities;
 import org.eclipse.lsp4j.debug.ConfigurationDoneArguments;
 import org.eclipse.lsp4j.debug.DisconnectArguments;
+import org.eclipse.lsp4j.debug.EvaluateArguments;
+import org.eclipse.lsp4j.debug.EvaluateResponse;
 import org.eclipse.lsp4j.debug.InitializeRequestArguments;
 import org.eclipse.lsp4j.debug.StartDebuggingRequestArguments;
 import org.eclipse.lsp4j.debug.StartDebuggingRequestArgumentsType;
@@ -113,6 +117,38 @@ public class DAPSessionTreeTest extends HeavyPlatformTestCase {
         assertTheDebugSessionKeepsRunning(child, root);
 
         grandchild.terminated();
+        waitForTheDebugSessionToStop();
+    }
+
+    public void testAGlobalEvaluationGoesToALiveSessionBelowATerminatedChild() throws Exception {
+        var root = debug();
+        var child = startChildSession(root);
+        var grandchild = startChildSession(child);
+
+        // As when the session of a process ends while the session of its worker goes on
+        child.terminated();
+        assertTheDebugSessionKeepsRunning(child);
+
+        // The program runs: there is no stack frame, so the evaluation is global
+        var evaluator = getDebugProcess().getEvaluator();
+        assertNotNull(evaluator);
+        evaluator.evaluate("1 + 1", new XDebuggerEvaluator.XEvaluationCallback() {
+            @Override
+            public void evaluated(@NotNull XValue result) {
+            }
+
+            @Override
+            public void errorOccurred(@NotNull String errorMessage) {
+                fail("the global evaluation is sent, not refused: " + errorMessage);
+            }
+        }, null);
+        PlatformTestUtil.waitWithEventsDispatching("the grandchild session gets the evaluation",
+                grandchild.evaluated::isDone, BOUND_SECONDS);
+        assertFalse("the root session doesn't get it", root.evaluated.isDone());
+        assertFalse("the terminated child session doesn't get it", child.evaluated.isDone());
+
+        grandchild.terminated();
+        root.terminated();
         waitForTheDebugSessionToStop();
     }
 
@@ -294,6 +330,8 @@ public class DAPSessionTreeTest extends HeavyPlatformTestCase {
         // Done once the client has closed the connection
         private final Future<Void> listening;
         private final CompletableFuture<Void> configured = new CompletableFuture<>();
+        // Done with its expression once the client has sent this session an 'evaluate' request
+        private final CompletableFuture<String> evaluated = new CompletableFuture<>();
         private volatile boolean dropConnectionOnDisconnect;
 
         Session(@NotNull Socket socket, @NotNull ExecutorService executor) throws IOException {
@@ -356,6 +394,14 @@ public class DAPSessionTreeTest extends HeavyPlatformTestCase {
         @Override
         public CompletableFuture<Void> configurationDone(ConfigurationDoneArguments args) {
             return CompletableFuture.completedFuture(null).thenRun(() -> configured.complete(null));
+        }
+
+        @Override
+        public CompletableFuture<EvaluateResponse> evaluate(EvaluateArguments args) {
+            evaluated.complete(args.getExpression());
+            var response = new EvaluateResponse();
+            response.setResult("2");
+            return CompletableFuture.completedFuture(response);
         }
 
         @Override

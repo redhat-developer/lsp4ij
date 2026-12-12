@@ -126,9 +126,9 @@ public class DAPGlobalEvaluator extends XDebuggerEvaluator {
     }
 
     /**
-     * Returns the DAP session of the given tree of DAP sessions to evaluate in: its only connected session without a
-     * child session ({@link DAPClient#getLeafClients()}). Without one, or with several, which one the user means is
-     * unknown, and the evaluation is not sent.
+     * Returns the DAP session of the given tree of DAP sessions to evaluate in: its only connected live session without
+     * a live session below it ({@link DAPClient#getLeafClients()}). Without one, or with several, which one the user
+     * means is unknown, and the evaluation is not sent.
      *
      * @param root the client of the DAP session which the debug session started, or null while there is none.
      * @return the DAP session to evaluate in, or the error which says why there is none.
