@@ -800,6 +800,17 @@ Evaluate expression is available by consuming the [Evaluate request](https://mic
 
 ![Evaluate expression](./images/DAP_debugging_evaluate.png)
 
+### While the program runs
+
+While the program runs, there is no stack frame to evaluate in. `Evaluate Expression` (`Alt+F8`, or `Run | Debugging Actions | Evaluate Expression...`) is then still available, and sends an [Evaluate request](https://microsoft.github.io/debug-adapter-protocol//specification.html#Requests_Evaluate) without `frameId`, with the context `repl`: as DAP says, the expression is then evaluated in the global scope.
+
+* It is only sent when you evaluate: the program is neither paused nor resumed for it, hovering over code doesn't evaluate while the program runs, and an evaluation is never repeated, as an expression may change the program.
+* Whether the debug adapter evaluates while the program runs is up to it, and DAP has no capability which says so. vscode-js-debug evaluates in the JavaScript context of the program, debugpy in a namespace of its own, and lldb-dap refuses while the program runs. The result, or the error of the debug adapter, shows in the dialog, as for an evaluation in a stack frame. Pause the program, or stop at a breakpoint, to evaluate in a stack frame.
+* A result with children can be expanded until the program stops or resumes, as the debug adapter's references are valid until then. It can't be set, as it belongs to no stack frame.
+* When the debug adapter doesn't answer within 30 seconds, the dialog says so: whether the expression ran, and its result, are unknown. The evaluation also ends when the debug session ends, or when the dialog is closed. A debug adapter which supports the `cancel` request is then asked to stop evaluating, which it may not do; an answer which comes later is dropped.
+* When the program is suspended, the selected stack frame evaluates, with its `frameId`, as before: a suspended session without a selected frame offers no `Evaluate Expression`, and a failed evaluation in a frame is never sent again without it.
+* A debug adapter which starts child sessions (`startDebugging`), as vscode-js-debug does for each JavaScript target, evaluates in its only child session without children of its own. With several, which one you mean is unknown: pause the program in the one to evaluate in.
+
 ### Completion
 
 If debug adapter [supports the `completions` request](https://microsoft.github.io/debug-adapter-protocol//specification.html#Types_Capabilities),
