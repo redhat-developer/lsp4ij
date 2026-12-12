@@ -10,6 +10,9 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.installation;
 
+import com.intellij.notification.Notification;
+import com.intellij.notification.NotificationType;
+import com.intellij.notification.Notifications;
 import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.progress.Task;
@@ -17,6 +20,7 @@ import com.intellij.openapi.progress.util.ProgressIndicatorUtils;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Disposer;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
+import com.redhat.devtools.lsp4ij.ServerMessageHandler;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
 import com.redhat.devtools.lsp4ij.internal.CancellationSupport;
 import org.jetbrains.annotations.ApiStatus;
@@ -106,6 +110,8 @@ public abstract class ServerInstallerBase implements ServerInstaller {
      */
     private volatile boolean runFailed;
 
+    private volatile @Nullable ServerInstallationContext activeInstallationContext;
+
     private final List<ConsoleProvider> consoleProviders;
 
     public ServerInstallerBase() {
@@ -145,6 +151,9 @@ public abstract class ServerInstallerBase implements ServerInstaller {
             // Server is already installed, return completed future. Not for a reinstall, nor while an installation is
             // in progress: an installation which a reset withdrew at its end may have said installed since the reset,
             // as the next one, which a reinstall started, waits for it to end
+            if (context.isUserInitiated()) {
+                notifyAlreadyInstalled(context);
+            }
             return INSTALLED_FUTURE;
         }
         // Which gets the installation, or sets a new one, under the monitor of this installer, before its task: an
@@ -190,7 +199,7 @@ public abstract class ServerInstallerBase implements ServerInstaller {
         }
         // Without the monitor of this installer, which the task takes at its start and at its end, as the one before it
         // which it may wait for does: the thread which starts a task can run it, or wait for its end, as in the tests
-        runInBackground(installFuture, indicator -> {
+        runInBackground(context, installFuture, indicator -> {
             if (status == ServerInstallationStatus.NOT_INSTALLED) {
                 progressCheckingServerInstalled(indicator);
                 updateStatus(ServerInstallationStatus.CHECKING_INSTALLED);
@@ -201,6 +210,9 @@ public abstract class ServerInstallerBase implements ServerInstaller {
             if (!context.isForceInstall()) {
                 // Checking if the server is installed
                 if (checkServerInstalled(indicator)) {
+                    if (context.isUserInitiated()) {
+                        notifyAlreadyInstalled(context);
+                    }
                     markAsInstalled(context, installFuture);
                     return;
                 }
@@ -226,7 +238,8 @@ public abstract class ServerInstallerBase implements ServerInstaller {
      * Runs the given part of the installation in a background task, with a progress bar in the status bar, and ends
      * the given installation as the part fails or is cancelled.
      */
-    private void runInBackground(@NotNull CompletableFuture<ServerInstallationStatus> installFuture,
+    private void runInBackground(@NotNull ServerInstallationContext context,
+                                 @NotNull CompletableFuture<ServerInstallationStatus> installFuture,
                                  @NotNull InstallationPart part) {
         ProgressManager.getInstance().run(new Task.Backgroundable(getProject(), getInstallationTaskTitle(), canBeCancelled()) {
             @Override
@@ -248,6 +261,7 @@ public abstract class ServerInstallerBase implements ServerInstaller {
                 }
                 try {
                     waitForTheEndOf(others, taskIndicator);
+                    activeInstallationContext = context;
                     var indicator = new PrintableProgressIndicator(taskIndicator) {
                         @Override
                         protected void printProgress(@NotNull String progressMessage) {
@@ -283,6 +297,9 @@ public abstract class ServerInstallerBase implements ServerInstaller {
                     }
                     installFuture.completeExceptionally(e);
                 } finally {
+                    if (activeInstallationContext == context) {
+                        activeInstallationContext = null;
+                    }
                     synchronized (ServerInstallerBase.this) {
                         runningTasks.remove(task);
                     }
@@ -435,7 +452,7 @@ public abstract class ServerInstallerBase implements ServerInstaller {
             }
             if (installNow) {
                 // Unless a reset came since the answer, see runInBackground
-                runInBackground(installFuture, indicator -> installServer(context, installFuture, indicator));
+                runInBackground(context, installFuture, indicator -> installServer(context, installFuture, indicator));
             } else if (notInstalled != null) {
                 installFuture.completeExceptionally(notInstalled);
                 if (declined == notInstalled) {
@@ -471,6 +488,10 @@ public abstract class ServerInstallerBase implements ServerInstaller {
         }
     }
 
+    protected @Nullable ServerInstallationContext getActiveInstallationContext() {
+        return activeInstallationContext;
+    }
+
     protected void updateStatus(@NotNull ServerInstallationStatus status) {
         this.status = status;
     }
@@ -487,6 +508,33 @@ public abstract class ServerInstallerBase implements ServerInstaller {
             afterCode.run();
         }
         installFuture.complete(status);
+    }
+
+    /**
+     * Returns the optional server name for installation notifications.
+     */
+    protected @Nullable String getServerName() {
+        return null;
+    }
+
+    /**
+     * Notifies the user (and any feedback listener) that an explicit check found the server already installed.
+     */
+    @ApiStatus.Internal
+    protected void notifyAlreadyInstalled(@NotNull ServerInstallationContext context) {
+        String serverName = getServerName();
+        String content = serverName != null && !serverName.isBlank()
+                ? LanguageServerBundle.message("server.installer.already.installed.message.named", serverName)
+                : LanguageServerBundle.message("server.installer.already.installed.message");
+        var notification = new Notification(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID,
+                LanguageServerBundle.message("server.installer.already.installed.title"),
+                content,
+                NotificationType.INFORMATION);
+        Notifications.Bus.notify(notification, getProject());
+        var listener = context.getNotificationListener();
+        if (listener != null) {
+            listener.accept(notification);
+        }
     }
 
     /**

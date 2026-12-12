@@ -13,7 +13,9 @@
  *******************************************************************************/
 package com.redhat.devtools.lsp4ij.server.definition.launching;
 
+import com.google.gson.JsonParseException;
 import com.google.gson.annotations.SerializedName;
+import com.intellij.openapi.diagnostic.ControlFlowException;
 import com.intellij.openapi.project.Project;
 import com.redhat.devtools.lsp4ij.JSONUtils;
 import com.redhat.devtools.lsp4ij.LSPIJUtils;
@@ -44,6 +46,8 @@ import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.CancellationException;
 
 import static com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils.createCommandLine;
 import static com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils.resolveCommandLine;
@@ -81,7 +85,10 @@ public class UserDefinedLanguageServerDefinition extends LanguageServerDefinitio
 
     private String clientConfigurationContent;
     private ClientConfigurationSettings clientConfiguration;
+    private final Object serverInstallerDescriptorLock = new Object();
     private @Nullable ServerInstallerDescriptor serverInstallerDescriptor;
+    private @Nullable String serverInstallerDescriptorError;
+    private boolean serverInstallerDescriptorLoaded;
     private String installerConfigurationContent;
     private String workspaceFolderStrategyConfiguration;
     private @NotNull UserDefinedTransport transport = UserDefinedTransport.STDIO;
@@ -453,8 +460,12 @@ public class UserDefinedLanguageServerDefinition extends LanguageServerDefinitio
     }
 
     public void setInstallerConfigurationContent(String installerConfigurationContent) {
-        this.installerConfigurationContent = installerConfigurationContent;
-        this.serverInstallerDescriptor = null;
+        synchronized (serverInstallerDescriptorLock) {
+            this.installerConfigurationContent = installerConfigurationContent;
+            this.serverInstallerDescriptor = null;
+            this.serverInstallerDescriptorError = null;
+            this.serverInstallerDescriptorLoaded = false;
+        }
     }
 
     public String getWorkspaceFolderStrategyConfiguration() {
@@ -480,14 +491,47 @@ public class UserDefinedLanguageServerDefinition extends LanguageServerDefinitio
 
     @Nullable
     public ServerInstallerDescriptor getServerInstallerDescriptor() {
-        if ((serverInstallerDescriptor == null) && (installerConfigurationContent != null) && !installerConfigurationContent.isBlank()) {
-            try {
-                serverInstallerDescriptor = ServerInstallerManager.getInstance().loadInstaller(installerConfigurationContent);
-            } catch (Exception e) {
-                // Do nothing
+        synchronized (serverInstallerDescriptorLock) {
+            if (!serverInstallerDescriptorLoaded) {
+                if ((installerConfigurationContent != null) && !installerConfigurationContent.isBlank()) {
+                    try {
+                        serverInstallerDescriptor = ServerInstallerManager.getInstance().loadInstaller(installerConfigurationContent);
+                        serverInstallerDescriptorError = null;
+                        serverInstallerDescriptorLoaded = true;
+                    } catch (RuntimeException e) {
+                        if (e instanceof ControlFlowException || e instanceof CancellationException) {
+                            throw e;
+                        }
+                        String safeError = getSafeInstallerParseErrorMessage(e);
+                        // Do not log or cache raw exception/Gson messages because they may quote raw JSON tokens or secrets.
+                        LOGGER.warn("Error while parsing JSON installer configuration for the language server '{}' ({}): {}",
+                                getId(), e.getClass().getSimpleName(), safeError);
+                        serverInstallerDescriptor = null;
+                        serverInstallerDescriptorError = safeError;
+                        serverInstallerDescriptorLoaded = true;
+                    }
+                } else {
+                    serverInstallerDescriptor = null;
+                    serverInstallerDescriptorError = null;
+                    serverInstallerDescriptorLoaded = true;
+                }
             }
+            return serverInstallerDescriptor;
         }
-        return serverInstallerDescriptor;
+    }
+
+    @Nullable
+    String getServerInstallerDescriptorError() {
+        synchronized (serverInstallerDescriptorLock) {
+            getServerInstallerDescriptor();
+            return serverInstallerDescriptorError;
+        }
+    }
+
+    private static @NotNull String getSafeInstallerParseErrorMessage(@NotNull RuntimeException e) {
+        return e instanceof JsonParseException
+                ? "The installer configuration isn't valid JSON."
+                : "The installer configuration has an invalid format or structure.";
     }
 
     @Override

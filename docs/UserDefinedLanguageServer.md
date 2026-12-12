@@ -36,7 +36,8 @@ installation, installs the language server if the check fails, and then starts i
 [When the installer runs](./Installer.md#when-the-installer-runs).
 
 You can check the installation again with the `Install if Needed` action, or reinstall the server at any time (e.g. to
-fetch the latest version) using the `Reinstall` action, in the context menu of the language server in the LSP console:
+fetch the latest version) using the `Reinstall` action, in the context menu of the language server in the LSP console
+or in `Settings | Languages & Frameworks | Language Servers (LSP4IJ)`:
 
 ![Install actions](./images/InstallActions.png)
 
@@ -515,9 +516,10 @@ The `Server` tab links the page of the template, its [`url`](./UserDefinedLangua
 
 #### Custom template
 
-The `Import template...` link, next to `Choose template...`, can be used to select a directory from
-the file system to load a custom language server template, 
-these templates can be pre-filled with server name, command, mappings and potential configuration.
+The `Import template...` link, next to `Choose template...`, or `Import...` in `Settings | Languages & Frameworks | Language Servers (LSP4IJ)`,
+can be used to select an extracted directory (containing `template.json`) from the file system to load a custom
+language server template.
+These templates can be pre-filled with server name, command, mappings and potential configuration.
 
 The selected directory contents should match the [custom template structure](#custom-template-structure).
 If the template directory contains a `README.md` file, you can open the instructions by pressing the help icon: the
@@ -530,9 +532,10 @@ Custom templates can be created by [exporting templates](#exporting-templates).
 ### Exporting templates
 
 Users can export their own language servers to a zip file, where each language server is a separate directory. 
-This can be done from the LSP console, by selecting one or more language servers and selecting the export option from the context menu.
+This can be done from `Settings | Languages & Frameworks | Language Servers (LSP4IJ)` (`Export Server` / `Export Servers` or `Export All`,
+once pending edits are applied) or from the LSP console by selecting one or more language servers and selecting the export option from the context menu.
 
-These directories can then be used as a template for a new language server by [importing a custom template](#custom-template).
+Extract the exported `.zip` archive and select an individual server directory containing `template.json` as a template for a new language server by [importing a custom template](#custom-template).
 
 The `template.json` of an exported language server has its `name`, its command as the `default` of `programArgs`, its
 working directory as `workingDir` when one is set, and its mappings. It has no `id` and no environment variables. The

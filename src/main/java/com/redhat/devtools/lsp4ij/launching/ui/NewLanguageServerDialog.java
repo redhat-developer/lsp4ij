@@ -18,6 +18,7 @@ import com.intellij.openapi.fileChooser.FileChooser;
 import com.intellij.openapi.fileChooser.FileChooserDescriptor;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.DialogWrapper;
+import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.ui.ValidationInfo;
 import com.intellij.openapi.vfs.VirtualFile;
@@ -37,6 +38,7 @@ import com.redhat.devtools.lsp4ij.server.definition.launching.TransportSupport;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
 import com.redhat.devtools.lsp4ij.settings.ui.LanguageServerPanel;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.TestOnly;
@@ -75,6 +77,7 @@ public class NewLanguageServerDialog extends DialogWrapper {
     };
     // The help button, which DialogWrapper creates for the help action on the left of the dialog
     private @Nullable JButton helpButton;
+    private @Nullable UserDefinedLanguageServerDefinition createdDefinition;
 
     public NewLanguageServerDialog(@NotNull Project project) {
         super(project);
@@ -207,7 +210,7 @@ public class NewLanguageServerDialog extends DialogWrapper {
         // Create "Import template..." hyperlink
         final var importTemplateHyperLink =  new HyperlinkLabel(LanguageServerBundle.message("new.language.server.dialog.import.template"));
         importTemplateHyperLink.addHyperlinkListener(e -> {
-            importTemplate();
+            importTemplate(importTemplateHyperLink);
         });
         templatePanel.add(importTemplateHyperLink);
         builder.addLabeledComponent(LanguageServerBundle.message("new.language.server.dialog.template"), templatePanel);
@@ -218,32 +221,80 @@ public class NewLanguageServerDialog extends DialogWrapper {
         searchTemplatePopupUI.show(button);
     }
 
-    private void importTemplate() {
+    private void importTemplate(@Nullable Component parentComponent) {
+        var template = chooseAndImportTemplate(project, parentComponent);
+        if (template != null) {
+            loadFromTemplate(template);
+        }
+    }
+
+    /**
+     * Prompts the user to choose an extracted template folder containing {@code template.json}.
+     *
+     * @param project the project, or null.
+     * @return the chosen template folder, or null if cancelled.
+     */
+    @ApiStatus.Internal
+    public static @Nullable VirtualFile chooseTemplateFolder(@Nullable Project project) {
         FileChooserDescriptor fileChooserDescriptor = new FileChooserDescriptor(false, true,
                 false, false, false, false);
         fileChooserDescriptor.setTitle(LanguageServerBundle.message("new.language.server.dialog.export.template.title"));
         fileChooserDescriptor.setDescription(LanguageServerBundle.message("new.language.server.dialog.export.template.description"));
-
-        VirtualFile virtualFile = FileChooser.chooseFile(fileChooserDescriptor, project, null);
-        if (virtualFile != null) {
-            try {
-                var template = LanguageServerTemplateManager.getInstance().importServerTemplate(virtualFile);
-                if (template != null) {
-                    loadFromTemplate(template);
-                } else {
-                    showImportErrorNotification(LanguageServerBundle.message("new.language.server.dialog.import.template.error.description"));
-                }
-            } catch (IOException ex) {
-                showImportErrorNotification(ex.getLocalizedMessage());
-            }
-        }
+        return FileChooser.chooseFile(fileChooserDescriptor, project, null);
     }
 
-    private void showImportErrorNotification(String message) {
-        Notification notification = new Notification(LSP4IJ_GENERAL_NOTIFICATIONS_ID,
-                LanguageServerBundle.message("new.language.server.dialog.import.template.error.title"),
-                message, NotificationType.ERROR);
-        Notifications.Bus.notify(notification);
+    /**
+     * Prompts the user to choose a template folder and imports it using {@link LanguageServerTemplateManager},
+     * displaying an error dialog parented to {@code parentComponent} if import fails.
+     */
+    @ApiStatus.Internal
+    public static @Nullable LanguageServerTemplate chooseAndImportTemplate(@Nullable Project project,
+                                                                           @Nullable Component parentComponent) {
+        VirtualFile virtualFile = chooseTemplateFolder(project);
+        return importTemplate(virtualFile, parentComponent, project);
+    }
+
+    /**
+     * Imports a template from the given folder, returning null quietly when {@code virtualFile} is null (chooser
+     * cancelled) and displaying an error dialog parented to {@code parentComponent} if import fails.
+     */
+    @ApiStatus.Internal
+    public static @Nullable LanguageServerTemplate importTemplate(
+            @Nullable VirtualFile virtualFile,
+            @Nullable Component parentComponent,
+            @Nullable Project project) {
+        if (virtualFile == null) {
+            return null;
+        }
+        try {
+            LanguageServerTemplate template = LanguageServerTemplateManager.getInstance().importServerTemplate(virtualFile);
+            if (template == null) {
+                showImportError(LanguageServerBundle.message("new.language.server.dialog.import.template.error.description"),
+                        parentComponent, project);
+                return null;
+            }
+            return template;
+        } catch (IOException ex) {
+            showImportError(ex.getLocalizedMessage(), parentComponent, project);
+        }
+        return null;
+    }
+
+    private static void showImportError(@Nullable String message,
+                                        @Nullable Component parentComponent,
+                                        @Nullable Project project) {
+        String title = LanguageServerBundle.message("new.language.server.dialog.import.template.error.title");
+        String effectiveMessage = StringUtils.isNotBlank(message)
+                ? message
+                : LanguageServerBundle.message("new.language.server.dialog.import.template.error.description");
+        Notifications.Bus.notify(
+                new Notification(LSP4IJ_GENERAL_NOTIFICATIONS_ID, title, effectiveMessage, NotificationType.ERROR),
+                project);
+        if (parentComponent != null && parentComponent.isShowing()) {
+            Messages.showErrorDialog(parentComponent, effectiveMessage, title);
+        } else {
+            Messages.showErrorDialog(project, effectiveMessage, title);
+        }
     }
 
     @Override
@@ -292,13 +343,18 @@ public class NewLanguageServerDialog extends DialogWrapper {
     }
 
     public void loadFromTemplate(@NotNull LanguageServerTemplate template) {
+        tryLoadFromTemplate(template);
+    }
+
+    @ApiStatus.Internal
+    public boolean tryLoadFromTemplate(@NotNull LanguageServerTemplate template) {
         // A template which needs a newer LSP4IJ, which would misread it, isn't loaded (#2090)
         String refusal = template.checkMinLsp4ijVersion();
         if (refusal != null) {
-            Notifications.Bus.notify(new Notification(LSP4IJ_GENERAL_NOTIFICATIONS_ID,
-                    LanguageServerBundle.message("new.server.dialog.template.needs.newer.lsp4ij.title"),
-                    refusal, NotificationType.ERROR));
-            return;
+            Messages.showErrorDialog(project,
+                    refusal,
+                    LanguageServerBundle.message("new.server.dialog.template.needs.newer.lsp4ij.title"));
+            return false;
         }
         this.currentTemplate = template;
         // Update name
@@ -345,6 +401,17 @@ public class NewLanguageServerDialog extends DialogWrapper {
         this.languageServerPanel.setWorkspaceFolderStrategyConfiguration(template.getWorkspaceFolderConfiguration());
 
         updateHelpButton();
+        return true;
+    }
+
+    @ApiStatus.Internal
+    public void setServerName(@NotNull String serverName) {
+        this.languageServerPanel.getServerName().setText(serverName);
+    }
+
+    @ApiStatus.Internal
+    public @Nullable UserDefinedLanguageServerDefinition getCreatedDefinition() {
+        return createdDefinition;
     }
 
     /**
@@ -435,6 +502,7 @@ public class NewLanguageServerDialog extends DialogWrapper {
         definition.setTransport(this.languageServerPanel.getTransport());
         definition.setInputs(this.languageServerPanel.getInputs());
         definition.setInputValues(this.languageServerPanel.getInputValues());
+        this.createdDefinition = definition;
         LanguageServersRegistry.getInstance().addServerDefinition(project, definition, mappingSettings);
     }
 

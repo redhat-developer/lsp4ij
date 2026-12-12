@@ -14,14 +14,13 @@
 package com.redhat.devtools.lsp4ij.console.explorer.actions;
 
 import com.intellij.openapi.actionSystem.AnActionEvent;
+import com.intellij.openapi.ide.CopyPasteManager;
 import com.intellij.openapi.project.DumbAware;
 import com.intellij.ui.treeStructure.Tree;
 import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 
-import java.awt.*;
-import java.awt.datatransfer.Clipboard;
-import java.awt.datatransfer.StringSelection;
 import java.util.List;
 import java.util.stream.Collectors;
 
@@ -54,11 +53,18 @@ public class CopyStartServerCommandAction extends TreeAction implements DumbAwar
                     })
                     .collect(Collectors.joining(" "));
 
-            Clipboard clipboard = Toolkit.getDefaultToolkit().getSystemClipboard();
-            StringSelection selection = new StringSelection(text);
-            clipboard.setContents(selection, null);
-
+            copyToClipboard(text);
         }
+    }
+
+    /**
+     * Copies the given command text to the clipboard.
+     *
+     * @param command the command text to copy.
+     */
+    @ApiStatus.Internal
+    public static void copyToClipboard(@NotNull String command) {
+        CopyPasteManager.copyTextToClipboard(command);
     }
 
 }

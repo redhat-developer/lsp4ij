@@ -35,6 +35,7 @@ import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.io.Writer;
 import java.util.*;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.logging.Level;
 
@@ -171,6 +172,7 @@ public class InstallerContext implements Reporter {
     private @Nullable Runnable startAgain;
     // The environment of the server, which the commands of a start run in, or null for the IDE's
     private @Nullable Map<String, String> environment;
+    private @Nullable Consumer<@NotNull Notification> notificationListener;
 
     /**
      * Constructs a new {@code InstallerContext}.
@@ -656,6 +658,22 @@ public class InstallerContext implements Reporter {
     public @NotNull Map<String, String> getEnvironment() {
         Map<String, String> environment = this.environment;
         return environment != null ? environment : EnvironmentUtil.getEnvironmentMap();
+    }
+
+    /**
+     * Returns an optional listener notified alongside IDE notifications produced with this context.
+     */
+    @ApiStatus.Internal
+    public @Nullable Consumer<@NotNull Notification> getNotificationListener() {
+        return notificationListener;
+    }
+
+    /**
+     * Sets an optional listener notified alongside IDE notifications produced with this context.
+     */
+    @ApiStatus.Internal
+    public void setNotificationListener(@Nullable Consumer<@NotNull Notification> notificationListener) {
+        this.notificationListener = notificationListener;
     }
 
     /**

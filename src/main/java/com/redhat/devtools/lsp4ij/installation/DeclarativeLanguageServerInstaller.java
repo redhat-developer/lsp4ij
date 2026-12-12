@@ -205,6 +205,10 @@ public abstract class DeclarativeLanguageServerInstaller extends LanguageServerI
         var context = new InstallerContext(getProject(), action);
         context.setProgressIndicator(indicator);
         context.setConsoleProviders(this::getConsoleProviders);
+        var installationContext = getActiveInstallationContext();
+        if (installationContext != null) {
+            context.setNotificationListener(installationContext.getNotificationListener());
+        }
         return context;
     }
 

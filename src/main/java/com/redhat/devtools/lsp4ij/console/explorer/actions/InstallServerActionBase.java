@@ -13,6 +13,8 @@
  *******************************************************************************/
 package com.redhat.devtools.lsp4ij.console.explorer.actions;
 
+import com.intellij.notification.Notification;
+import com.intellij.openapi.actionSystem.ActionUpdateThread;
 import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.project.DumbAware;
@@ -20,24 +22,78 @@ import com.intellij.openapi.project.Project;
 import com.redhat.devtools.lsp4ij.LanguageServerManager;
 import com.redhat.devtools.lsp4ij.installation.ServerInstallationContext;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
+
+import java.util.function.BiConsumer;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 /**
  * Base Action to install the selected language server definition/process.
  */
 public abstract class InstallServerActionBase extends AnAction implements DumbAware {
 
-    private final @NotNull LanguageServerDefinition serverDefinition;
+    private final @NotNull Supplier<@Nullable LanguageServerDefinition> serverDefinitionSupplier;
+    private final @NotNull Predicate<@NotNull LanguageServerDefinition> canInstall;
+    private final @NotNull ActionUpdateThread updateThread;
     private final @NotNull Project project;
     private final @NotNull ServerInstallationContext context;
+    private @Nullable BiConsumer<@NotNull AnActionEvent, @NotNull Notification> feedbackHandler;
+    private @Nullable Supplier<@Nullable String> disabledReasonSupplier;
 
     public InstallServerActionBase(@NotNull ServerInstallationContext context,
                                    @NotNull LanguageServerDefinition serverDefinition,
                                    @NotNull Project project) {
+        this(context, () -> serverDefinition, LanguageServerDefinition::hasInstaller, ActionUpdateThread.BGT, project);
+    }
+
+    @ApiStatus.Internal
+    protected InstallServerActionBase(@NotNull ServerInstallationContext context,
+                                      @NotNull Supplier<@Nullable LanguageServerDefinition> serverDefinitionSupplier,
+                                      @NotNull Predicate<@NotNull LanguageServerDefinition> canInstall,
+                                      @NotNull ActionUpdateThread updateThread,
+                                      @NotNull Project project) {
         this.context = context
                 .setStartServerAfterInstallation(false);
-        this.serverDefinition = serverDefinition;
+        this.serverDefinitionSupplier = serverDefinitionSupplier;
+        this.canInstall = canInstall;
+        this.updateThread = updateThread;
         this.project = project;
+    }
+
+    @ApiStatus.Internal
+    public void setFeedbackHandler(@Nullable BiConsumer<@NotNull AnActionEvent, @NotNull Notification> feedbackHandler) {
+        this.feedbackHandler = feedbackHandler;
+    }
+
+    @ApiStatus.Internal
+    public void setDisabledReasonSupplier(@Nullable Supplier<@Nullable String> disabledReasonSupplier) {
+        this.disabledReasonSupplier = disabledReasonSupplier;
+    }
+
+    @Override
+    public void update(@NotNull AnActionEvent e) {
+        e.getPresentation().setDescription(getTemplatePresentation().getDescription());
+        if (project.isDisposed()) {
+            e.getPresentation().setEnabled(false);
+            return;
+        }
+        String disabledReason = disabledReasonSupplier != null ? disabledReasonSupplier.get() : null;
+        if (disabledReason != null) {
+            e.getPresentation().setEnabled(false);
+            e.getPresentation().setDescription(disabledReason);
+            return;
+        }
+        LanguageServerDefinition serverDefinition = serverDefinitionSupplier.get();
+        boolean enabled = serverDefinition != null && canInstall.test(serverDefinition);
+        e.getPresentation().setEnabled(enabled);
+    }
+
+    @Override
+    public @NotNull ActionUpdateThread getActionUpdateThread() {
+        return updateThread;
     }
 
     @Override
@@ -45,7 +101,21 @@ public abstract class InstallServerActionBase extends AnAction implements DumbAw
         if (project.isDisposed()) {
             return;
         }
+        if (disabledReasonSupplier != null && disabledReasonSupplier.get() != null) {
+            return;
+        }
+        LanguageServerDefinition serverDefinition = serverDefinitionSupplier.get();
+        if (serverDefinition == null || !canInstall.test(serverDefinition)) {
+            return;
+        }
+        ServerInstallationContext invocationContext = new ServerInstallationContext()
+                .setForceInstall(context.isForceInstall())
+                .setStartServerAfterInstallation(context.isStartServerAfterInstallation())
+                .setUserInitiated(true);
+        if (feedbackHandler != null) {
+            invocationContext.setNotificationListener(notification -> feedbackHandler.accept(anActionEvent, notification));
+        }
         LanguageServerManager.getInstance(project)
-                .install(serverDefinition, context);
+                .install(serverDefinition, invocationContext);
     }
 }

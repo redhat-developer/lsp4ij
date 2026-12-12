@@ -77,10 +77,15 @@ public class ShowMessageTask extends InstallerTask {
                     List.of()));
             return false;
         }
-        Notification notification = new Notification(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID,
-                title,
-                content,
-                NotificationType.ERROR);
+        Notification notification = !actions.isEmpty()
+                ? new WaitingInstallerPromptNotification(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID,
+                        title,
+                        content,
+                        NotificationType.ERROR)
+                : new Notification(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID,
+                        title,
+                        content,
+                        NotificationType.ERROR);
         notification.setListener(NotificationListener.URL_OPENING_LISTENER);
 
         for (var action : actions) {
@@ -94,7 +99,19 @@ public class ShowMessageTask extends InstallerTask {
                 }
             });
         }
+        if (!actions.isEmpty()) {
+            // Wake the waiting installer thread immediately when the notification is closed or expired.
+            notification.whenExpired(() -> {
+                synchronized (selectedAction) {
+                    selectedAction.notifyAll();
+                }
+            });
+        }
         Notifications.Bus.notify(notification, context.getProject());
+        var listener = context.getNotificationListener();
+        if (listener != null) {
+            listener.accept(notification);
+        }
 
         if (actions.isEmpty()) {
             // Also in the console of the installation, and in the IDE's log: the balloon of the group of the messages
@@ -105,20 +122,24 @@ public class ShowMessageTask extends InstallerTask {
             return false;
         }
 
-
-
         // Waits until the user chooses an action, closes the notification, or cancels the installation
-        while (selectedAction.isNull() && !notification.isExpired()) {
-            ProgressManager.checkCanceled();
-            try {
-                synchronized (selectedAction) {
-                    if (selectedAction.isNull()) {
-                        selectedAction.wait(1000);
+        try {
+            while (selectedAction.isNull() && !notification.isExpired()) {
+                ProgressManager.checkCanceled();
+                try {
+                    synchronized (selectedAction) {
+                        if (selectedAction.isNull() && !notification.isExpired()) {
+                            selectedAction.wait(1000);
+                        }
                     }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new ProcessCanceledException(e);
                 }
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                throw new ProcessCanceledException(e);
+            }
+        } finally {
+            if (selectedAction.isNull() && !notification.isExpired()) {
+                notification.expire();
             }
         }
         if (!selectedAction.isNull()) {
@@ -126,6 +147,20 @@ public class ShowMessageTask extends InstallerTask {
             return stepAction.execute(context);
         }
         return false;
+    }
+
+    @ApiStatus.Internal
+    public static boolean isWaitingInstallerPrompt(@NotNull Notification notification) {
+        return notification instanceof WaitingInstallerPromptNotification;
+    }
+
+    private static final class WaitingInstallerPromptNotification extends Notification {
+        private WaitingInstallerPromptNotification(@NotNull String groupId,
+                                                   @NotNull String title,
+                                                   @NotNull String content,
+                                                   @NotNull NotificationType type) {
+            super(groupId, title, content, type);
+        }
     }
 
     /**
