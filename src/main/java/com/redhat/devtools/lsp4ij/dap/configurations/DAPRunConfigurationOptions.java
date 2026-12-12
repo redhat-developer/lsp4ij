@@ -913,8 +913,9 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
     }
 
     private boolean hasOwnDebugServerWait() {
-        // As the serializer sees it: a stored value which isn't the default
-        return !debugServerWaitStrategy.isEqualToDefault()
+        // As the serializer sees it: a stored value which isn't the default. Compared with the default by hand, as
+        // StoredProperty.isEqualToDefault() is an internal API of IntelliJ, which the Marketplace reports (#2619)
+        return !DebugServerWaitStrategy.TIMEOUT.name().equals(debugServerWaitStrategy.getValue(this))
                 || connectTimeout.getValue(this) != 0
                 || StringUtils.isNotBlank(debugServerReadyPattern.getValue(this));
     }
