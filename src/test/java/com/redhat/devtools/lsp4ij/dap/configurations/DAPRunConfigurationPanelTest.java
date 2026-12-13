@@ -1435,7 +1435,21 @@ public class DAPRunConfigurationPanelTest extends BasePlatformTestCase {
     private @NotNull String render(@NotNull Object entry) {
         var renderer = (ListCellRenderer<Object>) debugAdapterCombo().getRenderer();
         var rendered = renderer.getListCellRendererComponent(new JBList<>(), entry, 0, false, false);
-        return ((JLabel) rendered).getText();
+        return renderedText(rendered);
+    }
+
+    /**
+     * Returns the text which a renderer of a list shows: the one of its label, or of the labels of the row of the UI
+     * DSL's renderer, which a screen reader reads too.
+     */
+    static @NotNull String renderedText(@NotNull Component rendered) {
+        if (rendered instanceof JLabel label) {
+            return label.getText();
+        }
+        var labels = UIUtil.findComponentsOfType((JComponent) rendered, JLabel.class);
+        return !labels.isEmpty()
+                ? labels.stream().map(JLabel::getText).collect(Collectors.joining())
+                : rendered.getAccessibleContext().getAccessibleName();
     }
 
     private @NotNull List<String> debugAdapterEntries() {

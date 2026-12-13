@@ -2638,7 +2638,7 @@ public class DAPRunConfigurationMigrationTest extends BasePlatformTestCase {
     private static @NotNull String render(@NotNull JComboBox<Object> combo, @Nullable Object entry) {
         var renderer = (ListCellRenderer<Object>) combo.getRenderer();
         var rendered = renderer.getListCellRendererComponent(new JBList<>(), entry, 0, false, false);
-        return ((JLabel) rendered).getText();
+        return DAPRunConfigurationPanelTest.renderedText(rendered);
     }
 
     /**

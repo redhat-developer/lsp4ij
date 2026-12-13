@@ -19,10 +19,10 @@ import com.intellij.openapi.options.ShowSettingsUtil;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.ComboBox;
 import com.intellij.ui.HyperlinkLabel;
-import com.intellij.ui.SimpleListCellRenderer;
 import com.intellij.ui.components.JBLabel;
 import com.intellij.ui.components.JBTextField;
 import com.intellij.ui.components.panels.VerticalLayout;
+import com.intellij.ui.dsl.listCellRenderer.BuilderKt;
 import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.JBUI;
 import com.intellij.util.ui.UIUtil;
@@ -265,8 +265,7 @@ public final class DAPRunConfigurationPanel implements Disposable {
         FormBuilder builder = PreferredHeightGridBagLayout.createFormBuilder();
 
         // Debug adapter, with Edit… and New…
-        debugAdapterCombo.setRenderer(SimpleListCellRenderer.create((label, choice, index) ->
-                label.setText(getText(choice))));
+        debugAdapterCombo.setRenderer(BuilderKt.textListCellRenderer(this::getText));
         debugAdapterCombo.addItemListener(e -> {
             if (e.getStateChange() == ItemEvent.SELECTED && !updating
                     && e.getItem() instanceof DebugAdapterChoice choice) {
