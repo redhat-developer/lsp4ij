@@ -87,9 +87,13 @@ public class DAPSessionTreeTest extends HeavyPlatformTestCase {
         var root = debug();
         var child = startChildSession(root);
 
-        // As when an iframe or a worker of the page goes away
+        // As when an iframe or a worker of the page goes away. The client answers with 'disconnect', and closes the
+        // connection of the child session once it is answered (#2623): a ping on that connection could lose its answer
         child.terminated();
-        assertTheDebugSessionKeepsRunning(child);
+        waitForDisconnect(child);
+        PlatformTestUtil.waitWithEventsDispatching("the client closes the connection of the child session",
+                child.listening::isDone, BOUND_SECONDS);
+        assertTheDebugSessionKeepsRunning(root);
 
         root.terminated();
         waitForTheDebugSessionToStop();
@@ -243,7 +247,8 @@ public class DAPSessionTreeTest extends HeavyPlatformTestCase {
     /**
      * Waits until the client has handled the messages which each of the given sessions has sent: it handles the
      * messages of a connection one after the other, so once it has answered a request which a session sends after
-     * them, it has handled them.
+     * them, it has handled them. Not for a child session which sent 'terminated' and has no live session below it: the
+     * client then disconnects it and closes its connection, which may close before the answer is sent.
      */
     private static void waitUntilHandled(@NotNull Session... senders) {
         var answers = Arrays.stream(senders).map(Session::ping).toList();
