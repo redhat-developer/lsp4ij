@@ -142,8 +142,7 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
 
         @Override
         public void handleChanged(@NotNull LanguageServerChangedEvent event) {
-            if (event.getUpdatedBy() != LanguageServerDefinitionEvent.UpdatedBy.INSTALLER
-                    || !Objects.equals(event.getProject(), project)) {
+            if (event.getUpdatedBy() != LanguageServerDefinitionEvent.UpdatedBy.INSTALLER) {
                 return;
             }
             String serverId = event.serverDefinition.getId();
@@ -534,23 +533,33 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
                         .setDisposable(balloonDisposable)
                         .createBalloon();
                 balloonRef[0] = balloon;
-                if (!notification.isExpired()) {
-                    notification.whenExpired(() -> {
-                        Runnable hideBalloon = () -> {
-                            if (!balloon.isDisposed()) {
-                                balloon.hide();
-                            }
-                        };
-                        if (ApplicationManager.getApplication().isDispatchThread()) {
-                            hideBalloon.run();
-                        } else {
-                            ApplicationManager.getApplication().invokeLater(
-                                    hideBalloon, ModalityState.any(),
-                                    ignored -> project.isDisposed()
-                                            || Disposer.isDisposed(balloonDisposable)
-                                            || balloon.isDisposed());
+                notification.whenExpired(() -> {
+                    Runnable hideBalloon = () -> {
+                        if (!balloon.isDisposed()) {
+                            balloon.hide();
                         }
-                    });
+                        if (!balloon.isDisposed()) {
+                            Disposer.dispose(balloon);
+                        }
+                    };
+                    if (ApplicationManager.getApplication().isDispatchThread()) {
+                        hideBalloon.run();
+                    } else {
+                        ApplicationManager.getApplication().invokeLater(
+                                hideBalloon, ModalityState.any(),
+                                ignored -> project.isDisposed()
+                                        || Disposer.isDisposed(balloonDisposable)
+                                        || balloon.isDisposed());
+                    }
+                });
+                if (notification.isExpired()) {
+                    if (!balloon.isDisposed()) {
+                        balloon.hide();
+                    }
+                    if (!balloon.isDisposed()) {
+                        Disposer.dispose(balloon);
+                    }
+                    return;
                 }
                 lastFeedbackBalloon = balloon;
                 lastFeedbackPanel = contentPanel;
@@ -991,7 +1000,7 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
     }
 
     private void syncPendingInstallerUpdates(@Nullable String specificServerId) {
-        if (pendingInstallerUpdateServerIds.isEmpty() || !ApplicationManager.getApplication().isDispatchThread()) {
+        if (!ApplicationManager.getApplication().isDispatchThread()) {
             return;
         }
         if (project.isDisposed() || myRoot == null) {
@@ -1002,28 +1011,27 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
             }
             return;
         }
-        List<String> serverIds;
         if (specificServerId != null) {
             if (!pendingInstallerUpdateServerIds.remove(specificServerId)) {
                 return;
             }
-            serverIds = List.of(specificServerId);
-        } else {
-            serverIds = new ArrayList<>();
-            var it = pendingInstallerUpdateServerIds.iterator();
-            while (it.hasNext()) {
-                serverIds.add(it.next());
-                it.remove();
+            for (int i = 0; i < myRoot.getChildCount(); i++) {
+                if (myRoot.getChildAt(i) instanceof MyNode node
+                        && node.getConfigurable() instanceof LanguageServerConfigurable lsConfigurable
+                        && lsConfigurable.getEditableObject() != null
+                        && specificServerId.equals(lsConfigurable.getEditableObject().getId())) {
+                    lsConfigurable.syncInstallerUpdates();
+                }
             }
-            if (serverIds.isEmpty()) {
-                return;
-            }
+            return;
         }
+        // Reconcile all open user-defined nodes even if pendingInstallerUpdateServerIds is empty,
+        // so an installer write persisted before its change event is queued cannot be overwritten by Apply.
+        pendingInstallerUpdateServerIds.clear();
         for (int i = 0; i < myRoot.getChildCount(); i++) {
             if (myRoot.getChildAt(i) instanceof MyNode node
                     && node.getConfigurable() instanceof LanguageServerConfigurable lsConfigurable
-                    && lsConfigurable.getEditableObject() != null
-                    && serverIds.contains(lsConfigurable.getEditableObject().getId())) {
+                    && lsConfigurable.getEditableObject() instanceof UserDefinedLanguageServerDefinition) {
                 lsConfigurable.syncInstallerUpdates();
             }
         }

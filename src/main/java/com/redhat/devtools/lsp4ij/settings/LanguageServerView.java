@@ -16,6 +16,7 @@ package com.redhat.devtools.lsp4ij.settings;
 import com.intellij.execution.configuration.EnvironmentVariablesData;
 import com.intellij.lang.Language;
 import com.intellij.openapi.Disposable;
+import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.fileTypes.FileNameMatcher;
 import com.intellij.openapi.fileTypes.FileType;
 import com.intellij.openapi.options.ConfigurationException;
@@ -171,6 +172,9 @@ public class LanguageServerView implements Disposable {
      * @return true if there are some modification in the UI fields and false otherwise.
      */
     public boolean isModified() {
+        if (ApplicationManager.getApplication().isDispatchThread()) {
+            syncInstallerUpdates();
+        }
         String languageServerId = languageServerDefinition.getId();
 
         // Check if the language server is switched on or off (user defined language server + extension point)
@@ -333,16 +337,22 @@ public class LanguageServerView implements Disposable {
         if (disposed || !(languageServerDefinition instanceof UserDefinedLanguageServerDefinition userDef)) {
             return;
         }
-        UserDefinedLanguageServerSettings.UserDefinedLanguageServerItemSettings userSettings =
-                UserDefinedLanguageServerSettings.getInstance().getUserDefinedLanguageServerSettings(userDef.getId());
-        String newCommandLine = userSettings != null ? userSettings.getCommandLine() : userDef.getCommandLine();
-        UserDefinedTransport newTransport = userSettings != null ? userSettings.getTransport() : userDef.getTransport();
-        List<UserDefinedInput> newInputs = userSettings != null
-                ? UserDefinedInputSettings.toInputs(userSettings.getInputs())
-                : userDef.getInputs();
-        Map<String, String> newInputValues = userSettings != null
-                ? userSettings.getInputValues()
-                : userDef.getInputValues();
+        String newCommandLine;
+        UserDefinedTransport newTransport;
+        List<UserDefinedInput> newInputs;
+        Map<String, String> newInputValues;
+        synchronized (userDef) {
+            UserDefinedLanguageServerSettings.UserDefinedLanguageServerItemSettings userSettings =
+                    UserDefinedLanguageServerSettings.getInstance().getUserDefinedLanguageServerSettings(userDef.getId());
+            newCommandLine = userSettings != null ? userSettings.getCommandLine() : userDef.getCommandLine();
+            newTransport = userSettings != null ? userSettings.getTransport() : userDef.getTransport();
+            newInputs = userSettings != null
+                    ? UserDefinedInputSettings.toInputs(userSettings.getInputs())
+                    : userDef.getInputs();
+            newInputValues = userSettings != null
+                    ? new LinkedHashMap<>(userSettings.getInputValues())
+                    : new LinkedHashMap<>(userDef.getInputValues());
+        }
 
         suppressValidation = true;
         try {
@@ -361,12 +371,13 @@ public class LanguageServerView implements Disposable {
                 if (!Objects.equals(this.getTransport(), newTransport)) {
                     this.setTransport(newTransport);
                 }
+                syncedCommandLine = normalizeNullable(newCommandLine);
+                syncedTransport = newTransport;
             }
-            syncedCommandLine = normalizeNullable(newCommandLine);
-            syncedTransport = newTransport;
 
             Map<String, String> currentInputValues = this.getInputValues();
             Map<String, String> mergedInputValues = new LinkedHashMap<>(currentInputValues);
+            Map<String, String> updatedSyncedInputValues = new LinkedHashMap<>(syncedInputValues);
             Set<String> allInputKeys = new LinkedHashSet<>();
             allInputKeys.addAll(currentInputValues.keySet());
             allInputKeys.addAll(syncedInputValues.keySet());
@@ -376,9 +387,12 @@ public class LanguageServerView implements Disposable {
                 String syncedValue = normalizeNullable(syncedInputValues.get(key));
                 if (Objects.equals(currentValue, syncedValue)) {
                     if (newInputValues.containsKey(key)) {
-                        mergedInputValues.put(key, newInputValues.get(key));
+                        String newValue = newInputValues.get(key);
+                        mergedInputValues.put(key, newValue);
+                        updatedSyncedInputValues.put(key, newValue);
                     } else {
                         mergedInputValues.remove(key);
+                        updatedSyncedInputValues.remove(key);
                     }
                 }
             }
@@ -386,7 +400,7 @@ public class LanguageServerView implements Disposable {
                     || !Objects.equals(currentInputValues, mergedInputValues)) {
                 languageServerPanel.setInputs(newInputs, mergedInputValues);
             }
-            syncedInputValues = new LinkedHashMap<>(newInputValues);
+            syncedInputValues = updatedSyncedInputValues;
         } finally {
             suppressValidation = false;
         }
@@ -562,6 +576,7 @@ public class LanguageServerView implements Disposable {
      *                                a stdio command which takes the port, doesn't keep the settings from being saved.
      */
     public void apply() throws ConfigurationException {
+        syncInstallerUpdates();
         // The same checks as the New Language Server dialog, every error listed. Warnings don't block Apply, as they
         // don't block OK in the dialog
         var problems = languageServerPanel.validateFields().stream().filter(problem -> !problem.warning).toList();

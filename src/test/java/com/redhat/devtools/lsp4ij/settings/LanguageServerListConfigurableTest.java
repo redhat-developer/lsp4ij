@@ -469,7 +469,15 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
         var unicode1 = addUserDefined("Café 🚀 - v1!", "cafe-1 --stdio", null);
         var unicode2 = addUserDefined("CAFÉ 🚀 - v1!", "cafe-2 --stdio", null);
         var longAscii1 = addUserDefined(longAsciiName, "long-ascii-1 --stdio", null);
+        LanguageServersRegistry.getInstance().removeServerDefinition(getProject(), longAscii1);
+        LanguageServersRegistry.getInstance().addServerDefinition(getProject(), longAscii1,
+                List.of(com.redhat.devtools.lsp4ij.templates.ServerMappingSettings
+                        .createFileNamePatternsMappingSettings(List.of("*.longascii"), null)));
         var longAscii2 = addUserDefined(longAsciiName, "long-ascii-2 --stdio", null);
+        LanguageServersRegistry.getInstance().removeServerDefinition(getProject(), longAscii2);
+        LanguageServersRegistry.getInstance().addServerDefinition(getProject(), longAscii2,
+                List.of(com.redhat.devtools.lsp4ij.templates.ServerMappingSettings
+                        .createFileNamePatternsMappingSettings(List.of("*.longascii2"), null)));
         var longUnicode = addUserDefined(longUnicodeName, "long-unicode --stdio", null);
 
         List<LanguageServerDefinition> exportDefs = List.of(
@@ -594,19 +602,61 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
             }
             assertEquals(exportDefs.size(), extractedServerDirs.size());
 
+            List<String> extractedFolderNames = new ArrayList<>();
+            List<String> extractedDiskNames = new ArrayList<>();
             List<String> reimportedNames = new ArrayList<>();
+            Path longAsciiExtractedDir = null;
             for (Path serverDir : extractedServerDirs) {
+                extractedFolderNames.add(serverDir.getFileName().toString());
+                String diskJson = Files.readString(serverDir.resolve("template.json"), StandardCharsets.UTF_8);
+                String diskName = JsonParser.parseString(diskJson).getAsJsonObject().get("name").getAsString();
+                extractedDiskNames.add(diskName);
+                if (longAsciiName.equals(diskName) && longAsciiExtractedDir == null) {
+                    longAsciiExtractedDir = serverDir;
+                }
                 VirtualFile dirVf = LocalFileSystem.getInstance().refreshAndFindFileByIoFile(serverDir.toFile());
                 assertNotNull("Extracted server directory must be visible in VFS: " + serverDir, dirVf);
                 var reimported = LanguageServerTemplateManager.getInstance().importServerTemplate(dirVf);
                 assertNotNull("Re-imported template must not be null: " + serverDir, reimported);
                 reimportedNames.add(reimported.getName());
             }
+            assertTrue("Normal short ASCII folder name must remain unchanged on disk",
+                    extractedFolderNames.contains("Java LS"));
+            assertEquals(2, extractedDiskNames.stream().filter(longAsciiName::equals).count());
+            assertEquals(1, extractedDiskNames.stream().filter(longUnicodeName::equals).count());
             assertEquals(2, reimportedNames.stream().filter(longAsciiName::equals).count());
             assertEquals(1, reimportedNames.stream().filter(longUnicodeName::equals).count());
             assertTrue(reimportedNames.contains("Java LS"));
             assertTrue(reimportedNames.contains("java ls"));
             assertTrue(reimportedNames.contains("JAVA LS"));
+
+            // Import an extracted long-name template through the existing Settings import path
+            assertNotNull(longAsciiExtractedDir);
+            for (var def : exportDefs) {
+                if (longAsciiName.equals(def.getDisplayName())) {
+                    LanguageServersRegistry.getInstance().removeServerDefinition(getProject(), def);
+                }
+            }
+            configurable.setServerDefinitionsSupplier(() -> LanguageServersRegistry.getInstance().getServerDefinitions());
+            configurable.reset();
+            VirtualFile longAsciiVf = LocalFileSystem.getInstance()
+                    .refreshAndFindFileByIoFile(longAsciiExtractedDir.toFile());
+            assertNotNull(longAsciiVf);
+            NewLanguageServerDialog importedLongDialog = configurable.createImportedServerDialog(longAsciiVf);
+            assertNotNull("Extracted long-name template must open in import dialog", importedLongDialog);
+            try {
+                importedLongDialog.performOKAction();
+                var importedLongDef = importedLongDialog.getCreatedDefinition();
+                assertNotNull("Imported long-name server must be created", importedLongDef);
+                assertEquals("Imported long-name server must retain its full display name",
+                        longAsciiName, importedLongDef.getDisplayName());
+                addedDefinitions.add(importedLongDef);
+            } finally {
+                if (!Disposer.isDisposed(importedLongDialog.getDisposable())) {
+                    importedLongDialog.close(DialogWrapper.CANCEL_EXIT_CODE);
+                }
+            }
+            configurable.setServerDefinitionsSupplier(() -> exportDefs);
 
             // Scenario 1a: Explicit overwrite destination + export failure -> existing file preserved & temp cleaned up
             Files.writeString(overwriteZipPath, "existing-user-content", StandardCharsets.UTF_8);
@@ -1810,6 +1860,194 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
         assertEquals(UserDefinedTransport.Mode.STDIO, cleanView2.getTransport().mode());
     }
 
+    public void testApplyBeforeInstallerEventQueuedPreservesPersistedCommandAndTransport() throws Exception {
+        var def = addUserDefined("Apply Race Server", "initial-cmd --stdio", null);
+        configurable.reset();
+        configurable.selectNodeAndInitializeDetails(def);
+        var node = MasterDetailsComponent.findNodeByObject(
+                (MasterDetailsComponent.MyNode) configurable.getTree().getModel().getRoot(), def);
+        assertNotNull(node);
+        var lsConfigurable = (LanguageServerConfigurable) node.getConfigurable();
+        lsConfigurable.createOptionsPanel();
+        lsConfigurable.reset();
+        LanguageServerView view = lsConfigurable.getView();
+        assertNotNull(view);
+        assertEquals("initial-cmd --stdio", view.getCommandLine());
+        assertFalse(configurable.isModified());
+
+        // User makes an unrelated edit without touching command or transport
+        view.setWorkingDir("C:/temp/unrelated");
+        assertTrue(configurable.isModified());
+
+        // Installer persists command B and socket transport BEFORE publishing the UpdatedBy.INSTALLER event
+        var socketTransport = new UserDefinedTransport(UserDefinedTransport.Mode.START_AND_ACCEPT, null, 0);
+        def.setCommandLine("installed-cmd --port ${port}");
+        def.setTransport(socketTransport);
+        var settings = UserDefinedLanguageServerSettings.getInstance().getUserDefinedLanguageServerSettings(def.getId());
+        assertNotNull(settings);
+        settings.setCommandLine("installed-cmd --port ${port}");
+        settings.setTransport(socketTransport);
+        UserDefinedLanguageServerSettings.getInstance().setUserDefinedLanguageServerSettings(def.getId(), settings);
+
+        // Pending event set is still empty when Apply runs
+        assertFalse(configurable.hasPendingInstallerUpdates());
+        configurable.apply();
+
+        assertEquals("installed-cmd --port ${port}", def.getCommandLine());
+        assertEquals(UserDefinedTransport.Mode.START_AND_ACCEPT, def.getTransport().mode());
+        assertEquals("installed-cmd --port ${port}", settings.getCommandLine());
+        assertEquals(UserDefinedTransport.Mode.START_AND_ACCEPT, settings.getTransport().mode());
+        assertEquals("C:/temp/unrelated", settings.getWorkingDir());
+        assertEquals("installed-cmd --port ${port}", view.getCommandLine());
+        assertEquals(UserDefinedTransport.Mode.START_AND_ACCEPT, view.getTransport().mode());
+
+        // Publish the delayed UpdatedBy.INSTALLER event; Settings must remain synchronized
+        LanguageServersRegistry.getInstance().handleChangeEvent(
+                new com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinitionListener.LanguageServerChangedEvent(
+                        com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinitionListener.LanguageServerDefinitionEvent.UpdatedBy.INSTALLER,
+                        getProject(),
+                        def,
+                        false, true, false, false, false, false, false, false, false));
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        assertEquals("installed-cmd --port ${port}", view.getCommandLine());
+        assertEquals(UserDefinedTransport.Mode.START_AND_ACCEPT, view.getTransport().mode());
+        assertFalse(configurable.isModified());
+    }
+
+    public void testCrossProjectInstallerUpdateSyncsOpenSettingsInAnotherProject() throws Exception {
+        Project projectB = com.intellij.openapi.project.ProjectManager.getInstance().getDefaultProject();
+        assertNotSame(getProject(), projectB);
+
+        var sharedDef = addUserDefined("Cross Project Server", "initial-shared --stdio", null);
+        configurable.reset();
+        configurable.selectNodeAndInitializeDetails(sharedDef);
+        var node = MasterDetailsComponent.findNodeByObject(
+                (MasterDetailsComponent.MyNode) configurable.getTree().getModel().getRoot(), sharedDef);
+        assertNotNull(node);
+        var lsConfigurable = (LanguageServerConfigurable) node.getConfigurable();
+        lsConfigurable.createOptionsPanel();
+        lsConfigurable.reset();
+        LanguageServerView viewA = lsConfigurable.getView();
+        assertNotNull(viewA);
+        assertFalse(configurable.isModified());
+
+        // 1 & 2 & 3. Project B updates shared server via UICommandLineUpdater; Project A refreshes unedited fields
+        UICommandLineUpdater updaterB = new UICommandLineUpdater(sharedDef, projectB);
+        updaterB.setCommandLine("installed-from-project-b --stdio");
+        PlatformTestUtil.waitWithEventsDispatching(
+                "Project A Settings must synchronize installer update originated from Project B",
+                () -> !configurable.hasPendingInstallerUpdates()
+                        && "installed-from-project-b --stdio".equals(viewA.getCommandLine()),
+                10);
+        assertFalse(configurable.isModified());
+
+        // 4 & 5. Unrelated edit in Project A applies cleanly without overwriting installed command
+        viewA.setWorkingDir("C:/temp/project-a");
+        assertTrue(configurable.isModified());
+        configurable.apply();
+        assertEquals("installed-from-project-b --stdio", sharedDef.getCommandLine());
+        var settings = UserDefinedLanguageServerSettings.getInstance().getUserDefinedLanguageServerSettings(sharedDef.getId());
+        assertNotNull(settings);
+        assertEquals("installed-from-project-b --stdio", settings.getCommandLine());
+        assertEquals("C:/temp/project-a", settings.getWorkingDir());
+
+        // 6. Genuine command and transport edits in Project A stay protected against subsequent Project B updates
+        viewA.setCommandLine("user-a-socket --port ${port}");
+        viewA.setTransport(new UserDefinedTransport(UserDefinedTransport.Mode.START_AND_ACCEPT, null, 0));
+        assertTrue(configurable.isModified());
+
+        updaterB.setCommandLine("installed-from-project-b-2 --stdio");
+        PlatformTestUtil.waitWithEventsDispatching(
+                "Project A genuine command/transport edits must remain protected after second Project B update",
+                () -> !configurable.hasPendingInstallerUpdates(),
+                10);
+        assertEquals("user-a-socket --port ${port}", viewA.getCommandLine());
+        assertEquals(UserDefinedTransport.Mode.START_AND_ACCEPT, viewA.getTransport().mode());
+    }
+
+    public void testConsecutiveInstallerUpdatesDoNotAdvanceBaselineForUserEditedFields() {
+        var def = addUserDefined("Consecutive Baseline Server", "cmd-A --stdio", null);
+        def.setInputs(List.of(new UserDefinedInput("tool", "Tool", false, false)));
+        def.setInputValues(Map.of("tool", "val-A"));
+        var settings = UserDefinedLanguageServerSettings.getInstance().getUserDefinedLanguageServerSettings(def.getId());
+        assertNotNull(settings);
+        settings.setInputs(UserDefinedInputSettings.toInputSettings(def.getInputs()));
+        settings.setInputValues(def.getInputValues());
+
+        configurable.reset();
+        configurable.selectNodeAndInitializeDetails(def);
+        var node = MasterDetailsComponent.findNodeByObject(
+                (MasterDetailsComponent.MyNode) configurable.getTree().getModel().getRoot(), def);
+        assertNotNull(node);
+        var lsConfigurable = (LanguageServerConfigurable) node.getConfigurable();
+        lsConfigurable.createOptionsPanel();
+        lsConfigurable.reset();
+        LanguageServerView view = lsConfigurable.getView();
+        assertNotNull(view);
+
+        // User edits command to cmd-B and input "tool" to val-B without applying
+        view.setCommandLine("cmd-B --stdio");
+        view.setInputsAndValues(def.getInputs(), Map.of("tool", "val-B"));
+
+        // Installer update 1 persists the same values cmd-B and val-B (must NOT advance user-edited baselines)
+        UICommandLineUpdater updater = new UICommandLineUpdater(def, getProject());
+        updater.setInput("tool", "val-B");
+        updater.setCommandLine("cmd-B --stdio");
+        PlatformTestUtil.waitWithEventsDispatching(
+                "First installer update must preserve user-edited command and input",
+                () -> !configurable.hasPendingInstallerUpdates(),
+                10);
+        assertEquals("cmd-B --stdio", view.getCommandLine());
+        assertEquals("val-B", view.getInputValues().get("tool"));
+
+        // Installer update 2 persists cmd-C and val-C -> user-edited cmd-B and val-B must still survive
+        updater.setInput("tool", "val-C");
+        updater.setCommandLine("cmd-C --stdio");
+        PlatformTestUtil.waitWithEventsDispatching(
+                "Second installer update must still preserve user-edited command and input",
+                () -> !configurable.hasPendingInstallerUpdates(),
+                10);
+        assertEquals("cmd-B --stdio", view.getCommandLine());
+        assertEquals("val-B", view.getInputValues().get("tool"));
+
+        // Command + transport pair: user edits transport only to START_AND_ACCEPT,
+        // installer 1 persists START_AND_ACCEPT + cmd-B, installer 2 persists STDIO + cmd-D -> both user values survive
+        var cleanDef = addUserDefined("Consecutive Pair Server", "pair-A --port ${port}", null);
+        cleanDef.setTransport(new UserDefinedTransport(UserDefinedTransport.Mode.STDIO, null, 0));
+        var cleanSettings = UserDefinedLanguageServerSettings.getInstance().getUserDefinedLanguageServerSettings(cleanDef.getId());
+        assertNotNull(cleanSettings);
+        cleanSettings.setTransport(cleanDef.getTransport());
+
+        configurable.reset();
+        configurable.selectNodeAndInitializeDetails(cleanDef);
+        var pairNode = MasterDetailsComponent.findNodeByObject(
+                (MasterDetailsComponent.MyNode) configurable.getTree().getModel().getRoot(), cleanDef);
+        assertNotNull(pairNode);
+        var pairConfigurable = (LanguageServerConfigurable) pairNode.getConfigurable();
+        pairConfigurable.createOptionsPanel();
+        pairConfigurable.reset();
+        LanguageServerView pairView = pairConfigurable.getView();
+        assertNotNull(pairView);
+
+        pairView.setTransport(new UserDefinedTransport(UserDefinedTransport.Mode.START_AND_ACCEPT, null, 0));
+        UICommandLineUpdater pairUpdater = new UICommandLineUpdater(cleanDef, getProject());
+        pairUpdater.setCommandLine("pair-B --stdio");
+        PlatformTestUtil.waitWithEventsDispatching(
+                "Pair update 1 must keep user transport and original command",
+                () -> !configurable.hasPendingInstallerUpdates(),
+                10);
+        assertEquals("pair-A --port ${port}", pairView.getCommandLine());
+        assertEquals(UserDefinedTransport.Mode.START_AND_ACCEPT, pairView.getTransport().mode());
+
+        pairUpdater.setCommandLine("pair-C --stdio");
+        PlatformTestUtil.waitWithEventsDispatching(
+                "Pair update 2 must still keep user transport and original command",
+                () -> !configurable.hasPendingInstallerUpdates(),
+                10);
+        assertEquals("pair-A --port ${port}", pairView.getCommandLine());
+        assertEquals(UserDefinedTransport.Mode.START_AND_ACCEPT, pairView.getTransport().mode());
+    }
+
     public void testExplicitInstallIfNeededShowsAlreadyInstalledFeedback() throws Exception {
         String checkPassTask = "settingsCheckPassTask";
         AtomicInteger checkRuns = new AtomicInteger();
@@ -1952,6 +2190,32 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
         assertTrue(expiredNotification.isExpired());
         assertFalse(expiredActionRan.get());
 
+        // 1b. Notification expires during balloon creation (between initial check and balloon.show) -> never shown
+        AtomicBoolean midExpiredActionRan = new AtomicBoolean();
+        Notification midExpiredNotification = new Notification(
+                LSPNotificationConstants.LSP4IJ_GENERAL_NOTIFICATIONS_ID,
+                "Mid-Creation Expired Prompt",
+                "Should never be displayed",
+                NotificationType.ERROR);
+        midExpiredNotification.addAction(NotificationAction.createSimple("Mid Fix",
+                () -> midExpiredActionRan.set(true)));
+        configurable.setFeedbackObserver((anchor, notification) -> {
+            records.add(new FeedbackRecord(anchor, notification));
+            notification.expire();
+        });
+        configurable.showSettingsFeedback(event, midExpiredNotification);
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+
+        assertEquals("Observer must have seen the mid-creation notification", 1, records.size());
+        assertNull("Notification expired during balloon creation must not leave a visible balloon",
+                configurable.getLastFeedbackBalloon());
+        assertNull("Notification expired during balloon creation must not expose a feedback panel",
+                configurable.getLastFeedbackPanel());
+        assertTrue(midExpiredNotification.isExpired());
+        assertFalse(midExpiredActionRan.get());
+
+        configurable.setFeedbackObserver((anchor, notification) -> records.add(new FeedbackRecord(anchor, notification)));
+
         // 2. Live notification displays its action link in a balloon
         AtomicBoolean liveActionRan = new AtomicBoolean();
         Notification liveNotification = new Notification(
@@ -1965,7 +2229,7 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
         configurable.showSettingsFeedback(event, liveNotification);
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
 
-        assertEquals(1, records.size());
+        assertEquals(2, records.size());
         Balloon liveBalloon = configurable.getLastFeedbackBalloon();
         assertNotNull(liveBalloon);
         assertFalse(liveBalloon.isDisposed());
