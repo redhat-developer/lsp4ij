@@ -739,7 +739,7 @@ templates, so that they can be made again whenever the UI changes. These are the
 - in `developer-guide`: `DAP_generic_interface_server.png` and `DAP_test_step1.png`;
 - in the folder of each template page, `codelldb`, `go-delve`, `julia`, `swift-lldb`, `vscode-js-debug`,
   `python-debugpy` and `ruby-rdbg`: `select_new_server.png`, `run_configuration.png`, `set_traces.png`,
-  `server_tab.png` (none for `ruby-rdbg`) and the screenshot of the `Mappings` tab (`file_mappings.png` or
+  `server_tab.png` and the screenshot of the `Mappings` tab (`file_mappings.png` or
   `file_mappings_tab.png`);
 - `python-debugpy/attach_fields_preview.png` and `attach_fields_forced.png`, the same two of `ruby-rdbg`,
   `vscode-js-debug/run_configuration_ts.png`, and `buildx-dockerfile/setup-05-file-selection.png` and

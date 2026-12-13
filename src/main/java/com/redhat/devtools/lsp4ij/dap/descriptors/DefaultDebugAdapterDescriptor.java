@@ -94,11 +94,9 @@ public class DefaultDebugAdapterDescriptor extends DebugAdapterDescriptor {
             Project project = environment.getProject();
             String workingDirectory = LaunchUtils.getWorkingDirectory(dapOptions.getResolvedWorkingDirectory(project),
                     dapOptions.getResolvedFile(project), project);
-            // The command which the start check of the installer checked before this run, also when the settings of the
-            // debug adapter have another one since. Else the command of the run configuration, else the current one of
-            // its debug adapter, through the getter, which the options of a plugin may override
-            String checkedCommand = environment.getUserData(CHECKED_COMMAND);
-            String command = checkedCommand != null ? checkedCommand : dapOptions.getRunCommand();
+            // The command which the start check of the installer checked, else the one of the run configuration, else
+            // the current one of its debug adapter
+            String command = getRunCommand(dapOptions);
             if (StringUtils.isBlank(command) && dapOptions.getDebugAdapterServer() instanceof
                     UserDefinedDebugAdapterServerDefinition server) {
                 // Its command is entered in the settings of the debug adapter, which the run configuration only shows
@@ -116,8 +114,8 @@ public class DefaultDebugAdapterDescriptor extends DebugAdapterDescriptor {
                 includeSystemEnvironmentVariables = envData.isPassParentEnvs();
             }
 
-            String resolvedCommandLine =
-                    resolveCommandLine(command, environment.getProject());
+            // ${file} goes in last (see fillCommandAfterPort)
+            String resolvedCommandLine = resolveCommandLine(command, project);
 
             return createStartServerCommandLine(
                     workingDirectory,
@@ -127,6 +125,15 @@ public class DefaultDebugAdapterDescriptor extends DebugAdapterDescriptor {
         }
 
         return null;
+    }
+
+    @Override
+    protected @NotNull String fillCommandAfterPort(@NotNull String command) {
+        // ${file} after the macros and ${port}, so that a $ or a ${port} in the path of the file stays as it is
+        return options instanceof DAPRunConfigurationOptions dapOptions
+                ? LaunchUtils.fillFileInCommand(command,
+                LaunchUtils.getFile(dapOptions, environment.getProject(), getEditorFile()))
+                : command;
     }
 
     protected @Nullable EnvironmentVariablesData getEnvData() {
@@ -176,8 +183,8 @@ public class DefaultDebugAdapterDescriptor extends DebugAdapterDescriptor {
     public static final Key<String> CHECKED_COMMAND = Key.create("lsp4ij.dap.checkedCommand");
 
     /**
-     * Starts the Debug Adapter server, unless the DAP parameters use {@code ${file}} and nothing gives it a value (see
-     * {@link #checkFile()}).
+     * Starts the Debug Adapter server, unless the DAP parameters, or the command which the run starts, use
+     * {@code ${file}} and nothing gives it a value (see {@link #checkFile()}).
      */
     @Override
     public ProcessHandler startServer(@NotNull DebugMode debugMode) throws ExecutionException {
@@ -186,18 +193,45 @@ public class DefaultDebugAdapterDescriptor extends DebugAdapterDescriptor {
     }
 
     /**
-     * Checks that the DAP parameters can be resolved: when they use {@code ${file}}, the configuration has a file, or
-     * the selected editor shows a file on disk. Otherwise the run fails before the Debug Adapter starts, as VS Code
-     * fails it, instead of sending {@code ${file}} as it is.
+     * Checks that the DAP parameters, and the command of the Debug Adapter when the run starts it, can be resolved:
+     * when they use {@code ${file}}, the configuration has a file, or the selected editor shows a file on disk.
+     * Otherwise the run fails before the Debug Adapter starts, as VS Code fails it, instead of sending or running
+     * {@code ${file}} as it is.
      *
-     * @throws ExecutionException if the DAP parameters use {@code ${file}} and nothing gives it a value.
+     * @throws ExecutionException if the DAP parameters or the command use {@code ${file}} and nothing gives it a value.
      */
     @ApiStatus.Internal
     public void checkFile() throws ExecutionException {
-        if (options instanceof DAPRunConfigurationOptions dapOptions
-                && LaunchUtils.isFileUnresolved(dapOptions, environment.getProject(), getEditorFile())) {
+        if (!(options instanceof DAPRunConfigurationOptions dapOptions)) {
+            return;
+        }
+        Project project = environment.getProject();
+        String editorFile = getEditorFile();
+        boolean commandUnresolved = startsServer()
+                && LaunchUtils.isFileUnresolvedInCommand(getRunCommand(dapOptions), dapOptions, project, editorFile);
+        if (LaunchUtils.isFileUnresolved(dapOptions, project, editorFile) || commandUnresolved) {
             throw new ExecutionException(DAPBundle.message("dap.launch.file.unresolved", LaunchUtils.FILE_VARIABLE));
         }
+    }
+
+    /**
+     * Returns true if the run starts the Debug Adapter, with its command: a launch does, and an attach which starts it
+     * (see {@link #startServer(DebugMode)}). An attach which connects to a Debug Adapter that runs needs no command.
+     */
+    private boolean startsServer() {
+        return getDebugMode() != DebugMode.ATTACH || isServerStartedForAttach();
+    }
+
+    /**
+     * Returns the command which the run starts the Debug Adapter with, with its placeholders: the one which the start
+     * check of its installer checked before this run ({@link #CHECKED_COMMAND}), also when the settings of the debug
+     * adapter have another one since, else the one of the run configuration, else the current one of its debug adapter,
+     * through the getter, which the options of a plugin may override. The check of {@code ${file}} and the start read
+     * it here, so that they read the same command.
+     */
+    private @NotNull String getRunCommand(@NotNull DAPRunConfigurationOptions dapOptions) {
+        String checkedCommand = environment.getUserData(CHECKED_COMMAND);
+        return checkedCommand != null ? checkedCommand : dapOptions.getRunCommand();
     }
 
     @NotNull

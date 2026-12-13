@@ -21,6 +21,7 @@ import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.redhat.devtools.lsp4ij.dap.DebugMode;
 import com.redhat.devtools.lsp4ij.dap.LaunchConfiguration;
+import com.redhat.devtools.lsp4ij.dap.configurations.extractors.NetworkAddressExtractor;
 import org.jetbrains.annotations.NotNull;
 
 import java.io.IOException;
@@ -127,6 +128,32 @@ public class BundledDebugAdapterTemplatesTest extends BasePlatformTestCase {
         }
         String launchPython = interpreter(template.getOSProgramArgs());
         assertEquals(SystemInfo.isWindows ? "python" : "python3", launchPython);
+    }
+
+    /**
+     * Ruby Debug launches the file to debug with rdbg, on a free port, and connects to it once rdbg prints the line
+     * with its address and port, as vscode-rdbg waits for it (#2628). An attach connects to an rdbg started by hand,
+     * at the port of its DAP parameters, without the command and the pattern.
+     */
+    public void testRubyDebugLaunchesTheFileWithRdbgAndConnectsOnceRdbgPrintsWhereItListens() {
+        var template = template("ruby-rdbg");
+        assertEquals("rdbg --open --port ${port} --stop-at-load \"${file}\"", template.getOSProgramArgs());
+        // An earlier LSP4IJ would start rdbg with ${file} as it is, and this one reads the template
+        assertEquals("0.31.0", template.getMinLsp4ijVersion());
+        assertNull(template.checkMinLsp4ijVersion());
+        assertEquals("DEBUGGER: Debugger can attach via TCP/IP (${address}:${port})",
+                template.getDebugServerReadyPattern());
+        // As rdbg prints it on its standard error, before "DEBUGGER: wait for debugger connection..."
+        var printed = new NetworkAddressExtractor(template.getDebugServerReadyPattern())
+                .extract("DEBUGGER: Debugger can attach via TCP/IP (127.0.0.1:12345)\n");
+        assertTrue("the pattern matches the line which rdbg prints", printed.matches());
+        assertEquals("127.0.0.1", printed.address());
+        assertEquals("12345", printed.port());
+        assertEquals(List.of("Debug current file with rdbg"), names(template, DebugMode.LAUNCH));
+
+        assertEquals(List.of("Attach with rdbg"), names(template, DebugMode.ATTACH));
+        assertFalse("an attach connects to an rdbg which runs", template.isAttachStartServer());
+        assertEquals("$port", template.getAttachPort());
     }
 
     private static @NotNull String interpreter(@NotNull String command) {

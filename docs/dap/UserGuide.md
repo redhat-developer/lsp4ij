@@ -437,12 +437,17 @@ Next to the IntelliJ macros, LSP4IJ replaces placeholders of its own:
   `DEBUGGER: Debugger can attach via TCP/IP ([::1]:12345)`: the client connects to it without its brackets. For an
   address which stands for all the addresses of the machine, as `0.0.0.0` or `[::]`, which isn't one to connect to,
   the client connects to the loopback addresses, as without `${address}`.
-- `${file}`, in the [DAP parameters](#dap-parameters): the `File` of the run configuration, the one to run or
+- `${file}`, in the [DAP parameters](#dap-parameters), and in the `Command` of the `Server` tab, for a debug adapter
+  which takes the program to debug on its command line, as `rdbg` of the
+  [Ruby rdbg example](./user-defined-dap/ruby-rdbg.md): the `File` of the run configuration, the one to run or
   debug. Without a `File`, as in VS Code, the file of the selected editor when the run starts, if that file is on
   disk: a file that only the IDE has, as one inside an archive, doesn't count. With neither, the run fails before the
-  debug adapter starts, instead of sending `${file}` as it is: select an editor of the file, saved on disk, or set the
-  `File`. A restart of the program in its debug session and a rerun use the file of the run, not the file of the
-  editor which is selected then, as the one where the program stopped.
+  debug adapter starts, instead of sending or running `${file}` as it is: select an editor of the file, saved on disk,
+  or set the `File`. A restart of the program in its debug session and a rerun use the file of the run, not the file
+  of the editor which is selected then, as the one where the program stopped. In the `Command`, write it in double
+  quotes, as `"${file}"`, so that a path with a space stays one argument; an attach which doesn't start the debug
+  adapter doesn't need it. LSP4IJ replaces it in the `Command` since 0.31.0, so a template whose command takes it
+  says `"minLsp4ijVersion": "0.31.0"` (see [A minimum version of LSP4IJ](../Installer.md#a-minimum-version-of-lsp4ij)).
 - `${workspaceFolder}`, in the DAP parameters: the `Working directory` of the run configuration, and without one the
   project's directory. For a configuration created from a file, that is the project's directory, not the folder of the
   file, in which its debug adapter runs.
@@ -481,7 +486,7 @@ The `Server` tab specifies how the DAP server starts:
 
 ![DAP settings/Server](./images/DAP_settings_server.png)
 
-- `Command`: the command which starts the DAP server. It can take `${port}`, see
+- `Command`: the command which starts the DAP server. It can take `${port}` and `${file}`, see
   [LSP4IJ placeholders](#lsp4ij-placeholders).
 - The environment variables of the DAP server's process. A run configuration which needs other environment variables
   uses a debug adapter of its own, with them.
