@@ -345,16 +345,13 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
                     c.setServerTrace(ServerTrace.verbose);
                 })
                 .callout(ui -> ui.union(ui.label("Trace:"), ui.labelled("Trace:"))));
-        if (!page.equals("ruby-rdbg")) {
-            // Ruby Debug has no command: you start rdbg yourself
-            Shot server = settings(page + "/server_tab.png", template, "Server").callout(Ui::commandLine);
-            DAPTemplate dapTemplate = DAPTemplateManager.getInstance().findTemplateById(template);
-            assertNotNull("The " + template + " template is bundled", dapTemplate);
-            if (dapTemplate.getDebugServerReadyPattern() != null && !dapTemplate.getDebugServerReadyPattern().isBlank()) {
-                server.callout(Ui::logPattern);
-            }
-            shots.add(server);
+        Shot server = settings(page + "/server_tab.png", template, "Server").callout(Ui::commandLine);
+        DAPTemplate dapTemplate = DAPTemplateManager.getInstance().findTemplateById(template);
+        assertNotNull("The " + template + " template is bundled", dapTemplate);
+        if (dapTemplate.getDebugServerReadyPattern() != null && !dapTemplate.getDebugServerReadyPattern().isBlank()) {
+            server.callout(Ui::logPattern);
         }
+        shots.add(server);
         shots.add(settings(page + "/" + mappings, template, "Mappings").height(420));
     }
 
@@ -566,6 +563,11 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
             mappings.setSelectedIndex(fileNamePatternsTab(mappings));
         }
         layOut(root);
+        if (tab.equals("Server")) {
+            // The log pattern from its start, which the guides then give in full: its text leaves the caret at its
+            // end, which a pattern longer than the field, as the one of Ruby Debug, shows instead
+            ui.logPatternField().setCaretPosition(0);
+        }
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
         layOut(root);
         var crop = new Rectangle(0, 0, root.getWidth(), root.getHeight());
@@ -898,6 +900,14 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
         @NotNull Rectangle logPattern() {
             Rectangle radioButton = button("Log pattern before proceeding:");
             return union(radioButton, next(radioButton));
+        }
+
+        /**
+         * Returns the field of the log pattern which the client waits for, on the settings page of a debug adapter.
+         */
+        @NotNull JTextField logPatternField() {
+            Rectangle field = next(button("Log pattern before proceeding:"));
+            return find(JTextField.class, textField -> bounds(textField).equals(field));
         }
 
         /**

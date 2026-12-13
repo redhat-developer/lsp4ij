@@ -1,7 +1,11 @@
 {
   "id": "ruby-rdbg",
   "name": "Ruby Debug",
-  "debugServerReadyPattern": "Debug server listening at ",
+  "minLsp4ijVersion": "0.31.0",
+  "launch": {
+    "default": "rdbg --open --port ${port} --stop-at-load \"${file}\""
+  },
+  "debugServerReadyPattern": "DEBUGGER: Debugger can attach via TCP/IP (${address}:${port})",
   "attach": {
     "port": "$port"
   },

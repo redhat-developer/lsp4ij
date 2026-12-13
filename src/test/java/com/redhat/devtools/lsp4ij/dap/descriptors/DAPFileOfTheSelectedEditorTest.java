@@ -12,7 +12,9 @@ package com.redhat.devtools.lsp4ij.dap.descriptors;
 
 import com.intellij.execution.ExecutionException;
 import com.intellij.execution.configurations.ConfigurationTypeUtil;
+import com.intellij.execution.configurations.GeneralCommandLine;
 import com.intellij.execution.executors.DefaultDebugExecutor;
+import com.intellij.execution.process.NopProcessHandler;
 import com.intellij.execution.runners.ExecutionEnvironment;
 import com.intellij.execution.runners.ExecutionEnvironmentBuilder;
 import com.intellij.openapi.util.Disposer;
@@ -32,18 +34,25 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 
 /**
  * {@code ${file}} in the DAP parameters of a run configuration without a file is, as in VS Code, the file of the
  * selected editor when the run starts. With no editor either, the run fails before the debug adapter starts, with a
  * message which says what to do, instead of sending {@code ${file}} as it is, with which node, for one, fails with
- * {@code Cannot find module '<project>/${file}'} (#2483).
+ * {@code Cannot find module '<project>/${file}'} (#2483). The same goes for {@code ${file}} in the command which
+ * starts the debug adapter, as rdbg takes the file to debug there (#2628).
  */
 public class DAPFileOfTheSelectedEditorTest extends BasePlatformTestCase {
 
     // As the launch configuration of the vscode-js-debug template
     private static final String LAUNCH = """
             {"type": "pwa-node", "request": "launch", "program": "${file}", "cwd": "${workspaceFolder}"}""";
+
+    // As the command of the ruby-rdbg template, and DAP parameters without the file, which rdbg doesn't read
+    private static final String RDBG = "rdbg --open --port ${port} --stop-at-load \"${file}\"";
+    private static final String RDBG_LAUNCH = """
+            {"type": "rdbg", "request": "launch"}""";
 
     public void testWithoutAFileTheFileIsTheFileOfTheSelectedEditor() throws Exception {
         VirtualFile index = findOnDisk(createFileOnDisk("index.js"));
@@ -150,6 +159,84 @@ public class DAPFileOfTheSelectedEditorTest extends BasePlatformTestCase {
                 LaunchUtils.isFileUnresolved(options, getProject(), null));
     }
 
+    public void testInTheCommandTheFileIsTheFileOfTheSelectedEditorInOneArgument() throws Exception {
+        // In a folder with a space, as C:\Users\Jane Doe, which the quotes of the command keep in one argument
+        VirtualFile hello = findOnDisk(createFileOnDisk("dap file", "hello.rb"));
+        myFixture.openFileInEditor(hello);
+        var configuration = rdbg("");
+
+        List<String> arguments = commandLine(configuration).getParametersList().getList();
+
+        // The path of the file on this system, as it is: the \ of a Windows path isn't doubled, as in the JSON of
+        // the DAP parameters
+        assertEquals(List.of("--open", "--port", arguments.get(2), "--stop-at-load",
+                FileUtil.toSystemDependentName(hello.getPath())), arguments);
+        assertTrue("${port} is a free port: " + arguments, arguments.get(2).matches("\\d+"));
+    }
+
+    public void testInTheCommandTheFileOfTheConfigurationWinsOverTheSelectedEditor() throws Exception {
+        Path hello = createFileOnDisk("dap file", "hello.rb");
+        myFixture.openFileInEditor(findOnDisk(createFileOnDisk("other.rb")));
+        var configuration = rdbg(hello.toString());
+
+        List<String> arguments = commandLine(configuration).getParametersList().getList();
+
+        assertEquals(hello.toString(), arguments.get(arguments.size() - 1));
+    }
+
+    public void testInTheCommandADollarInThePathOfTheFileStaysAsItIs() throws Exception {
+        // ${file} is filled after the macros of the command, which would expand $USER_HOME$ in the path
+        Path hello = createFileOnDisk("dap $USER_HOME$ file", "hello.rb");
+        assertTrue(hello.toString(), hello.toString().contains("$USER_HOME$"));
+        var configuration = rdbg(hello.toString());
+
+        List<String> arguments = commandLine(configuration).getParametersList().getList();
+
+        assertEquals(hello.toString(), arguments.get(arguments.size() - 1));
+    }
+
+    public void testInTheCommandAPortInThePathOfTheFileStaysAsItIs() throws Exception {
+        // ${file} is filled after the ${port} of the command, which would replace the one of the path
+        Path hello = createFileOnDisk("dap ${port} file", "hello.rb");
+        assertTrue(hello.toString(), hello.toString().contains("${port}"));
+        var configuration = rdbg(hello.toString());
+
+        List<String> arguments = commandLine(configuration).getParametersList().getList();
+
+        assertEquals(hello.toString(), arguments.get(arguments.size() - 1));
+        assertTrue("${port} of the command is a free port: " + arguments, arguments.get(2).matches("\\d+"));
+    }
+
+    public void testWithoutAFileNorAnEditorALaunchWhoseCommandTakesTheFileFailsBeforeTheDebugAdapterStarts() {
+        var configuration = rdbg("");
+
+        try {
+            descriptor(configuration).startServer(DebugMode.LAUNCH);
+            fail("the run starts rdbg, which would get ${file} as it is");
+        } catch (ExecutionException e) {
+            assertEquals(DAPBundle.message("dap.launch.file.unresolved", "${file}"), e.getMessage());
+        }
+    }
+
+    public void testAnAttachWhichStartsNoDebugAdapterNeedsNoFileForItsCommand() throws ExecutionException {
+        var configuration = rdbg("");
+        configuration.setDebugMode(DebugMode.ATTACH);
+        // As the attach configuration of the ruby-rdbg template, with the port of an rdbg started by hand
+        configuration.setAttachConfiguration("""
+                {"type": "rdbg", "request": "attach", "localfs": true, "port": 12345}""");
+
+        // It connects to rdbg, and starts no process
+        assertInstanceOf(descriptor(configuration).startServer(DebugMode.ATTACH), NopProcessHandler.class);
+
+        configuration.setAttachStartServer(true);
+        try {
+            descriptor(configuration).startServer(DebugMode.ATTACH);
+            fail("an attach which starts the debug adapter starts its command, which would get ${file} as it is");
+        } catch (ExecutionException e) {
+            assertEquals(DAPBundle.message("dap.launch.file.unresolved", "${file}"), e.getMessage());
+        }
+    }
+
     /**
      * Creates a launch configuration of the given file, without a server, with the launch configuration of the
      * vscode-js-debug template.
@@ -163,6 +250,27 @@ public class DAPFileOfTheSelectedEditorTest extends BasePlatformTestCase {
         configuration.setFile(file);
         configuration.setLaunchConfiguration(LAUNCH);
         return configuration;
+    }
+
+    /**
+     * Creates a launch configuration of the given file, without a server, with the command of the ruby-rdbg template.
+     */
+    private @NotNull DAPRunConfiguration rdbg(@NotNull String file) {
+        var configuration = launch(file);
+        configuration.setCommand(RDBG);
+        configuration.setLaunchConfiguration(RDBG_LAUNCH);
+        return configuration;
+    }
+
+    /**
+     * Returns the command line with which a debug run of the given configuration starts its debug adapter.
+     */
+    private @NotNull GeneralCommandLine commandLine(@NotNull DAPRunConfiguration configuration)
+            throws ExecutionException {
+        var descriptor = descriptor(environment(configuration));
+        GeneralCommandLine commandLine = descriptor.createStartServerCommandLine(descriptor.options);
+        assertNotNull(commandLine);
+        return commandLine;
     }
 
     /**
@@ -212,7 +320,14 @@ public class DAPFileOfTheSelectedEditorTest extends BasePlatformTestCase {
      * Creates a file on disk, in a folder that the test deletes after it: the files of the light tests are in memory.
      */
     private @NotNull Path createFileOnDisk(@NotNull String name) throws IOException {
-        File directory = FileUtil.createTempDirectory("dap-file", null);
+        return createFileOnDisk("dap-file", name);
+    }
+
+    /**
+     * Creates a file on disk, in a folder whose name starts with the given prefix, which the test deletes after it.
+     */
+    private @NotNull Path createFileOnDisk(@NotNull String directoryPrefix, @NotNull String name) throws IOException {
+        File directory = FileUtil.createTempDirectory(directoryPrefix, null);
         Disposer.register(getTestRootDisposable(), () -> FileUtil.delete(directory));
         return Files.writeString(directory.toPath().resolve(name), "console.log('" + name + "');");
     }

@@ -85,9 +85,17 @@ public class NetworkAddressExtractorTest {
 
     @Test
     public void ruby_rdbg() {
+        // As rdbg prints it on its standard error, once it listens: in parentheses, which are no group of a regex here
         String pattern = "DEBUGGER: Debugger can attach via TCP/IP (${address}:${port})";
         assertExtract(pattern,
                 "DEBUGGER: Debugger can attach via TCP/IP (127.0.0.1:53513)",
+                true,
+                "127.0.0.1",
+                "53513");
+
+        // As the output of its process gives it, with its line separator
+        assertExtract(pattern,
+                "DEBUGGER: Debugger can attach via TCP/IP (127.0.0.1:53513)\n",
                 true,
                 "127.0.0.1",
                 "53513");
@@ -99,8 +107,16 @@ public class NetworkAddressExtractorTest {
                 "::1",
                 "12345");
 
+        // The line which rdbg prints next
         assertExtract(pattern,
                 "DEBUGGER: wait for debugger connection...",
+                false,
+                null,
+                null);
+
+        // The pattern of the ruby-rdbg template before #2628, which rdbg never prints
+        assertExtract("Debug server listening at ",
+                "DEBUGGER: Debugger can attach via TCP/IP (127.0.0.1:53513)",
                 false,
                 null,
                 null);

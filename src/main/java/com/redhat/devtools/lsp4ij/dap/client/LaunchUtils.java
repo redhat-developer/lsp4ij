@@ -47,7 +47,8 @@ import static com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtil
 public class LaunchUtils {
 
     /**
-     * The placeholder of the file to run or debug in the DAP parameters.
+     * The placeholder of the file to run or debug in the DAP parameters, and in the command which starts the debug
+     * adapter.
      */
     @ApiStatus.Internal
     public static final String FILE_VARIABLE = "${file}";
@@ -249,6 +250,42 @@ public class LaunchUtils {
         return parameters != null
                 && parameters.contains(FILE_VARIABLE)
                 && getFile(dapOptions, project, editorFile) == null;
+    }
+
+    /**
+     * Returns true if the given command, which a run of the given configuration starts its debug adapter with, uses
+     * {@code ${file}} and nothing gives it a value, as {@link #isFileUnresolved(DAPRunConfigurationOptions, Project,
+     * String)} says of the DAP parameters. The debug adapter would then get {@code ${file}} as it is.
+     *
+     * @param command    the command which the run starts, as the run starts it, so that the check and the start
+     *                   read the same one.
+     * @param dapOptions the options of the configuration.
+     * @param project    the project, or null if it isn't known.
+     * @param editorFile the path on disk of the file of the selected editor, or null.
+     * @return true if the command uses {@code ${file}} and nothing gives it a value, and false otherwise.
+     */
+    @ApiStatus.Internal
+    public static boolean isFileUnresolvedInCommand(@NotNull String command,
+                                                    @NotNull DAPRunConfigurationOptions dapOptions,
+                                                    @Nullable Project project,
+                                                    @Nullable String editorFile) {
+        return command.contains(FILE_VARIABLE) && getFile(dapOptions, project, editorFile) == null;
+    }
+
+    /**
+     * Returns the given command which starts a debug adapter with {@code ${file}} replaced by the given file, as it is:
+     * the command is split at the spaces outside double quotes, so a command takes it as {@code "${file}"}, for a path
+     * with a space to stay one argument. Without a file, {@code ${file}} stays as it is, as in the DAP parameters.
+     *
+     * @param command the command, with its macros expanded already, so that a {@code $} of the path stays as it is.
+     * @param file    the file which {@code ${file}} names (see
+     *                {@link #getFile(DAPRunConfigurationOptions, Project, String)}), or null if there is none.
+     * @return the command with {@code ${file}} replaced.
+     */
+    @ApiStatus.Internal
+    public static @NotNull String fillFileInCommand(@NotNull String command, @Nullable String file) {
+        // As it is, unlike in the DAP parameters, whose JSON escapes the \ of a Windows path
+        return StringUtils.isEmpty(file) ? command : command.replace(FILE_VARIABLE, file);
     }
 
     /**
