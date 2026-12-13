@@ -20,7 +20,7 @@ public class TriggerParameterHintsAction extends TriggerCommandAction {
     private static final String PARAMETER_INFO_ACTION = "ParameterInfo";
 
     public TriggerParameterHintsAction() {
-        super(PARAMETER_INFO_ACTION, ActionPlaces.EDITOR_POPUP);
+        super(PARAMETER_INFO_ACTION, ActionPlaces.EDITOR_POPUP, ActionUiKind.POPUP);
     }
 
 }
