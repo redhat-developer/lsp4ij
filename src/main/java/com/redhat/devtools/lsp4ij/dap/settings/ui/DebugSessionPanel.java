@@ -676,6 +676,31 @@ public final class DebugSessionPanel {
     }
 
     /**
+     * Returns true if the run starts the debug adapter ({@link Mode#REFER}): a launch starts it, and an attach which
+     * starts it, rather than connecting to one which runs.
+     *
+     * @return true if the run starts the debug adapter.
+     */
+    public boolean isStartingDebugAdapter() {
+        requireMode(Mode.REFER);
+        return getDebugMode() == DebugMode.LAUNCH || isAttachStartServer();
+    }
+
+    /**
+     * Adds what is told when whether the run starts the debug adapter may have changed ({@link Mode#REFER}): the debug
+     * mode, or whether an attach starts it, as the user or the panel itself changes them.
+     *
+     * @param listener the listener.
+     */
+    public void addStartingDebugAdapterListener(@NotNull Runnable listener) {
+        requireMode(Mode.REFER);
+        // The debug mode is Attach while its radio button is selected: Launch is deselected before Attach is selected,
+        // when the debug mode isn't Attach yet
+        attachRadioButton.addItemListener(e -> listener.run());
+        attachStartServerCheckBox.addItemListener(e -> listener.run());
+    }
+
+    /**
      * Enables the attach address and port only for an attach that connects to a Debug Adapter server which runs.
      */
     private void updateAttachFields() {

@@ -28,13 +28,19 @@ import com.redhat.devtools.lsp4ij.dap.DebugMode;
 import com.redhat.devtools.lsp4ij.dap.LaunchConfiguration;
 import com.redhat.devtools.lsp4ij.dap.client.LaunchUtils;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfigurationOptions.DebugAdapterField;
+import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
+import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptorFactory;
+import com.redhat.devtools.lsp4ij.server.definition.ServerMapping;
+import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
+import com.redhat.devtools.lsp4ij.settings.ui.CommandLineWidget;
 import com.redhat.devtools.lsp4ij.settings.ui.JsonTextField;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import org.jdom.Element;
 import org.jetbrains.annotations.NotNull;
 
 import javax.swing.JButton;
+import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JEditorPane;
@@ -60,7 +66,8 @@ import java.util.stream.IntStream;
  * reaches it. Choosing one with debug configurations for one debug mode only selects that debug mode. The DAP
  * parameters of its debug configuration are shown read only, with {@code ${file}} and {@code ${workspaceFolder}} filled
  * in, and "Edit DAP parameters" gives it its own copy. A hint names the settings of the debug adapter which it
- * overrides with its own values, and removes them on request.
+ * overrides with its own values, and removes them on request. The command which the run starts the debug adapter with
+ * is shown read only when the run starts it, with a hint when it has none (#2634).
  */
 public class DAPRunConfigurationPanelTest extends BasePlatformTestCase {
 
@@ -68,6 +75,9 @@ public class DAPRunConfigurationPanelTest extends BasePlatformTestCase {
     private static final String OTHER_SERVER_ID = "dap-run-configuration-panel-test-other";
     private static final String ATTACH_ONLY_SERVER_ID = "dap-run-configuration-panel-test-attach-only";
     private static final String LAUNCH_ONLY_SERVER_ID = "dap-run-configuration-panel-test-launch-only";
+    private static final String NO_COMMAND_SERVER_ID = "dap-run-configuration-panel-test-no-command";
+    private static final String MACROS_SERVER_ID = "dap-run-configuration-panel-test-macros";
+    private static final String PLUGIN_SERVER_ID = "dap-run-configuration-panel-test-plugin";
 
     private static final String LAUNCH_ONE = """
             {
@@ -709,16 +719,216 @@ public class DAPRunConfigurationPanelTest extends BasePlatformTestCase {
         assertEquals("4711", configuration.getOptions().getOwnAttachPort());
     }
 
+    // Command which starts the debug adapter
+
+    public void testALaunchShowsTheCommandOfTheDebugAdapterReadOnly() throws Exception {
+        var configuration = create();
+        configuration.setServerId(SERVER_ID);
+
+        editor.resetFrom(configuration);
+
+        assertEquals(DebugMode.LAUNCH, shownDebugMode());
+        assertTrue(isShown(commandField()));
+        assertEquals("dlv dap", commandField().getText());
+        assertFalse("read only", commandField().isEditable());
+        assertEquals(DAPBundle.message("dap.settings.editor.server.command.readOnly.tooltip"),
+                commandField().getToolTipText());
+        assertFalse("it has a command", isShown(noCommandHint()));
+        editor.applyTo(configuration);
+        assertEquals("the run configuration stores no command", "", configuration.getOptions().getOwnCommand());
+    }
+
+    public void testTheOwnCommandOfTheRunConfigurationIsShownInsteadOfTheOneOfTheDebugAdapter() throws Exception {
+        var configuration = create();
+        configuration.setServerId(SERVER_ID);
+        // As a plugin sets it in a preset
+        configuration.setCommand("python -m debugpy.adapter");
+
+        editor.resetFrom(configuration);
+        assertEquals("python -m debugpy.adapter", commandField().getText());
+        assertEquals(DAPBundle.message("dap.settings.editor.server.command.own.tooltip"),
+                commandField().getToolTipText());
+
+        // Once it uses the settings of its debug adapter, as it does once it is applied, the command of its debug
+        // adapter
+        useTheDebugAdaptersSettings().doClick();
+        assertEquals("dlv dap", commandField().getText());
+    }
+
+    public void testWithoutADebugAdapterTheOwnCommandIsShown() throws Exception {
+        var configuration = create();
+        configuration.setCommand("node dapDebugServer.js ${port}");
+
+        editor.resetFrom(configuration);
+
+        assertTrue("the run starts it", isShown(commandField()));
+        // As it is written: the run fills in ${port}
+        assertEquals("node dapDebugServer.js ${port}", commandField().getText());
+    }
+
+    public void testWithoutADebugAdapterOrAnOwnCommandTheCommandIsHidden() throws Exception {
+        // The hints of the debug configurations say what the run uses, and its check that it has no debug adapter
+        editor.resetFrom(create());
+
+        assertFalse(isShown(commandField()));
+        assertFalse(isShown(noCommandHint()));
+    }
+
+    public void testAnAttachWhichStartsNoDebugAdapterHidesTheCommand() throws Exception {
+        var configuration = create();
+        configuration.setServerId(SERVER_ID);
+        configuration.setDebugMode(DebugMode.ATTACH);
+        configuration.setAttachStartServer(false);
+
+        editor.resetFrom(configuration);
+        assertFalse("it connects to a debug adapter which runs", isShown(commandField()));
+
+        attachStartServerCheckBox().doClick();
+        assertTrue("it starts the debug adapter", isShown(commandField()));
+        assertEquals("dlv dap", commandField().getText());
+        attachStartServerCheckBox().doClick();
+        assertFalse(isShown(commandField()));
+
+        debugModeButton("dap.settings.editor.configuration.debug.mode.launch").doClick();
+        assertTrue("a launch starts it", isShown(commandField()));
+    }
+
+    public void testAnAttachWhichStartsTheDebugAdapterShowsTheCommand() throws Exception {
+        var configuration = create();
+        configuration.setServerId(SERVER_ID);
+        configuration.setDebugMode(DebugMode.ATTACH);
+        configuration.setAttachStartServer(true);
+
+        editor.resetFrom(configuration);
+
+        assertTrue(isShown(commandField()));
+        assertEquals("dlv dap", commandField().getText());
+    }
+
+    public void testADebugAdapterWithoutACommandShowsAHintWithALinkToItsSettings() throws Exception {
+        addToTheSettings(new UserDefinedDebugAdapterServerDefinition(NO_COMMAND_SERVER_ID, "Without command", "",
+                List.of(), List.of()), false);
+        var configuration = create();
+        configuration.setServerId(NO_COMMAND_SERVER_ID);
+        configuration.setAttachStartServer(false);
+
+        editor.resetFrom(configuration);
+
+        assertTrue(isShown(commandField()));
+        assertEquals("", commandField().getText());
+        assertEquals(DAPBundle.message("dap.settings.editor.server.command.none.emptyText"),
+                commandField().getEmptyText().getText());
+        assertEquals(normalize(DAPBundle.message("dap.settings.editor.server.command.none")), noCommandHintText());
+        // Which opens the settings of the debug adapter, as Edit… does
+        assertTrue(isShown(enterCommandLink()));
+        assertTrue(button("dap.settings.editor.server.edit").isEnabled());
+
+        // An attach which starts no debug adapter needs none
+        debugModeButton("dap.settings.editor.configuration.debug.mode.attach").doClick();
+        assertFalse(isShown(noCommandHint()));
+    }
+
+    public void testTheLinkToTheSettingsIsHiddenInTheTemplatesOfRunConfigurations() throws Exception {
+        // As Edit…: the default project has the templates, and the settings have no page of debug adapters for it
+        addToTheSettings(new UserDefinedDebugAdapterServerDefinition(NO_COMMAND_SERVER_ID, "Without command", "",
+                List.of(), List.of()), false);
+        Project defaultProject = ProjectManager.getInstance().getDefaultProject();
+        editor = createEditor(defaultProject);
+        var template = (DAPRunConfiguration) DAPConfigurationType.getInstance().getConfigurationFactories()[0]
+                .createTemplateConfiguration(defaultProject);
+        template.setServerId(NO_COMMAND_SERVER_ID);
+
+        editor.resetFrom(template);
+
+        assertTrue(isShown(noCommandHint()));
+        assertFalse(isShown(enterCommandLink()));
+    }
+
+    public void testADebugAdapterWhichAPluginBringsShowsNoCommandWithoutOne() throws Exception {
+        // Its plugin starts it as its descriptor does, which the editor doesn't know
+        var pluginDebugAdapter = new DebugAdapterServerDefinition(PLUGIN_SERVER_ID, "Of a plugin") {
+
+            @Override
+            protected @NotNull DebugAdapterDescriptorFactory createFactory() {
+                return new DebugAdapterDescriptorFactory() {
+                };
+            }
+
+            @Override
+            protected List<ServerMapping> getServerMappings() {
+                return List.of();
+            }
+        };
+        var manager = DebugAdapterManager.getInstance();
+        manager.addDebugAdapterServerWithoutNotification(pluginDebugAdapter);
+        Disposer.register(getTestRootDisposable(), () -> manager.removeDebugAdapterServer(pluginDebugAdapter));
+        var configuration = create();
+        configuration.setServerId(PLUGIN_SERVER_ID);
+
+        editor.resetFrom(configuration);
+
+        assertFalse(isShown(commandField()));
+        assertFalse(isShown(noCommandHint()));
+    }
+
+    public void testChoosingAnotherDebugAdapterShowsItsCommand() throws Exception {
+        var configuration = create();
+        configuration.setServerId(SERVER_ID);
+        // Meant for the debug adapter which it refers to, and dropped when another one is chosen
+        configuration.setCommand("python -m debugpy.adapter");
+        editor.resetFrom(configuration);
+        assertEquals("python -m debugpy.adapter", commandField().getText());
+
+        chooseDebugAdapter("Panel test without configurations");
+
+        assertEquals("node server.js", commandField().getText());
+        assertEquals(DAPBundle.message("dap.settings.editor.server.command.readOnly.tooltip"),
+                commandField().getToolTipText());
+    }
+
+    public void testALaterChangeOfTheCommandOfTheDebugAdapterIsShown() throws Exception {
+        var configuration = create();
+        configuration.setServerId(SERVER_ID);
+        editor.resetFrom(configuration);
+
+        // As the settings page, or an installer, changes the command of the debug adapter, which tells the listeners
+        var request = new DebugAdapterManager.UpdateDebugAdapterServerRequest(server, server.getName(), server.getUrl(),
+                server.getUserEnvironmentVariables(), server.isIncludeSystemEnvironmentVariables(), "dlv dap --log",
+                server.getConnectTimeout(), server.getDebugServerReadyPattern(), server.getLanguageMappings(),
+                server.getFileTypeMappings(), server.getLaunchConfigurations(), server.getAttachAddress(),
+                server.getAttachPort(), server.isAttachStartServer(), server.getInstallerConfiguration());
+        DebugAdapterManager.getInstance().updateServerDefinition(request, true);
+
+        assertEquals("dlv dap --log", commandField().getText());
+    }
+
+    public void testTheMacrosOfTheCommandAreExpandedBelowIt() throws Exception {
+        String command = "$USER_HOME$/bin/adapter --port ${port}";
+        addToTheSettings(new UserDefinedDebugAdapterServerDefinition(MACROS_SERVER_ID, "With macros", command,
+                List.of(), List.of()), false);
+        var configuration = create();
+        configuration.setServerId(MACROS_SERVER_ID);
+
+        editor.resetFrom(configuration);
+
+        // The field shows it as it is written, and the label below it as the run expands it, as the Server tab does
+        assertEquals(command, commandField().getText());
+        String expanded = CommandUtils.resolveCommandLine(command, getProject());
+        assertFalse("$USER_HOME$ is expanded: " + expanded, expanded.contains("$USER_HOME$"));
+        assertTrue(isShown(label(expanded)));
+    }
+
     // Page
 
     public void testTheEditorIsOnePageWithoutTheSettingsOfTheDebugAdapter() {
         var component = editor.getComponent();
 
         assertEmpty("no tabs", UIUtil.findComponentsOfType(component, JTabbedPane.class));
-        // The command, the environment variables, the mappings and the installer are those of the debug adapter
+        // The command, the environment variables, the mappings and the installer are those of the debug adapter: the
+        // command is shown read only (#2634), not edited
+        assertEmpty("no command to edit", UIUtil.findComponentsOfType(component, CommandLineWidget.class));
         var labels = UIUtil.findComponentsOfType(component, JLabel.class).stream().map(JLabel::getText).toList();
-        assertDoesntContain(labels, DAPBundle.message("dap.settings.editor.server.command.field"),
-                DAPBundle.message("dap.settings.editor.server.connecting.strategy.label"),
+        assertDoesntContain(labels, DAPBundle.message("dap.settings.editor.server.connecting.strategy.label"),
                 DAPBundle.message("dap.settings.editor.mappings.title"));
         assertContainsElements(labels, DAPBundle.message("dap.settings.editor.server.field"),
                 DAPBundle.message("dap.settings.editor.configuration.debug.mode"),
@@ -982,5 +1192,54 @@ public class DAPRunConfigurationPanelTest extends BasePlatformTestCase {
 
     private @NotNull String preview(@NotNull String labelKey) {
         return UIUtil.findComponentsOfType(labeled(labelKey), JLabel.class).get(0).getText();
+    }
+
+    /**
+     * Returns the field which shows the command which the run starts the debug adapter with.
+     */
+    private @NotNull JBTextField commandField() {
+        return (JBTextField) labeled("dap.settings.editor.server.command.field");
+    }
+
+    private @NotNull HyperlinkLabel enterCommandLink() {
+        String text = DAPBundle.message("dap.settings.editor.server.command.none.edit");
+        return UIUtil.findComponentsOfType(editor.getComponent(), HyperlinkLabel.class).stream()
+                .filter(link -> text.equals(link.getText()))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("No link " + text));
+    }
+
+    /**
+     * Returns the hint which says that the debug adapter has no command: the parent of the panel of its link.
+     */
+    private @NotNull JComponent noCommandHint() {
+        return (JComponent) enterCommandLink().getParent().getParent();
+    }
+
+    /**
+     * Returns the text of the hint which says that the debug adapter has no command, as it is shown, without its
+     * markup.
+     */
+    private @NotNull String noCommandHintText() {
+        assertTrue("the hint is shown", isShown(noCommandHint()));
+        return UIUtil.findComponentsOfType(noCommandHint(), JEditorPane.class).stream()
+                .filter(this::isShown)
+                .map(DAPRunConfigurationPanelTest::textOf)
+                .collect(Collectors.joining());
+    }
+
+    private @NotNull JCheckBox attachStartServerCheckBox() {
+        String text = DAPBundle.message("dap.settings.editor.configuration.attach.startServer.field");
+        return UIUtil.findComponentsOfType(editor.getComponent(), JCheckBox.class).stream()
+                .filter(checkBox -> text.equals(checkBox.getText()))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("No check box " + text));
+    }
+
+    private @NotNull JLabel label(@NotNull String text) {
+        return UIUtil.findComponentsOfType(editor.getComponent(), JLabel.class).stream()
+                .filter(label -> text.equals(label.getText()))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("No label " + text));
     }
 }

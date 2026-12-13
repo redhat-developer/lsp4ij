@@ -561,7 +561,7 @@ public class DAPRunConfiguration extends DAPRunConfigurationBase<DAPRunConfigura
     /**
      * Reports a user-defined debug adapter which has no command, and no installer which could give it one, as a
      * warning, when the run starts it, as a launch does, and an attach which starts it: the run then fails, and the
-     * command is entered in the settings of the debug adapter, which the editor of a run configuration doesn't show.
+     * command is entered in the settings of the debug adapter, which the editor of a run configuration only shows.
      * One with an installer gets its command as the installer runs, before the first debug session.
      *
      * @throws RuntimeConfigurationWarning if the debug adapter which the run starts has no command.
