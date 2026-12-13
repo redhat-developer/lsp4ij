@@ -11,6 +11,7 @@
 package com.redhat.devtools.lsp4ij.dap.memory;
 
 import com.intellij.openapi.fileEditor.FileEditorManager;
+import com.intellij.openapi.fileEditor.OpenFileDescriptor;
 import com.intellij.openapi.project.Project;
 import com.intellij.testFramework.LightVirtualFile;
 import com.redhat.devtools.lsp4ij.dap.client.DAPClient;
@@ -82,7 +83,8 @@ public final class DAPMemoryFile extends LightVirtualFile {
                 .map(DAPMemoryFile.class::cast)
                 .findFirst()
                 .orElseGet(() -> new DAPMemoryFile(name, client, memoryReference, expression, frame));
-        manager.openFile(file, true);
+        // As FileEditorManager.openFile did, which 2026.3 deprecates for a suspend function which 2025.3 doesn't have
+        new OpenFileDescriptor(project, file).navigateInEditor(project, true);
         return file;
     }
 

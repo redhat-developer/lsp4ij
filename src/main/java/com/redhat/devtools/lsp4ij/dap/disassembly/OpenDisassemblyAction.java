@@ -15,7 +15,6 @@ import com.intellij.openapi.actionSystem.ActionUpdateThread;
 import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.application.ApplicationManager;
-import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.fileEditor.OpenFileDescriptor;
 import com.intellij.openapi.project.Project;
 import com.intellij.xdebugger.XDebugSession;
@@ -111,7 +110,8 @@ public class OpenDisassemblyAction extends AnAction {
         // The selected frame corresponds to a DAP frame from a server that supports disassembly.
         // Open the disassembly file in a standard editor in read-only mode
         // to display the disassembly instructions.
-        FileEditorManager.getInstance(project).openFile(file, true);
+        // As FileEditorManager.openFile did, which 2026.3 deprecates for a suspend function which 2025.3 doesn't have
+        new OpenFileDescriptor(project, file).navigateInEditor(project, true);
 
         // Load disassembly instructions for the current stack frame immediately
         // so the view is populated even when opened on an already-stopped session.
