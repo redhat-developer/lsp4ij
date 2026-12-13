@@ -46,10 +46,11 @@ configuration which uses it, but one which has its own value of that setting (se
 plugins bring. Choosing one makes the run configuration use its first launch configuration and its first attach
 configuration, or LSP4IJ's default one for a mode it has none for, and take whether an attach starts it (see
 [Attach](#attach)). Choosing the one which the run configuration uses again, before you apply it, restores its debug
-mode, its debug configurations and whether an attach starts it. The run configuration copies nothing else of the debug
-adapter: it uses the debug adapter as it is when it runs. It only remembers the name of the debug adapter, which it
-shows if the debug adapter goes missing, and the id of the [template](#templates) which the debug adapter was created
-from, which finds it in another IDE, or one created again in yours once it was removed (see
+mode, its debug configurations and whether an attach starts it, and after `Move them to a debug adapter of the settings`
+(see [Settings of its own](#settings-of-its-own)), its values of its own. The run configuration copies nothing else of
+the debug adapter: it uses the debug adapter as it is when it runs. It only remembers the name of the debug adapter,
+which it shows if the debug adapter goes missing, and the id of the [template](#templates) which the debug adapter was
+created from, which finds it in another IDE, or one created again in yours once it was removed (see
 [Shared run configurations](#shared-run-configurations)).
 
 - `Edit…` opens the chosen debug adapter in the settings. What you change there shows in the run configuration at
@@ -159,12 +160,16 @@ a command of its own, makes it use a debug adapter of the settings with these va
 [conversion](#run-configurations-of-an-earlier-lsp4ij) of the run configurations of an earlier LSP4IJ does: its own
 debug adapter, which `Debug adapter` shows, also one which stands in for another (see
 [Shared run configurations](#shared-run-configurations)), if its values are those of the debug adapter, else an equal
-one, and otherwise one which it adds to the settings at once, as `New…` does: `Cancel` doesn't remove it from the
-settings, and the tooltip of the link says so. The run configuration uses it, without values of its own, once you apply
-it. A name, a URL or an installer of its own alone doesn't show it: `Use the debug adapter's settings` drops them, as
-the conversion does. A run configuration of an earlier LSP4IJ, which the conversion left as it is, with a user-defined
-debug adapter and without a wait of its own, shows it too, also without other values of its own, and says that it
-connects at once, without the wait of its debug adapter.
+one, and otherwise a new one, which `Debug adapter` shows as `<name> (new: added to the settings once applied)`. The run
+configuration uses it, without values of its own, once you apply it, and only then is a new debug adapter added to the
+settings, once, so that `Cancel` leaves the settings as they were. Until then, `Edit…` is disabled for it, as the
+settings don't have it yet. Choosing another debug adapter drops it, and choosing the one which the run configuration
+uses again keeps its values of its own, which the link offers to move again. Run configurations with the same values
+which you move before you apply either use one new debug adapter, and a copy which `Copy Configuration` makes meanwhile
+uses it too. A name, a URL or an installer of its own alone doesn't show it: `Use the debug adapter's settings` drops
+them, as the conversion does. A run configuration of an earlier LSP4IJ, which the conversion left as it is, with a
+user-defined debug adapter and without a wait of its own, shows it too, also without other values of its own, and says
+that it connects at once, without the wait of its debug adapter.
 
 ### Run configurations of an earlier LSP4IJ
 

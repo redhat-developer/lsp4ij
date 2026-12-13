@@ -50,12 +50,14 @@ import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptorFactory;
 import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplateManager;
 import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSettings;
 import com.redhat.devtools.lsp4ij.server.definition.ServerMapping;
+import com.redhat.devtools.lsp4ij.settings.ServerReferenceChoices;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import org.eclipse.lsp4j.debug.ExceptionBreakpointsFilter;
 import org.jdom.Element;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JEditorPane;
@@ -1041,7 +1043,7 @@ public class DAPRunConfigurationMigrationTest extends BasePlatformTestCase {
         assertEquals(EnumSet.noneOf(DebugAdapterField.class), configuration.getOwnDebugAdapterFields());
     }
 
-    public void testTheConvertLinkAddsTheDebugAdapterAtOnceWhichTheRunConfigurationUsesOnceApplied() throws Exception {
+    public void testTheConvertLinkAddsTheDebugAdapterToTheSettingsOnceTheRunConfigurationIsApplied() throws Exception {
         var settings = createSettings("main.py");
         var configuration = configuration(settings);
         configuration.setCommand("python -m debugpy.adapter");
@@ -1052,12 +1054,247 @@ public class DAPRunConfigurationMigrationTest extends BasePlatformTestCase {
 
         link(editor, "dap.settings.editor.override.convert").doClick();
 
-        // As New… does: in the settings at once, and the run configuration is the same until it is applied
-        assertEquals(1, createdDebugAdapters().stream()
-                .filter(debugAdapter -> debugAdapter.getDisplayName().equals("main.py"))
-                .count());
+        // Shown as new, and neither in the settings nor in the run configuration until it is applied (#2624)
+        assertEquals(DAPBundle.message("dap.settings.editor.server.pending", "main.py"), selectedDebugAdapter(editor));
+        assertEmpty(debugAdaptersNamed("main.py"));
         assertEquals(EnumSet.of(DebugAdapterField.COMMAND), configuration.getOwnDebugAdapterFields());
         assertFalse(configuration.getOptions().hasDebugAdapterId());
+        var edit = button(editor, "dap.settings.editor.server.edit");
+        assertFalse("the settings don't have it yet", edit.isEnabled());
+        assertEquals(DAPBundle.message("dap.settings.editor.server.edit.tooltip.pending"), edit.getToolTipText());
+        // The copy which the dialog checks meanwhile finds it, rather than reporting it as missing
+        var checked = (DAPRunConfiguration) configuration.clone();
+        editor.applyTo(checked);
+        var found = checked.getOptions().getDebugAdapterServer();
+        assertNotNull(found);
+        assertEquals("main.py", found.getDisplayName());
+        checked.checkConfiguration();
+        assertEmpty(debugAdaptersNamed("main.py"));
+
+        editor.applyTo(configuration);
+
+        var created = debugAdaptersNamed("main.py");
+        assertSize(1, created);
+        assertEquals(created.get(0).getId(), configuration.getServerId());
+        assertEquals(EnumSet.noneOf(DebugAdapterField.class), configuration.getOwnDebugAdapterFields());
+        assertEquals("main.py", selectedDebugAdapter(editor));
+        assertTrue(button(editor, "dap.settings.editor.server.edit").isEnabled());
+
+        // Once, also when it is applied again
+        editor.applyTo(configuration);
+        assertSize(1, debugAdaptersNamed("main.py"));
+        assertEquals(created.get(0).getId(), configuration.getServerId());
+    }
+
+    public void testCancelAfterTheConvertLinkLeavesTheSettingsAsTheyWere() throws Exception {
+        var settings = createSettings("main.py");
+        var configuration = configuration(settings);
+        configuration.setCommand("python -m debugpy.adapter");
+        var editor = createEditor();
+        editor.resetFrom(configuration);
+        link(editor, "dap.settings.editor.override.convert").doClick();
+
+        // Reset, as the dialog does on Cancel when it shows the run configuration again
+        editor.resetFrom(configuration);
+
+        assertEmpty(debugAdaptersNamed("main.py"));
+        assertDoesntContain(debugAdapterEntries(editor),
+                DAPBundle.message("dap.settings.editor.server.pending", "main.py"));
+        assertTrue("it is offered again", link(editor, "dap.settings.editor.override.convert").isVisible());
+        editor.applyTo(configuration);
+        assertEmpty(debugAdaptersNamed("main.py"));
+        assertEquals(EnumSet.of(DebugAdapterField.COMMAND), configuration.getOwnDebugAdapterFields());
+        assertFalse(configuration.getOptions().hasDebugAdapterId());
+
+        // Disposed without being applied, as the dialog disposes of it on Cancel
+        link(editor, "dap.settings.editor.override.convert").doClick();
+        Disposer.dispose(editor);
+
+        assertEmpty(debugAdaptersNamed("main.py"));
+        assertEquals(EnumSet.of(DebugAdapterField.COMMAND), configuration.getOwnDebugAdapterFields());
+    }
+
+    public void testChoosingAnotherDebugAdapterAfterTheConvertLinkDropsTheNewOne() throws Exception {
+        // Without a debug adapter: its own DAP parameters become the debug configuration of the new debug adapter
+        String parameters = "{\"request\": \"launch\", \"name\": \"Python file\"}";
+        var settings = createSettings("main.py");
+        var configuration = configuration(settings);
+        configuration.setCommand("python -m debugpy.adapter");
+        configuration.setLaunchConfiguration(parameters);
+        var editor = createEditor();
+        editor.resetFrom(configuration);
+        link(editor, "dap.settings.editor.override.convert").doClick();
+        String pending = DAPBundle.message("dap.settings.editor.server.pending", "main.py");
+        assertEquals(pending, selectedDebugAdapter(editor));
+
+        chooseDebugAdapter(editor, SERVER_NAME);
+
+        assertDoesntContain("it can't be chosen again", debugAdapterEntries(editor), pending);
+        editor.applyTo(configuration);
+        assertEmpty(debugAdaptersNamed("main.py"));
+        assertEquals(SERVER_ID, configuration.getServerId());
+        assertEquals("its own DAP parameters, which the new debug adapter would have had, stay", parameters,
+                configuration.getOptions().getOwnLaunchConfiguration());
+        assertEquals("its own command was meant for no debug adapter, as without the conversion",
+                EnumSet.noneOf(DebugAdapterField.class), configuration.getOwnDebugAdapterFields());
+    }
+
+    public void testTwoRunConfigurationsWithTheSameCopyConvertedInTheDialogUseOneNewDebugAdapter() throws Exception {
+        var first = configuration(createSettings("index.js"));
+        copyOf(first).setCommand(OTHER_COMMAND);
+        var second = configuration(createSettings("other.js"));
+        copyOf(second).setCommand(OTHER_COMMAND);
+        var firstEditor = createEditor();
+        firstEditor.resetFrom(first);
+        var secondEditor = createEditor();
+        secondEditor.resetFrom(second);
+
+        link(firstEditor, "dap.settings.editor.override.convert").doClick();
+        link(secondEditor, "dap.settings.editor.override.convert").doClick();
+
+        // The second one uses the debug adapter which the first one created, which the settings don't have yet
+        String name = SERVER_NAME + " (index.js)";
+        String pending = DAPBundle.message("dap.settings.editor.server.pending", name);
+        assertEquals(pending, selectedDebugAdapter(firstEditor));
+        assertEquals(pending, selectedDebugAdapter(secondEditor));
+        // Applied in either order, it is added once
+        secondEditor.applyTo(second);
+        firstEditor.applyTo(first);
+        var created = debugAdaptersNamed(name);
+        assertSize(1, created);
+        assertEquals(created.get(0).getId(), first.getServerId());
+        assertEquals(created.get(0).getId(), second.getServerId());
+        assertEmpty(debugAdaptersNamed(SERVER_NAME + " (other.js)"));
+    }
+
+    public void testANewDebugAdapterWhichTwoRunConfigurationsUseIsAddedWhenEitherIsApplied() throws Exception {
+        var first = configuration(createSettings("index.js"));
+        copyOf(first).setCommand(OTHER_COMMAND);
+        var second = configuration(createSettings("other.js"));
+        copyOf(second).setCommand(OTHER_COMMAND);
+        var firstEditor = createEditor();
+        firstEditor.resetFrom(first);
+        var secondEditor = createEditor();
+        secondEditor.resetFrom(second);
+        link(firstEditor, "dap.settings.editor.override.convert").doClick();
+        link(secondEditor, "dap.settings.editor.override.convert").doClick();
+
+        // The run configuration whose conversion created it is reset, the other one, which uses it too, applied
+        firstEditor.resetFrom(first);
+        secondEditor.applyTo(second);
+
+        var created = debugAdaptersNamed(SERVER_NAME + " (index.js)");
+        assertSize(1, created);
+        assertEquals(created.get(0).getId(), second.getServerId());
+        assertEquals(SERVER_ID, first.getServerId());
+    }
+
+    public void testTwoRunConfigurationsWithoutADebugAdapterConvertedInTheDialogGetNoDebugAdaptersOfTheSameName()
+            throws Exception {
+        // The same values: one debug adapter, as the migration makes
+        var first = configuration(createSettings("first.py"));
+        first.setCommand("python -m debugpy.adapter");
+        first.setServerName("Debugpy");
+        var same = configuration(createSettings("same.py"));
+        same.setCommand("python -m debugpy.adapter");
+        same.setServerName("Debugpy");
+        // Other values with the same name: a debug adapter of another name
+        var other = configuration(createSettings("other.py"));
+        other.setCommand("python3.12 -m debugpy.adapter");
+        other.setServerName("Debugpy");
+        var configurations = List.of(first, same, other);
+        List<DAPSettingsEditor> editors = new ArrayList<>();
+        for (var configuration : configurations) {
+            var editor = createEditor();
+            editor.resetFrom(configuration);
+            link(editor, "dap.settings.editor.override.convert").doClick();
+            editors.add(editor);
+        }
+
+        var shown = editors.stream().map(DAPRunConfigurationMigrationTest::selectedDebugAdapter).toList();
+        assertEquals(shown.get(0), shown.get(1));
+        assertFalse("another name: " + shown, shown.get(0).equals(shown.get(2)));
+        for (int index = 0; index < configurations.size(); index++) {
+            editors.get(index).applyTo(configurations.get(index));
+        }
+        var created = createdDebugAdapters().stream()
+                .filter(debugAdapter -> debugAdapter.getDisplayName().startsWith("Debugpy"))
+                .toList();
+        assertSize(2, created);
+        assertSize(2, created.stream().map(DebugAdapterServerDefinition::getDisplayName).distinct().toList());
+        assertEquals(first.getServerId(), same.getServerId());
+        assertFalse(first.getServerId().equals(other.getServerId()));
+    }
+
+    public void testACopyOfARunConfigurationWhoseConversionIsNotAppliedAddsTheNewDebugAdapterOnceApplied()
+            throws Exception {
+        var configuration = configuration(createSettings("main.py"));
+        configuration.setCommand("python -m debugpy.adapter");
+        var editor = createEditor();
+        editor.resetFrom(configuration);
+        link(editor, "dap.settings.editor.override.convert").doClick();
+
+        // Copy Configuration: the copy which the editor is applied to becomes a run configuration, with its own editor
+        var copy = (DAPRunConfiguration) configuration.clone();
+        editor.applyTo(copy);
+        var copyEditor = createEditor();
+        copyEditor.resetFrom(copy);
+
+        assertEquals(DAPBundle.message("dap.settings.editor.server.pending", "main.py"),
+                selectedDebugAdapter(copyEditor));
+        assertFalse(button(copyEditor, "dap.settings.editor.server.edit").isEnabled());
+        // The run configuration which was copied is reset, as on Cancel of its changes, and the copy applied
+        editor.resetFrom(configuration);
+        copyEditor.applyTo(copy);
+        var created = debugAdaptersNamed("main.py");
+        assertSize(1, created);
+        assertEquals(created.get(0).getId(), copy.getServerId());
+        assertSame(created.get(0), copy.getOptions().getDebugAdapterServer());
+        assertFalse(configuration.getOptions().hasDebugAdapterId());
+
+        // Both applied: once
+        var other = configuration(createSettings("other.py"));
+        other.setCommand("python -m debugpy.adapter2");
+        editor.resetFrom(other);
+        link(editor, "dap.settings.editor.override.convert").doClick();
+        var otherCopy = (DAPRunConfiguration) other.clone();
+        editor.applyTo(otherCopy);
+        copyEditor.resetFrom(otherCopy);
+        copyEditor.applyTo(otherCopy);
+        editor.applyTo(other);
+        assertSize(1, debugAdaptersNamed("other.py"));
+        assertEquals(other.getServerId(), otherCopy.getServerId());
+    }
+
+    public void testTheCopyOfARunConfigurationWhoseConversionIsNotAppliedRefersToADebugAdapterOfTheSameNameWhichIsChosen()
+            throws Exception {
+        var configuration = configuration(createSettings("main.py"));
+        configuration.setCommand("python -m debugpy.adapter");
+        var editor = createEditor();
+        editor.resetFrom(configuration);
+        link(editor, "dap.settings.editor.override.convert").doClick();
+        var copy = (DAPRunConfiguration) configuration.clone();
+        editor.applyTo(copy);
+        String pendingId = copy.getServerId();
+        // Of the name of the debug adapter which the conversion created, which the settings don't have yet
+        var sameName = new UserDefinedDebugAdapterServerDefinition("same-name", "main.py", OTHER_COMMAND,
+                new ArrayList<>(), new ArrayList<>());
+        DebugAdapterManager.getInstance().addDebugAdapterServerWithoutNotification(sameName);
+        var copyEditor = createEditor();
+        copyEditor.resetFrom(copy);
+        var choices = ServerReferenceChoices.getInstance(getProject());
+        try {
+            chooseDebugAdapter(copyEditor, "main.py");
+            copyEditor.applyTo(copy);
+
+            // Not one which stands in for the debug adapter which the copy referred to, as for the one of another IDE
+            assertEquals(sameName.getId(), copy.getServerId());
+            assertSame(sameName, copy.getOptions().getDebugAdapterServer());
+            assertNull(choices.getChosenId(ServerReferenceChoices.Kind.DEBUG_ADAPTER, pendingId));
+            assertEquals(List.of(sameName), debugAdaptersNamed("main.py"));
+        } finally {
+            choices.loadState(new ServerReferenceChoices.ChoicesState());
+        }
     }
 
     // One value at a time: each value which the run uses makes a debug adapter of its own
@@ -1491,6 +1728,9 @@ public class DAPRunConfigurationMigrationTest extends BasePlatformTestCase {
 
             link(editor, "dap.settings.editor.override.convert").doClick();
 
+            // An existing one, which isn't added to the settings
+            assertEquals("Equal for the editor", selectedDebugAdapter(editor));
+            assertTrue(button(editor, "dap.settings.editor.server.edit").isEnabled());
             assertNull("not while the conversion isn't applied", filterSettings.getFilterSettings(equal.getId()));
             editor.applyTo(configuration);
             assertEquals(equal.getId(), configuration.getServerId());
@@ -1540,6 +1780,11 @@ public class DAPRunConfigurationMigrationTest extends BasePlatformTestCase {
         assertEquals(SERVER_ID, configuration.getServerId());
         assertEquals(DebugMode.ATTACH, configuration.getDebugMode());
         assertEquals("not the default of the debug adapter", attachStartServer, configuration.isAttachStartServer());
+        // The conversion is dropped, with the debug adapter which it created: the values stay the run configuration's
+        assertEmpty(debugAdaptersNamed(SERVER_NAME + " (index.js)"));
+        assertEquals(OTHER_COMMAND, configuration.getOptions().getOwnCommand());
+        assertEquals(EnumSet.allOf(DebugAdapterField.class), configuration.getOwnDebugAdapterFields());
+        assertTrue("it is offered again", link(editor, "dap.settings.editor.override.convert").isVisible());
     }
 
     public void testACommandOfItsOwnWhichTheInstallerOfItsDebugAdapterDoesNotCheckStaysItsOwn() {
@@ -1896,6 +2141,15 @@ public class DAPRunConfigurationMigrationTest extends BasePlatformTestCase {
     }
 
     /**
+     * Returns the debug adapters of the given name which the settings have.
+     */
+    private @NotNull List<DebugAdapterServerDefinition> debugAdaptersNamed(@NotNull String name) {
+        return createdDebugAdapters().stream()
+                .filter(debugAdapter -> name.equals(debugAdapter.getDisplayName()))
+                .toList();
+    }
+
+    /**
      * Creates a run configuration as an LSP4IJ before 0.31.0 stored it, which the migration examines.
      */
     private @NotNull RunnerAndConfigurationSettings createSettings(@NotNull String name) {
@@ -2174,9 +2428,27 @@ public class DAPRunConfigurationMigrationTest extends BasePlatformTestCase {
         return text.replaceAll("<[^>]+>", "").replaceAll("\\s+", " ").trim();
     }
 
+    private static @NotNull JButton button(@NotNull DAPSettingsEditor editor, @NotNull String key) {
+        String text = DAPBundle.message(key);
+        return UIUtil.findComponentsOfType(editor.getComponent(), JButton.class).stream()
+                .filter(button -> text.equals(button.getText()))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("No button " + text));
+    }
+
     private static @NotNull String selectedDebugAdapter(@NotNull DAPSettingsEditor editor) {
         var combo = debugAdapterCombo(editor);
         return render(combo, combo.getSelectedItem());
+    }
+
+    /**
+     * Returns the entries of the drop-down of the debug adapters, as it shows them.
+     */
+    private static @NotNull List<String> debugAdapterEntries(@NotNull DAPSettingsEditor editor) {
+        var combo = debugAdapterCombo(editor);
+        return IntStream.range(0, combo.getItemCount())
+                .mapToObj(index -> render(combo, combo.getItemAt(index)))
+                .toList();
     }
 
     /**
