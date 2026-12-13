@@ -28,6 +28,7 @@ import com.intellij.openapi.editor.RangeMarker;
 import com.intellij.openapi.fileEditor.FileDocumentManager;
 import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.fileEditor.OpenFileDescriptor;
+import com.intellij.openapi.fileEditor.TextEditor;
 import com.intellij.openapi.module.Module;
 import com.intellij.openapi.project.BaseProjectDirectories;
 import com.intellij.openapi.project.Project;
@@ -457,13 +458,18 @@ public class LSPIJUtils {
                                           @Nullable Document document,
                                           boolean focusEditor,
                                           @NotNull Project project) {
+        // With OpenFileDescriptor.navigateInEditor, which opens the file's editor as FileEditorManager.openFile and
+        // openTextEditor did, which 2026.3 deprecates for suspend functions which 2025.3 doesn't have
         if (startPosition == null) {
-            return FileEditorManager.getInstance(project).openFile(file, true).length > 0;
+            return new OpenFileDescriptor(project, file).navigateInEditor(project, true);
         } else {
             if (document != null) {
                 int startOffset = LSPIJUtils.toOffset(startPosition, document);
                 OpenFileDescriptor desc = new OpenFileDescriptor(project, file, startOffset);
-                var editor = FileEditorManager.getInstance(project).openTextEditor(desc, focusEditor);
+                var editor = desc.navigateInEditor(project, focusEditor)
+                        && FileEditorManager.getInstance(project).getSelectedEditor(file) instanceof TextEditor textEditor
+                        ? textEditor.getEditor()
+                        : null;
                 if (editor != null && endPosition != null && !startPosition.equals(endPosition)) {
                     var endOffset = LSPIJUtils.toOffset(endPosition, document);
                     editor.getSelectionModel().setSelection(startOffset, endOffset);
