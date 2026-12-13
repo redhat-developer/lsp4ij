@@ -14,6 +14,7 @@ import com.intellij.notification.Notification;
 import com.intellij.notification.Notifications;
 import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
+import com.intellij.openapi.application.PathManager;
 import com.intellij.openapi.util.io.FileUtil;
 import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.testFramework.PlatformTestUtil;
@@ -29,9 +30,11 @@ import org.jetbrains.annotations.NotNull;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 
@@ -113,9 +116,38 @@ public class LanguageServerStartCheckTest extends BasePlatformTestCase {
             // come during this test, not during the next one, which shares the project
             PlatformTestUtil.waitWithEventsDispatching("the notification that the start failed",
                     () -> notifications.stream().anyMatch(this::saysThatThisStartFailed), BOUND_SECONDS);
+            // The ended process shows as an unexpected stop, or, when the start sees first that it doesn't run, as a
+            // process which can't start, whose stop then isn't unexpected: both show in the group of start errors, not
+            // in the one of the messages of the language servers. The test below makes the unexpected stop for sure
+            for (var failure : notifications.stream().filter(this::saysThatThisStartFailed).toList()) {
+                assertEquals(failure.getContent(), LSPNotificationConstants.LANGUAGE_SERVER_START_ERRORS_ID,
+                        failure.getGroupId());
+            }
             // And it ran: an error of the check would end the start too
             assertTrue(log.output(), log.lines().stream().anyMatch(line -> line.endsWith("the check before the start passed")));
         }
+    }
+
+    public void testALanguageServerWhoseProcessEndsWhileItRunsShowsThatItStoppedUnexpectedly() throws Exception {
+        // A process which runs until the test ends it, and which says when the initialize request comes: the start
+        // sends it once it has seen that the process runs, so the start doesn't stop it any more
+        String classes = Objects.requireNonNull(PathManager.getJarPathForClass(Sleeper.class));
+        Path initialized = createDirectory("lsp4ij-initialize").resolve("initialize-came");
+        create(createDirectory("lsp4ij-start-check"), "\\\"${server.command.program}\\\" -version",
+                "\"" + javaExecutable() + "\" -cp \"" + classes + "\" " + Sleeper.class.getName() + " \"" + initialized + "\"");
+        wrapper.start();
+        PlatformTestUtil.waitWithEventsDispatching("the initialize request comes to the process",
+                () -> Files.exists(initialized), BOUND_SECONDS);
+        ProcessHandle process = ProcessHandle.of(wrapper.getCurrentProcessId()).orElseThrow();
+
+        process.destroyForcibly();
+
+        PlatformTestUtil.waitWithEventsDispatching("the notification that the start failed",
+                () -> notifications.stream().anyMatch(this::saysThatThisStartFailed), BOUND_SECONDS);
+        // The start saw the process run, so only its unexpected stop shows that the start failed
+        var stop = notifications.stream().filter(this::saysThatThisStartFailed).findFirst().orElseThrow();
+        assertEquals("The server was stopped unexpectedly.", stop.getContent());
+        assertEquals(LSPNotificationConstants.LANGUAGE_SERVER_START_ERRORS_ID, stop.getGroupId());
     }
 
     public void testTheNotificationsOfAFailedStartKeepTheMessageAndTheActionsOfTheCheck() throws Exception {
@@ -161,6 +193,14 @@ public class LanguageServerStartCheckTest extends BasePlatformTestCase {
      * Creates the language server which {@link #start} starts, without starting it.
      */
     private void create(@NotNull Path workingDirectory, @NotNull String check) throws Exception {
+        Path emptyClassPath = createDirectory("lsp4ij-no-server");
+        create(workingDirectory, check, "\"" + javaExecutable() + "\" -cp \"" + emptyClassPath + "\" LSP4IJNoSuchServer");
+    }
+
+    /**
+     * Creates a language server which starts with the given command, without starting it.
+     */
+    private void create(@NotNull Path workingDirectory, @NotNull String check, @NotNull String command) throws Exception {
         String installer = """
                 {
                   "name": "Test server with a start check",
@@ -172,8 +212,6 @@ public class LanguageServerStartCheckTest extends BasePlatformTestCase {
                     }
                   }
                 }""".formatted(check);
-        Path emptyClassPath = createDirectory("lsp4ij-no-server");
-        String command = "\"" + javaExecutable() + "\" -cp \"" + emptyClassPath + "\" LSP4IJNoSuchServer";
         String id = UUID.randomUUID().toString();
         // A name of its own, which the title of its notifications has
         serverName = "Test server with a start check " + id;
@@ -209,5 +247,18 @@ public class LanguageServerStartCheckTest extends BasePlatformTestCase {
     private static @NotNull String javaExecutable() {
         return ProcessHandle.current().info().command()
                 .orElse(Path.of(System.getProperty("java.home"), "bin", "java").toString());
+    }
+
+    /**
+     * The process of a language server which runs, without answering, until the test ends it: it creates the file
+     * which its argument names once the first request, the initialize one, comes.
+     */
+    public static final class Sleeper {
+        public static void main(String[] args) throws IOException, InterruptedException {
+            if (System.in.read() != -1) {
+                Files.createFile(Path.of(args[0]));
+            }
+            Thread.sleep(Duration.ofMinutes(2).toMillis());
+        }
     }
 }
