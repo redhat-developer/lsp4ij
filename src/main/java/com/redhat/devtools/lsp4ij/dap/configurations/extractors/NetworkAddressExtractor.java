@@ -92,7 +92,9 @@ public class NetworkAddressExtractor {
     }
 
     /**
-     * Extractor address / port from the given String input.
+     * Extractor address / port from the given String input, which must start with the pattern: its ${address} and
+     * ${port} match where the pattern puts them. An IPv6 address in brackets, as in {@code [::1]:61537}, is extracted
+     * without its brackets.
      *
      * @param input the real DAP server trace (ex: DAP server listening at: 127.0.0.1:61537)
      * @return the extractor result (ex:address=127.0.0.1, port=61537)
@@ -111,13 +113,14 @@ public class NetworkAddressExtractor {
                 return NO_MATCHES;
             }
             if (segment.isDynamic()) {
-                DynamicSegmentType type = ((DynamicSegment) segment).getType();
+                DynamicSegment dynamicSegment = (DynamicSegment) segment;
+                DynamicSegmentType type = dynamicSegment.getType();
                 switch (type) {
                     case ADDRESS:
-                        address = value;
+                        address = dynamicSegment.toValue(value);
                         break;
                     case PORT:
-                        port = value;
+                        port = dynamicSegment.toValue(value);
                         break;
                 }
             }
