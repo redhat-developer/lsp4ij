@@ -54,6 +54,8 @@ Jupyter notebooks (`.ipynb`) are synchronized as [notebook documents](https://mi
  * ✅ `textDocument/publishDiagnostics` for the cells.
  * ❌ Other language features in cells, and pull diagnostics for cells.
 
+See [Notebooks](./UserGuide.md#notebooks) in the user guide for a step-by-step example.
+
 A language server gets a notebook when its mappings match the `.ipynb` file (for instance with the file name pattern `*.ipynb`) and its `notebookDocumentSync` selects the notebook (a selector which names only cell languages selects the notebooks with a cell of one of them: one without such a cell is a text document, also once a change removes the last one, until a change adds one). It then doesn't get the file as a text document, and gets no `textDocument/*` request about it: completion, hover and the other features that it offered on the text of the `.ipynb` are not available. If the IDE can't read the cells of a notebook, the file is synchronized as a text document, as in other IDEs; an open notebook whose cells can't be read anymore is closed at its next change and opened as a text document.
 
 LSP4IJ shows the diagnostics that a server publishes for the cells, and pulls none for them. A server which stops publishing when the client supports pull diagnostics then shows none: with basedpyright, set `{"disablePullDiagnostics": true}` in the initialization options of the server.

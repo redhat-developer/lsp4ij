@@ -114,12 +114,8 @@ public class LaunchUtils {
             @Nullable VirtualFile selectedFile,
             @Nullable String editorFile) {
 
-        // The Debug Adapter doesn't know ~, nor the directory which a relative path is relative to
-        LaunchContext context = new LaunchContext(getFile(dapOptions, project, editorFile),
-                getWorkspaceFolder(dapOptions.getResolvedWorkingDirectory(project), project));
-
         Map<String, Object> parameters =
-                getDapParameters(dapOptions.getDapParameters(), context);
+                getDapParameters(dapOptions.getDapParameters(), createLaunchContext(dapOptions, project, editorFile));
 
         if (project == null || parameters.isEmpty()) {
             return parameters;
@@ -139,6 +135,26 @@ public class LaunchUtils {
                     expandDapValue(entry.getValue(), project, dataContext));
         }
         return expanded;
+    }
+
+    /**
+     * Returns the values of {@code ${file}} and {@code ${workspaceFolder}} in the DAP parameters of the given
+     * configuration (see {@link #getFile(DAPRunConfigurationOptions, Project, String)} and
+     * {@link #getWorkspaceFolder(String, Project)}).
+     *
+     * @param dapOptions the options of the configuration.
+     * @param project    the project, or null if it isn't known.
+     * @param editorFile the path on disk of the file of the selected editor, which {@code ${file}} names when the
+     *                   configuration has no file, or null.
+     * @return the values of the variables of the DAP parameters, without those which have none.
+     */
+    @ApiStatus.Internal
+    public static @NotNull LaunchContext createLaunchContext(@NotNull DAPRunConfigurationOptions dapOptions,
+                                                             @Nullable Project project,
+                                                             @Nullable String editorFile) {
+        // The Debug Adapter doesn't know ~, nor the directory which a relative path is relative to
+        return new LaunchContext(getFile(dapOptions, project, editorFile),
+                getWorkspaceFolder(dapOptions.getResolvedWorkingDirectory(project), project));
     }
 
     private static Object expandDapValue(
@@ -340,14 +356,7 @@ public class LaunchUtils {
             return Collections.emptyMap();
         }
 
-        if (context != null) {
-            for (Map.Entry<String, String> entry : context.entrySet()) {
-                String value = entry.getValue();
-                if (!StringUtils.isEmpty(value)) {
-                    launchJson = launchJson.replace(entry.getKey(), value);
-                }
-            }
-        }
+        launchJson = fillVariables(launchJson, context);
 
         Gson gson = new GsonBuilder()
                 .registerTypeAdapter(
@@ -356,7 +365,66 @@ public class LaunchUtils {
                 .create();
 
         Type mapType = new TypeToken<Map<String, Object>>() {}.getType();
-        return gson.fromJson(launchJson, mapType);
+        Map<String, Object> parameters = gson.fromJson(launchJson, mapType);
+        // The JSON null has no parameters
+        return parameters != null ? parameters : Collections.emptyMap();
+    }
+
+    /**
+     * Returns the given DAP parameters (JSON) with their variables, as {@code ${file}}, replaced by their values in
+     * the given context, as the run sends them. A variable without a value stays as it is.
+     *
+     * @param launchJson the DAP parameters (JSON).
+     * @param context    the values of the variables ({@link LaunchContext}), or null.
+     * @return the DAP parameters with their variables filled in.
+     */
+    @ApiStatus.Internal
+    public static @NotNull String fillVariables(@NotNull String launchJson,
+                                                @Nullable Map<String, String> context) {
+        if (context == null) {
+            return launchJson;
+        }
+        String filled = launchJson;
+        for (Map.Entry<String, String> entry : context.entrySet()) {
+            String value = entry.getValue();
+            if (!StringUtils.isEmpty(value)) {
+                filled = filled.replace(entry.getKey(), value);
+            }
+        }
+        return filled;
+    }
+
+    /**
+     * Returns the key of a reference into the DAP parameters which the Address and the Port of an attach take: {@code $}
+     * and the key, with {@code .} for a value of a nested object, as {@code $port} or {@code $connect.host}, or the same
+     * in braces, as {@code ${port}}, as LSP4IJ writes its other placeholders.
+     *
+     * @param value the value of the field.
+     * @return the key, or null if the value is no reference but the address or the port itself.
+     */
+    public static @Nullable String getParameterKey(@Nullable String value) {
+        if (value == null || StringUtils.isBlank(value) || value.charAt(0) != '$') {
+            return null;
+        }
+        if (value.startsWith("${") && value.endsWith("}")) {
+            return value.substring(2, value.length() - 1);
+        }
+        return value.substring(1);
+    }
+
+    /**
+     * Returns the value of the given key in the DAP parameters, following the {@code .} of a nested object, or null if
+     * the parameters have no such value.
+     */
+    private static @Nullable Object getParameter(@NotNull String key, @NotNull Map<String, Object> parameters) {
+        Object current = parameters;
+        for (var part : key.split("[.]")) {
+            if (!(current instanceof Map<?, ?> map)) {
+                return null;
+            }
+            current = map.get(part);
+        }
+        return current;
     }
 
     @NotNull
@@ -368,20 +436,10 @@ public class LaunchUtils {
             return "";
         }
 
-        if (attachAddress.charAt(0) == '$') {
-            var keys = attachAddress.substring(1).split("[.]");
-            Object current = parameters;
-
-            for (var key : keys) {
-                if (current instanceof Map) {
-                    current = ((Map<?, ?>) current).get(key);
-                }
-            }
-
-            if (current != null) {
-                return current.toString();
-            }
-            return "?";
+        String key = getParameterKey(attachAddress);
+        if (key != null) {
+            Object value = getParameter(key, parameters);
+            return value != null ? value.toString() : "?";
         }
 
         return attachAddress;
@@ -395,27 +453,20 @@ public class LaunchUtils {
             return -1;
         }
 
-        if (attachPort.charAt(0) == '$') {
-            var keys = attachPort.substring(1).split("[.]");
-            Object current = parameters;
-
-            for (var key : keys) {
-                if (current instanceof Map) {
-                    current = ((Map<?, ?>) current).get(key);
-                }
+        String key = getParameterKey(attachPort);
+        if (key != null) {
+            Object value = getParameter(key, parameters);
+            if (value instanceof Double port) {
+                return port.intValue();
             }
-
-            if (current instanceof Double value) {
-                return value.intValue();
+            if (value instanceof Float port) {
+                return port.intValue();
             }
-            if (current instanceof Float value) {
-                return value.intValue();
+            if (value instanceof Long port) {
+                return port.intValue();
             }
-            if (current instanceof Long value) {
-                return value.intValue();
-            }
-            if (current instanceof Integer value) {
-                return value;
+            if (value instanceof Integer port) {
+                return port;
             }
             return -1;
         }

@@ -12,16 +12,20 @@ import com.intellij.codeInsight.hint.HintUtil;
 import com.intellij.codeInsight.intention.IntentionAction;
 import com.intellij.openapi.actionSystem.IdeActions;
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.application.ReadAction;
+import com.intellij.openapi.application.impl.LaterInvocator;
 import com.intellij.openapi.command.WriteCommandAction;
 import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.openapi.vfs.VirtualFile;
+import com.intellij.psi.PsiDocumentManager;
 import com.intellij.psi.PsiManager;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.ui.HintHint;
 import com.intellij.ui.LightweightHint;
+import com.intellij.util.ThrowableRunnable;
 import com.redhat.devtools.lsp4ij.LSPIJUtils;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
@@ -75,10 +79,14 @@ public class ResolvedCodeActionTest extends LSPCodeActionFixtureTestCase {
                 });
     }
 
-    public void testUndoRevertsTheResolvedEditAlone() {
+    public void testUndoRevertsTheResolvedEditAlone() throws Exception {
         var intention = greetingIntention();
         resolveTo("hello ");
         type("!");
+        // IntelliJ checks an intention again before it invokes it: the intention offers its code action for the new
+        // text, as it applies none that it offered for the old one
+        PsiDocumentManager.getInstance(myFixture.getProject()).commitAllDocuments();
+        assertTrue(isAvailable(intention));
 
         invoke(intention);
         waitUntilTheResolvedEditIsAppliedOrRefused();
@@ -90,13 +98,13 @@ public class ResolvedCodeActionTest extends LSPCodeActionFixtureTestCase {
         assertEquals("world!", document().getText());
     }
 
-    public void testAResolvedEditIsNotAppliedToTextThatChangedMeanwhile() {
+    public void testAResolvedEditIsNotAppliedToTextThatChangedMeanwhile() throws Exception {
         var intention = greetingIntention();
         resolveTo("hello ");
 
         invoke(intention);
         // typed after the code action was resolved, before its edit is applied
-        type("!");
+        whileTheResolvedEditWaits(() -> type("!"));
         waitUntilTheResolvedEditIsAppliedOrRefused();
 
         assertRefused("lsp.workspace.edit.document.changed", myFixture.getFile().getVirtualFile());
@@ -111,7 +119,7 @@ public class ResolvedCodeActionTest extends LSPCodeActionFixtureTestCase {
 
         invoke(intention);
         // opened in an editor after the code action was resolved, before its edit is applied
-        openInEditor(other);
+        whileTheResolvedEditWaits(() -> openInEditor(other));
         waitUntilTheResolvedEditIsAppliedOrRefused();
 
         assertNotRefused();
@@ -123,12 +131,14 @@ public class ResolvedCodeActionTest extends LSPCodeActionFixtureTestCase {
         var other = myFixture.addFileToProject("other.greeting", "world").getVirtualFile();
         MockLanguageServer.INSTANCE.setResolvedCodeAction(resolved(other, "hello "));
 
-        invoke(intention);
-        openInEditor(other);
-        // typed in the opened file before the edit is applied
         var document = LSPIJUtils.getDocument(other);
-        WriteCommandAction.runWriteCommandAction(myFixture.getProject(), "Typing", null,
-                () -> document.insertString(document.getTextLength(), "!"));
+        invoke(intention);
+        whileTheResolvedEditWaits(() -> {
+            openInEditor(other);
+            // typed in the opened file before the edit is applied
+            WriteCommandAction.runWriteCommandAction(myFixture.getProject(), "Typing", null,
+                    () -> document.insertString(document.getTextLength(), "!"));
+        });
         waitUntilTheResolvedEditIsAppliedOrRefused();
 
         assertRefused("lsp.workspace.edit.document.opened", other);
@@ -179,10 +189,40 @@ public class ResolvedCodeActionTest extends LSPCodeActionFixtureTestCase {
         return assertFindIntentionByText(TITLE, actions);
     }
 
+    /**
+     * Returns whether the intention is available, asked as the intention pass asks, in a read action off the EDT, where
+     * it waits for the code actions.
+     */
+    private boolean isAvailable(IntentionAction intention) throws Exception {
+        return ApplicationManager.getApplication()
+                .executeOnPooledThread(() -> ReadAction.compute(() ->
+                        intention.isAvailable(myFixture.getProject(), myFixture.getEditor(), myFixture.getFile())))
+                .get(IN_MEMORY_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+    }
+
     /** Invokes the intention as IntelliJ does for one that starts in a write action, in a command. */
     private void invoke(IntentionAction intention) {
         WriteCommandAction.runWriteCommandAction(myFixture.getProject(), TITLE, null,
                 () -> intention.invoke(myFixture.getProject(), myFixture.getEditor(), myFixture.getFile()));
+    }
+
+    /**
+     * Runs the given steps, which come after the intention has queued its resolved edit and before the edit is applied,
+     * while a dialog holds the edit back. The intention queues the edit with {@code invokeLater}, in the modality of no
+     * dialog, and the platform can run it while it dispatches the events in any call of the steps, not only while the
+     * test waits for the edit: in a CI run, the edit's command ran inside the command of the typing that it must be
+     * refused for, before the typing, and the edit was applied to the text it was resolved for. While a dialog is
+     * shown, the UI thread runs only the runnables queued for its modality, and the ones of the modality of no dialog
+     * after it has closed, in the order they were queued.
+     */
+    private static void whileTheResolvedEditWaits(@NotNull ThrowableRunnable<Exception> steps) throws Exception {
+        var dialog = new Object();
+        LaterInvocator.enterModal(dialog);
+        try {
+            steps.run();
+        } finally {
+            LaterInvocator.leaveModal(dialog);
+        }
     }
 
     /**
@@ -207,10 +247,15 @@ public class ResolvedCodeActionTest extends LSPCodeActionFixtureTestCase {
 
     /**
      * Asserts that the resolved edit was refused, for the reason that the given message of the bundle gives for the
-     * given file, and for no other.
+     * given file, and for no other. When it wasn't, the failure says whether the intention asked the language server to
+     * resolve the code action, and the text that the file has: whether the edit was queued at all, and whether it was
+     * applied.
      */
     private void assertRefused(@NotNull String reasonKey, @NotNull VirtualFile file) {
-        assertEquals("The resolved edit must be refused, for this reason alone",
+        assertEquals("The resolved edit must be refused, for this reason alone. The language server was asked to resolve "
+                        + MockLanguageServer.INSTANCE.getTextDocumentService().resolveCodeActionRequests.get()
+                        + " code action(s), and " + file.getName() + " has the text '"
+                        + LSPIJUtils.getDocument(file).getText() + "'",
                 List.of(LanguageServerBundle.message(reasonKey, LSPIJUtils.toUriAsString(file))), hints);
     }
 
@@ -223,7 +268,7 @@ public class ResolvedCodeActionTest extends LSPCodeActionFixtureTestCase {
     /**
      * Opens the file in an editor, as a user does, and waits until its language server has received its didOpen.
      * The editor connects the file asynchronously, so its servers are asked for here too, which connects it if the
-     * editor hasn't yet. Neither wait dispatches events, which would apply the resolved edit first.
+     * editor hasn't yet. Neither wait dispatches events.
      */
     private void openInEditor(VirtualFile file) throws Exception {
         var opened = new CompletableFuture<DidOpenTextDocumentParams>();

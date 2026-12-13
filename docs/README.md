@@ -35,7 +35,7 @@ of each protocol LSP4IJ implements.
 
 - [User guide](./UserGuide.md): getting started, the LSP console, which shows the language servers and their
   messages, the `Language Servers` settings, the Structure view, actions such as formatting, Find Usages and
-  refactoring, linked editing, semantic tokens, and inspections.
+  refactoring, linked editing, semantic tokens, inspections, and Jupyter notebooks.
 - [User-defined language server](./UserDefinedLanguageServer.md): the New Language Server dialog and its tabs
   (`Server`, `Mappings`, `Configuration`, `Debug`, `Installer` and `Workspace Folders`), and the templates that fill it
   in, which can also be imported and exported.
@@ -88,13 +88,13 @@ it up. Most templates install their language server the first time it starts.
 
 The guides of the Debug Adapter Protocol are together in the [`dap` folder](./dap/README.md).
 
-- [DAP user guide](./dap/UserGuide.md): the `Debug Adapter Protocol` run/debug configuration, breakpoints of every
-  kind, stepping, stepping back, evaluating expressions, variables and their values, the debug console, the debugged
-  process, Run In Terminal, disassembly, and the templates of debug adapters.
+- [DAP user guide](./dap/UserGuide.md): the `Debug Adapter Protocol` run/debug configuration and settings, breakpoints
+  of every kind, stepping, stepping back, evaluating expressions, variables and their values, the debug console, the
+  debugged process, Run In Terminal, disassembly, and the templates of debug adapters.
 
 ### Debug adapter templates
 
-Each template of the `Debug Adapter Protocol` run/debug configuration has a page that says how to install and set up
+Each template of a debug adapter of the `Debug Adapter Protocol` settings has a page that says how to install and set up
 its debug adapter.
 
 | Template                                                                     | For                         |

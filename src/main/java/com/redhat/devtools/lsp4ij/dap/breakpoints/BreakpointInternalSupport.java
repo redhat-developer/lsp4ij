@@ -77,7 +77,8 @@ public final class BreakpointInternalSupport {
 
     // XBreakpointManagerImpl methods
     private static final @Nullable Method FIRE_PRESENTATION_UPDATED =
-            findFireBreakpointPresentationUpdated();
+            findMethod(X_BREAKPOINT_MANAGER_IMPL_CLASS, "fireBreakpointPresentationUpdated",
+                    XBreakpoint.class, XDebugSession.class);
 
     private BreakpointInternalSupport() {
     }
@@ -237,19 +238,4 @@ public final class BreakpointInternalSupport {
         }
     }
 
-    /**
-     * Resolves {@code XBreakpointManagerImpl.fireBreakpointPresentationUpdated}: the second parameter may
-     * be declared as {@code XDebugSession} or as {@code XDebugSessionImpl}, depending on the IntelliJ version.
-     */
-    private static @Nullable Method findFireBreakpointPresentationUpdated() {
-        if (X_BREAKPOINT_MANAGER_IMPL_CLASS == null) return null;
-        var method = findMethod(X_BREAKPOINT_MANAGER_IMPL_CLASS,
-                "fireBreakpointPresentationUpdated", XBreakpoint.class, XDebugSession.class);
-        if (method != null) return method;
-        if (X_DEBUG_SESSION_IMPL_CLASS != null) {
-            return findMethod(X_BREAKPOINT_MANAGER_IMPL_CLASS,
-                    "fireBreakpointPresentationUpdated", XBreakpoint.class, X_DEBUG_SESSION_IMPL_CLASS);
-        }
-        return null;
-    }
 }

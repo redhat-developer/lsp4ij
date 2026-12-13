@@ -81,6 +81,18 @@ public class GoToImplementationInAPlainTextFileTest extends LSPCodeInsightFixtur
         assertEquals(file.getTextRange(), referenced.getTextRange());
     }
 
+    public void testGoToImplementationLeavesOutTheWordAtTheCaret() {
+        PsiFile file = open();
+        var named = TargetElementUtil.getInstance().findTargetElement(myFixture.getEditor(),
+                TargetElementUtil.REFERENCED_ELEMENT_ACCEPTED | TargetElementUtil.ELEMENT_NAME_ACCEPTED, CARET);
+        assertNotNull(named);
+        // IntelliJ asks LSP4IJ's evaluator, which is registered for any language, the language of the element of the
+        // word, also in a file of a language with its own PSI, where Go to Implementation then showed a chooser of the
+        // word and the single implementation (#2596)
+        assertFalse("the word at the caret isn't an implementation of itself",
+                TargetElementUtil.getInstance().includeSelfInGotoImplementation(named));
+    }
+
     /**
      * Opens the file of the test, with the caret in the variable foo, once its language server, which supports
      * textDocument/implementation and gives no semantic tokens, has started, and the IDE no longer indexes: while it

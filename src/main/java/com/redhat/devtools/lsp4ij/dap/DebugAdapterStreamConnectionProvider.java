@@ -207,7 +207,8 @@ public class DebugAdapterStreamConnectionProvider implements StreamConnectionPro
     }
 
     private void connectToSocket(@Nullable String host, int port, @NotNull OSProcessHandler handler) throws Exception {
-        String address = (host != null ? host : "localhost") + ":" + port;
+        // An IPv6 address in brackets, as the debug adapter printed it, so that its colons stay apart from the port
+        String address = (host == null ? "localhost" : host.contains(":") ? "[" + host + "]" : host) + ":" + port;
         while (true) {
             checkNotStopped();
             TransportStreams socket;

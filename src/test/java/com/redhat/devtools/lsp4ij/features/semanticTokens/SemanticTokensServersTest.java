@@ -167,7 +167,7 @@ public class SemanticTokensServersTest extends LSPCodeInsightFixtureTestCase {
         assertEquals("The file keeps the colors of the first language server, rather than taking those of the second",
                 List.of("0-3:LSP_FUNCTION"), semanticHighlights());
         // The next pass asks the first language server again, without an edit
-        DaemonCodeAnalyzer.getInstance(myFixture.getProject()).restart(myFixture.getFile());
+        DaemonCodeAnalyzer.getInstance(myFixture.getProject()).restart(myFixture.getFile(), "test: highlight again");
         assertEquals(List.of("0-3:LSP_FUNCTION"), semanticHighlights());
         assertEquals(3, firstService.getSemanticTokensRequests().size());
     }

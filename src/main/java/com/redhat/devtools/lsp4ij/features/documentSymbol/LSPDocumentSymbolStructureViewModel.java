@@ -68,12 +68,6 @@ public class LSPDocumentSymbolStructureViewModel extends StructureViewModelBase 
         return element.getChildren().length == 0;
     }
 
-    @Override
-    protected Class<?> @NotNull [] getSuitableClasses() {
-        // Any PSI element
-        return new Class<?>[]{PsiElement.class};
-    }
-
     /**
      * Finds the acceptable element in the structure view for a given PSI element.
      * <p>

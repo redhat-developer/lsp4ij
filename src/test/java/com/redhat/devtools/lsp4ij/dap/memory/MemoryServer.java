@@ -137,6 +137,8 @@ public class MemoryServer implements IDebugProtocolServer {
     // The read which it holds, as "<memory reference> <offset>", and the reads that it held
     private volatile String heldRead;
     private final List<Map.Entry<CompletableFuture<ReadMemoryResponse>, ReadMemoryArguments>> heldReads = new CopyOnWriteArrayList<>();
+    // The ids of the 'readMemory' requests that it held, in the order it held them
+    private final List<Integer> heldReadIds = new CopyOnWriteArrayList<>();
     private final AtomicBoolean refuseWrites = new AtomicBoolean();
     // Whether the memory reads nothing, as memory which the program unmapped
     private final AtomicBoolean unmapped = new AtomicBoolean();
@@ -267,6 +269,14 @@ public class MemoryServer implements IDebugProtocolServer {
      */
     public int getHeldReads() {
         return heldReads.size();
+    }
+
+    /**
+     * Returns the ids of the 'readMemory' requests which {@link #holdReadsOf} held, in the order it held them, which
+     * {@link #getCancels()} names. The id of a held read is there once {@link #getHeldReads()} counts it.
+     */
+    public @NotNull List<Integer> getHeldReadIds() {
+        return heldReadIds;
     }
 
     /**
@@ -617,6 +627,9 @@ public class MemoryServer implements IDebugProtocolServer {
         }
         if ((args.getMemoryReference() + " " + args.getOffset()).equals(heldRead)) {
             var held = new CompletableFuture<ReadMemoryResponse>();
+            // The id of this request: the thread which reads the requests, one at a time, added it to readIds just
+            // before it called this method, so it is at the index of these arguments in reads
+            heldReadIds.add(readIds.get(reads.size() - 1));
             heldReads.add(Map.entry(held, args));
             return held;
         }

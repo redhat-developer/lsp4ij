@@ -14,7 +14,7 @@ import com.google.gson.Gson;
 import com.intellij.execution.RunManager;
 import com.intellij.execution.configurations.ConfigurationType;
 import com.intellij.execution.executors.DefaultDebugExecutor;
-import com.intellij.execution.impl.ConsoleViewImpl;
+import com.intellij.execution.process.ProcessHandler;
 import com.intellij.execution.runners.ExecutionEnvironmentBuilder;
 import com.intellij.notification.Notification;
 import com.intellij.notification.Notifications;
@@ -32,13 +32,19 @@ import org.eclipse.lsp4j.debug.launch.DSPLauncher;
 import org.eclipse.lsp4j.jsonrpc.Launcher;
 import org.eclipse.lsp4j.jsonrpc.debug.json.DebugMessageJsonHandler;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.io.File;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -51,7 +57,13 @@ import java.util.stream.Stream;
  * connection a moment before its process ends, and one which talks over its standard streams. A debug adapter which
  * closes its connection before it answered and whose process goes on running is reported as one which closed its
  * connection (#2503). A debug adapter which the Stop button ends while the session starts, and one which ends after it
- * answered 'initialize', as with a short program, are no failure.
+ * answered 'initialize', as with a short program, are no failure. A debug adapter which prints lines, none of which
+ * matches its ready pattern, and then nothing for the timeout, as rdbg with the pattern of the Ruby template (#2628),
+ * didn't start either: the console and a balloon name the pattern and what it printed last, and the session ends its
+ * process, also when the debug adapter doesn't read its input (#2633); with a pattern which matches the line, the
+ * session connects to the address and the port of the line. The session publishes its stop once
+ * the process of its debug adapter has terminated, while the end of the process is notified: the tests join that
+ * before they dispose their project.
  */
 public class DAPAdapterExitsAtStartTest extends HeavyPlatformTestCase {
 
@@ -59,9 +71,13 @@ public class DAPAdapterExitsAtStartTest extends HeavyPlatformTestCase {
      * Bounds the waits for the session and the debug adapter, so that a test fails instead of hanging.
      */
     private static final int BOUND_SECONDS = 120;
-    private static final String DISCONNECTED = "Disconnected successfully from the debug server.";
+    private static final String DISCONNECTED = "Debug session ended.";
+    // The pattern of the Ruby template, which rdbg doesn't print (#2628)
+    private static final String TEMPLATE_PATTERN = "Debug server listening at ";
 
     private final AtomicReference<XDebugSession> session = new AtomicReference<>();
+    // What the console of the last session prints, also once IntelliJ disposed it as the session stopped (#2543)
+    private DebugSessionConsoleText consoleText;
     private final List<Notification> notifications = new CopyOnWriteArrayList<>();
 
     @Override
@@ -92,6 +108,13 @@ public class DAPAdapterExitsAtStartTest extends HeavyPlatformTestCase {
             }
             PlatformTestUtil.waitWithEventsDispatching("the connection to the debug adapter closes",
                     DAPAdapterExitsAtStartTest::isConnectionClosed, BOUND_SECONDS);
+            if (debugSession != null) {
+                // Protocol EOF can precede the owned process's bounded EOF grace. Join it before checking thread leaks,
+                // and before the project is disposed, once the session has published its stop
+                PlatformTestUtil.waitWithEventsDispatching("the end of the owned debug adapter process is notified",
+                        () -> DebugAdapterProcessEnd.isNotified(debugSession.getDebugProcess().getProcessHandler()),
+                        BOUND_SECONDS);
+            }
         } finally {
             super.tearDown();
         }
@@ -158,6 +181,115 @@ public class DAPAdapterExitsAtStartTest extends HeavyPlatformTestCase {
                 notifications.stream().anyMatch(DAPAdapterExitsAtStartTest::isStartFailure));
     }
 
+    public void testTheEndOfTheProcessOfADebugAdapterIsNotifiedOnlyOnceItsSessionHasPublishedItsStop() throws Exception {
+        var publishing = new CompletableFuture<Void>();
+        var published = new CompletableFuture<Void>();
+        getProject().getMessageBus().connect(getTestRootDisposable()).subscribe(XDebuggerManager.TOPIC,
+                new XDebuggerManagerListener() {
+                    @Override
+                    public void processStopped(@NotNull XDebugProcess debugProcess) {
+                        // Holds the publication of the stop, on the thread which waited for the process
+                        publishing.complete(null);
+                        try {
+                            published.get(BOUND_SECONDS, TimeUnit.SECONDS);
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                        } catch (ExecutionException | TimeoutException e) {
+                            // The test has failed: the publication goes on
+                        }
+                    }
+                });
+        debug(javaCommand(SocketExitAdapter.class), true);
+        try {
+            PlatformTestUtil.waitWithEventsDispatching("the session publishes its stop", publishing::isDone,
+                    BOUND_SECONDS);
+            var processHandler = session.get().getDebugProcess().getProcessHandler();
+
+            // The project of a test which joined the end with this would be disposed under the publication
+            assertTrue("the process has terminated while its session publishes its stop",
+                    processHandler.isProcessTerminated());
+            assertFalse("the end of the process is not notified while its session publishes its stop",
+                    DebugAdapterProcessEnd.isNotified(processHandler));
+        } finally {
+            published.complete(null);
+        }
+        PlatformTestUtil.waitWithEventsDispatching("the end of the process is notified once the stop is published",
+                () -> DebugAdapterProcessEnd.isNotified(session.get().getDebugProcess().getProcessHandler()),
+                BOUND_SECONDS);
+    }
+
+    public void testADebugAdapterWhichPrintsNoLineThatMatchesItsReadyPatternAndThenNothingDidNotStart()
+            throws Exception {
+        var processHandler = debugUntilTheReadyPatternTimesOut(javaCommand(RdbgLikeAdapter.class));
+
+        PlatformTestUtil.waitWithEventsDispatching("the session ends the process of the debug adapter",
+                processHandler::isProcessTerminated, BOUND_SECONDS);
+        assertEquals("the debug adapter ends as its input closes", Integer.valueOf(2), processHandler.getExitCode());
+    }
+
+    public void testTheProcessOfADebugAdapterWhichDidNotStartEndsAlsoWhenItDoesNotReadItsInput() throws Exception {
+        // As rdbg, which doesn't read its input
+        var processHandler = debugUntilTheReadyPatternTimesOut(javaCommand(RdbgLikeAdapter.class) + " "
+                + RdbgLikeAdapter.IGNORE_INPUT);
+
+        PlatformTestUtil.waitWithEventsDispatching("the session ends the process of the debug adapter",
+                processHandler::isProcessTerminated, BOUND_SECONDS);
+        assertFalse("the session ends the process of the debug adapter, which doesn't end as its input closes: "
+                + getConsoleText(), Integer.valueOf(2).equals(processHandler.getExitCode()));
+    }
+
+    public void testADebugAdapterWhichPrintsTheLineOfItsReadyPatternStartsAtTheAddressAndThePortOfTheLine()
+            throws Exception {
+        // However long the debug adapter takes to print the line, by a clock which stands still
+        DAPServerReadyTracker.setReadyPatternClock(() -> 0L, getTestRootDisposable());
+        // As rdbg, with the pattern of the line which it prints: an IPv6 address in brackets, if the loopback address
+        // of the JVM is one
+        debug(javaCommand(RdbgLikeAdapter.class), RdbgLikeAdapter.READY_PATTERN);
+
+        PlatformTestUtil.waitWithEventsDispatching(() -> "the console says that the session is disconnected, not:\n"
+                + getConsoleText(), () -> getConsoleText().contains(DISCONNECTED), BOUND_SECONDS);
+        var processHandler = session.get().getDebugProcess().getProcessHandler();
+        PlatformTestUtil.waitWithEventsDispatching("the debug adapter ends", processHandler::isProcessTerminated,
+                BOUND_SECONDS);
+        assertEquals("the debug adapter exits with 0 as it gets the 'launch' request, which the session sends once "
+                + "it answered 'initialize', over the connection to the address and the port of its line: "
+                + getConsoleText(), Integer.valueOf(0), processHandler.getExitCode());
+        assertFalse("no balloon says that the debug adapter did not start",
+                notifications.stream().anyMatch(DAPAdapterExitsAtStartTest::isStartFailure));
+    }
+
+    /**
+     * Debugs a launch configuration whose debug adapter runs the given command of {@link RdbgLikeAdapter}, with the
+     * pattern of the Ruby template, which it doesn't print, and lets the timeout of the ready pattern pass once the
+     * debug adapter has printed its lines, by the clock of the session, which the test moves on: so the outcome doesn't
+     * depend on the speed of the machine. Asserts that the console and a balloon say that the debug adapter did not
+     * start, with the pattern and its lines.
+     *
+     * @return the process handler of the debug adapter.
+     */
+    private @NotNull ProcessHandler debugUntilTheReadyPatternTimesOut(@NotNull String command) throws Exception {
+        var now = new AtomicLong();
+        DAPServerReadyTracker.setReadyPatternClock(now::get, getTestRootDisposable());
+        debug(command, TEMPLATE_PATTERN);
+        var processHandler = session.get().getDebugProcess().getProcessHandler();
+        var tracker = DAPServerReadyTracker.getServerReadyTracker(processHandler);
+        assertNotNull("the session waits for a line which matches the ready pattern", tracker);
+        // Its lines come on its error output in turn: once the last one has come, so has the first one
+        PlatformTestUtil.waitWithEventsDispatching(() -> "the debug adapter prints that it waits for its client, not: "
+                + tracker.getPrintedLines(), () -> tracker.getPrintedLines().contains(RdbgLikeAdapter.WAITING),
+                BOUND_SECONDS);
+
+        // As the check of the timeout does once the debug adapter has printed nothing more for it
+        now.addAndGet(DAPServerReadyTracker.READY_PATTERN_TIMEOUT.toNanos());
+        tracker.checkIdleNow();
+
+        assertTheDebugAdapterDidNotStart(DAPBundle.message("dap.session.adapter.notReady", "exits-at-start",
+                        TEMPLATE_PATTERN, DAPServerReadyTracker.READY_PATTERN_TIMEOUT.toSeconds()),
+                DAPBundle.message("dap.session.adapter.notReady.output"),
+                RdbgLikeAdapter.LISTENING, RdbgLikeAdapter.WAITING);
+        return processHandler;
+    }
+
     /**
      * Asserts that the console and a balloon say that the debug adapter, which exited with 1, did not start, with the
      * end of its error output, which has the given text, and that the console doesn't say that it disconnected.
@@ -171,14 +303,27 @@ public class DAPAdapterExitsAtStartTest extends HeavyPlatformTestCase {
      * the end of its error output, which has the given text, and that the console doesn't say that it disconnected.
      */
     private void assertTheDebugAdapterDidNotStart(@NotNull String startFailure, @NotNull String errorOutputText) {
+        assertTheDebugAdapterDidNotStart(startFailure, DAPBundle.message("dap.session.adapter.exited.errorOutput"),
+                errorOutputText);
+    }
+
+    /**
+     * Asserts that the console and a balloon say, with the given message, that the debug adapter did not start, with
+     * the given heading of what it wrote, followed by the given texts, and that the console doesn't say that it
+     * disconnected.
+     */
+    private void assertTheDebugAdapterDidNotStart(@NotNull String startFailure, @NotNull String outputHeading,
+                                                  @NotNull String... outputTexts) {
         PlatformTestUtil.waitWithEventsDispatching(() -> "the console says that the debug adapter did not start, not:\n"
                 + getConsoleText(), () -> getConsoleText().contains(startFailure), BOUND_SECONDS);
         String console = getConsoleText();
-        String errorOutput = DAPBundle.message("dap.session.adapter.exited.errorOutput") + "\n";
-        assertTrue("the console shows the end of the error output of the debug adapter: " + console,
-                console.contains(startFailure + "\n" + errorOutput));
-        assertTrue("the end of the error output is what the debug adapter wrote on it: " + console,
-                console.substring(console.indexOf(errorOutput)).contains(errorOutputText));
+        String output = outputHeading + "\n";
+        assertTrue("the console shows what the debug adapter wrote: " + console,
+                console.contains(startFailure + "\n" + output));
+        for (String outputText : outputTexts) {
+            assertTrue("what the console shows is what the debug adapter wrote: " + console,
+                    console.substring(console.indexOf(output)).contains(outputText));
+        }
         assertFalse("a debug adapter which did not start is not disconnected successfully: " + console,
                 console.contains(DISCONNECTED));
 
@@ -187,8 +332,10 @@ public class DAPAdapterExitsAtStartTest extends HeavyPlatformTestCase {
         Notification balloon = notifications.stream().filter(DAPAdapterExitsAtStartTest::isStartFailure).findFirst().orElseThrow();
         assertTrue("the balloon says why the debug adapter did not start: " + balloon.getContent(),
                 balloon.getContent().contains(StringUtil.escapeXmlEntities(startFailure)));
-        assertTrue("the balloon shows the end of the error output: " + balloon.getContent(),
-                balloon.getContent().contains(StringUtil.escapeXmlEntities(errorOutputText)));
+        for (String outputText : outputTexts) {
+            assertTrue("the balloon shows what the debug adapter wrote: " + balloon.getContent(),
+                    balloon.getContent().contains(StringUtil.escapeXmlEntities(outputText)));
+        }
     }
 
     /**
@@ -205,18 +352,25 @@ public class DAPAdapterExitsAtStartTest extends HeavyPlatformTestCase {
      * does; without one, the debug adapter talks over its standard streams.
      */
     private void debug(@NotNull String command, boolean trace) throws Exception {
+        debug(trace ? command + " ${port}" : command, trace ? TEMPLATE_PATTERN : null);
+    }
+
+    /**
+     * Debugs a launch configuration whose debug adapter runs the given command. With a ready pattern, the session waits
+     * for the debug adapter to write a line which matches it before it connects, to the port of the command, or else
+     * to the address and the port of the line; without one, the debug adapter talks over its standard streams.
+     */
+    private void debug(@NotNull String command, @Nullable String readyPattern) throws Exception {
         var type = Arrays.stream(ConfigurationType.CONFIGURATION_TYPE_EP.getExtensions())
                 .filter(t -> t.getId().equals("DAPConfiguration")).findFirst().orElseThrow();
         var settings = RunManager.getInstance(getProject()).createConfiguration("exits-at-start", type.getConfigurationFactories()[0]);
         var configuration = (DAPRunConfiguration) settings.getConfiguration();
         configuration.setServerName("exits-at-start");
         configuration.setDebugMode(DebugMode.LAUNCH);
-        if (trace) {
-            configuration.setCommand(command + " ${port}");
+        configuration.setCommand(command);
+        if (readyPattern != null) {
             configuration.setDebugServerWaitStrategy(DebugServerWaitStrategy.TRACE);
-            configuration.setDebugServerReadyPattern("Debug server listening at ");
-        } else {
-            configuration.setCommand(command);
+            configuration.setDebugServerReadyPattern(readyPattern);
         }
         configuration.setLaunchConfiguration("{\"request\": \"launch\"}");
 
@@ -224,6 +378,9 @@ public class DAPAdapterExitsAtStartTest extends HeavyPlatformTestCase {
         PlatformTestUtil.withSystemProperty("intellij.progress.task.ignoreHeadless", "true", () ->
                 ExecutionEnvironmentBuilder.create(getProject(), DefaultDebugExecutor.getDebugExecutorInstance(), configuration)
                         .buildAndExecute());
+        // The run has started the session, which can stop only once the events of the EDT are dispatched
+        assertNotNull("the run starts its debug session", session.get());
+        consoleText = DebugSessionConsoleText.keep(session.get(), getTestRootDisposable());
     }
 
     /**
@@ -244,16 +401,7 @@ public class DAPAdapterExitsAtStartTest extends HeavyPlatformTestCase {
     }
 
     private @NotNull String getConsoleText() {
-        var debugSession = session.get();
-        var console = debugSession != null ? (ConsoleViewImpl) debugSession.getConsoleView() : null;
-        if (console == null) {
-            return "";
-        }
-        // The console's editor exists once its component does
-        console.getComponent();
-        console.flushDeferredText();
-        var editor = console.getEditor();
-        return editor != null ? editor.getDocument().getText() : "";
+        return consoleText != null ? consoleText.get() : "";
     }
 
     /**

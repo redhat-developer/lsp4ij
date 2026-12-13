@@ -58,8 +58,16 @@ class DAPProcessListener implements ProcessListener {
                     this.outputStreamWriter.flush();
                 }
             } catch (IOException e) {
+                var handler = event.getProcessHandler();
+                if (handler.isProcessTerminating() || handler.isProcessTerminated()) {
+                    // Output after the end of the session, as its 'terminated' event, while the adapter is being
+                    // stopped: the DAP client no longer reads it. A stop of the process now would kill it at once, as
+                    // a second stop does, rather than let it exit by itself.
+                    LOGGER.debug("Output of the stopping debug adapter dropped: {}", e.toString());
+                    return;
+                }
                 // Some IO error exception, stop the process
-                ExecutionManagerImpl.stopProcess(event.getProcessHandler());
+                ExecutionManagerImpl.stopProcess(handler);
                 LOGGER.warn("DAP process listener crashes.", e);
             }
         }

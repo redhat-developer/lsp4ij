@@ -16,7 +16,6 @@ import com.intellij.execution.configurations.RunConfigurationOptions;
 import com.intellij.execution.process.NopProcessHandler;
 import com.intellij.execution.process.OSProcessHandler;
 import com.intellij.execution.process.ProcessHandler;
-import com.intellij.execution.process.ProcessHandlerFactory;
 import com.intellij.execution.runners.ExecutionEnvironment;
 import com.intellij.openapi.fileTypes.FileType;
 import com.intellij.openapi.project.Project;
@@ -28,6 +27,7 @@ import com.intellij.xdebugger.XSourcePosition;
 import com.intellij.xdebugger.breakpoints.XBreakpoint;
 import com.intellij.xdebugger.breakpoints.XLineBreakpoint;
 import com.intellij.xdebugger.evaluation.XDebuggerEditorsProvider;
+import com.redhat.devtools.lsp4ij.dap.DAPAdapterProcessHandler;
 import com.redhat.devtools.lsp4ij.dap.DAPDebugProcess;
 import com.redhat.devtools.lsp4ij.dap.DAPDebuggerEditorsProvider;
 import com.redhat.devtools.lsp4ij.dap.DebugMode;
@@ -43,11 +43,14 @@ import com.redhat.devtools.lsp4ij.dap.configurations.options.AttachConfigurable;
 import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.disassembly.breakpoints.DisassemblyBreakpointHandler;
 import com.redhat.devtools.lsp4ij.dap.disassembly.breakpoints.DisassemblyBreakpointHandlerBase;
+import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSettings;
+import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSettings.FilterItemSettings;
 import com.redhat.devtools.lsp4ij.internal.IntelliJPlatformUtils;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.settings.ServerTrace;
 import org.eclipse.lsp4j.debug.InitializeRequestArguments;
 import org.eclipse.lsp4j.debug.InitializeRequestArgumentsPathFormat;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -126,13 +129,13 @@ public abstract class DebugAdapterDescriptor implements DebuggableFile {
      * @throws ExecutionException
      */
     protected @NotNull OSProcessHandler startServer(@NotNull GeneralCommandLine commandLine) throws ExecutionException {
-        OSProcessHandler processHandler =
-                ProcessHandlerFactory.getInstance()
-                        .createColoredProcessHandler(commandLine);
+        DAPAdapterProcessHandler processHandler = new DAPAdapterProcessHandler(commandLine);
         DAPProcessTerminatedListener.attach(processHandler);
         Integer port = commandLine.getUserData(SERVER_PORT);
         if (port != null) {
             processHandler.putUserData(SERVER_PORT, port);
+            // It talks DAP over a socket on that port, and doesn't read its stdin
+            processHandler.setSocketTransport();
         }
         return processHandler;
     }
@@ -338,16 +341,25 @@ public abstract class DebugAdapterDescriptor implements DebuggableFile {
     public ServerReadyConfig getServerReadyConfig(@NotNull DebugMode debugMode) {
         if (options instanceof AttachConfigurable dapOptions && !dapOptions.isAttachStartServer()) {
             if (debugMode == DebugMode.ATTACH) {
-                String address = LaunchUtils.resolveAttachAddress(dapOptions.getAttachAddress(), getDapParameters());
-                int port = LaunchUtils.resolveAttachPort(dapOptions.getAttachPort(), getDapParameters());
+                // Those of a DAP run configuration, else those of its user-defined debug adapter
+                String attachAddress = options instanceof DAPRunConfigurationOptions runOptions
+                        ? runOptions.resolveAttachAddress()
+                        : dapOptions.getAttachAddress();
+                String attachPort = options instanceof DAPRunConfigurationOptions runOptions
+                        ? runOptions.resolveAttachPort()
+                        : dapOptions.getAttachPort();
+                String address = LaunchUtils.resolveAttachAddress(attachAddress, getDapParameters());
+                int port = LaunchUtils.resolveAttachPort(attachPort, getDapParameters());
                 return new ServerReadyConfig(address, port);
             }
         }
         if (options instanceof DAPRunConfigurationOptions dapOptions) {
-            var strategy = dapOptions.getDebugServerWaitStrategy();
-            return switch (strategy) {
-                case TIMEOUT -> new ServerReadyConfig(dapOptions.getConnectTimeout());
-                case TRACE -> new ServerReadyConfig(dapOptions.getNetworkAddressExtractor());
+            // As the run configuration waits, else as its debug adapter does: read once, as the settings of the debug
+            // adapter may change meanwhile
+            var wait = dapOptions.resolveDebugServerWait();
+            return switch (wait.strategy()) {
+                case TIMEOUT -> new ServerReadyConfig(wait.connectTimeout());
+                case TRACE -> new ServerReadyConfig(dapOptions.getNetworkAddressExtractor(wait.readyPattern()));
                 default -> new ServerReadyConfig(0);
             };
         }
@@ -368,6 +380,25 @@ public abstract class DebugAdapterDescriptor implements DebuggableFile {
 
     public @Nullable DebugAdapterServerDefinition getServerDefinition() {
         return serverDefinition;
+    }
+
+    /**
+     * Returns the exception breakpoint filters which the debug sessions of this descriptor chose, with their
+     * conditions, which the Exception Breakpoints tab of a session shows and changes in place: those which the settings
+     * of the IDE keep under the id of this descriptor, or new ones, which they then keep there.
+     *
+     * @return the exception breakpoint filters of the debug sessions of this descriptor.
+     */
+    @ApiStatus.Internal
+    public @NotNull FilterItemSettings getExceptionFilterSettings() {
+        var settings = UserDefinedDebugAdapterServerSettings.getInstance();
+        String id = getId();
+        var filters = settings.getFilterSettings(id);
+        if (filters == null) {
+            filters = new FilterItemSettings();
+            settings.setFilterSettings(id, filters);
+        }
+        return filters;
     }
 
     @Override

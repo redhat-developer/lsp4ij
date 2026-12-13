@@ -14,6 +14,7 @@ import com.intellij.execution.RunManager;
 import com.intellij.execution.configurations.ConfigurationType;
 import com.intellij.execution.configurations.RunConfigurationOptions;
 import com.intellij.execution.executors.DefaultDebugExecutor;
+import com.intellij.execution.impl.ConsoleViewImpl;
 import com.intellij.execution.runners.ExecutionEnvironment;
 import com.intellij.execution.runners.ExecutionEnvironmentBuilder;
 import com.intellij.openapi.actionSystem.ActionManager;
@@ -27,6 +28,7 @@ import com.intellij.testFramework.TestActionEvent;
 import com.intellij.xdebugger.XDebugSession;
 import com.intellij.xdebugger.XDebugSessionListener;
 import com.intellij.xdebugger.XDebuggerManager;
+import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.dap.DAPDebugProcess;
 import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager;
 import com.redhat.devtools.lsp4ij.dap.DebugMode;
@@ -242,12 +244,16 @@ public class DAPReverseDebuggingSessionTest extends HeavyPlatformTestCase {
                 update(reverseContinue).getPresentation().isEnabled());
         reverseContinue.actionPerformed(update(reverseContinue));
         assertInstanceOf(request(), ReverseContinueArguments.class);
-        // The DAP server refuses both, in order, and then answers a request which the client handles after them
+        // The DAP server refuses both, in order. The client handles a refusal on the thread of LSP4J, in the order of
+        // the answers, or, when the DAP server answered before the thread which sent the request chained its handling
+        // to it, on that thread, later: a later answer doesn't tell that both were handled. Each handling prints why
+        // the DAP server refused once it has made the execution epoch of the stop the current one again, if it does
         server.answer();
         server.answer();
-        var threads = client.getDebugProtocolServer().threads();
-        PlatformTestUtil.waitWithEventsDispatching("the DAP server answers 'threads', after it refused both requests",
-                threads::isDone, BOUND_SECONDS);
+        var refusal = DAPBundle.message("dap.stepping.reverseContinue.failed", NO_REVERSE_CONTINUE);
+        PlatformTestUtil.waitWithEventsDispatching(() -> "the console shows \"" + refusal + "\" twice, not:\n"
+                        + getConsoleText(),
+                () -> getConsoleText().lines().filter(refusal::equals).count() == 2, BOUND_SECONDS);
 
         assertEquals("The execution epoch of the stop is the current one again: the values of the stop can still be set",
                 context.getExecutionEpoch(), client.getExecutionEpoch());
@@ -478,6 +484,21 @@ public class DAPReverseDebuggingSessionTest extends HeavyPlatformTestCase {
      */
     private boolean isSuspendedAt(int stop) {
         return session.isSuspended() && stopFrameId() == stop;
+    }
+
+    /**
+     * Returns the text which the console of the debug session shows.
+     */
+    private @NotNull String getConsoleText() {
+        var console = (ConsoleViewImpl) session.getConsoleView();
+        if (console == null) {
+            return "";
+        }
+        // The console's editor exists once its component does
+        console.getComponent();
+        console.flushDeferredText();
+        var editor = console.getEditor();
+        return editor != null ? editor.getDocument().getText() : "";
     }
 
     /**

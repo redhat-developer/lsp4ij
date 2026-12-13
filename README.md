@@ -36,6 +36,9 @@ supporting custom server settings. This approach doesn't require developing a sp
 
 LSP4IJ also provides:
 
+* [diagnostics in Jupyter notebooks](./docs/UserGuide.md#notebooks) (`.ipynb`), from the language servers which support
+  notebooks, such as [basedpyright](https://docs.basedpyright.com/) for Python.
+
 * an [LSP Consoles view](./docs/UserGuide.md#lsp-console) to tracks LSP requests, responses and notifications in a console:
 
 ![LSP console](./docs/images/LSPConsole.png)

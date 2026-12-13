@@ -45,6 +45,9 @@ public class DAPPathField extends TextFieldWithBrowseButton {
 
     private final @NotNull FileChooserDescriptor descriptor;
     private final @NotNull Supplier<@Nullable String> directory;
+    private final @Nullable Project project;
+    // Whether the run expands IntelliJ's macros in the path, as in a working directory, and so the browse button too
+    private boolean expandsMacros;
     // Finds the files of the path completion, a relative path from the directory, which it gets when the field gets
     // the focus: the working directory, which a relative File is relative to, can only change in its own field
     private final @NotNull LocalFsFinder finder = new LocalFsFinder();
@@ -64,6 +67,7 @@ public class DAPPathField extends TextFieldWithBrowseButton {
         super(field);
         this.descriptor = descriptor;
         this.directory = directory;
+        this.project = project;
         // IntelliJ's own chooser, which shows the project and starts where the run configuration resolves the path,
         // rather than the native dialog of macOS and Windows
         descriptor.setForcedToUseIdeaFileChooser(true);
@@ -141,6 +145,16 @@ public class DAPPathField extends TextFieldWithBrowseButton {
     }
 
     /**
+     * Sets whether the run expands IntelliJ's macros, as {@code $PROJECT_DIR$}, in the path of this field, as in a
+     * working directory: the browse button then opens the file chooser at the path with its macros expanded.
+     *
+     * @param expandsMacros whether the run expands the macros of the path.
+     */
+    public void setExpandsMacros(boolean expandsMacros) {
+        this.expandsMacros = expandsMacros;
+    }
+
+    /**
      * Returns the file at which the browse button opens the file chooser: the path in the field, or without one the
      * directory which a relative path is relative to, or else the closest of their parents which exists.
      *
@@ -148,7 +162,8 @@ public class DAPPathField extends TextFieldWithBrowseButton {
      * where it last did.
      */
     public @Nullable VirtualFile getInitialFile() {
-        String path = getInitialPath(getText(), getDirectory());
+        String text = expandsMacros ? DAPRunConfigurationOptions.expandMacros(getText(), project) : getText();
+        String path = getInitialPath(text, getDirectory());
         return path != null ? findClosestExisting(path) : null;
     }
 

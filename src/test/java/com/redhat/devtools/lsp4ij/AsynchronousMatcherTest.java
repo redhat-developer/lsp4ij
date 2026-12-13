@@ -145,7 +145,8 @@ public class AsynchronousMatcherTest extends LSPCodeInsightFixtureTestCase {
         assertFalse(accessor.getStartedServers().stream()
                 .anyMatch(server -> server.getServerDefinition() == definition && server.isActive()));
 
-        assertSize(1, accessor.getLanguageServers(file, null, null, definition).get(10, TimeUnit.SECONDS));
+        assertSize(1, accessor.getLanguageServers(file, null, null, definition)
+                .get(SERVER_START_TIMEOUT_SECONDS, TimeUnit.SECONDS));
         // As the request without a definition
         assertSize(1, accessor.getLanguageServers(file, null, null).get(10, TimeUnit.SECONDS));
     }
@@ -159,14 +160,14 @@ public class AsynchronousMatcherTest extends LSPCodeInsightFixtureTestCase {
         assertFalse("The request must wait for the matcher", servers.isDone());
         answer.complete(true);
 
-        assertSize(1, servers.get(10, TimeUnit.SECONDS));
+        assertSize(1, servers.get(SERVER_START_TIMEOUT_SECONDS, TimeUnit.SECONDS));
     }
 
     public void testARequestForTheDefinitionGetsNoOtherDefinitionThatMatchesTheFileAsynchronously() throws Exception {
         var other = registerOtherDefinition();
         PsiFile file = myFixture.configureByText("test.both", "content");
         var accessor = LanguageServiceAccessor.getInstance(myFixture.getProject());
-        assertSize(2, accessor.getLanguageServers(file, null, null).get(10, TimeUnit.SECONDS));
+        assertSize(2, awaitLanguageServers(file));
 
         var servers = accessor.getLanguageServers(file, null, null, definition).get(10, TimeUnit.SECONDS);
 
@@ -187,8 +188,7 @@ public class AsynchronousMatcherTest extends LSPCodeInsightFixtureTestCase {
         // Not opened in an editor, which would match it too
         PsiFile file = myFixture.addFileToProject("test.both", "content");
 
-        var servers = LanguageServiceAccessor.getInstance(myFixture.getProject()).getLanguageServers(file, null, null)
-                .get(10, TimeUnit.SECONDS);
+        var servers = awaitLanguageServers(file);
 
         assertEquals(List.of(definition), definitionsOf(servers));
     }
@@ -198,8 +198,7 @@ public class AsynchronousMatcherTest extends LSPCodeInsightFixtureTestCase {
         registerFailingDefinition("*.async", file -> CompletableFuture.failedFuture(new IllegalStateException("The matcher fails")));
         PsiFile file = myFixture.addFileToProject("test.async", "content");
 
-        var servers = LanguageServiceAccessor.getInstance(myFixture.getProject()).getLanguageServers(file, null, null)
-                .get(10, TimeUnit.SECONDS);
+        var servers = awaitLanguageServers(file);
 
         assertEquals(List.of(definition), definitionsOf(servers));
     }
@@ -213,8 +212,7 @@ public class AsynchronousMatcherTest extends LSPCodeInsightFixtureTestCase {
         });
         PsiFile file = myFixture.addFileToProject("test.both", "content");
 
-        var logged = logRecordsOf(() -> assertEquals(List.of(definition), definitionsOf(LanguageServiceAccessor
-                .getInstance(myFixture.getProject()).getLanguageServers(file, null, null).get(10, TimeUnit.SECONDS))));
+        var logged = logRecordsOf(() -> assertEquals(List.of(definition), definitionsOf(awaitLanguageServers(file))));
 
         assertEquals("the file must be matched once", 1, asked.get());
         var warnings = warnings(logged);
@@ -233,8 +231,7 @@ public class AsynchronousMatcherTest extends LSPCodeInsightFixtureTestCase {
         });
         PsiFile file = myFixture.addFileToProject("test.both", "content");
 
-        var logged = logRecordsOf(() -> assertEquals(List.of(definition), definitionsOf(LanguageServiceAccessor
-                .getInstance(myFixture.getProject()).getLanguageServers(file, null, null).get(10, TimeUnit.SECONDS))));
+        var logged = logRecordsOf(() -> assertEquals(List.of(definition), definitionsOf(awaitLanguageServers(file))));
 
         var warnings = warnings(logged);
         assertEquals("the failure must be logged once", 1, warnings.size());
@@ -295,8 +292,7 @@ public class AsynchronousMatcherTest extends LSPCodeInsightFixtureTestCase {
         });
         PsiFile file = myFixture.addFileToProject("test.both", "content");
 
-        var servers = LanguageServiceAccessor.getInstance(myFixture.getProject()).getLanguageServers(file, null, null)
-                .get(10, TimeUnit.SECONDS);
+        var servers = awaitLanguageServers(file);
 
         assertEquals(List.of(definition), definitionsOf(servers));
     }
@@ -310,8 +306,7 @@ public class AsynchronousMatcherTest extends LSPCodeInsightFixtureTestCase {
         });
         PsiFile file = myFixture.addFileToProject("test.both", "content");
 
-        var logged = logRecordsOf(() -> assertEquals(List.of(definition), definitionsOf(LanguageServiceAccessor
-                .getInstance(myFixture.getProject()).getLanguageServers(file, null, null).get(10, TimeUnit.SECONDS))));
+        var logged = logRecordsOf(() -> assertEquals(List.of(definition), definitionsOf(awaitLanguageServers(file))));
 
         // A file name pattern mapping is found for the language of the file and for its file type
         assertEquals("the file must be matched once", 1, asked.get());
@@ -362,7 +357,7 @@ public class AsynchronousMatcherTest extends LSPCodeInsightFixtureTestCase {
         PsiFile file = myFixture.addFileToProject("test.async", "content");
 
         assertTrue(accessor.isFileMappedToServer(file.getVirtualFile(), definition).get(10, TimeUnit.SECONDS));
-        assertEquals(List.of(definition), definitionsOf(accessor.getLanguageServers(file, null, null).get(10, TimeUnit.SECONDS)));
+        assertEquals(List.of(definition), definitionsOf(awaitLanguageServers(file)));
         assertFalse(accessor.isFileMappedToServer(myFixture.addFileToProject("test.both", "content").getVirtualFile(),
                 throwing).get(10, TimeUnit.SECONDS));
     }
@@ -390,8 +385,7 @@ public class AsynchronousMatcherTest extends LSPCodeInsightFixtureTestCase {
     public void testARestartConnectsTheOpenFileAgain() throws Exception {
         var opened = expectDidOpenOf("test.async");
         PsiFile file = myFixture.configureByText("test.async", "content");
-        var servers = LanguageServiceAccessor.getInstance(myFixture.getProject()).getLanguageServers(file, null, null)
-                .get(10, TimeUnit.SECONDS);
+        var servers = awaitLanguageServers(file);
         assertSize(1, servers);
         var wrapper = servers.get(0).getServerWrapper();
         PlatformTestUtil.waitWithEventsDispatching("The language server must get the file's didOpen", opened::isDone, 10);

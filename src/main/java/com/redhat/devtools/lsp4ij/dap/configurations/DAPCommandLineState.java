@@ -11,6 +11,7 @@
 package com.redhat.devtools.lsp4ij.dap.configurations;
 
 import com.intellij.execution.ExecutionException;
+import com.intellij.execution.configuration.EnvironmentVariablesData;
 import com.intellij.execution.configurations.CommandLineState;
 import com.intellij.execution.configurations.RunConfigurationOptions;
 import com.intellij.execution.process.ProcessHandler;
@@ -30,6 +31,7 @@ import com.redhat.devtools.lsp4ij.installation.CommandLineUpdater;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
 import com.redhat.devtools.lsp4ij.settings.ServerTrace;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -116,6 +118,10 @@ public class DAPCommandLineState extends CommandLineState implements CommandLine
 
     @Override
     public @Nullable String getCommandLine() {
+        if (options instanceof DAPRunConfigurationOptions dapOptions) {
+            // The command of the run configuration, else the current one of its debug adapter
+            return dapOptions.resolveCommand();
+        }
         if (options instanceof CommandLineUpdater commandLineUpdater) {
             return commandLineUpdater.getCommandLine();
         }
@@ -130,19 +136,46 @@ public class DAPCommandLineState extends CommandLineState implements CommandLine
     }
 
     /**
+     * Returns true if the run configuration has a command of its own, which overrides the one of its debug adapter, and
+     * which an update of the command of the debug adapter, as by its installer, must update too. Other options are taken
+     * to have a command of their own when they are a {@link CommandLineUpdater}, which is updated as before.
+     *
+     * @return true if the run configuration has a command of its own.
+     */
+    @ApiStatus.Internal
+    public boolean hasOwnCommandLine() {
+        if (options instanceof DAPRunConfigurationOptions dapOptions) {
+            return StringUtils.isNotBlank(dapOptions.getOwnCommand());
+        }
+        return options instanceof CommandLineUpdater;
+    }
+
+    /**
+     * Gives the run configuration the given command, which its debug adapter has now, as its installer updated it,
+     * only if it has a command of its own ({@link #hasOwnCommandLine()}), which the update then replaces. Otherwise it
+     * uses the command of its debug adapter, and stores none (#2556). The runner, after the installation which starts a
+     * debug session, and the Installer tab of a debug session follow this rule.
+     *
+     * @param commandLine the command which the debug adapter has now.
+     */
+    @ApiStatus.Internal
+    public void updateOwnCommandLine(@Nullable String commandLine) {
+        if (hasOwnCommandLine()) {
+            setCommandLine(commandLine);
+        }
+    }
+
+    /**
      * Returns the command which starts the Debug Adapter, as its descriptor starts it: the command of the run
-     * configuration, or else the one of its Debug Adapter server, or null when there is none. The {@code start} of the
-     * installer of the Debug Adapter checks with it before each debug session (#2502).
+     * configuration, or else the current one of its Debug Adapter server, or null when there is none. The
+     * {@code start} of the installer of the Debug Adapter checks with it before each debug session (#2502).
      *
      * @return the command which starts the Debug Adapter, or null.
      */
     public @Nullable String getStartCommand() {
         if (options instanceof DAPRunConfigurationOptions dapOptions) {
-            String command = dapOptions.getCommand();
-            if (StringUtils.isBlank(command)
-                    && dapOptions.getDebugAdapterServer() instanceof CommandLineUpdater server) {
-                command = server.getCommandLine();
-            }
+            // As the descriptor starts it, through the getter, which the options of a plugin may override
+            String command = dapOptions.getRunCommand();
             return StringUtils.isBlank(command) ? null : command;
         }
         return getCommandLine();
@@ -176,8 +209,13 @@ public class DAPCommandLineState extends CommandLineState implements CommandLine
     public @NotNull Map<String, String> getStartEnvironment() {
         Map<String, String> variables = Map.of();
         boolean includeSystemEnvironmentVariables = true;
+        EnvironmentVariablesData envData = null;
         if (getEnvironment().getRunProfile() instanceof EnvironmentVariablesDataConfigurable configurable) {
-            var envData = configurable.getEnvData();
+            // Through the getter, as the descriptor starts the process: the one of a DAP run configuration gives its
+            // own ones, else those of its debug adapter
+            envData = configurable.getEnvData();
+        }
+        if (envData != null) {
             variables = envData.getEnvs();
             includeSystemEnvironmentVariables = envData.isPassParentEnvs();
         }
@@ -188,7 +226,7 @@ public class DAPCommandLineState extends CommandLineState implements CommandLine
 
     public @Nullable String getInstallerConfiguration() {
         if (options instanceof DAPRunConfigurationOptions dapOptions) {
-            return dapOptions.getInstallerConfiguration();
+            return dapOptions.resolveInstallerConfiguration();
         }
         return null;
     }

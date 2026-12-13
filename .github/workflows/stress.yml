@@ -1,0 +1,138 @@
+# Repeats the test classes which a pull request adds or changes, on Linux, Windows and macOS, so that a test which
+# passes once but fails now and then, as a race on a busy Windows runner does, fails before the merge rather than on
+# main and on the pull requests after it. #2548 passed its one run of ci.yml, and DAPAdapterExitsAtStartTest, which it
+# changed, then failed on Windows on the next pull requests.
+name: Stress changed tests
+on:
+  pull_request:
+  # Run by hand, on a branch: the classes and the number of runs can be given
+  workflow_dispatch:
+    inputs:
+      tests:
+        description: The test classes to repeat, fully qualified, separated by spaces. By default, those which the branch adds or changes against main.
+        required: false
+      repeat:
+        description: How many times to run them on each OS. By default 5, 3 on macOS, and 3 everywhere for more than 15 classes.
+        required: false
+
+# A new push to a pull request cancels the runs of its older commits
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  # Whether a pull request changes only documentation, which needs no tests
+  changes:
+    uses: ./.github/workflows/changes.yml
+    permissions:
+      contents: read
+      pull-requests: read
+
+  tests:
+    name: Changed test classes
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      classes: ${{ steps.find.outputs.classes }}
+      count: ${{ steps.find.outputs.count }}
+    steps:
+      - name: Fetch Sources
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Find the test classes which the branch adds or changes
+        id: find
+        env:
+          INPUT_TESTS: ${{ inputs.tests }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ -n "$INPUT_TESTS" ]; then
+            classes="$INPUT_TESTS"
+          else
+            base="${BASE:-$(git merge-base origin/main HEAD)}"
+            classes=$(git diff --name-only --diff-filter=AMR "$base"...HEAD -- 'src/test/java/**/*Test.java' 'src/test/kotlin/**/*Test.kt' \
+              | sed -E 's#^src/test/(java|kotlin)/##; s#\.(java|kt)$##; s#/#.#g' | tr '\n' ' ')
+          fi
+          read -ra found <<< "$classes"
+          classes="${found[*]}"
+          count="${#found[@]}"
+          echo "classes=$classes" >> "$GITHUB_OUTPUT"
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+          echo "$count test classes: ${classes:-none}"
+
+  stress:
+    name: Stress (${{ matrix.os }})
+    needs: tests
+    if: needs.tests.outputs.classes != ''
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ 'ubuntu-latest', 'windows-latest', 'macos-latest' ]
+    env:
+      NO_FS_ROOTS_ACCESS_CHECK: true
+    steps:
+      - name: Fetch Sources
+        uses: actions/checkout@v7
+
+      - name: Setup Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: 'temurin'
+          java-version: 21
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v5
+        with:
+          # Restores the entries of ci.yml and saves none, as the jobs of ci.yml do the same downloads
+          cache-read-only: true
+          gradle-home-cache-excludes: |
+            caches/transforms-4
+            caches/*/transforms
+
+      - name: Restore the IntelliJ IDEs
+        uses: ./.github/actions/restore-intellij-ides
+        with:
+          ides: project notebook
+
+      # As many test JVMs as the jobs of ci.yml run, so that the tests run under the same load. Each run is a test task
+      # of its own (--rerun), with new test JVMs, as a run of ci.yml has; the first failing run ends the job.
+      - name: Run the changed test classes repeatedly
+        timeout-minutes: 120
+        shell: bash
+        env:
+          CLASSES: ${{ needs.tests.outputs.classes }}
+          COUNT: ${{ needs.tests.outputs.count }}
+          REPEAT: ${{ inputs.repeat }}
+          FORKS: ${{ (runner.os == 'Linux' || runner.os == 'Windows') && '-PtestForks=3' || '' }}
+        run: |
+          if [ -z "$REPEAT" ]; then
+            if [ "$RUNNER_OS" = macOS ] || [ "$COUNT" -gt 15 ]; then REPEAT=3; else REPEAT=5; fi
+          fi
+          read -ra classes <<< "$CLASSES"
+          args=()
+          for class in "${classes[@]}"; do
+            args+=(--tests "$class")
+          done
+          forks=()
+          if [ -n "$FORKS" ]; then
+            forks=("$FORKS")
+          fi
+          for run in $(seq 1 "$REPEAT"); do
+            echo "::group::Run $run of $REPEAT"
+            if ! ./gradlew test "${args[@]}" --rerun -PbuildSearchableOptions=false "${forks[@]}"; then
+              echo "::endgroup::"
+              echo "::error::The changed test classes failed in run $run of $REPEAT on $RUNNER_OS"
+              exit 1
+            fi
+            echo "::endgroup::"
+          done
+
+      - name: Upload the test reports
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: stress-test-reports-${{ runner.os }}
+          path: ${{ github.workspace }}/build/reports/tests

@@ -242,7 +242,7 @@ public class DocumentLifecycleTest extends LightPlatformTestCase {
         }
 
         @Override
-        CompletableFuture<LanguageServer> getStartedServer() {
+        public CompletableFuture<LanguageServer> getStartedServer() {
             // Started from the beginning, as isActive() says
             return getInitializedServer();
         }

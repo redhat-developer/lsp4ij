@@ -51,7 +51,7 @@ public class SemanticTokensDecodeOnceTest extends LSPCodeInsightFixtureTestCase 
         assertEquals(TOKENS, decoded.count());
 
         // A second pass over the unchanged file, which shows the same answer
-        DaemonCodeAnalyzer.getInstance(myFixture.getProject()).restart(file);
+        DaemonCodeAnalyzer.getInstance(myFixture.getProject()).restart(file, "test: highlight again");
         assertEquals(TOKENS, countSemanticHighlights());
 
         var shownAgain = LSPFileSupport.getSupport(file).getSemanticTokensSupport().getShownTokens();

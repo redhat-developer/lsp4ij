@@ -47,6 +47,7 @@ public class NetworkAddressExtractor {
         registerDynamicSegment(new PortSegment(), DYNAMIC_SEGMENTS);
     }
 
+    private final String pattern;
     private final List<Segment> segments; // Liste contenant à la fois les segments statiques et dynamiques
 
     /**
@@ -55,6 +56,7 @@ public class NetworkAddressExtractor {
      * @param pattern which uses ${address} and ${port} (ex: "DAP server listening at: ${address}:${port}")
      */
     public NetworkAddressExtractor(String pattern) {
+        this.pattern = pattern;
         this.segments = new ArrayList<>();
         boolean dynamicPatternScanning = false;
         StringBuilder currentSegment = new StringBuilder();
@@ -92,7 +94,9 @@ public class NetworkAddressExtractor {
     }
 
     /**
-     * Extractor address / port from the given String input.
+     * Extractor address / port from the given String input, which must start with the pattern: its ${address} and
+     * ${port} match where the pattern puts them. An IPv6 address in brackets, as in {@code [::1]:61537}, is extracted
+     * without its brackets.
      *
      * @param input the real DAP server trace (ex: DAP server listening at: 127.0.0.1:61537)
      * @return the extractor result (ex:address=127.0.0.1, port=61537)
@@ -111,13 +115,14 @@ public class NetworkAddressExtractor {
                 return NO_MATCHES;
             }
             if (segment.isDynamic()) {
-                DynamicSegmentType type = ((DynamicSegment) segment).getType();
+                DynamicSegment dynamicSegment = (DynamicSegment) segment;
+                DynamicSegmentType type = dynamicSegment.getType();
                 switch (type) {
                     case ADDRESS:
-                        address = value;
+                        address = dynamicSegment.toValue(value);
                         break;
                     case PORT:
-                        port = value;
+                        port = dynamicSegment.toValue(value);
                         break;
                 }
             }
@@ -126,6 +131,15 @@ public class NetworkAddressExtractor {
 
         }
         return new ExtractorResult(true, address, port);
+    }
+
+    /**
+     * Returns the pattern of this extractor, as it was given.
+     *
+     * @return the pattern, as "DAP server listening at: ${address}:${port}".
+     */
+    public String getPattern() {
+        return pattern;
     }
 
     public List<Segment> getSegments() {

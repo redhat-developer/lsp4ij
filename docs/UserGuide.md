@@ -229,10 +229,18 @@ project opens again.
 
 Before you share the file, mind that:
 
- * the configuration of a project reaches the other members of the team only for a language server which has the same
-   id in each IDE, as the language servers of plugins do. A
-   [user-defined language server](./UserDefinedLanguageServer.md) has an id of its own in each IDE, so its
-   configuration of the project applies in your IDE only;
+ * the file keeps the settings of each language server by its id, which is the same in each IDE for the language
+   servers of plugins. A [user-defined language server](./UserDefinedLanguageServer.md) has an id of its own in each
+   IDE, also one created from the same template, so its settings store too the id of its template and its name. In an
+   IDE where no language server has their id, another member's, or yours once you removed that language server, they
+   apply to the only user-defined language server created from that template, or else, without one, to the only
+   user-defined one of that name, unless that language server has settings of its own in the file: the settings of a
+   language server which you removed apply to the one which you create again from the same template, or with the same
+   name. The file keeps the id which it stores. When several language servers match, the settings apply to none of
+   them, and a notification names them, once, with `Apply to <name>` for each: the one which you choose is kept in
+   `.idea/workspace.xml`, which IntelliJ keeps out of version control, for your IDE only. The settings which an earlier
+   LSP4IJ saved, by the id alone, get the template and the name of their language server when the IDE which saved them
+   opens the project, and its next save of the project writes them;
  * the same file also holds the `Debug` tab of each language server: its debug port, `Suspend and wait for a debugger?`,
    `Trace` and error reporting, which are your own choices.
 
@@ -533,3 +541,113 @@ show all LSP diagnostics errors of your project in the `Language Servers` local 
 - from closed files, if your language server support it.
 
 ![Inspect Code...](./images/LSPInspectCode.png)
+
+## Notebooks
+
+Since LSP4IJ 0.31.0, a language server which supports notebooks can report its diagnostics in the cells of a Jupyter
+notebook (`.ipynb`).
+
+A notebook is a file made of *cells*: code cells, which you can run one by one, and Markdown cells, for text. A
+language server that supports
+[notebook documents](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#notebookDocument_synchronization)
+receives each cell, and knows that they belong together: a function defined in one cell is known in the next ones.
+
+LSP4IJ shows the **diagnostics** (errors and warnings) of the language server in the cells. The other features of the
+language server, such as completion and the documentation shown on hover (`textDocument/hover`), are not available in
+notebooks: see [Notebook Document Synchronization](./LSPSupport.md#notebook-document-synchronization).
+
+The example below uses Python with [basedpyright](https://docs.basedpyright.com/). It needs IntelliJ 2025.3 or later.
+
+### 1. Install the IDE plugins
+
+In `Settings | Plugins`, check that these plugins are installed, and install the missing ones from the `Marketplace`
+tab. These plugins are free; the Python plugin needs an IntelliJ IDEA Ultimate subscription, Python Community Edition
+doesn't:
+
+* [Notebook Files](https://plugins.jetbrains.com/plugin/24880-notebook-files)
+* [Jupyter](https://plugins.jetbrains.com/plugin/22814-jupyter), which opens `.ipynb` files as notebooks
+* [Python Community Edition](https://plugins.jetbrains.com/plugin/7322-python-community-edition), or
+  [Python](https://plugins.jetbrains.com/plugin/631-python) with an IntelliJ IDEA Ultimate subscription
+
+IntelliJ IDEA 2025.3 and 2026.1 bundle Notebook Files and Jupyter, also without an Ultimate subscription. IntelliJ
+IDEA Community, and IntelliJ IDEA from 2026.2 on, don't.
+
+The Python plugin is needed too: without it, the IDE doesn't know that the code cells contain Python, and basedpyright
+gets none of them to check.
+
+Restart the IDE if it asks for it.
+
+### 2. Install the language server
+
+With [Python](https://www.python.org/downloads/) installed, run in a terminal:
+
+```shell
+pip install basedpyright
+```
+
+If `pip` fails with `externally-managed-environment`, as with the Python of Homebrew or Debian, use
+`pipx install basedpyright` or `uv tool install basedpyright` instead.
+
+### 3. Add the language server in LSP4IJ
+
+Open the [New Language Server dialog](./UserDefinedLanguageServer.md#new-language-server-dialog) and set:
+
+1. In the `Server` tab:
+   * `Name`: `basedpyright`
+   * `Command`: `basedpyright-langserver --stdio`
+2. In the `Mappings` tab, add the file name pattern `*.ipynb`. A mapping of `*.py` files or of the Python language
+   alone doesn't match notebooks: add this pattern too if you already use basedpyright for Python files.
+3. In the `Configuration` tab, in its `Server` tab, set the `Initialization Options` to:
+
+   ```json
+   {
+     "disablePullDiagnostics": true
+   }
+   ```
+
+   Without it, basedpyright reports no diagnostics in notebooks, as LSP4IJ doesn't pull the diagnostics of cells.
+4. Click `OK`.
+
+If the language server doesn't start because the command is not found, use the full path of
+`basedpyright-langserver` in `Command`.
+
+### 4. Try it
+
+1. Create a Jupyter notebook in your project, with `New | Jupyter Notebook` in the Project view.
+2. In the first cell, type:
+
+   ```python
+   def add(a: int, b: int) -> int:
+       return a + b
+   ```
+
+3. Add a second code cell and type:
+
+   ```python
+   add(1, "two")
+   ```
+
+basedpyright underlines `"two"`: it is a `str`, and `add` expects an `int`. You don't need to run the cells, to
+start a Jupyter server, nor to select a Python interpreter for the notebook.
+
+![Diagnostic in a notebook cell](./images/notebook/NotebookCells.png)
+
+Move the mouse over the underlined code to read the message of the diagnostic, which says that it comes from
+basedpyright:
+
+![Message of the diagnostic](./images/notebook/NotebookDiagnostic.png)
+
+If nothing is underlined, check in the [LSP console](#lsp-console) that `basedpyright` is started, then set its trace
+to `verbose` and look at what LSP4IJ sends when you open the notebook:
+
+* `textDocument/didOpen` for the `.ipynb` file: check the plugins of step 1 and the mapping of step 3.
+* `notebookDocument/didOpen` with empty `cells`: check the plugins of step 1.
+* `notebookDocument/didOpen` with your cells: check the initialization options of step 3. LSP4IJ also logs a warning in
+  `idea.log` when a language server supports pull diagnostics.
+
+### Which language servers support notebooks?
+
+A language server must declare the `notebookDocumentSync` capability to receive notebooks.
+For instance, [basedpyright](https://docs.basedpyright.com/) and [Ruff](https://docs.astral.sh/ruff/editors/) declare
+it for Python cells. A language server without it receives the `.ipynb` file as a text document. LSP4IJ has no
+[template](./UserDefinedLanguageServer.md#using-template) for basedpyright nor Ruff yet.

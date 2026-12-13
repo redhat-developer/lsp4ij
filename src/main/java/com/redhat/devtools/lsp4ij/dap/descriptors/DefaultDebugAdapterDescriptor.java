@@ -31,7 +31,8 @@ import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfigurationOptions;
 import com.redhat.devtools.lsp4ij.dap.configurations.options.EnvironmentVariablesDataConfigurable;
 import com.redhat.devtools.lsp4ij.dap.configurations.options.FileOptionConfigurable;
 import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
-import com.redhat.devtools.lsp4ij.installation.CommandLineUpdater;
+import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
+import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSettings.FilterItemSettings;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
@@ -93,16 +94,19 @@ public class DefaultDebugAdapterDescriptor extends DebugAdapterDescriptor {
             Project project = environment.getProject();
             String workingDirectory = LaunchUtils.getWorkingDirectory(dapOptions.getResolvedWorkingDirectory(project),
                     dapOptions.getResolvedFile(project), project);
-            String command = dapOptions.getCommand();
-
-            if (StringUtils.isBlank(command)) {
-                var server = dapOptions.getDebugAdapterServer();
-                if (server instanceof CommandLineUpdater userDefinedServer) {
-                    command = userDefinedServer.getCommandLine();
-                }
+            // The command which the start check of the installer checked before this run, also when the settings of the
+            // debug adapter have another one since. Else the command of the run configuration, else the current one of
+            // its debug adapter, through the getter, which the options of a plugin may override
+            String checkedCommand = environment.getUserData(CHECKED_COMMAND);
+            String command = checkedCommand != null ? checkedCommand : dapOptions.getRunCommand();
+            if (StringUtils.isBlank(command) && dapOptions.getDebugAdapterServer() instanceof
+                    UserDefinedDebugAdapterServerDefinition server) {
+                // Its command is entered in the settings of the debug adapter, which the run configuration only shows
+                throw new ExecutionException(DAPBundle.message("dap.settings.editor.configuration.server.noCommand",
+                        server.getDisplayName()));
             }
 
-            // Environment variables
+            // Environment variables: those of the run configuration, else those of its debug adapter
             Map<String, String> userEnvironmentVariables = new HashMap<>();
             boolean includeSystemEnvironmentVariables = true;
             var envData = getEnvData();
@@ -126,8 +130,9 @@ public class DefaultDebugAdapterDescriptor extends DebugAdapterDescriptor {
     }
 
     protected @Nullable EnvironmentVariablesData getEnvData() {
-        if (environment.getRunProfile()
-                instanceof EnvironmentVariablesDataConfigurable runConfiguration) {
+        // Through the getter, which a run configuration of a plugin may override: the one of a DAP run configuration
+        // gives its own ones, else those of its debug adapter
+        if (environment.getRunProfile() instanceof EnvironmentVariablesDataConfigurable runConfiguration) {
             return runConfiguration.getEnvData();
         }
         return null;
@@ -158,6 +163,17 @@ public class DefaultDebugAdapterDescriptor extends DebugAdapterDescriptor {
      */
     @ApiStatus.Internal
     public static final Key<String> EDITOR_FILE = Key.create("lsp4ij.dap.editorFile");
+
+    /**
+     * The command which the {@code start} check of the installer of the debug adapter checked before this run (#2502),
+     * empty if it checked without one, which the run then starts. A run configuration without a command of its own
+     * uses the current one of its debug adapter, which the user can change in the settings while the check runs: the
+     * run starts the command which was checked, and not the new one (#2607). The runner sets it for each run which
+     * checks its start, and removes it at the start of every run, so that a run without that check, as the next run
+     * whose debug adapter no longer checks its start, resolves the current command again.
+     */
+    @ApiStatus.Internal
+    public static final Key<String> CHECKED_COMMAND = Key.create("lsp4ij.dap.checkedCommand");
 
     /**
      * Starts the Debug Adapter server, unless the DAP parameters use {@code ${file}} and nothing gives it a value (see
@@ -258,7 +274,7 @@ public class DefaultDebugAdapterDescriptor extends DebugAdapterDescriptor {
         String serverName = null;
 
         if (options instanceof DAPRunConfigurationOptions dapOptions) {
-            serverName = dapOptions.getServerName();
+            serverName = dapOptions.resolveServerName();
         }
 
         if (StringUtils.isBlank(serverName)) {
@@ -268,10 +284,37 @@ public class DefaultDebugAdapterDescriptor extends DebugAdapterDescriptor {
         return serverName;
     }
 
+    /**
+     * Returns the exception breakpoint filters of the debug sessions of this descriptor: those of the run configuration
+     * when it has no debug adapter, as the id of this descriptor is then its name (#2603), and otherwise those which
+     * the settings of the IDE keep under the id of its debug adapter, for all its run configurations.
+     *
+     * @return the exception breakpoint filters of the debug sessions of this descriptor.
+     */
+    @Override
+    @ApiStatus.Internal
+    public @NotNull FilterItemSettings getExceptionFilterSettings() {
+        if (getServerDefinition() == null && options instanceof DAPRunConfigurationOptions dapOptions) {
+            // Shared, copied, renamed and deleted with the run configuration, and not shared with a run configuration
+            // of the same name in another project
+            return dapOptions.getOrCreateExceptionFilters();
+        }
+        return super.getExceptionFilterSettings();
+    }
+
     @Override
     public boolean isDebuggableFile(
             @NotNull VirtualFile file,
             @NotNull Project project) {
+        if (options instanceof DAPRunConfigurationOptions dapOptions && !dapOptions.getOwnServerMappings().isEmpty()
+                && !dapOptions.isCopyOfDebugAdapter()
+                && getServerDefinition() instanceof UserDefinedDebugAdapterServerDefinition) {
+            // The run configuration's own mappings override those of its user-defined debug adapter. Those of a copy
+            // which an older LSP4IJ stored add to them, as they did, and so do those which a run configuration has over
+            // a debug adapter of a plugin, as a preset of the plugin sets them, as before 0.31.0
+            return dapOptions.isDebuggableFile(file, project);
+        }
+
         if (getServerDefinition() != null
                 && super.isDebuggableFile(file, project)) {
             return true;

@@ -169,10 +169,11 @@ public class LSPLazyCodeActionsTest extends LSPCodeInsightFixtureTestCase {
         MockLanguageServer.INSTANCE.setCodeActions(List.of(Either.forRight(quickFix)));
         var textDocumentService = MockLanguageServer.INSTANCE.getTextDocumentService();
         var codeActions = new LSPLazyCodeActions(List.of(diagnostic), file.getVirtualFile(), languageServer);
-        // The request waits for the server to initialize: hold initialize, then stop the server, so that the
-        // request starts it again and waits. Anything that asks for the server can start it again before the
-        // request does, and then stop() never reports stopped; either way the server stays uninitialized
-        // until initialize is released, after the cancellation.
+        // The request waits for the server to initialize: hold initialize, then stop the server and start it again,
+        // as the features of the file's editor do, so that the request waits for that start. A quick fix doesn't
+        // start a stopped server itself. Anything that asks for the server can start it again before the test does,
+        // and then stop() never reports stopped; either way the server stays uninitialized until initialize is
+        // released, after the cancellation.
         CompletableFuture<Void> initialize = MockLanguageServer.INSTANCE.holdInitialize();
         Future<?> pending;
         try {
@@ -182,6 +183,8 @@ public class LSPLazyCodeActionsTest extends LSPCodeInsightFixtureTestCase {
                 ServerStatus status = languageServer.getServerWrapper().getServerStatus();
                 return status == ServerStatus.stopped || status == ServerStatus.starting;
             }, 10);
+            // Starts nothing if a start is under way already
+            languageServer.getServerWrapper().start();
 
             pending = ApplicationManager.getApplication().executeOnPooledThread(() -> codeActions.getCodeActionAt(0));
             // The server status cannot tell that the load has created its request, if another start set it

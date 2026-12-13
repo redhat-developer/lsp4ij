@@ -45,6 +45,10 @@ public class IntegerPreservingMapDeserializer implements JsonDeserializer<Map<St
     @Override
     public Map<String, Object> deserialize(JsonElement json, Type typeOfT,
                                            JsonDeserializationContext context) throws JsonParseException {
+        if (!json.isJsonObject()) {
+            // As DAP parameters which aren't valid JSON, rather than the IllegalStateException of getAsJsonObject()
+            throw new JsonParseException("The DAP parameters must be a JSON object, not: " + json);
+        }
         return readObject(json.getAsJsonObject());
     }
 

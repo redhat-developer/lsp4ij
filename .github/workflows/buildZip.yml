@@ -39,10 +39,19 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v5
         with:
+          # Restores the entries of ci.yml and IJ.yml and saves none: this job's downloads would add entries of
+          # their own to the repository's 10 GB, and evict those of the jobs which run on each pull request
+          cache-read-only: true
           # Leaves the extracted IDEs out of the Actions cache, see ci.yml
           gradle-home-cache-excludes: |
             caches/transforms-4
             caches/*/transforms
+
+      # The IntelliJ IDEs of the build, which the last step keeps out of the cache of setup-gradle
+      - name: Restore the IntelliJ IDEs
+        uses: ./.github/actions/restore-intellij-ides
+        with:
+          ides: project notebook
 
       # Build plugin
       - name: Build plugin
@@ -66,3 +75,9 @@ jobs:
         with:
           name: ${{ steps.artifact.outputs.filename }}
           path: ./build/distributions/content/*/*
+
+      # Last, also after a failure: removes the IDEs before setup-gradle saves the Gradle User Home
+      - name: Keep the IntelliJ IDEs out of the Gradle cache
+        if: always()
+        continue-on-error: true
+        uses: ./.github/actions/keep-intellij-ides-out-of-the-gradle-cache

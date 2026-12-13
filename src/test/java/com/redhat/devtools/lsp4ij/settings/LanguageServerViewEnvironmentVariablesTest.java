@@ -47,6 +47,9 @@ public class LanguageServerViewEnvironmentVariablesTest extends BasePlatformTest
     protected void tearDown() throws Exception {
         try {
             Disposer.dispose(view);
+            // The light project outlives the test: the settings of the project which it left for its removed language
+            // server would apply to the next one of the same name (#2587)
+            ProjectLanguageServerSettings.getInstance(getProject()).getState().myState.remove(definition.getId());
             LanguageServersRegistry.getInstance().removeServerDefinition(getProject(), definition);
         } catch (Throwable e) {
             addSuppressedException(e);

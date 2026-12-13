@@ -31,6 +31,7 @@ import com.redhat.devtools.lsp4ij.internal.editor.EditorFeatureManager;
 import com.redhat.devtools.lsp4ij.internal.editor.EditorFeatureType;
 import org.eclipse.lsp4j.*;
 import org.eclipse.lsp4j.jsonrpc.messages.Either;
+import org.eclipse.lsp4j.services.LanguageServer;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.TestOnly;
@@ -164,11 +165,18 @@ public class LSPLazyCodeActions implements LSPLazyCodeActionProvider {
         // Each request keeps its own cancellation: the field can hold a newer one by the time the server is ready.
         CancellationSupport requestCancellation = new CancellationSupport();
         cancellationSupport = requestCancellation;
-        return languageServer
-                        .getInitializedServer()
+        // The language server of its current start, without starting it again as getInitializedServer() would. Once it
+        // has stopped, as for idleness when a moved file left it, the diagnostic is one of an ended start, whose quick
+        // fixes the editor shows until it applies the diagnostics of the file again: a start for them would have no
+        // document of the file, and nothing would stop it again
+        CompletableFuture<LanguageServer> startedServer = languageServer.getServerWrapper().getStartedServer();
+        if (startedServer == null) {
+            return CompletableFuture.completedFuture(Collections.emptyList());
+        }
+        return startedServer
                         .thenCompose(ls -> {
                             if (ls == null) {
-                                // The language server cannot start, as one that is disposed: there are no code actions.
+                                // The language server stopped meanwhile, or is disposed: there are no code actions.
                                 return CompletableFuture.completedFuture(Collections.<CodeActionData>emptyList());
                             }
                             if (requestCancellation.isCanceled()) {

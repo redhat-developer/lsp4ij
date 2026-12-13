@@ -165,7 +165,7 @@ public class DAPStackFrame extends XStackFrame {
             var file = DAPFileRegistry.getInstance().getOrCreateDAPFile(client.getConfigName(), sourceReference,
                     getValidSourceName(source), client.getProject());
             if (!file.isLoadedSource(client, sourceReference)) {
-                return new DAPSourceReferencePosition(file, sourceReference, line, client);
+                return DAPSourceReferencePosition.ofStackFrame(file, sourceReference, line, client);
             }
             return XDebuggerUtil.getInstance().createPosition(file, line);
         }

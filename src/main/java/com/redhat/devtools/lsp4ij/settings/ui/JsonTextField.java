@@ -13,6 +13,7 @@ package com.redhat.devtools.lsp4ij.settings.ui;
 import com.intellij.lang.Language;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.editor.Document;
+import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.editor.SpellCheckingEditorCustomizationProvider;
 import com.intellij.openapi.editor.event.DocumentEvent;
 import com.intellij.openapi.editor.event.DocumentListener;
@@ -23,6 +24,7 @@ import com.intellij.ui.*;
 import com.intellij.util.PsiErrorElementUtil;
 import com.intellij.util.containers.ContainerUtil;
 import com.redhat.devtools.lsp4ij.LSPIJUtils;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
@@ -114,8 +116,44 @@ public class JsonTextField extends JPanel {
         editorTextField.setCaretPosition(position);
     }
 
+    /**
+     * Makes the field read only, or editable again.
+     *
+     * @param viewer true to show the text read only.
+     */
+    public void setViewer(boolean viewer) {
+        editorTextField.setViewer(viewer);
+    }
+
+    public boolean isViewer() {
+        return editorTextField.isViewer();
+    }
+
     public JComponent getComponent() {
         return editorTextField.getComponent();
+    }
+
+    /**
+     * Returns the editor of this field, which it creates once it is shown, and anew when it is made read only or
+     * editable again.
+     *
+     * @return the editor, or null while the field isn't shown.
+     */
+    @ApiStatus.Internal
+    public @Nullable Editor getEditor() {
+        return editorTextField.getEditor();
+    }
+
+    /**
+     * Adds a customization of the editors which this field creates after the call: the one which it creates once it is
+     * shown, and a new one when it is made read only or editable again. An editor which it created before isn't
+     * customized.
+     *
+     * @param provider the customization.
+     */
+    @ApiStatus.Internal
+    public void addSettingsProvider(@NotNull EditorSettingsProvider provider) {
+        editorTextField.addSettingsProvider(provider);
     }
 
     public boolean hasErrors() {

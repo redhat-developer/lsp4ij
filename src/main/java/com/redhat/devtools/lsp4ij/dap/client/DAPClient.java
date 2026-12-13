@@ -56,6 +56,7 @@ import org.eclipse.lsp4j.debug.services.IDebugProtocolServer;
 import org.eclipse.lsp4j.jsonrpc.Launcher;
 import org.eclipse.lsp4j.jsonrpc.MessageConsumer;
 import org.eclipse.lsp4j.jsonrpc.RemoteEndpoint;
+import org.eclipse.lsp4j.jsonrpc.ResponseErrorException;
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseError;
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseMessage;
 
@@ -92,6 +93,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.IntConsumer;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
@@ -188,6 +190,8 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
     // dispose() runs once: the end of the connection, which it causes, may dispose the client too
     private final AtomicBoolean disposed = new AtomicBoolean();
     private boolean sentTerminateRequest;
+    // The end of the session with 'terminate' or 'disconnect', once terminate() started it
+    private volatile DAPClientTermination termination;
     // Whether the loaded sources and modules were asked for. They are asked for at the first stop, and then follow the
     // 'loadedSource' and 'module' events: asking at each stop would get all of them again at each step.
     private final AtomicBoolean loadedSourcesAndModulesAsked = new AtomicBoolean();
@@ -222,6 +226,10 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
     // The answers to the 'source' requests of the loads of source references which are in flight, by source reference:
     // a load which starts before the one which asked has stored its answer gets that answer, without asking again
     private final Map<Integer, CompletableFuture<SourceResponse>> sourceLoads = new ConcurrentHashMap<>();
+    // Runs as a load of a source reference starts, before it asks the debug adapter or gets the answer of a load in
+    // flight: a test holds a load there
+    private volatile @NotNull IntConsumer sourceLoadStarting = sourceReference -> {
+    };
 
     public DAPClient(@NotNull DAPDebugProcess debugProcess,
                      @NotNull Map<String, Object> dapParameters,
@@ -531,20 +539,35 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
      * reference which run at once ask once: a load which starts before the one which asked has stored its answer, as
      * when the session and the Frames view ask for the position of a frame at the same time, or two frames of the
      * source do, gets that answer. A load which starts once it is stored, or once the request failed, asks again, as
-     * the debug adapter may give another text.
+     * the debug adapter may give another text, unless the given supplier says, as the load starts, that the answer of
+     * an earlier load is stored, and still is. A load ends once its answer is stored: a load which starts after the end
+     * of another finds its answer stored, as when the session and the editor ask for the position of a stack frame at
+     * the same time, and the load of one of them starts once the one of the other has ended, although it found that
+     * the text wasn't stored before it started.
      *
      * @param sourceReference the source reference.
+     * @param isStored        returns whether the answer of an earlier load is stored, and still is: it's asked as the
+     *                        load starts, at once with the end of the loads of the source reference.
      * @param store           stores the answer of the debug adapter, and returns the future of the store.
      * @param <T>             the type of the result of the store.
-     * @return the future of the store of the answer.
+     * @return the future of the store of the answer, or null if the answer of an earlier load is stored, and the load
+     * didn't ask for it.
      */
-    public <T> @NotNull CompletableFuture<T> loadSource(int sourceReference,
-                                                        @NotNull Function<SourceResponse, CompletableFuture<T>> store) {
+    public <T> @Nullable CompletableFuture<T> loadSource(int sourceReference,
+                                                         @NotNull BooleanSupplier isStored,
+                                                         @NotNull Function<SourceResponse, CompletableFuture<T>> store) {
+        sourceLoadStarting.accept(sourceReference);
         var answer = new CompletableFuture<SourceResponse>();
-        var inFlight = sourceLoads.putIfAbsent(sourceReference, answer);
-        if (inFlight != null) {
+        // The load in flight, whose answer this one gets, this one, which asks, or none, when the answer is stored.
+        // Decided at once with the end of a load, which removes it once its answer is stored.
+        var load = sourceLoads.compute(sourceReference, (reference, inFlight) ->
+                inFlight != null ? inFlight : isStored.getAsBoolean() ? null : answer);
+        if (load == null) {
+            return null;
+        }
+        if (load != answer) {
             // Not on the thread of the caller, as the EDT asking for the position of a frame, when the answer is there
-            return inFlight.thenComposeAsync(store, AppExecutorUtil.getAppExecutorService());
+            return load.thenComposeAsync(store, AppExecutorUtil.getAppExecutorService());
         }
         var args = new SourceArguments();
         args.setSourceReference(sourceReference);
@@ -568,6 +591,17 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
         return request.thenCompose(store)
                 .whenComplete((stored, error) -> sourceLoads.remove(sourceReference, answer))
                 .copy();
+    }
+
+    /**
+     * Sets what runs as a load of a source reference starts ({@link #loadSource}), before it asks the debug adapter or
+     * gets the answer of a load in flight, so that a test can hold a load there.
+     *
+     * @param sourceLoadStarting runs with the source reference of the load.
+     */
+    @TestOnly
+    void setSourceLoadStarting(@NotNull IntConsumer sourceLoadStarting) {
+        this.sourceLoadStarting = sourceLoadStarting;
     }
 
 
@@ -1484,6 +1518,15 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
             // DAP: the debug adapter asks to restart the session, with this value as '__restart' of 'launch' or
             // 'attach' (#2108)
             debugProcess.runAgain(restart);
+        } else if (parentClient != null && !isRestart(restart) && !hasLiveSession()) {
+            // As VS Code answers the 'terminated' event of any session, with 'disconnect' and terminateDebuggee false,
+            // a child session started with 'startDebugging' ends now, rather than only once its root is disposed: a
+            // debug adapter may answer the 'disconnect' of the root only once its child sessions are disconnected, as
+            // vscode-js-debug does for an attach to Node. Not while a session below it is alive, which disposing this
+            // client would cut off. The root gets 'disconnect' as the debug process stops. Sent from a pooled thread, not
+            // from the one which reads this connection: LSP4J writes a request on the thread which sends it, and a write
+            // which blocks there would stop the reading of the connection as well.
+            AppExecutorUtil.getAppExecutorService().execute(this::terminateAsync);
         }
     }
 
@@ -1574,8 +1617,17 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
             }
             if (isEnding()) {
                 // terminate() disposes the client once the DAP server answers 'terminate' or 'disconnect', or after
-                // END_ANSWER_TIMEOUT_MILLIS: the debug adapter exited or crashed meanwhile, so no answer will come
-                dispose();
+                // END_ANSWER_TIMEOUT_MILLIS: the debug adapter exited or crashed meanwhile, so no answer will come,
+                // as LSP4J doesn't complete a pending request when its stream closes. The closed connection is the
+                // expected end: the termination completes now, rather than failing after the timeout. Unless the
+                // client's own dispose() closed it, as the termination does before it completes. Nor once the answer
+                // came, a refusal included, or while the request is still being sent: see DAPClientTermination.
+                var pending = termination;
+                if (pending != null) {
+                    pending.connectionClosed(disposed.get());
+                } else {
+                    dispose();
+                }
                 return;
             }
             if (terminatedReceived) {
@@ -1667,67 +1719,77 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
      * from the debuggee but will allow it to continue."
      * <p>
      * Unlike the guidelines, the client is disposed once the debug adapter answers the request, answers it with an
-     * error, or hasn't answered it after {@code END_ANSWER_TIMEOUT_MILLIS}.
+     * error, closes its connection, or hasn't answered it after {@code END_ANSWER_TIMEOUT_MILLIS}.
      */
     public void terminate() {
+        terminateAsync();
+    }
+
+    /**
+     * Ends the session as {@link #terminate()} does, and returns its completion, which every call shares: it completes
+     * once the debug adapter answered 'terminate' or 'disconnect', or the connection closed, and the client is
+     * disposed. It completes exceptionally if the debug adapter answered with an error or not in time over an open
+     * connection, or if the dispose failed.
+     *
+     * @return the completion of the end of the session.
+     */
+    @ApiStatus.Internal
+    public synchronized @NotNull CompletableFuture<Void> terminateAsync() {
+        if (termination != null) {
+            return termination.completion();
+        }
+        var end = new DAPClientTermination(this::dispose);
+        termination = end;
         ending = true;
         IDebugProtocolServer server = getDebugProtocolServer();
         if (server == null || isConnectionClosed()) {
-            // Not connected yet, or a closed connection, which would never answer: disposed at once
-            dispose();
-            return;
+            end.finish(null);
+            return end.completion();
         }
 
+        // A debug adapter which sent 'terminated' still gets 'disconnect', as VS Code sends it, so that it ends the
+        // session and cleans up, as a DAP server which goes on running for the next attach does. Not 'terminate', and
+        // with terminateDebuggee false: 'terminated' ends the debug session, which doesn't mean that the debuggee
+        // exited, and without the field the debug adapter decides, which for a launch mostly ends the debuggee
         boolean shouldSendTerminateRequest = !sentTerminateRequest
+                && !terminatedReceived
                 && isSupportsTerminateRequest()
                 && debugMode == DebugMode.LAUNCH;
         CompletableFuture<?> answer;
-        if (shouldSendTerminateRequest) {
-            sentTerminateRequest = true;
-            answer = server.terminate(new TerminateArguments());
-        } else {
-            final var arguments = new DisconnectArguments();
-            // Here we don't set terminateDebuggee to true otherwise, the debuggee (ex: debugpy) is terminated.
-            // According to the 'setTerminateDebuggee' specification:
-            /**
-             * Indicates whether the debuggee should be terminated when the debugger is
-             * disconnected.
-             * If unspecified, the debug adapter is free to do whatever it thinks is best.
-             * The attribute is only honored by a debug adapter if the corresponding
-             * capability `supportTerminateDebuggee` is true.
-             */
-            // terminateDebuggee?: boolean;
-            // arguments.setTerminateDebuggee(true);
-            // TODO: manage this 'terminateDebuggee' with an UI settings
-            // to provide the capability to terminate the debuggee when user click on stop button.
-            answer = server.disconnect(arguments);
+        end.requestSending();
+        try {
+            if (shouldSendTerminateRequest) {
+                sentTerminateRequest = true;
+                answer = server.terminate(new TerminateArguments());
+            } else {
+                // Preserve attach ownership: do not ask the adapter to terminate the attached program.
+                var arguments = new DisconnectArguments();
+                if (terminatedReceived) {
+                    // As VS Code sends it after 'terminated'
+                    arguments.setTerminateDebuggee(false);
+                }
+                answer = server.disconnect(arguments);
+            }
+        } catch (RuntimeException e) {
+            end.requestFailed(e);
+            return end.completion();
         }
         String request = shouldSendTerminateRequest ? "terminate" : "disconnect";
-        // Disposed once the debug adapter answers, answers with an error, or doesn't answer in time: otherwise the
-        // client would wait for its connection to close, which a debug adapter that goes on running never closes
-        // (#2509). On the application pool, as the common pool may have no thread free for it
+        end.requestSent(answer);
         answer.orTimeout(END_ANSWER_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
                 .whenCompleteAsync((result, error) -> {
-                    // Once the connection closed, the end is the expected one, and endWhenTheConnectionCloses has
-                    // disposed the client already
-                    if (error != null && !isConnectionClosed()) {
-                        Throwable cause = error instanceof CompletionException && error.getCause() != null
-                                ? error.getCause()
-                                : error;
-                        if (cause instanceof TimeoutException) {
-                            LOGGER.warn("The debug adapter of '{}' didn't answer '{}' within {} ms: its client ends all the same",
-                                    getConfigName(), request, END_ANSWER_TIMEOUT_MILLIS);
-                        } else {
-                            LOGGER.warn("The debug adapter of '{}' answered '{}' with an error: its client ends all the same",
-                                    getConfigName(), request, cause);
-                        }
+                    // Once the connection closed, a missing answer is the expected end, not a failure (#2509), unlike a
+                    // refusal, which may come just before the connection closes. Nor is a missing answer of a debug
+                    // adapter which hasn't answered 'initialize' a failure: its session never started.
+                    boolean refused = error != null && getCause(error) instanceof ResponseErrorException;
+                    boolean failed = error != null && hasAnsweredInitialize() && (refused || !isConnectionClosed());
+                    if (failed) {
+                        LOGGER.warn("The debug adapter of '{}' did not complete '{}': {}",
+                                getConfigName(), request, error.toString());
                     }
-                    try {
-                        dispose();
-                    } catch (RuntimeException e) {
-                        LOGGER.warn("Cannot dispose the DAP client of '{}'", getConfigName(), e);
-                    }
+                    end.finish(failed ? error : null);
                 }, AppExecutorUtil.getAppExecutorService());
+        return end.completion();
     }
 
     /**

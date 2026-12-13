@@ -22,6 +22,8 @@ import com.redhat.devtools.lsp4ij.server.definition.ServerFileNamePatternMapping
 import com.redhat.devtools.lsp4ij.server.definition.ServerFileTypeMapping;
 import com.redhat.devtools.lsp4ij.server.definition.ServerLanguageMapping;
 import com.redhat.devtools.lsp4ij.server.definition.ServerMapping;
+import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -186,6 +188,18 @@ public abstract class DebugAdapterServerDefinition implements DebuggableFile {
      * @return a list of {@link ServerMapping} instances
      */
     protected abstract List<ServerMapping> getServerMappings();
+
+    /**
+     * Returns the server mappings of this debug adapter as the Mappings tab of its settings shows them, as for a debug
+     * adapter that a plugin brings, whose tab is read only.
+     *
+     * @return the mappings, as settings.
+     */
+    @ApiStatus.Internal
+    public @NotNull List<ServerMappingSettings> getMappingSettings() {
+        List<ServerMapping> mappings = getServerMappings();
+        return mappings != null ? ServerMappingSettings.toServerMappingSettings(mappings) : List.of();
+    }
 
     public @Nullable ServerInstaller getServerInstaller() {
         if (serverInstallerCreated) {

@@ -511,8 +511,10 @@ public class CancelRequestAfterShutdownTest extends UsefulTestCase {
          */
         @NotNull
         List<String> readFromShutdown() {
-            int shutdown = read.indexOf("shutdown");
-            return shutdown < 0 ? List.of() : List.copyOf(read.subList(shutdown, read.size()));
+            // A snapshot first: a sub-list of the record itself is a view, which a message read meanwhile invalidates
+            var messages = List.copyOf(read);
+            int shutdown = messages.indexOf("shutdown");
+            return shutdown < 0 ? List.of() : messages.subList(shutdown, messages.size());
         }
 
         private static @NotNull String methodOf(@NotNull Message message) {

@@ -33,18 +33,23 @@ You should see some instructions how to start lldb-dap server.
 
    ![DAP Configuration Type](../images/DAP_config_type.png)
 
-4. In the `Server` tab, click on `create a new server`:
+4. Next to `Debug adapter`, click on `New…`, which creates a debug adapter in
+   `Settings | Build, Execution, Deployment | Debugger | Debug Adapter Protocol`. You can also create it there, with
+   `+`, and then choose it in `Debug adapter`.
 
-   ![Create a new server](../images/DAP_server_create_link.png)
+   ![Create a new debug adapter](../images/DAP_run_configuration_new.png)
 
 5. It opens a new dialog to create DAP server: click `Choose template...` and select the `Swift lldb-dap` template:
+
    ![Select Template](../images/swift-lldb/select_template.png)
 
-6. After clicking on `OK` button, it will select the new server and pre-fill configurations:
+6. After clicking on `OK` button, the run configuration uses the new debug adapter:
 
-![Select New server](../images/swift-lldb/select_new_server.png)
+   ![Select New server](../images/swift-lldb/select_new_server.png)
 
-This will automatically populate:
+The template fills the settings of the debug adapter, which `Edit…` opens, in its `Server` tab:
+
+![Server tab](../images/swift-lldb/server_tab.png)
 
 * the server `name`
 * the `command` which starts the DAP server which should look like this:
@@ -60,20 +65,20 @@ with the following command:
 lldb-dap -p ${port}
 ```
 
-5. Enable DAP server traces
+7. Enable DAP server traces
 
 If you wish to show DAP request/response traces when you will debug:
 
 ![Show DAP traces](../images/swift-lldb/traces_in_console.png)
 
-you need to select `Trace` with `verbose`.
+you need to select `Trace` with `verbose` in the run configuration.
 
 ![Set verbose traces](../images/swift-lldb/set_traces.png)
 
 ## Configure file mappings
 
-To allows settings breakpoints to Swift files, you need configure mappings in the `Mappings` tab.
-As you have selected `Swift lldb-dap` server, it will automatically populate the file mappings like this:
+To allows settings breakpoints to Swift files, the debug adapter needs mappings, in its `Mappings` tab in the settings.
+As you have created it from the `Swift lldb-dap` template, the template has filled the file mappings like this:
 
 ![File mappings](../images/swift-lldb/file_mappings_tab.png)
 
@@ -89,15 +94,16 @@ This command should generate an executable according your swift project settings
 
 ![File mappings](../images/swift-lldb/swift_executable.png)
 
-1. Fill in the `Configuration` tab:
+1. Fill in the run configuration:
 
-- the `working directory`, or leave it empty: the debug adapter then runs in the directory of the file
-- the path to the executable file.
+- the `Working directory`, or leave it empty: the debug adapter then runs in the directory of the file
+- the path to the executable file in `File`.
 
-![DAP Configuration/Configuration](../images/swift-lldb/configuration_tab.png)
+![DAP run configuration](../images/swift-lldb/run_configuration.png)
 
-2. Select `Launch` as `Debug mode`.
-3. The DAP parameters of the launch should look like this:
+2. Select `Launch` as `Debug Mode`.
+3. The run configuration uses the `Launch Swift executable` configuration of the debug adapter, whose DAP parameters it
+   shows read only, with `${file}` and `${workspaceFolder}` filled in. They are:
 
 ```json
 {

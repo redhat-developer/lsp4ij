@@ -333,7 +333,7 @@ public class SemanticTokensAnswersTest extends LSPCodeInsightFixtureTestCase {
      * highlights it, and returns its semantic highlights, as {@link #semanticHighlights()} does.
      */
     private List<String> rehighlight() {
-        DaemonCodeAnalyzer.getInstance(myFixture.getProject()).restart(myFixture.getFile());
+        DaemonCodeAnalyzer.getInstance(myFixture.getProject()).restart(myFixture.getFile(), "test: highlight again");
         return semanticHighlights();
     }
 

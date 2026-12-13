@@ -43,20 +43,26 @@ if __name__ == "__main__":
 
    ![DAP Configuration Type](../images/DAP_config_type.png)
 
-5. In the `Server` tab, click on `create a new server`:
+5. Next to `Debug adapter`, click on `New…`, which creates a debug adapter in
+   `Settings | Build, Execution, Deployment | Debugger | Debug Adapter Protocol`. You can also create it there, with
+   `+`, and then choose it in `Debug adapter`.
 
-   ![Create a new server](../images/DAP_server_create_link.png)
+   ![Create a new debug adapter](../images/DAP_run_configuration_new.png)
 
 6. It opens a new dialog to create DAP server: click `Choose template...` and select the `Python - Debugpy` template:
+
    ![Select Template](../images/python-debugpy/select_template.png)
 
-7. After clicking on `OK` button, it will select the new server and pre-fill configurations:
+7. After clicking on `OK` button, the run configuration uses the new debug adapter:
 
- ![Select New server](../images/python-debugpy/select_new_server.png)
+   ![Select New server](../images/python-debugpy/select_new_server.png)
 
-The command, `python3 -m debugpy.adapter` (`python -m debugpy.adapter` on Windows), starts the DAP server of Debugpy for
+The template fills the settings of the debug adapter, which `Edit…` opens. The command, in its `Server` tab,
+`python3 -m debugpy.adapter` (`python -m debugpy.adapter` on Windows), starts the DAP server of Debugpy for
 the [launch configuration](#launch-the-python-file). The [attach configuration](#configure-the-python-file-to-rundebug-with-attach)
 doesn't use it: it connects to a program which Debugpy already runs.
+
+![Server tab](../images/python-debugpy/server_tab.png)
 
 8. Enable DAP server traces
 
@@ -64,20 +70,21 @@ If you wish to show DAP request/response traces when you will debug:
 
 ![Show DAP traces](../images/python-debugpy/traces_in_console.png)
 
-you need to select `Trace` with `verbose`.
+you need to select `Trace` with `verbose` in the run configuration.
 
 ![Set verbose traces](../images/python-debugpy/set_traces.png)
 
 ## Configure file mappings
 
-To set breakpoints in Python files and debug them from the editor, you need to configure mappings in the `Mappings` tab.
-As you have selected `Python - Debugpy` server, it will automatically populate the file mappings like this:
+To set breakpoints in Python files and debug them from the editor, the debug adapter needs mappings, in its `Mappings`
+tab in the settings. As you have created it from the `Python - Debugpy` template, the template has filled the file
+mappings like this:
 
 ![File mappings](../images/python-debugpy/file_mappings.png)
 
 ## Launch the Python file
 
-To start the Python file from the debug session, select `Launch` in the `Configuration` tab, and the `Launch Python file`
+To start the Python file from the debug session, select `Launch` in the run configuration, and the `Launch Python file`
 configuration:
 
 ```json
@@ -92,18 +99,20 @@ configuration:
 }
 ```
 
-The DAP server, started with the command, runs the `File` of the `Configuration` tab with the Python that runs Debugpy,
+The DAP server, started with the command, runs the `File` of the run configuration with the Python that runs Debugpy,
 and its output goes to the console of the debug session. To run it with another Python, as the one of a virtual
-environment, set its path as the `python` of the configuration, or start the command with it.
+environment, click `Edit DAP parameters` and set its path as the `python` of the DAP parameters, or start the command
+of the debug adapter with it.
 
 ## Configure the Python file to run/debug with attach
 
-As you have selected `Python - Debugpy` server, it will automatically populate the `Attach` configuration like this:
+The `Python - Debugpy` debug adapter has an `Attach` configuration, which the run configuration uses in the `Attach`
+debug mode:
 
-![DAP Configuration/Configuration](../images/python-debugpy/configuration_tab.png)
+![DAP run configuration](../images/python-debugpy/run_configuration.png)
 
-1. `Attach` as `Debug mode` should be selected. 
-2. The DAP parameters of the launch should look like this:
+1. Select `Attach` as `Debug Mode`.
+2. The DAP parameters of the attach, which the run configuration shows read only, are:
 
 ```json
 {
@@ -118,12 +127,14 @@ As you have selected `Python - Debugpy` server, it will automatically populate t
 }
 ```
 
-`Address input` is pre-filled with `$connect.host` and `Port input` is pre-filled with `$connect.port` which means that JSON configuration is used
-to retrieve the address and the port. You can see on the right of the inputs the real value of the address and port:
+The `Address` and the `Port` are empty: the run configuration uses those of the debug adapter, `$connect.host` and
+`$connect.port`, which the empty fields show in grey, and which mean that the `connect.host` and the `connect.port` of
+the DAP parameters are the address and the port. You can see on the right of the fields their values:
 
 ![Attach fields preview](../images/python-debugpy/attach_fields_preview.png)
 
-If you don't want to use JSON configuration, you can fill directly the real value:
+If you don't want to use the DAP parameters, type the address and the port in the fields: the run configuration then has
+its own ones:
 
 ![Attach fields forced](../images/python-debugpy/attach_fields_forced.png)
 
@@ -157,9 +168,8 @@ This will make the script wait for a debugger to attach.
 
 ## Debugging
 
-Before starting the configuration, check that your address and port are correct:
-
-![Start program and attach](../images/python-debugpy/start_program_and_attach.png)
+Before starting the configuration, check that the address and the port which the run configuration shows next to
+`Address` and `Port`, `127.0.0.1` and `5678`, are those where the command above listens.
 
 You can start the run configuration in either Run or Debug mode. Once started, you should see DAP traces in the console:
 

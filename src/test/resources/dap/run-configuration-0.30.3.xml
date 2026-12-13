@@ -1,0 +1,47 @@
+<!--
+  A DAP run configuration as LSP4IJ 0.30.3 stored it in the workspace: created from a file of a user-defined debug
+  adapter, which copied the debug adapter into the run configuration, and then saved in the run configuration editor,
+  which copied its environment variables, URL and trace too.
+-->
+<configuration name="index.js" type="DAPConfiguration" factoryName="DAPConfiguration">
+  <option name="attachAddress" value="localhost" />
+  <option name="attachConfiguration" value="{&#10;  &quot;type&quot;: &quot;pwa-node&quot;,&#10;  &quot;name&quot;: &quot;Attach to Node.js&quot;,&#10;  &quot;request&quot;: &quot;attach&quot;,&#10;  &quot;port&quot;: 9229&#10;}" />
+  <option name="attachConfigurationId" value="attach_js" />
+  <option name="attachPort" value="$port" />
+  <option name="command" value="node $USER_HOME$/.lsp4ij/dap/js-debug/src/dapDebugServer.js ${port} 127.0.0.1" />
+  <option name="debugServerReadyPattern" value="Debug server listening at (.*):([0-9]+)" />
+  <option name="debugServerWaitStrategy" value="TRACE" />
+  <option name="file" value="$PROJECT_DIR$/src/index.js" />
+  <option name="installerConfiguration" value="{&#10;  &quot;name&quot;: &quot;VSCode JS Debug&quot;,&#10;  &quot;check&quot;: {&quot;exec&quot;: {&quot;name&quot;: &quot;Check node&quot;, &quot;command&quot;: &quot;node --version&quot;}}&#10;}" />
+  <option name="launchConfiguration" value="{&#10;  &quot;type&quot;: &quot;pwa-node&quot;,&#10;  &quot;name&quot;: &quot;Launch JavaScript file&quot;,&#10;  &quot;request&quot;: &quot;launch&quot;,&#10;  &quot;program&quot;: &quot;${file}&quot;,&#10;  &quot;cwd&quot;: &quot;${workspaceFolder}&quot;&#10;}" />
+  <option name="launchConfigurationId" value="launch_js" />
+  <option name="serverId" value="5c1e2bd2-6f5e-4bb4-9e83-0b1e1d6d6a10" />
+  <option name="serverMappings">
+    <list>
+      <ServerMappingSettings language="JavaScript" />
+      <ServerMappingSettings languageId="javascript">
+        <fileType>
+          <FileTypeSettings name="JavaScript" />
+        </fileType>
+      </ServerMappingSettings>
+      <ServerMappingSettings>
+        <fileType>
+          <FileTypeSettings>
+            <option name="patterns">
+              <option value="*.js" />
+              <option value="*.mjs" />
+            </option>
+          </FileTypeSettings>
+        </fileType>
+      </ServerMappingSettings>
+    </list>
+  </option>
+  <option name="serverName" value="VSCode JS Debug" />
+  <option name="serverTrace" value="verbose" />
+  <option name="serverUrl" value="https://github.com/microsoft/vscode-js-debug" />
+  <option name="workingDirectory" value="$PROJECT_DIR$" />
+  <envs>
+    <env name="NODE_OPTIONS" value="--max-old-space-size=4096" />
+  </envs>
+  <method v="2" />
+</configuration>

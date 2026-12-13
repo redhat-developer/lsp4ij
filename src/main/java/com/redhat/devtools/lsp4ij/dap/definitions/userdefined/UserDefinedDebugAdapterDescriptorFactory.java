@@ -15,18 +15,15 @@ import com.intellij.execution.configurations.RunConfigurationOptions;
 import com.intellij.execution.runners.ExecutionEnvironment;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vfs.VirtualFile;
-import com.redhat.devtools.lsp4ij.dap.DebugServerWaitStrategy;
 import com.redhat.devtools.lsp4ij.dap.LaunchConfiguration;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfiguration;
 import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptor;
 import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptorFactory;
 import com.redhat.devtools.lsp4ij.installation.ServerInstaller;
-import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
-import java.util.stream.Stream;
 
 import static com.redhat.devtools.lsp4ij.dap.LaunchConfiguration.findAttachConfiguration;
 import static com.redhat.devtools.lsp4ij.dap.LaunchConfiguration.findLaunchConfiguration;
@@ -47,44 +44,18 @@ public class UserDefinedDebugAdapterDescriptorFactory extends DebugAdapterDescri
                                         @NotNull Project project) {
         if (super.prepareConfiguration(configuration, file, project)) {
             if (configuration instanceof DAPRunConfiguration dapConfiguration) {
-                // Configuration: the first launch and attach configurations of the debug adapter, as a run configuration
-                // created in the dialog has them, and the defaults for a mode it has none for (#2482)
+                // The run configuration refers to the first launch and attach configurations of the debug adapter, as
+                // one created in the dialog does, and to the defaults for a mode it has none for (#2482). It copies
+                // nothing else: it uses the debug adapter as it is when it runs (#2556)
                 var launchConfiguration = orDefault(findLaunchConfiguration(getLaunchConfigurations()),
                         findLaunchConfiguration(DEFAULT_LAUNCH_CONFIGURATIONS));
                 dapConfiguration.setLaunchConfigurationId(launchConfiguration != null ? launchConfiguration.getId() : "");
-                dapConfiguration.setLaunchConfiguration(launchConfiguration != null ? launchConfiguration.getContent() : "");
                 var attachConfiguration = orDefault(findAttachConfiguration(getLaunchConfigurations()),
                         findAttachConfiguration(DEFAULT_LAUNCH_CONFIGURATIONS));
                 dapConfiguration.setAttachConfigurationId(attachConfiguration != null ? attachConfiguration.getId() : "");
-                dapConfiguration.setAttachConfiguration(attachConfiguration != null ? attachConfiguration.getContent() : "");
-
-                var serverDefinition = getServerDefinition();
-                // Mappings
-                dapConfiguration.setServerMappings(Stream.concat(serverDefinition.getLanguageMappings().stream(),
-                                serverDefinition.getFileTypeMappings().stream())
-                        .toList());
-
-                // Server
-                dapConfiguration.setCommand(serverDefinition.getCommandLine());
-                DebugServerWaitStrategy debugServerWaitStrategy = DebugServerWaitStrategy.TIMEOUT;
-                int connectTimeout = serverDefinition.getConnectTimeout();
-                if (connectTimeout > 0) {
-                    dapConfiguration.setConnectTimeout(connectTimeout);
-                } else {
-                    String trackTrace = serverDefinition.getDebugServerReadyPattern();
-                    if (StringUtils.isNotBlank(trackTrace)) {
-                        debugServerWaitStrategy = DebugServerWaitStrategy.TRACE;
-                        dapConfiguration.setDebugServerReadyPattern(trackTrace);
-                    }
-                }
-                dapConfiguration.setDebugServerWaitStrategy(debugServerWaitStrategy);
-                dapConfiguration.setAttachAddress(serverDefinition.getAttachAddress());
-                dapConfiguration.setAttachPort(serverDefinition.getAttachPort());
-                dapConfiguration.setAttachStartServer(serverDefinition.isAttachStartServer());
-
-                // Installer, which the "Installer" tab of its debug sessions shows, as a run configuration created in
-                // the dialog has it
-                dapConfiguration.setInstallerConfiguration(serverDefinition.getInstallerConfiguration());
+                // A setting of the run configuration, which the debug adapter only gives it a value for, until the debug
+                // adapter has a transport (#2563)
+                dapConfiguration.setAttachStartServer(getServerDefinition().isAttachStartServer());
             }
             return true;
         }

@@ -13,15 +13,16 @@ package com.redhat.devtools.lsp4ij.dap.settings.ui;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.UIUtil;
+import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import org.jetbrains.annotations.NotNull;
 
 import javax.swing.*;
 import java.util.List;
 
 /**
- * The previews next to the address and the port of the Attach tab resolve their references to the parameters of the
- * JSON of the tab, and show them as unresolved while the JSON is invalid, as while a property is typed, instead of
- * logging an error at each typed character (#2420).
+ * The previews next to the address and the port of the Attach debug mode resolve their references to the parameters of
+ * its JSON, and show them as unresolved while the JSON is invalid, as while a property is typed, instead of logging an
+ * error at each typed character (#2420).
  */
 public class AttachPreviewTest extends BasePlatformTestCase {
 
@@ -59,12 +60,30 @@ public class AttachPreviewTest extends BasePlatformTestCase {
         assertEquals(List.of("?", "?"), previews());
     }
 
-    public void testAnAddressAndAPortWithoutReferencesAreShownWhateverTheJson() {
+    public void testAnAddressAndAPortWithoutReferencesShowNothingBesideThem() {
         panel.setAttachConfiguration("{\"host\": ");
         panel.setAttachAddress("localhost");
         panel.setAttachPort("4711");
 
-        assertEquals(List.of("localhost", "4711"), previews());
+        // The value itself would only be repeated beside the field (#2560)
+        assertEquals(List.of("", ""), previews());
+    }
+
+    public void testReferencesInBracesAreResolvedToo() {
+        panel.setAttachConfiguration(JSON);
+        panel.setAttachAddress("${host}");
+        panel.setAttachPort("${port}");
+
+        assertEquals(List.of("127.0.0.1", "12345"), previews());
+    }
+
+    public void testTheFieldsSayWhatTheyTake() {
+        var fields = UIUtil.findComponentsOfType(component, AttachFieldAndPreviewLabel.class).stream()
+                .map(preview -> UIUtil.findComponentsOfType(preview, JTextField.class).get(0).getToolTipText())
+                .toList();
+
+        assertEquals(List.of(DAPBundle.message("dap.settings.editor.configuration.attach.address.tooltip"),
+                DAPBundle.message("dap.settings.editor.configuration.attach.port.tooltip")), fields);
     }
 
     public void testAJsonWhichIsNotAnObjectLeavesTheReferencesUnresolved() {

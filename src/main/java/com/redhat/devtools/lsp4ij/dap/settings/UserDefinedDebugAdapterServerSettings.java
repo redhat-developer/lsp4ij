@@ -17,6 +17,7 @@ import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.components.PersistentStateComponent;
 import com.intellij.openapi.components.State;
 import com.intellij.openapi.components.Storage;
+import com.intellij.openapi.diagnostic.ControlFlowException;
 import com.intellij.util.containers.ContainerUtil;
 import com.intellij.util.xmlb.annotations.Tag;
 import com.intellij.util.xmlb.annotations.XCollection;
@@ -24,10 +25,14 @@ import com.redhat.devtools.lsp4ij.dap.LaunchConfiguration;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import org.eclipse.lsp4j.debug.ExceptionBreakpointsFilter;
 import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.*;
+import java.util.stream.Collectors;
 
 /**
  * User defined debug adapter server settings.
@@ -37,6 +42,8 @@ import java.util.*;
         storages = @Storage("DebugAdapterServerSettings.xml")
 )
 public class UserDefinedDebugAdapterServerSettings implements PersistentStateComponent<UserDefinedDebugAdapterServerSettings.MyState> {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(UserDefinedDebugAdapterServerSettings.class);
 
     private final List<Runnable> myChangeHandlers = ContainerUtil.createConcurrentList();
     private volatile MyState myState = new MyState();
@@ -131,11 +138,20 @@ public class UserDefinedDebugAdapterServerSettings implements PersistentStateCom
     }
 
     /**
-     * Notifies all registered change handlers when the state changed
+     * Notifies all registered change handlers when the state changed. A handler which fails is logged, and doesn't keep
+     * the others, or the caller which changed the settings, from going on: the settings are changed already, as a
+     * debug adapter which {@code DebugAdapterManager} adds, which its listeners must then be told about.
      */
     private void fireStateChanged() {
         for (Runnable handler : myChangeHandlers) {
-            handler.run();
+            try {
+                handler.run();
+            } catch (RuntimeException e) {
+                if (e instanceof ControlFlowException) {
+                    throw e;
+                }
+                LOGGER.error("Error while notifying a change of the debug adapter server settings", e);
+            }
         }
     }
 
@@ -162,6 +178,8 @@ public class UserDefinedDebugAdapterServerSettings implements PersistentStateCom
         private boolean attachStartServer;
 
         private String installerConfiguration;
+
+        private String templateId;
 
         public String getServerId() {
             return debugAdapterServerId;
@@ -295,6 +313,20 @@ public class UserDefinedDebugAdapterServerSettings implements PersistentStateCom
         public void setInstallerConfiguration(String installerConfiguration) {
             this.installerConfiguration = installerConfiguration;
         }
+
+        /**
+         * Returns the id of the template which the debug adapter was created from.
+         *
+         * @return the id of the template, or null if the debug adapter wasn't created from a template, or was stored
+         * by an LSP4IJ before 0.31.0, which didn't store it.
+         */
+        public String getTemplateId() {
+            return templateId;
+        }
+
+        public void setTemplateId(String templateId) {
+            this.templateId = templateId;
+        }
     }
 
     public static class FilterItemSettings {
@@ -320,6 +352,48 @@ public class UserDefinedDebugAdapterServerSettings implements PersistentStateCom
 
         public Map<String, String> getExceptionBreakpointsFilterConditions() {
             return exceptionBreakpointsFilterConditions;
+        }
+
+        /**
+         * Returns a copy of these settings as they are stored, which shares no filter with them: the Exception
+         * Breakpoints tab of a debug session changes the filters which it shows in place.
+         *
+         * @return a copy of these settings.
+         */
+        @ApiStatus.Internal
+        public @NotNull FilterItemSettings copy() {
+            var copy = new FilterItemSettings();
+            if (exceptionBreakpointsFilters != null) {
+                copy.exceptionBreakpointsFilters = exceptionBreakpointsFilters.stream()
+                        .map(FilterItemSettings::copy)
+                        .collect(Collectors.toCollection(ArrayList::new));
+            }
+            if (exceptionBreakpointsFilterConditions != null) {
+                copy.exceptionBreakpointsFilterConditions = new TreeMap<>(exceptionBreakpointsFilterConditions);
+            }
+            return copy;
+        }
+
+        /**
+         * Returns a copy of the given filter, by hand rather than through the serializer of the settings, whose filter
+         * which skips the values that a filter doesn't have is an internal API of IntelliJ, which the Marketplace
+         * reports (#2619).
+         */
+        private static @NotNull ExceptionBreakpointsFilter copy(@NotNull ExceptionBreakpointsFilter filter) {
+            var copy = new ExceptionBreakpointsFilter();
+            // Only the values which it has: the setters of its id and of its label refuse null, which the filter of a
+            // DAP server which gave none has
+            if (filter.getFilter() != null) {
+                copy.setFilter(filter.getFilter());
+            }
+            if (filter.getLabel() != null) {
+                copy.setLabel(filter.getLabel());
+            }
+            copy.setDescription(filter.getDescription());
+            copy.setDefault_(filter.getDefault_());
+            copy.setSupportsCondition(filter.getSupportsCondition());
+            copy.setConditionDescription(filter.getConditionDescription());
+            return copy;
         }
     }
 

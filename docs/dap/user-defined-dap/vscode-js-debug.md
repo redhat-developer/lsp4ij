@@ -41,28 +41,33 @@ console.log(s);
    0.30.3 has no `start`: its debug sessions start without checking `node`, and fail as the DAP server exits. To get the
    check, create the debug adapter again from the template (`Choose template...` in the `New Debug Adapter Server`
    dialog, see step 5), or copy the `Installer` tab that the template gives there into the `Installer` tab of your debug
-   adapter.
+   adapter, in the settings.
 
    To install it yourself, download that asset, extract the archive into any folder (e.g., `/home/path/to/dap`), and
-   empty the `Installer` tab, so that LSP4IJ doesn't install the DAP server. The extracted folder should contain the
-   DAP server at `/js-debug/src/dapDebugServer.js`.
+   empty the `Installer` tab of the debug adapter, so that LSP4IJ doesn't install the DAP server. The extracted folder
+   should contain the DAP server at `/js-debug/src/dapDebugServer.js`.
 
 3. Create a DAP Run/Debug configuration:
 
    ![DAP Configuration Type](../images/DAP_config_type.png)
 
-4. In the `Server` tab, click on `create a new server`:
+4. Next to `Debug adapter`, click on `New…`, which creates a debug adapter in
+   `Settings | Build, Execution, Deployment | Debugger | Debug Adapter Protocol`. You can also create it there, with
+   `+`, and then choose it in `Debug adapter`.
 
-   ![Create a new server](../images/DAP_server_create_link.png)
+   ![Create a new debug adapter](../images/DAP_run_configuration_new.png)
 
 5. It opens a new dialog to create DAP server: click `Choose template...` and select the `VSCode JS Debug` template:
+
    ![Select Template](../images/vscode-js-debug/select_template.png)
 
-6. After clicking on `OK` button, it will select the new server and pre-fill configurations:
+6. After clicking on `OK` button, the run configuration uses the new debug adapter:
 
-![Select New server](../images/vscode-js-debug/select_new_server.png)
+   ![Select New server](../images/vscode-js-debug/select_new_server.png)
 
-This will automatically populate: 
+The template fills the settings of the debug adapter, which `Edit…` opens, in its `Server` tab:
+
+![Server tab](../images/vscode-js-debug/server_tab.png)
 
  * the server `name`
  * the `command` which starts the DAP server which should look like this:
@@ -73,7 +78,7 @@ node "$USER_HOME$/.lsp4ij/dap/vscode-js-debug/js-debug/src/dapDebugServer.js" ${
 
 which starts the DAP server where its installer puts it.
 
-If you installed the DAP server yourself, replace `$USER_HOME$/.lsp4ij/dap/vscode-js-debug` with the directory (e.g., `/home/path/to/dap`) where you extracted the DAP server. Keep the path of the script in double quotes, so that a directory with a space, as `/home/Jane Doe/dap`, stays one argument. For example:
+If you installed the DAP server yourself, replace `$USER_HOME$/.lsp4ij/dap/vscode-js-debug`, in the command of the debug adapter, with the directory (e.g., `/home/path/to/dap`) where you extracted the DAP server. Keep the path of the script in double quotes, so that a directory with a space, as `/home/Jane Doe/dap`, stays one argument. For example:
 
 ```
 node "/home/path/to/dap/js-debug/src/dapDebugServer.js" ${port} 127.0.0.1
@@ -94,34 +99,36 @@ node /home/path/to/dap/js-debug-dap-v1.96.0/js-debug/src/dapDebugServer.js 56425
 Debug server listening at 127.0.0.1:56425
 ```
 
-5. Enable DAP server traces
+7. Enable DAP server traces
 
 If you wish to show DAP request/response traces when you will debug:
 
 ![Show DAP traces](../images/vscode-js-debug/traces_in_console.png)
 
-you need to select `Trace` with `verbose`.
+you need to select `Trace` with `verbose` in the run configuration.
 
 ![Set verbose traces](../images/vscode-js-debug/set_traces.png)
 
 ## Configure file mappings
 
-To allows settings breakpoints to JavaScript, TypeScript, etc files, you need configure mappings in the `Mappings` tab.
-As you have selected `VSCode JS Debug` server, it will automatically populate the file mappings like this:
+To allows settings breakpoints to JavaScript, TypeScript, etc files, the debug adapter needs mappings, in its
+`Mappings` tab in the settings. As you have created it from the `VSCode JS Debug` template, the template has filled the
+file mappings like this:
 
 ![File mappings](../images/vscode-js-debug/file_mappings_tab.png)
 
 ## Configure the JavaScript file to run/debug
 
-1. Fill in the `Configuration` tab:
+1. Fill in the run configuration:
 
-- the `working directory`, or leave it empty: the debug adapter then runs in the directory of the file
-- the path to the `test.js` file.
+- the `Working directory`, or leave it empty: the debug adapter then runs in the directory of the file
+- the path to the `test.js` file in `File`.
 
-![DAP Configuration Type/Configuration](../images/vscode-js-debug/configuration_tab.png)
+![DAP run configuration](../images/vscode-js-debug/run_configuration.png)
 
-2. Select `Launch` as `Debug mode`.
-3. The DAP parameters of the launch should look like this:
+2. Select `Launch` as `Debug Mode`.
+3. The run configuration uses the `Launch JavaScript file` configuration of the debug adapter, whose DAP parameters it
+   shows read only, with `${file}` and `${workspaceFolder}` filled in. They are:
 
 ```json
 {
@@ -200,11 +207,12 @@ Execute `tsc` command to generate source maps in the `out` folder:
 
 ### Configure the TypeScript file to run/debug
 
-Select the `Launch TypeScript file` configuration:
+In the run configuration, select the `Launch TypeScript file` configuration in `Use the launch configuration:`, and the
+path to the `test.ts` file in `File`:
 
-![Select TypeScript Launch](../images/vscode-js-debug/select_typescript_launch.png)
+![Select TypeScript Launch](../images/vscode-js-debug/run_configuration_ts.png)
 
-which will update the DAP parameters like this:
+The run configuration then shows the DAP parameters of that configuration, which are:
 
 ```json
 {
@@ -221,10 +229,6 @@ which will update the DAP parameters like this:
    "__workspaceFolder": "${workspaceFolder}"
 }
 ```
-
-Update the path with the `test.ts` file. 
-
-![DAP Configuration Type/Configuration](../images/vscode-js-debug/configuration_ts_tab.png)
 
 ### Debugging
 
@@ -251,7 +255,9 @@ runs in the browser, and has the launch configuration `Launch Chrome`:
    development server of Vite, which Svelte and Vue projects use; set the `url` to the address of yours, as
    `http://localhost:4321` for Astro.
 
-2. In the `Configuration` tab, select the `Launch Chrome` configuration, and debug it. VSCode JS Debug starts Chrome with
+2. In the run configuration, select the `Launch Chrome` configuration, and debug it. To change its `url`, click
+   `Edit DAP parameters`, which gives the run configuration its own copy of the DAP parameters to edit (see
+   [DAP parameters](../UserGuide.md#dap-parameters)). VSCode JS Debug starts Chrome with
    a profile of its own, opens the `url`, and finds the files of the `webRoot` that the scripts of the page come from
    with their source maps, so that the breakpoints of the `.svelte`, `.vue`, `.astro`, `.ts` and `.js` files bind.
 

@@ -27,7 +27,7 @@ jobs:
 
   # Run tests and upload a code coverage report
   test:
-    name: Test (${{ matrix.os }}${{ matrix.platformVersion && format(', {0}', matrix.platformVersion) || '' }})
+    name: Test (${{ matrix.os }}${{ matrix.platformVersion && format(', {0}', matrix.platformVersion) || '' }}${{ matrix.shard && format(', {0}/{1}', matrix.shard, matrix.shards) || '' }})
     needs: changes
     if: needs.changes.outputs.docs_only != 'true'
     runs-on: ${{ matrix.os }}
@@ -45,10 +45,24 @@ jobs:
         # A pull request tests macOS too, as a push to main does: a test which fails only on macOS, as #2465 did, then
         # shows in its pull request rather than first on main. The organization shares a small pool of macOS runners, so
         # a macOS job may wait for one (from 13 minutes to over 1.5 hours when the pool was short, #2298).
-        os: [ 'ubuntu-latest', 'windows-latest', 'macos-latest' ]
+        os: [ 'ubuntu-latest', 'windows-latest' ]
         # The platform version of gradle.properties: IntelliJ IDEA Community 2025.3, the oldest that LSP4IJ supports
         platformVersion: [ '' ]
         include:
+          # macOS as two jobs that run alongside each other, each with half of the test classes (-PtestShard, see
+          # build.gradle.kts). Its runner (3 CPUs, 7 GB) holds one test JVM, where the Linux and Windows runners run 3,
+          # so as one job it took about 30 minutes in December, two to three times as long as the others. Each half
+          # takes a runner of the pool: while the pool was short, in November, the two waited for theirs apart, and
+          # macOS ran as one job again (#2308). From 2026-12-04 to 12-11, none of the 177 macOS jobs waited more than
+          # 2 minutes.
+          - os: macos-latest
+            platformVersion: ''
+            shard: 1
+            shards: 2
+          - os: macos-latest
+            platformVersion: ''
+            shard: 2
+            shards: 2
           # One more release, on Linux only, as a job of its own that runs alongside the others: the newest release,
           # 2026.3, of the unified IntelliJ IDEA (IU)
           - os: ubuntu-latest
@@ -80,26 +94,36 @@ jobs:
           gradle-home-cache-excludes: |
             caches/transforms-4
             caches/*/transforms
+          # The second half of macOS saves no entry of its own, which would duplicate the first half's. Otherwise, as by
+          # default, only main saves entries.
+          cache-read-only: ${{ matrix.shard == 2 || (github.event.repository != null && github.ref_name != github.event.repository.default_branch) }}
+
+      # The IntelliJ IDEs of the build, which the last step keeps out of the cache of setup-gradle
+      - name: Restore the IntelliJ IDEs
+        uses: ./.github/actions/restore-intellij-ides
+        with:
+          ides: ${{ matrix.platformType == 'IU' && format('idea/{0}', matrix.platformVersion) || 'project' }} notebook
 
       # Run tests. In the 490 runs from 2026-11-11 to 11-25, this step took at most 23 minutes, on macOS (20 with an empty
       # Gradle cache), 16 on Linux and 14 on Windows. When test after test fails at a wait, as when each waits 30 s for a
       # language server that doesn't start, the step stops after 45 minutes instead of running for up to GitHub's
-      # 6 hours. The log shows each test that failed until then, with its error.
+      # 6 hours. The log shows each test that failed until then, with its error. A half of macOS stops after 30 minutes:
+      # as one job, it took up to 32 from 2026-12-10 to 12-11, of which about 2.5 went to the build around the tests.
       # A pull request leaves out the plugin's searchable options, which no test reads, and which start an IDE when the
       # build cache hasn't got them. A push to main builds them, as do the Build Plugin zip workflow and releases.
       # GitHub's Linux and Windows runners (4 CPUs, 16 GB) run 3 test JVMs, where the CPUs would give 2. On #2291, at
       # least 4.7 GB stayed available and no swap was used, with the 4 JVMs of the IU job, and the jobs took 0.4 to 2
       # minutes less on Linux and 1.6 on Windows. The build's own default, as used locally, stays at half the CPUs.
       - name: Run Tests
-        timeout-minutes: 45
-        run: ./gradlew check ${{ matrix.platformVersion && format('-PplatformVersion={0}', matrix.platformVersion) || '' }} ${{ matrix.platformType && format('-PplatformType={0}', matrix.platformType) || '' }} ${{ github.event_name == 'pull_request' && '-PbuildSearchableOptions=false' || '' }} ${{ (runner.os == 'Linux' || runner.os == 'Windows') && '-PtestForks=3' || '' }}
+        timeout-minutes: ${{ matrix.shard && 30 || 45 }}
+        run: ./gradlew check ${{ matrix.platformVersion && format('-PplatformVersion={0}', matrix.platformVersion) || '' }} ${{ matrix.platformType && format('-PplatformType={0}', matrix.platformType) || '' }} ${{ github.event_name == 'pull_request' && '-PbuildSearchableOptions=false' || '' }} ${{ (runner.os == 'Linux' || runner.os == 'Windows') && '-PtestForks=3' || '' }} ${{ matrix.shard && format('-PtestShard={0}/{1}', matrix.shard, matrix.shards) || '' }}
 
       # Collect Tests Result
       - name: Collect Tests Result
         if: ${{ success() || failure()}}
         uses: actions/upload-artifact@v7
         with:
-          name: tests-result-${{runner.os}}${{ matrix.platformVersion && format('-{0}', matrix.platformVersion) || '' }}
+          name: tests-result-${{runner.os}}${{ matrix.platformVersion && format('-{0}', matrix.platformVersion) || '' }}${{ matrix.shard && format('-{0}of{1}', matrix.shard, matrix.shards) || '' }}
           path: ${{ github.workspace }}/build/reports/tests
 
       - name: Upload coverage reports to Codecov
@@ -109,3 +133,66 @@ jobs:
           use_oidc: true
           slug: redhat-developer/lsp4ij
           files: ${{ github.workspace }}/build/reports/kover/report.xml
+
+      # Last, also after a failure: removes the IDEs before setup-gradle saves the Gradle User Home
+      - name: Keep the IntelliJ IDEs out of the Gradle cache
+        if: always()
+        continue-on-error: true
+        uses: ./.github/actions/keep-intellij-ides-out-of-the-gradle-cache
+        with:
+          save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+
+  # The notebook synchronization with the cells of the IDE's notebooks. testNotebook has its own IDE, IntelliJ IDEA
+  # 2025.3 as IU, which bundles the notebook plugins, and check doesn't run it. The newer releases, which don't bundle
+  # them, are tested by the Latest IJ workflow.
+  notebook:
+    name: Test notebooks
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+        NO_FS_ROOTS_ACCESS_CHECK: true
+    steps:
+      - name: Fetch Sources
+        uses: actions/checkout@v7
+
+      - name: Setup Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: 'temurin'
+          java-version: 21
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v5
+        with:
+          # Leaves the extracted IDEs out of the Actions cache, see the job test
+          gradle-home-cache-excludes: |
+            caches/transforms-4
+            caches/*/transforms
+
+      # The IntelliJ IDEs of the build, which the last step keeps out of the cache of setup-gradle
+      - name: Restore the IntelliJ IDEs
+        uses: ./.github/actions/restore-intellij-ides
+        with:
+          ides: project notebook
+
+      - name: Run Tests
+        timeout-minutes: 30
+        run: ./gradlew testNotebook -PbuildSearchableOptions=false
+
+      - name: Collect Tests Result
+        if: ${{ success() || failure()}}
+        uses: actions/upload-artifact@v7
+        with:
+          name: tests-result-notebook
+          path: ${{ github.workspace }}/build/reports/tests
+
+      # Last, also after a failure: removes the IDEs before setup-gradle saves the Gradle User Home
+      - name: Keep the IntelliJ IDEs out of the Gradle cache
+        if: always()
+        continue-on-error: true
+        uses: ./.github/actions/keep-intellij-ides-out-of-the-gradle-cache
+        with:
+          save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}

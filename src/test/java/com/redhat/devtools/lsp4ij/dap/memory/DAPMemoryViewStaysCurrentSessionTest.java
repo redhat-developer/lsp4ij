@@ -400,7 +400,8 @@ public class DAPMemoryViewStaysCurrentSessionTest extends DAPMemorySessionTestCa
         server.holdReadsOf("buf", 0);
         server.step(BUF + 7, new byte[]{'W'});
         await("the read of the memory reference at the stop", () -> server.getHeldReads() == 1);
-        int readId = server.getReadIds().get(server.getReads().size() - 1);
+        // The id of the read that the server holds, not of the last read it got, which the view can send meanwhile
+        int readId = server.getHeldReadIds().get(0);
 
         int far = model.getRow(20 * MemoryPage.SIZE);
         editor.showRows(far, far + 20);
@@ -512,7 +513,9 @@ public class DAPMemoryViewStaysCurrentSessionTest extends DAPMemorySessionTestCa
     }
 
     private List<String> readsAfter(int count) {
-        return server.getReads().subList(count, server.getReads().size()).stream()
+        // A snapshot: a sub-list of the server's list is a view, which a read that comes meanwhile invalidates (#2584)
+        var reads = List.copyOf(server.getReads());
+        return reads.subList(count, reads.size()).stream()
                 .map(read -> read.getMemoryReference() + " " + read.getOffset() + " " + read.getCount())
                 .toList();
     }

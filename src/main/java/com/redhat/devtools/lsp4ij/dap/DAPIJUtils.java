@@ -15,6 +15,7 @@ import org.eclipse.lsp4j.debug.Source;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
@@ -36,6 +37,35 @@ public class DAPIJUtils {
         }
         // Fallback for JARs and virtual files: return the IntelliJ path (e.g. /path/to/lib.jar!/com/foo/Bar.class)
         return file.getPath();
+    }
+
+    /**
+     * Returns true if the given path, as a run configuration stores its file, is the path of the given file
+     * ({@link #getFilePath(VirtualFile)}): the same text, or for a file on disk, the same local path once both are
+     * normalized, as {@code /work/./a.js} and {@code /work/a.js}.
+     *
+     * @param file the file.
+     * @param path the path, or null.
+     * @return true if the path is the one of the file.
+     */
+    public static boolean isFilePath(@NotNull VirtualFile file, @Nullable String path) {
+        if (path == null || path.isBlank()) {
+            return false;
+        }
+        String filePath = getFilePath(file);
+        if (filePath.equals(path)) {
+            return true;
+        }
+        if (!file.isInLocalFileSystem()) {
+            // The path of a file in a JAR or in another virtual file system, compared as it is written
+            return false;
+        }
+        try {
+            return Path.of(filePath).normalize().equals(Path.of(path).normalize());
+        } catch (InvalidPathException e) {
+            // Not a path of this OS, which no file on disk has
+            return false;
+        }
     }
 
     @NotNull

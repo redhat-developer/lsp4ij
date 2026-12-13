@@ -278,9 +278,10 @@ changelog {
 }
 
 // Tests that need IntelliJ's JavaScript plugin. The sandbox of the other tests disables it (see prepareTestSandbox), so
-// they run in testJavaScript, whose sandbox keeps it. The IntelliJ Platform Gradle Plugin makes check run testJavaScript.
-// Of the IDEs the tests run on, only IntelliJ IDEA Ultimate (-PplatformType=IU, as on CI's 2026.3 leg) bundles the plugin;
-// elsewhere the task is skipped.
+// they run in testJavaScript, whose sandbox keeps it. Kover makes check run testJavaScript: check makes its XML report
+// (onCheck, in kover below) and its verification (koverVerify, which Kover puts on check by default), and both take the
+// coverage of every test task that Kover doesn't leave out. Of the IDEs the tests run on, only IntelliJ IDEA Ultimate
+// (-PplatformType=IU, as on CI's 2026.3 leg) bundles the plugin; elsewhere the task is skipped.
 val javaScriptPluginTests = "**/*JavaScriptPluginTest.class"
 val bundlesJavaScriptPlugin = properties("platformType").get() == "IU"
 
@@ -317,6 +318,45 @@ intellijPlatformTesting {
     }
 }
 
+// Tests which read the cells of a notebook with the IDE's own API (*NotebookPluginTest). Notebook Files and Jupyter are
+// bundled with IntelliJ IDEA 2025.3 as IU, and not with Community, so testNotebook has an IDE of its own, whatever
+// platformVersion says. check doesn't run it: it starts another IDE, which has a CI job of its own.
+// -PnotebookTestVersion=<version> runs it on another IDE. From 2026.2 on, the two plugins aren't bundled and come from
+// the Marketplace, in the version that fits the IDE.
+val notebookPluginTests = "**/*NotebookPluginTest.class"
+val notebookTestVersion = providers.gradleProperty("notebookTestVersion").getOrElse("2025.3")
+val bundlesNotebookPlugins = listOf("2025.3", "253", "2026.1", "261").any { notebookTestVersion.startsWith(it) }
+
+intellijPlatformTesting.testIde.register("testNotebook") {
+    type = IntelliJPlatformType.IntellijIdea
+    version = notebookTestVersion
+    useInstaller = false
+    testFramework(TestFrameworkType.Platform)
+    if (!bundlesNotebookPlugins) {
+        plugins {
+            compatiblePlugin("com.intellij.notebooks.core")
+            compatiblePlugin("intellij.jupyter")
+        }
+    }
+    task {
+        description = "Runs the tests that read notebooks with the IDE's API (*NotebookPluginTest), on IU 2025.3 by default."
+        group = LifecycleBasePlugin.VERIFICATION_GROUP
+        val testSourceSet = sourceSets.test.get()
+        testClassesDirs = testSourceSet.output.classesDirs
+        classpath += testSourceSet.runtimeClasspath - sourceSets.main.get().runtimeClasspath
+        include(notebookPluginTests)
+        // Gradle skips a test task that finds no test class as NO-SOURCE, and the build passes
+        val testPattern = notebookPluginTests
+        onlyIf("testNotebook finds a $testPattern") { task ->
+            val testTask = task as Test
+            if (testTask.candidateClassFiles.isEmpty) {
+                throw GradleException("${task.path} finds no $testPattern in ${testTask.testClassesDirs.files}")
+            }
+            true
+        }
+    }
+}
+
 /**
  * How many test JVMs a test task runs at once when -PtestForks doesn't say: half the CPUs, rounded up, since a test JVM
  * keeps more than one CPU busy, and no more than the memory holds, at 3 GB a JVM once 4 GB are left to Gradle and the OS.
@@ -335,7 +375,7 @@ abstract class MachineTestForks : ValueSource<Int, ValueSourceParameters.None> {
 }
 
 /**
- * Deletes the system directories of the test sandboxes, which hold the VFS of the test IDEs, when the plugin's resources
+ * Empties the system directories of the test sandboxes, which hold the VFS of the test IDEs, when the plugin's resources
  * have changed since it last ran (#2362). The VFS keeps what it has read of the plugin JAR from one test run to the
  * next, and nothing refreshes the JAR when the tests start, so after a template changes, a test reads the folders of the
  * old one: it lists a file that the JAR no longer has, or misses one that it has. The IntelliJ Platform Gradle Plugin
@@ -359,7 +399,7 @@ abstract class DeleteTestSystemDirectories : DefaultTask() {
     @get:Internal
     abstract val sandboxContainer: DirectoryProperty
 
-    /** Lists the directories that the task deleted when it last ran. */
+    /** Lists the directories that the task emptied when it last ran. */
     @get:OutputFile
     abstract val marker: RegularFileProperty
 
@@ -378,37 +418,43 @@ abstract class DeleteTestSystemDirectories : DefaultTask() {
         } else {
             emptyList()
         }
-        val (deleted, left) = systems.partition { system ->
+        val (emptied, left) = systems.partition { system ->
             val (base, slot) = systemDirectory.matchEntire(system.fileName.toString())!!.destructured
-            deleteUnlessHeld(system, system.resolveSibling("$base-slot${slot.ifEmpty { "1" }}.lock"))
+            emptyUnlessHeld(system, system.resolveSibling("$base-slot${slot.ifEmpty { "1" }}.lock"))
         }
         val markerFile = marker.get().asFile
         if (left.isEmpty()) {
-            markerFile.writeText(deleted.joinToString("") { "${container.relativize(it)}\n" })
+            markerFile.writeText(emptied.joinToString("") { "${container.relativize(it)}\n" })
         } else {
             markerFile.delete()
         }
     }
 
     /**
-     * Deletes the system directory under the lock of its slot, so that no test JVM takes the slot meanwhile, or
-     * returns false if a test JVM holds it. The lock file is created if no test JVM has taken the slot yet.
+     * Deletes what the system directory holds under the lock of its slot, so that no test JVM takes the slot
+     * meanwhile, or returns false if a test JVM holds it. The lock file is created if no test JVM has taken the slot
+     * yet. The directory itself stays: the IntelliJ Platform Gradle Plugin gives a test JVM -Didea.system.path only
+     * when the directory exists, and prepareTestSandbox, which creates it, may run before this task. Without the
+     * property, the test JVMs of parallel forks would fail to start, as TestForkSandbox would find no system directory
+     * to give each its own, and a single test JVM would use IntelliJ's default system directory. Nor is the directory
+     * deleted and created again, which Windows refuses while another process, such as Windows Search or a virus
+     * scanner, has it open.
      */
-    private fun deleteUnlessHeld(system: Path, slotLock: Path): Boolean {
+    private fun emptyUnlessHeld(system: Path, slotLock: Path): Boolean {
         FileChannel.open(slotLock, StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { channel ->
             val lock = channel.tryLock()
             if (lock == null) {
                 logger.lifecycle("$path leaves $system, whose sandbox slot a test JVM holds: its VFS may be stale")
                 return false
             }
-            lock.use { fileSystem.delete { delete(system) } }
+            lock.use { Files.list(system).use { contents -> fileSystem.delete { delete(contents.toList()) } } }
         }
         return true
     }
 }
 
 val deleteTestSystemDirectories = tasks.register<DeleteTestSystemDirectories>("deleteTestSystemDirectories") {
-    description = "Deletes the system directories of the test sandboxes, with their VFS, when the plugin's resources change."
+    description = "Empties the system directories of the test sandboxes, with their VFS, when the plugin's resources change."
     resources.from(sourceSets.main.map { it.resources })
     sandboxContainer = intellijPlatform.sandboxContainer
     marker = layout.buildDirectory.file("tmp/$name/deleted.txt")
@@ -432,6 +478,13 @@ tasks.withType<Test>().configureEach {
     // so the thread leak check of a test that closes its project can find it still running. The tests need none of
     // it. The property, misspelled as in IntelliJ, has no effect on older versions.
     systemProperty("jetbrains.ide.builtin.descovery.enabled", "false")
+    // A project that closes cancels its coroutines, and by default waits for them only while it dispatches the events
+    // already queued: a coroutine scope that ends later, on another thread, disposes what it holds after the close.
+    // IntelliJ 2026.3's debugger frontend adds a BreakpointPromoterEditorListener to the editors' multicaster once its
+    // asynchronous initialization ends, on a slow runner after the test fixture has listed the listeners, and removes
+    // it once the scope of its project service has ended: the listener leak check that follows the close of a test's
+    // project can find it still there. With this registry value, the close waits until the project's coroutines end.
+    systemProperty("ide.await.project.scope.completion", "true")
     maxParallelForks = testForks
     if (testForks > 1) {
         systemProperty("lsp4ij.test.forks", testForks)
@@ -446,6 +499,12 @@ tasks.withType<Test>().configureEach {
 
 // Configure Gradle Kover Plugin - read more: https://github.com/Kotlin/kotlinx-kover#configuration
 kover {
+    // check writes the coverage report, which would run every instrumented test task, testNotebook too
+    currentProject {
+        instrumentation {
+            disabledForTestTasks.add("testNotebook")
+        }
+    }
     reports {
         total {
             xml {
@@ -481,6 +540,8 @@ tasks {
     test {
         // They run in testJavaScript, with the JavaScript plugin
         exclude(javaScriptPluginTests)
+        // They run in testNotebook, on an IDE with the notebook plugins
+        exclude(notebookPluginTests)
         // BundledTemplateDocsLinkTest checks that the pages which the templates link exist: the tests run again when a page
         // is added, renamed or removed, not when its text changes
         inputs.property("templateDocsPages", fileTree("docs") { include("user-defined-ls/*.md", "dap/user-defined-dap/*.md") }
