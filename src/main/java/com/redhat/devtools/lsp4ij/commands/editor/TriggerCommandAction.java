@@ -29,11 +29,34 @@ public class TriggerCommandAction extends LSPCommandAction {
 
     private final @NotNull String actionName;
     private final @NotNull String actionPlace;
+    private final @NotNull ActionUiKind actionUiKind;
 
+    /**
+     * Creates an action which triggers the given action at the given place, without a kind of UI
+     * ({@link ActionUiKind#NONE}), as a shortcut does.
+     *
+     * @param actionName  the id of the action to trigger.
+     * @param actionPlace the place of the action event.
+     */
     public TriggerCommandAction(@NotNull String actionName,
                                 @NotNull String actionPlace) {
+        this(actionName, actionPlace, ActionUiKind.NONE);
+    }
+
+    /**
+     * Creates an action which triggers the given action at the given place, from the given kind of UI, as
+     * {@link ActionUiKind#POPUP} for a place of a popup menu.
+     *
+     * @param actionName   the id of the action to trigger.
+     * @param actionPlace  the place of the action event.
+     * @param actionUiKind the kind of UI of the place.
+     */
+    public TriggerCommandAction(@NotNull String actionName,
+                                @NotNull String actionPlace,
+                                @NotNull ActionUiKind actionUiKind) {
         this.actionName = actionName;
         this.actionPlace = actionPlace;
+        this.actionUiKind = actionUiKind;
     }
 
     @Override
@@ -51,9 +74,10 @@ public class TriggerCommandAction extends LSPCommandAction {
         AnAction action = ActionManager.getInstance().getAction(actionName);
         if (action != null) {
             DataContext dataContext = createDataContext(activeEditor, project);
-            // Deprecated since 2024.3 for AnActionEvent.createEvent and ActionUtil.performAction, which need the UI kind
-            // of the place: only the deprecated ActionPlaces.isPopupPlace tells it, as this does
-            ActionUtil.invokeAction(action, dataContext, actionPlace, null, null);
+            // As the deprecated ActionUtil.invokeAction(AnAction, DataContext, String, InputEvent, Runnable) does, with
+            // the kind of UI of the place given rather than told by the deprecated ActionPlaces.isPopupPlace (#1971)
+            AnActionEvent event = AnActionEvent.createEvent(action, dataContext, null, actionPlace, actionUiKind, null);
+            ActionUtil.performAction(action, event);
         }
     }
 
