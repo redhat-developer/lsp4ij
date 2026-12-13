@@ -1518,6 +1518,15 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
             // DAP: the debug adapter asks to restart the session, with this value as '__restart' of 'launch' or
             // 'attach' (#2108)
             debugProcess.runAgain(restart);
+        } else if (parentClient != null && !isRestart(restart) && !hasLiveSession()) {
+            // As VS Code answers the 'terminated' event of any session, with 'disconnect' and terminateDebuggee false,
+            // a child session started with 'startDebugging' ends now, rather than only once its root is disposed: a
+            // debug adapter may answer the 'disconnect' of the root only once its child sessions are disconnected, as
+            // vscode-js-debug does for an attach to Node. Not while a session below it is alive, which disposing this
+            // client would cut off. The root gets 'disconnect' as the debug process stops. Sent from a pooled thread, not
+            // from the one which reads this connection: LSP4J writes a request on the thread which sends it, and a write
+            // which blocks there would stop the reading of the connection as well.
+            AppExecutorUtil.getAppExecutorService().execute(this::terminateAsync);
         }
     }
 

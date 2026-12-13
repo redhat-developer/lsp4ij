@@ -20,6 +20,7 @@ import com.intellij.xdebugger.XDebugSession;
 import com.intellij.xdebugger.XDebuggerManager;
 import com.redhat.devtools.lsp4ij.dap.DAPDebugProcess;
 import com.redhat.devtools.lsp4ij.dap.DebugMode;
+import com.redhat.devtools.lsp4ij.dap.DebugSessionConsoleText;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfiguration;
 import org.eclipse.lsp4j.debug.Capabilities;
 import org.eclipse.lsp4j.debug.ConfigurationDoneArguments;
@@ -65,6 +66,8 @@ public class DAPSessionTreeTest extends HeavyPlatformTestCase {
 
     private SessionServer server;
     private XDebugSession session;
+    // What the console of the session prints, also once IntelliJ disposed it as the session stopped
+    private DebugSessionConsoleText consoleText;
 
     @Override
     protected void tearDown() throws Exception {
@@ -148,6 +151,35 @@ public class DAPSessionTreeTest extends HeavyPlatformTestCase {
                 child.listening::isDone, BOUND_SECONDS);
     }
 
+    public void testAChildSessionWhichSentTerminatedGetsDisconnect() throws Exception {
+        var root = debug();
+        var child = startChildSession(root);
+
+        // As VS Code answers 'terminated' of any session, so that the debug adapter ends it and cleans up
+        child.terminated();
+
+        assertEquals(Boolean.FALSE, waitForDisconnect(child).getTerminateDebuggee());
+        assertTheDebugSessionKeepsRunning(root);
+        assertFalse("the root session gets no disconnect while it is alive", root.disconnected.isDone());
+    }
+
+    public void testTheStopEndsWithoutErrorWhenTheAdapterAnswersDisconnectOnlyOnceItsChildSessionsAreDisconnected()
+            throws Exception {
+        var root = debug();
+        var child = startChildSession(root);
+        // As vscode-js-debug does for an attach to Node: the child session terminates, and the root session answers
+        // 'disconnect' once the child session got 'disconnect' as well
+        root.answerDisconnectOnceDisconnected(child);
+
+        session.stop();
+
+        PlatformTestUtil.waitWithEventsDispatching(() -> "the stop ends, console:\n" + console(),
+                () -> console().contains("Debug session ended.") || console().contains("DAP shutdown failed"),
+                BOUND_SECONDS);
+        assertFalse(console(), console().contains("DAP shutdown failed"));
+        assertEquals(Boolean.FALSE, waitForDisconnect(child).getTerminateDebuggee());
+    }
+
     /**
      * Starts debugging, attached to a new {@link SessionServer}, and returns the root session once it is configured.
      */
@@ -169,7 +201,11 @@ public class DAPSessionTreeTest extends HeavyPlatformTestCase {
         PlatformTestUtil.waitWithEventsDispatching("the debug session starts and its root session is configured", () -> {
             // no session tab is selected in tests, so there is no current session
             var sessions = XDebuggerManager.getInstance(getProject()).getDebugSessions();
-            session = sessions.length == 1 ? sessions[0] : null;
+            if (session == null && sessions.length == 1) {
+                session = sessions[0];
+                // Before the session can stop, as IntelliJ disposes its console then
+                consoleText = DebugSessionConsoleText.keep(session, getTestRootDisposable());
+            }
             return session != null && root.configured.isDone();
         }, BOUND_SECONDS);
         return root;
@@ -222,6 +258,19 @@ public class DAPSessionTreeTest extends HeavyPlatformTestCase {
      */
     private void waitForTheDebugSessionToStop() {
         PlatformTestUtil.waitWithEventsDispatching("the debug session stops", getDebugProcess()::isStopping, BOUND_SECONDS);
+    }
+
+    /**
+     * Returns the arguments of the first 'disconnect' which the given session gets, once it got it.
+     */
+    private static @NotNull DisconnectArguments waitForDisconnect(@NotNull Session session) {
+        PlatformTestUtil.waitWithEventsDispatching("the session gets 'disconnect'", session.disconnected::isDone,
+                BOUND_SECONDS);
+        return session.disconnected.join();
+    }
+
+    private @NotNull String console() {
+        return consoleText != null ? consoleText.get() : "";
     }
 
     private @NotNull DAPDebugProcess getDebugProcess() {
@@ -294,7 +343,10 @@ public class DAPSessionTreeTest extends HeavyPlatformTestCase {
         // Done once the client has closed the connection
         private final Future<Void> listening;
         private final CompletableFuture<Void> configured = new CompletableFuture<>();
+        // Done with the arguments of the first 'disconnect' which the client sends
+        private final CompletableFuture<DisconnectArguments> disconnected = new CompletableFuture<>();
         private volatile boolean dropConnectionOnDisconnect;
+        private volatile Session answerOnceDisconnected;
 
         Session(@NotNull Socket socket, @NotNull ExecutorService executor) throws IOException {
             this.socket = socket;
@@ -341,6 +393,13 @@ public class DAPSessionTreeTest extends HeavyPlatformTestCase {
             dropConnectionOnDisconnect = true;
         }
 
+        /**
+         * At 'disconnect', sends 'terminated' on the given session, and answers once that session got 'disconnect'.
+         */
+        void answerDisconnectOnceDisconnected(@NotNull Session child) {
+            answerOnceDisconnected = child;
+        }
+
         @Override
         public CompletableFuture<Capabilities> initialize(InitializeRequestArguments args) {
             var capabilities = new Capabilities();
@@ -367,6 +426,12 @@ public class DAPSessionTreeTest extends HeavyPlatformTestCase {
 
         @Override
         public CompletableFuture<Void> disconnect(DisconnectArguments args) {
+            disconnected.complete(args);
+            var child = answerOnceDisconnected;
+            if (child != null) {
+                child.terminated();
+                return child.disconnected.thenApply(childArgs -> null);
+            }
             if (dropConnectionOnDisconnect) {
                 try {
                     dropConnection();
