@@ -21,16 +21,24 @@ import com.intellij.util.ThreeState;
 import com.intellij.util.concurrency.AppExecutorUtil;
 import com.intellij.xdebugger.XDebugSession;
 import com.intellij.xdebugger.XDebuggerManager;
+import com.intellij.xdebugger.evaluation.EvaluationMode;
+import com.intellij.xdebugger.evaluation.XDebuggerEvaluator;
 import com.intellij.xdebugger.frame.XStackFrame;
 import com.intellij.xdebugger.frame.XSuspendContext;
+import com.intellij.xdebugger.frame.XValue;
+import com.intellij.xdebugger.frame.XValueModifier;
+import com.intellij.xdebugger.impl.breakpoints.XExpressionImpl;
 import com.redhat.devtools.lsp4ij.dap.DAPDebugProcess;
 import com.redhat.devtools.lsp4ij.dap.DebugMode;
+import com.redhat.devtools.lsp4ij.dap.client.variables.DAPValue;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfiguration;
 import org.eclipse.lsp4j.debug.Capabilities;
 import org.eclipse.lsp4j.debug.ConfigurationDoneArguments;
 import org.eclipse.lsp4j.debug.ContinueArguments;
 import org.eclipse.lsp4j.debug.ContinueResponse;
 import org.eclipse.lsp4j.debug.DisconnectArguments;
+import org.eclipse.lsp4j.debug.EvaluateArguments;
+import org.eclipse.lsp4j.debug.EvaluateResponse;
 import org.eclipse.lsp4j.debug.InitializeRequestArguments;
 import org.eclipse.lsp4j.debug.NextArguments;
 import org.eclipse.lsp4j.debug.PauseArguments;
@@ -39,6 +47,10 @@ import org.eclipse.lsp4j.debug.ReverseContinueArguments;
 import org.eclipse.lsp4j.debug.Scope;
 import org.eclipse.lsp4j.debug.ScopesArguments;
 import org.eclipse.lsp4j.debug.ScopesResponse;
+import org.eclipse.lsp4j.debug.SetExpressionArguments;
+import org.eclipse.lsp4j.debug.SetExpressionResponse;
+import org.eclipse.lsp4j.debug.SetVariableArguments;
+import org.eclipse.lsp4j.debug.SetVariableResponse;
 import org.eclipse.lsp4j.debug.StackFrame;
 import org.eclipse.lsp4j.debug.StackTraceArguments;
 import org.eclipse.lsp4j.debug.StackTraceResponse;
@@ -49,6 +61,7 @@ import org.eclipse.lsp4j.debug.StoppedEventArguments;
 import org.eclipse.lsp4j.debug.StoppedEventArgumentsReason;
 import org.eclipse.lsp4j.debug.Thread;
 import org.eclipse.lsp4j.debug.ThreadsResponse;
+import org.eclipse.lsp4j.debug.Variable;
 import org.eclipse.lsp4j.debug.launch.DSPLauncher;
 import org.eclipse.lsp4j.debug.services.IDebugProtocolClient;
 import org.eclipse.lsp4j.debug.services.IDebugProtocolServer;
@@ -144,6 +157,86 @@ public class DAPRequestsOffTheEDTSessionTest extends HeavyPlatformTestCase {
         }
         assertEquals(List.of("next", "stepIn", "stepOut", "stepBack", "reverseContinue", "restartFrame", "continue", "pause"),
                 server.requests);
+    }
+
+    /**
+     * IntelliJ evaluates an expression, as Evaluate Expression, a watch and the hover do, and sets a value, on the EDT,
+     * and LSP4IJ evaluates a line typed in the debug console there: their requests are sent off the EDT too, in the
+     * order they were asked for (#2642).
+     */
+    public void testTheEvaluationsAndTheAssignmentsOfValuesAreSentOffTheEDT() throws Exception {
+        debug();
+        var frame = (DAPStackFrame) session.getCurrentStackFrame();
+        assertNotNull(frame);
+        var client = frame.getClient();
+        var evaluator = frame.getEvaluator();
+        assertNotNull(evaluator);
+        Queue<Runnable> requests = new ConcurrentLinkedQueue<>();
+        client.setRequestExecutor(requests::add);
+        try {
+            var evaluated = new CompletableFuture<XValue>();
+            assertRequestSentOffTheEDT("evaluate", requests, () -> evaluator.evaluate("x",
+                    new XDebuggerEvaluator.XEvaluationCallback() {
+                        @Override
+                        public void evaluated(@NotNull XValue result) {
+                            evaluated.complete(result);
+                        }
+
+                        @Override
+                        public void errorOccurred(@NotNull String errorMessage) {
+                            evaluated.completeExceptionally(new AssertionError(errorMessage));
+                        }
+                    }, null));
+            PlatformTestUtil.waitWithEventsDispatching("the expression is evaluated", evaluated::isDone, BOUND_SECONDS);
+
+            // A variable, set with 'setVariable' in its parent, and an expression, set with 'setExpression'
+            var variable = new Variable();
+            variable.setName("x");
+            variable.setValue("1");
+            variable.setEvaluateName("x");
+            assertRequestSentOffTheEDT("setVariable", requests, () -> setValue(new DAPValue(frame, variable, 3)));
+            assertRequestSentOffTheEDT("setExpression", requests, () -> setValue(new DAPValue(frame, variable, null)));
+
+            assertRequestSentOffTheEDT("evaluate", requests, () -> client.evaluateConsoleLine("x", frame.getFrameId()));
+        } finally {
+            client.setRequestExecutor(AppExecutorUtil.getAppExecutorService());
+        }
+        assertEquals(List.of("evaluate", "setVariable", "setExpression", "evaluate"), server.requests);
+    }
+
+    /**
+     * Runs the given action on the EDT, which must leave its request in the given queue, unsent, and then sends the
+     * request, and waits for the DAP server to get it.
+     */
+    private void assertRequestSentOffTheEDT(@NotNull String request,
+                                            @NotNull Queue<Runnable> requests,
+                                            @NotNull Runnable action) {
+        assertTrue(ApplicationManager.getApplication().isDispatchThread());
+        int sent = server.requests.size();
+        action.run();
+        assertEquals("The EDT must leave '" + request + "' to another thread", 1, requests.size());
+        assertEquals("'" + request + "' must not be sent yet", sent, server.requests.size());
+        send(requests);
+        PlatformTestUtil.waitWithEventsDispatching("the DAP server gets '" + request + "'",
+                () -> server.requests.size() > sent && request.equals(server.requests.get(sent)), BOUND_SECONDS);
+    }
+
+    /**
+     * Sets the given value as "Set Value…" does once the user typed a new value and pressed Enter.
+     */
+    private static void setValue(@NotNull DAPValue value) {
+        XValueModifier modifier = value.getModifier();
+        assertNotNull("\"Set Value…\" is offered", modifier);
+        modifier.setValue(new XExpressionImpl("2", null, null, EvaluationMode.EXPRESSION),
+                new XValueModifier.XModificationCallback() {
+                    @Override
+                    public void valueModified() {
+                    }
+
+                    @Override
+                    public void errorOccurred(@NotNull String errorMessage) {
+                    }
+                });
     }
 
     /**
@@ -244,6 +337,8 @@ public class DAPRequestsOffTheEDTSessionTest extends HeavyPlatformTestCase {
             capabilities.setSupportsConfigurationDoneRequest(true);
             capabilities.setSupportsStepBack(true);
             capabilities.setSupportsRestartFrame(true);
+            capabilities.setSupportsSetVariable(true);
+            capabilities.setSupportsSetExpression(true);
             return CompletableFuture.completedFuture(capabilities);
         }
 
@@ -343,6 +438,31 @@ public class DAPRequestsOffTheEDTSessionTest extends HeavyPlatformTestCase {
         public CompletableFuture<ScopesResponse> scopes(ScopesArguments args) {
             var response = new ScopesResponse();
             response.setScopes(new Scope[0]);
+            return CompletableFuture.completedFuture(response);
+        }
+
+        @Override
+        public CompletableFuture<EvaluateResponse> evaluate(EvaluateArguments args) {
+            requests.add("evaluate");
+            var response = new EvaluateResponse();
+            response.setResult("1");
+            response.setVariablesReference(0);
+            return CompletableFuture.completedFuture(response);
+        }
+
+        @Override
+        public CompletableFuture<SetVariableResponse> setVariable(SetVariableArguments args) {
+            requests.add("setVariable");
+            var response = new SetVariableResponse();
+            response.setValue(args.getValue());
+            return CompletableFuture.completedFuture(response);
+        }
+
+        @Override
+        public CompletableFuture<SetExpressionResponse> setExpression(SetExpressionArguments args) {
+            requests.add("setExpression");
+            var response = new SetExpressionResponse();
+            response.setValue(args.getValue());
             return CompletableFuture.completedFuture(response);
         }
 
