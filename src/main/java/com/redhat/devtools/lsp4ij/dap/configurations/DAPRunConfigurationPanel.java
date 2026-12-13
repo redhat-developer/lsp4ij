@@ -22,6 +22,7 @@ import com.intellij.ui.HyperlinkLabel;
 import com.intellij.ui.SimpleListCellRenderer;
 import com.intellij.ui.components.JBLabel;
 import com.intellij.ui.components.JBTextField;
+import com.intellij.ui.components.panels.VerticalLayout;
 import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.JBUI;
 import com.intellij.util.ui.UIUtil;
@@ -38,6 +39,7 @@ import com.redhat.devtools.lsp4ij.dap.settings.DebugAdapterServerListConfigurabl
 import com.redhat.devtools.lsp4ij.dap.settings.ui.DebugAdapterServerPanel;
 import com.redhat.devtools.lsp4ij.dap.settings.ui.DebugSessionPanel;
 import com.redhat.devtools.lsp4ij.dap.settings.ui.NewDebugAdapterServerDialog;
+import com.redhat.devtools.lsp4ij.dap.settings.ui.PreferredHeightGridBagLayout;
 import com.redhat.devtools.lsp4ij.installation.CommandLineUpdater;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.settings.ServerReference;
@@ -51,11 +53,11 @@ import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import javax.swing.Box;
 import javax.swing.DefaultComboBoxModel;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
+import javax.swing.SwingConstants;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.event.ItemEvent;
@@ -262,7 +264,8 @@ public final class DAPRunConfigurationPanel implements Disposable {
     public DAPRunConfigurationPanel(@NotNull Project project, @NotNull Runnable changeListener) {
         this.project = project;
         this.changeListener = changeListener;
-        FormBuilder builder = FormBuilder.createFormBuilder();
+        // Its rows keep their heights in a dialog which is narrower than the page (#2618)
+        FormBuilder builder = PreferredHeightGridBagLayout.createFormBuilder();
 
         // Debug adapter, with Edit… and New…
         debugAdapterCombo.setRenderer(SimpleListCellRenderer.create("", this::getText));
@@ -290,9 +293,11 @@ public final class DAPRunConfigurationPanel implements Disposable {
         convertLink.addHyperlinkListener(e -> convert());
         // A debug adapter which it creates is added to the settings only once the run configuration is applied
         convertLink.setToolTipText(DAPBundle.message("dap.settings.editor.override.convert.tooltip"));
-        var linkPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        // One below the other: on one row, a dialog narrower than the page wrapped the second one to a row which the
+        // panel, as high as one row, cut off (#2618). A layout which wraps them only when needed gets the height of
+        // two rows only from a second layout at the narrower width, which nothing makes as the dialog opens
+        var linkPanel = new JPanel(new VerticalLayout(0, SwingConstants.LEFT));
         linkPanel.add(useDebugAdapterSettingsLink);
-        linkPanel.add(Box.createHorizontalStrut(JBUI.scale(UIUtil.DEFAULT_HGAP * 2)));
         linkPanel.add(convertLink);
         overrideHint.addToCenter(overrideText);
         overrideHint.addToBottom(linkPanel);

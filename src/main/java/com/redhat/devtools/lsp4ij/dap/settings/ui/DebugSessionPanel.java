@@ -46,6 +46,7 @@ import javax.swing.JComponent;
 import javax.swing.JList;
 import javax.swing.JPanel;
 import javax.swing.JRadioButton;
+import javax.swing.ScrollPaneConstants;
 import javax.swing.event.DocumentEvent;
 import java.awt.CardLayout;
 import java.awt.Component;
@@ -106,6 +107,11 @@ public final class DebugSessionPanel {
     // "m", which none of them is wider than. The port is as wide as the address, so its row, with its shorter preview,
     // doesn't widen the page
     private static final int ATTACH_FIELD_COLUMNS = 16;
+
+    // The number of lines of the DAP parameters which a run configuration shows at most, beyond which they scroll in
+    // their field: so many fit in the Edit Configuration dialog, which opens before a run at 650 x 500, with its page
+    // scrolled to them
+    private static final int MAX_PARAMETERS_LINES = 15;
 
     // Where an attach without an address connects: the loopback addresses
     private static final String LOOPBACK_ADDRESS = "localhost";
@@ -262,7 +268,11 @@ public final class DebugSessionPanel {
 
     @NotNull
     private FormBuilder addCard(@NotNull JPanel cards, @NotNull DebugMode debugMode) {
-        FormBuilder builder = FormBuilder.createFormBuilder();
+        // In a run configuration, the rows of a card keep their heights in a dialog which is narrower than the page, as
+        // those of the page do (#2618)
+        FormBuilder builder = mode == Mode.REFER
+                ? PreferredHeightGridBagLayout.createFormBuilder()
+                : FormBuilder.createFormBuilder();
         var cardPanel = new BorderLayoutPanel();
         if (mode == Mode.REFER) {
             cardPanel.addToTop(builder.getPanel());
@@ -823,6 +833,43 @@ public final class DebugSessionPanel {
     }
 
     /**
+     * The DAP parameters of a run configuration ({@link Mode#REFER}): as high as their JSON, up to
+     * {@link #MAX_PARAMETERS_LINES} lines, and otherwise the editor scrolls itself, with a scroll bar, so that its
+     * caret stays in sight (#2618). The page of a run configuration, which the dialog scrolls, doesn't follow the caret
+     * of an editor on it, and a scroll pane around the editor would break its keyboard navigation (#655). Its minimum
+     * height is its preferred height, so that a layout which falls back to the minimum sizes doesn't cut it to a few
+     * lines.
+     */
+    private static final class ReferredParametersField extends SchemaBackedJsonTextField {
+
+        private ReferredParametersField(@NotNull Project project) {
+            super(project);
+            // The text field of the platform shows none: one shows while the JSON is higher than the field
+            addSettingsProvider(editor -> editor.getScrollPane()
+                    .setVerticalScrollBarPolicy(ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED));
+        }
+
+        @Override
+        public Dimension getPreferredSize() {
+            Dimension size = super.getPreferredSize();
+            var editor = getEditor();
+            if (editor != null) {
+                // What the field has around the text of its editor, with so many lines of it at most
+                int around = size.height - editor.getContentComponent().getPreferredSize().height;
+                size.height = Math.min(size.height, around + MAX_PARAMETERS_LINES * editor.getLineHeight());
+            }
+            return size;
+        }
+
+        @Override
+        public Dimension getMinimumSize() {
+            Dimension size = super.getMinimumSize();
+            size.height = Math.max(size.height, getPreferredSize().height);
+            return size;
+        }
+    }
+
+    /**
      * The card of the parameters of one debug mode: the drop-down of the predefined debug configurations, and the DAP
      * parameters, with, in a run configuration, what they come from and the link which changes it.
      */
@@ -835,7 +882,9 @@ public final class DebugSessionPanel {
         private final @NotNull JComponent noneHint;
         // REFER: says that the run configuration has no debug adapter, or one which isn't found
         private final @Nullable JComponent noDebugAdapterHint;
-        private final @NotNull SchemaBackedJsonTextField parameters = new SchemaBackedJsonTextField(project);
+        private final @NotNull SchemaBackedJsonTextField parameters = mode == Mode.REFER
+                ? new ReferredParametersField(project)
+                : new SchemaBackedJsonTextField(project);
         // REFER: says that the DAP parameters are those of the debug configuration, with the link which copies them
         private final @Nullable JComponent referred;
         // REFER: says that they are the run configuration's own ones, with the link which removes them

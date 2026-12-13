@@ -339,7 +339,8 @@ one, or to give the run configuration its own DAP parameters with `Edit DAP para
 `Use the launch DAP parameters (JSON)` and `Use the attach DAP parameters (JSON)` show, read only, the DAP parameters of
 the debug configuration which the run configuration uses, with `${file}` and `${workspaceFolder}` filled in from the
 `File` and the `Working directory`, as the run fills them (see [LSP4IJ placeholders](#lsp4ij-placeholders)). Without a
-`File`, `${file}` stays as it is: the run takes the file of the selected editor.
+`File`, `${file}` stays as it is: the run takes the file of the selected editor. The field is as high as its JSON, up to
+15 lines: longer DAP parameters scroll in the field, which follows the caret.
 
 `Edit DAP parameters` gives the run configuration its own copy of these DAP parameters, as the debug configuration has
 them, with `${file}` and `${workspaceFolder}`, to edit, as to add an argument of the program or the `port` of an
