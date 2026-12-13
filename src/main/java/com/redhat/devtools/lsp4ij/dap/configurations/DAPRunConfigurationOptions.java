@@ -17,6 +17,7 @@ import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.io.FileUtil;
 import com.intellij.openapi.util.io.OSAgnosticPathUtil;
 import com.intellij.openapi.vfs.VirtualFile;
+import com.intellij.util.xmlb.annotations.Transient;
 import com.redhat.devtools.lsp4ij.LSPIJUtils;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager;
@@ -146,6 +147,11 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
     }
 
     private volatile @Nullable PatternExtractor networkAddressExtractor;
+
+    // A debug adapter which the editor of the run configuration created, which is added to the settings only once the
+    // run configuration is applied (#2624): the copy which the dialog checks meanwhile finds it by its id. Neither
+    // stored nor copied
+    private volatile @Nullable UserDefinedDebugAdapterServerDefinition pendingDebugAdapter;
 
     // A setting whose getter gives the value of the debug adapter when the run configuration has none of its own has
     // a default which means none: null for a text, which a blank value is stored as, an empty list for the mappings,
@@ -1511,6 +1517,13 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
             // No id, or the id of NONE, which the settings editor of an older LSP4IJ stored for none
             return new ServerReference.Resolution<>(null, List.of());
         }
+        var pending = pendingDebugAdapter;
+        if (pending != null && pending.getId().equals(getServerId())
+                && DebugAdapterManager.getInstance().getDebugAdapterServerById(pending.getId()) == null) {
+            // The debug adapter which the editor created, which the settings don't have until the run configuration
+            // is applied (#2624): its new id would otherwise resolve to another one of its template or its name
+            return new ServerReference.Resolution<>(pending, List.of());
+        }
         return resolveDebugAdapter(getServerReference(), project);
     }
 
@@ -1592,6 +1605,32 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
         if (this.project != project) {
             this.project = project;
         }
+    }
+
+    /**
+     * Sets the debug adapter which the editor of the run configuration created, which it adds to the settings only
+     * once the run configuration is applied (#2624): until then, a copy of the run configuration which refers to it,
+     * as the one which the dialog checks while it is edited, finds it by its id. It isn't stored, and the copies of
+     * these options don't have it.
+     *
+     * @param pendingDebugAdapter the debug adapter which isn't in the settings yet, or null for none.
+     */
+    @ApiStatus.Internal
+    public void setPendingDebugAdapter(@Nullable UserDefinedDebugAdapterServerDefinition pendingDebugAdapter) {
+        this.pendingDebugAdapter = pendingDebugAdapter;
+    }
+
+    /**
+     * Returns the debug adapter which the editor of the run configuration created, which isn't in the settings yet
+     * ({@link #setPendingDebugAdapter}): a copy which Copy Configuration makes of the run configuration while the
+     * dialog shows it has it, which the editor of the copy adds to the settings once the copy is applied (#2624).
+     *
+     * @return the debug adapter which isn't in the settings yet, or null for none.
+     */
+    @ApiStatus.Internal
+    @Transient
+    public @Nullable UserDefinedDebugAdapterServerDefinition getPendingDebugAdapter() {
+        return pendingDebugAdapter;
     }
 
     @Override

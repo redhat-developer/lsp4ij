@@ -77,6 +77,7 @@ import java.util.Queue;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 import java.util.regex.Matcher;
@@ -158,11 +159,22 @@ public final class DAPRunConfigurationMigration {
     // The address of an attach with which a copy which had none connects to the loopback addresses, as it did
     private static final String LOOPBACK_ADDRESS = "localhost";
 
+    // The debug adapters which the conversions which users asked for in the editors of run configurations created,
+    // which the settings get only once one of those run configurations is applied (#2624), once for each conversion
+    // which uses one: the conversion of another run configuration with the same values uses it too, rather than
+    // creating an equal one, and a debug adapter which a conversion creates doesn't take the name of one of them
+    private static final List<UserDefinedDebugAdapterServerDefinition> PENDING_DEBUG_ADAPTERS =
+            new CopyOnWriteArrayList<>();
+
     /**
      * The debug adapter which a run configuration refers to once it is converted.
      *
-     * @param debugAdapter       the debug adapter of the settings.
-     * @param created            whether the conversion created it.
+     * @param debugAdapter       the debug adapter of the settings, or which the conversion created for them: the
+     *                           migration adds it at once, and the editor of a run configuration once it is applied
+     *                           ({@link #addCreatedDebugAdapter()}).
+     * @param created            whether the conversion created it, or, for a conversion which the user asked for,
+     *                           uses one which the conversion of another run configuration created, which the
+     *                           settings don't have yet: applying the run configuration adds it.
      * @param ownValues          the own values which the run configuration had, as the log says them, without those
      *                           which may hold secrets.
      * @param exceptionFiltersId  the id under which the debug sessions of the run configuration stored their exception
@@ -174,6 +186,53 @@ public final class DAPRunConfigurationMigration {
     record Conversion(@NotNull UserDefinedDebugAdapterServerDefinition debugAdapter, boolean created,
                       @NotNull String ownValues, @NotNull String exceptionFiltersId,
                       @Nullable UserDefinedDebugAdapterServerSettings.FilterItemSettings ownExceptionFilters) {
+
+        /**
+         * Adds the debug adapter which the conversion created to the settings, unless they have it already, once the
+         * run configuration uses it: as its editor applies it, so that a conversion in the editor which isn't applied
+         * leaves the settings as they are (#2624), and only once when it is applied again.
+         */
+        void addCreatedDebugAdapter() {
+            var manager = DebugAdapterManager.getInstance();
+            if (created && manager.getDebugAdapterServerById(debugAdapter.getId()) == null) {
+                manager.addDebugAdapterServer(debugAdapter);
+            }
+        }
+
+        /**
+         * Keeps the debug adapter which the conversion created where the conversions which users ask for in the
+         * editors of other run configurations find it while the settings don't have it (#2624): as an equal debug
+         * adapter, which they then use too, and as a name which is taken. The editor of the run configuration holds it
+         * while it shows the conversion, until the run configuration is applied, or the conversion dropped.
+         */
+        void hold() {
+            if (created) {
+                PENDING_DEBUG_ADAPTERS.add(debugAdapter);
+            }
+        }
+
+        /**
+         * Releases the debug adapter which {@link #hold()} kept, once for each time that it was held.
+         */
+        void release() {
+            if (created) {
+                PENDING_DEBUG_ADAPTERS.remove(debugAdapter);
+            }
+        }
+
+        /**
+         * Returns the conversion of a copy of a run configuration whose conversion in its editor isn't applied yet, as
+         * Copy Configuration makes it, which refers to the debug adapter which that conversion created: the editor of
+         * the copy adds it to the settings once the copy is applied, unless they have it by then (#2624).
+         *
+         * @param debugAdapter the debug adapter which the conversion of the copied run configuration created.
+         * @return the conversion of the copy.
+         */
+        static @NotNull Conversion ofCopy(@NotNull UserDefinedDebugAdapterServerDefinition debugAdapter) {
+            // The conversion of the copied run configuration gives the debug adapter its exception breakpoint filters,
+            // and the log tells it: the copy has no own values left
+            return new Conversion(debugAdapter, true, "none", debugAdapter.getId(), null);
+        }
 
         /**
          * Gives the debug adapter the exception breakpoint filters of the debug sessions of the run configuration,
@@ -587,15 +646,19 @@ public final class DAPRunConfigurationMigration {
     /**
      * Converts the given run configuration: it refers to a debug adapter of the settings, with the values which it
      * runs with, instead of having its own values. The debug adapter is the one which it refers to if its own values
-     * equal its settings, else an equal one, and otherwise one which this method adds to the settings: a copy of its
-     * debug adapter with its own values, or without a debug adapter, one made from them.
+     * equal its settings, else an equal one, and otherwise one which this method creates: a copy of its debug adapter
+     * with its own values, or without a debug adapter, one made from them, which the migration adds to the settings
+     * at once.
      *
      * @param configuration the run configuration.
      * @param name          the name of the run configuration, which a debug adapter created for it takes.
      * @param requested     true if the user asked for it in the editor of the run configuration: a debug adapter
-     *                      which isn't found, as one of a plugin which isn't installed, is then replaced too, and the
+     *                      which isn't found, as one of a plugin which isn't installed, is then replaced too, the
      *                      debug adapter which it is converted from is the one which the editor shows
-     *                      ({@link #findConvertedDebugAdapter}).
+     *                      ({@link #findConvertedDebugAdapter}), and a debug adapter which it creates isn't added to
+     *                      the settings, which the editor does once the run configuration is applied
+     *                      ({@link Conversion#addCreatedDebugAdapter()}). An equal one which such a conversion of
+     *                      another run configuration created is used too ({@link Conversion#hold()}).
      * @return the debug adapter which the run configuration refers to, or null if it is left as it is: it has no own
      * values, or it refers to a debug adapter of a plugin, or without a debug adapter, it has no command of its own.
      */
@@ -649,12 +712,20 @@ public final class DAPRunConfigurationMigration {
             // equals its debug adapter
             target = userDefined;
         } else {
-            target = findEqual(configuration, inEffect, userDefined);
+            target = findEqual(configuration, inEffect, userDefined, requested);
             if (target == null) {
                 target = userDefined != null
                         ? createCopy(userDefined, values, name)
                         : createFrom(configuration, values, name);
-                DebugAdapterManager.getInstance().addDebugAdapterServer(target);
+                created = true;
+                if (!requested) {
+                    // Before the run configuration refers to it, and so that the next run configuration which the
+                    // migration converts finds it as an equal one
+                    DebugAdapterManager.getInstance().addDebugAdapterServer(target);
+                }
+            } else if (DebugAdapterManager.getInstance().getDebugAdapterServerById(target.getId()) == null) {
+                // One which the conversion of another run configuration in its editor created: whichever of the two is
+                // applied first adds it to the settings
                 created = true;
             }
         }
@@ -790,16 +861,22 @@ public final class DAPRunConfigurationMigration {
 
     /**
      * Returns a user-defined debug adapter of the settings whose values in effect are the given ones, and which gives
-     * the run configuration the DAP parameters and the address and port of an attach which it runs with now.
+     * the run configuration the DAP parameters and the address and port of an attach which it runs with now. For a
+     * conversion which the user asked for, also one which the conversion of another run configuration in its editor
+     * created, which the settings don't have yet.
      */
     private static @Nullable UserDefinedDebugAdapterServerDefinition findEqual(
             @NotNull DAPRunConfiguration configuration,
             @NotNull InEffect inEffect,
-            @Nullable UserDefinedDebugAdapterServerDefinition current) {
+            @Nullable UserDefinedDebugAdapterServerDefinition current,
+            boolean requested) {
         Project project = configuration.getProject();
-        return DebugAdapterManager.getInstance().getDebugAdapterServers().stream()
+        var userDefined = DebugAdapterManager.getInstance().getDebugAdapterServers().stream()
                 .filter(UserDefinedDebugAdapterServerDefinition.class::isInstance)
-                .map(UserDefinedDebugAdapterServerDefinition.class::cast)
+                .map(UserDefinedDebugAdapterServerDefinition.class::cast);
+        // Never for the migration, whose run configurations would refer to a debug adapter which the settings may
+        // never get
+        return Stream.concat(userDefined, requested ? getPendingDebugAdapters() : Stream.empty())
                 .filter(candidate -> candidate != current
                         && candidate != UserDefinedDebugAdapterServerDefinition.NONE)
                 // The same one each time, whatever the order of the settings
@@ -1135,8 +1212,21 @@ public final class DAPRunConfigurationMigration {
         return address.isEmpty() || LOOPBACK_ADDRESS.equals(address);
     }
 
+    /**
+     * Returns the debug adapters which the conversions which users asked for in the editors of run configurations
+     * created, while the settings don't have them.
+     */
+    private static @NotNull Stream<UserDefinedDebugAdapterServerDefinition> getPendingDebugAdapters() {
+        var manager = DebugAdapterManager.getInstance();
+        return PENDING_DEBUG_ADAPTERS.stream()
+                .distinct()
+                .filter(debugAdapter -> manager.getDebugAdapterServerById(debugAdapter.getId()) == null);
+    }
+
     private static @NotNull String getUniqueName(@NotNull String name) {
-        Set<String> names = DebugAdapterManager.getInstance().getDebugAdapterServers().stream()
+        // Nor the name of one which the settings get once the run configuration which uses it is applied
+        Set<String> names = Stream.concat(DebugAdapterManager.getInstance().getDebugAdapterServers().stream(),
+                        getPendingDebugAdapters())
                 .map(DebugAdapterServerDefinition::getDisplayName)
                 .collect(Collectors.toSet());
         return UniqueNameGenerator.generateUniqueName(name, "", "", " (", ")", candidate -> !names.contains(candidate));

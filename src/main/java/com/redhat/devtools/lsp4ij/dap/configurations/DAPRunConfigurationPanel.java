@@ -82,7 +82,8 @@ import java.util.stream.Stream;
  * <p>
  * A run configuration which the migration of #2556 leaves with its own values, since it is stored in a shared file, or
  * which runs with them without a debug adapter, can be converted on request, as the migration converts the others
- * ({@link DAPRunConfigurationMigration#convert}).
+ * ({@link DAPRunConfigurationMigration#convert}). A debug adapter which that conversion creates is added to the
+ * settings only once the run configuration is applied (#2624).
  */
 @ApiStatus.Internal
 public final class DAPRunConfigurationPanel implements Disposable {
@@ -111,6 +112,40 @@ public final class DAPRunConfigurationPanel implements Disposable {
                                   @NotNull String launchConfigurationId,
                                   @NotNull String attachConfigurationId,
                                   boolean attachStartServer) {
+    }
+
+    /**
+     * The own DAP parameters of the run configuration, and its own address and port of an attach, as they are edited.
+     *
+     * @param launchParameters the own DAP parameters of a launch, or an empty string for none.
+     * @param attachParameters the own DAP parameters of an attach, or an empty string for none.
+     * @param attachAddress    the own address of an attach, or an empty string for none.
+     * @param attachPort       the own port of an attach, or an empty string for none.
+     */
+    private record OwnSessionValues(@NotNull String launchParameters,
+                                    @NotNull String attachParameters,
+                                    @NotNull String attachAddress,
+                                    @NotNull String attachPort) {
+
+        @NotNull String parameters(@NotNull DebugMode debugMode) {
+            return debugMode == DebugMode.ATTACH ? attachParameters : launchParameters;
+        }
+    }
+
+    /**
+     * What a conversion which the user asked for changed in the editor, which choosing a debug adapter after it, before
+     * the run configuration is applied, brings back (#2624): the conversion drops own DAP parameters, an address or a
+     * port which equal those of the debug adapter which it uses, and the own DAP parameters of a run configuration
+     * without a debug adapter become the debug configurations of the one which it creates, which is dropped with it.
+     *
+     * @param ownFields the settings of the debug adapter which the run configuration overrides before the conversion.
+     * @param before    the own DAP parameters, address and port of an attach before the conversion.
+     * @param after     those which the conversion set, which are brought back only where the user didn't change them
+     *                  since.
+     */
+    private record ConversionChanges(@NotNull EnumSet<DebugAdapterField> ownFields,
+                                     @NotNull OwnSessionValues before,
+                                     @NotNull OwnSessionValues after) {
     }
 
     private final @NotNull Project project;
@@ -198,8 +233,11 @@ public final class DAPRunConfigurationPanel implements Disposable {
     private boolean copyOfDebugAdapter;
     // Whether the user asked to remove the own values of the run configuration, which applying it then does
     private boolean clearOwnFieldsRequested;
-    // The conversion which the user asked for, which the log tells once the shown run configuration is applied
+    // The conversion which the user asked for, which the log tells once the shown run configuration is applied. A debug
+    // adapter which it created is added to the settings only then (#2624): until then, the drop-down shows it as new
     private @Nullable DAPRunConfigurationMigration.Conversion conversion;
+    // What that conversion changed in the editor, while it isn't applied
+    private @Nullable ConversionChanges conversionChanges;
     // The own installer which the conversion of a run configuration without a debug adapter keeps, as the migration
     // keeps it, unused, with the id of the debug adapter which the run configuration then refers to
     private @NotNull String convertedInstaller = "";
@@ -250,7 +288,7 @@ public final class DAPRunConfigurationPanel implements Disposable {
         // Own values of the settings of the debug adapter, which override them
         useDebugAdapterSettingsLink.addHyperlinkListener(e -> useDebugAdapterSettings());
         convertLink.addHyperlinkListener(e -> convert());
-        // It adds the debug adapter at once, as New… does
+        // A debug adapter which it creates is added to the settings only once the run configuration is applied
         convertLink.setToolTipText(DAPBundle.message("dap.settings.editor.override.convert.tooltip"));
         var linkPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
         linkPanel.add(useDebugAdapterSettingsLink);
@@ -315,7 +353,19 @@ public final class DAPRunConfigurationPanel implements Disposable {
         ownFields = configuration.getOwnDebugAdapterFields();
         copyOfDebugAdapter = options.isCopyOfDebugAdapter();
         clearOwnFieldsRequested = false;
-        conversion = null;
+        // A debug adapter which a conversion created, which the settings don't have, is dropped
+        clearConversion();
+        var pending = options.getPendingDebugAdapter();
+        if (pending != null && pending.getId().equals(serverId)
+                && DebugAdapterManager.getInstance().getDebugAdapterServerById(serverId) == null) {
+            // A copy of a run configuration whose conversion isn't applied yet, as Copy Configuration makes it, refers
+            // to the debug adapter which that conversion created: it adds it to the settings once it is applied too
+            conversion = DAPRunConfigurationMigration.Conversion.ofCopy(pending);
+            conversion.hold();
+            // It refers to that debug adapter alone: none of the settings, of its template or its name, stands in for
+            // it (#2587)
+            storedReference = null;
+        }
         convertedInstaller = "";
         convertedServerId = "";
         shown = configuration;
@@ -340,11 +390,21 @@ public final class DAPRunConfigurationPanel implements Disposable {
      * Stores what the user set in the given run configuration: the references to its debug adapter and to its debug
      * configurations, and the settings of its debug session, but no setting of its debug adapter, whose own values it
      * removes only when the user asked for it, or chose another debug adapter. The dialog applies the editor to a copy
-     * of the run configuration too, as it checks it, which isn't the shown run configuration.
+     * of the run configuration too, as it checks it, which isn't the shown run configuration. A debug adapter which a
+     * conversion created is added to the settings once the shown run configuration is applied, and a copy finds it
+     * until then.
      *
      * @param configuration the run configuration.
      */
     public void apply(@NotNull DAPRunConfiguration configuration) {
+        var pending = getPendingDebugAdapter();
+        boolean refersToPending = pending != null && pending.getId().equals(serverId);
+        if (refersToPending && configuration == shown && conversion != null) {
+            // Only now that the run configuration which the user converted refers to it: Cancel leaves the settings as
+            // they were (#2624)
+            conversion.addCreatedDebugAdapter();
+        }
+        configuration.getOptions().setPendingDebugAdapter(refersToPending && configuration != shown ? pending : null);
         boolean chosen = !Objects.requireNonNullElse(configuration.getServerId(), "").equals(serverId);
         setIfEdited(configuration.getServerId(), serverId, configuration::setServerId);
         boolean clearOwnFields = isClearingOwnFields();
@@ -386,7 +446,7 @@ public final class DAPRunConfigurationPanel implements Disposable {
                 // run configurations may use, gets its exception breakpoint filters only then
                 conversion.copyExceptionFilters();
                 DAPRunConfigurationMigration.logConversion(configuration.getName(), conversion);
-                conversion = null;
+                clearConversion();
             }
         }
     }
@@ -432,7 +492,10 @@ public final class DAPRunConfigurationPanel implements Disposable {
                 : Stream.<DebugAdapterChoice>empty();
         Comparator<DebugAdapterServerDefinition> byName =
                 Comparator.comparing(DebugAdapterServerDefinition::getDisplayName, String.CASE_INSENSITIVE_ORDER);
-        var choices = Stream.concat(missing, DebugAdapterManager.getInstance().getDebugAdapterServers().stream()
+        // With the one which a conversion created, which the settings get once the run configuration is applied
+        var debugAdapters = Stream.concat(DebugAdapterManager.getInstance().getDebugAdapterServers().stream(),
+                Stream.ofNullable(getPendingDebugAdapter()));
+        var choices = Stream.concat(missing, debugAdapters
                         .sorted(byName)
                         .map(server -> new DebugAdapterChoice(server.getId(), server)))
                 .toList();
@@ -486,10 +549,13 @@ public final class DAPRunConfigurationPanel implements Disposable {
         sessionPanel.setLoopbackAttachAddress(isLoopbackAttachAddress());
         sessionPanel.setDebugAdapter(debugAdapter);
         // The settings have no page for the debug adapters in the templates for new projects, which the default project
-        // has
-        editButton.setEnabled(debugAdapter != null && !project.isDefault());
+        // has, nor for one which a conversion created, until the run configuration is applied
+        boolean pending = debugAdapter != null && debugAdapter == getPendingDebugAdapter();
+        editButton.setEnabled(debugAdapter != null && !project.isDefault() && !pending);
         editButton.setToolTipText(DAPBundle.message(project.isDefault()
                 ? "dap.settings.editor.server.edit.tooltip.defaultProject"
+                : pending
+                ? "dap.settings.editor.server.edit.tooltip.pending"
                 : "dap.settings.editor.server.edit.tooltip"));
         updateOverrideHint(debugAdapter);
         updateCommand();
@@ -500,15 +566,39 @@ public final class DAPRunConfigurationPanel implements Disposable {
      * configuration finds it, and in another IDE, where it has another id, as the one of a shared run configuration,
      * by the choice of the user, its template or its name (#2587).
      *
-     * @return the debug adapter, or null if it refers to none, if it isn't found, or if several match it.
+     * @return the debug adapter, of the settings, or which a conversion created, or null if it refers to none, if it
+     * isn't found, or if several match it.
      */
     private @Nullable DebugAdapterServerDefinition findDebugAdapter() {
         if (!DAPRunConfigurationOptions.isDebugAdapterId(serverId)) {
             return null;
         }
+        var pending = getPendingDebugAdapter();
+        if (pending != null && pending.getId().equals(serverId)) {
+            // The debug adapter which a conversion created, which the settings don't have until the run configuration
+            // is applied (#2624)
+            return pending;
+        }
         return serverId.equals(storedServerId) && storedReference != null
                 ? resolveStoredReference().server()
                 : DebugAdapterManager.getInstance().getDebugAdapterServerById(serverId);
+    }
+
+    /**
+     * Returns the debug adapter which the conversion which the user asked for created, while the settings don't have
+     * it: applying the run configuration adds it to them (#2624).
+     *
+     * @return the debug adapter which isn't in the settings yet, or null if there is none.
+     */
+    private @Nullable UserDefinedDebugAdapterServerDefinition getPendingDebugAdapter() {
+        var requested = conversion;
+        if (requested == null || !requested.created()) {
+            return null;
+        }
+        var debugAdapter = requested.debugAdapter();
+        return DebugAdapterManager.getInstance().getDebugAdapterServerById(debugAdapter.getId()) == null
+                ? debugAdapter
+                : null;
     }
 
     private @NotNull ServerReference.Resolution<DebugAdapterServerDefinition> resolveStoredReference() {
@@ -537,10 +627,12 @@ public final class DAPRunConfigurationPanel implements Disposable {
      * one. A debug adapter which has predefined debug configurations for one debug mode only selects that debug mode,
      * as Attach for one which only attaches. Choosing the debug adapter which the run configuration refers to again,
      * before it is applied, restores what it chose for it, its debug mode, debug configurations and whether an attach
-     * starts it, rather than the defaults of the debug adapter.
+     * starts it, rather than the defaults of the debug adapter. A conversion which the user asked for before is dropped
+     * ({@link #dropConversion()}).
      */
     private void chooseDebugAdapter(@NotNull DebugAdapterChoice choice) {
         rememberStoredSessionChoices();
+        dropConversion();
         var debugAdapter = choice.debugAdapter();
         if (debugAdapter != null && standsInForStoredDebugAdapter(debugAdapter)) {
             // One of those which match the debug adapter of another IDE, which a shared run configuration refers to
@@ -616,7 +708,7 @@ public final class DAPRunConfigurationPanel implements Disposable {
      */
     private void editDebugAdapter() {
         var debugAdapter = findDebugAdapter();
-        if (debugAdapter == null || project.isDefault()) {
+        if (debugAdapter == null || project.isDefault() || debugAdapter == getPendingDebugAdapter()) {
             return;
         }
         // By its id: two debug adapters may have the same name
@@ -711,15 +803,17 @@ public final class DAPRunConfigurationPanel implements Disposable {
     /**
      * Converts the run configuration as it is edited, as the migration of #2556 converts the others: it then uses a
      * debug adapter of the settings with its own values, the one which it refers to if they equal its settings, else
-     * an equal one, and otherwise one which the conversion adds to the settings, as New… does, and which the
-     * drop-down then shows. Applying the run configuration removes its own values, but the own installer of one
-     * without a debug adapter, which it keeps, unused, as the migration does.
+     * an equal one, and otherwise a new one, which the drop-down then shows, and which is added to the settings once
+     * the run configuration is applied, so that Cancel leaves the settings as they are (#2624). Applying the run
+     * configuration removes its own values, but the own installer of one without a debug adapter, which it keeps,
+     * unused, as the migration does.
      */
     private void convert() {
         var configuration = shown;
         if (configuration == null) {
             return;
         }
+        var before = getOwnSessionValues();
         // The own values of the run configuration, which the editor doesn't change, with what the user edited
         var converted = (DAPRunConfiguration) DAPConfigurationType.getInstance().getConfigurationFactories()[0]
                 .createTemplateConfiguration(project);
@@ -734,6 +828,9 @@ public final class DAPRunConfigurationPanel implements Disposable {
             return;
         }
         conversion = converting;
+        // Where the conversions of other run configurations find a debug adapter which it created
+        converting.hold();
+        var ownFieldsBefore = ownFields;
         var options = converted.getOptions();
         rememberStoredSessionChoices();
         serverId = Objects.requireNonNullElse(converted.getServerId(), "");
@@ -750,8 +847,81 @@ public final class DAPRunConfigurationPanel implements Disposable {
         }
         sessionPanel.setAttachAddress(options.getOwnAttachAddress());
         sessionPanel.setAttachPort(options.getOwnAttachPort());
+        conversionChanges = new ConversionChanges(ownFieldsBefore, before, getOwnSessionValues());
         refreshDebugAdapters();
         changeListener.run();
+    }
+
+    /**
+     * Drops the conversion which the user asked for, as they choose a debug adapter after it, before the run
+     * configuration is applied (#2624): a debug adapter which it created isn't added to the settings, and leaves the
+     * drop-down, and the editor shows the run configuration as before the conversion, with its own values, and with
+     * the own DAP parameters, address and port of an attach which the conversion dropped or changed, but those which
+     * the user changed since. Choosing the debug adapter which the run configuration refers to then keeps its own
+     * values, and choosing another one drops them once it is applied, as without a conversion.
+     */
+    private void dropConversion() {
+        if (conversion == null) {
+            return;
+        }
+        var changes = conversionChanges;
+        var pending = getPendingDebugAdapter();
+        if (pending != null && debugAdapterCombo.getModel() instanceof DefaultComboBoxModel<DebugAdapterChoice> model) {
+            // Not the selected entry, as another one is chosen: the drop-down keeps its selection
+            model.removeElement(new DebugAdapterChoice(pending.getId(), pending));
+        }
+        clearConversion();
+        if (changes == null) {
+            // A copy which refers to the debug adapter which the conversion of the copied run configuration created
+            // changed nothing in the editor
+            return;
+        }
+        ownFields = changes.ownFields();
+        clearOwnFieldsRequested = false;
+        convertedInstaller = "";
+        convertedServerId = "";
+        var current = getOwnSessionValues();
+        var before = changes.before();
+        var after = changes.after();
+        for (var debugMode : DebugMode.values()) {
+            if (isRestored(current.parameters(debugMode), before.parameters(debugMode), after.parameters(debugMode))) {
+                sessionPanel.setOwnParameters(debugMode, before.parameters(debugMode));
+            }
+        }
+        if (isRestored(current.attachAddress(), before.attachAddress(), after.attachAddress())) {
+            sessionPanel.setAttachAddress(before.attachAddress());
+        }
+        if (isRestored(current.attachPort(), before.attachPort(), after.attachPort())) {
+            sessionPanel.setAttachPort(before.attachPort());
+        }
+    }
+
+    /**
+     * Forgets the conversion which the user asked for, and releases a debug adapter which it created, which the
+     * conversions of other run configurations then no longer find, but those which use it too.
+     */
+    private void clearConversion() {
+        var held = conversion;
+        if (held != null) {
+            held.release();
+        }
+        conversion = null;
+        conversionChanges = null;
+    }
+
+    /**
+     * Returns true if a value which a conversion changed is brought back as it was before: the user didn't change it
+     * since.
+     */
+    private static boolean isRestored(@NotNull String current, @NotNull String before, @NotNull String after) {
+        return !before.equals(after) && current.equals(after);
+    }
+
+    private @NotNull OwnSessionValues getOwnSessionValues() {
+        return new OwnSessionValues(sessionPanel.getOwnParameters(DebugMode.LAUNCH),
+                sessionPanel.getOwnParameters(DebugMode.ATTACH),
+                Objects.requireNonNullElse(sessionPanel.getAttachAddress(), ""),
+                Objects.requireNonNullElse(sessionPanel.getAttachPort(), ""));
     }
 
     /**
@@ -794,7 +964,10 @@ public final class DAPRunConfigurationPanel implements Disposable {
         }
         var debugAdapter = choice.debugAdapter();
         if (debugAdapter != null) {
-            return debugAdapter.getDisplayName();
+            // One which a conversion created says that the settings don't have it yet
+            return debugAdapter == getPendingDebugAdapter()
+                    ? DAPBundle.message("dap.settings.editor.server.pending", debugAdapter.getDisplayName())
+                    : debugAdapter.getDisplayName();
         }
         if (choice.id().equals(storedServerId) && resolveStoredReference().isAmbiguous()) {
             // Several of the settings match it, as the one of a shared run configuration in another IDE (#2587)
@@ -832,8 +1005,9 @@ public final class DAPRunConfigurationPanel implements Disposable {
         expandedCommandLabel.setVisible(visible && !expandedCommandLabel.getText().isEmpty());
         noCommandHint.setVisible(visible && noCommand);
         // As Edit…, which the link does: the settings have no page for the debug adapters in the templates for new
-        // projects, which the default project has
-        enterCommandLink.setVisible(!project.isDefault());
+        // projects, which the default project has, nor for one which a conversion created, until the run configuration
+        // is applied
+        enterCommandLink.setVisible(!project.isDefault() && debugAdapter != getPendingDebugAdapter());
         commandRow.revalidate();
         commandRow.repaint();
     }
@@ -859,6 +1033,7 @@ public final class DAPRunConfigurationPanel implements Disposable {
     @Override
     public void dispose() {
         disposed = true;
+        clearConversion();
         DebugAdapterManager.getInstance().removeDebugAdapterServerListener(listener);
     }
 }
