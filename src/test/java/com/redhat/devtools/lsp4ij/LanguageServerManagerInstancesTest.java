@@ -11,6 +11,7 @@ import com.intellij.codeHighlighting.TextEditorHighlightingPassRegistrar;
 import com.intellij.codeInsight.codeVision.settings.CodeVisionSettings;
 import com.intellij.codeInsight.daemon.impl.DaemonCodeAnalyzerImpl;
 import com.intellij.codeInsight.daemon.impl.HighlightInfo;
+import com.intellij.codeInsight.intention.IntentionAction;
 import com.intellij.notification.Notification;
 import com.intellij.notification.NotificationType;
 import com.intellij.openapi.application.ApplicationManager;
@@ -545,6 +546,33 @@ public class LanguageServerManagerInstancesTest extends LSPCodeInsightFixtureTes
         waitForStatus(a, ServerStatus.stopped);
     }
 
+    /**
+     * The editor shows the quick fixes of the diagnostics of the instance that a moved file left until it shows the
+     * diagnostics of the file again. Asked once that instance has stopped, as a log of the highlighters of the editor
+     * asked them on CI, they don't start it again: it would run without a document, and nothing would stop it, which
+     * failed testTheInstanceThatAMovedFileLeavesStopsOnceItHasNoDocumentLeft.
+     */
+    public void testTheQuickFixOfADiagnosticOfTheInstanceThatAMovedFileLeftDoesNotStartItAgain() throws Exception {
+        // The pass factory shows the diagnostics, as in testAMovedFileShowsOnlyTheDiagnosticsOfItsNewInstance
+        new LSPDiagnosticsPassFactory().registerHighlightingPassFactory(
+                TextEditorHighlightingPassRegistrar.getInstance(myFixture.getProject()), myFixture.getProject());
+        var file = file("a/moved.instances").getVirtualFile();
+        var a = openAndConnect(file);
+        PlatformTestUtil.waitWithEventsDispatching("The diagnostics of instance a must be shown",
+                () -> List.of("from a").equals(shownDiagnostics(file)), TIMEOUT);
+        var quickFix = quickFixOf(file, "from a");
+
+        move(file, myFixture.getTempDirFixture().findOrCreateDir("b"));
+        assertEquals("b", waitForTheInstanceConnectedTo(file, rootOf("b")).getInstanceRoot().getName());
+        waitForStatus(a, ServerStatus.stopped);
+
+        // As the highlighting asks the quick fixes that the editor still shows for the file, off the EDT, where they
+        // wait for their code actions
+        waitFor(CompletableFuture.supplyAsync(quickFix::getFamilyName, AppExecutorUtil.getAppExecutorService()));
+        assertEquals("The quick fix must not start the instance that has no document left again", ServerStatus.stopped,
+                a.getServerStatus());
+    }
+
     public void testAFileMovedToARootWhoseClientFeaturesLeaveItOutLeavesNoInstanceThere() throws Exception {
         definition.disabledRoot = "b";
         var file = file("a/moved.instances").getVirtualFile();
@@ -938,6 +966,21 @@ public class LanguageServerManagerInstancesTest extends LSPCodeInsightFixtureTes
                 .map(HighlightInfo::getDescription)
                 .filter(Objects::nonNull)
                 .toList();
+    }
+
+    /**
+     * Returns the quick fix of the diagnostic with the given message that the editor of the given file shows.
+     */
+    private @NotNull IntentionAction quickFixOf(@NotNull VirtualFile file, @NotNull String message) {
+        var document = FileDocumentManager.getInstance().getDocument(file);
+        assertNotNull(document);
+        return DaemonCodeAnalyzerImpl.getHighlights(document, null, myFixture.getProject())
+                .stream()
+                .filter(info -> message.equals(info.getDescription()))
+                .map(info -> info.findRegisteredQuickFix((descriptor, range) -> descriptor.getAction()))
+                .filter(Objects::nonNull)
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("The diagnostic '" + message + "' must have a quick fix"));
     }
 
     private @NotNull PsiFile file(@NotNull String path) {

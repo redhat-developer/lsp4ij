@@ -2117,10 +2117,13 @@ public class LanguageServerWrapper implements Disposable {
     /**
      * Returns the language server of the current start once it is initialized, or null if it isn't started, without
      * starting it as {@link #getInitializedServer()} does. For a caller which holds documentsLock, as the close of a
-     * document: start() waits for this wrapper's monitor, which stop() holds while it waits for documentsLock.
+     * document: start() waits for this wrapper's monitor, which stop() holds while it waits for documentsLock. And for
+     * one which a stopped language server is of no use to, as the quick fixes of a diagnostic that it published: a
+     * start for them would have no document, and nothing would stop it again.
      */
+    @ApiStatus.Internal
     @Nullable
-    CompletableFuture<LanguageServer> getStartedServer() {
+    public CompletableFuture<LanguageServer> getStartedServer() {
         var initialized = initializeFuture;
         return initialized != null ? initialized.thenApply(r -> this.languageServer) : null;
     }
