@@ -42,6 +42,7 @@ import com.redhat.devtools.lsp4ij.settings.ServerTrace;
 import com.redhat.devtools.lsp4ij.settings.ui.CommandLineWidget;
 import com.redhat.devtools.lsp4ij.settings.ui.InstallerPanel;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -163,15 +164,7 @@ public class DebugAdapterServerPanel implements Disposable {
             }
 
             private void updateLabel(JLabel previewCommandLabel) {
-                String preview = resolveCommandLine(commandLine.getText(), project);
-                if (preview.equals(commandLine.getText())) {
-                    previewCommandLabel.setToolTipText("");
-                    previewCommandLabel.setText("");
-                } else {
-                    previewCommandLabel.setToolTipText(preview);
-                    String shortPreview = preview.length() > COMMAND_LENGTH_MAX ? preview.substring(0, COMMAND_LENGTH_MAX) + "..." : preview;
-                    previewCommandLabel.setText(shortPreview);
-                }
+                showExpandedCommand(commandLine.getText(), previewCommandLabel, project);
             }
 
             @Override
@@ -184,6 +177,32 @@ public class DebugAdapterServerPanel implements Disposable {
                 updateLabel(previewCommandLabel);
             }
         });
+    }
+
+    /**
+     * Shows in the given label the given command with its macros expanded, as a run expands them, and nothing when it
+     * has none: the label under the command of the Server tab, and under the one of the editor of a run configuration,
+     * which shows it read only (#2634). A long one is cut, and the tooltip of the label shows it whole.
+     *
+     * @param commandLine         the command, which can contain macros.
+     * @param previewCommandLabel the label which shows it with its macros expanded.
+     * @param project             the project, whose macros, as {@code $PROJECT_DIR$}, are expanded.
+     */
+    @ApiStatus.Internal
+    public static void showExpandedCommand(@NotNull String commandLine,
+                                           @NotNull JLabel previewCommandLabel,
+                                           @NotNull Project project) {
+        String preview = resolveCommandLine(commandLine, project);
+        if (preview.equals(commandLine)) {
+            previewCommandLabel.setToolTipText("");
+            previewCommandLabel.setText("");
+        } else {
+            previewCommandLabel.setToolTipText(preview);
+            String shortPreview = preview.length() > COMMAND_LENGTH_MAX
+                    ? preview.substring(0, COMMAND_LENGTH_MAX) + "..."
+                    : preview;
+            previewCommandLabel.setText(shortPreview);
+        }
     }
 
     private static JLabel createLabelForComponent(@NotNull @NlsContexts.Label String labelText, @NotNull JComponent component) {

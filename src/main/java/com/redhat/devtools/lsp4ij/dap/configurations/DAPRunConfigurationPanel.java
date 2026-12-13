@@ -21,6 +21,7 @@ import com.intellij.openapi.ui.ComboBox;
 import com.intellij.ui.HyperlinkLabel;
 import com.intellij.ui.SimpleListCellRenderer;
 import com.intellij.ui.components.JBLabel;
+import com.intellij.ui.components.JBTextField;
 import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.JBUI;
 import com.intellij.util.ui.UIUtil;
@@ -34,8 +35,11 @@ import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterServerListener;
 import com.redhat.devtools.lsp4ij.dap.settings.DebugAdapterServerListConfigurable;
+import com.redhat.devtools.lsp4ij.dap.settings.ui.DebugAdapterServerPanel;
 import com.redhat.devtools.lsp4ij.dap.settings.ui.DebugSessionPanel;
 import com.redhat.devtools.lsp4ij.dap.settings.ui.NewDebugAdapterServerDialog;
+import com.redhat.devtools.lsp4ij.installation.CommandLineUpdater;
+import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.settings.ServerTrace;
 import com.redhat.devtools.lsp4ij.settings.ui.DescriptionPanel;
 import org.jetbrains.annotations.ApiStatus;
@@ -50,6 +54,7 @@ import javax.swing.DefaultComboBoxModel;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
+import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.event.ItemEvent;
 import java.util.Comparator;
@@ -61,8 +66,8 @@ import java.util.stream.Stream;
 /**
  * The editor of a DAP run configuration, on one page (#2556): the debug adapter of the settings which it refers to,
  * with Edit… and New…, a hint when it overrides settings of its debug adapter with its own values, the settings of its
- * debug session ({@link DebugSessionPanel}), with the DAP parameters of the debug configuration which it refers to, and
- * its trace.
+ * debug session ({@link DebugSessionPanel}), with the DAP parameters of the debug configuration which it refers to, the
+ * command which starts its debug adapter, read only, and its trace.
  * <p>
  * What belongs to the debug adapter, as its command, its environment variables or its mappings, is edited in Settings |
  * Build, Execution, Deployment | Debugger | Debug Adapter Protocol, and never copied into the run configuration: the
@@ -118,6 +123,37 @@ public final class DAPRunConfigurationPanel implements Disposable {
     private final @NotNull HyperlinkLabel convertLink =
             new HyperlinkLabel(DAPBundle.message("dap.settings.editor.override.convert"));
     private final @NotNull DebugSessionPanel sessionPanel;
+    // The command which the run starts the debug adapter with, read only (#2634): the one of the debug adapter, or the
+    // run configuration's own one, neither of which the editor edits
+    private final @NotNull JBLabel commandLabel =
+            new JBLabel(DAPBundle.message("dap.settings.editor.server.command.field"));
+    // Narrow, in a panel which the form makes as wide as the page: a long command scrolls in the field, rather than
+    // widening the page
+    private final @NotNull JBTextField commandField = new JBTextField(10);
+    private final @NotNull BorderLayoutPanel commandRow = JBUI.Panels.simplePanel().addToCenter(commandField);
+    // The command with its macros expanded, as the Server tab of the debug adapter shows it, but no wider than the
+    // field, which the form makes as wide as the page: a long one is cut, rather than widening the page, and the
+    // tooltip of the label shows it whole
+    private final @NotNull JBLabel expandedCommandLabel = new JBLabel() {
+
+        @Override
+        public Dimension getPreferredSize() {
+            return asWideAsTheField(super.getPreferredSize());
+        }
+
+        @Override
+        public Dimension getMinimumSize() {
+            return asWideAsTheField(super.getMinimumSize());
+        }
+
+        private @NotNull Dimension asWideAsTheField(@NotNull Dimension size) {
+            return new Dimension(Math.min(size.width, commandField.getPreferredSize().width), size.height);
+        }
+    };
+    // Says that the debug adapter has no command, with the link which opens its settings
+    private final @NotNull BorderLayoutPanel noCommandHint = new BorderLayoutPanel();
+    private final @NotNull HyperlinkLabel enterCommandLink =
+            new HyperlinkLabel(DAPBundle.message("dap.settings.editor.server.command.none.edit"));
     private final @NotNull ComboBox<ServerTrace> serverTraceComboBox =
             new ComboBox<>(new DefaultComboBoxModel<>(ServerTrace.values()));
     private final @NotNull Runnable changeListener;
@@ -221,6 +257,23 @@ public final class DAPRunConfigurationPanel implements Disposable {
         // Debug Mode, Working directory, File, and the DAP parameters of the debug configuration
         sessionPanel = new DebugSessionPanel(builder, DebugSessionPanel.Mode.REFER, project);
         sessionPanel.setChangeListener(changeListener);
+
+        // The command which the run starts the debug adapter with, below what decides whether the run starts it, the
+        // debug mode and whether an attach starts it, so that showing or hiding it doesn't move them (#2634)
+        commandField.setEditable(false);
+        commandField.getEmptyText().setText(DAPBundle.message("dap.settings.editor.server.command.none.emptyText"));
+        commandLabel.setLabelFor(commandField);
+        builder.addLabeledComponent(commandLabel, commandRow);
+        // Without a gap above: the form puts an empty label at their left, whose gap would stay while they are hidden
+        builder.addComponentToRightColumn(expandedCommandLabel, 0);
+        enterCommandLink.addHyperlinkListener(e -> editDebugAdapter());
+        var enterCommandPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        enterCommandPanel.add(enterCommandLink);
+        noCommandHint.addToCenter(
+                DescriptionPanel.create(DAPBundle.message("dap.settings.editor.server.command.none")));
+        noCommandHint.addToBottom(enterCommandPanel);
+        builder.addComponentToRightColumn(noCommandHint, 0);
+        sessionPanel.addStartingDebugAdapterListener(this::updateCommand);
 
         // Trace, for one debug session
         builder.addLabeledComponent(DAPBundle.message("dap.settings.editor.server.serverTrace.field"),
@@ -424,6 +477,7 @@ public final class DAPRunConfigurationPanel implements Disposable {
                 ? "dap.settings.editor.server.edit.tooltip.defaultProject"
                 : "dap.settings.editor.server.edit.tooltip"));
         updateOverrideHint(debugAdapter);
+        updateCommand();
     }
 
     /**
@@ -648,6 +702,8 @@ public final class DAPRunConfigurationPanel implements Disposable {
         // An empty address then connects to the address of the debug adapter
         sessionPanel.setLoopbackAttachAddress(isLoopbackAttachAddress());
         updateOverrideHint(findDebugAdapter());
+        // The command of the debug adapter, rather than its own one
+        updateCommand();
         changeListener.run();
     }
 
@@ -680,6 +736,57 @@ public final class DAPRunConfigurationPanel implements Disposable {
         // By its last known name too, as the run configuration which refers to it knows it
         return DAPBundle.message("dap.settings.editor.server.missing",
                 choice.id().equals(storedServerId) ? missingDebugAdapterLabel : choice.id());
+    }
+
+    /**
+     * Shows the command which the run starts the debug adapter with, read only, when the run starts it: in the Launch
+     * debug mode, and in the Attach one when it starts the debug adapter (#2634). Below it, its macros expanded, as the
+     * Server tab of the debug adapter shows them, or, for a user-defined debug adapter without a command, a hint with a
+     * link which opens its settings. Without a command, a debug adapter which a plugin brings is started as its plugin
+     * starts it, and without a debug adapter, the hints of the debug configurations say what the run uses: neither
+     * shows the row.
+     */
+    private void updateCommand() {
+        var debugAdapter = findDebugAdapter();
+        String command = resolveRunCommand(debugAdapter);
+        boolean noCommand = StringUtils.isBlank(command);
+        boolean visible = sessionPanel.isStartingDebugAdapter()
+                && (!noCommand || debugAdapter instanceof UserDefinedDebugAdapterServerDefinition);
+        commandLabel.setVisible(visible);
+        commandRow.setVisible(visible);
+        commandField.setText(command);
+        // From its start, rather than from its end, where setting the text leaves the caret
+        commandField.setCaretPosition(0);
+        boolean ownCommand = !isClearingOwnFields() && ownFields.contains(DebugAdapterField.COMMAND);
+        commandField.setToolTipText(DAPBundle.message(ownCommand
+                ? "dap.settings.editor.server.command.own.tooltip"
+                : "dap.settings.editor.server.command.readOnly.tooltip"));
+        DebugAdapterServerPanel.showExpandedCommand(command, expandedCommandLabel, project);
+        expandedCommandLabel.setVisible(visible && !expandedCommandLabel.getText().isEmpty());
+        noCommandHint.setVisible(visible && noCommand);
+        // As Edit…, which the link does: the settings have no page for the debug adapters in the templates for new
+        // projects, which the default project has
+        enterCommandLink.setVisible(!project.isDefault());
+        commandRow.revalidate();
+        commandRow.repaint();
+    }
+
+    /**
+     * Returns the command which the run starts the debug adapter with, as the run takes it
+     * ({@link DAPRunConfigurationOptions#getRunCommand()}): the run configuration's own command, else the current one
+     * of its debug adapter. Once applying the run configuration removes its own values, as after the user chose another
+     * debug adapter, it is the command of the debug adapter which the run configuration then uses.
+     */
+    private @NotNull String resolveRunCommand(@Nullable DebugAdapterServerDefinition debugAdapter) {
+        var configuration = shown;
+        if (configuration != null && !isClearingOwnFields()) {
+            // It refers to the debug adapter as it is stored: through the getter of its options, which those of a
+            // plugin may override
+            return configuration.getOptions().getRunCommand();
+        }
+        return debugAdapter instanceof CommandLineUpdater server
+                ? Objects.requireNonNullElse(server.getCommandLine(), "")
+                : "";
     }
 
     @Override

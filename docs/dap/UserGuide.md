@@ -31,6 +31,8 @@ A DAP run configuration has, on one page, what belongs to one debug session, and
 - `Use the launch configuration:` and `Use the launch DAP parameters (JSON)`, or those of the attach: the debug
   configuration of the debug adapter which the run configuration uses, and the DAP parameters which the client sends,
   see [Predefined configurations](#predefined-configurations) and [DAP parameters](#dap-parameters).
+- `Command`: the command which starts the debug adapter, read only, when the run starts it, see
+  [Debug adapter](#debug-adapter).
 - `Trace`: whether the console shows the DAP messages, see [DAP server traces](#dap-server-traces).
 
 The command of the debug adapter, its environment variables, how the client waits for it, its mappings and its
@@ -81,6 +83,12 @@ Choose another debug adapter. A run configuration without a debug adapter which 
 [Settings of its own](#settings-of-its-own)) runs without its debug adapter, with its own values: when its debug adapter
 is missing, its check says so as a warning, and as an error when the run configuration refers to a debug configuration
 of that debug adapter and has no DAP parameters of its own, as it then has none to send.
+
+`Command` shows, read only, the command which the run starts the debug adapter with, in the `Launch` debug mode and
+for an attach which starts the debug adapter (see [Attach](#attach)): the run configuration's own command (see
+[Settings of its own](#settings-of-its-own)), else the current one of its debug adapter, as it is written, with its
+[IntelliJ macros](#intellij-macro-expansion) expanded below it. When the debug adapter has no command, it says so,
+with `Enter its command…`, which opens the debug adapter in the settings, as `Edit…` does.
 
 A run configuration whose user-defined debug adapter has no command, and no installer which sets one, shows a warning
 for a launch, or for an attach which starts the debug adapter: `Debug adapter "<name>" has no command to start it`.

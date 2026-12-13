@@ -101,7 +101,7 @@ public class DefaultDebugAdapterDescriptor extends DebugAdapterDescriptor {
             String command = checkedCommand != null ? checkedCommand : dapOptions.getRunCommand();
             if (StringUtils.isBlank(command) && dapOptions.getDebugAdapterServer() instanceof
                     UserDefinedDebugAdapterServerDefinition server) {
-                // Its command is entered in the settings of the debug adapter, which the run configuration doesn't show
+                // Its command is entered in the settings of the debug adapter, which the run configuration only shows
                 throw new ExecutionException(DAPBundle.message("dap.settings.editor.configuration.server.noCommand",
                         server.getDisplayName()));
             }
