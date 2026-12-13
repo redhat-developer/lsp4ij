@@ -127,7 +127,7 @@ public class ProjectLanguageServerSettingsTest extends BasePlatformTestCase {
         List<LanguageServerSettingsListener.LanguageServerSettingsChangedEvent> events = listen(settings);
 
         settings.loadState(state(Map.of(ID, "{\"a\": 1}")));
-        settings.initializeComponent();
+        initialize(settings);
         PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
 
         assertEmpty(events);
@@ -136,7 +136,7 @@ public class ProjectLanguageServerSettingsTest extends BasePlatformTestCase {
     public void testALaterLoadTellsTheLanguageServersWhoseConfigurationChanged() {
         var settings = new ProjectLanguageServerSettings(getProject());
         settings.loadState(state(Map.of("same", "{\"a\": 1}", "changed", "{\"a\": 1}", "removed", "{\"a\": 1}")));
-        settings.initializeComponent();
+        initialize(settings);
         List<LanguageServerSettingsListener.LanguageServerSettingsChangedEvent> events = listen(settings);
 
         // As after a pull from version control
@@ -309,7 +309,7 @@ public class ProjectLanguageServerSettingsTest extends BasePlatformTestCase {
         assertTrue(xml, xml.contains("\"serverName\" value=\"My server\""));
 
         // And a later load, as after a pull
-        settings.initializeComponent();
+        initialize(settings);
         settings.loadState(state(Map.of(server.getId(), "{\"a\": 2}")));
         assertEquals("luau-lsp", settings.getState().myState.get(server.getId()).getServerTemplateId());
         PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
@@ -408,7 +408,7 @@ public class ProjectLanguageServerSettingsTest extends BasePlatformTestCase {
     public void testALaterLoadTellsTheLanguageServerWhichTheChangedSettingsApplyTo() {
         var server = addUserDefined("My Luau", "luau-lsp");
         var settings = loadedFromAnotherIde("luau-lsp", "Luau Language Server");
-        settings.initializeComponent();
+        initialize(settings);
         List<LanguageServerSettingsListener.LanguageServerSettingsChangedEvent> events = listen(settings);
 
         // As after a pull from version control
@@ -427,7 +427,7 @@ public class ProjectLanguageServerSettingsTest extends BasePlatformTestCase {
         var luau = addUserDefined("My Luau", "luau-lsp");
         var other = addUserDefined("My Other", "other-lsp");
         var settings = loadedFromAnotherIde("luau-lsp", "Luau Language Server");
-        settings.initializeComponent();
+        initialize(settings);
         List<LanguageServerSettingsListener.LanguageServerSettingsChangedEvent> events = listen(settings);
 
         // As after a pull from version control which changed the language server which the settings are for, and not
@@ -442,6 +442,98 @@ public class ProjectLanguageServerSettingsTest extends BasePlatformTestCase {
         assertNull("the settings no longer apply to the language server which they were for",
                 settings.getLanguageServerSettings(luau.getId()));
         assertEquals("{\"a\": 1}", settings.getLanguageServerSettings(other.getId()).getConfigurationContent());
+    }
+
+    public void testAnotherLanguageServerOfTheTemplateTellsTheOneWhichTheSettingsOfAnotherIdeApplyToUntilItIsRemoved() {
+        var luau = addUserDefined("My Luau", "luau-lsp");
+        var settings = loadedFromAnotherIde("luau-lsp", "Luau Language Server");
+        initialize(settings);
+        List<LanguageServerSettingsListener.LanguageServerSettingsChangedEvent> events = listen(settings);
+
+        // Two match now, which the settings apply to neither of
+        var second = addUserDefined("My other Luau", "luau-lsp");
+
+        PlatformTestUtil.waitWithEventsDispatching("both language servers must be told", () -> events.size() >= 2, 10);
+        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+        assertEquals(Set.of(luau.getId(), second.getId()), languageServerIds(events));
+        assertNull(settings.getLanguageServerSettings(luau.getId()));
+        assertNull(settings.getLanguageServerSettings(second.getId()));
+
+        // One again, which they apply to again
+        events.clear();
+        LanguageServersRegistry.getInstance().removeServerDefinition(getProject(), second);
+
+        PlatformTestUtil.waitWithEventsDispatching("the language server must be told", () -> !events.isEmpty(), 10);
+        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+        assertEquals(Set.of(luau.getId()), languageServerIds(events));
+        assertEquals("{\"a\": 1}", settings.getLanguageServerSettings(luau.getId()).getConfigurationContent());
+    }
+
+    public void testALanguageServerOfTheirTemplateTellsTheOneWhichTheSettingsOfAnotherIdeAppliedToByItsName() {
+        // Without a template, the settings apply to it by its name
+        var byName = addUserDefined("Luau Language Server", null);
+        var settings = loadedFromAnotherIde("luau-lsp", "Luau Language Server");
+        initialize(settings);
+        assertEquals("{\"a\": 1}", settings.getLanguageServerSettings(byName.getId()).getConfigurationContent());
+        List<LanguageServerSettingsListener.LanguageServerSettingsChangedEvent> events = listen(settings);
+
+        // One of their template, which they apply to instead
+        var ofTemplate = addUserDefined("My Luau", "luau-lsp");
+
+        PlatformTestUtil.waitWithEventsDispatching("both language servers must be told", () -> events.size() >= 2, 10);
+        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+        assertEquals(Set.of(byName.getId(), ofTemplate.getId()), languageServerIds(events));
+        assertNull(settings.getLanguageServerSettings(byName.getId()));
+        assertEquals("{\"a\": 1}", settings.getLanguageServerSettings(ofTemplate.getId()).getConfigurationContent());
+    }
+
+    public void testRemovingTheChosenLanguageServerTellsTheOneWhichTheSettingsOfAnotherIdeApplyToThen() {
+        var chosen = addUserDefined("Luau Language Server", null);
+        var other = addUserDefined("Luau Language Server", null);
+        var settings = loadedFromAnotherIde(null, "Luau Language Server");
+        initialize(settings);
+        // The user chose one of the two which have their name, and renamed it since, which they still apply to
+        settings.choose(OTHER_IDE_ID, chosen);
+        chosen.setName("My Luau");
+        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+        assertEquals("{\"a\": 1}", settings.getLanguageServerSettings(chosen.getId()).getConfigurationContent());
+        List<LanguageServerSettingsListener.LanguageServerSettingsChangedEvent> events = listen(settings);
+
+        // The other one of their name, which they apply to then
+        LanguageServersRegistry.getInstance().removeServerDefinition(getProject(), chosen);
+
+        PlatformTestUtil.waitWithEventsDispatching("the other language server must be told", () -> !events.isEmpty(),
+                10);
+        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+        assertEquals(Set.of(other.getId()), languageServerIds(events));
+        assertEquals("{\"a\": 1}", settings.getLanguageServerSettings(other.getId()).getConfigurationContent());
+    }
+
+    public void testALanguageServerOfAnotherTemplateTellsNone() {
+        addUserDefined("My Luau", "luau-lsp");
+        var settings = loadedFromAnotherIde("luau-lsp", "Luau Language Server");
+        initialize(settings);
+        List<LanguageServerSettingsListener.LanguageServerSettingsChangedEvent> events = listen(settings);
+
+        addUserDefined("My Other", "other-lsp");
+
+        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+        assertEmpty(events);
+    }
+
+    /**
+     * Initializes the given settings as IntelliJ does once it loaded them, until the test ends.
+     */
+    private void initialize(@NotNull ProjectLanguageServerSettings settings) {
+        settings.initializeComponent();
+        Disposer.register(getTestRootDisposable(), settings);
+    }
+
+    private static @NotNull Set<String> languageServerIds(
+            @NotNull List<LanguageServerSettingsListener.LanguageServerSettingsChangedEvent> events) {
+        return events.stream()
+                .map(LanguageServerSettingsListener.LanguageServerSettingsChangedEvent::languageServerId)
+                .collect(Collectors.toSet());
     }
 
     /**
