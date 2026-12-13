@@ -1874,7 +1874,11 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
     }
 
     /**
-     * Sends the given request on the given executor, rather than on the calling thread.
+     * Sends the given request on the given executor, rather than on the calling thread. Cancelling the future of the
+     * answer, as an abandoned evaluation does (#2438), keeps the request from being sent before, and cancels it, as
+     * cancelling the future of a request which LSP4J sent does, once it is sent, also when it was cancelled while it
+     * was written. The request is cancelled on the executor too: LSP4J then tells the debug adapter with a write, which
+     * one that doesn't read its input blocks, and an evaluation is cancelled on the EDT as the program resumes.
      *
      * @param executor the executor which sends the request.
      * @param request  sends the request.
@@ -1882,7 +1886,34 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
      * @return the future of the answer of the debug adapter, which fails if the request can't be sent.
      */
     static <T> CompletableFuture<T> sendOn(@NotNull Executor executor, @NotNull Supplier<CompletableFuture<T>> request) {
-        return CompletableFuture.supplyAsync(request, executor).thenCompose(Function.identity());
+        var answer = new CompletableFuture<T>();
+        CompletableFuture.runAsync(() -> {
+            if (answer.isDone()) {
+                // Cancelled before it is sent: it never is
+                return;
+            }
+            var sent = request.get();
+            sent.whenComplete((result, error) -> {
+                if (error != null) {
+                    // As thenCompose fails, which the callers unwrap
+                    answer.completeExceptionally(error instanceof CompletionException ? error
+                            : new CompletionException(error));
+                } else {
+                    answer.complete(result);
+                }
+            });
+            // At once if it was cancelled while it was written
+            answer.whenComplete((ignored, error) -> {
+                if (answer.isCancelled()) {
+                    executor.execute(() -> sent.cancel(true));
+                }
+            });
+        }, executor).whenComplete((ignored, error) -> {
+            if (error != null) {
+                answer.completeExceptionally(error);
+            }
+        });
+        return answer;
     }
 
     /**
@@ -2446,13 +2477,25 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
      */
     public static final String CONSOLE_LINE_NOT_SENT = "The line was not sent: the debug adapter is not connected yet.";
 
+    /**
+     * Evaluates the given expression with the 'evaluate' request, sent off the calling thread, in order
+     * ({@link #sendInOrder}): IntelliJ evaluates an expression on the EDT, as Evaluate Expression and the watches do, and
+     * a debug adapter which doesn't read its input would block the write of the request there (#2642).
+     *
+     * @param expression the expression.
+     * @param frameId    the stack frame in which the expression is evaluated, or null for the global scope.
+     * @param context    the context of the evaluation, as {@code watch}, {@code repl} or {@code hover}.
+     * @return the future of the result, or null when the client is not connected to the debug adapter.
+     */
     public CompletableFuture<EvaluateResponse> evaluate(@NotNull String expression,
                                                         @Nullable Integer frameId,
                                                         @NotNull String context) {
-        if (debugProtocolServer == null) {
+        var server = debugProtocolServer;
+        if (server == null) {
             return CompletableFuture.completedFuture(null);
         }
-        return evaluate(debugProtocolServer, expression, frameId, context, getValueFormat());
+        var format = getValueFormat();
+        return sendInOrder(() -> evaluate(server, expression, frameId, context, format));
     }
 
     private static CompletableFuture<EvaluateResponse> evaluate(@NotNull IDebugProtocolServer server,
@@ -2480,7 +2523,10 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
      * when the client is not connected to the debug adapter yet.
      */
     public CompletableFuture<@Nullable String> evaluateConsoleLine(@NotNull String line, @Nullable Integer frameId) {
-        return evaluateConsoleLine(debugProtocolServer, line, frameId, getValueFormat());
+        // Off the EDT, where the line is typed, as an evaluation (#2642)
+        var server = debugProtocolServer;
+        var format = getValueFormat();
+        return sendInOrder(() -> evaluateConsoleLine(server, line, frameId, format));
     }
 
     static CompletableFuture<@Nullable String> evaluateConsoleLine(@Nullable IDebugProtocolServer server,
@@ -3258,6 +3304,24 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
     public <T> @NotNull CompletableFuture<T> sendInExecutionEpoch(@NotNull DAPStackFrame frame,
                                                                  @NotNull Supplier<CompletableFuture<T>> request) {
         return sendInExecutionEpoch(frame, request, DAPBundle.message("dap.variables.setValue.stale"));
+    }
+
+    /**
+     * Sends a request which names references of the given stack frame, as
+     * {@link #sendInExecutionEpoch(DAPStackFrame, Supplier)} does, off the calling thread, in order
+     * ({@link #sendInOrder}): IntelliJ sets a value on the EDT, and a debug adapter which doesn't read its input would
+     * block the write of the request there (#2642). The references are checked on that thread, when the request is
+     * sent, after the requests which were asked for before it, as a Resume Program which makes them out of date.
+     *
+     * @param frame   the stack frame whose references the request names, a frame of this client.
+     * @param request sends the request: it must only write it, as the program can't resume meanwhile.
+     * @param <T>     the type of the response.
+     * @return the future of the response, which fails as the one of
+     * {@link #sendInExecutionEpoch(DAPStackFrame, Supplier)} does.
+     */
+    public <T> @NotNull CompletableFuture<T> sendInOrderInExecutionEpoch(@NotNull DAPStackFrame frame,
+                                                                        @NotNull Supplier<CompletableFuture<T>> request) {
+        return sendInOrder(() -> sendInExecutionEpoch(frame, request));
     }
 
     /**

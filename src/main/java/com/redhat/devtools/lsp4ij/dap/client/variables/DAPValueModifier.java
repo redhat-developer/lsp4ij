@@ -41,8 +41,8 @@ public class DAPValueModifier extends XValueModifier {
         int parentVariablesReference = value.getParentVariablesReference();
         String newValue = expression.getExpression();
         // The 'variablesReference' of the variable's parent is valid only until the program resumes, or the thread of
-        // the value's frame continues alone
-        client.sendInExecutionEpoch(value.getStackFrame(),
+        // the value's frame continues alone. Sent off the EDT, where IntelliJ sets the value (#2642)
+        client.sendInOrderInExecutionEpoch(value.getStackFrame(),
                         () -> client.setVariable(name, parentVariablesReference, newValue))
                 .thenAccept(setVariableResponse -> {
                     if (setVariableResponse == null) {

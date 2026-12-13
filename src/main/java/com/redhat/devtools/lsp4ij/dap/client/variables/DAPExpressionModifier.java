@@ -52,8 +52,8 @@ public class DAPExpressionModifier extends XValueModifier {
         int frameId = frame.getFrameId();
         String newValue = expression.getExpression();
         // The id of the frame, in which the expression is assigned to, is valid only until the program resumes, or the
-        // thread of the frame continues alone
-        client.sendInExecutionEpoch(frame,
+        // thread of the frame continues alone. Sent off the EDT, where IntelliJ sets the value (#2642)
+        client.sendInOrderInExecutionEpoch(frame,
                         () -> client.setExpression(assignedExpression, frameId, newValue))
                 .thenAccept(setExpressionResponse -> {
                     if (setExpressionResponse == null) {
