@@ -11,6 +11,7 @@
 package com.redhat.devtools.lsp4ij.installation.definition;
 
 import java.io.IOException;
+import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
@@ -18,8 +19,9 @@ import java.nio.file.Path;
  * A program which prints its arguments, each on a line: on its standard error those which start with {@code err:},
  * without it, and on its standard output the others. An argument {@code cwd} prints the directory it runs in, as
  * {@code cwd=<directory>}, and an argument {@code path} the PATH it got, as {@code PATH=<path>}. An argument
- * {@code touch:<file>} creates the file, as an installer which installs it. It exits with the code {@code N} of an
- * argument {@code exit:N}, and with 0 without one.
+ * {@code touch:<file>} creates the file, as an installer which installs it. An argument {@code wait} waits until its
+ * standard input ends, as a shim which waits for an answer that never comes: it runs until the process which started
+ * it stops it, or ends. It exits with the code {@code N} of an argument {@code exit:N}, and with 0 without one.
  */
 public final class PrintOutput {
 
@@ -38,6 +40,10 @@ public final class PrintOutput {
                 Path file = Path.of(arg.substring("touch:".length()));
                 Files.createDirectories(file.getParent());
                 Files.writeString(file, "installed");
+            } else if (arg.equals("wait")) {
+                // Nothing writes to it, and the process which started this one closes it only as it stops this one,
+                // or ends
+                System.in.transferTo(OutputStream.nullOutputStream());
             } else if (arg.startsWith("err:")) {
                 System.err.println(arg.substring("err:".length()));
             } else {

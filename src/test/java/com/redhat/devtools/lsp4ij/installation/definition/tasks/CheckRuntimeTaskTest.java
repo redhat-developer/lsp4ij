@@ -24,6 +24,7 @@ import com.intellij.util.EnvironmentUtil;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerTask;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerTaskRegistry;
+import com.redhat.devtools.lsp4ij.installation.definition.PrintOutput;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerManager;
 import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
@@ -32,6 +33,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.io.File;
 import java.io.IOException;
+import java.net.URISyntaxException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
@@ -211,11 +213,12 @@ public class CheckRuntimeTaskTest extends HeavyPlatformTestCase {
         assertEquals(projectDir.toNioPath(), ExecTask.getWorkingDir(null, context(InstallerContext.InstallerAction.RUN)));
     }
 
-    public void testARuntimeWhichStillRunsAtTheTimeoutDoesNotRun() {
-        // As a shim which waits for an answer: the JVM takes longer than a millisecond to start, let alone end
+    public void testARuntimeWhichStillRunsAtTheTimeoutDoesNotRun() throws URISyntaxException {
+        // As a shim which waits for an answer, which never comes: the timeout counts from when the task starts to wait,
+        // after the process has started, so a command which can end in time, as java -version, may have ended by then
         var context = context(InstallerContext.InstallerAction.START);
         var task = new CheckRuntimeTask(null, "Check that Java runs", null, null, "Java", null, List.of(),
-                List.of(java(), "-version"), null, 1, Map.of(), descriptor());
+                waitingJava(), null, 1, Map.of(), descriptor());
 
         assertFalse(task.run(context));
 
@@ -613,6 +616,19 @@ public class CheckRuntimeTaskTest extends HeavyPlatformTestCase {
      */
     private @NotNull List<String> failingJava() {
         return List.of(java(), "-cp", emptyClassPath.toString(), "LSP4IJNoSuchRuntime");
+    }
+
+    /**
+     * Returns a command of the Java of this test's JVM which runs until the task stops it: {@link PrintOutput}, which
+     * waits for its standard input to end.
+     */
+    private static @NotNull List<String> waitingJava() throws URISyntaxException {
+        // The directory of the compiled test classes, above the folders of the package of PrintOutput
+        Path classes = Path.of(Objects.requireNonNull(PrintOutput.class.getResource("PrintOutput.class")).toURI());
+        for (int i = PrintOutput.class.getName().split("\\.").length; i > 0; i--) {
+            classes = classes.getParent();
+        }
+        return List.of(java(), "-cp", classes.toString(), PrintOutput.class.getName(), "wait");
     }
 
     /**
