@@ -10,7 +10,9 @@ package com.redhat.devtools.lsp4ij.features.signatureHelp;
 import com.intellij.codeInsight.CodeInsightBundle;
 import com.intellij.codeInsight.hint.ParameterInfoControllerBase;
 import com.intellij.lang.parameterInfo.UpdateParameterInfoContext;
+import com.intellij.openapi.Disposable;
 import com.intellij.openapi.command.WriteCommandAction;
+import com.intellij.openapi.util.CheckedDisposable;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.util.ui.UIUtil;
 import com.intellij.lang.parameterInfo.ParameterInfoUIContext;
@@ -25,6 +27,7 @@ import org.eclipse.lsp4j.SignatureHelp;
 import org.eclipse.lsp4j.SignatureInformation;
 import org.eclipse.lsp4j.jsonrpc.messages.Either;
 import org.eclipse.lsp4j.jsonrpc.messages.Tuple;
+import org.jetbrains.annotations.NotNull;
 
 import java.awt.Color;
 import java.lang.reflect.Proxy;
@@ -288,10 +291,11 @@ public class LSPParameterInfoHandlerTest extends BasePlatformTestCase {
 
     public void testQueuedRefreshIsDiscardedAfterAnEdit() {
         var popup = new Popup(List.of(signature()));
+        var disposed = disposalOf(popup.controller);
         popup.update(new SignatureHelp(List.of(signature(), otherSignature()), 1, 0));
         WriteCommandAction.runWriteCommandAction(getProject(), () -> myFixture.getEditor().getDocument().insertString(0, " "));
         UIUtil.dispatchAllInvocationEvents();
-        assertFalse(Disposer.isDisposed(popup.controller));
+        assertFalse(disposed.isDisposed());
     }
 
     public void testQueuedRefreshIsDiscardedAfterTheCaretMoves() {
@@ -314,20 +318,30 @@ public class LSPParameterInfoHandlerTest extends BasePlatformTestCase {
 
     public void testEmptyReplyCancelsAPendingOverloadRefresh() {
         var popup = new Popup(List.of(signature()));
+        var disposed = disposalOf(popup.controller);
         popup.update(new SignatureHelp(List.of(signature(), otherSignature()), 0, 0));
         popup.update(new SignatureHelp(List.of(), null, null));
         assertTrue(popup.removed);
         UIUtil.dispatchAllInvocationEvents();
-        assertFalse(Disposer.isDisposed(popup.controller));
+        assertFalse(disposed.isDisposed());
+    }
+
+    /**
+     * Returns a child of the given controller in the Disposer's tree, which tells whether the Disposer disposed it, as
+     * the deprecated Disposer.isDisposed did.
+     */
+    private static @NotNull CheckedDisposable disposalOf(@NotNull Disposable disposable) {
+        return Disposer.newCheckedDisposable(disposable);
     }
 
     private void checkChangedOverloads(List<SignatureInformation> before, List<SignatureInformation> after) {
         var popup = new Popup(before);
+        var disposed = disposalOf(popup.controller);
         var reply = new SignatureHelp(after, after.size() - 1, 1);
         popup.update(reply);
         assertEquals("No writes to the obsolete update context", 0, popup.enableWrites);
         UIUtil.dispatchAllInvocationEvents();
-        assertTrue(Disposer.isDisposed(popup.controller));
+        assertTrue(disposed.isDisposed());
         assertNotNull(popup.current());
         assertEquals(after, List.of(popup.current().getObjects()));
         assertSame(reply, popup.owner.getActiveSignatureHelp());
