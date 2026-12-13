@@ -10,10 +10,12 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.dap.breakpoints;
 
+import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.fileEditor.FileDocumentManager;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.util.Computable;
 import com.intellij.openapi.util.TextRange;
 import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.openapi.vfs.VirtualFile;
@@ -79,7 +81,7 @@ public class DAPBreakpointType extends DAPBreakpointTypeBase<DAPBreakpointProper
         VirtualFile file = position.getFile();
         int line = position.getLine();
         // The text that the DAP server gives the locations for: an answer for an earlier one has other columns
-        var document = ReadAction.compute(() -> FileDocumentManager.getInstance().getDocument(file));
+        var document = ApplicationManager.getApplication().runReadAction((Computable<Document>) () -> FileDocumentManager.getInstance().getDocument(file));
         if (document == null) {
             return Promises.resolvedPromise(List.of());
         }
