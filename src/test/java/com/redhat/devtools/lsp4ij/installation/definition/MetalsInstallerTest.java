@@ -14,7 +14,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.intellij.openapi.util.SystemInfo;
-import com.intellij.openapi.util.io.FileUtil;
+import com.intellij.openapi.util.io.NioFiles;
 import com.intellij.testFramework.TestApplicationManager;
 import com.intellij.util.system.CpuArch;
 import com.redhat.devtools.lsp4ij.installation.CommandLineUpdater;
@@ -74,7 +74,7 @@ public class MetalsInstallerTest {
 
     @After
     public void deleteTheWorkingDir() throws IOException {
-        FileUtil.delete(workingDir);
+        NioFiles.deleteRecursively(workingDir);
     }
 
     @Test

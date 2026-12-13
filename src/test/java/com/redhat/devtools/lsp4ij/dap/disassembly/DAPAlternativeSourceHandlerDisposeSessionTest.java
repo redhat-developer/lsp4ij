@@ -68,11 +68,13 @@ public class DAPAlternativeSourceHandlerDisposeSessionTest extends HeavyPlatform
         debug();
         var handler = ((DAPDebugProcess) session.getDebugProcess()).getAlternativeSourceHandler();
         assertNotNull(handler);
+        // Disposed with the handler, as a child of it in the Disposer's tree
+        var disposed = Disposer.newCheckedDisposable(handler);
 
         session.stop();
 
         PlatformTestUtil.waitWithEventsDispatching("the Disposer disposes the alternative source handler, which takes it out of its tree",
-                () -> Disposer.isDisposed(handler), BOUND_SECONDS);
+                disposed::isDisposed, BOUND_SECONDS);
     }
 
     /**
