@@ -10,9 +10,10 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.usages;
 
-import com.intellij.openapi.application.ReadAction;
+import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.util.Computable;
 import com.intellij.psi.PsiFile;
 import com.intellij.util.ThreeState;
 import com.redhat.devtools.lsp4ij.JSONUtils;
@@ -115,7 +116,7 @@ public class LSPUsageSupport extends AbstractLSPDocumentFeatureSupport<LSPUsageS
                     int offset = document != null ? LSPIJUtils.toOffset(position, document) : -1;
                     if (offset > -1) {
                         // In a read action, as the file view provider reads the file, which this thread doesn't
-                        ThreeState isType = ReadAction.compute(() -> {
+                        ThreeState isType = ApplicationManager.getApplication().runReadAction((Computable<ThreeState>) () -> {
                             var semanticTokensFileViewProvider = LSPSemanticTokensFileViewProvider.getInstance(file);
                             return semanticTokensFileViewProvider != null
                                     ? semanticTokensFileViewProvider.isType(offset)
