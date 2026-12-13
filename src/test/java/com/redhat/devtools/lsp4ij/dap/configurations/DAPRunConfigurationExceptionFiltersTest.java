@@ -182,6 +182,27 @@ public class DAPRunConfigurationExceptionFiltersTest extends BasePlatformTestCas
         assertNull(read(NAME, stored).getOptions().getExceptionFilters());
     }
 
+    public void testACopyOfTheFiltersHasTheirValuesAndSharesNothingWithThem() {
+        var withoutLabel = new ExceptionBreakpointsFilter();
+        withoutLabel.setFilter("all");
+        withoutLabel.setDescription("All exceptions");
+        withoutLabel.setConditionDescription("An expression");
+        var settings = new FilterItemSettings();
+        settings.setExceptionBreakpointsFilters(new ArrayList<>(List.of(filter("uncaught", false), withoutLabel)));
+        settings.setExceptionBreakpointsFilterConditions(new TreeMap<>(Map.of("uncaught", "e.isFatal()")));
+
+        var copy = settings.copy();
+
+        // A filter without a label, as a DAP server which gave none has, whose setter refuses null, is copied too
+        assertEquals(settings.getExceptionBreakpointsFilters(), copy.getExceptionBreakpointsFilters());
+        assertEquals(settings.getExceptionBreakpointsFilterConditions(), copy.getExceptionBreakpointsFilterConditions());
+        // The Exception Breakpoints tab of a debug session changes the filters which it shows in place
+        copy.getExceptionBreakpointsFilters().iterator().next().setDefault_(true);
+        copy.getExceptionBreakpointsFilterConditions().put("caught", "true");
+        assertEquals(Boolean.FALSE, settings.getExceptionBreakpointsFilters().iterator().next().getDefault_());
+        assertEquals(Map.of("uncaught", "e.isFatal()"), settings.getExceptionBreakpointsFilterConditions());
+    }
+
     public void testARunConfigurationWithADebugAdapterKeepsThemUnderTheIdOfItsDebugAdapter() throws Exception {
         addDebugAdapter();
         var configuration = createConfiguration(NAME);

@@ -19,8 +19,6 @@ import com.intellij.openapi.components.State;
 import com.intellij.openapi.components.Storage;
 import com.intellij.openapi.diagnostic.ControlFlowException;
 import com.intellij.util.containers.ContainerUtil;
-import com.intellij.util.xmlb.SkipDefaultsSerializationFilter;
-import com.intellij.util.xmlb.XmlSerializer;
 import com.intellij.util.xmlb.annotations.Tag;
 import com.intellij.util.xmlb.annotations.XCollection;
 import com.redhat.devtools.lsp4ij.dap.LaunchConfiguration;
@@ -34,6 +32,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.*;
+import java.util.stream.Collectors;
 
 /**
  * User defined debug adapter server settings.
@@ -363,10 +362,38 @@ public class UserDefinedDebugAdapterServerSettings implements PersistentStateCom
          */
         @ApiStatus.Internal
         public @NotNull FilterItemSettings copy() {
-            // Without the values which a filter doesn't have, as the settings store them: a filter without a label, of
-            // a DAP server which gave none, isn't read back with a null one, which its setter refuses
-            return XmlSerializer.deserialize(XmlSerializer.serialize(this, new SkipDefaultsSerializationFilter()),
-                    FilterItemSettings.class);
+            var copy = new FilterItemSettings();
+            if (exceptionBreakpointsFilters != null) {
+                copy.exceptionBreakpointsFilters = exceptionBreakpointsFilters.stream()
+                        .map(FilterItemSettings::copy)
+                        .collect(Collectors.toCollection(ArrayList::new));
+            }
+            if (exceptionBreakpointsFilterConditions != null) {
+                copy.exceptionBreakpointsFilterConditions = new TreeMap<>(exceptionBreakpointsFilterConditions);
+            }
+            return copy;
+        }
+
+        /**
+         * Returns a copy of the given filter, by hand rather than through the serializer of the settings, whose filter
+         * which skips the values that a filter doesn't have is an internal API of IntelliJ, which the Marketplace
+         * reports (#2619).
+         */
+        private static @NotNull ExceptionBreakpointsFilter copy(@NotNull ExceptionBreakpointsFilter filter) {
+            var copy = new ExceptionBreakpointsFilter();
+            // Only the values which it has: the setters of its id and of its label refuse null, which the filter of a
+            // DAP server which gave none has
+            if (filter.getFilter() != null) {
+                copy.setFilter(filter.getFilter());
+            }
+            if (filter.getLabel() != null) {
+                copy.setLabel(filter.getLabel());
+            }
+            copy.setDescription(filter.getDescription());
+            copy.setDefault_(filter.getDefault_());
+            copy.setSupportsCondition(filter.getSupportsCondition());
+            copy.setConditionDescription(filter.getConditionDescription());
+            return copy;
         }
     }
 
