@@ -234,13 +234,8 @@ public class DAPExceptionBreakpointsPanel extends BorderLayoutPanel implements D
     }
 
     private UserDefinedDebugAdapterServerSettings.@NotNull FilterItemSettings getFilterSettings() {
-        var serverId = breakpointHandler.getDebugAdapterDescriptor().getId();
-        var settings = UserDefinedDebugAdapterServerSettings.getInstance().getFilterSettings(serverId);
-        if (settings == null) {
-            settings = new UserDefinedDebugAdapterServerSettings.FilterItemSettings();
-            UserDefinedDebugAdapterServerSettings.getInstance().setFilterSettings(serverId, settings);
-        }
-        return settings;
+        // Those of the debug adapter, or those of the run configuration without one (#2603)
+        return breakpointHandler.getDebugAdapterDescriptor().getExceptionFilterSettings();
     }
 
     public JComponent getDefaultFocusedComponent() {

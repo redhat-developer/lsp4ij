@@ -36,7 +36,6 @@ import com.intellij.openapi.project.Project;
 import com.intellij.openapi.startup.ProjectActivity;
 import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.util.text.UniqueNameGenerator;
-import com.intellij.util.xmlb.XmlSerializer;
 import com.redhat.devtools.lsp4ij.LSPNotificationConstants;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager;
@@ -168,11 +167,15 @@ public final class DAPRunConfigurationMigration {
      * @param created            whether the conversion created it.
      * @param ownValues          the own values which the run configuration had, as the log says them, without those
      *                           which may hold secrets.
-     * @param exceptionFiltersId the id under which the debug sessions of the run configuration stored their exception
-     *                           breakpoint filters, which the debug adapter gets ({@link #copyExceptionFilters()}).
+     * @param exceptionFiltersId  the id under which the debug sessions of the run configuration stored their exception
+     *                            breakpoint filters, which the debug adapter gets ({@link #copyExceptionFilters()}).
+     * @param ownExceptionFilters the exception breakpoint filters which a run configuration without a debug adapter
+     *                            keeps itself (#2603), which the debug adapter gets rather than those stored under its
+     *                            name, or null.
      */
     record Conversion(@NotNull UserDefinedDebugAdapterServerDefinition debugAdapter, boolean created,
-                      @NotNull String ownValues, @NotNull String exceptionFiltersId) {
+                      @NotNull String ownValues, @NotNull String exceptionFiltersId,
+                      @Nullable UserDefinedDebugAdapterServerSettings.FilterItemSettings ownExceptionFilters) {
 
         /**
          * Gives the debug adapter the exception breakpoint filters of the debug sessions of the run configuration,
@@ -181,7 +184,7 @@ public final class DAPRunConfigurationMigration {
          * other run configurations may use.
          */
         void copyExceptionFilters() {
-            DAPRunConfigurationMigration.copyExceptionFilters(exceptionFiltersId, debugAdapter);
+            DAPRunConfigurationMigration.copyExceptionFilters(exceptionFiltersId, ownExceptionFilters, debugAdapter);
         }
     }
 
@@ -672,40 +675,43 @@ public final class DAPRunConfigurationMigration {
         }
         // Last: a conversion which failed before is tried again the next time
         options.setRefersToDebugAdapter();
-        // The exception breakpoint filters of its debug sessions, stored under the id of their descriptor: the one of
-        // the debug adapter which it used, or its name without one, which the debug adapter gets once the run
-        // configuration uses it
+        // The exception breakpoint filters of its debug sessions, which the debug adapter gets once the run
+        // configuration uses it: those stored under the id of the debug adapter which it used, or without one its own
+        // (#2603), else those stored under its name, the id of their descriptor before it kept them
         return new Conversion(target, created, ownValues,
-                userDefined != null ? userDefined.getId() : configuration.getName());
+                userDefined != null ? userDefined.getId() : configuration.getName(),
+                userDefined == null ? options.getExceptionFilters() : null);
     }
 
     /**
-     * Gives the debug adapter which a run configuration now refers to the exception breakpoint filters which its debug
-     * sessions stored under the given id of their descriptor: the id of the debug adapter which it used before, or
-     * the name of the run configuration without one, as its sessions now have the id of the debug adapter. Copied, not
-     * moved: the other run configurations of the debug adapter which it used, or a run configuration of the same name
-     * in another project, have them too. A debug adapter which has filters already, as an equal one which other runs
-     * used, keeps them.
+     * Gives the debug adapter which a run configuration now refers to the exception breakpoint filters of its debug
+     * sessions, as its sessions now have the id of that debug adapter: those which the settings keep under the id of
+     * the debug adapter which it used before, or, without one, those of the run configuration (#2603), else those which
+     * the settings keep under its name, the id of their descriptor without a debug adapter, which a run configuration
+     * takes only when it is read. Copied, not moved: the other run configurations of the debug adapter which it used,
+     * or a run configuration of the same name in another project, have them too, and the run configuration keeps its
+     * own, which its sessions use if it has no debug adapter again. A debug adapter which has filters already, as an
+     * equal one which other runs used, keeps them.
      */
     private static void copyExceptionFilters(@NotNull String descriptorId,
+                                             @Nullable UserDefinedDebugAdapterServerSettings.FilterItemSettings own,
                                              @NotNull UserDefinedDebugAdapterServerDefinition debugAdapter) {
         if (descriptorId.equals(debugAdapter.getId())) {
             return;
         }
         var settings = UserDefinedDebugAdapterServerSettings.getInstance();
-        var filters = settings.getFilterSettings(descriptorId);
+        var filters = own != null ? own : settings.getFilterSettings(descriptorId);
         if (filters == null) {
             return;
         }
         if (settings.getFilterSettings(debugAdapter.getId()) != null) {
-            LOGGER.info("The debug adapter '{}' ({}) keeps its exception breakpoint filters, instead of those which were stored under '{}' (#2556)",
+            LOGGER.info("The debug adapter '{}' ({}) keeps its exception breakpoint filters, instead of those of the run configuration which were stored under '{}' (#2556)",
                     debugAdapter.getDisplayName(), debugAdapter.getId(), descriptorId);
             return;
         }
         try {
             // A copy as the settings store it, which shares no filter with the other one, which a session changes
-            settings.setFilterSettings(debugAdapter.getId(), XmlSerializer.deserialize(XmlSerializer.serialize(filters),
-                    UserDefinedDebugAdapterServerSettings.FilterItemSettings.class));
+            settings.setFilterSettings(debugAdapter.getId(), filters.copy());
         } catch (RuntimeException e) {
             if (e instanceof ControlFlowException) {
                 throw e;
