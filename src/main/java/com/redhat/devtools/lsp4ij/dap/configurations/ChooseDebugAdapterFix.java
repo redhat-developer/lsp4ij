@@ -61,8 +61,8 @@ final class ChooseDebugAdapterFix implements ConfigurationQuickFix {
         JBPopupFactory.getInstance()
                 .createPopupChooserBuilder(candidates)
                 .setTitle(DAPBundle.message("dap.settings.editor.configuration.server.choose", label))
-                .setRenderer(SimpleListCellRenderer.<DebugAdapterServerDefinition>create("",
-                        candidate -> toName(candidate, candidates)))
+                .setRenderer(SimpleListCellRenderer.<DebugAdapterServerDefinition>create((label, candidate, index) ->
+                        label.setText(candidate != null ? toName(candidate, candidates) : "")))
                 .setItemChosenCallback(this::choose)
                 .createPopup()
                 .showInBestPositionFor(dataContext);

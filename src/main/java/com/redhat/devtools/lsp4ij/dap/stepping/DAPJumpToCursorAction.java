@@ -166,7 +166,8 @@ public class DAPJumpToCursorAction extends AnAction implements DumbAware {
             JBPopupFactory.getInstance()
                     .createPopupChooserBuilder(List.of(targets))
                     .setTitle(DAPBundle.message("dap.stepping.jumpToCursor.choose"))
-                    .setRenderer(SimpleListCellRenderer.create("", GotoTarget::getLabel))
+                    .setRenderer(SimpleListCellRenderer.<GotoTarget>create((label, target, index) ->
+                            label.setText(target != null ? target.getLabel() : "")))
                     .setItemChosenCallback(chosen::complete)
                     .addListener(new JBPopupListener() {
                         @Override

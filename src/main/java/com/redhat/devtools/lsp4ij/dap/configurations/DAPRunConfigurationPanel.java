@@ -268,7 +268,8 @@ public final class DAPRunConfigurationPanel implements Disposable {
         FormBuilder builder = PreferredHeightGridBagLayout.createFormBuilder();
 
         // Debug adapter, with Edit… and New…
-        debugAdapterCombo.setRenderer(SimpleListCellRenderer.create("", this::getText));
+        debugAdapterCombo.setRenderer(SimpleListCellRenderer.create((label, choice, index) ->
+                label.setText(getText(choice))));
         debugAdapterCombo.addItemListener(e -> {
             if (e.getStateChange() == ItemEvent.SELECTED && !updating
                     && e.getItem() instanceof DebugAdapterChoice choice) {
