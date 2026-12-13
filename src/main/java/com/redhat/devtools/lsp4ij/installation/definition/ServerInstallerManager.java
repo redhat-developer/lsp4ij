@@ -23,12 +23,14 @@ import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.progress.Task;
 import com.intellij.openapi.project.Project;
-import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.text.StringUtil;
 import com.redhat.devtools.lsp4ij.ServerMessageHandler;
 import com.redhat.devtools.lsp4ij.installation.ConsoleProvider;
 import com.redhat.devtools.lsp4ij.installation.PrintableProgressIndicator;
 import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
+import kotlinx.coroutines.CoroutineScope;
+import kotlinx.coroutines.CoroutineScopeKt;
+import kotlinx.coroutines.JobKt;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
@@ -62,11 +64,12 @@ public class ServerInstallerManager extends InstallerTaskRegistry implements Dis
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ServerInstallerManager.class);
 
-    // The parent of the extension point listener, which dispose() disposes, so that it ends with this service. Not a
-    // CoroutineScope: ExtensionPointName's overload with one is internal up to 2026.2 (#2274), and ExtensionPoint's
-    // would need a scope that this service cancels (#1971)
-    private final Disposable extensionPointListenerDisposable =
-            Disposer.newDisposable("LSP4IJ installer task extension point listener");
+    // The scope of the extension point listener, which dispose() cancels, so that it ends with this service, as with a
+    // Disposable as its parent: ExtensionPoint's overload with a scope is public, unlike ExtensionPointName's, which
+    // is internal up to 2026.2 (#2274), and the one with a Disposable is deprecated (#1971). The CoroutineScope that a
+    // service can get in its constructor ends earlier: when LSP4IJ is unloaded, before the extensions of the plugins
+    // unloaded with it are removed
+    private final CoroutineScope extensionPointListenerScope = CoroutineScopeKt.CoroutineScope(JobKt.Job(null));
 
     private ServerInstallerManager() {
         super();
@@ -74,7 +77,7 @@ public class ServerInstallerManager extends InstallerTaskRegistry implements Dis
         for (InstallerTaskFactoryPointBean bean : beans) {
             registerFactoryFromBean(bean);
         }
-        InstallerTaskFactoryPointBean.EP_NAME.addExtensionPointListener(
+        InstallerTaskFactoryPointBean.EP_NAME.getPoint().addExtensionPointListener(extensionPointListenerScope, false,
                 new ExtensionPointListener<>() {
                     @Override
                     public void extensionAdded(@NotNull InstallerTaskFactoryPointBean bean,
@@ -87,7 +90,7 @@ public class ServerInstallerManager extends InstallerTaskRegistry implements Dis
                                                  @NotNull PluginDescriptor pluginDescriptor) {
                         unregisterFactory(bean.type);
                     }
-                }, extensionPointListenerDisposable);
+                });
     }
 
     private void registerFactoryFromBean(@NotNull InstallerTaskFactoryPointBean bean) {
@@ -101,7 +104,7 @@ public class ServerInstallerManager extends InstallerTaskRegistry implements Dis
     @Override
     public void dispose() {
         // Removes the extension point listener
-        Disposer.dispose(extensionPointListenerDisposable);
+        CoroutineScopeKt.cancel(extensionPointListenerScope, null);
     }
 
     /**
