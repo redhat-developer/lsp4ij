@@ -21,6 +21,7 @@ import com.intellij.xdebugger.XSourcePosition;
 import com.intellij.xdebugger.evaluation.ExpressionInfo;
 import com.intellij.xdebugger.evaluation.XDebuggerEvaluator;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
+import com.redhat.devtools.lsp4ij.dap.DAPDebugProcess;
 import com.redhat.devtools.lsp4ij.dap.client.DAPClient;
 import com.redhat.devtools.lsp4ij.dap.client.variables.DAPOutputValue;
 import org.eclipse.lsp4j.debug.EvaluateArgumentsContext;
@@ -36,6 +37,7 @@ import org.slf4j.LoggerFactory;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
@@ -47,7 +49,7 @@ import java.util.function.Supplier;
  * 'frameId', as DAP defines it: "If no frameId is given, the expression is evaluated in the global scope".
  * <p>
  * IntelliJ's Evaluate Expression asks the debug process for its evaluator; while the program runs, there is no stack
- * frame whose evaluator it could use, and {@link com.redhat.devtools.lsp4ij.dap.DAPDebugProcess#getEvaluator()} gives
+ * frame whose evaluator it could use, and {@link DAPDebugProcess#getEvaluator()} gives
  * this one. An evaluation is only ever one the user asked for: this evaluator gives no expression for a hover, and no
  * evaluation is repeated, as an expression may change the program.
  * <p>
@@ -128,9 +130,9 @@ public class DAPGlobalEvaluator extends XDebuggerEvaluator {
     }
 
     /**
-     * Returns the DAP session of the given tree of DAP sessions to evaluate in: its only connected live session without
-     * a live session below it ({@link DAPClient#getLeafClients()}). Without one, or with several, which one the user
-     * means is unknown, and the evaluation is not sent.
+     * Returns the DAP session of the given tree of DAP sessions to evaluate in: its only connected topmost live session
+     * below the root ({@link DAPClient#getTopmostLiveClients()}), or the root without one. Without any, or with several,
+     * which one the user means is unknown, and the evaluation is not sent.
      *
      * @param root the client of the DAP session which the debug session started, or null while there is none.
      * @return the DAP session to evaluate in, or the error which says why there is none.
@@ -139,7 +141,7 @@ public class DAPGlobalEvaluator extends XDebuggerEvaluator {
         if (root == null) {
             return new Target(null, DAPBundle.message("dap.evaluation.global.error.notConnected"));
         }
-        List<DAPClient> connected = root.getLeafClients().stream()
+        List<DAPClient> connected = root.getTopmostLiveClients().stream()
                 .filter(client -> client.getDebugProtocolServer() != null && !client.isConnectionClosed())
                 .toList();
         if (connected.size() == 1) {
@@ -223,6 +225,11 @@ public class DAPGlobalEvaluator extends XDebuggerEvaluator {
                     }
                 }, OBSOLESCENCE_CHECK_MILLIS, OBSOLESCENCE_CHECK_MILLIS, TimeUnit.MILLISECONDS);
             }
+            if (ended.get()) {
+                // The session stopped after its listener was added, and the evaluation ended before its tasks were set
+                cancel(timeoutTask);
+                cancel(obsolescenceTask);
+            }
             request.whenComplete(this::answered);
             if (session.isStopped()) {
                 // The session stopped before its listener was added
@@ -242,7 +249,8 @@ public class DAPGlobalEvaluator extends XDebuggerEvaluator {
                     callback.evaluated(DAPOutputValue.ofEvaluation(client, expression, response, epoch));
                 }
             });
-            if (!shown) {
+            if (!shown && !(error instanceof CancellationException)) {
+                // A request which this evaluation cancelled itself, once it ended, brings no late answer
                 LOGGER.info("The answer of the debug adapter to the global evaluation of '{}' came after the evaluation ended: it is dropped",
                         expression);
             }

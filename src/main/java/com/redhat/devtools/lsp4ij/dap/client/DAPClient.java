@@ -3384,31 +3384,43 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
      *
      * @return true if the debug adapter supports the 'cancel' request and false otherwise.
      */
+    @ApiStatus.Internal
     public boolean isSupportsCancelRequest() {
         return Boolean.TRUE.equals(getCapabilities().getSupportsCancelRequest());
     }
 
     /**
-     * Returns the clients of the tree of DAP sessions of this client ('startDebugging') which have not sent
-     * 'terminated' and have no such session below them: the live leaves of its live child sessions, and else this
-     * client, unless it has sent 'terminated'. A debug adapter which starts child sessions, as vscode-js-debug does for
-     * each JavaScript target, debugs the program in them, not in the session which started them. A session which sent
-     * 'terminated' is never returned, but a live session below it is, as {@link #hasLiveSession()} counts it.
+     * Returns the topmost live clients below this client in its tree of DAP sessions ('startDebugging'): its child
+     * sessions which have not sent 'terminated', and, below a child session which has sent it, its topmost live ones
+     * in turn. Without any, this client, unless it has sent 'terminated'. A debug adapter which starts child sessions,
+     * as vscode-js-debug does for each JavaScript target, debugs the program in them, not in the session which started
+     * them; the session of a worker or an iframe is below the session of its process or page, whose global scope is the
+     * one the user means. A session which sent 'terminated' is never returned, but a live session below it is, as
+     * {@link #hasLiveSession()} counts it.
      *
-     * @return the live clients of this tree of DAP sessions which have no live session below them.
+     * @return the topmost live clients below this client, or this client itself.
      */
-    public @NotNull List<DAPClient> getLeafClients() {
-        List<DAPClient> leaves = new ArrayList<>();
-        // A terminated child may still have live children of its own
+    @ApiStatus.Internal
+    public @NotNull List<DAPClient> getTopmostLiveClients() {
+        List<DAPClient> clients = new ArrayList<>();
+        addTopmostLiveChildClients(clients);
+        if (clients.isEmpty() && !terminatedReceived) {
+            clients.add(this);
+        }
+        return clients;
+    }
+
+    private void addTopmostLiveChildClients(@NotNull List<DAPClient> clients) {
+        // A child which sent 'terminated' may be in either list for a moment, and may still have live children
         for (List<DAPClient> children : List.of(childrenClient, terminatedChildren)) {
             for (DAPClient child : children) {
-                leaves.addAll(child.getLeafClients());
+                if (child.terminatedReceived) {
+                    child.addTopmostLiveChildClients(clients);
+                } else if (!clients.contains(child)) {
+                    clients.add(child);
+                }
             }
         }
-        if (leaves.isEmpty() && !terminatedReceived) {
-            leaves.add(this);
-        }
-        return leaves;
     }
 
     /**

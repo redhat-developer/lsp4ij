@@ -120,6 +120,27 @@ public class DAPSessionTreeTest extends HeavyPlatformTestCase {
         waitForTheDebugSessionToStop();
     }
 
+    public void testAGlobalEvaluationGoesToTheTopmostLiveSessionBelowTheRoot_notToTheSessionOfAWorker() throws Exception {
+        var root = debug();
+        // As vscode-js-debug starts a session for a process, and one below it for each of its workers
+        var process = startChildSession(root);
+        var worker = startChildSession(process);
+        var otherWorker = startChildSession(process);
+
+        evaluateGlobally();
+        PlatformTestUtil.waitWithEventsDispatching("the session of the process gets the evaluation",
+                process.evaluated::isDone, BOUND_SECONDS);
+        assertFalse("the root session doesn't get it", root.evaluated.isDone());
+        assertFalse("the session of a worker doesn't get it", worker.evaluated.isDone());
+        assertFalse("the session of a worker doesn't get it", otherWorker.evaluated.isDone());
+
+        worker.terminated();
+        otherWorker.terminated();
+        process.terminated();
+        root.terminated();
+        waitForTheDebugSessionToStop();
+    }
+
     public void testAGlobalEvaluationGoesToALiveSessionBelowATerminatedChild() throws Exception {
         var root = debug();
         var child = startChildSession(root);
@@ -129,7 +150,22 @@ public class DAPSessionTreeTest extends HeavyPlatformTestCase {
         child.terminated();
         assertTheDebugSessionKeepsRunning(child);
 
-        // The program runs: there is no stack frame, so the evaluation is global
+        evaluateGlobally();
+        PlatformTestUtil.waitWithEventsDispatching("the grandchild session gets the evaluation",
+                grandchild.evaluated::isDone, BOUND_SECONDS);
+        assertFalse("the root session doesn't get it", root.evaluated.isDone());
+        assertFalse("the terminated child session doesn't get it", child.evaluated.isDone());
+
+        grandchild.terminated();
+        root.terminated();
+        waitForTheDebugSessionToStop();
+    }
+
+    /**
+     * Evaluates an expression with the evaluator of the debug process while the program runs: there is no stack
+     * frame, so the evaluation is global. It must be sent, not refused.
+     */
+    private void evaluateGlobally() {
         var evaluator = getDebugProcess().getEvaluator();
         assertNotNull(evaluator);
         evaluator.evaluate("1 + 1", new XDebuggerEvaluator.XEvaluationCallback() {
@@ -142,14 +178,6 @@ public class DAPSessionTreeTest extends HeavyPlatformTestCase {
                 fail("the global evaluation is sent, not refused: " + errorMessage);
             }
         }, null);
-        PlatformTestUtil.waitWithEventsDispatching("the grandchild session gets the evaluation",
-                grandchild.evaluated::isDone, BOUND_SECONDS);
-        assertFalse("the root session doesn't get it", root.evaluated.isDone());
-        assertFalse("the terminated child session doesn't get it", child.evaluated.isDone());
-
-        grandchild.terminated();
-        root.terminated();
-        waitForTheDebugSessionToStop();
     }
 
     public void testTheDebugSessionStopsWhenItsConnectionClosesWithoutTerminated() throws Exception {

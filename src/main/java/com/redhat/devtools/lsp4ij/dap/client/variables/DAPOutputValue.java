@@ -26,11 +26,12 @@ import java.util.concurrent.CompletableFuture;
 import java.util.function.Function;
 
 /**
- * A value of the structured output of a DAP 'output' event, whose 'variablesReference' the debug adapter gives, as for
- * an object that the program logged (#2168). It is read-only, and its children are asked for with the 'variables'
- * request, as those of a variable are, a page at a time for a large array. Its references are valid only in the
- * execution epoch of the output, as DAP says, until the program stops or resumes: then its children are no longer asked
- * for, as the debug adapter can have given the references to other values since.
+ * A value whose 'variablesReference' the debug adapter gives outside a stack frame: a value of the structured output of
+ * a DAP 'output' event, as for an object that the program logged (#2168), or the result of a global evaluation, which
+ * has no stack frame (see {@code DAPGlobalEvaluator}). It is read-only, and its children are asked for with the
+ * 'variables' request, as those of a variable are, a page at a time for a large array. Its references are valid only in
+ * the execution epoch of the output or the evaluation, as DAP says, until the program stops or resumes: then its
+ * children are no longer asked for, as the debug adapter can have given the references to other values since.
  */
 public class DAPOutputValue extends XNamedValue {
 

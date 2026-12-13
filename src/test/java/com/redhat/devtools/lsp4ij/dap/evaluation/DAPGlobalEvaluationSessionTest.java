@@ -185,18 +185,19 @@ public class DAPGlobalEvaluationSessionTest extends HeavyPlatformTestCase {
         String error = hang.awaitError();
         assertTrue(error, error.startsWith(TIMEOUT_START + "0.5 seconds"));
         assertTrue(error, error.contains("unknown"));
-        // The late answer doesn't replace the timeout
+        // The late answer goes over the connection before the answer of the next evaluation, and the client handles
+        // the answers of a connection one after the other: once the next one is there, the late one has been dropped
         server.answerHanging("late");
-        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
-        java.lang.Thread.sleep(300);
+        // A next evaluation works, without the short timeout of this test
+        evaluator.setTimeout(DAPGlobalEvaluator.DEFAULT_TIMEOUT);
+        var result = new Result();
+        evaluator.evaluate("1 + 2", result, null);
+        assertEquals("3", ((DAPOutputValue) result.awaitValue()).getVariable().getValue());
+        // The late answer doesn't replace the timeout
         assertEquals(1, hang.calls());
         assertNull(hang.value);
         // Without the cancel capability, no 'cancel' request
         assertEquals(List.of(), server.cancels);
-        // A next evaluation works
-        var result = new Result();
-        evaluator.evaluate("1 + 2", result, null);
-        assertEquals("3", ((DAPOutputValue) result.awaitValue()).getVariable().getValue());
         assertEquals("the timeout sends no evaluation again", List.of("hang", "1 + 2"), server.expressions());
     }
 
