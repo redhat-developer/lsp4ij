@@ -378,7 +378,12 @@ Next to the IntelliJ macros, LSP4IJ replaces placeholders of its own:
   server which listens on `localhost` is reached either way.
 - `${address}` and `${port}`, in the `Log pattern before proceeding` of the `Server` tab, as in
   `DAP server listening at: ${address}:${port}`: the client connects to the address and the port that the DAP server
-  writes in their place (see the [Go Delve example](./user-defined-dap/go-delve.md)).
+  writes in their place (see the [Go Delve example](./user-defined-dap/go-delve.md)). Each matches where the pattern
+  has it, right after the text before it, and not further on in the line. `${address}` takes a host name, an IPv4
+  address, or an IPv6 address in brackets, as `[::1]` in what rdbg writes,
+  `DEBUGGER: Debugger can attach via TCP/IP ([::1]:12345)`: the client connects to it without its brackets. For an
+  address which stands for all the addresses of the machine, as `0.0.0.0` or `[::]`, which isn't one to connect to,
+  the client connects to the loopback addresses, as without `${address}`.
 - `${file}`, in the [DAP parameters](#dap-parameters): the `File` of the run configuration, the one to run or
   debug. Without a `File`, as in VS Code, the file of the selected editor when the run starts, if that file is on
   disk: a file that only the IDE has, as one inside an archive, doesn't count. With neither, the run fails before the

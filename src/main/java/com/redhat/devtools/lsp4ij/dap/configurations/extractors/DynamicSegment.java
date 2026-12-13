@@ -22,7 +22,9 @@ public class DynamicSegment extends Segment {
         ADDRESS, PORT;
     }
 
-    private Pattern pattern;
+    // Compiled once: the segments of ${address} and ${port} are shared by all the extractors, which the threads that
+    // read the output of debug adapters use at the same time
+    private final Pattern pattern;
 
     private String regexp;
 
@@ -32,18 +34,30 @@ public class DynamicSegment extends Segment {
         super(value);
         this.regexp = regexp;
         this.type = type;
+        this.pattern = Pattern.compile(regexp);
     }
 
+    /**
+     * Returns the text which the segment matches at the start of the given input, where the pattern puts it, and not
+     * further on, as a port in another part of the line, or null if the input doesn't start with it.
+     */
     @Override
     protected String matches(String input) {
-        if (pattern == null) {
-            pattern = Pattern.compile(regexp);
-        }
         Matcher matcher = pattern.matcher(input);
-        if (matcher.find()) {
+        if (matcher.lookingAt()) {
             return matcher.group();
         }
         return null;
+    }
+
+    /**
+     * Returns the value of the given text which the segment matched.
+     *
+     * @param matched the text which the segment matched.
+     * @return the value, the matched text itself by default.
+     */
+    protected String toValue(String matched) {
+        return matched;
     }
 
     public DynamicSegmentType getType() {
