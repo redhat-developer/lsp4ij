@@ -478,6 +478,13 @@ tasks.withType<Test>().configureEach {
     // so the thread leak check of a test that closes its project can find it still running. The tests need none of
     // it. The property, misspelled as in IntelliJ, has no effect on older versions.
     systemProperty("jetbrains.ide.builtin.descovery.enabled", "false")
+    // A project that closes cancels its coroutines, and by default waits for them only while it dispatches the events
+    // already queued: a coroutine scope that ends later, on another thread, disposes what it holds after the close.
+    // IntelliJ 2026.3's debugger frontend adds a BreakpointPromoterEditorListener to the editors' multicaster once its
+    // asynchronous initialization ends, on a slow runner after the test fixture has listed the listeners, and removes
+    // it once the scope of its project service has ended: the listener leak check that follows the close of a test's
+    // project can find it still there. With this registry value, the close waits until the project's coroutines end.
+    systemProperty("ide.await.project.scope.completion", "true")
     maxParallelForks = testForks
     if (testForks > 1) {
         systemProperty("lsp4ij.test.forks", testForks)
