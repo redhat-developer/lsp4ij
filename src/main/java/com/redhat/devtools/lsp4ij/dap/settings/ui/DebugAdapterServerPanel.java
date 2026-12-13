@@ -19,6 +19,7 @@ import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.NlsContexts;
 import com.intellij.openapi.util.NlsSafe;
 import com.intellij.ui.HyperlinkLabel;
+import com.intellij.ui.ScrollPaneFactory;
 import com.intellij.ui.components.JBScrollPane;
 import com.intellij.ui.components.JBTabbedPane;
 import com.intellij.ui.components.JBTextField;
@@ -117,10 +118,30 @@ public class DebugAdapterServerPanel implements Disposable {
         var tabPanel = new BorderLayoutPanel();
         if (addToTop) {
             tabPanel.addToTop(builder.getPanel());
+            // A tab of fields scrolls inside the tab when they don't fit, so that the tab headers stay visible, as the
+            // tabs of fields of a language server do: the settings page itself doesn't scroll, and cut off what didn't
+            // fit (#2561)
+            tabbedPane.add(tabTitle, ScrollPaneFactory.createScrollPane(tabPanel, true));
         } else {
+            // A tab whose content fills it, such as a JSON editor, which scrolls itself, is not put in a scroll pane:
+            // a scroll pane around a JSON editor breaks its keyboard navigation (#655)
             tabPanel.addToCenter(builder.getPanel());
+            tabbedPane.add(tabTitle, tabPanel);
         }
-        tabbedPane.add(tabTitle, tabPanel);
+        return builder;
+    }
+
+    /**
+     * Adds a tab of fields and of a JSON editor which takes the rest of the tab, as the Configuration tab: its content
+     * fills the tab, while the tab is high enough for it, and scrolls inside the tab otherwise, so that the tab headers
+     * stay visible (#2561).
+     */
+    @NotNull
+    private static FormBuilder addFilledTab(JBTabbedPane tabbedPane, String tabTitle) {
+        FormBuilder builder = FormBuilder.createFormBuilder();
+        var tabPanel = new FillOrScrollPanel();
+        tabPanel.addToCenter(builder.getPanel());
+        tabbedPane.add(tabTitle, ScrollPaneFactory.createScrollPane(tabPanel, true));
         return builder;
     }
 
@@ -219,7 +240,8 @@ public class DebugAdapterServerPanel implements Disposable {
     }
 
     private void addConfigurationTab(JBTabbedPane tabbedPane) {
-        FormBuilder configurationTab = addTab(tabbedPane, DAPBundle.message("dap.settings.editor.configuration.tab"));
+        FormBuilder configurationTab = addFilledTab(tabbedPane,
+                DAPBundle.message("dap.settings.editor.configuration.tab"));
         sessionPanel = new DebugSessionPanel(configurationTab, DebugSessionPanel.Mode.EDIT, project);
     }
 
@@ -527,5 +549,59 @@ public class DebugAdapterServerPanel implements Disposable {
         NEW_USER_DEFINED,
         EDIT_USER_DEFINED,
         EDIT_EXTENSION;
+    }
+
+    /**
+     * The content of a tab of fields and of a JSON editor, in a scroll pane. While the tab is at least as high as the
+     * minimum height of the content, the content fills the tab, and the JSON editor takes the rest of it and scrolls
+     * itself. In a smaller tab, the content scrolls at its minimum height. The JSON editor is so never as high as its
+     * text inside the scroll pane, as a plain scroll pane would make it, which breaks its keyboard navigation (#655).
+     */
+    private static final class FillOrScrollPanel extends BorderLayoutPanel implements Scrollable {
+
+        /**
+         * Returns the size which the scroll pane gives the content in a tab which is not high enough for it: its
+         * minimum height, and the width it would like.
+         */
+        @Override
+        public Dimension getPreferredSize() {
+            return new Dimension(super.getPreferredSize().width, getMinimumSize().height);
+        }
+
+        /**
+         * Returns the size which the tab would like to have, for the content at the size it would like: the JSON editor
+         * as high as its text.
+         */
+        @Override
+        public Dimension getPreferredScrollableViewportSize() {
+            return super.getPreferredSize();
+        }
+
+        @Override
+        public int getScrollableUnitIncrement(Rectangle visibleRect, int orientation, int direction) {
+            return JBUIScale.scale(16);
+        }
+
+        @Override
+        public int getScrollableBlockIncrement(Rectangle visibleRect, int orientation, int direction) {
+            return orientation == SwingConstants.VERTICAL ? visibleRect.height : visibleRect.width;
+        }
+
+        /**
+         * Returns true if the content takes the width of the tab, which is wide enough for it, as the fields of the
+         * other tabs do. A narrower tab scrolls it sideways.
+         */
+        @Override
+        public boolean getScrollableTracksViewportWidth() {
+            return getParent() instanceof JViewport viewport && viewport.getWidth() >= super.getPreferredSize().width;
+        }
+
+        /**
+         * Returns true if the content fills the tab, which is at least as high as the minimum height of the content.
+         */
+        @Override
+        public boolean getScrollableTracksViewportHeight() {
+            return getParent() instanceof JViewport viewport && viewport.getHeight() >= getMinimumSize().height;
+        }
     }
 }
