@@ -328,7 +328,7 @@ The client connects when `getServerReadyConfig(DebugMode)` says that the server 
 | `ServerReadyConfig` | The client connects |
 |---------------------|---------------------|
 | `new ServerReadyConfig(int connectTimeout)` | after `connectTimeout` milliseconds; `0` connects at once. |
-| `new ServerReadyConfig(String pattern)` | when the server writes a line which starts with the given text. The pattern can also give the address and the port, as in `DAP server listening at: ${address}:${port}` (see the [Go Delve example](./user-defined-dap/go-delve.md)); an IPv6 address is written in brackets, as `[::1]:12345`. |
+| `new ServerReadyConfig(String pattern)` | when the server writes a line which starts with the given text. The pattern can also give the address and the port, as in `DAP server listening at: ${address}:${port}` (see the [Go Delve example](./user-defined-dap/go-delve.md)); an IPv6 address is written in brackets, as `[::1]:12345`. A server which writes lines, none of them such a line, and then nothing for 30 seconds, didn't start: the session says so, with the pattern and the last lines which the server wrote, and ends its process. A server which writes nothing, or goes on writing, is waited for as long as it takes. |
 | `new ServerReadyConfig(String address, int port)` | to the given address and port: for an attach at once, and for a launch when a socket to the port opens. |
 
 By default, `getServerReadyConfig` returns the address and the port of an attach configuration (see

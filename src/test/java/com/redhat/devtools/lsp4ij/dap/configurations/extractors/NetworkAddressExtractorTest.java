@@ -156,6 +156,12 @@ public class NetworkAddressExtractorTest {
                 null);
     }
 
+    @Test
+    public void pattern() {
+        String pattern = "DAP server listening at: ${address}:${port}";
+        assertEquals(pattern, new NetworkAddressExtractor(pattern).getPattern());
+    }
+
     private static void assertExtract(@NotNull String pattern,
                               @Nullable String input,
                               boolean expectedMatches,

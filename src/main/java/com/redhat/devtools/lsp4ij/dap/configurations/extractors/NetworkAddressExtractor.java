@@ -47,6 +47,7 @@ public class NetworkAddressExtractor {
         registerDynamicSegment(new PortSegment(), DYNAMIC_SEGMENTS);
     }
 
+    private final String pattern;
     private final List<Segment> segments; // Liste contenant à la fois les segments statiques et dynamiques
 
     /**
@@ -55,6 +56,7 @@ public class NetworkAddressExtractor {
      * @param pattern which uses ${address} and ${port} (ex: "DAP server listening at: ${address}:${port}")
      */
     public NetworkAddressExtractor(String pattern) {
+        this.pattern = pattern;
         this.segments = new ArrayList<>();
         boolean dynamicPatternScanning = false;
         StringBuilder currentSegment = new StringBuilder();
@@ -129,6 +131,15 @@ public class NetworkAddressExtractor {
 
         }
         return new ExtractorResult(true, address, port);
+    }
+
+    /**
+     * Returns the pattern of this extractor, as it was given.
+     *
+     * @return the pattern, as "DAP server listening at: ${address}:${port}".
+     */
+    public String getPattern() {
+        return pattern;
     }
 
     public List<Segment> getSegments() {

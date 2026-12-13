@@ -433,7 +433,9 @@ The `Server` tab specifies how the DAP server starts:
 - The environment variables of the DAP server's process. A run configuration which needs other environment variables
   uses a debug adapter of its own, with them.
 - `Connect to the server by waiting:` `Timeout(ms) before readiness`, the time the client waits before it connects, or
-  `Log pattern before proceeding`, a text which the DAP server writes once it is ready.
+  `Log pattern before proceeding`, a text which the DAP server writes at the start of a line once it is ready, for
+  which the client waits as long as the DAP server writes nothing, or goes on writing, and up to 30 seconds after the
+  last line which it wrote (see below).
 
 The `Trace` of this tab isn't kept: each run configuration has its own `Trace` (see
 [DAP server traces](#dap-server-traces)).
@@ -452,6 +454,15 @@ connects to: the session says that it closed its connection before the debug ses
 of its error output, if it has one. A
 command which can't be run at all, as one without any `node`, fails the run before the debug session starts, with
 `Cannot run program`.
+
+A DAP server which LSP4IJ starts and waits for with a `Log pattern before proceeding`, and which writes lines, none of
+which matches it, and then nothing for 30 seconds, as one whose pattern doesn't match what it writes, didn't start
+either, instead of leaving the session at `initializing`: the console and a balloon say so, with the pattern and the
+last lines which the DAP server wrote on its standard output and error, and LSP4IJ ends its process. A DAP server which
+writes nothing at all, as one which installs or compiles what it needs before it starts without a word, as the Julia
+template's on its first run, is waited for as long as it takes, and so is one which goes on writing, as with its
+progress. The `Timeout(ms) before readiness` doesn't change these 30 seconds: it is the other way of waiting, a time
+after which the client connects.
 
 ### Mappings tab
 
