@@ -385,7 +385,11 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
                     if (throwable instanceof ExecutionException && throwable.getCause() != null) {
                         throwable = throwable.getCause();
                     }
-                    print(throwable.getMessage(), ConsoleViewContentType.LOG_ERROR_OUTPUT);
+                    // A DAP server which printed no line that matches its ready pattern, and then nothing for the
+                    // timeout, didn't start: the stop says so, as for the other DAP servers which didn't start
+                    if (serverReadyFuture.getNotReadyFailure() == null) {
+                        print(throwable.getMessage(), ConsoleViewContentType.LOG_ERROR_OUTPUT);
+                    }
                     stop();
                 }
             }
@@ -637,6 +641,9 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
      * the message then says that it closed its connection before the debug session could start (#2503), which also
      * fits a debug adapter that answered 'initialize' with an error before it closed it, whose error the console shows. A debug adapter which ends after it has answered, as
      * at the end of the program, or which the session asked to end, as the Stop button asks, is no failure to start.
+     * Nor did a debug adapter start which printed lines, none of which matches its ready pattern, and then nothing for
+     * the timeout, as one whose pattern doesn't match what it prints: the message names the pattern and the last lines
+     * that it printed (#2633).
      *
      * @return the message of a debug adapter which ended before it could start the debug session, or null.
      */
@@ -644,6 +651,11 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
         DAPClient client = parentClient;
         if (client != null && client.hasAnsweredInitialize()) {
             return null;
+        }
+        var notReady = serverReadyFuture.getNotReadyFailure();
+        if (notReady != null) {
+            // Its process may run on, waiting for its client, until the stop ends it: not waited for as below
+            return getNotReadyMessage(notReady);
         }
         var processHandler = getProcessHandler();
         if (processHandler instanceof BaseProcessHandler<?> && !processHandler.isProcessTerminated()
@@ -679,6 +691,29 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
                     .append(DAPBundle.message("dap.session.adapter.exited.errorOutput"))
                     .append("\n")
                     .append(errorOutput);
+        }
+        return message.toString();
+    }
+
+    /**
+     * Returns the message which says that the debug adapter printed no line that matches its ready pattern, and then
+     * nothing for the timeout, so that the debug session could not start, with the pattern and the last lines that it
+     * printed.
+     */
+    private @NotNull String getNotReadyMessage(@NotNull DAPServerReadyTracker.NotReadyException notReady) {
+        String serverName = dapState.getServerName();
+        long seconds = notReady.getTimeout().toSeconds();
+        var message = new StringBuilder(serverName != null
+                ? DAPBundle.message("dap.session.adapter.notReady", serverName, notReady.getPattern(), seconds)
+                : DAPBundle.message("dap.session.adapter.notReady.unnamed", notReady.getPattern(), seconds))
+                .append("\n");
+        List<String> printedLines = notReady.getPrintedLines();
+        if (printedLines.isEmpty()) {
+            message.append(DAPBundle.message("dap.session.adapter.notReady.blankOutput"));
+        } else {
+            message.append(DAPBundle.message("dap.session.adapter.notReady.output"))
+                    .append("\n")
+                    .append(String.join("\n", printedLines));
         }
         return message.toString();
     }
