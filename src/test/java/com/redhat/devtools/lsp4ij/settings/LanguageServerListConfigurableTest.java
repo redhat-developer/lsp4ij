@@ -22,6 +22,7 @@ import com.intellij.openapi.actionSystem.PlatformDataKeys;
 import com.intellij.openapi.actionSystem.Presentation;
 import com.intellij.openapi.actionSystem.Separator;
 import com.intellij.openapi.actionSystem.ex.ActionUtil;
+import com.intellij.openapi.actionSystem.impl.SimpleDataContext;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.impl.LaterInvocator;
 import com.intellij.openapi.command.WriteCommandAction;
@@ -681,7 +682,7 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
                         longAsciiName, importedLongDef.getDisplayName());
                 addedDefinitions.add(importedLongDef);
             } finally {
-                if (!Disposer.isDisposed(importedLongDialog.getDisposable())) {
+                if (!importedLongDialog.isDisposed()) {
                     importedLongDialog.close(DialogWrapper.CANCEL_EXIT_CODE);
                 }
             }
@@ -841,7 +842,7 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
             assertNotNull(created);
             addedDefinitions.add(created);
         } finally {
-            if (!Disposer.isDisposed(confirmedDialog.getDisposable())) {
+            if (!confirmedDialog.isDisposed()) {
                 confirmedDialog.close(DialogWrapper.CANCEL_EXIT_CODE);
             }
         }
@@ -1455,7 +1456,7 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
 
         var action = new CopyStartServerCommandAction();
         action.actionPerformed(TestActionEvent.createTestEvent(action,
-                dataId -> com.intellij.openapi.actionSystem.PlatformDataKeys.CONTEXT_COMPONENT.is(dataId) ? tree : null));
+                SimpleDataContext.getSimpleContext(PlatformDataKeys.CONTEXT_COMPONENT, tree)));
 
         assertEquals("node \"/path with spaces/server.js\" --socket=54321", clipboardText());
     }
@@ -2265,7 +2266,7 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
         configurable.setFeedbackObserver((anchor, notification) -> records.add(new FeedbackRecord(anchor, notification)));
 
         AnAction dummyAction = actionByText(toolbarActions, "action.lsp.console.explorer.reinstall.server.text");
-        DataContext context = dataId -> PlatformDataKeys.CONTEXT_COMPONENT.is(dataId) ? showingAnchor : null;
+        DataContext context = SimpleDataContext.getSimpleContext(PlatformDataKeys.CONTEXT_COMPONENT, showingAnchor);
         var event = TestActionEvent.createTestEvent(dummyAction, context);
 
         // 1. Notification already expired before showSettingsFeedback() -> no balloon, no action links
@@ -2359,7 +2360,7 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
         rootPane.getContentPane().add(showingAnchor);
 
         AnAction dummyAction = actionByText(toolbarActions, "action.lsp.console.explorer.reinstall.server.text");
-        DataContext context = dataId -> PlatformDataKeys.CONTEXT_COMPONENT.is(dataId) ? showingAnchor : null;
+        DataContext context = SimpleDataContext.getSimpleContext(PlatformDataKeys.CONTEXT_COMPONENT, showingAnchor);
         var event = TestActionEvent.createTestEvent(dummyAction, context);
 
         List<Throwable> errors = new CopyOnWriteArrayList<>();
@@ -2414,7 +2415,7 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
         rootPane.getContentPane().add(showingAnchor);
         var event = TestActionEvent.createTestEvent(
                 actionByText(toolbarActions, "action.lsp.console.explorer.reinstall.server.text"),
-                dataId -> PlatformDataKeys.CONTEXT_COMPONENT.is(dataId) ? showingAnchor : null,
+                SimpleDataContext.getSimpleContext(PlatformDataKeys.CONTEXT_COMPONENT, showingAnchor),
                 new MouseEvent(showingAnchor, MouseEvent.MOUSE_CLICKED, System.currentTimeMillis(), 0, 1, 1, 1, false));
 
         // 1 & 8. Ordinary "Installation failed" notification with action stays unexpired after balloon close and action click
@@ -2521,10 +2522,9 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
                 assertFalse("Prompt arriving after Settings closed must stay active", prompt.isExpired());
                 assertEquals(ServerInstallationStatus.INSTALLING, server.getServerInstaller().getStatus());
 
-                ActionUtil.invokeAction(
+                ActionUtil.performAction(
                         prompt.getActions().get(0),
-                        TestActionEvent.createTestEvent(prompt.getActions().get(0)),
-                        null);
+                        TestActionEvent.createTestEvent(prompt.getActions().get(0)));
                 PlatformTestUtil.waitWithEventsDispatching("Answering prompt via IDE notification must finish install",
                         () -> installFuture.isDone()
                                 && postCloseTaskRuns.get() == 1
@@ -2798,10 +2798,9 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
                 assertEquals("Disposing Settings without action click must not run Fix Now", 1, fixTaskRunCount.get());
 
                 // Answer the active prompt through the IDE notification after Settings closed
-                ActionUtil.invokeAction(
+                ActionUtil.performAction(
                         disposeNotification.getActions().get(0),
-                        TestActionEvent.createTestEvent(disposeNotification.getActions().get(0)),
-                        null);
+                        TestActionEvent.createTestEvent(disposeNotification.getActions().get(0)));
                 PlatformTestUtil.waitWithEventsDispatching(
                         "Answering prompt via IDE notification after Settings disposal must complete installation",
                         () -> fixTaskRunCount.get() == 2
@@ -2814,7 +2813,7 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
             }
 
             // Hidden input event component with showing CONTEXT_COMPONENT resolves showing context component
-            DataContext showingContext = dataId -> PlatformDataKeys.CONTEXT_COMPONENT.is(dataId) ? showingAnchor : null;
+            DataContext showingContext = SimpleDataContext.getSimpleContext(PlatformDataKeys.CONTEXT_COMPONENT, showingAnchor);
             var hiddenMouseEvent = new MouseEvent(hiddenContextMenuAnchor, MouseEvent.MOUSE_CLICKED,
                     System.currentTimeMillis(), 0, 1, 1, 1, false);
             var mixedEvent = TestActionEvent.createTestEvent(reinstallAction, showingContext, hiddenMouseEvent);
@@ -3351,7 +3350,7 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
     }
 
     private void performWithComponent(@NotNull AnAction action, @NotNull Component component) {
-        DataContext context = dataId -> PlatformDataKeys.CONTEXT_COMPONENT.is(dataId) ? component : null;
+        DataContext context = SimpleDataContext.getSimpleContext(PlatformDataKeys.CONTEXT_COMPONENT, component);
         var inputEvent = new MouseEvent(component, MouseEvent.MOUSE_CLICKED, System.currentTimeMillis(), 0, 1, 1, 1, false);
         var event = TestActionEvent.createTestEvent(action, context, inputEvent);
         action.actionPerformed(event);
