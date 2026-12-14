@@ -22,6 +22,7 @@ import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.intellij.ui.components.ActionLink;
+import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.UIUtil;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
@@ -29,6 +30,7 @@ import com.redhat.devtools.lsp4ij.launching.UserDefinedLanguageServerSettings;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateManager;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
+import com.redhat.devtools.lsp4ij.settings.ui.ServerMappingsPanel;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -124,6 +126,23 @@ public class LanguageServerViewCompareWithTemplateTest extends BasePlatformTestC
 
     public void testALanguageServerWithTheValuesOfItsTemplateHasNothingToCompare() {
         assertEmpty(view(TEMPLATE_ID).createTemplateDiffRequests(template));
+    }
+
+    public void testAFileTypeWhichThisIdeDoesNotKnowIsNoDifferenceOfTheMappings() {
+        // As the Go template names its file types with their patterns, which an IDE without the Go plugin doesn't know:
+        // the template has a mapping of the patterns and one of the name (#2656)
+        template.addFileTypeMapping(ServerMappingSettings.createFileNamePatternsMappingSettings(
+                List.of("*.lsp4ijunknown"), "unknown"));
+        template.addFileTypeMapping(ServerMappingSettings.createFileTypeMappingSettings("LSP4IJ Unknown File",
+                "unknown"));
+        // The mappings which the New Language Server dialog gives the language server that it creates from the template
+        var mappingsPanel = new ServerMappingsPanel(FormBuilder.createFormBuilder(), true);
+        mappingsPanel.refreshMappings(template);
+        var mappings = mappingsPanel.getAllMappings();
+        assertFalse("the IDE doesn't know the file type, so the language server doesn't get its name",
+                mappings.stream().anyMatch(mapping -> "LSP4IJ Unknown File".equals(mapping.getFileType())));
+
+        assertEmpty(view(TEMPLATE_ID, mappings).createTemplateDiffRequests(template));
     }
 
     public void testEachPartWhichDiffersIsCompared() {
@@ -265,11 +284,18 @@ public class LanguageServerViewCompareWithTemplateTest extends BasePlatformTestC
      * Server dialog creates it.
      */
     private @NotNull LanguageServerView view(@Nullable String templateId) {
+        return view(templateId, template.getAllMappings());
+    }
+
+    /**
+     * Returns the settings page of a language server created from the template of the given id, with the given mappings.
+     */
+    private @NotNull LanguageServerView view(@Nullable String templateId, @NotNull List<ServerMappingSettings> mappings) {
         var definition = new UserDefinedLanguageServerDefinition(UUID.randomUUID().toString(), templateId,
                 "Test server", null, "", "test-server --stdio", null, Map.of(), true, CONFIGURATION, true,
                 CONFIGURATION_SCHEMA, INITIALIZATION_OPTIONS, "{}", CLIENT_CONFIGURATION, INSTALLER, "");
         LanguageServersRegistry.getInstance().addServerDefinition(getProject(), definition,
-                template.getAllMappings());
+                mappings);
         definitions.add(definition);
         var view = new LanguageServerView(definition, null, false, getProject());
         views.add(view);

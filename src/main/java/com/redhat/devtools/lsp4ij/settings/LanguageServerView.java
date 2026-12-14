@@ -972,7 +972,8 @@ public class LanguageServerView implements Disposable {
      * the language server which differs from its template. The diff viewer edits the configuration, the initialization
      * options, the client configuration and the installer through their editors on the page, and the JSON Schema of the
      * configuration as Edit JSON Schema does: what the user takes over changes the page, which Apply saves. The mappings,
-     * which tables edit, are shown read only.
+     * which tables edit, are shown read only. The mappings of the template are those which it gives a language server in
+     * this IDE, without those of the names of file types which this IDE doesn't know (#2656).
      *
      * @param template the template which the language server was created from.
      * @return the diff requests of the parts which differ.
@@ -982,7 +983,7 @@ public class LanguageServerView implements Disposable {
         List<TemplateComparison.Part> parts = new ArrayList<>();
         parts.add(TemplateComparison.Part.readOnly(project,
                 LanguageServerBundle.message("template.compare.part.mappings"),
-                ServerMappingSettings.toTemplateJson(template.getAllMappings()),
+                ServerMappingSettings.toTemplateJson(ServerMappingsPanel.getMappingsOf(template)),
                 ServerMappingSettings.toTemplateJson(getMappings())));
         addEditedPart(parts, "template.compare.part.configuration", template.getConfiguration(),
                 languageServerPanel.getConfigurationWidget());
