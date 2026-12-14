@@ -172,6 +172,18 @@ them, as the conversion does. A run configuration of an earlier LSP4IJ, which th
 user-defined debug adapter and without a wait of its own, shows it too, also without other values of its own, and says
 that it connects at once, without the wait of its debug adapter.
 
+`Show differences`, which the hint shows for a run configuration of a user-defined debug adapter with values of its
+own which a run uses, opens them in the diff viewer of the IDE, which the editor of the run configuration doesn't show
+them in: on the left the command, the environment variables, the wait before connecting and the mappings which the run
+configuration runs with, its own ones and those of its debug adapter which it has none of, and on the right those of
+its debug adapter. They are shown as the conversion compares them, the command with the paths of path macros written
+as the macros, the environment variables by name and the mappings in a fixed order, so that only what differs is
+highlighted. The right side is what a run uses after `Use the debug adapter's settings`. Above them, the diff viewer
+says what `Move them to a debug adapter of the settings` does: keep the debug adapter, which has these values already,
+use another debug adapter of the settings which has them, or add a new one:
+
+![Show differences](./images/DAP_run_configuration_own_values_differences.png)
+
 ### Run configurations of an earlier LSP4IJ
 
 An LSP4IJ before 0.31.0 copied the debug adapter into a DAP run configuration when it was created: its command,

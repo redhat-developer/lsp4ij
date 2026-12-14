@@ -14,6 +14,7 @@ import com.intellij.openapi.options.SettingsEditor;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Disposer;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.VisibleForTesting;
 
 import javax.swing.*;
 
@@ -31,6 +32,16 @@ public class DAPSettingsEditor extends SettingsEditor<DAPRunConfiguration> {
         // A change which the watcher of the editor doesn't see, as a click on a link, tells the dialog itself that the
         // run configuration is modified
         panel = new DAPRunConfigurationPanel(project, this::fireEditorStateChanged);
+    }
+
+    /**
+     * Returns the panel of this editor, for the tests of its package.
+     *
+     * @return the panel.
+     */
+    @VisibleForTesting
+    @NotNull DAPRunConfigurationPanel getPanel() {
+        return panel;
     }
 
     @Override
