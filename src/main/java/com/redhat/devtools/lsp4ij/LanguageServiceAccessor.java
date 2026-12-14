@@ -959,26 +959,12 @@ public class LanguageServiceAccessor implements Disposable {
             languageServer.stopAndDispose(refreshEditorFeature);
         } catch (ProcessCanceledException cancellation) {
             // The stop disposes the language server only once it has stopped
-            disposeAfterFailedStop(languageServer, refreshEditorFeature);
+            disposeLoggingFailure(languageServer, refreshEditorFeature);
             throw cancellation;
         } catch (Exception e) {
             // A language server that fails to stop must neither keep running nor keep the others running
             LOGGER.warn("Error while stopping the language server '{}'.", languageServer.getServerDefinition().getId(), e);
-            disposeAfterFailedStop(languageServer, refreshEditorFeature);
-        }
-    }
-
-    /**
-     * Disposes a language server whose stop failed or was canceled, and then its children too, such as its file
-     * listener, through the Disposer on the UI thread, as a stop that completes does. The children are disposed also
-     * when the dispose of the language server fails or is canceled.
-     */
-    private static void disposeAfterFailedStop(@NotNull LanguageServerWrapper languageServer,
-                                               boolean refreshEditorFeature) {
-        try {
             disposeLoggingFailure(languageServer, refreshEditorFeature);
-        } finally {
-            ApplicationManager.getApplication().invokeLater(() -> Disposer.dispose(languageServer), ModalityState.any());
         }
     }
 
@@ -1501,7 +1487,8 @@ public class LanguageServiceAccessor implements Disposable {
 
     /**
      * Disposes the given language server, and logs a failure of its dispose, for instance as its connection fails to
-     * stop, so that it neither keeps the other servers from being disposed nor stays among the started servers.
+     * stop, so that it neither keeps the other servers from being disposed nor stays among the started servers. Then
+     * disposes its children and takes it out of the Disposer tree, also when its dispose fails or is canceled.
      *
      * @param wrapper              the language server to dispose.
      * @param refreshEditorFeature true if the code vision, inlay hints and folding of its opened editors must be
@@ -1514,6 +1501,26 @@ public class LanguageServiceAccessor implements Disposable {
             throw cancellation;
         } catch (Exception e) {
             LOGGER.warn("Error while disposing the language server '{}'.", wrapper.getServerDefinition().getId(), e);
+        } finally {
+            disposeThroughTheDisposer(wrapper);
+        }
+    }
+
+    /**
+     * Disposes the children of the given language server, such as its file listener and the synchronizers of its
+     * documents, and takes it out of the Disposer tree, where it is a child of its project: its own dispose does
+     * neither, so that it would stay there, with its language client, its client features and what they refer to,
+     * until the project is disposed, for good when its definition is removed while the project stays open (#2674). Its
+     * own dispose doesn't run again. On the UI thread, as a stop that completes does: while it processes a VFS event,
+     * the platform goes through a live view of the async file listeners, so removing the listener of this language
+     * server from another thread can make the event fail.
+     */
+    private static void disposeThroughTheDisposer(@NotNull LanguageServerWrapper wrapper) {
+        var application = ApplicationManager.getApplication();
+        if (application.isDispatchThread()) {
+            Disposer.dispose(wrapper);
+        } else {
+            application.invokeLater(() -> Disposer.dispose(wrapper), ModalityState.any());
         }
     }
 
