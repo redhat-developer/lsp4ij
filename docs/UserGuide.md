@@ -106,7 +106,8 @@ projects and in this one, and starts it. `Enabled in all projects` and `Enabled 
 
 ### Language Server Installation
 
-If the language server defines an [installation procedure](./DeveloperGuide.md#install-language-server), you can use the following actions:
+If the language server defines an [installation procedure](./DeveloperGuide.md#install-language-server), you can use the following actions
+from the language server context menu in the LSP console or from the toolbar and context menu in `Settings | Languages & Frameworks | Language Servers (LSP4IJ)`:
 
 ![Install actions](./images/InstallActions.png)
 
@@ -118,7 +119,8 @@ If the language server defines an [installation procedure](./DeveloperGuide.md#i
 ### Language Servers preferences
 
 The preference page under `Preferences | Languages & Frameworks | Language Servers (LSP4IJ)` allows power users 
-to configure mappings, language servers debugging and tracing:
+to manage language servers (add, remove, import, export, install/reinstall, and copy configured start commands),
+and to configure mappings, language servers debugging and tracing:
 
 ![Language Server preferences](./images/LanguageServerPreferences.png)
 
@@ -130,6 +132,14 @@ doesn't let you stop it. `Enabled in all projects` is saved in the settings of t
 isn't synced to your other IDEs, and `Enabled in this project` in the workspace file of the project,
 `.idea/workspace.xml`, which IntelliJ keeps out of version control: disabling a language server in a project you share
 doesn't disable it for the others.
+
+The toolbar and context menu provide setup actions alongside the existing LSP console actions:
+
+* `Add Language server` / `Remove selected Language server(s)`: Create or delete user-defined language servers.
+* `Import...`: Import an extracted custom template folder (containing `template.json`) into the New Language Server dialog.
+* `Export Server` / `Export Servers` and `Export All`: Export selected or all user-defined language servers to a `.zip` archive.
+* `Install if Needed` and `Reinstall`: Run or force the server's installer (enabled once pending edits are applied).
+* `Copy Configured Start Command`: Copy the configured start command with configured inputs and path macros resolved, while runtime placeholders (such as `${port}`) remain unresolved until the server starts (while `Copy Start Command` in the LSP console copies the resolved command of an already-running process).
 
 The `Mappings` tab shows the file associations with the language server:
 

@@ -67,21 +67,25 @@ public class UICommandLineUpdater implements CommandLineUpdater {
     public void setCommandLine(String commandLine) {
         // The installer's command is written for the standard input and output, unless it takes the port, or the
         // template says that the language server talks LSP only over a socket
-        var previousTransport = definition.getTransport();
-        var transport = previousTransport.forInstalledCommand(commandLine, getSupportedTransports());
-        if (Objects.equals(commandLine, getCommandLine()) && transport.equals(previousTransport)) {
-            return;
-        }
-        definition.setCommandLine(commandLine);
-        definition.setTransport(transport);
+        UserDefinedTransport previousTransport;
+        UserDefinedTransport transport;
+        synchronized (definition) {
+            previousTransport = definition.getTransport();
+            transport = previousTransport.forInstalledCommand(commandLine, getSupportedTransports());
+            if (Objects.equals(commandLine, getCommandLine()) && transport.equals(previousTransport)) {
+                return;
+            }
+            definition.setCommandLine(commandLine);
+            definition.setTransport(transport);
 
-        // Update command line settings
-        String languageServerId = definition.getId();
-        UserDefinedLanguageServerSettings.UserDefinedLanguageServerItemSettings settings = UserDefinedLanguageServerSettings.getInstance().getUserDefinedLanguageServerSettings(languageServerId);
-        if (settings != null) {
-            settings.setCommandLine(commandLine);
-            settings.setTransport(transport);
-            UserDefinedLanguageServerSettings.getInstance().setUserDefinedLanguageServerSettings(languageServerId, settings);
+            // Update command line settings
+            String languageServerId = definition.getId();
+            UserDefinedLanguageServerSettings.UserDefinedLanguageServerItemSettings settings = UserDefinedLanguageServerSettings.getInstance().getUserDefinedLanguageServerSettings(languageServerId);
+            if (settings != null) {
+                settings.setCommandLine(commandLine);
+                settings.setTransport(transport);
+                UserDefinedLanguageServerSettings.getInstance().setUserDefinedLanguageServerSettings(languageServerId, settings);
+            }
         }
 
         sendNotifications();
@@ -103,20 +107,22 @@ public class UICommandLineUpdater implements CommandLineUpdater {
      */
     @Override
     public boolean setInput(@NotNull String id, @NotNull String value) {
-        var previousValues = definition.getInputValues();
-        if (!definition.setInput(id, value)) {
-            return false;
-        }
-        var values = definition.getInputValues();
-        if (values.equals(previousValues)) {
-            return true;
-        }
+        synchronized (definition) {
+            var previousValues = definition.getInputValues();
+            if (!definition.setInput(id, value)) {
+                return false;
+            }
+            var values = definition.getInputValues();
+            if (values.equals(previousValues)) {
+                return true;
+            }
 
-        String languageServerId = definition.getId();
-        UserDefinedLanguageServerSettings.UserDefinedLanguageServerItemSettings settings = UserDefinedLanguageServerSettings.getInstance().getUserDefinedLanguageServerSettings(languageServerId);
-        if (settings != null) {
-            settings.setInputValues(values);
-            UserDefinedLanguageServerSettings.getInstance().setUserDefinedLanguageServerSettings(languageServerId, settings);
+            String languageServerId = definition.getId();
+            UserDefinedLanguageServerSettings.UserDefinedLanguageServerItemSettings settings = UserDefinedLanguageServerSettings.getInstance().getUserDefinedLanguageServerSettings(languageServerId);
+            if (settings != null) {
+                settings.setInputValues(values);
+                UserDefinedLanguageServerSettings.getInstance().setUserDefinedLanguageServerSettings(languageServerId, settings);
+            }
         }
         // As for a new command, so that the settings show the value
         sendNotifications();

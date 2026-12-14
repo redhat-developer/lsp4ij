@@ -108,7 +108,7 @@ public class ShowMessageTaskTest extends BasePlatformTestCase {
                 result.completeExceptionally(e);
             }
         });
-        waitForTheNotification();
+        var notification = waitForTheNotification();
 
         indicator.cancel();
 
@@ -116,6 +116,7 @@ public class ShowMessageTaskTest extends BasePlatformTestCase {
         // A ProcessCanceledException is a CancellationException, which CompletableFuture.get() would throw
         assertInstanceOf(result.handle((value, error) -> error).join(), ProcessCanceledException.class);
         assertFalse(actionRan.get());
+        assertTrue("Cancelling the installation must expire the prompt notification", notification.isExpired());
     }
 
     public void testAnInterruptedTaskEnds() throws Exception {
@@ -130,7 +131,7 @@ public class ShowMessageTaskTest extends BasePlatformTestCase {
                 ended.complete(e);
             }
         });
-        waitForTheNotification();
+        var notification = waitForTheNotification();
         // The test's listener gets the notification while Notifications.Bus.notify() still delivers it to the others,
         // where an interrupt would end a service that a listener of the platform still creates, and not the task
         // (#2259)
@@ -143,6 +144,7 @@ public class ShowMessageTaskTest extends BasePlatformTestCase {
         PlatformTestUtil.waitWithEventsDispatching("The task must end once its thread is interrupted", ended::isDone, TIMEOUT);
         assertInstanceOf(ended.get(), ProcessCanceledException.class);
         assertFalse(actionRan.get());
+        assertTrue("Interrupting the task must expire the prompt notification", notification.isExpired());
     }
 
     /**

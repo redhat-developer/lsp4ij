@@ -17,6 +17,7 @@ import com.intellij.diff.requests.SimpleDiffRequest;
 import com.intellij.execution.configuration.EnvironmentVariablesData;
 import com.intellij.lang.Language;
 import com.intellij.openapi.Disposable;
+import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.fileTypes.FileNameMatcher;
 import com.intellij.openapi.fileTypes.FileType;
 import com.intellij.openapi.options.ConfigurationException;
@@ -45,6 +46,7 @@ import com.redhat.devtools.lsp4ij.launching.ui.UICommandLineUpdater;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinitionListener;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerFileAssociation;
+import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedInput;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
 import com.redhat.devtools.lsp4ij.settings.LanguageServerEnablement.Scope;
@@ -63,6 +65,7 @@ import org.jetbrains.annotations.VisibleForTesting;
 import javax.swing.*;
 import java.awt.FlowLayout;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -98,6 +101,11 @@ public class LanguageServerView implements Disposable {
     private final Set<JComponent> validatedComponents = new LinkedHashSet<>();
     private boolean suppressValidation;
     private boolean disposed;
+    private boolean hasInstallerSyncBaseline;
+    private @Nullable String syncedCommandLine;
+    private @Nullable UserDefinedTransport syncedTransport;
+    private @NotNull Map<String, String> syncedInputValues = Collections.emptyMap();
+    private @Nullable Runnable beforeApplyServerDefinitionCommit;
 
     public LanguageServerView(@NotNull LanguageServerDefinition languageServerDefinition,
                               @Nullable LanguageServerNameProvider languageServerNameProvider,
@@ -175,6 +183,9 @@ public class LanguageServerView implements Disposable {
      * @return true if there are some modification in the UI fields and false otherwise.
      */
     public boolean isModified() {
+        if (ApplicationManager.getApplication().isDispatchThread()) {
+            syncInstallerUpdates();
+        }
         String languageServerId = languageServerDefinition.getId();
 
         // Check if the language server is switched on or off (user defined language server + extension point)
@@ -311,10 +322,120 @@ public class LanguageServerView implements Disposable {
         suppressValidation = true;
         try {
             resetFields();
+            recordSyncedInstallerBaseline();
         } finally {
             suppressValidation = false;
         }
         updateValidation();
+    }
+
+    private void recordSyncedInstallerBaseline() {
+        if (!(languageServerDefinition instanceof UserDefinedLanguageServerDefinition)) {
+            return;
+        }
+        this.syncedCommandLine = normalizeNullable(this.getCommandLine());
+        this.syncedTransport = this.getTransport();
+        this.syncedInputValues = new LinkedHashMap<>(this.getInputValues());
+        this.hasInstallerSyncBaseline = true;
+    }
+
+    @ApiStatus.Internal
+    public void setBeforeApplyServerDefinitionCommit(@Nullable Runnable beforeApplyServerDefinitionCommit) {
+        this.beforeApplyServerDefinitionCommit = beforeApplyServerDefinitionCommit;
+    }
+
+    /**
+     * Selectively updates the command line, transport, and command input values from persisted settings
+     * after an installer run, preserving any user edits made in unrelated fields or modified installer fields.
+     */
+    @ApiStatus.Internal
+    public void syncInstallerUpdates() {
+        if (disposed || !(languageServerDefinition instanceof UserDefinedLanguageServerDefinition userDef)) {
+            return;
+        }
+        String newCommandLine;
+        UserDefinedTransport newTransport;
+        List<UserDefinedInput> newInputs;
+        Map<String, String> newInputValues;
+        synchronized (userDef) {
+            UserDefinedLanguageServerSettings.UserDefinedLanguageServerItemSettings userSettings =
+                    UserDefinedLanguageServerSettings.getInstance().getUserDefinedLanguageServerSettings(userDef.getId());
+            newCommandLine = userSettings != null ? userSettings.getCommandLine() : userDef.getCommandLine();
+            newTransport = userSettings != null ? userSettings.getTransport() : userDef.getTransport();
+            newInputs = userSettings != null
+                    ? UserDefinedInputSettings.toInputs(userSettings.getInputs())
+                    : userDef.getInputs();
+            newInputValues = userSettings != null
+                    ? new LinkedHashMap<>(userSettings.getInputValues())
+                    : new LinkedHashMap<>(userDef.getInputValues());
+        }
+
+        boolean formChanged = false;
+        suppressValidation = true;
+        try {
+            if (!hasInstallerSyncBaseline) {
+                recordSyncedInstallerBaseline();
+            }
+
+            // Treat command line and transport as one logical pair: only apply installer updates
+            // when neither field has been edited by the user relative to the last synced baseline.
+            boolean commandMatchesBaseline = isEquals(this.getCommandLine(), syncedCommandLine);
+            boolean transportMatchesBaseline = Objects.equals(this.getTransport(), syncedTransport);
+            if (commandMatchesBaseline && transportMatchesBaseline) {
+                if (!isEquals(this.getCommandLine(), newCommandLine)) {
+                    this.setCommandLine(newCommandLine);
+                    formChanged = true;
+                }
+                if (!Objects.equals(this.getTransport(), newTransport)) {
+                    this.setTransport(newTransport);
+                    formChanged = true;
+                }
+                syncedCommandLine = normalizeNullable(newCommandLine);
+                syncedTransport = newTransport;
+            }
+
+            Map<String, String> currentInputValues = this.getInputValues();
+            Map<String, String> mergedInputValues = new LinkedHashMap<>(currentInputValues);
+            Map<String, String> updatedSyncedInputValues = new LinkedHashMap<>(syncedInputValues);
+            Set<String> allInputKeys = new LinkedHashSet<>();
+            allInputKeys.addAll(currentInputValues.keySet());
+            allInputKeys.addAll(syncedInputValues.keySet());
+            allInputKeys.addAll(newInputValues.keySet());
+            for (String key : allInputKeys) {
+                String currentValue = normalizeNullable(currentInputValues.get(key));
+                String syncedValue = normalizeNullable(syncedInputValues.get(key));
+                if (Objects.equals(currentValue, syncedValue)) {
+                    if (newInputValues.containsKey(key)) {
+                        String newValue = newInputValues.get(key);
+                        mergedInputValues.put(key, newValue);
+                        updatedSyncedInputValues.put(key, newValue);
+                    } else {
+                        mergedInputValues.remove(key);
+                        updatedSyncedInputValues.remove(key);
+                    }
+                }
+            }
+            if (!Objects.equals(languageServerPanel.getInputs(), newInputs)
+                    || !Objects.equals(currentInputValues, mergedInputValues)) {
+                languageServerPanel.setInputs(newInputs, mergedInputValues);
+                formChanged = true;
+            }
+            syncedInputValues = updatedSyncedInputValues;
+        } finally {
+            suppressValidation = false;
+        }
+        if (formChanged) {
+            updateValidation();
+        }
+    }
+
+    private static @NotNull String normalizeNullable(@Nullable String value) {
+        return value != null ? value : "";
+    }
+
+    @TestOnly
+    void setInputsAndValues(@NotNull List<UserDefinedInput> inputs, @NotNull Map<String, String> values) {
+        languageServerPanel.setInputs(inputs, values);
     }
 
     private void resetFields() {
@@ -477,6 +598,7 @@ public class LanguageServerView implements Disposable {
      *                                a stdio command which takes the port, doesn't keep the settings from being saved.
      */
     public void apply() throws ConfigurationException {
+        syncInstallerUpdates();
         // The same checks as the New Language Server dialog, every error listed. Warnings don't block Apply, as they
         // don't block OK in the dialog
         var problems = languageServerPanel.validateFields().stream().filter(problem -> !problem.warning).toList();
@@ -534,25 +656,100 @@ public class LanguageServerView implements Disposable {
                 .updateSettings(languageServerId, globalSettings, false);
 
         LanguageServerDefinitionListener.LanguageServerChangedEvent serverChangedEvent = null;
-        if (languageServerDefinition instanceof UserDefinedLanguageServerDefinition) {
-            // Update user-defined language server definition
-            serverChangedEvent = LanguageServersRegistry.getInstance()
-                    .updateServerDefinition(
-                            new LanguageServersRegistry.UpdateServerDefinitionRequest(project,
-                                    languageServerDefinition,
-                                    getDisplayName(),
-                                    getServerUrl(),
-                                    getCommandLine(),
-                                    getWorkingDir(),
-                                    getEnvData() != null ? getEnvData().getEnvs() : null,
-                                    isIncludeSystemEnvironmentVariables(),
-                                    getMappings(),
-                                    getClientConfigurationContent(),
-                                    getInstallerConfigurationContent(),
-                                    getWorkspaceFolderStrategyConfiguration(),
-                                    getTransport(),
-                                    getInputValues()),
-                            false);
+        if (languageServerDefinition instanceof UserDefinedLanguageServerDefinition userDef) {
+            if (beforeApplyServerDefinitionCommit != null) {
+                beforeApplyServerDefinitionCommit.run();
+            }
+            String commandLineToSave = getCommandLine();
+            UserDefinedTransport transportToSave = getTransport();
+            Map<String, String> inputValuesToSave = getInputValues();
+            List<UserDefinedInput> updatedInputs = null;
+            boolean updatedCommandOrTransportFromPersisted = false;
+            boolean updatedInputsFromPersisted = false;
+            synchronized (userDef) {
+                UserDefinedLanguageServerSettings.UserDefinedLanguageServerItemSettings userSettings =
+                        UserDefinedLanguageServerSettings.getInstance().getUserDefinedLanguageServerSettings(userDef.getId());
+                String persistedCommandLine = userSettings != null ? userSettings.getCommandLine() : userDef.getCommandLine();
+                UserDefinedTransport persistedTransport = userSettings != null ? userSettings.getTransport() : userDef.getTransport();
+                List<UserDefinedInput> persistedInputs = userSettings != null
+                        ? UserDefinedInputSettings.toInputs(userSettings.getInputs())
+                        : userDef.getInputs();
+                Map<String, String> persistedInputValues = userSettings != null
+                        ? new LinkedHashMap<>(userSettings.getInputValues())
+                        : new LinkedHashMap<>(userDef.getInputValues());
+
+                if (hasInstallerSyncBaseline) {
+                    boolean commandMatchesBaseline = isEquals(commandLineToSave, syncedCommandLine);
+                    boolean transportMatchesBaseline = Objects.equals(transportToSave, syncedTransport);
+                    if (commandMatchesBaseline && transportMatchesBaseline
+                            && (!isEquals(commandLineToSave, persistedCommandLine)
+                            || !Objects.equals(transportToSave, persistedTransport))) {
+                        commandLineToSave = persistedCommandLine;
+                        transportToSave = persistedTransport;
+                        updatedCommandOrTransportFromPersisted = true;
+                    }
+
+                    Map<String, String> mergedInputValues = new LinkedHashMap<>(inputValuesToSave);
+                    Set<String> allInputKeys = new LinkedHashSet<>();
+                    allInputKeys.addAll(inputValuesToSave.keySet());
+                    allInputKeys.addAll(syncedInputValues.keySet());
+                    allInputKeys.addAll(persistedInputValues.keySet());
+                    for (String key : allInputKeys) {
+                        String currentValue = normalizeNullable(inputValuesToSave.get(key));
+                        String syncedValue = normalizeNullable(syncedInputValues.get(key));
+                        if (Objects.equals(currentValue, syncedValue)) {
+                            if (persistedInputValues.containsKey(key)) {
+                                mergedInputValues.put(key, persistedInputValues.get(key));
+                            } else {
+                                mergedInputValues.remove(key);
+                            }
+                        }
+                    }
+                    if (!Objects.equals(languageServerPanel.getInputs(), persistedInputs)
+                            || !Objects.equals(inputValuesToSave, mergedInputValues)) {
+                        updatedInputs = persistedInputs;
+                        inputValuesToSave = mergedInputValues;
+                        updatedInputsFromPersisted = true;
+                    }
+                }
+
+                // Update user-defined language server definition atomically with the persisted installer comparison
+                serverChangedEvent = LanguageServersRegistry.getInstance()
+                        .updateServerDefinition(
+                                new LanguageServersRegistry.UpdateServerDefinitionRequest(project,
+                                        languageServerDefinition,
+                                        getDisplayName(),
+                                        getServerUrl(),
+                                        commandLineToSave,
+                                        getWorkingDir(),
+                                        getEnvData() != null ? getEnvData().getEnvs() : null,
+                                        isIncludeSystemEnvironmentVariables(),
+                                        getMappings(),
+                                        getClientConfigurationContent(),
+                                        getInstallerConfigurationContent(),
+                                        getWorkspaceFolderStrategyConfiguration(),
+                                        transportToSave,
+                                        inputValuesToSave),
+                                false);
+            }
+            if (updatedCommandOrTransportFromPersisted || updatedInputsFromPersisted) {
+                suppressValidation = true;
+                try {
+                    if (updatedCommandOrTransportFromPersisted) {
+                        if (!isEquals(this.getCommandLine(), commandLineToSave)) {
+                            this.setCommandLine(commandLineToSave);
+                        }
+                        if (!Objects.equals(this.getTransport(), transportToSave)) {
+                            this.setTransport(transportToSave);
+                        }
+                    }
+                    if (updatedInputsFromPersisted && updatedInputs != null) {
+                        languageServerPanel.setInputs(updatedInputs, inputValuesToSave);
+                    }
+                } finally {
+                    suppressValidation = false;
+                }
+            }
         }
 
         // Switched off before the events, which can restart the language server, and on after them, so that it starts
@@ -581,6 +778,7 @@ public class LanguageServerView implements Disposable {
                 applyEnablement(true, enabledInAllProjects, enabledInThisProject);
             }
         }
+        recordSyncedInstallerBaseline();
     }
 
     /**

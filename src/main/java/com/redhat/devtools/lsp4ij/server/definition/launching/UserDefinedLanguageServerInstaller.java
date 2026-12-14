@@ -13,8 +13,15 @@
  *******************************************************************************/
 package com.redhat.devtools.lsp4ij.server.definition.launching;
 
+import com.intellij.ide.actions.ShowLogAction;
+import com.intellij.notification.Notification;
+import com.intellij.notification.NotificationType;
+import com.intellij.notification.Notifications;
 import com.intellij.openapi.progress.ProgressIndicator;
+import com.intellij.openapi.util.text.StringUtil;
+import com.redhat.devtools.lsp4ij.ServerMessageHandler;
 import com.redhat.devtools.lsp4ij.installation.DeclarativeLanguageServerInstaller;
+import com.redhat.devtools.lsp4ij.installation.ServerInstallationContext;
 import com.redhat.devtools.lsp4ij.installation.ServerInstallationStatus;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
@@ -101,6 +108,101 @@ public class UserDefinedLanguageServerInstaller extends DeclarativeLanguageServe
     protected @Nullable ServerInstallerDescriptor getServerInstallerDescriptor() {
         var serverDefinition = getUserDefinedLanguageServerDefinition();
         return serverDefinition != null ? serverDefinition.getServerInstallerDescriptor() : null;
+    }
+
+    @Override
+    protected boolean checkServerInstalled(@NotNull ProgressIndicator indicator) throws Exception {
+        if (isBrokenDescriptor()) {
+            // Treat a broken installer descriptor as installed so the server can still start
+            // with its configured command; explicit user Install reports "Install error" via notifyAlreadyInstalled.
+            return true;
+        }
+        var descriptor = getServerInstallerDescriptor();
+        if (descriptor != null && hasNoCheckOrRunTasks(descriptor)) {
+            var activeContext = getActiveInstallationContext();
+            // On automatic startup, treat start-only / metadata-only installers as already satisfied so no spurious
+            // "Nothing to install" warning appears; explicit user actions proceed to report "Nothing to install".
+            return activeContext == null || !activeContext.isUserInitiated();
+        }
+        return super.checkServerInstalled(indicator);
+    }
+
+    @Override
+    protected void install(@NotNull ProgressIndicator indicator) throws Exception {
+        if (hasBrokenDescriptorAndReport()) {
+            return;
+        }
+        super.install(indicator);
+    }
+
+    @Override
+    protected void notifyAlreadyInstalled(@NotNull ServerInstallationContext context) {
+        if (isBrokenDescriptor()) {
+            reportBrokenDescriptorError(context);
+            return;
+        }
+        var descriptor = getServerInstallerDescriptor();
+        if (descriptor != null && hasNoCheckOrRunTasks(descriptor)) {
+            String escapedName = StringUtil.escapeXmlEntities(descriptor.getName());
+            var notification = new Notification(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID,
+                    "Nothing to install for <code>" + escapedName + "</code>.",
+                    "The installer has no <code>run</code>.",
+                    NotificationType.WARNING);
+            Notifications.Bus.notify(notification, getProject());
+            var listener = context.getNotificationListener();
+            if (listener != null) {
+                listener.accept(notification);
+            }
+            return;
+        }
+        super.notifyAlreadyInstalled(context);
+    }
+
+    private static boolean hasNoCheckOrRunTasks(@NotNull ServerInstallerDescriptor descriptor) {
+        return descriptor.getCheck() == null
+                && descriptor.getRun() == null
+                && descriptor.checkMinLsp4ijVersion() == null;
+    }
+
+    private boolean isBrokenDescriptor() {
+        var serverDefinition = getUserDefinedLanguageServerDefinition();
+        return serverDefinition != null
+                && serverDefinition.getServerInstallerDescriptor() == null
+                && serverDefinition.getServerInstallerDescriptorError() != null;
+    }
+
+    private boolean hasBrokenDescriptorAndReport() {
+        if (!isBrokenDescriptor()) {
+            return false;
+        }
+        var activeContext = getActiveInstallationContext();
+        if (activeContext != null && activeContext.isUserInitiated()) {
+            reportBrokenDescriptorError(activeContext);
+        }
+        return true;
+    }
+
+    private void reportBrokenDescriptorError(@NotNull ServerInstallationContext context) {
+        var serverDefinition = getUserDefinedLanguageServerDefinition();
+        if (serverDefinition == null) {
+            return;
+        }
+        String error = serverDefinition.getServerInstallerDescriptorError();
+        if (error == null) {
+            return;
+        }
+        var notification = new Notification(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID,
+                "Install error",
+                error,
+                NotificationType.ERROR);
+        if (ShowLogAction.isSupported()) {
+            notification.addAction(ShowLogAction.notificationAction());
+        }
+        Notifications.Bus.notify(notification, getProject());
+        var listener = context.getNotificationListener();
+        if (listener != null) {
+            listener.accept(notification);
+        }
     }
 
     /**

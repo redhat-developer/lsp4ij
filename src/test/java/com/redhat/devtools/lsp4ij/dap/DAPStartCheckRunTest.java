@@ -17,6 +17,7 @@ import com.intellij.execution.RunManager;
 import com.intellij.execution.configurations.ConfigurationType;
 import com.intellij.execution.executors.DefaultDebugExecutor;
 import com.intellij.execution.process.OSProcessHandler;
+import com.intellij.execution.process.ProcessHandler;
 import com.intellij.execution.runners.ExecutionEnvironment;
 import com.intellij.execution.runners.ExecutionEnvironmentBuilder;
 import com.intellij.execution.runners.ExecutionUtil;
@@ -77,6 +78,7 @@ public class DAPStartCheckRunTest extends HeavyPlatformTestCase {
     private final List<Notification> notifications = new CopyOnWriteArrayList<>();
     private final List<Throwable> notStartedCauses = new CopyOnWriteArrayList<>();
     private final AtomicReference<XDebugSession> session = new AtomicReference<>();
+    private final AtomicReference<ProcessHandler> processHandler = new AtomicReference<>();
     private UserDefinedDebugAdapterServerDefinition debugAdapter;
     private BlockingStartCheck blockingStartCheck;
     private Path workingDirectory;
@@ -105,6 +107,7 @@ public class DAPStartCheckRunTest extends HeavyPlatformTestCase {
             @Override
             public void processStarted(@NotNull XDebugProcess debugProcess) {
                 session.set(debugProcess.getSession());
+                processHandler.set(debugProcess.getProcessHandler());
             }
         });
     }
@@ -117,11 +120,23 @@ public class DAPStartCheckRunTest extends HeavyPlatformTestCase {
                 blockingStartCheck.release.countDown();
             }
             var debugSession = session.get();
+            ProcessHandler handler = processHandler.get();
+            if (handler == null && debugSession != null) {
+                handler = debugSession.getDebugProcess().getProcessHandler();
+            }
             if (debugSession != null && !debugSession.isStopped()) {
                 debugSession.stop();
             }
             PlatformTestUtil.waitWithEventsDispatching("the connection to the debug adapter closes",
                     DAPStartCheckRunTest::isConnectionClosed, BOUND_SECONDS);
+            if (handler != null && !handler.isProcessTerminated()) {
+                if (!handler.isProcessTerminating()) {
+                    handler.destroyProcess();
+                }
+                ProcessHandler terminatingHandler = handler;
+                PlatformTestUtil.waitWithEventsDispatching("the debug adapter process terminates",
+                        terminatingHandler::isProcessTerminated, BOUND_SECONDS);
+            }
             if (debugAdapter != null) {
                 DebugAdapterManager.getInstance().removeDebugAdapterServer(debugAdapter);
             }
