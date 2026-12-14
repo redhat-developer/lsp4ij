@@ -11,6 +11,7 @@
 package com.redhat.devtools.lsp4ij.installation.definition;
 
 import com.redhat.devtools.lsp4ij.internal.MinLsp4ijVersion;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -76,6 +77,8 @@ public class ServerInstallerDescriptor {
     private @NotNull Scope scope = Scope.LSP4IJ;
     // Whether the start of a server reported that this installer needs a newer LSP4IJ
     private final AtomicBoolean newerLsp4ijReported = new AtomicBoolean();
+    // Whether a task of the installer names a type which no factory of installer tasks knew when it was loaded
+    private volatile boolean unresolvedTask;
 
     public ServerInstallerDescriptor(@NotNull String name,
                                      boolean executeOnStartServer,
@@ -187,5 +190,18 @@ public class ServerInstallerDescriptor {
      */
     boolean markNewerLsp4ijReported() {
         return newerLsp4ijReported.compareAndSet(false, true);
+    }
+
+    /**
+     * Returns whether a task of the installer names a type which no factory of installer tasks knew when the installer was
+     * loaded, as one that a plugin which isn't loaded yet brings: the installer lacks that task.
+     */
+    @ApiStatus.Internal
+    public boolean hasUnresolvedTask() {
+        return unresolvedTask;
+    }
+
+    void markUnresolvedTask() {
+        unresolvedTask = true;
     }
 }

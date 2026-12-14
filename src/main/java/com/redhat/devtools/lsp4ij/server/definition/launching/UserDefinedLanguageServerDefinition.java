@@ -92,6 +92,8 @@ public class UserDefinedLanguageServerDefinition extends LanguageServerDefinitio
     private @Nullable ServerInstallerDescriptor serverInstallerDescriptor;
     private @Nullable String serverInstallerDescriptorError;
     private boolean serverInstallerDescriptorLoaded;
+    // The modification count of the factories of installer tasks at the last load of the installer
+    private long serverInstallerDescriptorFactories;
     private String installerConfigurationContent;
     private String workspaceFolderStrategyConfiguration;
     private @NotNull UserDefinedTransport transport = UserDefinedTransport.STDIO;
@@ -515,11 +517,22 @@ public class UserDefinedLanguageServerDefinition extends LanguageServerDefinitio
     @Nullable
     public ServerInstallerDescriptor getServerInstallerDescriptor() {
         synchronized (serverInstallerDescriptorLock) {
+            var installerManager = ServerInstallerManager.getInstance();
+            if (serverInstallerDescriptorLoaded
+                    && (serverInstallerDescriptorError != null
+                    || (serverInstallerDescriptor != null && serverInstallerDescriptor.hasUnresolvedTask()))
+                    && serverInstallerDescriptorFactories != installerManager.getFactoriesModificationCount()) {
+                // The factories of installer tasks changed since a load which failed, as a factory may make it fail, or which
+                // found no factory for a task: load it again. A complete load stays
+                serverInstallerDescriptorLoaded = false;
+            }
             if (!serverInstallerDescriptorLoaded) {
                 if ((installerConfigurationContent != null) && !installerConfigurationContent.isBlank()) {
+                    long factories = installerManager.getFactoriesModificationCount();
                     try {
-                        serverInstallerDescriptor = ServerInstallerManager.getInstance().loadInstaller(installerConfigurationContent);
+                        serverInstallerDescriptor = installerManager.loadInstaller(installerConfigurationContent);
                         serverInstallerDescriptorError = null;
+                        serverInstallerDescriptorFactories = factories;
                         serverInstallerDescriptorLoaded = true;
                     } catch (RuntimeException e) {
                         if (e instanceof ControlFlowException || e instanceof CancellationException) {
@@ -531,6 +544,7 @@ public class UserDefinedLanguageServerDefinition extends LanguageServerDefinitio
                                 getId(), e.getClass().getSimpleName(), safeError);
                         serverInstallerDescriptor = null;
                         serverInstallerDescriptorError = safeError;
+                        serverInstallerDescriptorFactories = factories;
                         serverInstallerDescriptorLoaded = true;
                     }
                 } else {
