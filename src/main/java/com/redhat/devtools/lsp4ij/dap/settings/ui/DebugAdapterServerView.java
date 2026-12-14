@@ -21,10 +21,10 @@ import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.JBUI;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.settings.ui.DescriptionPanel;
+import com.redhat.devtools.lsp4ij.settings.ui.ServerMappingsPanel;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager;
 import com.redhat.devtools.lsp4ij.dap.LaunchConfiguration;
-import com.redhat.devtools.lsp4ij.dap.configurations.DAPServerMappingsPanel;
 import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplate;
@@ -66,7 +66,7 @@ public class DebugAdapterServerView implements Disposable {
 
     private DebugAdapterServerPanel debugAdapterServerPanel;
 
-    private DAPServerMappingsPanel mappingPanel;
+    private ServerMappingsPanel mappingPanel;
 
     // Compare with template, for a user-defined debug adapter created from a template (#2604), or null
     private @Nullable ActionLink compareWithTemplateLink;

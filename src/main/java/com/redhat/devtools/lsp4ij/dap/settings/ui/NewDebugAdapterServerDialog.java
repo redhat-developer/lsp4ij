@@ -27,6 +27,7 @@ import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAd
 import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplate;
 import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplateBase;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
+import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.VisibleForTesting;
@@ -142,7 +143,9 @@ public class NewDebugAdapterServerDialog extends DialogWrapper {
 
         // Update mappings
         var mappingsPanel = this.debugAdapterServerPanel.getMappingsPanel();
-        mappingsPanel.refreshMappings(template.getLanguageMappings(), template.getFileTypeMappings());
+        List<ServerMappingSettings> mappings = new ArrayList<>(template.getLanguageMappings());
+        mappings.addAll(template.getFileTypeMappings());
+        mappingsPanel.setMappings(mappings);
 
         // Update launch/attach configuration
         debugAdapterServerPanel.refreshLaunchConfigurations(template.getLaunchConfigurations());

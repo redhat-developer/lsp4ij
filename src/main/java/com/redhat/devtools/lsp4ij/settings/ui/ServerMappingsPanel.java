@@ -20,6 +20,7 @@ import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate;
+import org.jetbrains.annotations.Nls;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.*;
@@ -46,35 +47,55 @@ public class ServerMappingsPanel {
     private JBTabbedPane tabbedPane;
 
     public ServerMappingsPanel(@NotNull FormBuilder builder, boolean editable) {
-        createContent(builder, editable);
+        this(builder, editable, LanguageServerBundle.message("language.server.mappings.title"), true);
     }
 
-    private void createContent(@NotNull FormBuilder builder, boolean editable) {
+    /**
+     * Creates the mappings of a server, as the settings page of a language server and the one of a debug adapter show
+     * them (#2571): a debug adapter with a title of its own, and without the Language Id column, which only a language
+     * server uses (#1837).
+     *
+     * @param builder        the form which the mappings are added to.
+     * @param editable       true if the mappings can be edited.
+     * @param title          the title above the mappings.
+     * @param withLanguageId true to show the Language Id column.
+     */
+    public ServerMappingsPanel(@NotNull FormBuilder builder,
+                               boolean editable,
+                               @NotNull @Nls String title,
+                               boolean withLanguageId) {
+        createContent(builder, editable, title, withLanguageId);
+    }
+
+    private void createContent(@NotNull FormBuilder builder,
+                               boolean editable,
+                               @NotNull @Nls String title,
+                               boolean withLanguageId) {
         tabbedPane = new JBTabbedPane();
-        builder.addLabeledComponentFillVertically(LanguageServerBundle.message("language.server.mappings.title"), tabbedPane);
+        builder.addLabeledComponentFillVertically(title, tabbedPane);
 
         // Language mappings
-        createLanguageMappingsContent(tabbedPane, editable);
+        createLanguageMappingsContent(tabbedPane, editable, withLanguageId);
         // File type mappings
-        createFileTypeMappingsContent(tabbedPane, editable);
+        createFileTypeMappingsContent(tabbedPane, editable, withLanguageId);
         // File name pattern mappings
-        createFileNamePatternMappingsContent(tabbedPane, editable);
+        createFileNamePatternMappingsContent(tabbedPane, editable, withLanguageId);
     }
 
-    private void createLanguageMappingsContent(JBTabbedPane tabbedPane, boolean editable) {
-        languageMappingsPanel = new LanguageServerMappingTablePanel(editable);
+    private void createLanguageMappingsContent(JBTabbedPane tabbedPane, boolean editable, boolean withLanguageId) {
+        languageMappingsPanel = new LanguageServerMappingTablePanel(editable, withLanguageId);
         languageMappingsPanel.addChangeHandler(() -> updateTabTitleAt(LANGUAGE_TAB_INDEX));
         tabbedPane.add(LanguageServerBundle.message("language.server.mappings.language"), languageMappingsPanel);
     }
 
-    private void createFileTypeMappingsContent(JBTabbedPane tabbedPane, boolean editable) {
-        fileTypeMappingsPanel = new FileTypeServerMappingTablePanel(editable);
+    private void createFileTypeMappingsContent(JBTabbedPane tabbedPane, boolean editable, boolean withLanguageId) {
+        fileTypeMappingsPanel = new FileTypeServerMappingTablePanel(editable, withLanguageId);
         fileTypeMappingsPanel.addChangeHandler(() -> updateTabTitleAt(FILE_TYPE_TAB_INDEX));
         tabbedPane.add(LanguageServerBundle.message("language.server.mappings.fileType"), fileTypeMappingsPanel);
     }
 
-    private void createFileNamePatternMappingsContent(JBTabbedPane tabbedPane, boolean editable) {
-        fileNamePatternMappingsPanel = new FileNamePatternServerMappingTablePanel(editable);
+    private void createFileNamePatternMappingsContent(JBTabbedPane tabbedPane, boolean editable, boolean withLanguageId) {
+        fileNamePatternMappingsPanel = new FileNamePatternServerMappingTablePanel(editable, withLanguageId);
         fileNamePatternMappingsPanel.addChangeHandler(() -> updateTabTitleAt(FILE_NAME_PATTERN_TAB_INDEX));
         tabbedPane.add(LanguageServerBundle.message("language.server.mappings.fileNamePattern"), fileNamePatternMappingsPanel);
     }
@@ -158,6 +179,50 @@ public class ServerMappingsPanel {
                 }
             }
         }
+    }
+
+    /**
+     * Shows each mapping in exactly one table, as a copy: {@link #getAllMappings()} appends the tables, so a mapping
+     * shown in two tables would be saved twice, and doubled again at each reopening and saving.
+     * <p>
+     * File type and file name patterns are defined in the same "fileType" object, as
+     * {@code {"fileType": {"name": "Go", "patterns": ["*.go"]}}}. Such a mapping goes into:
+     * <ul>
+     *     <li>the language table, if it has a language,</li>
+     *     <li>the file type table, if its file type is known, or unknown and without patterns (it is shown as
+     *     unknown rather than lost),</li>
+     *     <li>the file name pattern table otherwise, if it has patterns.</li>
+     * </ul>
+     *
+     * @param mappings all the mappings, as {@link #getAllMappings()} returns them.
+     */
+    public void setMappings(@NotNull List<ServerMappingSettings> mappings) {
+        List<ServerMappingSettings> languageMappings = new ArrayList<>();
+        List<ServerMappingSettings> fileTypeMappings = new ArrayList<>();
+        List<ServerMappingSettings> fileNamePatternMappings = new ArrayList<>();
+        for (var original : mappings) {
+            // A copy, so that an edit in a table changes the given mapping only when it is saved
+            var mapping = original.copy();
+            if (!StringUtils.isEmpty(mapping.getLanguage())) {
+                languageMappings.add(mapping);
+            } else if (isFileTypeMapping(mapping)) {
+                fileTypeMappings.add(mapping);
+            } else if (mapping.getFileNamePatterns() != null) {
+                fileNamePatternMappings.add(mapping);
+            }
+        }
+        setLanguageMappings(languageMappings);
+        setFileTypeMappings(fileTypeMappings);
+        setFileNamePatternMappings(fileNamePatternMappings);
+    }
+
+    private static boolean isFileTypeMapping(@NotNull ServerMappingSettings mapping) {
+        String fileType = mapping.getFileType();
+        if (StringUtils.isEmpty(fileType)) {
+            return false;
+        }
+        return FileTypeManager.getInstance().findFileTypeByName(fileType) != null
+                || mapping.getFileNamePatterns() == null;
     }
 
     public List<ServerMappingSettings> getLanguageMappings() {
