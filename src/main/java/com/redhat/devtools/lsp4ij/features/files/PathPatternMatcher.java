@@ -201,6 +201,10 @@ public class PathPatternMatcher {
      * directory doubles the patterns with each one, which a language server gives. As one regular expression, a pattern
      * stays as long as it is, whatever its number of optional directories, also in the alternatives of its groups. A
      * separator in a bracket expression, as of a **&#47; there, makes the pattern invalid, as in Java's glob.
+     * <p>
+     * A path is matched with {@link GlobPathMatcher}, which reads the pattern as this method does, and matches the
+     * paths which this expression matches, in a time which doesn't grow with the backtracking of the engine of regular
+     * expressions (#2547): this expression is what the tests compare it with.
      *
      * @param glob the pattern, with / as separator.
      * @param dos  true for a file system with \ as separator, whose paths the expression then matches.
@@ -284,7 +288,7 @@ public class PathPatternMatcher {
      * Appends the bracket expression of the glob whose [ is before the given index, as Java's glob translates it, which
      * matches no separator, and returns the index after its ].
      */
-    private static int appendBracketExpression(String glob, int i, boolean dos, StringBuilder regex) {
+    static int appendBracketExpression(String glob, int i, boolean dos, StringBuilder regex) {
         regex.append(dos ? "[[^\\\\]&&[" : "[[^/]&&[");
         if (charAt(glob, i) == '^') {
             // A ^ of the glob is no negation
@@ -421,6 +425,15 @@ public class PathPatternMatcher {
         return false;
     }
 
+    /**
+     * Whether the file system matches canonically equivalent paths alike, as macOS does, which compiles the regular
+     * expression of a path matcher with CANON_EQ: é matches e followed by a combining acute accent. Asked of the file
+     * system once, when a pattern is first matched.
+     */
+    private static final class CanonicalPaths {
+        static final boolean EQUIVALENT = FileSystems.getDefault().getPathMatcher("regex:\u00e9").matches(Path.of("e\u0301"));
+    }
+
     private synchronized void createPathMatchers() {
         if (pathMatchers != null) {
             return;
@@ -428,11 +441,12 @@ public class PathPatternMatcher {
         String glob = pattern.replace("\\", "/");
         List<PathMatcher> pathMatchers = new ArrayList<>();
         try {
-            // One regular expression, whose **/ and /** also stand for no directory, which Java's glob doesn't have.
-            // The file system compiles it as it compiles a glob, as case-insensitive on Windows
-            var fileSystem = FileSystems.getDefault();
-            String regex = toRegex(glob, "\\".equals(fileSystem.getSeparator()));
-            pathMatchers.add(fileSystem.getPathMatcher("regex:" + regex));
+            // An automaton, whose **/ and /** also stand for no directory, which Java's glob doesn't have, and which
+            // matches the paths that the regular expression of toRegex matches, as the file system compiles it, as
+            // case-insensitive on Windows and canonically equivalent on macOS, without the backtracking of its engine
+            // (#2547)
+            boolean dos = "\\".equals(FileSystems.getDefault().getSeparator());
+            pathMatchers.add(GlobPathMatcher.compile(glob, dos, CanonicalPaths.EQUIVALENT));
         } catch (Exception e) {
             // An invalid pattern matches nothing
         }
