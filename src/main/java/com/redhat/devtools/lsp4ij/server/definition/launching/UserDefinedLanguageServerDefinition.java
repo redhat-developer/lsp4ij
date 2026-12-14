@@ -44,7 +44,9 @@ import org.slf4j.LoggerFactory;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -202,11 +204,17 @@ public class UserDefinedLanguageServerDefinition extends LanguageServerDefinitio
         // whose required input is empty isn't started, and says which input it is. A language server which runs
         // already doesn't use its command
         String command = transport.startsLanguageServer() ? resolveInputs(commandLine, inputs, inputValues) : commandLine;
+        // Read once, as the command: the start check of the installer, which runs before the start, and the start get
+        // the same environment, also when the settings of the language server change meanwhile (#2627)
+        Map<String, String> environmentVariables = userEnvironmentVariables != null
+                ? Collections.unmodifiableMap(new LinkedHashMap<>(userEnvironmentVariables))
+                : Map.of();
+        boolean includeSystemEnvironment = includeSystemEnvironmentVariables;
         return switch (transport.mode()) {
             case STDIO -> new UserDefinedStreamConnectionProvider(resolve(command, project, root),
                     resolvedWorkingDir,
-                    userEnvironmentVariables,
-                    includeSystemEnvironmentVariables,
+                    environmentVariables,
+                    includeSystemEnvironment,
                     this,
                     project);
             case ATTACH -> new UserDefinedSocketStreamConnectionProvider(SocketStreamConnectionProvider.Direction.CONNECT,
@@ -225,8 +233,8 @@ public class UserDefinedLanguageServerDefinition extends LanguageServerDefinitio
                     // The command line takes the port, which LSP4IJ may only choose when it starts the language server
                     port -> createCommandLine(resolve(UserDefinedTransport.withPort(command, port), project, root),
                             resolvedWorkingDir,
-                            userEnvironmentVariables,
-                            includeSystemEnvironmentVariables),
+                            environmentVariables,
+                            includeSystemEnvironment),
                     this,
                     project);
         };
