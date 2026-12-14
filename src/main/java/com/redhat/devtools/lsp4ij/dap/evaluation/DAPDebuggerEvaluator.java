@@ -27,12 +27,10 @@ import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.dap.client.DAPClient;
 import com.redhat.devtools.lsp4ij.dap.client.DAPStackFrame;
 import com.redhat.devtools.lsp4ij.dap.client.variables.DAPValue;
-import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import org.eclipse.lsp4j.debug.EvaluateArgumentsContext;
 import org.eclipse.lsp4j.debug.Variable;
 import org.eclipse.lsp4j.debug.VariablePresentationHint;
 import org.eclipse.lsp4j.debug.VariablePresentationHintAttributes;
-import org.eclipse.lsp4j.jsonrpc.ResponseErrorException;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.concurrency.Obsolescent;
@@ -116,20 +114,7 @@ public class DAPDebuggerEvaluator extends XDebuggerEvaluator {
             callback.errorOccurred(DAPBundle.message("dap.evaluation.cancelled"));
             return;
         }
-        String errorMessage = getErrorMessage(error);
-        callback.errorOccurred(errorMessage);
-    }
-
-    private static String getErrorMessage(@NotNull Throwable error) {
-        if (error instanceof ResponseErrorException responseErrorException) {
-            if (responseErrorException.getResponseError() != null) {
-                String message = responseErrorException.getResponseError().getMessage();
-                if (StringUtils.isNotBlank(message)) {
-                    return message;
-                }
-            }
-        }
-        return error.getMessage();
+        callback.errorOccurred(DAPEvaluationErrors.getMessage(error));
     }
 
     @Override
