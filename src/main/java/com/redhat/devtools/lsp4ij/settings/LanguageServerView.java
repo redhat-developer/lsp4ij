@@ -499,9 +499,23 @@ public class LanguageServerView implements Disposable {
             this.setServerUrl(getUrl(userDef));
             // User defined language server
             if (userSettings != null) {
-                this.setCommandLine(userSettings.getCommandLine());
+                // The command, the transport and the inputs as one snapshot: an installer writes them together, under
+                // the lock of the definition (UICommandLineUpdater), so that an update which lands while the page
+                // resets can't leave the old command with the new transport, which the baseline of the installer
+                // updates would then record, and which Apply would save with an edit of the command (#2657)
+                String commandLine;
+                UserDefinedTransport transport;
+                var inputs = new ArrayList<UserDefinedInputSettings>();
+                Map<String, String> inputValues;
+                synchronized (userDef) {
+                    commandLine = userSettings.getCommandLine();
+                    transport = userSettings.getTransport();
+                    inputs.addAll(userSettings.getInputs());
+                    inputValues = new LinkedHashMap<>(userSettings.getInputValues());
+                }
+                this.setCommandLine(commandLine);
                 this.setWorkingDir(userSettings.getWorkingDir());
-                this.setTransport(userSettings.getTransport());
+                this.setTransport(transport);
                 String templateId = userDef.getTemplateId();
                 if (templateId != null) {
                     var template = LanguageServerTemplateManager.getInstance().findTemplateById(templateId);
@@ -512,8 +526,7 @@ public class LanguageServerView implements Disposable {
                 this.setEnvData(EnvironmentVariablesData.create(
                         userSettings.getUserEnvironmentVariables(),
                         userSettings.isIncludeSystemEnvironmentVariables()));
-                languageServerPanel.setInputs(UserDefinedInputSettings.toInputs(userSettings.getInputs()),
-                        userSettings.getInputValues());
+                languageServerPanel.setInputs(UserDefinedInputSettings.toInputs(inputs), inputValues);
                 this.setClientConfigurationContent(userSettings.getClientConfigurationContent());
                 this.setInstallerConfigurationContent(userSettings.getInstallerConfigurationContent());
                 this.setWorkspaceFolderStrategyConfiguration(userSettings.getWorkspaceFolderStrategyConfiguration());
