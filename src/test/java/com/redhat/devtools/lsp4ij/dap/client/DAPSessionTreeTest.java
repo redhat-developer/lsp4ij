@@ -57,6 +57,7 @@ import java.util.Queue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -141,12 +142,13 @@ public class DAPSessionTreeTest extends HeavyPlatformTestCase {
         var worker = startChildSession(process);
         var otherWorker = startChildSession(process);
 
-        evaluateGlobally();
+        var answer = evaluateGlobally();
         PlatformTestUtil.waitWithEventsDispatching("the session of the process gets the evaluation",
                 process.evaluated::isDone, BOUND_SECONDS);
         assertFalse("the root session doesn't get it", root.evaluated.isDone());
         assertFalse("the session of a worker doesn't get it", worker.evaluated.isDone());
         assertFalse("the session of a worker doesn't get it", otherWorker.evaluated.isDone());
+        assertAnswered(answer);
 
         worker.terminated();
         otherWorker.terminated();
@@ -164,11 +166,12 @@ public class DAPSessionTreeTest extends HeavyPlatformTestCase {
         child.terminated();
         assertTheDebugSessionKeepsRunning(child);
 
-        evaluateGlobally();
+        var answer = evaluateGlobally();
         PlatformTestUtil.waitWithEventsDispatching("the grandchild session gets the evaluation",
                 grandchild.evaluated::isDone, BOUND_SECONDS);
         assertFalse("the root session doesn't get it", root.evaluated.isDone());
         assertFalse("the terminated child session doesn't get it", child.evaluated.isDone());
+        assertAnswered(answer);
 
         grandchild.terminated();
         root.terminated();
@@ -220,21 +223,40 @@ public class DAPSessionTreeTest extends HeavyPlatformTestCase {
 
     /**
      * Evaluates an expression with the evaluator of the debug process while the program runs: there is no stack
-     * frame, so the evaluation is global. It must be sent, not refused.
+     * frame, so the evaluation is global. Returns the future of its answer, which fails with the error of a refusal.
      */
-    private void evaluateGlobally() {
+    private @NotNull CompletableFuture<XValue> evaluateGlobally() {
         var evaluator = getDebugProcess().getEvaluator();
         assertNotNull(evaluator);
+        var answer = new CompletableFuture<XValue>();
         evaluator.evaluate("1 + 1", new XDebuggerEvaluator.XEvaluationCallback() {
             @Override
             public void evaluated(@NotNull XValue result) {
+                answer.complete(result);
             }
 
             @Override
             public void errorOccurred(@NotNull String errorMessage) {
-                fail("the global evaluation is sent, not refused: " + errorMessage);
+                answer.completeExceptionally(new AssertionError("the global evaluation is sent, not refused: " + errorMessage));
             }
         }, null);
+        return answer;
+    }
+
+    /**
+     * Waits until the client has the answer of the debug adapter to the given evaluation, which must not be refused.
+     * A test waits for it before it ends the sessions: the server has the request before it answers, and the end of
+     * the debug session, which another session's connection can bring first, refuses an evaluation whose answer the
+     * client hasn't read yet.
+     */
+    private static void assertAnswered(@NotNull CompletableFuture<XValue> answer) throws Exception {
+        PlatformTestUtil.waitWithEventsDispatching("the client gets the answer of the evaluation", answer::isDone,
+                BOUND_SECONDS);
+        try {
+            answer.get();
+        } catch (ExecutionException e) {
+            throw (AssertionError) e.getCause();
+        }
     }
 
     public void testTheDebugSessionStopsWhenItsConnectionClosesWithoutTerminated() throws Exception {
