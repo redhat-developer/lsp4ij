@@ -72,7 +72,7 @@ public abstract class DAPBreakpointHandlerBase<B extends XBreakpoint<?>> extends
             return false;
         }
 
-        XSourcePosition sourcePosition = breakpoint.getSourcePosition();
+        XSourcePosition sourcePosition = BreakpointPositions.of(breakpoint);
         if (sourcePosition == null) {
             return false;
         }
@@ -177,7 +177,7 @@ public abstract class DAPBreakpointHandlerBase<B extends XBreakpoint<?>> extends
             return null;
         }
         List<String> parts = new ArrayList<>();
-        XSourcePosition sourcePosition = breakpoint.getSourcePosition();
+        XSourcePosition sourcePosition = BreakpointPositions.of(breakpoint);
         if (breakpoint.isLogMessage() && sourcePosition != null) {
             parts.add("Breakpoint reached at " + sourcePosition.getFile().getName() + ":" + getLineNumber(sourcePosition));
         }
@@ -219,7 +219,7 @@ public abstract class DAPBreakpointHandlerBase<B extends XBreakpoint<?>> extends
         Map<Source, List<@Nullable B>> targetIJBreakpoints = new HashMap<>();
         Set<LineLocation> dapBreakpointLines = getDAPBreakpointLines();
         for (B breakpoint : breakpoints) {
-            var sourcePosition = breakpoint.getSourcePosition();
+            var sourcePosition = BreakpointPositions.of(breakpoint);
             if (sourcePosition != null && !isShadowed(breakpoint, dapBreakpointLines)) {
                 addSourceBreakpoint(sourcePosition, getColumn(breakpoint), breakpoint.getConditionExpression(), getHitCondition(breakpoint), getLogMessage(breakpoint), targetBreakpoints);
                 targetIJBreakpoints.computeIfAbsent(toDAPSource(sourcePosition), s -> new ArrayList<>()).add(breakpoint);
@@ -417,7 +417,7 @@ public abstract class DAPBreakpointHandlerBase<B extends XBreakpoint<?>> extends
         if (breakpoint.getType() instanceof DAPBreakpointTypeBase<?> || dapBreakpointLines.isEmpty()) {
             return false;
         }
-        XSourcePosition position = breakpoint.getSourcePosition();
+        XSourcePosition position = BreakpointPositions.of(breakpoint);
         return position != null && dapBreakpointLines.contains(new LineLocation(position.getFile(), position.getLine()));
     }
 
@@ -430,7 +430,7 @@ public abstract class DAPBreakpointHandlerBase<B extends XBreakpoint<?>> extends
         Set<LineLocation> lines = new HashSet<>();
         for (B breakpoint : breakpoints) {
             if (breakpoint.getType() instanceof DAPBreakpointTypeBase<?>) {
-                XSourcePosition position = breakpoint.getSourcePosition();
+                XSourcePosition position = BreakpointPositions.of(breakpoint);
                 if (position != null) {
                     lines.add(new LineLocation(position.getFile(), position.getLine()));
                 }
@@ -561,7 +561,7 @@ public abstract class DAPBreakpointHandlerBase<B extends XBreakpoint<?>> extends
         List<B> otherColumn = new ArrayList<>();
         List<B> moved = new ArrayList<>();
         for (B breakpoint : breakpoints) {
-            XSourcePosition breakpointPosition = breakpoint.getSourcePosition();
+            XSourcePosition breakpointPosition = BreakpointPositions.of(breakpoint);
             if (breakpointPosition == null || isShadowed(breakpoint, dapBreakpointLines)
                     || !isSameFile(breakpointPosition.getFile(), filePath)) {
                 // A shadowed breakpoint is not sent: the DAP breakpoint on the same line is the one reached
@@ -609,7 +609,7 @@ public abstract class DAPBreakpointHandlerBase<B extends XBreakpoint<?>> extends
         }
         Set<LineLocation> dapBreakpointLines = getDAPBreakpointLines();
         for (B breakpoint : breakpoints) {
-            XSourcePosition breakpointPosition = breakpoint.getSourcePosition();
+            XSourcePosition breakpointPosition = BreakpointPositions.of(breakpoint);
             if (breakpointPosition == null || isShadowed(breakpoint, dapBreakpointLines)) {
                 // A shadowed breakpoint is not sent: the DAP breakpoint on the same line is the one reached
                 continue;

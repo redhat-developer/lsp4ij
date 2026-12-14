@@ -19,6 +19,7 @@ import com.redhat.devtools.lsp4ij.dap.DAPDebugProcess;
 import com.redhat.devtools.lsp4ij.dap.breakpoints.BreakpointHandlerBase;
 import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptor;
 import com.redhat.devtools.lsp4ij.dap.disassembly.DisassemblyFile;
+import com.redhat.devtools.lsp4ij.dap.breakpoints.BreakpointPositions;
 import org.eclipse.lsp4j.debug.Breakpoint;
 import org.eclipse.lsp4j.debug.InstructionBreakpoint;
 import org.eclipse.lsp4j.debug.SetInstructionBreakpointsArguments;
@@ -73,7 +74,7 @@ public class DisassemblyBreakpointHandlerBase<B extends XBreakpoint<?>> extends 
             return false;
         }
 
-        XSourcePosition sourcePosition = breakpoint.getSourcePosition();
+        XSourcePosition sourcePosition = BreakpointPositions.of(breakpoint);
         if (sourcePosition == null) {
             return false;
         }
@@ -111,9 +112,9 @@ public class DisassemblyBreakpointHandlerBase<B extends XBreakpoint<?>> extends 
         var instructionBreakpoints = new ArrayList<InstructionBreakpoint>();
 
         for (B breakpoint : breakpoints) {
-            var file = (DisassemblyFile) breakpoint.getSourcePosition().getFile();
+            var file = (DisassemblyFile) BreakpointPositions.of(breakpoint).getFile();
             if (disassemblyFile.equals(file)) {
-                var instr = file.getInstructionAt(breakpoint.getSourcePosition().getLine());
+                var instr = file.getInstructionAt(BreakpointPositions.of(breakpoint).getLine());
                 if (instr != null) {
                     String instructionReference = instr.instructionReference();
                     BigInteger referenceAddress = file.getReferenceAddress(instructionReference);
