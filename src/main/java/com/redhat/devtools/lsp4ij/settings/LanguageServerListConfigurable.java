@@ -509,8 +509,13 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
         registerFeedbackExpiryListener(notification, balloonRef);
     }
 
-    private void registerFeedbackExpiryListener(@NotNull Notification notification,
-                                                @NotNull AtomicReference<Balloon> balloonRef) {
+    /**
+     * Hides the balloon of the given notification once it expires. The handler holds the balloon only, not this page:
+     * a notification which IntelliJ keeps in its history, as the result of an export, would otherwise keep a closed
+     * Settings page (#2657), whose {@link #disposeUIResources()} lets go of the balloon as well.
+     */
+    private static void registerFeedbackExpiryListener(@NotNull Notification notification,
+                                                       @NotNull AtomicReference<Balloon> balloonRef) {
         notification.whenExpired(() -> {
             // The entry of a prepared notification stays, so that showSettingsFeedback finds that its handler is
             // registered, also once it ran: a second whenExpired, while expire() runs on the installer thread, would
@@ -531,11 +536,9 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
             if (ApplicationManager.getApplication().isDispatchThread()) {
                 hideBalloon.run();
             } else {
+                // The balloon goes with the page, whose disposable is its parent, as when the project closes
                 ApplicationManager.getApplication().invokeLater(
-                        hideBalloon, ModalityState.any(),
-                        ignored -> project.isDisposed()
-                                || balloonDisposable.isDisposed()
-                                || balloon.isDisposed());
+                        hideBalloon, ModalityState.any(), ignored -> balloon.isDisposed());
             }
         });
     }
@@ -581,13 +584,15 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
                         .setDisposable(balloonDisposable)
                         .createBalloon();
                 balloonRef[0] = balloon;
-                AtomicReference<Balloon> expiryBalloonRef = preparedFeedbackBalloons.remove(notification);
+                // The entry stays, so that disposeUIResources() lets go of the balloon which its handler holds
+                AtomicReference<Balloon> expiryBalloonRef = preparedFeedbackBalloons.get(notification);
                 if (expiryBalloonRef != null) {
                     // Prepared before it was published, with its handler: never a second one, also when it expired
                     expiryBalloonRef.set(balloon);
                 } else {
                     // Not prepared, so not published by an installer thread which could expire it meanwhile
                     expiryBalloonRef = new AtomicReference<>(balloon);
+                    preparedFeedbackBalloons.put(notification, expiryBalloonRef);
                     registerFeedbackExpiryListener(notification, expiryBalloonRef);
                 }
                 if (notification.isExpired()) {
@@ -1102,6 +1107,10 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
         super.disposeUIResources();
         configurationTab.dispose();
         Disposer.dispose(balloonDisposable);
+        // The handlers of the notifications, which IntelliJ may keep in its history, no longer hold their balloons
+        synchronized (preparedFeedbackBalloons) {
+            preparedFeedbackBalloons.values().forEach(balloonRef -> balloonRef.set(null));
+        }
         LanguageServersRegistry.getInstance().removeLanguageServerDefinitionListener(listener);
     }
 
