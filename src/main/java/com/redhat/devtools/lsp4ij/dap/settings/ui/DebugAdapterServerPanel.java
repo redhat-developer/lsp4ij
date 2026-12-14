@@ -33,7 +33,6 @@ import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager;
 import com.redhat.devtools.lsp4ij.dap.DebugMode;
 import com.redhat.devtools.lsp4ij.dap.DebugServerWaitStrategy;
 import com.redhat.devtools.lsp4ij.dap.LaunchConfiguration;
-import com.redhat.devtools.lsp4ij.dap.configurations.DAPServerMappingsPanel;
 import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.installation.CommandLineUpdater;
@@ -42,6 +41,7 @@ import com.redhat.devtools.lsp4ij.settings.ServerTrace;
 import com.redhat.devtools.lsp4ij.settings.ui.CommandLineWidget;
 import com.redhat.devtools.lsp4ij.settings.ui.InstallerPanel;
 import com.redhat.devtools.lsp4ij.settings.ui.JsonTextField;
+import com.redhat.devtools.lsp4ij.settings.ui.ServerMappingsPanel;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
@@ -78,7 +78,7 @@ public class DebugAdapterServerPanel implements Disposable {
     // Server trace
     private ComboBox<ServerTrace> serverTraceComboBox;
     // Mappings settings
-    private DAPServerMappingsPanel mappingsPanel;
+    private ServerMappingsPanel mappingsPanel;
     // Configuration settings
     private DebugSessionPanel sessionPanel;
 
@@ -255,8 +255,11 @@ public class DebugAdapterServerPanel implements Disposable {
     }
 
     private void addMappingsTab(JBTabbedPane tabbedPane, EditionMode mode) {
-        FormBuilder mappingsTab = addTab(tabbedPane, DAPBundle.message("dap.settings.editor.mappings.tab"));
-        this.mappingsPanel = new DAPServerMappingsPanel(mappingsTab, mode != EditionMode.EDIT_EXTENSION);
+        FormBuilder mappingsTab = addFilledTab(tabbedPane, DAPBundle.message("dap.settings.editor.mappings.tab"));
+        // The mappings of a language server, without its Language Id column (#2571): its tables fill the tab, and scroll
+        // themselves
+        this.mappingsPanel = new ServerMappingsPanel(mappingsTab, mode != EditionMode.EDIT_EXTENSION,
+                DAPBundle.message("dap.settings.editor.mappings.title"), false);
     }
 
     private void addConfigurationTab(JBTabbedPane tabbedPane) {
@@ -424,7 +427,7 @@ public class DebugAdapterServerPanel implements Disposable {
         serverTraceComboBox.setSelectedItem(serverTrace);
     }
 
-    public DAPServerMappingsPanel getMappingsPanel() {
+    public ServerMappingsPanel getMappingsPanel() {
         return mappingsPanel;
     }
 

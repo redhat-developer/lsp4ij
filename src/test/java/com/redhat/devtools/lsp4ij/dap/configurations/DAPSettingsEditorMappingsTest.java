@@ -18,6 +18,8 @@ import com.intellij.openapi.fileTypes.FileTypeManager;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.intellij.util.ui.FormBuilder;
+import com.redhat.devtools.lsp4ij.dap.settings.ui.DebugAdapterServerPanel;
+import com.redhat.devtools.lsp4ij.settings.ui.ServerMappingsPanel;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -62,7 +64,7 @@ public class DAPSettingsEditorMappingsTest extends BasePlatformTestCase {
     }
 
     public void testEachMappingIsShownInExactlyOneTable() {
-        var panel = new DAPServerMappingsPanel(FormBuilder.createFormBuilder(), true);
+        var panel = mappingsPanel();
 
         panel.setMappings(allKindsOfMappings());
 
@@ -75,16 +77,17 @@ public class DAPSettingsEditorMappingsTest extends BasePlatformTestCase {
     }
 
     public void testTheTemplateMappingsOfAServerAreShownInExactlyOneTable() {
-        var panel = new DAPServerMappingsPanel(FormBuilder.createFormBuilder(), true);
+        var panel = mappingsPanel();
         var mappings = allKindsOfMappings();
 
-        panel.refreshMappings(mappings.subList(0, 1), mappings.subList(1, 6));
+        // As New Debug Adapter Server gives the language mappings of a template and its file type mappings (#2571)
+        panel.setMappings(mappings);
 
         assertEquals(mappings, panel.getAllMappings());
     }
 
     public void testAnEditInATableDoesNotChangeTheGivenMapping() {
-        var panel = new DAPServerMappingsPanel(FormBuilder.createFormBuilder(), true);
+        var panel = mappingsPanel();
         var mapping = fileType(knownFileType(), List.of("*.txt"));
 
         panel.setMappings(List.of(mapping));
@@ -135,5 +138,13 @@ public class DAPSettingsEditorMappingsTest extends BasePlatformTestCase {
     private @NotNull DAPRunConfiguration create() {
         var factory = DAPConfigurationType.getInstance().getConfigurationFactories()[0];
         return (DAPRunConfiguration) RunManager.getInstance(getProject()).createConfiguration("test", factory).getConfiguration();
+    }
+
+    /**
+     * Returns the mappings of the settings page of a debug adapter, those of a language server (#2571).
+     */
+    private @NotNull ServerMappingsPanel mappingsPanel() {
+        return new DebugAdapterServerPanel(FormBuilder.createFormBuilder(), null,
+                DebugAdapterServerPanel.EditionMode.NEW_USER_DEFINED, getProject()).getMappingsPanel();
     }
 }
