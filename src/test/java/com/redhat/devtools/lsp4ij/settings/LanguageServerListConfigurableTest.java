@@ -48,6 +48,7 @@ import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.openapi.vfs.VirtualFileWrapper;
 import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess;
+import com.intellij.testFramework.LeakHunter;
 import com.intellij.testFramework.LightVirtualFile;
 import com.intellij.testFramework.LoggedErrorProcessor;
 import com.intellij.testFramework.PlatformTestUtil;
@@ -962,6 +963,43 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
                 () -> !configurable.hasPendingInstallerUpdates(), 10);
         assertEquals("cmd-C --stdio", commandWidget.getText());
         assertFalse(configurable.isModified());
+    }
+
+    public void testANotificationWhichIntelliJKeepsInItsHistoryDoesNotKeepTheClosedSettingsPage() {
+        JButton showingAnchor = new JButton("History Anchor") {
+            @Override
+            public boolean isShowing() {
+                return true;
+            }
+        };
+        showingAnchor.setSize(100, 24);
+        JRootPane rootPane = new JRootPane();
+        rootPane.getContentPane().add(showingAnchor);
+        var event = TestActionEvent.createTestEvent(
+                actionByText(toolbarActions, "action.lsp.console.explorer.reinstall.server.text"),
+                SimpleDataContext.getSimpleContext(PlatformDataKeys.CONTEXT_COMPONENT, showingAnchor));
+        // As the result of an export, which IntelliJ keeps in its history once its balloon closes
+        Notification exported = new Notification(LSPNotificationConstants.LSP4IJ_GENERAL_NOTIFICATIONS_ID,
+                "Exported", "Message", NotificationType.INFORMATION);
+        Notification prompt = new Notification(LSPNotificationConstants.LSP4IJ_GENERAL_NOTIFICATIONS_ID,
+                "Prompt", "Message", NotificationType.ERROR);
+        prompt.addAction(NotificationAction.createSimple("Fix", () -> {}));
+        LanguageServerListConfigurable closedConfigurable = new LanguageServerListConfigurable(getProject());
+        closedConfigurable.createComponent();
+        closedConfigurable.reset();
+        closedConfigurable.prepareSettingsFeedback(prompt);
+        closedConfigurable.showSettingsFeedback(event, prompt);
+        closedConfigurable.showSettingsFeedback(event, exported);
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        assertNotNull(closedConfigurable.getLastFeedbackBalloon());
+
+        closedConfigurable.disposeUIResources();
+
+        // Neither the handler of a prepared notification nor the one of a notification which the page showed keeps it
+        LeakHunter.checkLeak(prompt, LanguageServerListConfigurable.class);
+        LeakHunter.checkLeak(exported, LanguageServerListConfigurable.class);
+        prompt.expire();
+        exported.expire();
     }
 
     public void testPerServerAndExportAllActionsDisabledWhileModifiedAndUpdateOnApplyOrReset() throws Exception {
