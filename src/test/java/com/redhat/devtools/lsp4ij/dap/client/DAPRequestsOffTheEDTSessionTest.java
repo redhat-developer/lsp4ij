@@ -67,6 +67,7 @@ import org.eclipse.lsp4j.debug.launch.DSPLauncher;
 import org.eclipse.lsp4j.debug.services.IDebugProtocolClient;
 import org.eclipse.lsp4j.debug.services.IDebugProtocolServer;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
 import java.net.InetAddress;
@@ -117,7 +118,7 @@ public class DAPRequestsOffTheEDTSessionTest extends HeavyPlatformTestCase {
     public void testResetFrameIsOfferedForTheFramesOfTheDAPServer() throws Exception {
         debug();
         var dropFrameHandler = ((DAPDebugProcess) session.getDebugProcess()).getDropFrameHandler();
-        var frame = session.getCurrentStackFrame();
+        var frame = stopFrame();
         assertNotNull("the session is suspended in a frame", frame);
 
         assertEquals(ThreeState.YES, dropFrameHandler.canDropFrame(frame));
@@ -143,7 +144,7 @@ public class DAPRequestsOffTheEDTSessionTest extends HeavyPlatformTestCase {
             assertSentOffTheEDT("reverseContinue", requests,
                     () -> debugProcess.startReverseContinue(session.getSuspendContext()));
             assertSentOffTheEDT("restartFrame", requests,
-                    () -> debugProcess.getDropFrameHandler().drop(session.getCurrentStackFrame()));
+                    () -> debugProcess.getDropFrameHandler().drop(stopFrame()));
 
             // Resume Program: the program runs
             session.resume();
@@ -178,7 +179,7 @@ public class DAPRequestsOffTheEDTSessionTest extends HeavyPlatformTestCase {
         assertResumesWithoutWaiting("reverseContinue",
                 () -> debugProcess.startReverseContinue(session.getSuspendContext()));
         assertResumesWithoutWaiting("restartFrame",
-                () -> debugProcess.getDropFrameHandler().drop(session.getCurrentStackFrame()));
+                () -> debugProcess.getDropFrameHandler().drop(stopFrame()));
         assertResumesWithoutWaiting("continue", () -> session.resume());
     }
 
@@ -189,7 +190,7 @@ public class DAPRequestsOffTheEDTSessionTest extends HeavyPlatformTestCase {
      */
     public void testTheEvaluationsAndTheAssignmentsOfValuesAreSentOffTheEDT() throws Exception {
         debug();
-        var frame = (DAPStackFrame) session.getCurrentStackFrame();
+        var frame = stopFrame();
         assertNotNull(frame);
         var client = frame.getClient();
         var evaluator = frame.getEvaluator();
@@ -252,7 +253,7 @@ public class DAPRequestsOffTheEDTSessionTest extends HeavyPlatformTestCase {
      */
     private void assertResumesWithoutWaiting(@NotNull String request, @NotNull Runnable action) throws Exception {
         assertTrue(ApplicationManager.getApplication().isDispatchThread());
-        var frame = (DAPStackFrame) session.getCurrentStackFrame();
+        var frame = stopFrame();
         assertNotNull(frame);
         var client = frame.getClient();
         var dapServer = client.getDebugProtocolServer();
@@ -272,7 +273,8 @@ public class DAPRequestsOffTheEDTSessionTest extends HeavyPlatformTestCase {
                     args.setFrameId(frame.getFrameId());
                     return dapServer.evaluate(args);
                 }));
-        assertTrue(writing.await(BOUND_SECONDS, TimeUnit.SECONDS));
+        assertTrue("the request of the stop is written: " + whatTheSessionSaw(null) + ", the frame's epoch "
+                + frame.getExecutionEpoch(), writing.await(BOUND_SECONDS, TimeUnit.SECONDS));
         // Lets the request go after a while, so that an action which waits for it on the EDT returns, too late
         var release = AppExecutorUtil.getAppScheduledExecutorService().schedule(mayWrite::countDown, 10,
                 TimeUnit.SECONDS);
@@ -292,7 +294,8 @@ public class DAPRequestsOffTheEDTSessionTest extends HeavyPlatformTestCase {
         assertEquals("the request of the stop is written before '" + request + "'", List.of("evaluate", request),
                 server.requests.subList(sent, sent + 2));
         if (!"continue".equals(request)) {
-            PlatformTestUtil.waitWithEventsDispatching("the program stops again after '" + request + "'",
+            PlatformTestUtil.waitWithEventsDispatching(() -> "the program stops again after '" + request + "': "
+                            + whatTheSessionSaw(before),
                     () -> isStopped() && session.getSuspendContext() != before, BOUND_SECONDS);
         }
     }
@@ -329,7 +332,8 @@ public class DAPRequestsOffTheEDTSessionTest extends HeavyPlatformTestCase {
         assertEquals("The EDT must leave '" + request + "' to another thread", 1, requests.size());
         assertEquals("'" + request + "' must not be sent yet", sent, server.requests.size());
         send(requests);
-        PlatformTestUtil.waitWithEventsDispatching("the DAP server gets '" + request + "' and the program stops again",
+        PlatformTestUtil.waitWithEventsDispatching(() -> "the DAP server gets '" + request + "' and the program stops "
+                        + "again: " + whatTheSessionSaw(before),
                 () -> server.requests.contains(request) && isStopped() && session.getSuspendContext() != before,
                 BOUND_SECONDS);
     }
@@ -369,19 +373,44 @@ public class DAPRequestsOffTheEDTSessionTest extends HeavyPlatformTestCase {
     }
 
     /**
-     * Returns true when the session is suspended at a stop, and its current stack frame is the top frame of that stop:
-     * IntelliJ publishes the suspend context of a stop before it sets the session's current stack frame
-     * (XDebugSessionImpl.updateSuspendContext), which is until then the frame of the stop before, whose execution
-     * epoch has ended, and whose requests are not sent.
+     * Says what the DAP server got and where the session is, for the message of a wait which timed out (#2683): the
+     * requests in order, whether the session is suspended, whether its suspend context is still the given one, and
+     * its current frame and the top frame of its suspend context.
      */
-    private boolean isStopped() {
-        if (session == null || !session.isSuspended()) {
-            return false;
-        }
+    private @NotNull String whatTheSessionSaw(@Nullable XSuspendContext before) {
         XSuspendContext context = session.getSuspendContext();
         XExecutionStack stack = context != null ? context.getActiveExecutionStack() : null;
         XStackFrame top = stack != null ? stack.getTopFrame() : null;
-        return top instanceof DAPStackFrame && session.getCurrentStackFrame() == top;
+        return "the DAP server got " + server.requests + ", the session is " + (session.isSuspended() ? "" : "not ")
+                + "suspended, its suspend context is " + (context == null ? "none" : context == before ? "the one before"
+                : "another one") + ", its current frame is " + describe(session.getCurrentStackFrame())
+                + ", the top frame of its suspend context is " + describe(top);
+    }
+
+    private static @NotNull String describe(@Nullable XStackFrame frame) {
+        return frame instanceof DAPStackFrame dapFrame
+                ? "frame " + dapFrame.getFrameId() + " of epoch " + dapFrame.getExecutionEpoch() : String.valueOf(frame);
+    }
+
+    /**
+     * Returns true when the session is suspended at a stop of the program, with a frame of the DAP server
+     * ({@link #stopFrame()}).
+     */
+    private boolean isStopped() {
+        return session != null && session.isSuspended() && stopFrame() != null;
+    }
+
+    /**
+     * Returns the frame of the program's stop: the top frame of the active stack of the session's suspend context, which
+     * has the execution epoch of that stop. Not the session's current stack frame, which IntelliJ sets after it
+     * publishes the suspend context (XDebugSessionImpl.updateSuspendContext), and which its Frames view can leave at a
+     * frame of the stop before (#2460): the epoch of that frame has ended, and the test would wait for its requests,
+     * which are not sent (#2683).
+     */
+    private @Nullable DAPStackFrame stopFrame() {
+        XSuspendContext context = session != null ? session.getSuspendContext() : null;
+        XExecutionStack stack = context != null ? context.getActiveExecutionStack() : null;
+        return stack != null && stack.getTopFrame() instanceof DAPStackFrame frame ? frame : null;
     }
 
     /**
