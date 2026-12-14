@@ -493,6 +493,15 @@ public class InstallerContext implements Reporter {
     }
 
     /**
+     * Appends a warning to the internal status list: the installation goes on, and its notification is a warning.
+     *
+     * @param message the warning to record.
+     */
+    public void addWarningMessage(@NotNull String message) {
+        status.add(new InstallationStatus(message, Level.WARNING));
+    }
+
+    /**
      * Appends an error message to the internal status list.
      *
      * @param message the error message to record.

@@ -39,6 +39,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
@@ -248,6 +249,11 @@ public class DownloadTask extends InstallerTask {
                 }
             }
             context.addInfoMessage("Server has been downloaded correctly in '" + outputDir.toString() + "'");
+            if (found.fallback()) {
+                // Not only a line of the output: the fixed version of the 'url' may be much older than the latest
+                // release, and nothing else would say that it was installed instead (#1961)
+                context.addWarningMessage(getFallbackWarning(found));
+            }
             return true;
         } catch (ProcessCanceledException e) {
             // Progress indicator was cancelled
@@ -298,9 +304,25 @@ public class DownloadTask extends InstallerTask {
         return dir;
     }
 
+    /**
+     * Returns the warning which says that the 'url' of the download was installed, as its lookup of the latest release
+     * found none, with the reasons which the lookup gave, as the rate limit of the GitHub API.
+     */
+    private static @NotNull String getFallbackWarning(@NotNull DownloadUrl found) {
+        // language=html
+        var warning = new StringBuilder("<p>The latest release could not be found")
+                .append(" (").append(StringUtil.escapeXmlEntities(found.lookup())).append("), so the fixed ")
+                .append("<code>url</code> of the installer was downloaded, which may be an older version: <code>")
+                .append(StringUtil.escapeXmlEntities(SecretRedactor.redact(Objects.requireNonNull(found.url()))))
+                .append("</code>. Reinstall the server later to get the latest release.</p>");
+        found.failureReasons().forEach(reason -> warning.append("<p>")
+                .append(StringUtil.escapeXmlEntities(reason)).append("</p>"));
+        return warning.toString();
+    }
+
     private @NotNull DownloadUrl getDownloadUrl(@NotNull InstallerContext context) {
         if (assetFetcherInfo == null) {
-            return new DownloadUrl(downloadUrl, "its 'url'", List.of());
+            return new DownloadUrl(downloadUrl, "its 'url'", List.of(), false, "");
         }
         AssetFetcher assetFetcher = assetFetcherInfo.assetFetcher();
         var reporter = new FailureReasonsReporter(context, new ArrayList<>());
@@ -308,7 +330,7 @@ public class DownloadTask extends InstallerTask {
                 assetFetcherInfo.assetMatcher(),
                 reporter);
         if (url != null) {
-            return new DownloadUrl(url, assetFetcher.getSource(), List.of());
+            return new DownloadUrl(url, assetFetcher.getSource(), List.of(), false, "");
         }
         context.print("Cannot retrieve url from 'github/asset', 'maven', fallback to the 'url' JSON property");
         LOGGER.info("Installer '{}': no download URL from {}; falling back to the 'url' of the download: {}",
@@ -316,7 +338,7 @@ public class DownloadTask extends InstallerTask {
                 assetFetcher.getSource(),
                 downloadUrl != null ? SecretRedactor.redact(downloadUrl) : "none");
         return new DownloadUrl(downloadUrl, "its 'url', since its 'github' or 'maven' gave none",
-                List.copyOf(reporter.failureReasons()));
+                List.copyOf(reporter.failureReasons()), true, assetFetcher.getSource());
     }
 
     /**
@@ -326,8 +348,14 @@ public class DownloadTask extends InstallerTask {
      * @param source         where the URL comes from.
      * @param failureReasons the messages which explain why the asset fetcher gave no URL, as the rate limit of the
      *                       GitHub API, for the notification, or an empty list if it gave one or didn't explain.
+     * @param fallback       true if the URL is the 'url' of the download, as the asset fetcher gave none.
+     * @param lookup         where the asset fetcher which gave no URL looked, for the warning of a fallback.
      */
-    private record DownloadUrl(@Nullable String url, @NotNull String source, @NotNull List<String> failureReasons) {
+    private record DownloadUrl(@Nullable String url,
+                               @NotNull String source,
+                               @NotNull List<String> failureReasons,
+                               boolean fallback,
+                               @NotNull String lookup) {
     }
 
     /**

@@ -174,18 +174,32 @@ public class GitHubDownloadTaskTest {
     }
 
     @Test
-    public void testTheNotificationOfADownloadWhichFallsBackToItsUrlIsUnchanged() throws Exception {
+    public void testTheNotificationOfADownloadWhichFallsBackToItsUrlWarnsThatItMayBeAnOlderVersion() throws Exception {
         server.answer(RELEASES_PATH, GitHubAssetFetcherTest.rateLimit(403, 60, RESET));
         server.answer(ASSET_PATH, Response.ok("server"));
 
         var notification = install(createTask(Map.of(), server.url() + ASSET_PATH), new RecordingContext());
 
-        assertEquals(NotificationType.INFORMATION, notification.getType());
+        // Installed, with a warning rather than only a line of the output, since the fixed version of the 'url' may be
+        // much older than the latest release (#1961)
+        assertEquals(NotificationType.WARNING, notification.getType());
         assertEquals("Installation of <code>test</code> completed successfully.", notification.getTitle());
-        // As before: the one message of the download, which doesn't say what the console says of the rate limit
-        assertTrue(notification.getContent().startsWith("Server has been downloaded correctly in '"),
-                notification.getContent());
-        assertFalse(notification.getContent().contains("rate limit"), notification.getContent());
+        String content = notification.getContent();
+        assertTrue(content.contains("Server has been downloaded correctly in '"), content);
+        assertTrue(content.contains("The latest release could not be found"), content);
+        assertTrue(content.contains("<code>" + server.url() + ASSET_PATH + "</code>"), content);
+        assertTrue(content.contains(HTML_RATE_LIMIT), "it says why, as the rate limit of the GitHub API: " + content);
+    }
+
+    @Test
+    public void testTheNotificationOfADownloadOfTheLatestReleaseHasNoWarning() throws Exception {
+        server.answer(RELEASES_PATH, Response.ok(releases(server.url() + ASSET_PATH)));
+        server.answer(ASSET_PATH, Response.ok("server"));
+
+        var notification = install(createTask(Map.of(), server.url() + "/fixed/server.jar"), new RecordingContext());
+
+        assertEquals(NotificationType.INFORMATION, notification.getType());
+        assertFalse(notification.getContent().contains("The latest release could not be found"), notification.getContent());
     }
 
     @Test

@@ -120,10 +120,12 @@ public class ServerInstallerManager extends InstallerTaskRegistry implements Dis
                                                          @NotNull InstallerContext context,
                                                          boolean hasError) {
         String message = getMessage(context);
+        // A warning of a task, as a download which installed the fixed version of its 'url' (#1961)
+        boolean hasWarning = context.getStatus().stream().anyMatch(item -> item.level() == Level.WARNING);
         var notification = new Notification(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID,
                 (hasError ? "Installation of <code>" + name + "</code> failed." : "Installation of <code>" + name + "</code> completed successfully."),
                 message,
-                hasError ? NotificationType.ERROR : NotificationType.INFORMATION);
+                hasError ? NotificationType.ERROR : hasWarning ? NotificationType.WARNING : NotificationType.INFORMATION);
         notification.setListener(NotificationListener.URL_OPENING_LISTENER);
         if (hasError) {
             // What the installation printed, and the IDE's log, which has each step, as its command, its exit code and

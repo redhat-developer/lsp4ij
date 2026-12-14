@@ -616,7 +616,10 @@ Structure of a `download` task:
 
 LSP4IJ takes the URL from `github` when it has an `owner`, a `repository` and an `asset`, or else from `maven` when it
 has a `groupId` and an `artifactId`. When they give no URL, as when GitHub can't be reached, LSP4IJ falls back to `url`,
-and the console says so. Without a URL for the OS and the architecture, the task fails.
+and the console says so. The notification of the installation is then a warning, which names the URL that was installed
+and says why the latest release wasn't found, as the rate limit of the GitHub API: the fixed version of `url` may be
+older than the latest release, which a reinstall later installs. Without a URL for the OS and the architecture, the
+task fails.
 
 LSP4IJ downloads the file into a temporary folder. An archive, such as a `.zip`, `.vsix`, `.tar`, `.tar.gz` or `.tgz`
 file, is extracted into `output.dir`, and a `.gz` file that isn't a `.tar.gz` is decompressed there, as the one that
