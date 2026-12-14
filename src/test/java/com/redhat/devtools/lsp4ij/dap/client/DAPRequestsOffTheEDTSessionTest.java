@@ -23,6 +23,7 @@ import com.intellij.xdebugger.XDebugSession;
 import com.intellij.xdebugger.XDebuggerManager;
 import com.intellij.xdebugger.evaluation.EvaluationMode;
 import com.intellij.xdebugger.evaluation.XDebuggerEvaluator;
+import com.intellij.xdebugger.frame.XExecutionStack;
 import com.intellij.xdebugger.frame.XStackFrame;
 import com.intellij.xdebugger.frame.XSuspendContext;
 import com.intellij.xdebugger.frame.XValue;
@@ -367,8 +368,20 @@ public class DAPRequestsOffTheEDTSessionTest extends HeavyPlatformTestCase {
         }, BOUND_SECONDS);
     }
 
+    /**
+     * Returns true when the session is suspended at a stop, and its current stack frame is the top frame of that stop:
+     * IntelliJ publishes the suspend context of a stop before it sets the session's current stack frame
+     * (XDebugSessionImpl.updateSuspendContext), which is until then the frame of the stop before, whose execution
+     * epoch has ended, and whose requests are not sent.
+     */
     private boolean isStopped() {
-        return session != null && session.isSuspended() && session.getCurrentStackFrame() instanceof DAPStackFrame;
+        if (session == null || !session.isSuspended()) {
+            return false;
+        }
+        XSuspendContext context = session.getSuspendContext();
+        XExecutionStack stack = context != null ? context.getActiveExecutionStack() : null;
+        XStackFrame top = stack != null ? stack.getTopFrame() : null;
+        return top instanceof DAPStackFrame && session.getCurrentStackFrame() == top;
     }
 
     /**
