@@ -121,6 +121,7 @@ import org.eclipse.lsp4j.debug.SteppingGranularity;
 import org.eclipse.lsp4j.debug.Thread;
 import org.eclipse.lsp4j.debug.ThreadEventArguments;
 import org.eclipse.lsp4j.debug.services.IDebugProtocolServer;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
@@ -426,6 +427,23 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
         if (started.compareAndSet(false, true)) {
             ProgressManager.getInstance().run(startTask);
         }
+    }
+
+    /**
+     * Ends what this debug process acquired when IntelliJ failed to initialize its session, as when a breakpoint threw
+     * as it was registered (#2654): IntelliJ then neither tells it that the session is initialized nor starts its process
+     * handler, and only those connect to the debug adapter, which the stop of the session would end. A start which
+     * comes later connects to nothing. Does nothing once the start has come.
+     *
+     * @return true if the start hadn't come, and what it would have used is ended, false otherwise.
+     */
+    @ApiStatus.Internal
+    public boolean abortStart() {
+        if (!started.compareAndSet(false, true)) {
+            return false;
+        }
+        dispose();
+        return true;
     }
 
     /**

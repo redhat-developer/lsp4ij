@@ -19,12 +19,14 @@ import com.intellij.execution.configurations.RunProfileState;
 import com.intellij.execution.configurations.RunnerSettings;
 import com.intellij.execution.executors.DefaultDebugExecutor;
 import com.intellij.execution.filters.TextConsoleBuilderFactory;
+import com.intellij.execution.process.BaseProcessHandler;
 import com.intellij.execution.runners.AsyncProgramRunner;
 import com.intellij.execution.runners.ExecutionEnvironment;
 import com.intellij.execution.runners.ExecutionUtil;
 import com.intellij.execution.ui.ConsoleViewContentType;
 import com.intellij.execution.ui.RunContentDescriptor;
 import com.intellij.execution.ui.RunContentManager;
+import com.intellij.openapi.Disposable;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.application.TransactionGuard;
@@ -32,6 +34,7 @@ import com.intellij.openapi.fileEditor.FileDocumentManager;
 import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.progress.Task;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.util.Disposer;
 import com.intellij.xdebugger.*;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPCommandLineState;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfigurationBase;
@@ -56,6 +59,7 @@ import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Debug runner that integrates with Debug Adapter Protocol (DAP).
@@ -219,6 +223,7 @@ public class DAPDebugRunner extends AsyncProgramRunner<RunnerSettings> {
 
                             promise.setResult(finalDescriptor);
                         } catch (Throwable e) {
+                            removeFailedInitializationConsole(env, tempDescriptor);
                             promise.setError(e);
                         }
                     });
@@ -303,6 +308,9 @@ public class DAPDebugRunner extends AsyncProgramRunner<RunnerSettings> {
                         }
                         promise.setResult(descriptor);
                     } catch (Throwable e) {
+                        if (tempDescriptor != null) {
+                            removeFailedInitializationConsole(env, tempDescriptor);
+                        }
                         promise.setError(e);
                     }
                 }, ModalityState.nonModal(), project.getDisposed());
@@ -415,7 +423,112 @@ public class DAPDebugRunner extends AsyncProgramRunner<RunnerSettings> {
     }
 
     /**
-     * Launches the actual debug session using the IntelliJ XDebugger infrastructure.
+     * Launches the actual debug session using the IntelliJ XDebugger infrastructure, and ends what it acquired if it
+     * fails (#2654).
+     */
+    private @NotNull RunContentDescriptor doExecute(@NotNull ExecutionEnvironment env, DAPCommandLineState dapState)
+            throws ExecutionException {
+        // What the start acquires, which a start that fails ends (#2654)
+        AtomicReference<ExecutionResult> acquired = new AtomicReference<>();
+        AtomicReference<DAPDebugProcess> created = new AtomicReference<>();
+        XDebugProcessStarter starter = new XDebugProcessStarter() {
+            @Override
+            public @NotNull XDebugProcess start(@NotNull XDebugSession session) throws ExecutionException {
+                ExecutionResult result = dapState.execute(env.getExecutor(), DAPDebugRunner.this);
+                acquired.set(result);
+                boolean debugMode = DEBUG_EXECUTOR_ID.equals(env.getExecutor().getId());
+                var debugProcess = new DAPDebugProcess(dapState, session, result, debugMode);
+                created.set(debugProcess);
+                return debugProcess;
+            }
+        };
+        try {
+            return startSession(env, starter);
+        } catch (ExecutionException | RuntimeException | Error e) {
+            endFailedStart(acquired.get(), created.get(), e);
+            throw e;
+        }
+    }
+
+    /**
+     * Removes the temporary console of the installation of a run whose debug session failed to start, which would
+     * otherwise stay, as initializing, and keep its console, which no session takes over (#2654): the error is reported
+     * as the error of the run.
+     */
+    private static void removeFailedInitializationConsole(@NotNull ExecutionEnvironment env,
+                                                          @NotNull RunContentDescriptor tempDescriptor) {
+        RunContentManager.getInstance(env.getProject()).removeRunContent(env.getExecutor(), tempDescriptor);
+        Disposer.dispose(tempDescriptor);
+    }
+
+    /**
+     * Ends what a start which failed acquired, as IntelliJ ends it only for a session which it initialized (#2654): the
+     * process of the debug adapter, which the start started, and the debug process, which it created, unless the session
+     * had started, which then ends as usual. Nothing connected to the debug adapter, which is ended at once, with the
+     * processes that it started. Each part is ended also when one before it failed, as the dispose of the breakpoint
+     * handler of an extension which throws: its failure is added to the error of the start, which stays the error of the
+     * run.
+     *
+     * @param result       the result of the start of the debug adapter, or null if it didn't start.
+     * @param debugProcess the debug process, or null if it wasn't created.
+     * @param failure      the error of the start, which the failures of the ending are added to.
+     */
+    private static void endFailedStart(@Nullable ExecutionResult result,
+                                       @Nullable DAPDebugProcess debugProcess,
+                                       @NotNull Throwable failure) {
+        if (result == null) {
+            return;
+        }
+        if (debugProcess != null) {
+            boolean aborted;
+            try {
+                aborted = debugProcess.abortStart();
+            } catch (RuntimeException | Error e) {
+                // Its dispose failed, once the start was claimed: a late start of the session finds it claimed, before
+                // the handler is started below, and the debug adapter is ended all the same
+                failure.addSuppressed(e);
+                aborted = true;
+            }
+            if (!aborted) {
+                return;
+            }
+        }
+        var handler = result.getProcessHandler();
+        endIndependently(failure, () -> {
+            if (handler instanceof BaseProcessHandler<?> processHandler) {
+                Process process = processHandler.getProcess();
+                process.descendants().forEach(ProcessHandle::destroyForcibly);
+                process.destroyForcibly();
+            }
+        });
+        endIndependently(failure, () -> {
+            if (handler != null && !handler.isStartNotified()) {
+                // So that the handler sees its process end, and its thread which waits for the end ends too: it waits
+                // for the start of the handler, which the session would have started
+                handler.startNotify();
+            }
+        });
+        endIndependently(failure, () -> {
+            if (result.getExecutionConsole() instanceof Disposable console) {
+                Disposer.dispose(console);
+            }
+        });
+    }
+
+    /**
+     * Ends a part of a start which failed, and adds its failure to the error of the start, so that the other parts end
+     * too, and the error of the start stays the error of the run.
+     */
+    private static void endIndependently(@NotNull Throwable failure, @NotNull Runnable part) {
+        try {
+            part.run();
+        } catch (RuntimeException | Error e) {
+            failure.addSuppressed(e);
+        }
+    }
+
+    /**
+     * Starts the debug session of the given starter.
      *
      * Uses cached reflection to support both old and new debugger APIs:
      * - 2026.1+: newSessionBuilder() + XSessionStartedResult (no warnings)
@@ -423,18 +536,10 @@ public class DAPDebugRunner extends AsyncProgramRunner<RunnerSettings> {
      *
      * @see <a href="https://blog.jetbrains.com/platform/2026/01/platform-debugger-architecture-redesign-for-remote-development-in-2026-1/">Debugger Architecture Redesign</a>
      */
-    private @NotNull RunContentDescriptor doExecute(@NotNull ExecutionEnvironment env, DAPCommandLineState dapState)
+    private static @NotNull RunContentDescriptor startSession(@NotNull ExecutionEnvironment env,
+                                                              @NotNull XDebugProcessStarter starter)
             throws ExecutionException {
         XDebuggerManager manager = XDebuggerManager.getInstance(env.getProject());
-        XDebugProcessStarter starter = new XDebugProcessStarter() {
-            @Override
-            public @NotNull XDebugProcess start(@NotNull XDebugSession session) throws ExecutionException {
-                ExecutionResult result = dapState.execute(env.getExecutor(), DAPDebugRunner.this);
-                boolean debugMode = DEBUG_EXECUTOR_ID.equals(env.getExecutor().getId());
-                return new DAPDebugProcess(dapState, session, result, debugMode);
-            }
-        };
-
         if (isNewDebuggerApiAvailable()) {
             // Use new API (2026.1+) via cached reflection methods
             try {
