@@ -222,8 +222,7 @@ public class DAPAdapterExitsAtStartTest extends HeavyPlatformTestCase {
             throws Exception {
         var processHandler = debugUntilTheReadyPatternTimesOut(javaCommand(RdbgLikeAdapter.class));
 
-        PlatformTestUtil.waitWithEventsDispatching("the session ends the process of the debug adapter",
-                processHandler::isProcessTerminated, BOUND_SECONDS);
+        waitForTheExitCode("the session ends the process of the debug adapter", processHandler);
         assertEquals("the debug adapter ends as its input closes", Integer.valueOf(2), processHandler.getExitCode());
     }
 
@@ -232,8 +231,7 @@ public class DAPAdapterExitsAtStartTest extends HeavyPlatformTestCase {
         var processHandler = debugUntilTheReadyPatternTimesOut(javaCommand(RdbgLikeAdapter.class) + " "
                 + RdbgLikeAdapter.IGNORE_INPUT);
 
-        PlatformTestUtil.waitWithEventsDispatching("the session ends the process of the debug adapter",
-                processHandler::isProcessTerminated, BOUND_SECONDS);
+        waitForTheExitCode("the session ends the process of the debug adapter", processHandler);
         assertFalse("the session ends the process of the debug adapter, which doesn't end as its input closes: "
                 + getConsoleText(), Integer.valueOf(2).equals(processHandler.getExitCode()));
     }
@@ -249,8 +247,7 @@ public class DAPAdapterExitsAtStartTest extends HeavyPlatformTestCase {
         PlatformTestUtil.waitWithEventsDispatching(() -> "the console says that the session is disconnected, not:\n"
                 + getConsoleText(), () -> getConsoleText().contains(DISCONNECTED), BOUND_SECONDS);
         var processHandler = session.get().getDebugProcess().getProcessHandler();
-        PlatformTestUtil.waitWithEventsDispatching("the debug adapter ends", processHandler::isProcessTerminated,
-                BOUND_SECONDS);
+        waitForTheExitCode("the debug adapter ends", processHandler);
         assertEquals("the debug adapter exits with 0 as it gets the 'launch' request, which the session sends once "
                 + "it answered 'initialize', over the connection to the address and the port of its line: "
                 + getConsoleText(), Integer.valueOf(0), processHandler.getExitCode());
@@ -398,6 +395,15 @@ public class DAPAdapterExitsAtStartTest extends HeavyPlatformTestCase {
 
     private static boolean isStartFailure(@NotNull Notification notification) {
         return DAPBundle.message("dap.session.adapter.exited.title").equals(notification.getTitle());
+    }
+
+    /**
+     * Waits until the given process handler has the exit code of its process. It says that the process terminated
+     * just before it stores the code (ProcessHandler.notifyTerminated), so that the code is still null for a moment
+     * once {@link ProcessHandler#isProcessTerminated()} is true, as a slow Windows runner saw.
+     */
+    private static void waitForTheExitCode(@NotNull String what, @NotNull ProcessHandler processHandler) {
+        PlatformTestUtil.waitWithEventsDispatching(what, () -> processHandler.getExitCode() != null, BOUND_SECONDS);
     }
 
     private @NotNull String getConsoleText() {
