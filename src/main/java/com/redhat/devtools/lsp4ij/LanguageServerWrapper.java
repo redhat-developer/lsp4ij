@@ -258,6 +258,9 @@ public class LanguageServerWrapper implements Disposable {
     private LSPClientFeatures clientFeatures;
     // error notification displayed when server start fails.
     private volatile @Nullable Notification errorNotification;
+    // The start error which was last reported without a notification, as the error reporting of the language server
+    // asks, in the log or not at all, so that a start() which finds the same error doesn't report it again (#2616)
+    private volatile @Nullable Exception errorReportedWithoutNotification;
     private @Nullable TracingMessageConsumer tracing;
     private volatile @Nullable ConcurrentLinkedQueue<LSPTrace> traces;
     // The size of traces, which ConcurrentLinkedQueue.size() counts one by one
@@ -901,6 +904,7 @@ public class LanguageServerWrapper implements Disposable {
                             // server, which the stop is shutting down, initialized
                             requireCurrent(initializingContext);
                             serverError = null;
+                            errorReportedWithoutNotification = null;
                             if (errorNotification != null) {
                                 // Close the current error notification
                                 // displayed when server start fails.
@@ -1099,6 +1103,9 @@ public class LanguageServerWrapper implements Disposable {
         if (serverError == null) {
             return;
         }
+        if (errorNotification == null && serverError == errorReportedWithoutNotification) {
+            return;
+        }
         // Show the notification if needed
         boolean showNotification = errorNotification == null ||
                 errorNotification.getBalloon() == null ||
@@ -1111,10 +1118,11 @@ public class LanguageServerWrapper implements Disposable {
             if (errorNotification != null && !errorNotification.isExpired()) {
                 errorNotification.expire();
             }
-            // Show start server error notification.
+            // Show start server error notification, or report it as the error reporting of the language server asks
             var notification = CancellationSupport.showNotificationStartError(this, "Cannot start server", serverError);
             errorNotification = notification;
-            if (isDisposed()) {
+            errorReportedWithoutNotification = notification == null ? serverError : null;
+            if (notification != null && isDisposed()) {
                 // A dispose while it was shown didn't see it, and its actions would keep this language server
                 errorNotification = null;
                 notification.expire();
@@ -1213,7 +1221,7 @@ public class LanguageServerWrapper implements Disposable {
         var notification = CancellationSupport.showNotificationStartError(this, "Cannot start server", error);
         // A start which succeeds, or a dispose, expires it
         errorNotification = notification;
-        if (isDisposed()) {
+        if (notification != null && isDisposed()) {
             errorNotification = null;
             notification.expire();
         }

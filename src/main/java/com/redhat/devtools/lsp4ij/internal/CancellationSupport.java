@@ -27,6 +27,7 @@ import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServerItem;
 import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
 import com.redhat.devtools.lsp4ij.ServerMessageHandler;
+import com.redhat.devtools.lsp4ij.installation.ServerNotInstalledException;
 import com.redhat.devtools.lsp4ij.installation.StartCheckFailedException;
 import com.redhat.devtools.lsp4ij.settings.ErrorReportingKind;
 import com.redhat.devtools.lsp4ij.settings.ProjectLanguageServerSettings;
@@ -251,30 +252,50 @@ public class CancellationSupport implements CancelChecker {
                                                      @Nullable String subtitle,
                                                      @NotNull Exception error) {
         return showNotificationError(languageServer, subtitle, error,
-                ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID);
+                ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID, true);
     }
 
     /**
-     * Shows an error of a language server's start, or of its unexpected stop, in the notification group of start
-     * errors.
+     * Reports an error of a language server's start, or of its unexpected stop, as its error reporting says, as an error
+     * of a request is (#2616): with a notification in the group of start errors, in the log, or not at all. An error
+     * whose notification offers what fixes the start, as one which says that the language server isn't installed and
+     * how to install it, or what the installer checks before the start, is always shown, without the actions which
+     * change the error reporting.
      *
      * @param languageServer the language server which couldn't start, or which stopped unexpectedly.
      * @param subtitle       the notification subtitle.
      * @param error          the error of the start, or of the unexpected stop.
-     * @return the shown notification.
+     * @return the shown notification, or null when the error reporting of the language server shows none.
      */
     @ApiStatus.Internal
-    public static Notification showNotificationStartError(@NotNull LanguageServerWrapper languageServer,
-                                                          @Nullable String subtitle,
-                                                          @NotNull Exception error) {
+    public static @Nullable Notification showNotificationStartError(@NotNull LanguageServerWrapper languageServer,
+                                                                    @Nullable String subtitle,
+                                                                    @NotNull Exception error) {
+        boolean offersItsFix = error instanceof ServerNotInstalledException || error instanceof StartCheckFailedException;
+        if (!offersItsFix) {
+            switch (getReportErrorKind(languageServer.getProject(), languageServer.getServerDefinition().getId())) {
+                case none -> {
+                    return null;
+                }
+                case in_log -> {
+                    // As a warning: IntelliJ shows an error in the log as an IDE error
+                    LOGGER.warn("Cannot start language server '" + getLanguageServerName(languageServer) + "'", error);
+                    return null;
+                }
+                default -> {
+                    // Shown as a notification
+                }
+            }
+        }
         return showNotificationError(languageServer, subtitle, error,
-                LSPNotificationConstants.LANGUAGE_SERVER_START_ERRORS_ID);
+                LSPNotificationConstants.LANGUAGE_SERVER_START_ERRORS_ID, !offersItsFix);
     }
 
     private static Notification showNotificationError(@NotNull LanguageServerWrapper languageServer,
                                                       @Nullable String subtitle,
                                                       @NotNull Exception error,
-                                                      @NotNull String groupId) {
+                                                      @NotNull String groupId,
+                                                      boolean withErrorReportingActions) {
         var languageServerDefinition = languageServer.getServerDefinition();
         var project = languageServer.getProject();
         Notification notification = new Notification(groupId,
@@ -284,8 +305,10 @@ public class CancellationSupport implements CancelChecker {
         notification.setSubtitle(subtitle);
         addStartCheckActions(notification, error);
         notification.addAction(new ShowErrorLogAction(languageServer));
-        notification.addAction(new DisableLanguageServerErrorAction(notification, languageServerDefinition, project));
-        notification.addAction(new ReportErrorInLogAction(notification, languageServerDefinition, project));
+        if (withErrorReportingActions) {
+            notification.addAction(new DisableLanguageServerErrorAction(notification, languageServerDefinition, project));
+            notification.addAction(new ReportErrorInLogAction(notification, languageServerDefinition, project));
+        }
         notification.addAction(new OpenUrlAction(LSP4IJWebsiteUrlConstants.FEEDBACK_URL));
         notification.setIcon(AllIcons.General.Error);
         Notifications.Bus.notify(notification, project);
@@ -348,9 +371,12 @@ public class CancellationSupport implements CancelChecker {
      */
     @NotNull
     private static ErrorReportingKind getReportErrorKind(@NotNull LanguageServerItem languageServer) {
-        String languageServerId = languageServer.getServerDefinition().getId();
+        return getReportErrorKind(languageServer.getProject(), languageServer.getServerDefinition().getId());
+    }
+
+    @NotNull
+    private static ErrorReportingKind getReportErrorKind(@NotNull Project project, @NotNull String languageServerId) {
         ErrorReportingKind errorReportingKind = null;
-        Project project = languageServer.getProject();
         ProjectLanguageServerSettings.LanguageServerDefinitionSettings settings = ProjectLanguageServerSettings.getInstance(project)
                 .getLanguageServerSettings(languageServerId);
         if (settings != null) {
