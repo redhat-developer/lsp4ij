@@ -25,7 +25,7 @@
         "groupId": "com.github.camel-tooling",
         "artifactId": "camel-lsp-server"
       },
-      "url": "https://repo1.maven.org/maven2/com/github/camel-tooling/camel-lsp-server/1.31.0/camel-lsp-server-1.31.0.jar",
+      "url": "https://repo1.maven.org/maven2/com/github/camel-tooling/camel-lsp-server/1.38.0/camel-lsp-server-1.38.0.jar",
       "output": {
         "dir": "${serverDist}",
         "file": {
