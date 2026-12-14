@@ -1661,6 +1661,14 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
     }
 
     public void testASecondInstallWhileAnInstallationRunsDoesNotLeaveTheRunningServerStopped() throws Exception {
+        // The installation runs in the background while the test performs the actions on the UI thread, as in the IDE:
+        // in a headless test, IntelliJ runs a background task synchronously, and the first Reinstall would wait for
+        // an installation which only the test releases
+        PlatformTestUtil.withSystemProperty("intellij.progress.task.ignoreHeadless", "true",
+                this::aSecondInstallWhileAnInstallationRunsDoesNotLeaveTheRunningServerStopped);
+    }
+
+    private void aSecondInstallWhileAnInstallationRunsDoesNotLeaveTheRunningServerStopped() throws Exception {
         // An installation which runs until the test releases it, or until a reset of the installer cancels it
         var release = new CountDownLatch(1);
         var runs = new AtomicInteger();
