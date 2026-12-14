@@ -36,6 +36,7 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.File;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
@@ -207,14 +208,40 @@ public class DAPCommandLineState extends CommandLineState implements CommandLine
      * @return the environment of the process of the Debug Adapter.
      */
     public @NotNull Map<String, String> getStartEnvironment() {
-        Map<String, String> variables = Map.of();
-        boolean includeSystemEnvironmentVariables = true;
-        EnvironmentVariablesData envData = null;
+        return getStartEnvironment(getStartEnvData());
+    }
+
+    /**
+     * Returns a copy of the environment variables which the descriptor starts the process of the Debug Adapter with:
+     * those of the run configuration, else those of its debug adapter, which the {@code start} check of its installer
+     * checks, and which the run then keeps, as the settings may change while the check runs (#2612).
+     *
+     * @return a copy of the environment variables of the process, or null if the run configuration has none.
+     */
+    @ApiStatus.Internal
+    public @Nullable EnvironmentVariablesData getStartEnvData() {
         if (getEnvironment().getRunProfile() instanceof EnvironmentVariablesDataConfigurable configurable) {
             // Through the getter, as the descriptor starts the process: the one of a DAP run configuration gives its
             // own ones, else those of its debug adapter
-            envData = configurable.getEnvData();
+            var envData = configurable.getEnvData();
+            if (envData != null) {
+                return EnvironmentVariablesData.create(new LinkedHashMap<>(envData.getEnvs()), envData.isPassParentEnvs());
+            }
         }
+        return null;
+    }
+
+    /**
+     * Returns the environment of the process of the Debug Adapter with the given environment variables, as
+     * {@link #getStartEnvironment()} does.
+     *
+     * @param envData the environment variables, or null if the run configuration has none.
+     * @return the environment of the process of the Debug Adapter.
+     */
+    @ApiStatus.Internal
+    public @NotNull Map<String, String> getStartEnvironment(@Nullable EnvironmentVariablesData envData) {
+        Map<String, String> variables = Map.of();
+        boolean includeSystemEnvironmentVariables = true;
         if (envData != null) {
             variables = envData.getEnvs();
             includeSystemEnvironmentVariables = envData.isPassParentEnvs();

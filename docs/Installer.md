@@ -229,8 +229,8 @@ directory, and its `start` runs there too. A language server whose working direc
 start says that the directory doesn't exist. Its commands run in the environment of the server: the environment
 variables of the debug adapter, or of the language server, over those of the IDE.
 `${server.command}` is the command which starts the server, and `${server.command.program}` its program. A debug session
-starts the command which its `start` checked, also when the settings of the debug adapter get another one while the
-check runs. Since the start waits for it, an [exec](#task-exec) of a `start` without a `timeout` stops after 30
+starts the command which its `start` checked, with the environment variables which it checked, also when the settings
+of the debug adapter get others while the check runs, as a language server does. Since the start waits for it, an [exec](#task-exec) of a `start` without a `timeout` stops after 30
 seconds, and fails, and cancelling the check of a debug session stops its command.
 
 A `start` checks what the server needs where it starts, as the runtime which runs it, with a
