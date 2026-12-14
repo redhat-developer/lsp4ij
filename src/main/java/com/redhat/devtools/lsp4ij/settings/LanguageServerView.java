@@ -531,32 +531,9 @@ public class LanguageServerView implements Disposable {
                 this.setInstallerConfigurationContent(userSettings.getInstallerConfigurationContent());
                 this.setWorkspaceFolderStrategyConfiguration(userSettings.getWorkspaceFolderStrategyConfiguration());
 
-                List<ServerMappingSettings> languageMappings = userSettings.getMappings()
-                        .stream()
-                        .filter(mapping -> !StringUtils.isEmpty(mapping.getLanguage()))
-                        .map(mapping ->
-                                ServerMappingSettings.createLanguageMappingSettings(mapping.getLanguage(), mapping.getLanguageId())
-                        )
-                        .collect(Collectors.toList());
-                this.setLanguageMappings(languageMappings);
-
-                List<ServerMappingSettings> fileTypeMappings = userSettings.getMappings()
-                        .stream()
-                        .filter(mapping -> !StringUtils.isEmpty(mapping.getFileType()))
-                        .map(mapping ->
-                                ServerMappingSettings.createFileTypeMappingSettings(mapping.getFileType(), mapping.getLanguageId())
-                        )
-                        .collect(Collectors.toList());
-                this.setFileTypeMappings(fileTypeMappings);
-
-                List<ServerMappingSettings> fileNamePatternMappings = userSettings.getMappings()
-                        .stream()
-                        .filter(mapping -> mapping.getFileNamePatterns() != null)
-                        .map(mapping ->
-                                ServerMappingSettings.createFileNamePatternsMappingSettings(mapping.getFileNamePatterns(), mapping.getLanguageId())
-                        )
-                        .collect(Collectors.toList());
-                this.setFileNamePatternMappings(fileNamePatternMappings);
+                // Each in exactly one table: a mapping with a file type name and patterns is one row, not one in the file
+                // type table and one in the pattern table, which Apply would store as two mappings (#2626)
+                this.setMappings(userSettings.getMappings());
             }
         } else {
             // Language server from extension point
@@ -1290,6 +1267,16 @@ public class LanguageServerView implements Disposable {
      */
     public @NotNull Map<String, String> getInputValues() {
         return languageServerPanel.getInputValues();
+    }
+
+    /**
+     * Shows the given mappings, each in exactly one table of the Mappings tab, as the settings page of a debug adapter
+     * does (#2552, #2626).
+     *
+     * @param mappings all the mappings, as {@link #getMappings()} returns them.
+     */
+    public void setMappings(@NotNull List<ServerMappingSettings> mappings) {
+        mappingPanel.setMappings(mappings);
     }
 
     public void setLanguageMappings(@NotNull List<ServerMappingSettings> mappings) {

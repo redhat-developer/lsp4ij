@@ -28,6 +28,7 @@ import javax.swing.table.TableCellEditor;
 import javax.swing.table.TableCellRenderer;
 import java.util.Collection;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -86,7 +87,11 @@ public class FileTypeServerMappingTablePanel extends AbstractServerMappingTableP
 
         @Override
         public void setValue(ServerMappingSettings mapping, String value) {
-            mapping.setFileType(value);
+            // The table commits the value of a cell whether it changed or not: a mapping with a file type name and
+            // patterns, which is one row (#2626), keeps its patterns unless its file type changes
+            if (!Objects.equals(value, mapping.getFileType())) {
+                mapping.setFileType(value);
+            }
         }
 
         @Override
