@@ -92,6 +92,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -100,8 +101,10 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 import java.util.function.Supplier;
 import java.util.regex.Matcher;
@@ -156,6 +159,7 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
     private final LanguageServersConfigurationTab configurationTab = new LanguageServersConfigurationTab();
     private final Disposable balloonDisposable = Disposer.newDisposable("LanguageServerListConfigurable.balloons");
     private final Set<String> pendingInstallerUpdateServerIds = ConcurrentHashMap.newKeySet();
+    private final Map<Notification, AtomicReference<Balloon>> preparedFeedbackBalloons = Collections.synchronizedMap(new WeakHashMap<>());
     private @NotNull Supplier<? extends @NotNull Collection<? extends LanguageServerDefinition>> serverDefinitionsSupplier;
     private @Nullable BiConsumer<@Nullable Component, @NotNull Notification> feedbackObserver;
     private @Nullable Balloon lastFeedbackBalloon;
@@ -295,6 +299,7 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
                 ActionUpdateThread.EDT,
                 project);
         installAction.setFeedbackHandler(this::showSettingsFeedback);
+        installAction.setNotificationPreparer(this::prepareSettingsFeedback);
         installAction.setDisabledReasonSupplier(() -> applyChangesFirstReason(isSingleSelectedNodeModified()));
         var reinstallAction = new ReinstallServerAction(
                 this::getSingleSelectedDefinition,
@@ -302,6 +307,7 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
                 ActionUpdateThread.EDT,
                 project);
         reinstallAction.setFeedbackHandler(this::showSettingsFeedback);
+        reinstallAction.setNotificationPreparer(this::prepareSettingsFeedback);
         reinstallAction.setDisabledReasonSupplier(() -> applyChangesFirstReason(isSingleSelectedNodeModified()));
         reinstallAction.getTemplatePresentation().setIcon(AllIcons.Actions.ForceRefresh);
         var copyStartCommandAction = new DumbAwareAction(
@@ -495,15 +501,52 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
         return myTree != null && myTree.isShowing() ? myTree : null;
     }
 
+    void prepareSettingsFeedback(@NotNull Notification notification) {
+        AtomicReference<Balloon> balloonRef = new AtomicReference<>();
+        preparedFeedbackBalloons.put(notification, balloonRef);
+        registerFeedbackExpiryListener(notification, balloonRef);
+    }
+
+    private void registerFeedbackExpiryListener(@NotNull Notification notification,
+                                                @NotNull AtomicReference<Balloon> balloonRef) {
+        notification.whenExpired(() -> {
+            preparedFeedbackBalloons.remove(notification);
+            Balloon balloon = balloonRef.getAndSet(null);
+            if (balloon == null) {
+                return;
+            }
+            Runnable hideBalloon = () -> {
+                if (!balloon.isDisposed()) {
+                    balloon.hide();
+                }
+                if (!balloon.isDisposed()) {
+                    Disposer.dispose(balloon);
+                }
+            };
+            if (ApplicationManager.getApplication().isDispatchThread()) {
+                hideBalloon.run();
+            } else {
+                ApplicationManager.getApplication().invokeLater(
+                        hideBalloon, ModalityState.any(),
+                        ignored -> project.isDisposed()
+                                || Disposer.isDisposed(balloonDisposable)
+                                || balloon.isDisposed());
+            }
+        });
+    }
+
     void showSettingsFeedback(@Nullable AnActionEvent e, @NotNull Notification notification) {
         if (notification.isExpired()) {
+            preparedFeedbackBalloons.remove(notification);
             return;
         }
         Runnable show = () -> {
             if (notification.isExpired()) {
+                preparedFeedbackBalloons.remove(notification);
                 return;
             }
             if (project.isDisposed() || Disposer.isDisposed(balloonDisposable)) {
+                preparedFeedbackBalloons.remove(notification);
                 return;
             }
             Component anchor = resolveAnchorComponent(e);
@@ -533,26 +576,15 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
                         .setDisposable(balloonDisposable)
                         .createBalloon();
                 balloonRef[0] = balloon;
-                notification.whenExpired(() -> {
-                    Runnable hideBalloon = () -> {
-                        if (!balloon.isDisposed()) {
-                            balloon.hide();
-                        }
-                        if (!balloon.isDisposed()) {
-                            Disposer.dispose(balloon);
-                        }
-                    };
-                    if (ApplicationManager.getApplication().isDispatchThread()) {
-                        hideBalloon.run();
-                    } else {
-                        ApplicationManager.getApplication().invokeLater(
-                                hideBalloon, ModalityState.any(),
-                                ignored -> project.isDisposed()
-                                        || Disposer.isDisposed(balloonDisposable)
-                                        || balloon.isDisposed());
-                    }
-                });
+                AtomicReference<Balloon> expiryBalloonRef = preparedFeedbackBalloons.remove(notification);
+                if (expiryBalloonRef != null) {
+                    expiryBalloonRef.set(balloon);
+                } else {
+                    expiryBalloonRef = new AtomicReference<>(balloon);
+                    registerFeedbackExpiryListener(notification, expiryBalloonRef);
+                }
                 if (notification.isExpired()) {
+                    expiryBalloonRef.compareAndSet(balloon, null);
                     if (!balloon.isDisposed()) {
                         balloon.hide();
                     }

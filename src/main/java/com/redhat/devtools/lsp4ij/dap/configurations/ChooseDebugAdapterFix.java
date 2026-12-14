@@ -15,7 +15,7 @@ import com.intellij.openapi.actionSystem.DataContext;
 import com.intellij.openapi.options.ConfigurationQuickFix;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.popup.JBPopupFactory;
-import com.intellij.ui.SimpleListCellRenderer;
+import com.intellij.ui.dsl.listCellRenderer.BuilderKt;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.settings.ServerReferenceChoices;
@@ -61,8 +61,8 @@ final class ChooseDebugAdapterFix implements ConfigurationQuickFix {
         JBPopupFactory.getInstance()
                 .createPopupChooserBuilder(candidates)
                 .setTitle(DAPBundle.message("dap.settings.editor.configuration.server.choose", label))
-                .setRenderer(SimpleListCellRenderer.<DebugAdapterServerDefinition>create("",
-                        candidate -> toName(candidate, candidates)))
+                .setRenderer(BuilderKt.<DebugAdapterServerDefinition>textListCellRenderer(candidate ->
+                        candidate != null ? toName(candidate, candidates) : ""))
                 .setItemChosenCallback(this::choose)
                 .createPopup()
                 .showInBestPositionFor(dataContext);

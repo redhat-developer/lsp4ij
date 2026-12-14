@@ -11,7 +11,7 @@
 package com.redhat.devtools.lsp4ij.installation.definition;
 
 import com.intellij.openapi.application.PathMacros;
-import com.intellij.openapi.util.io.FileUtil;
+import com.intellij.openapi.util.io.NioFiles;
 import com.intellij.testFramework.TestApplicationManager;
 import com.redhat.devtools.lsp4ij.installation.definition.tasks.*;
 import org.junit.BeforeClass;
@@ -229,7 +229,7 @@ public class FileExistsTaskTest {
             assertTrue(createTask("${serverDist}/server").run(context));
             assertEquals(tempDir + "/server", context.getProperty(FileExistsTask.CHECK_FILE_PROPERTY));
         } finally {
-            FileUtil.delete(tempDir);
+            NioFiles.deleteRecursively(tempDir);
         }
     }
 
@@ -250,7 +250,7 @@ public class FileExistsTaskTest {
             assertEquals(tempDir.toString().replace('\\', '/') + "/clangd_19.1.10/bin/clangd",
                     context.getProperty(FileExistsTask.CHECK_FILE_PROPERTY));
         } finally {
-            FileUtil.delete(tempDir);
+            NioFiles.deleteRecursively(tempDir);
         }
     }
 
@@ -266,7 +266,7 @@ public class FileExistsTaskTest {
             assertTrue(createTask(tempDir + "/camel-lsp-server-*.jar").run(context));
             assertEquals(tempDir + "/camel-lsp-server-1.31.0.jar", context.getProperty(FileExistsTask.CHECK_FILE_PROPERTY));
         } finally {
-            FileUtil.delete(tempDir);
+            NioFiles.deleteRecursively(tempDir);
         }
     }
 
@@ -287,7 +287,7 @@ public class FileExistsTaskTest {
             assertEquals("$" + macro + "$/server", context.getProperty(FileExistsTask.CHECK_FILE_PROPERTY));
         } finally {
             PathMacros.getInstance().setMacro(macro, null);
-            FileUtil.delete(tempDir);
+            NioFiles.deleteRecursively(tempDir);
         }
     }
 
@@ -308,7 +308,7 @@ public class FileExistsTaskTest {
             assertFalse(createTask(tempDir + "/missing").run(context));
             assertFalse(context.getPropertyKeys().contains(FileExistsTask.CHECK_FILE_PROPERTY));
         } finally {
-            FileUtil.delete(tempDir);
+            NioFiles.deleteRecursively(tempDir);
         }
     }
 

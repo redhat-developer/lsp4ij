@@ -1049,6 +1049,7 @@ LSP4IJ runs installers since 0.14.0, which has almost all the tasks and keys of 
 | 0.30.3 | the [`start`](#before-each-start) of `installer.json`, with `${server.workingDir}` and `${server.command.program}`                          | ignores the `start`: the server starts without the check |
 | 0.30.3 | the [`checkRuntime`](#task-checkruntime) task                                                                                                | ignores it: in an `onFail`, the task which has it fails without its message; as the whole `check` or `run`, it leaves the installer none |
 | 0.30.3 | the [properties](#properties) in the arguments of the `command` of an `exec`                                                                 | passes `${name}` to the command as it is: give the value itself |
+| 0.31.0 | `${file}` in the `launch` command of a debug adapter's `template.json`, see [LSP4IJ placeholders](./dap/UserGuide.md#lsp4ij-placeholders)   | starts the debug adapter with `${file}` as it is, so a template whose command takes it needs `"minLsp4ijVersion": "0.31.0"`, as Ruby Debug's |
 
 ### What an earlier version does with what it doesn't know
 

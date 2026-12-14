@@ -191,7 +191,7 @@ public class DAPAdapterStopTest extends HeavyPlatformTestCase {
             cfg.setDebugServerWaitStrategy(DebugServerWaitStrategy.TRACE);
             cfg.setDebugServerReadyPattern("Debug server listening at ");
         }
-        cfg.setLaunchConfiguration("{}");
+        cfg.setDapParameters("{}");
         // The session of an earlier test may still be listed while it ends
         var earlier = Set.of(XDebuggerManager.getInstance(getProject()).getDebugSessions());
         PlatformTestUtil.withSystemProperty("intellij.progress.task.ignoreHeadless", "true", () ->

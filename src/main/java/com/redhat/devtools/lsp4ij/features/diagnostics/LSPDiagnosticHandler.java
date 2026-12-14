@@ -13,8 +13,9 @@
  *******************************************************************************/
 package com.redhat.devtools.lsp4ij.features.diagnostics;
 
-import com.intellij.openapi.application.ReadAction;
+import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.util.Computable;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.redhat.devtools.lsp4ij.LSPDocumentBase;
 import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
@@ -63,7 +64,7 @@ public class LSPDiagnosticHandler implements Consumer<PublishDiagnosticsParams> 
         // into: the URI is then the one that the diagnostics were published for. A move between the two would give the
         // URI of the file's new place, and the diagnostics that the language server published for its earlier place
         // would go to a document there, as of a language server which may not have the file at its new place
-        FileOfUri fileOfUri = ReadAction.compute(() -> {
+        FileOfUri fileOfUri = ApplicationManager.getApplication().runReadAction((Computable<FileOfUri>) () -> {
             VirtualFile file = FileUriSupport.findFileByUri(params.getUri(), clientFeatures);
             URI fileUri = file != null ? FileUriSupport.getFileUri(file, clientFeatures) : null;
             return fileUri != null ? new FileOfUri(file, fileUri) : null;

@@ -24,14 +24,17 @@ import com.redhat.devtools.lsp4ij.dap.settings.DebugAdapterServerConfigurable;
 import org.jetbrains.annotations.NotNull;
 
 import javax.swing.JComponent;
+import javax.swing.JEditorPane;
 import javax.swing.JRadioButton;
 import javax.swing.JScrollPane;
 import javax.swing.JTabbedPane;
 import javax.swing.JViewport;
 import javax.swing.SwingUtilities;
+import javax.swing.text.BadLocationException;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
+import java.awt.GridBagLayout;
 import java.util.List;
 
 /**
@@ -40,9 +43,10 @@ import java.util.List;
  * scrolls inside the tab, below the tab headers (#2561). As in the tabs of a language server, a tab of fields is in a
  * scroll pane, and the Installer tab, whose JSON editor fills it and scrolls itself, is not, as a scroll pane around a
  * JSON editor breaks its keyboard navigation (#655). The Configuration tab, of fields and of a JSON editor, fills the
- * tab while it is high enough for the fields of the shown debug mode, its JSON editor taking the rest of it, and
- * scrolls otherwise, at its minimum height, so that the JSON editor never grows to the height of its text in the scroll
- * pane.
+ * tab while it is high enough for its fields, its JSON editor taking the rest of it, and scrolls otherwise, at its
+ * minimum height, so that the JSON editor never grows to the height of its text in the scroll pane. Its fields are the
+ * same for both debug modes (#2558): only the comment of the check box which starts the debug adapter is shown for an
+ * attach only.
  */
 public class DebugAdapterSettingsPageScrollTest extends BasePlatformTestCase {
 
@@ -154,10 +158,12 @@ public class DebugAdapterSettingsPageScrollTest extends BasePlatformTestCase {
                 + "high as its text", content.getMinimumSize().height, viewport.getViewSize().height);
     }
 
-    public void testTheConfigurationTabNeedsTheHeightOfTheShownDebugModeOnly() {
+    public void testTheConfigurationTabOfAnAttachNeedsOnlyTheCommentOfTheCheckBoxMore() {
         JComponent page = settingsPage();
         var content = (JComponent) select(mainTabs(page), CONFIGURATION_TAB).getView();
         int launchHeight = content.getMinimumSize().height;
+        Component commentRow = startServerCommentRow(content);
+        assertFalse("a launch has no use for the comment", commentRow.isVisible());
 
         UIUtil.findComponentsOfType(content, JRadioButton.class).stream()
                 .filter(button -> DAPBundle.message("dap.settings.editor.configuration.debug.mode.attach")
@@ -166,10 +172,36 @@ public class DebugAdapterSettingsPageScrollTest extends BasePlatformTestCase {
                 .orElseThrow(() -> new AssertionError("The Configuration tab has the Attach debug mode"))
                 .doClick();
 
-        int attachHeight = content.getMinimumSize().height;
-        assertTrue("The Launch debug mode, which has fewer fields, needs less height, " + launchHeight + ", than the "
-                + "Attach one, " + attachHeight + ", so that the tab doesn't scroll for fields which it doesn't show",
-                launchHeight < attachHeight);
+        // One form, whose fields of an attach are disabled for a launch, rather than hidden (#2558): only the comment
+        // of the check box, which says what an attach does, takes its own height
+        assertTrue(commentRow.isVisible());
+        assertEquals(launchHeight + commentRow.getMinimumSize().height, content.getMinimumSize().height);
+    }
+
+    /**
+     * Returns the row of the form of the Configuration tab which has the comment of the check box which starts the
+     * debug adapter, found by its text.
+     */
+    private static @NotNull Component startServerCommentRow(@NotNull JComponent configurationTab) {
+        String text = DAPBundle.message("dap.settings.editor.configuration.attach.startServer.comment");
+        Component comment = UIUtil.findComponentsOfType(configurationTab, JEditorPane.class).stream()
+                .filter(pane -> text.equals(textOf(pane).replaceAll("\\s+", " ").trim()))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("No comment " + text));
+        // The row which is aligned with the text of the check box, in the form
+        Component row = comment;
+        while (!(row.getParent().getLayout() instanceof GridBagLayout)) {
+            row = row.getParent();
+        }
+        return row;
+    }
+
+    private static @NotNull String textOf(@NotNull JEditorPane pane) {
+        try {
+            return pane.getDocument().getText(0, pane.getDocument().getLength());
+        } catch (BadLocationException e) {
+            throw new AssertionError(e);
+        }
     }
 
     /**
@@ -207,14 +239,13 @@ public class DebugAdapterSettingsPageScrollTest extends BasePlatformTestCase {
     }
 
     /**
-     * Returns the JSON editor of the DAP parameters of the shown debug mode of the Configuration tab.
+     * Returns the JSON editor of the DAP parameters of the Configuration tab.
      */
     private static @NotNull EditorTextField shownJsonEditor(@NotNull JComponent configurationTab) {
         List<EditorTextField> editors = UIUtil.findComponentsOfType(configurationTab, EditorTextField.class).stream()
                 .filter(DebugAdapterSettingsPageScrollTest::isShown)
                 .toList();
-        assertEquals("The Configuration tab shows the JSON editor of the DAP parameters of its debug mode",
-                1, editors.size());
+        assertEquals("The Configuration tab shows one JSON editor of the DAP parameters", 1, editors.size());
         return editors.getFirst();
     }
 
@@ -246,8 +277,7 @@ public class DebugAdapterSettingsPageScrollTest extends BasePlatformTestCase {
     }
 
     /**
-     * Returns whether the component and all its parents are visible, as the JSON editor of the card of the selected
-     * debug mode is, and not the one of the other card.
+     * Returns whether the component and all its parents are visible.
      */
     private static boolean isShown(@NotNull Component component) {
         for (Component c = component; c != null; c = c.getParent()) {

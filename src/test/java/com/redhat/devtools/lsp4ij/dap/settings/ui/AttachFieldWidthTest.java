@@ -29,9 +29,10 @@ import java.util.List;
 
 /**
  * The address and the port of an attach show a reference whole, as {@code ${connect.port}}, the longest one of the
- * templates of LSP4IJ, written in braces: in a run configuration, where they have a width of their own, and show the
- * values of the debug adapter while they are empty, and in the settings of a debug adapter, where each one is as wide as
- * its text. The port of a run configuration was too narrow for the {@code $connect.port} of Python - Debugpy (#2556).
+ * templates of LSP4IJ, written in braces: in a run configuration, where they show the values of the debug adapter while
+ * they are empty, and in the settings of a debug adapter. Both have a width of their own, on the line under Attach,
+ * which doesn't change as they are typed (#2558). The port of a run configuration was too narrow for the
+ * {@code $connect.port} of Python - Debugpy (#2556).
  */
 public class AttachFieldWidthTest extends BasePlatformTestCase {
 
@@ -85,6 +86,19 @@ public class AttachFieldWidthTest extends BasePlatformTestCase {
         var fields = runConfigurationFields();
 
         assertTrue(fields.get(1).getPreferredSize().width <= fields.get(0).getPreferredSize().width);
+    }
+
+    public void testAnEmptyFieldOfTheSettingsIsAsWideAsOneWithAReference() {
+        var builder = FormBuilder.createFormBuilder();
+        var panel = new DebugAdapterServerPanel(builder, null, DebugAdapterServerPanel.EditionMode.NEW_USER_DEFINED,
+                getProject());
+        var fields = attachFields(builder.getPanel());
+        int emptyWidth = fields.get(0).getPreferredSize().width;
+
+        panel.setAttachAddress(ADDRESS);
+
+        // So that the port, on the line of the address, doesn't move as the address is typed
+        assertEquals(emptyWidth, fields.get(0).getPreferredSize().width);
     }
 
     public void testTheFieldsOfTheSettingsShowTheReferencesWhole() {

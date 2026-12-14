@@ -33,6 +33,7 @@ import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.settings.UIConfiguration;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate;
+import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateBase;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateManager;
 import com.redhat.devtools.lsp4ij.server.definition.launching.TransportSupport;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
@@ -63,6 +64,9 @@ public class NewLanguageServerDialog extends DialogWrapper {
 
     private LanguageServerPanel languageServerPanel;
     private LanguageServerTemplate currentTemplate = null;
+    // The values of the loaded template, as they were before the user changed anything in the dialog, which a server
+    // created from it stores for a later update from the template (#2604)
+    private @Nullable LanguageServerTemplateBase templateBase;
     // what LSP4IJ couldn't use in the loaded template
     private List<String> templateProblems = List.of();
     // Opens the instructions of the template, its README.md: one instance, which DialogWrapper finds again
@@ -357,6 +361,7 @@ public class NewLanguageServerDialog extends DialogWrapper {
             return false;
         }
         this.currentTemplate = template;
+        templateBase = template != LanguageServerTemplate.NEW_TEMPLATE ? LanguageServerTemplateBase.of(template) : null;
         // Update name
         var serverName = this.languageServerPanel.getServerName();
         serverName.setText(template.getName() != null ? template.getName() : "");
@@ -503,6 +508,9 @@ public class NewLanguageServerDialog extends DialogWrapper {
         definition.setInputs(this.languageServerPanel.getInputs());
         definition.setInputValues(this.languageServerPanel.getInputValues());
         this.createdDefinition = definition;
+        // The values of the template, as it had them when it was loaded, whatever the user changed in the dialog: a
+        // later update from the template merges what the template changed since with what the user changed (#2604)
+        definition.setTemplateBase(templateId != null ? templateBase : null);
         LanguageServersRegistry.getInstance().addServerDefinition(project, definition, mappingSettings);
     }
 

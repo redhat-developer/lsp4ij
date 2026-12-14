@@ -23,7 +23,9 @@ import com.intellij.openapi.application.PathManager;
 import com.intellij.openapi.editor.colors.EditorColorsManager;
 import com.intellij.openapi.editor.colors.EditorColorsScheme;
 import com.intellij.openapi.editor.colors.impl.EditorColorsSchemeImpl;
+import com.intellij.openapi.ui.MasterDetailsComponent;
 import com.intellij.openapi.ui.Painter;
+import com.intellij.openapi.ui.Splitter;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.DummyIcon;
 import com.intellij.openapi.util.IconLoader;
@@ -38,19 +40,29 @@ import com.intellij.ui.HyperlinkLabel;
 import com.intellij.ui.IconManager;
 import com.intellij.ui.components.JBTabbedPane;
 import com.intellij.ui.icons.CoreIconManager;
+import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.JBUI;
+import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager;
 import com.redhat.devtools.lsp4ij.dap.DebugMode;
 import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptorFactory;
 import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplate;
+import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplateBase;
 import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplateManager;
 import com.redhat.devtools.lsp4ij.dap.settings.DebugAdapterServerConfigurable;
+import com.redhat.devtools.lsp4ij.dap.settings.DebugAdapterServerListConfigurable;
+import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate;
+import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateBase;
+import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateManager;
 import com.redhat.devtools.lsp4ij.server.definition.ServerMapping;
+import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
+import com.redhat.devtools.lsp4ij.settings.LanguageServerListConfigurable;
 import com.redhat.devtools.lsp4ij.settings.ServerTrace;
 import com.redhat.devtools.lsp4ij.settings.ui.CommandLineWidget;
 import com.redhat.devtools.lsp4ij.settings.ui.JsonTextField;
+import com.redhat.devtools.lsp4ij.settings.ui.ServerMappingsPanel;
 import kotlinx.coroutines.CoroutineScope;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -105,7 +117,8 @@ import java.util.stream.Stream;
 /**
  * Renders the screenshots of the DAP documentation which show the editor of a DAP run configuration and the Debug
  * Adapter Protocol settings page, with the debug adapters of the templates of LSP4IJ, so that they can be made again
- * whenever these change (docs/dap/DeveloperGuide.md#screenshots-of-the-documentation).
+ * whenever these change (docs/dap/DeveloperGuide.md#screenshots-of-the-documentation), and the screenshot of the user
+ * guide of LSP4IJ which shows the Language Servers settings page with a language server of a template.
  * <p>
  * With the environment variable {@value #IMAGES_DIRECTORY_VARIABLE} set to the images directory of the DAP
  * documentation, {@code docs/dap/images}, it renders them as the IDE shows them with the New UI and its Dark theme, at
@@ -122,6 +135,9 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
     // The width of the page of a run configuration, and of the settings page, as the dialogs of the IDE show them
     private static final int RUN_CONFIGURATION_WIDTH = 760;
     private static final int SETTINGS_WIDTH = 760;
+    // The size of a settings page with its list of servers, the part of the Settings dialog at the right of its tree
+    private static final int SETTINGS_LIST_WIDTH = 960;
+    private static final int SETTINGS_LIST_HEIGHT = 580;
     // The home directory of the examples of the documentation
     private static final String HOME = "/home/user";
     // The rectangles of the screenshots which the documentation has
@@ -144,16 +160,18 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
         }
     }
 
-    // What a screenshot undoes once it is made, the last first: the window, the editor, and the debug adapters
+    // What a screenshot undoes once it is made, the last first: the window, the editor, and the servers
     private final Deque<Runnable> cleanups = new ArrayDeque<>();
 
     @Override
     protected void setUp() throws Exception {
         super.setUp();
         // The templates are read from the jar of LSP4IJ in the test sandbox, outside the roots that a test may read
-        String templates = PathManager.getResourceRoot(DAPTemplateManager.class, "/templates/dap");
-        assertNotNull(templates);
-        VfsRootAccess.allowRootAccess(getTestRootDisposable(), templates);
+        for (String folder : List.of("/templates/dap", "/templates/lsp")) {
+            String templates = PathManager.getResourceRoot(DAPTemplateManager.class, folder);
+            assertNotNull(templates);
+            VfsRootAccess.allowRootAccess(getTestRootDisposable(), templates);
+        }
     }
 
     public void testScreenshots() throws Exception {
@@ -167,7 +185,8 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
         try (var ignored = DocumentationTheme.install()) {
             for (Shot shot : shots()) {
                 BufferedImage image = render(shot);
-                Path file = imagesDirectory.resolve(shot.path());
+                // A screenshot of the user guide of LSP4IJ is in its images directory, next to the DAP guides
+                Path file = imagesDirectory.resolve(shot.path()).normalize();
                 Files.createDirectories(file.getParent());
                 ImageIO.write(image, "png", file.toFile());
             }
@@ -187,7 +206,7 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
         shots.add(runConfiguration("DAP_run_configuration_own_parameters.png", "Debug JS", "vscode-js-debug")
                 .with(c -> {
                     c.setFile(PROJECT + "/test.js");
-                    c.setLaunchConfiguration("""
+                    c.setDapParameters("""
                             {
                               "type": "pwa-node",
                               "name": "Launch JavaScript file",
@@ -211,10 +230,12 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
                 })
                 .callout(ui -> ui.union(ui.textStartingWith("This run configuration has its own"),
                         ui.link("Move them to a debug adapter of the settings"))));
+        shots.add(debugAdapters("DAP_settings.png", "vscode-js-debug", "Server",
+                "go-delve", "julia-debugadapter", "swift-lldb"));
         shots.add(settings("DAP_settings_server.png", "vscode-js-debug", "Server"));
         shots.add(settings("DAP_settings_mappings.png", "vscode-js-debug", "Mappings").height(420));
-        // As high as the JSON editor's text, which takes the rest of the tab
-        shots.add(settings("DAP_settings_configuration.png", "vscode-js-debug", "Configuration").height(468));
+        // As high as the JSON editor's text, which takes the rest of the tab, below the fields of both debug modes
+        shots.add(settings("DAP_settings_configuration.png", "vscode-js-debug", "Configuration").height(571));
         shots.add(settings("DAP_settings_installer.png", "vscode-js-debug", "Installer").height(560));
 
         // Developer guide
@@ -270,7 +291,7 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
                 .with(c -> {
                     c.setFile(PROJECT + "/hello.rb");
                     c.setDebugMode(DebugMode.ATTACH);
-                    c.setAttachConfiguration("""
+                    c.setDapParameters("""
                             {
                               "type": "rdbg",
                               "name": "Attach with rdbg",
@@ -292,9 +313,9 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
         shots.add(runConfiguration("vscode-js-debug/run_configuration_ts.png", "Debug TS", "vscode-js-debug")
                 .with(c -> {
                     c.setFile(PROJECT + "/test.ts");
-                    c.setLaunchConfigurationId(idOf(c, "Launch TypeScript file"));
+                    c.setDebugConfigurationId(idOf(c, "Launch TypeScript file"));
                 })
-                .callout(ui -> ui.labelled("Use the launch configuration:"))
+                .callout(ui -> ui.labelled("Debug configuration:"))
                 .callout(ui -> ui.labelled("File:")));
 
         // Docker: Dockerfile Build Debugging
@@ -306,7 +327,7 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
                 "buildx-dockerfile")
                 .with(c -> {
                     c.setFile(PROJECT + "/Dockerfile");
-                    c.setLaunchConfiguration("""
+                    c.setDapParameters("""
                             {
                               "request": "launch",
                               "dockerfile": "${file}",
@@ -316,6 +337,10 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
                             }""");
                 })
                 .callout(ui -> ui.json()));
+
+        // The user guide of LSP4IJ, in docs/images: the Mappings tab of a language server of a template
+        shots.add(languageServers("../../images/LanguageServerPreferencesMappings.png", "gopls", "Mappings",
+                "rust-analyzer", "typescript-language-server"));
         return shots;
     }
 
@@ -345,16 +370,13 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
                     c.setServerTrace(ServerTrace.verbose);
                 })
                 .callout(ui -> ui.union(ui.label("Trace:"), ui.labelled("Trace:"))));
-        if (!page.equals("ruby-rdbg")) {
-            // Ruby Debug has no command: you start rdbg yourself
-            Shot server = settings(page + "/server_tab.png", template, "Server").callout(Ui::commandLine);
-            DAPTemplate dapTemplate = DAPTemplateManager.getInstance().findTemplateById(template);
-            assertNotNull("The " + template + " template is bundled", dapTemplate);
-            if (dapTemplate.getDebugServerReadyPattern() != null && !dapTemplate.getDebugServerReadyPattern().isBlank()) {
-                server.callout(Ui::logPattern);
-            }
-            shots.add(server);
+        Shot server = settings(page + "/server_tab.png", template, "Server").callout(Ui::commandLine);
+        DAPTemplate dapTemplate = DAPTemplateManager.getInstance().findTemplateById(template);
+        assertNotNull("The " + template + " template is bundled", dapTemplate);
+        if (dapTemplate.getDebugServerReadyPattern() != null && !dapTemplate.getDebugServerReadyPattern().isBlank()) {
+            server.callout(Ui::logPattern);
         }
+        shots.add(server);
         shots.add(settings(page + "/" + mappings, template, "Mappings").height(420));
     }
 
@@ -373,9 +395,32 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
         return new Shot(path, Kind.SETTINGS, template, null, tab);
     }
 
+    /**
+     * Returns a screenshot of the Debug Adapter Protocol settings page, with the list of the debug adapters of the given
+     * templates, which shows the given tab of the page of the debug adapter of the first one.
+     */
+    private static @NotNull Shot debugAdapters(@NotNull String path, @NotNull String template, @NotNull String tab,
+                                               @NotNull String... others) {
+        return new Shot(path, Kind.DEBUG_ADAPTERS, template, null, tab).others(others);
+    }
+
+    /**
+     * Returns a screenshot of the Language Servers settings page, with the list of the language servers of the given
+     * templates, which shows the given tab of the page of the language server of the first one.
+     */
+    private static @NotNull Shot languageServers(@NotNull String path, @NotNull String template, @NotNull String tab,
+                                                 @NotNull String... others) {
+        return new Shot(path, Kind.LANGUAGE_SERVERS, template, null, tab).others(others);
+    }
+
     // Rendering
 
-    private enum Kind {RUN_CONFIGURATION, SETTINGS}
+    /**
+     * What a screenshot shows: the editor of a run configuration, the page of a debug adapter in the settings, or the
+     * Debug Adapter Protocol or Language Servers settings page, with its list of servers, as the Settings dialog shows
+     * it at the right of its tree.
+     */
+    private enum Kind {RUN_CONFIGURATION, SETTINGS, DEBUG_ADAPTERS, LANGUAGE_SERVERS}
 
     /**
      * A screenshot: the run configuration or the settings page which it shows, what it crops, and what its rectangles
@@ -391,6 +436,8 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
         private final @Nullable String name;
         // The tab of the settings page
         private final @Nullable String tab;
+        // The templates of the other servers of the list of a settings page
+        private List<String> others = List.of();
         private final List<Function<Ui, Rectangle>> callouts = new ArrayList<>();
         // The height of the settings page, for a tab whose content fills it, and otherwise none
         private int height = -1;
@@ -421,6 +468,11 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
 
         Shot shared() {
             this.shared = true;
+            return this;
+        }
+
+        Shot others(@NotNull String... templates) {
+            this.others = List.of(templates);
             return this;
         }
 
@@ -466,16 +518,23 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
 
     private @NotNull BufferedImage render(@NotNull Shot shot) throws Exception {
         try {
-            Picture picture = shot.kind == Kind.RUN_CONFIGURATION ? showRunConfiguration(shot) : showSettings(shot);
-            return paint(picture);
+            return paint(picture(shot));
         } finally {
             cleanUp();
         }
     }
 
+    private @NotNull Picture picture(@NotNull Shot shot) throws Exception {
+        return switch (shot.kind) {
+            case RUN_CONFIGURATION -> showRunConfiguration(shot);
+            case SETTINGS -> showSettings(shot);
+            case DEBUG_ADAPTERS, LANGUAGE_SERVERS -> showSettingsList(shot);
+        };
+    }
+
     private void checkRenders(@NotNull Shot shot) throws Exception {
         try {
-            Picture picture = shot.kind == Kind.RUN_CONFIGURATION ? showRunConfiguration(shot) : showSettings(shot);
+            Picture picture = picture(shot);
             BufferedImage image = paint(picture);
             assertTrue(shot.path() + ": painted", countColors(image) > 8);
             if (shot.kind == Kind.RUN_CONFIGURATION) {
@@ -510,14 +569,17 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
         if (debugAdapter != null) {
             // As choosing it in the editor, or creating a run configuration from a file, does
             configuration.setServerId(debugAdapter.getId());
-            configuration.setLaunchConfigurationId(firstId(debugAdapter, DebugMode.LAUNCH));
-            configuration.setAttachConfigurationId(firstId(debugAdapter, DebugMode.ATTACH));
             configuration.setAttachStartServer(debugAdapter instanceof UserDefinedDebugAdapterServerDefinition userDefined
                     && userDefined.isAttachStartServer());
             // ${workspaceFolder} is the working directory, rather than the directory of the project of the tests
             configuration.setWorkingDirectory(PROJECT);
         }
         shot.setup.accept(configuration);
+        if (debugAdapter != null && configuration.getDebugConfigurationId().isEmpty()) {
+            // The first debug configuration of the debug mode which the screenshot shows, as choosing the debug adapter
+            // refers to it, the one of its debug mode only (#2559)
+            configuration.setDebugConfigurationId(firstId(debugAdapter, configuration.getDebugMode()));
+        }
         if (shot.shared) {
             // Stored in a shared file, as a run configuration of 0.30 which the migration leaves as it is
             settings.storeInDotIdeaFolder();
@@ -557,7 +619,62 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
         configurable.reset();
         JPanel root = show(component, SETTINGS_WIDTH, shot.height > 0 ? shot.height : 1000);
         Ui ui = new Ui(root);
-        String tab = Objects.requireNonNull(shot.tab);
+        JBTabbedPane tabs = selectTab(ui, Objects.requireNonNull(shot.tab));
+        var crop = new Rectangle(0, 0, root.getWidth(), root.getHeight());
+        if (shot.height <= 0) {
+            // Down to the last field of the tab, rather than down to the height of the highest tab
+            crop.height = ui.contentBottom(Objects.requireNonNull((JComponent) tabs.getSelectedComponent())) + MARGIN;
+        }
+        return new Picture(root, crop, shot.callouts.stream().map(callout -> callout.apply(ui)).toList(), ui);
+    }
+
+    /**
+     * Shows the Debug Adapter Protocol or the Language Servers settings page, with the servers of the templates of the
+     * screenshot in its list, and the page of the first one, created from its template, so that it has Compare with
+     * template (#2604).
+     */
+    private @NotNull Picture showSettingsList(@NotNull Shot shot) {
+        String template = Objects.requireNonNull(shot.template);
+        MasterDetailsComponent configurable;
+        if (shot.kind == Kind.DEBUG_ADAPTERS) {
+            String selected = createDebugAdapter(template).getId();
+            shot.others.forEach(this::createDebugAdapter);
+            var debugAdapters = new DebugAdapterServerListConfigurable(getProject());
+            debugAdapters.setDisplayNodeId(selected);
+            configurable = debugAdapters;
+        } else {
+            String selected = createLanguageServer(template).getDisplayName();
+            shot.others.forEach(this::createLanguageServer);
+            var languageServers = new LanguageServerListConfigurable(getProject());
+            languageServers.setDisplayNodeName(selected);
+            configurable = languageServers;
+        }
+        cleanups.push(configurable::disposeUIResources);
+        JComponent component = configurable.createComponent();
+        configurable.reset();
+        // The list selects the server once the events which its reset queued run
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        JPanel root = show(component, SETTINGS_LIST_WIDTH, SETTINGS_LIST_HEIGHT);
+        Ui ui = new Ui(root);
+        // The list as wide as the names of its servers, as the user can make it
+        Splitter splitter = configurable.getSplitter();
+        int listWidth = splitter.getFirstComponent().getPreferredSize().width + MARGIN;
+        splitter.setProportion(Math.max(splitter.getProportion(), (float) listWidth / splitter.getWidth()));
+        selectTab(ui, Objects.requireNonNull(shot.tab));
+        // The page sets the preview of its command once it is shown
+        hideLocalDirectories(root);
+        // The page of the server of the template is shown
+        ui.button("Compare with template");
+        var crop = new Rectangle(0, 0, root.getWidth(), root.getHeight());
+        return new Picture(root, crop, shot.callouts.stream().map(callout -> callout.apply(ui)).toList(), ui);
+    }
+
+    /**
+     * Selects the tab of the given title of the page of a server, and, for its Mappings tab, the file name patterns.
+     *
+     * @return the tabs of the page.
+     */
+    private static @NotNull JBTabbedPane selectTab(@NotNull Ui ui, @NotNull String tab) {
         JBTabbedPane tabs = ui.find(JBTabbedPane.class, pane -> pane.indexOfTab(tab) >= 0);
         tabs.setSelectedIndex(tabs.indexOfTab(tab));
         if (tab.equals("Mappings")) {
@@ -565,15 +682,15 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
             JBTabbedPane mappings = ui.find(JBTabbedPane.class, pane -> fileNamePatternsTab(pane) >= 0);
             mappings.setSelectedIndex(fileNamePatternsTab(mappings));
         }
-        layOut(root);
-        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
-        layOut(root);
-        var crop = new Rectangle(0, 0, root.getWidth(), root.getHeight());
-        if (shot.height <= 0) {
-            // Down to the last field of the tab, rather than down to the height of the highest tab
-            crop.height = ui.contentBottom(Objects.requireNonNull((JComponent) tabs.getSelectedComponent())) + MARGIN;
+        layOut(ui.root());
+        if (tab.equals("Server")) {
+            // The log pattern from its start, which the guides then give in full: its text leaves the caret at its
+            // end, which a pattern longer than the field, as the one of Ruby Debug, shows instead
+            ui.logPatternField().setCaretPosition(0);
         }
-        return new Picture(root, crop, shot.callouts.stream().map(callout -> callout.apply(ui)).toList(), ui);
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        layOut(ui.root());
+        return tabs;
     }
 
     private static int fileNamePatternsTab(@NotNull JBTabbedPane pane) {
@@ -589,16 +706,7 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
      * height for a negative height.
      */
     private @NotNull JPanel show(@NotNull JComponent component, int width, int height) {
-        // The previews of the commands expand $USER_HOME$ and $PROJECT_DIR$ to the directories of the one who makes the
-        // screenshots, and of the project of the tests, which may be in it
-        var directories = List.of(Map.entry(Objects.requireNonNull(getProject().getBasePath()), PROJECT),
-                Map.entry(System.getProperty("user.home"), HOME));
-        Ui.descendants(component)
-                .filter(JLabel.class::isInstance)
-                .map(JLabel.class::cast)
-                .filter(label -> label.getText() != null)
-                .forEach(label -> directories.forEach(directory ->
-                        label.setText(label.getText().replace(directory.getKey(), directory.getValue()))));
+        hideLocalDirectories(component);
         JPanel root = new JPanel(new BorderLayout());
         root.setBorder(JBUI.Borders.empty(MARGIN));
         root.add(component, BorderLayout.CENTER);
@@ -622,6 +730,22 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
         layOut(window);
         return root;
+    }
+
+    /**
+     * Shows the examples of the documentation instead of the directories of the one who makes the screenshots, and of
+     * the project of the tests, which may be in it, in the previews of the commands, which expand $USER_HOME$ and
+     * $PROJECT_DIR$.
+     */
+    private void hideLocalDirectories(@NotNull JComponent component) {
+        var directories = List.of(Map.entry(Objects.requireNonNull(getProject().getBasePath()), PROJECT),
+                Map.entry(System.getProperty("user.home"), HOME));
+        Ui.descendants(component)
+                .filter(JLabel.class::isInstance)
+                .map(JLabel.class::cast)
+                .filter(label -> label.getText() != null)
+                .forEach(label -> directories.forEach(directory ->
+                        label.setText(label.getText().replace(directory.getKey(), directory.getValue()))));
     }
 
     /**
@@ -721,9 +845,41 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
         debugAdapter.setAttachPort(Objects.requireNonNullElse(template.getAttachPort(), ""));
         debugAdapter.setAttachStartServer(template.isAttachStartServer());
         debugAdapter.setInstallerConfiguration(template.getInstallerConfiguration());
+        // Its template, which the page of the settings compares it with (#2604)
+        debugAdapter.setTemplateId(templateId);
+        debugAdapter.setTemplateBase(DAPTemplateBase.of(template));
         DebugAdapterManager.getInstance().addDebugAdapterServerWithoutNotification(debugAdapter);
         cleanups.push(() -> DebugAdapterManager.getInstance().removeDebugAdapterServer(debugAdapter));
         return debugAdapter;
+    }
+
+    /**
+     * Creates the language server of the given template in the settings, as the New Language Server dialog does.
+     */
+    private @NotNull UserDefinedLanguageServerDefinition createLanguageServer(@NotNull String templateId) {
+        LanguageServerTemplate template = LanguageServerTemplateManager.getInstance().findTemplateById(templateId);
+        assertNotNull("The " + templateId + " template is bundled", template);
+        // The mappings as the dialog takes them from the template
+        var mappings = new ServerMappingsPanel(FormBuilder.createFormBuilder(), true);
+        mappings.refreshMappings(template);
+        var envData = template.getEnvData();
+        // A fixed id, as for a debug adapter
+        String id = UUID.nameUUIDFromBytes(templateId.getBytes(StandardCharsets.UTF_8)).toString();
+        var languageServer = new UserDefinedLanguageServerDefinition(id, templateId, template.getName(),
+                template.getUrl(), "", Objects.requireNonNullElse(template.getProgramArgs(), ""),
+                template.getWorkingDir(), envData != null ? envData.getEnvs() : Map.of(),
+                envData == null || envData.isPassParentEnvs(), template.getConfiguration(),
+                template.isExpandConfiguration(), template.getConfigurationSchema(),
+                template.getInitializationOptions(), template.getExperimental(), template.getClientConfiguration(),
+                template.getInstallerConfiguration(),
+                Objects.requireNonNullElse(template.getWorkspaceFolderConfiguration(), ""));
+        languageServer.setTransport(template.getTransport());
+        languageServer.setInputs(template.getInputs());
+        languageServer.setTemplateBase(LanguageServerTemplateBase.of(template));
+        var registry = LanguageServersRegistry.getInstance();
+        registry.addServerDefinition(getProject(), languageServer, mappings.getAllMappings());
+        cleanups.push(() -> registry.removeServerDefinition(getProject(), languageServer));
+        return languageServer;
     }
 
     /**
@@ -898,6 +1054,14 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
         @NotNull Rectangle logPattern() {
             Rectangle radioButton = button("Log pattern before proceeding:");
             return union(radioButton, next(radioButton));
+        }
+
+        /**
+         * Returns the field of the log pattern which the client waits for, on the settings page of a debug adapter.
+         */
+        @NotNull JTextField logPatternField() {
+            Rectangle field = next(button("Log pattern before proceeding:"));
+            return find(JTextField.class, textField -> bounds(textField).equals(field));
         }
 
         /**

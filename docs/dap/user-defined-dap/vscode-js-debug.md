@@ -207,8 +207,8 @@ Execute `tsc` command to generate source maps in the `out` folder:
 
 ### Configure the TypeScript file to run/debug
 
-In the run configuration, select the `Launch TypeScript file` configuration in `Use the launch configuration:`, and the
-path to the `test.ts` file in `File`:
+In the run configuration, select the `Launch TypeScript file` configuration in `Debug configuration:`, and the path to
+the `test.ts` file in `File`:
 
 ![Select TypeScript Launch](../images/vscode-js-debug/run_configuration_ts.png)
 

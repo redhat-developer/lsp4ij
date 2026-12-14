@@ -123,6 +123,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -479,9 +480,21 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
                 List.of(com.redhat.devtools.lsp4ij.templates.ServerMappingSettings
                         .createFileNamePatternsMappingSettings(List.of("*.longascii2"), null)));
         var longUnicode = addUserDefined(longUnicodeName, "long-unicode --stdio", null);
+        var windowsUnsafeChars = addUserDefined("C/C++: clangd", "clangd --stdio", null);
+        var reservedCon = addUserDefined("CON", "con-ls --stdio", null);
+        var reservedNulExt = addUserDefined("NUL.txt", "nul-ls --stdio", null);
+        var reservedCom1 = addUserDefined("com1", "com1-ls --stdio", null);
+        var trailingDotsSpaces = addUserDefined("dots-and-spaces . . ", "dots-ls --stdio", null);
+        var sanitizedDup1 = addUserDefined("A:B", "ab1 --stdio", null);
+        var sanitizedDup2 = addUserDefined("A*B", "ab2 --stdio", null);
+        String longCollisionPrefix = "TruncPrefix_".repeat(17); // 204 bytes -> collides after 200-byte truncation
+        var truncDup1 = addUserDefined(longCollisionPrefix + "_one", "trunc1 --stdio", null);
+        var truncDup2 = addUserDefined(longCollisionPrefix + "_two", "trunc2 --stdio", null);
 
         List<LanguageServerDefinition> exportDefs = List.of(
-                case1, case2, case3, unicode1, unicode2, longAscii1, longAscii2, longUnicode);
+                case1, case2, case3, unicode1, unicode2, longAscii1, longAscii2, longUnicode,
+                windowsUnsafeChars, reservedCon, reservedNulExt, reservedCom1, trailingDotsSpaces,
+                sanitizedDup1, sanitizedDup2, truncDup1, truncDup2);
         configurable.reset();
         configurable.setServerDefinitionsSupplier(() -> exportDefs);
 
@@ -548,6 +561,13 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
                 assertTrue(entryNames.contains("JAVA LS (3)/template.json"));
                 assertTrue(entryNames.contains("Café 🚀 - v1!/template.json"));
                 assertTrue(entryNames.contains("CAFÉ 🚀 - v1! (2)/template.json"));
+                assertTrue(entryNames.contains("C_C++_ clangd/template.json"));
+                assertTrue(entryNames.contains("_CON/template.json"));
+                assertTrue(entryNames.contains("_NUL.txt/template.json"));
+                assertTrue(entryNames.contains("_com1/template.json"));
+                assertTrue(entryNames.contains("dots-and-spaces/template.json"));
+                assertTrue(entryNames.contains("A_B/template.json"));
+                assertTrue(entryNames.contains("A_B (2)/template.json"));
 
                 // Verify full original display names are preserved inside template.json
                 List<String> templateJsonNames = entryNames.stream()
@@ -629,6 +649,15 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
             assertTrue(reimportedNames.contains("Java LS"));
             assertTrue(reimportedNames.contains("java ls"));
             assertTrue(reimportedNames.contains("JAVA LS"));
+            assertTrue(reimportedNames.contains("C/C++: clangd"));
+            assertTrue(reimportedNames.contains("CON"));
+            assertTrue(reimportedNames.contains("NUL.txt"));
+            assertTrue(reimportedNames.contains("com1"));
+            assertTrue(reimportedNames.contains("dots-and-spaces . . "));
+            assertTrue(reimportedNames.contains("A:B"));
+            assertTrue(reimportedNames.contains("A*B"));
+            assertTrue(reimportedNames.contains(longCollisionPrefix + "_one"));
+            assertTrue(reimportedNames.contains(longCollisionPrefix + "_two"));
 
             // Import an extracted long-name template through the existing Settings import path
             assertNotNull(longAsciiExtractedDir);
@@ -1914,6 +1943,62 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
         assertFalse(configurable.isModified());
     }
 
+    public void testApplyCommitRaceWithConcurrentInstallerUpdate() throws Exception {
+        var def = addUserDefined("Apply Commit Race Server", "initial-cmd --port ${port}", null);
+        def.setTransport(new UserDefinedTransport(UserDefinedTransport.Mode.START_AND_ACCEPT, null, 0));
+        var initialSettings = UserDefinedLanguageServerSettings.getInstance().getUserDefinedLanguageServerSettings(def.getId());
+        assertNotNull(initialSettings);
+        initialSettings.setTransport(def.getTransport());
+        configurable.reset();
+        configurable.selectNodeAndInitializeDetails(def);
+        var node = MasterDetailsComponent.findNodeByObject(
+                (MasterDetailsComponent.MyNode) configurable.getTree().getModel().getRoot(), def);
+        assertNotNull(node);
+        var lsConfigurable = (LanguageServerConfigurable) node.getConfigurable();
+        lsConfigurable.createOptionsPanel();
+        lsConfigurable.reset();
+        LanguageServerView view = lsConfigurable.getView();
+        assertNotNull(view);
+
+        // User edits only workingDir
+        view.setWorkingDir("C:/temp/race-workdir");
+        assertTrue(configurable.isModified());
+
+        // Simulate UICommandLineUpdater saving command B + STDIO transport after apply's initial sync
+        // and right before apply() acquires synchronized(def) to commit.
+        var updaterReady = new CountDownLatch(1);
+        var updaterDone = new CountDownLatch(1);
+        view.setBeforeApplyServerDefinitionCommit(() -> {
+            Thread installerThread = new Thread(() -> {
+                updaterReady.countDown();
+                new UICommandLineUpdater(def, getProject()).setCommandLine("race-installed-cmd --stdio");
+                updaterDone.countDown();
+            }, "test-installer-commit-race");
+            installerThread.start();
+            try {
+                assertTrue(updaterReady.await(5, TimeUnit.SECONDS));
+                assertTrue(updaterDone.await(5, TimeUnit.SECONDS));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new RuntimeException(e);
+            }
+        });
+
+        configurable.apply();
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+
+        var settings = UserDefinedLanguageServerSettings.getInstance().getUserDefinedLanguageServerSettings(def.getId());
+        assertNotNull(settings);
+        assertEquals("race-installed-cmd --stdio", def.getCommandLine());
+        assertEquals(UserDefinedTransport.Mode.STDIO, def.getTransport().mode());
+        assertEquals("race-installed-cmd --stdio", settings.getCommandLine());
+        assertEquals(UserDefinedTransport.Mode.STDIO, settings.getTransport().mode());
+        assertEquals("C:/temp/race-workdir", settings.getWorkingDir());
+        assertEquals("race-installed-cmd --stdio", view.getCommandLine());
+        assertEquals(UserDefinedTransport.Mode.STDIO, view.getTransport().mode());
+        assertFalse(configurable.isModified());
+    }
+
     public void testCrossProjectInstallerUpdateSyncsOpenSettingsInAnotherProject() throws Exception {
         Project projectB = com.intellij.openapi.project.ProjectManager.getInstance().getDefaultProject();
         assertNotSame(getProject(), projectB);
@@ -2011,8 +2096,8 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
         assertEquals("val-B", view.getInputValues().get("tool"));
 
         // Command + transport pair: user edits transport only to START_AND_ACCEPT,
-        // installer 1 persists START_AND_ACCEPT + cmd-B, installer 2 persists STDIO + cmd-D -> both user values survive
-        var cleanDef = addUserDefined("Consecutive Pair Server", "pair-A --port ${port}", null);
+        // installer 1 persists START_AND_ACCEPT + pair-B, installer 2 persists STDIO + pair-C -> both user values survive
+        var cleanDef = addUserDefined("Consecutive Pair Server", "pair-A --stdio", null);
         cleanDef.setTransport(new UserDefinedTransport(UserDefinedTransport.Mode.STDIO, null, 0));
         var cleanSettings = UserDefinedLanguageServerSettings.getInstance().getUserDefinedLanguageServerSettings(cleanDef.getId());
         assertNotNull(cleanSettings);
@@ -2030,21 +2115,34 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
         assertNotNull(pairView);
 
         pairView.setTransport(new UserDefinedTransport(UserDefinedTransport.Mode.START_AND_ACCEPT, null, 0));
-        UICommandLineUpdater pairUpdater = new UICommandLineUpdater(cleanDef, getProject());
-        pairUpdater.setCommandLine("pair-B --stdio");
+        var startAndAccept = new UserDefinedTransport(UserDefinedTransport.Mode.START_AND_ACCEPT, null, 0);
+        cleanDef.setCommandLine("pair-B --port ${port}");
+        cleanDef.setTransport(startAndAccept);
+        cleanSettings.setCommandLine("pair-B --port ${port}");
+        cleanSettings.setTransport(startAndAccept);
+        UserDefinedLanguageServerSettings.getInstance().setUserDefinedLanguageServerSettings(cleanDef.getId(), cleanSettings);
+        LanguageServersRegistry.getInstance().handleChangeEvent(
+                new com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinitionListener.LanguageServerChangedEvent(
+                        com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinitionListener.LanguageServerDefinitionEvent.UpdatedBy.INSTALLER,
+                        getProject(),
+                        cleanDef,
+                        false, true, false, false, false, false, false, false, false));
         PlatformTestUtil.waitWithEventsDispatching(
                 "Pair update 1 must keep user transport and original command",
                 () -> !configurable.hasPendingInstallerUpdates(),
                 10);
-        assertEquals("pair-A --port ${port}", pairView.getCommandLine());
+        assertEquals(UserDefinedTransport.Mode.START_AND_ACCEPT, cleanDef.getTransport().mode());
+        assertEquals("pair-A --stdio", pairView.getCommandLine());
         assertEquals(UserDefinedTransport.Mode.START_AND_ACCEPT, pairView.getTransport().mode());
 
+        UICommandLineUpdater pairUpdater = new UICommandLineUpdater(cleanDef, getProject());
         pairUpdater.setCommandLine("pair-C --stdio");
         PlatformTestUtil.waitWithEventsDispatching(
                 "Pair update 2 must still keep user transport and original command",
                 () -> !configurable.hasPendingInstallerUpdates(),
                 10);
-        assertEquals("pair-A --port ${port}", pairView.getCommandLine());
+        assertEquals(UserDefinedTransport.Mode.STDIO, cleanDef.getTransport().mode());
+        assertEquals("pair-A --stdio", pairView.getCommandLine());
         assertEquals(UserDefinedTransport.Mode.START_AND_ACCEPT, pairView.getTransport().mode());
     }
 
@@ -2247,6 +2345,61 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
                 "Expiring displayed notification must dispose its balloon",
                 liveBalloon::isDisposed,
                 10);
+    }
+
+    public void testSettingsFeedbackConcurrentExpiryBeforeAndDuringRegistration() throws Exception {
+        JButton showingAnchor = new JButton("Concurrent Anchor") {
+            @Override
+            public boolean isShowing() {
+                return true;
+            }
+        };
+        showingAnchor.setSize(100, 24);
+        JRootPane rootPane = new JRootPane();
+        rootPane.getContentPane().add(showingAnchor);
+
+        AnAction dummyAction = actionByText(toolbarActions, "action.lsp.console.explorer.reinstall.server.text");
+        DataContext context = dataId -> PlatformDataKeys.CONTEXT_COMPONENT.is(dataId) ? showingAnchor : null;
+        var event = TestActionEvent.createTestEvent(dummyAction, context);
+
+        List<Throwable> errors = new CopyOnWriteArrayList<>();
+        for (int i = 0; i < 20; i++) {
+            Notification notification = new Notification(
+                    LSPNotificationConstants.LSP4IJ_GENERAL_NOTIFICATIONS_ID,
+                    "Concurrent Prompt " + i,
+                    "Message " + i,
+                    NotificationType.ERROR);
+            notification.addAction(NotificationAction.createSimple("Fix", () -> {}));
+
+            // Pre-publication registration runs on installer thread before expire() can happen
+            configurable.prepareSettingsFeedback(notification);
+
+            CountDownLatch startLatch = new CountDownLatch(1);
+            Thread expireThread = new Thread(() -> {
+                try {
+                    startLatch.await();
+                    notification.expire();
+                } catch (Throwable t) {
+                    errors.add(t);
+                }
+            }, "test-concurrent-expire-" + i);
+            expireThread.start();
+
+            startLatch.countDown();
+            configurable.showSettingsFeedback(event, notification);
+            expireThread.join(5000);
+            assertFalse("Expiry thread must finish", expireThread.isAlive());
+            PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+
+            Balloon balloon = configurable.getLastFeedbackBalloon();
+            if (balloon != null) {
+                PlatformTestUtil.waitWithEventsDispatching(
+                        "Expired concurrent notification must dispose its balloon",
+                        balloon::isDisposed,
+                        10);
+            }
+        }
+        assertTrue("No concurrency errors expected: " + errors, errors.isEmpty());
     }
 
     public void testNotificationHistoryPreservedAcrossBalloonCloseAndSettingsDisposal() throws Exception {

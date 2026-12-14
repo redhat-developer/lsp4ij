@@ -19,7 +19,6 @@ import com.intellij.openapi.Disposable;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.SystemInfo;
-import com.intellij.openapi.util.io.FileUtil;
 import com.intellij.openapi.util.io.NioFiles;
 import com.intellij.testFramework.TestApplicationManager;
 import com.redhat.devtools.lsp4ij.installation.CommandLineUpdater;
@@ -455,7 +454,7 @@ public class InstallerTaskRegistryFileExistsTest {
             assertEquals("java -jar \"" + dist + "/camel-lsp-server-1.31.0.jar\"", commands.get(commands.size() - 1),
                     "The check should give the server the jar of the earlier install: " + commands);
         } finally {
-            FileUtil.delete(serverDist);
+            NioFiles.deleteRecursively(serverDist);
         }
     }
 
@@ -566,8 +565,8 @@ public class InstallerTaskRegistryFileExistsTest {
             assertTrue(execute(descriptor, descriptor.getCheck().getOnSuccess(), commands),
                     "The check should find what the download installed");
         } finally {
-            FileUtil.delete(serverDist);
-            FileUtil.delete(downloads);
+            NioFiles.deleteRecursively(serverDist);
+            NioFiles.deleteRecursively(downloads);
         }
     }
 
@@ -674,8 +673,8 @@ public class InstallerTaskRegistryFileExistsTest {
             assertEquals(List.of(templateCommand), commands, "The run should leave the command as it is");
         } finally {
             Disposer.dispose(disposable);
-            FileUtil.delete(serverDist);
-            FileUtil.delete(downloads);
+            NioFiles.deleteRecursively(serverDist);
+            NioFiles.deleteRecursively(downloads);
         }
     }
 
@@ -701,8 +700,8 @@ public class InstallerTaskRegistryFileExistsTest {
             assertTrue(execute(descriptor, descriptor.getCheck(), commands),
                     "The check should find OmniSharp with " + dotnetCommand);
         } finally {
-            FileUtil.delete(serverDist);
-            FileUtil.delete(downloads);
+            NioFiles.deleteRecursively(serverDist);
+            NioFiles.deleteRecursively(downloads);
         }
     }
 
@@ -748,7 +747,7 @@ public class InstallerTaskRegistryFileExistsTest {
             assertEquals(List.of(templateCommand), commands, "The run should leave the command as it is");
         } finally {
             Disposer.dispose(disposable);
-            FileUtil.delete(serverDist);
+            NioFiles.deleteRecursively(serverDist);
         }
     }
 
@@ -773,7 +772,7 @@ public class InstallerTaskRegistryFileExistsTest {
             assertTrue(execute(descriptor, descriptor.getCheck(), commands),
                     "The check should find the Roslyn Language Server with " + dotnetCommand);
         } finally {
-            FileUtil.delete(serverDist);
+            NioFiles.deleteRecursively(serverDist);
         }
     }
 
@@ -909,8 +908,8 @@ public class InstallerTaskRegistryFileExistsTest {
             assertEquals(serverDist.toRealPath(), server.getParent().toRealPath(),
                     "The download should put the server in the folder that the check looks in");
         } finally {
-            FileUtil.delete(serverDist);
-            FileUtil.delete(downloads);
+            NioFiles.deleteRecursively(serverDist);
+            NioFiles.deleteRecursively(downloads);
         }
     }
 
@@ -989,8 +988,8 @@ public class InstallerTaskRegistryFileExistsTest {
                         + commands);
             }
         } finally {
-            FileUtil.delete(serverDist);
-            FileUtil.delete(downloads);
+            NioFiles.deleteRecursively(serverDist);
+            NioFiles.deleteRecursively(downloads);
         }
     }
 

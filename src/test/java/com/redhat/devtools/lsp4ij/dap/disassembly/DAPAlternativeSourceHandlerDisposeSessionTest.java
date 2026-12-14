@@ -68,11 +68,13 @@ public class DAPAlternativeSourceHandlerDisposeSessionTest extends HeavyPlatform
         debug();
         var handler = ((DAPDebugProcess) session.getDebugProcess()).getAlternativeSourceHandler();
         assertNotNull(handler);
+        // Disposed with the handler, as a child of it in the Disposer's tree
+        var disposed = Disposer.newCheckedDisposable(handler);
 
         session.stop();
 
         PlatformTestUtil.waitWithEventsDispatching("the Disposer disposes the alternative source handler, which takes it out of its tree",
-                () -> Disposer.isDisposed(handler), BOUND_SECONDS);
+                disposed::isDisposed, BOUND_SECONDS);
     }
 
     /**
@@ -87,7 +89,7 @@ public class DAPAlternativeSourceHandlerDisposeSessionTest extends HeavyPlatform
         configuration.setDebugMode(DebugMode.ATTACH);
         configuration.setAttachAddress(InetAddress.getLoopbackAddress().getHostAddress());
         configuration.setAttachPort(String.valueOf(server.getPort()));
-        configuration.setAttachConfiguration("{}");
+        configuration.setDapParameters("{}");
         // the debug process connects to the DAP server in the background, as it does outside tests
         PlatformTestUtil.withSystemProperty("intellij.progress.task.ignoreHeadless", "true", () ->
                 ExecutionEnvironmentBuilder.create(getProject(), DefaultDebugExecutor.getDebugExecutorInstance(), configuration)

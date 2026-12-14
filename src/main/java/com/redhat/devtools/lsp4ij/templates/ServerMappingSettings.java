@@ -13,6 +13,11 @@
  *******************************************************************************/
 package com.redhat.devtools.lsp4ij.templates;
 
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonPrimitive;
 import com.intellij.lang.Language;
 import com.intellij.openapi.fileTypes.FileType;
 import com.intellij.openapi.fileTypes.FileTypeManager;
@@ -28,6 +33,7 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 import java.util.stream.Collectors;
@@ -171,6 +177,74 @@ public class ServerMappingSettings {
             }
         }
         return mappings;
+    }
+
+    /**
+     * Returns the given mappings as the {@code languageMappings} and the {@code fileTypeMappings} of a
+     * {@code template.json}, in a form which depends only on what they map, not on how the settings store them: the
+     * base of a server hashes its mappings so, and Compare with template shows the mappings of a server and of its
+     * template so (#2604). A mapping of a file type with patterns, as a template declares one, is written as a mapping
+     * of the file type and one of the patterns, as the settings page of a language server keeps it. The mappings of
+     * each kind are sorted, those of file types before those of patterns, as the tables of the settings pages order
+     * them by kind.
+     *
+     * @param mappings the mappings.
+     * @return the mappings as the JSON of a template.
+     */
+    public static @NotNull String toTemplateJson(@NotNull List<ServerMappingSettings> mappings) {
+        List<JsonObject> languageMappings = new ArrayList<>();
+        List<JsonObject> fileTypeNameMappings = new ArrayList<>();
+        List<JsonObject> fileNamePatternMappings = new ArrayList<>();
+        for (var mapping : mappings) {
+            if (!StringUtils.isEmpty(mapping.language)) {
+                languageMappings.add(toTemplateJson(ServerTemplate.LANGUAGE_JSON_PROPERTY,
+                        new JsonPrimitive(mapping.language), mapping.languageId));
+            } else if (mapping.fileType != null) {
+                if (mapping.fileType.getName() != null) {
+                    JsonObject fileType = new JsonObject();
+                    fileType.addProperty(ServerTemplate.NAME_JSON_PROPERTY, mapping.fileType.getName());
+                    fileTypeNameMappings.add(toTemplateJson(ServerTemplate.FILE_TYPE_JSON_PROPERTY, fileType,
+                            mapping.languageId));
+                }
+                if (mapping.fileType.getPatterns() != null) {
+                    JsonArray patterns = new JsonArray();
+                    mapping.fileType.getPatterns().forEach(patterns::add);
+                    JsonObject fileType = new JsonObject();
+                    fileType.add(ServerTemplate.PATTERNS_JSON_PROPERTY, patterns);
+                    fileNamePatternMappings.add(toTemplateJson(ServerTemplate.FILE_TYPE_JSON_PROPERTY, fileType,
+                            mapping.languageId));
+                }
+            }
+        }
+        JsonObject template = new JsonObject();
+        template.add(ServerTemplate.LANGUAGE_MAPPINGS_JSON_PROPERTY, toSortedArray(languageMappings));
+        JsonArray fileTypeMappings = toSortedArray(fileTypeNameMappings);
+        fileTypeMappings.addAll(toSortedArray(fileNamePatternMappings));
+        template.add(ServerTemplate.FILE_TYPE_MAPPINGS_JSON_PROPERTY, fileTypeMappings);
+        return new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create().toJson(template);
+    }
+
+    private static @NotNull JsonObject toTemplateJson(@NotNull String property,
+                                                      @NotNull JsonElement value,
+                                                      @Nullable String languageId) {
+        JsonObject json = new JsonObject();
+        json.add(property, value);
+        if (languageId != null) {
+            json.addProperty(ServerTemplate.LANGUAGE_ID_JSON_PROPERTY, languageId);
+        }
+        return json;
+    }
+
+    /**
+     * Returns the given mappings in an array, sorted by their JSON, which has the language, the file type or the
+     * patterns first, and the language id after.
+     */
+    private static @NotNull JsonArray toSortedArray(@NotNull List<JsonObject> mappings) {
+        JsonArray array = new JsonArray();
+        mappings.stream()
+                .sorted(Comparator.comparing(JsonObject::toString))
+                .forEach(array::add);
+        return array;
     }
 
     @NotNull

@@ -208,6 +208,7 @@ public abstract class DeclarativeLanguageServerInstaller extends LanguageServerI
         var installationContext = getActiveInstallationContext();
         if (installationContext != null) {
             context.setNotificationListener(installationContext.getNotificationListener());
+            context.setNotificationPreparer(installationContext.getNotificationPreparer());
         }
         return context;
     }

@@ -22,6 +22,7 @@ import com.intellij.util.containers.ContainerUtil;
 import com.intellij.util.xmlb.annotations.Tag;
 import com.intellij.util.xmlb.annotations.XCollection;
 import com.redhat.devtools.lsp4ij.dap.LaunchConfiguration;
+import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplateBase;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import org.eclipse.lsp4j.debug.ExceptionBreakpointsFilter;
 import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
@@ -62,8 +63,15 @@ public class UserDefinedDebugAdapterServerSettings implements PersistentStateCom
     public void loadState(@NotNull MyState state) {
         // The storage of the application expanded the path macros of the settings, as the $USER_HOME$ of a command
         // which an installer gave: the command shows, and exports, as stored (#2384)
-        state.myState.values().forEach(settings ->
-                settings.setCommandLine(CommandUtils.collapsePathMacros(settings.getCommandLine())));
+        state.myState.values().forEach(settings -> {
+            settings.setCommandLine(CommandUtils.collapsePathMacros(settings.getCommandLine()));
+            // And the values of the template which it was created from, which the base keeps as the template has
+            // them (#2604)
+            var templateBase = settings.getTemplateBase();
+            if (templateBase != null) {
+                templateBase.collapsePathMacros();
+            }
+        });
         myState = state;
     }
 
@@ -180,6 +188,11 @@ public class UserDefinedDebugAdapterServerSettings implements PersistentStateCom
         private String installerConfiguration;
 
         private String templateId;
+        private boolean createdByMigration;
+
+        // The values of the template which the debug adapter was created from, and its version, for a later update
+        // from the template (#2604). Null for a debug adapter created without a template, or before LSP4IJ 0.31.0
+        private DAPTemplateBase templateBase;
 
         public String getServerId() {
             return debugAdapterServerId;
@@ -326,6 +339,37 @@ public class UserDefinedDebugAdapterServerSettings implements PersistentStateCom
 
         public void setTemplateId(String templateId) {
             this.templateId = templateId;
+        }
+
+        /**
+         * Returns true if the migration of the DAP run configurations of an earlier LSP4IJ created this debug adapter
+         * (#2556): Debug from a file then chooses it only for a file which no other debug adapter matches (#2610).
+         *
+         * @return true if the migration of the DAP run configurations created this debug adapter.
+         */
+        @ApiStatus.Internal
+        public boolean isCreatedByMigration() {
+            return createdByMigration;
+        }
+
+        @ApiStatus.Internal
+        public void setCreatedByMigration(boolean createdByMigration) {
+            this.createdByMigration = createdByMigration;
+        }
+
+        /**
+         * Returns the values of the template which the debug adapter was created from, as the template had them then,
+         * and the version of the template.
+         *
+         * @return the base of the debug adapter, or null if it was created without a template, or by an LSP4IJ before
+         * 0.31.0, which didn't store it.
+         */
+        public @Nullable DAPTemplateBase getTemplateBase() {
+            return templateBase;
+        }
+
+        public void setTemplateBase(@Nullable DAPTemplateBase templateBase) {
+            this.templateBase = templateBase;
         }
     }
 

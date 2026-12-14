@@ -10,8 +10,10 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.dap.client;
 
+import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -187,6 +189,27 @@ public class LaunchUtilsTest {
                 LaunchUtils.getDapParameters(json, context);
 
         assertEquals("C:\\work\\app.py", result.get("program"));
+    }
+
+    /**
+     * In the command which starts a debug adapter, as the one of the ruby-rdbg template, {@code ${file}} is the path as
+     * it is, which the double quotes keep in one argument, also with a space (#2628).
+     */
+    @Test
+    void testFillFileInCommand_withWindowsPathWithASpace() {
+        String command = LaunchUtils.fillFileInCommand("rdbg --open --port ${port} --stop-at-load \"${file}\"",
+                "C:\\Users\\Jane Doe\\hello.rb");
+
+        assertEquals(List.of("rdbg", "--open", "--port", "${port}", "--stop-at-load", "C:\\Users\\Jane Doe\\hello.rb"),
+                CommandUtils.createCommands(command));
+    }
+
+    @Test
+    void testFillFileInCommand_withoutAFile() {
+        String command = "rdbg --open --port ${port} --stop-at-load \"${file}\"";
+
+        assertEquals(command, LaunchUtils.fillFileInCommand(command, null));
+        assertEquals(command, LaunchUtils.fillFileInCommand(command, ""));
     }
 
 

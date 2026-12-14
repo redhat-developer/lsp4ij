@@ -194,6 +194,7 @@ public abstract class DebugAdapterDescriptor implements DebuggableFile {
             port = getAvailablePort();
             command = command.replace($_PORT, String.valueOf(port));
         }
+        command = fillCommandAfterPort(command);
 
         // Validate the working directory before creating the command line.
         String effectiveWorkingDirectory = null;
@@ -212,6 +213,18 @@ public abstract class DebugAdapterDescriptor implements DebuggableFile {
             commandLine.putUserData(DebugAdapterDescriptor.SERVER_PORT, port);
         }
         return commandLine;
+    }
+
+    /**
+     * Returns the given command, whose {@code ${port}} is replaced already, with what goes in it last, so that a
+     * {@code ${port}} in that, as in the path of a file, stays as it is. The default descriptor puts the file of
+     * {@code ${file}} in it.
+     *
+     * @param command the command which starts the DAP server, with its {@code ${port}} replaced.
+     * @return the command, here as it is.
+     */
+    protected @NotNull String fillCommandAfterPort(@NotNull String command) {
+        return command;
     }
 
     private static int getAvailablePort() {

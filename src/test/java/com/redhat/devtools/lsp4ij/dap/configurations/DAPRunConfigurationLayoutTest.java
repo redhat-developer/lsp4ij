@@ -120,6 +120,25 @@ public class DAPRunConfigurationLayoutTest extends BasePlatformTestCase {
         }
     }
 
+    public void testANarrowDialogShowsThePortOfAnAttachWithALongAddress() {
+        // The address of a reference to the DAP parameters, whose value the field shows next to it
+        var configuration = attach(SERVER_ID, """
+                {
+                  "type": "rdbg",
+                  "request": "attach",
+                  "host": "a-debug-server-with-a-long-name.build-agents.example.org",
+                  "port": 12345
+                }""");
+        configuration.setAttachAddress("${host}");
+        var editor = createEditor(configuration);
+        int preferredWidth = editor.getComponent().getPreferredSize().width;
+
+        var page = show(editor, preferredWidth - 150);
+
+        var port = labeled(editor, "dap.settings.editor.configuration.attach.port.field");
+        assertTrue("the Port is shown whole", isShownWhole(port, page));
+    }
+
     public void testTheDapParametersAreAsHighAsTheirJson() {
         var editor = createEditor(attach(SERVER_ID, ATTACH));
         show(editor, editor.getComponent().getPreferredSize().width);
@@ -203,9 +222,9 @@ public class DAPRunConfigurationLayoutTest extends BasePlatformTestCase {
                 .createConfiguration("Debug Ruby", factory)
                 .getConfiguration();
         configuration.setServerId(serverId);
-        configuration.setAttachConfigurationId("attach_rdbg");
         configuration.setDebugMode(DebugMode.ATTACH);
-        configuration.setAttachConfiguration(parameters);
+        configuration.setDebugConfigurationId("attach_rdbg");
+        configuration.setDapParameters(parameters);
         return configuration;
     }
 
@@ -287,7 +306,7 @@ public class DAPRunConfigurationLayoutTest extends BasePlatformTestCase {
     }
 
     private static @NotNull JsonTextField parameters(@NotNull DAPSettingsEditor editor) {
-        return (JsonTextField) labeled(editor, "dap.settings.editor.configuration.attach.parameters.field");
+        return (JsonTextField) labeled(editor, "dap.settings.editor.configuration.parameters.field");
     }
 
     private static @NotNull EditorEx editorOf(@NotNull JsonTextField json) {
@@ -304,7 +323,7 @@ public class DAPRunConfigurationLayoutTest extends BasePlatformTestCase {
     }
 
     /**
-     * Returns "Reset to the debug configuration", below the own DAP parameters of an attach.
+     * Returns "Reset to the debug configuration", below the own DAP parameters.
      */
     private static @NotNull HyperlinkLabel resetLink(@NotNull DAPSettingsEditor editor) {
         String text = DAPBundle.message("dap.settings.editor.configuration.parameters.reset");

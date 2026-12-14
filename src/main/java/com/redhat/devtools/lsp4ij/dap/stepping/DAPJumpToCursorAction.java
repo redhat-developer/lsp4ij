@@ -25,7 +25,7 @@ import com.intellij.openapi.ui.popup.JBPopupFactory;
 import com.intellij.openapi.ui.popup.JBPopupListener;
 import com.intellij.openapi.ui.popup.LightweightWindowEvent;
 import com.intellij.openapi.vfs.VirtualFile;
-import com.intellij.ui.SimpleListCellRenderer;
+import com.intellij.ui.dsl.listCellRenderer.BuilderKt;
 import com.intellij.util.concurrency.AppExecutorUtil;
 import com.intellij.xdebugger.XDebugSession;
 import com.intellij.xdebugger.XDebuggerManager;
@@ -166,7 +166,8 @@ public class DAPJumpToCursorAction extends AnAction implements DumbAware {
             JBPopupFactory.getInstance()
                     .createPopupChooserBuilder(List.of(targets))
                     .setTitle(DAPBundle.message("dap.stepping.jumpToCursor.choose"))
-                    .setRenderer(SimpleListCellRenderer.create("", GotoTarget::getLabel))
+                    .setRenderer(BuilderKt.<GotoTarget>textListCellRenderer(target ->
+                            target != null ? target.getLabel() : ""))
                     .setItemChosenCallback(chosen::complete)
                     .addListener(new JBPopupListener() {
                         @Override

@@ -22,12 +22,12 @@ end
 1. [install Ruby](https://www.ruby-lang.org/en/documentation/installation/). 
 After that open a terminal and type `ruby -v` to check Ruby is installed correctly. 
 
-2. Use `gem install debug` to install the required `debug gem`, before you start your program with `rdbg` as
-   [below](#configure-the-ruby-file-to-rundebug-with-attach). The installer of the template runs this command too when
-   `rdbg` is missing, but only when a debug session starts, which is after you started your program with `rdbg`, and
-   once you choose **Install** when LSP4IJ asks, as it installs the gem into your Ruby (see
+2. Use `gem install debug` to install the required `debug gem`, which gives the `rdbg` command. The installer of the
+   template runs this command too when `rdbg` is missing, when a debug session starts, once you choose **Install** when
+   LSP4IJ asks, as it installs the gem into your Ruby (see
    [Installers which install outside LSP4IJ](../../Installer.md#installers-which-install-outside-lsp4ij)). It needs
-   `gem` on the PATH of your IDE.
+   `gem` on the PATH of your IDE. To [attach](#configure-the-ruby-file-to-rundebug-with-attach) to a program which you
+   start with `rdbg` yourself, install the gem first: that debug session starts after your program.
 
 3. Create a test file named `hello.rb` with a simple Ruby script that includes a `main()` function printing `"hello world"`
 
@@ -60,8 +60,37 @@ end
 
    ![Select New server](../images/ruby-rdbg/select_new_server.png)
 
-As [Ruby rdbg](https://github.com/ruby/debug) DAP server is consumed with [attach request](#configure-the-ruby-file-to-rundebug-with-attach),
-the command of the debug adapter, in its `Server` tab in the settings, is empty.
+The template fills the settings of the debug adapter, which `Edit…` opens, in its `Server` tab:
+
+![Server tab](../images/ruby-rdbg/server_tab.png)
+
+ * the `command`, with which a [launch](#configure-the-ruby-file-to-rundebug-with-launch) starts `rdbg` on a free port,
+   `${port}`, with the file to debug, `${file}` (see [LSP4IJ placeholders](../UserGuide.md#lsp4ij-placeholders)):
+
+```
+rdbg --open --port ${port} --stop-at-load "${file}"
+```
+
+ * the `Connect to the server by waiting` option is set to `Log pattern before proceeding` with:
+
+```
+DEBUGGER: Debugger can attach via TCP/IP (${address}:${port})
+```
+
+This means that the DAP client connects to `rdbg` when it prints this line, on its standard error, once it listens:
+
+```
+DEBUGGER: Debugger can attach via TCP/IP (127.0.0.1:60732)
+DEBUGGER: wait for debugger connection...
+```
+
+An [attach](#configure-the-ruby-file-to-rundebug-with-attach) uses neither: it connects to an `rdbg` which you start
+yourself.
+
+> [!NOTE]
+> A `Ruby Debug` debug adapter created from the template before LSP4IJ 0.31.0 has no command, and the log pattern
+> `Debug server listening at `, which `rdbg` doesn't print, so that a launch waits forever: enter the command and the
+> log pattern above in its `Server` tab, or create it again from the template.
 
 8. Enable DAP server traces
 
@@ -78,6 +107,20 @@ To allows settings breakpoints to Ruby files, the debug adapter needs mappings, 
 As you have created it from the `Ruby Debug` template, the template has filled the file mappings like this:
 
 ![File mappings](../images/ruby-rdbg/file_mappings.png)
+
+## Configure the Ruby file to run/debug with launch
+
+The run configuration opens on the `Launch` debug mode, with the `Debug current file with rdbg` configuration of the
+debug adapter. The run starts `rdbg` with the command of the debug adapter, whose `${file}` is the `File` of the run
+configuration, the path of `hello.rb`, or, without a `File`, the file of the selected editor.
+
+`rdbg` debugs the program of its command. The DAP parameters of the launch configuration, `script`, `args` and
+`askParameters`, are those of [vscode-rdbg](https://github.com/ruby/vscode-rdbg), the VS Code extension, which builds
+the command of `rdbg` from them: `rdbg` itself doesn't read them. To give the program arguments, add them to the command
+of the debug adapter, after `"${file}"`.
+
+[Set a breakpoint](#set-breakpoint) in `hello.rb`, and start the run configuration in Debug mode: the program stops at
+the breakpoint.
 
 ## Configure the Ruby file to run/debug with attach
 
@@ -106,11 +149,11 @@ another machine, use `localfsMap` instead.
 Leave `Start the debug adapter, and send it the attach request` unchecked: you start `rdbg` yourself in a terminal, and
 the configuration connects to it at the address and port.
 
-The `Port` is empty: the run configuration uses the one of the debug adapter, `$port`, which the empty field shows in
-grey, and which means that the `port` of the DAP parameters is the port. The configuration of the template has no
-`port`, so click `Edit DAP parameters`, which gives the run configuration its own copy of the DAP parameters, and add
-the port of `rdbg` to it, `"port": 12345` for the command below. Until then, the dialog shows the error
-`Attach port is missing`. You can see on the right of the field the value of the port:
+The `Port`, on the line under `Attach`, is empty: the run configuration uses the one of the debug adapter, `$port`,
+which the empty field shows in grey, and which means that the `port` of the DAP parameters is the port. The
+configuration of the template has no `port`, so click `Edit DAP parameters`, which gives the run configuration its own
+copy of the DAP parameters, and add the port of `rdbg` to it, `"port": 12345` for the command below. Until then, the
+dialog shows the error `Attach port is missing`. You can see on the right of the field the value of the port:
 
 ![Attach fields preview](../images/ruby-rdbg/attach_fields_preview.png)
 
@@ -142,8 +185,8 @@ This will make the script wait for a debugger to attach.
 
 ## Debugging
 
-Before starting the configuration, check that the port which the run configuration shows next to `Port` is the one
-where `rdbg` listens, `12345`.
+To attach, check first that the port which the run configuration shows next to `Port` is the one where `rdbg` listens,
+`12345`.
 
 You can start the run configuration in either Run or Debug mode. Once started, you should see DAP traces in the console.
 

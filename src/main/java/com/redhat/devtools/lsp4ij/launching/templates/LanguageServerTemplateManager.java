@@ -284,18 +284,86 @@ public class LanguageServerTemplateManager extends ServerTemplateManager<Languag
         return new SimpleEntry<>(count, baos.toByteArray());
     }
 
+    private static final Set<String> WINDOWS_RESERVED_DEVICE_NAMES = Set.of(
+            "CON", "PRN", "AUX", "NUL",
+            "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+            "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
+    );
+
     private static @NotNull String allocateUniqueFolderName(@Nullable String displayName,
                                                             @NotNull Set<String> usedFolderNames) {
         String baseName = sanitizeZipFolderName(displayName);
-        String candidate = truncateUtf8(baseName, MAX_FOLDER_NAME_BYTES);
+        String candidate = normalizeTruncatedFolderName(truncateUtf8(baseName, MAX_FOLDER_NAME_BYTES), MAX_FOLDER_NAME_BYTES);
         int suffix = 2;
         while (!usedFolderNames.add(candidate.toLowerCase(Locale.ROOT))) {
             String suffixText = " (" + suffix + ")";
             int maxBaseBytes = Math.max(1, MAX_FOLDER_NAME_BYTES - utf8ByteLength(suffixText));
-            candidate = truncateUtf8(baseName, maxBaseBytes) + suffixText;
+            String truncatedBase = normalizeTruncatedFolderName(truncateUtf8(baseName, maxBaseBytes), maxBaseBytes);
+            candidate = truncatedBase + suffixText;
             suffix++;
         }
         return candidate;
+    }
+
+    private static @NotNull String normalizeTruncatedFolderName(@NotNull String truncated, int maxBytes) {
+        String cleaned = stripTrailingDotsAndSpaces(truncated.trim());
+        if (cleaned.isEmpty() || ".".equals(cleaned) || "..".equals(cleaned)) {
+            cleaned = "language-server";
+        }
+        if (isWindowsReservedDeviceName(cleaned)) {
+            cleaned = "_" + cleaned;
+        }
+        if (utf8ByteLength(cleaned) > maxBytes) {
+            cleaned = stripTrailingDotsAndSpaces(truncateUtf8(cleaned, maxBytes));
+            if (cleaned.isEmpty() || ".".equals(cleaned) || "..".equals(cleaned) || isWindowsReservedDeviceName(cleaned)) {
+                cleaned = truncateUtf8("language-server", maxBytes);
+            }
+        }
+        return cleaned;
+    }
+
+    private static @NotNull String sanitizeZipFolderName(@Nullable String displayName) {
+        if (StringUtils.isBlank(displayName)) {
+            return "language-server";
+        }
+        StringBuilder sb = new StringBuilder(displayName.length());
+        String trimmed = displayName.trim();
+        for (int i = 0; i < trimmed.length(); i++) {
+            char c = trimmed.charAt(i);
+            if (c < 0x20 || c == 0x7F || c == '<' || c == '>' || c == ':' || c == '"'
+                    || c == '/' || c == '\\' || c == '|' || c == '?' || c == '*') {
+                sb.append('_');
+            } else {
+                sb.append(c);
+            }
+        }
+        String sanitized = stripTrailingDotsAndSpaces(sb.toString().trim());
+        if (sanitized.isBlank() || ".".equals(sanitized) || "..".equals(sanitized)) {
+            return "language-server";
+        }
+        if (isWindowsReservedDeviceName(sanitized)) {
+            return "_" + sanitized;
+        }
+        return sanitized;
+    }
+
+    private static @NotNull String stripTrailingDotsAndSpaces(@NotNull String value) {
+        int end = value.length();
+        while (end > 0) {
+            char c = value.charAt(end - 1);
+            if (c == '.' || c == ' ') {
+                end--;
+            } else {
+                break;
+            }
+        }
+        return end == value.length() ? value : value.substring(0, end);
+    }
+
+    private static boolean isWindowsReservedDeviceName(@NotNull String name) {
+        int dotIndex = name.indexOf('.');
+        String stem = (dotIndex >= 0 ? name.substring(0, dotIndex) : name).trim();
+        return WINDOWS_RESERVED_DEVICE_NAMES.contains(stem.toUpperCase(Locale.ROOT));
     }
 
     private static int utf8ByteLength(@NotNull String value) {
@@ -332,17 +400,6 @@ public class LanguageServerTemplateManager extends ServerTemplateManager<Languag
             return Character.isSurrogate((char) codePoint) ? 1 : 3;
         }
         return 4;
-    }
-
-    private static @NotNull String sanitizeZipFolderName(@Nullable String displayName) {
-        if (StringUtils.isBlank(displayName)) {
-            return "language-server";
-        }
-        String sanitized = displayName.trim().replace('/', '_').replace('\\', '_');
-        if (sanitized.isBlank() || ".".equals(sanitized) || "..".equals(sanitized)) {
-            return "language-server";
-        }
-        return sanitized;
     }
 
     /**

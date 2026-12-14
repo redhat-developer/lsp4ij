@@ -65,8 +65,9 @@ public class DebugAdapterManager implements DebuggableFile {
 
     // Read from any thread, as by the run configurations which refer to a debug adapter, while the settings and the
     // migration of the run configurations change it on the EDT. In the order in which the debug adapters were added:
-    // Debug from a file uses the first one whose mappings match the file, which one added later, as a debug adapter
-    // which the migration creates from another one, doesn't take over
+    // Debug from a file uses the first one whose mappings match the file, which one added later doesn't take over. A
+    // debug adapter which the migration creates from another one comes after it only until a restart, and is passed
+    // over for any other one which matches the file (#2610)
     private final Map<String, DebugAdapterServerDefinition> serverDefinitions =
             Collections.synchronizedMap(new LinkedHashMap<>());
 
@@ -141,6 +142,8 @@ public class DebugAdapterManager implements DebuggableFile {
             settings.setAttachStartServer(definitionFromSettings.isAttachStartServer());
             settings.setInstallerConfiguration(definitionFromSettings.getInstallerConfiguration());
             settings.setTemplateId(definitionFromSettings.getTemplateId());
+            settings.setCreatedByMigration(definitionFromSettings.isCreatedByMigration());
+            settings.setTemplateBase(definitionFromSettings.getTemplateBase());
             UserDefinedDebugAdapterServerSettings.getInstance().setSettings(debugAdapterServerId, settings);
         }
     }
@@ -346,24 +349,37 @@ public class DebugAdapterManager implements DebuggableFile {
     }
 
     /**
-     * Returns the DAP descriptor factory for the given file and null otherwise.
+     * Returns the debug adapter which debugs the given file when no run configuration names one, as Debug from a file
+     * for a file without a saved run configuration: the first one whose mappings match the file, but one which the
+     * migration of the DAP run configurations created only when no other one matches it.
      *
      * @param file    the file.
-     * @param breakpointType the breakpoint toe and null otherwise.
+     * @param breakpointType the breakpoint type and null otherwise.
      * @param project the project.
-     * @return the DAP descriptor factory for the given file and null otherwise.
+     * @return the debug adapter for the given file and null otherwise.
      */
     @Nullable
     private DebugAdapterServerDefinition findDebugAdapterServerFor(@NotNull VirtualFile file,
                                                                    @Nullable XBreakpointType breakpointType,
                                                                    @NotNull Project project) {
+        // A debug adapter which the migration created has the mappings of the one which it copied, and the command of a
+        // run configuration of one project. After a restart, the settings load the debug adapters by id, so that it
+        // may come first, and would debug the files of other projects with that command (#2610). It still debugs a
+        // file which no other debug adapter matches
+        DebugAdapterServerDefinition createdByMigration = null;
         for (var serverDefinition : getDebugAdapterServers()) {
             var factory = serverDefinition.getFactory();
             if (factory.isDebuggableFile(file, project) && (breakpointType == null || factory.supportsBreakpointType(breakpointType))) {
-                return serverDefinition;
+                if (!(serverDefinition instanceof UserDefinedDebugAdapterServerDefinition userDefined
+                        && userDefined.isCreatedByMigration())) {
+                    return serverDefinition;
+                }
+                if (createdByMigration == null) {
+                    createdByMigration = serverDefinition;
+                }
             }
         }
-        return null;
+        return createdByMigration;
     }
 
     /**
@@ -395,35 +411,18 @@ public class DebugAdapterManager implements DebuggableFile {
         return null;
     }
 
-    /**
-     * Returns the DAP descriptor factory for the given file and null otherwise.
-     *
-     * @param file    the file.
-     * @param project the project.
-     * @return the DAP descriptor factory for the given file and null otherwise.
-     */
-    @Nullable
-    private DebugAdapterServerDefinition findDebugAdapterServerFor(@NotNull VirtualFile file,
-                                                                   @NotNull Project project) {
-        for (var serverDefinition : getDebugAdapterServers()) {
-            var factory = serverDefinition.getFactory();
-            if (factory.isDebuggableFile(file, project)) {
-                return serverDefinition;
-            }
-        }
-        return null;
-    }
-
     public boolean prepareConfiguration(@NotNull RunConfiguration configuration,
                                         @NotNull VirtualFile file,
                                         @NotNull Project project) {
+        // A saved run configuration of the file uses the debug adapter which it refers to, also one which the migration
+        // of the DAP run configurations created
         RunConfiguration existingConfiguration = findExistingConfigurationFor(file, project, true);
         if (existingConfiguration instanceof DAPRunConfiguration existingDapConfiguration
                 && configuration instanceof DAPRunConfiguration dapConfiguration) {
             existingDapConfiguration.copyTo(dapConfiguration);
             return true;
         }
-        DebugAdapterServerDefinition serverDefinition = findDebugAdapterServerFor(file, project);
+        DebugAdapterServerDefinition serverDefinition = findDebugAdapterServerFor(file, null, project);
         if (serverDefinition != null) {
             return serverDefinition
                     .getFactory()
@@ -558,6 +557,8 @@ public class DebugAdapterManager implements DebuggableFile {
         serverDefinition.setTemplateId(StringUtils.isNotBlank(setting.getTemplateId())
                 ? setting.getTemplateId()
                 : DAPTemplateManager.findTemplateIdOfInstaller(setting.getInstallerConfiguration()));
+        serverDefinition.setCreatedByMigration(setting.isCreatedByMigration());
+        serverDefinition.setTemplateBase(setting.getTemplateBase());
         return serverDefinition;
     }
 

@@ -41,6 +41,7 @@ import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.settings.ServerTrace;
 import com.redhat.devtools.lsp4ij.settings.ui.CommandLineWidget;
 import com.redhat.devtools.lsp4ij.settings.ui.InstallerPanel;
+import com.redhat.devtools.lsp4ij.settings.ui.JsonTextField;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
@@ -494,36 +495,146 @@ public class DebugAdapterServerPanel implements Disposable {
         sessionPanel.setDebugMode(debugMode);
     }
 
+    /**
+     * Returns the id of the debug configuration which the Configuration tab shows, of its debug mode
+     * ({@link #getDebugMode()}).
+     *
+     * @return the id, or an empty string if it shows none.
+     */
+    public @NotNull String getDebugConfigurationId() {
+        return sessionPanel.getEditedConfigurationId();
+    }
+
+    /**
+     * Shows the debug configuration of the given id, of the debug mode of the Configuration tab
+     * ({@link #getDebugMode()}), with its DAP parameters.
+     *
+     * @param debugConfigurationId the id, or null to keep the shown one.
+     */
+    public void setDebugConfigurationId(@Nullable String debugConfigurationId) {
+        sessionPanel.setEditedConfigurationId(debugConfigurationId);
+    }
+
+    /**
+     * Returns the DAP parameters which the Configuration tab shows, of its debug mode ({@link #getDebugMode()}).
+     *
+     * @return the DAP parameters, as they are edited.
+     */
+    public @NotNull String getDapParameters() {
+        return sessionPanel.getEditedParameters();
+    }
+
+    /**
+     * Shows the given DAP parameters in the Configuration tab, for its debug mode ({@link #getDebugMode()}).
+     *
+     * @param dapParameters the DAP parameters, or null for none.
+     */
+    public void setDapParameters(@Nullable String dapParameters) {
+        sessionPanel.setEditedParameters(dapParameters);
+    }
+
+    /**
+     * Returns the id of the launch configuration which the Configuration tab shows.
+     *
+     * @return the id, or an empty string in the Attach debug mode.
+     * @deprecated since 0.31.0, the Configuration tab shows the debug configuration of its debug mode only (#2558): use
+     * {@link #getDebugMode()} and {@link #getDebugConfigurationId()}.
+     */
+    @Deprecated(since = "0.31.0")
     public String getLaunchConfigurationId() {
-        return sessionPanel.getLaunchConfigurationId();
+        return getDebugMode() == DebugMode.LAUNCH ? getDebugConfigurationId() : "";
     }
 
+    /**
+     * Shows the launch configuration of the given id in the Configuration tab, in the Launch debug mode only.
+     *
+     * @param launchConfigurationId the id, or null to keep the shown one.
+     * @deprecated since 0.31.0, the Configuration tab shows the debug configuration of its debug mode only (#2558): use
+     * {@link #setDebugMode(DebugMode)} and {@link #setDebugConfigurationId(String)}.
+     */
+    @Deprecated(since = "0.31.0")
     public void setLaunchConfigurationId(@Nullable String launchConfigurationId) {
-        sessionPanel.setLaunchConfigurationId(launchConfigurationId);
+        if (getDebugMode() == DebugMode.LAUNCH) {
+            setDebugConfigurationId(launchConfigurationId);
+        }
     }
 
+    /**
+     * Returns the DAP parameters of a launch which the Configuration tab shows.
+     *
+     * @return the DAP parameters, or an empty string in the Attach debug mode.
+     * @deprecated since 0.31.0, the Configuration tab shows the DAP parameters of its debug mode only (#2558): use
+     * {@link #getDebugMode()} and {@link #getDapParameters()}.
+     */
+    @Deprecated(since = "0.31.0")
     public String getLaunchConfiguration() {
-        return sessionPanel.getLaunchConfiguration();
+        return getDebugMode() == DebugMode.LAUNCH ? getDapParameters() : "";
     }
 
+    /**
+     * Shows the given DAP parameters of a launch in the Configuration tab, in the Launch debug mode only.
+     *
+     * @param launchConfiguration the DAP parameters, or null for none.
+     * @deprecated since 0.31.0, the Configuration tab shows the DAP parameters of its debug mode only (#2558): use
+     * {@link #setDebugMode(DebugMode)} and {@link #setDapParameters(String)}.
+     */
+    @Deprecated(since = "0.31.0")
     public void setLaunchConfiguration(@Nullable String launchConfiguration) {
-        sessionPanel.setLaunchConfiguration(launchConfiguration);
+        if (getDebugMode() == DebugMode.LAUNCH) {
+            setDapParameters(launchConfiguration);
+        }
     }
 
+    /**
+     * Returns the DAP parameters of an attach which the Configuration tab shows.
+     *
+     * @return the DAP parameters, or an empty string in the Launch debug mode.
+     * @deprecated since 0.31.0, the Configuration tab shows the DAP parameters of its debug mode only (#2558): use
+     * {@link #getDebugMode()} and {@link #getDapParameters()}.
+     */
+    @Deprecated(since = "0.31.0")
     public String getAttachConfiguration() {
-        return sessionPanel.getAttachConfiguration();
+        return getDebugMode() == DebugMode.ATTACH ? getDapParameters() : "";
     }
 
+    /**
+     * Shows the given DAP parameters of an attach in the Configuration tab, in the Attach debug mode only.
+     *
+     * @param attachConfiguration the DAP parameters, or null for none.
+     * @deprecated since 0.31.0, the Configuration tab shows the DAP parameters of its debug mode only (#2558): use
+     * {@link #setDebugMode(DebugMode)} and {@link #setDapParameters(String)}.
+     */
+    @Deprecated(since = "0.31.0")
     public void setAttachConfiguration(@Nullable String attachConfiguration) {
-        sessionPanel.setAttachConfiguration(attachConfiguration);
+        if (getDebugMode() == DebugMode.ATTACH) {
+            setDapParameters(attachConfiguration);
+        }
     }
 
+    /**
+     * Returns the id of the attach configuration which the Configuration tab shows.
+     *
+     * @return the id, or an empty string in the Launch debug mode.
+     * @deprecated since 0.31.0, the Configuration tab shows the debug configuration of its debug mode only (#2558): use
+     * {@link #getDebugMode()} and {@link #getDebugConfigurationId()}.
+     */
+    @Deprecated(since = "0.31.0")
     public String getAttachConfigurationId() {
-        return sessionPanel.getAttachConfigurationId();
+        return getDebugMode() == DebugMode.ATTACH ? getDebugConfigurationId() : "";
     }
 
+    /**
+     * Shows the attach configuration of the given id in the Configuration tab, in the Attach debug mode only.
+     *
+     * @param attachConfigurationId the id, or null to keep the shown one.
+     * @deprecated since 0.31.0, the Configuration tab shows the debug configuration of its debug mode only (#2558): use
+     * {@link #setDebugMode(DebugMode)} and {@link #setDebugConfigurationId(String)}.
+     */
+    @Deprecated(since = "0.31.0")
     public void setAttachConfigurationId(@Nullable String attachConfigurationId) {
-        sessionPanel.setAttachConfigurationId(attachConfigurationId);
+        if (getDebugMode() == DebugMode.ATTACH) {
+            setDebugConfigurationId(attachConfigurationId);
+        }
     }
 
     public List<LaunchConfiguration> getLaunchConfigurations() {
@@ -536,6 +647,15 @@ public class DebugAdapterServerPanel implements Disposable {
 
     public ComboBox<ServerTrace> getServerTraceComboBox() {
         return serverTraceComboBox;
+    }
+
+    /**
+     * Returns the editor of the installer, which Compare with template edits as the user does (#2604).
+     *
+     * @return the editor of the installer, or null for a debug adapter of a plugin, which has no installer tab.
+     */
+    public @Nullable JsonTextField getInstallerConfigurationWidget() {
+        return installerPanel != null ? installerPanel.getInstallerConfigurationWidget() : null;
     }
 
     public @Nullable String getInstallerConfiguration() {

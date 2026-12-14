@@ -27,6 +27,7 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 
@@ -41,6 +42,7 @@ public abstract class InstallServerActionBase extends AnAction implements DumbAw
     private final @NotNull Project project;
     private final @NotNull ServerInstallationContext context;
     private @Nullable BiConsumer<@NotNull AnActionEvent, @NotNull Notification> feedbackHandler;
+    private @Nullable Consumer<@NotNull Notification> notificationPreparer;
     private @Nullable Supplier<@Nullable String> disabledReasonSupplier;
 
     public InstallServerActionBase(@NotNull ServerInstallationContext context,
@@ -66,6 +68,11 @@ public abstract class InstallServerActionBase extends AnAction implements DumbAw
     @ApiStatus.Internal
     public void setFeedbackHandler(@Nullable BiConsumer<@NotNull AnActionEvent, @NotNull Notification> feedbackHandler) {
         this.feedbackHandler = feedbackHandler;
+    }
+
+    @ApiStatus.Internal
+    public void setNotificationPreparer(@Nullable Consumer<@NotNull Notification> notificationPreparer) {
+        this.notificationPreparer = notificationPreparer;
     }
 
     @ApiStatus.Internal
@@ -112,6 +119,9 @@ public abstract class InstallServerActionBase extends AnAction implements DumbAw
                 .setForceInstall(context.isForceInstall())
                 .setStartServerAfterInstallation(context.isStartServerAfterInstallation())
                 .setUserInitiated(true);
+        if (notificationPreparer != null) {
+            invocationContext.setNotificationPreparer(notificationPreparer);
+        }
         if (feedbackHandler != null) {
             invocationContext.setNotificationListener(notification -> feedbackHandler.accept(anActionEvent, notification));
         }

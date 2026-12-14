@@ -267,7 +267,7 @@ public class DAPStopEndsTheClientTest extends HeavyPlatformTestCase {
         configuration.setDebugMode(DebugMode.ATTACH);
         configuration.setAttachAddress(InetAddress.getLoopbackAddress().getHostAddress());
         configuration.setAttachPort(String.valueOf(server.getPort()));
-        configuration.setAttachConfiguration("{}");
+        configuration.setDapParameters("{}");
         configuration.setServerId(serverDefinition.getId());
         return configuration;
     }

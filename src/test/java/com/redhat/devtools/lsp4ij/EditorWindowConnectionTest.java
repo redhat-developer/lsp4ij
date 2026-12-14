@@ -130,10 +130,10 @@ public class EditorWindowConnectionTest extends LSPCodeInsightFixtureTestCase {
         // As the drag of a tab into another window ends: it closes the editor, marked as closed to be opened again,
         // and the drop opens the file in the window only later, in a coroutine, as it does for a detached window. The
         // drag (EditorTabbedContainerDragOutDelegate) marks the file with FileEditorManagerImpl.CLOSING_TO_REOPEN,
-        // deprecated for FileEditorManagerKeys.CLOSING_TO_REOPEN, which LSP4IJ reads, and the same key
-        file.putUserData(FileEditorManagerImpl.CLOSING_TO_REOPEN, true);
+        // deprecated for FileEditorManagerKeys.CLOSING_TO_REOPEN, the same key, which LSP4IJ reads
+        file.putUserData(FileEditorManagerKeys.CLOSING_TO_REOPEN, true);
         editors.closeFile(file, source);
-        file.putUserData(FileEditorManagerImpl.CLOSING_TO_REOPEN, null);
+        file.putUserData(FileEditorManagerKeys.CLOSING_TO_REOPEN, null);
         assertFalse("the file must be in no editor until the drop opens it", editors.isFileOpen(file));
         editors.openFileWithProviders(file, false, target);
 

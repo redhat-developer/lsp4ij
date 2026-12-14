@@ -173,6 +173,7 @@ public class InstallerContext implements Reporter {
     // The environment of the server, which the commands of a start run in, or null for the IDE's
     private @Nullable Map<String, String> environment;
     private @Nullable Consumer<@NotNull Notification> notificationListener;
+    private @Nullable Consumer<@NotNull Notification> notificationPreparer;
 
     /**
      * Constructs a new {@code InstallerContext}.
@@ -674,6 +675,22 @@ public class InstallerContext implements Reporter {
     @ApiStatus.Internal
     public void setNotificationListener(@Nullable Consumer<@NotNull Notification> notificationListener) {
         this.notificationListener = notificationListener;
+    }
+
+    /**
+     * Returns an optional preparer notified immediately before IDE notifications are published with this context.
+     */
+    @ApiStatus.Internal
+    public @Nullable Consumer<@NotNull Notification> getNotificationPreparer() {
+        return notificationPreparer;
+    }
+
+    /**
+     * Sets an optional preparer notified immediately before IDE notifications are published with this context.
+     */
+    @ApiStatus.Internal
+    public void setNotificationPreparer(@Nullable Consumer<@NotNull Notification> notificationPreparer) {
+        this.notificationPreparer = notificationPreparer;
     }
 
     /**

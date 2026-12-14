@@ -107,6 +107,10 @@ public class ShowMessageTask extends InstallerTask {
                 }
             });
         }
+        var preparer = context.getNotificationPreparer();
+        if (preparer != null) {
+            preparer.accept(notification);
+        }
         Notifications.Bus.notify(notification, context.getProject());
         var listener = context.getNotificationListener();
         if (listener != null) {

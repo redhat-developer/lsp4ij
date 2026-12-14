@@ -36,8 +36,8 @@ Both attach configurations start perl-dap, as a launch does, and send it the att
 `Start the debug adapter, and send it the attach request` in the `Attach` debug mode, which a run configuration takes
 when you choose the debug adapter (see [Attach](../UserGuide.md#attach)). You don't start `perl-dap --socket` yourself.
 In the run configuration, select `Attach` as `Debug Mode`, choose the attach configuration in
-`Use the attach configuration:`, and then click `Edit DAP parameters`, which copies the chosen one, to set the value
-which it needs:
+`Debug configuration:`, and then click `Edit DAP parameters`, which copies the chosen one, to set the value which it
+needs:
 
 - `Attach by PID`: set `processId` to the id of the running Perl process. perl-dap controls it with signals.
 - `Attach by TCP`: perl-dap connects to a Perl debugger which listens at `host` and `port`, an IP address such as

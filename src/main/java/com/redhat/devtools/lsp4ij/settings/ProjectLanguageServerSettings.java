@@ -23,6 +23,7 @@ import com.intellij.notification.Notification;
 import com.intellij.notification.NotificationAction;
 import com.intellij.notification.NotificationType;
 import com.intellij.notification.Notifications;
+import com.intellij.openapi.Disposable;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.components.PathMacroManager;
 import com.intellij.openapi.components.State;
@@ -35,6 +36,7 @@ import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.ServerMessageHandler;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
+import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinitionListener;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.settings.ServerReferenceChoices.Kind;
 import org.jetbrains.annotations.ApiStatus;
@@ -86,7 +88,7 @@ import static com.redhat.devtools.lsp4ij.settings.LanguageServerView.isEquals;
         name = "LanguageServerSettingsState",
         storages = @Storage("LanguageServersSettings.xml")
 )
-public class ProjectLanguageServerSettings extends LanguageServerSettings {
+public class ProjectLanguageServerSettings extends LanguageServerSettings implements Disposable {
 
     // A character which can continue the name of a file or a directory: not a separator, a space, a quote, or the
     // punctuation which separates paths in a list, a command or JSON
@@ -108,6 +110,27 @@ public class ProjectLanguageServerSettings extends LanguageServerSettings {
     private final Set<String> notifiedAmbiguous = ConcurrentHashMap.newKeySet();
     // The language servers which several stored settings apply to, which were logged once
     private final Set<String> loggedSeveralSettings = ConcurrentHashMap.newKeySet();
+    // Tells the language servers which settings that another IDE stored apply to, or applied to, once a user-defined
+    // language server is added, removed or renamed: registered once the settings are loaded (#2587)
+    private final LanguageServerDefinitionListener userDefinedServersListener = new LanguageServerDefinitionListener() {
+        @Override
+        public void handleAdded(@NotNull LanguageServerAddedEvent event) {
+            tellLanguageServersOfSettingsOfAnotherIde(event.serverDefinitions, false);
+        }
+
+        @Override
+        public void handleRemoved(@NotNull LanguageServerRemovedEvent event) {
+            tellLanguageServersOfSettingsOfAnotherIde(event.serverDefinitions, false);
+        }
+
+        @Override
+        public void handleChanged(@NotNull LanguageServerChangedEvent event) {
+            if (event.nameChanged) {
+                // The name which it had, which settings may have found it by, isn't known any more
+                tellLanguageServersOfSettingsOfAnotherIde(List.of(event.serverDefinition), true);
+            }
+        }
+    };
 
     /**
      * Creates the settings of the given project, as IntelliJ does for its service.
@@ -172,7 +195,84 @@ public class ProjectLanguageServerSettings extends LanguageServerSettings {
 
     @Override
     public void initializeComponent() {
-        initialized = true;
+        if (!initialized) {
+            initialized = true;
+            LanguageServersRegistry.getInstance().addLanguageServerDefinitionListener(userDefinedServersListener);
+        }
+    }
+
+    @Override
+    public void dispose() {
+        LanguageServersRegistry.getInstance().removeLanguageServerDefinitionListener(userDefinedServersListener);
+    }
+
+    /**
+     * Tells the language servers which settings that another IDE stored apply to, the given ones, and the others which
+     * they match by their template or their name, which they may have applied to, as the given user-defined language
+     * servers were added, removed or renamed: such a change makes them apply to another language server, or to none, as
+     * when it makes two of them match, or when one of their template is added while they applied to one of their name
+     * (#2587). As a later load of the settings tells them, on the event dispatch thread, as Apply does.
+     *
+     * @param servers     the language servers which were added, removed or renamed.
+     * @param anySettings true to tell the language servers of all such settings, and not only of those which the given
+     *                    language servers match by their template or their name, or which the user chose them for.
+     */
+    private void tellLanguageServersOfSettingsOfAnotherIde(@NotNull Collection<LanguageServerDefinition> servers,
+                                                           boolean anySettings) {
+        var changed = servers.stream()
+                .filter(UserDefinedLanguageServerDefinition.class::isInstance)
+                .map(ProjectLanguageServerSettings::referenceOf)
+                .toList();
+        if (changed.isEmpty() || project.isDisposed()) {
+            return;
+        }
+        var registry = LanguageServersRegistry.getInstance();
+        var choices = ServerReferenceChoices.getInstance(project);
+        Set<String> languageServerIds = new HashSet<>();
+        for (String storedId : storedIds) {
+            var settings = registry.getServerDefinition(storedId) == null
+                    ? super.getLanguageServerSettings(storedId)
+                    : null;
+            if (settings == null) {
+                continue;
+            }
+            // Or the one which the user chose for them, which they apply to though it was renamed since
+            String chosenId = choices.getChosenId(Kind.LANGUAGE_SERVER, storedId);
+            if (!anySettings && changed.stream().noneMatch(server -> isMatchedBy(settings, server)
+                    || server.id().equals(chosenId))) {
+                continue;
+            }
+            var resolution = resolve(storedId, settings);
+            Stream.concat(Stream.ofNullable(resolution.server()), resolution.candidates().stream())
+                    .forEach(server -> languageServerIds.add(server.getId()));
+            // And all those which they match by their template or by their name, whichever they applied to before: a
+            // language server which they found by its name no longer gets them once one of their template is added
+            registry.getServerDefinitions().stream()
+                    .filter(UserDefinedLanguageServerDefinition.class::isInstance)
+                    .filter(server -> isMatchedBy(settings, referenceOf(server)))
+                    .forEach(server -> languageServerIds.add(server.getId()));
+            // Those which were added or renamed, which they may have applied to, but not those which were removed
+            changed.stream()
+                    .map(ServerReference::id)
+                    .filter(id -> registry.getServerDefinition(id) != null)
+                    .forEach(languageServerIds::add);
+        }
+        if (!languageServerIds.isEmpty()) {
+            ApplicationManager.getApplication().invokeLater(() -> languageServerIds.forEach(this::fireConfigurationChanged),
+                    project.getDisposed());
+        }
+    }
+
+    /**
+     * Returns true if the given settings, which another IDE stored, find the given user-defined language server by its
+     * template or by its name, as {@link ServerReference} does.
+     */
+    private static boolean isMatchedBy(@NotNull LanguageServerDefinitionSettings settings,
+                                       @NotNull ServerReference server) {
+        String templateId = settings.getServerTemplateId();
+        String name = settings.getServerName();
+        return StringUtils.isNotBlank(templateId) && templateId.equals(server.templateId())
+                || StringUtils.isNotBlank(name) && server.name() != null && name.trim().equals(server.name().trim());
     }
 
     /**

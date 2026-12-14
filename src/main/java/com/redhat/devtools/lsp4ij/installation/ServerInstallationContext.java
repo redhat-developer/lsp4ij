@@ -30,6 +30,7 @@ public class ServerInstallationContext {
     private boolean askBeforeGlobalInstall;
     private boolean userInitiated;
     private @Nullable Consumer<@NotNull Notification> notificationListener;
+    private @Nullable Consumer<@NotNull Notification> notificationPreparer;
 
     /**
      * Creates a new {@code ServerInstallationContext} with default settings:
@@ -127,6 +128,23 @@ public class ServerInstallationContext {
     @ApiStatus.Internal
     public @NotNull ServerInstallationContext setNotificationListener(@Nullable Consumer<@NotNull Notification> notificationListener) {
         this.notificationListener = notificationListener;
+        return this;
+    }
+
+    /**
+     * Returns an optional preparer notified immediately before IDE notifications are published during installation.
+     */
+    @ApiStatus.Internal
+    public @Nullable Consumer<@NotNull Notification> getNotificationPreparer() {
+        return notificationPreparer;
+    }
+
+    /**
+     * Sets an optional preparer notified immediately before IDE notifications are published during installation.
+     */
+    @ApiStatus.Internal
+    public @NotNull ServerInstallationContext setNotificationPreparer(@Nullable Consumer<@NotNull Notification> notificationPreparer) {
+        this.notificationPreparer = notificationPreparer;
         return this;
     }
 

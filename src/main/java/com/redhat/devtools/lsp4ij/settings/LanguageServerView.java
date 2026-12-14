@@ -13,6 +13,7 @@
  *******************************************************************************/
 package com.redhat.devtools.lsp4ij.settings;
 
+import com.intellij.diff.requests.SimpleDiffRequest;
 import com.intellij.execution.configuration.EnvironmentVariablesData;
 import com.intellij.lang.Language;
 import com.intellij.openapi.Disposable;
@@ -27,6 +28,7 @@ import com.intellij.openapi.ui.ValidationInfo;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.text.HtmlBuilder;
 import com.intellij.openapi.util.text.HtmlChunk;
+import com.intellij.ui.components.ActionLink;
 import com.intellij.ui.components.JBCheckBox;
 import com.intellij.ui.components.JBLabel;
 import com.intellij.util.ui.FormBuilder;
@@ -38,6 +40,7 @@ import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.launching.UserDefinedInputSettings;
 import com.redhat.devtools.lsp4ij.launching.UserDefinedLanguageServerSettings;
+import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateManager;
 import com.redhat.devtools.lsp4ij.launching.ui.UICommandLineUpdater;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
@@ -47,16 +50,21 @@ import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedInput;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
 import com.redhat.devtools.lsp4ij.settings.LanguageServerEnablement.Scope;
+import com.redhat.devtools.lsp4ij.settings.ui.JsonTextField;
 import com.redhat.devtools.lsp4ij.settings.ui.LanguageServerPanel;
 import com.redhat.devtools.lsp4ij.settings.ui.ServerMappingsPanel;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
+import com.redhat.devtools.lsp4ij.templates.TemplateComparison;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.PropertyKey;
 import org.jetbrains.annotations.TestOnly;
+import org.jetbrains.annotations.VisibleForTesting;
 
 import javax.swing.*;
 import java.awt.FlowLayout;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -88,6 +96,8 @@ public class LanguageServerView implements Disposable {
     private final JBCheckBox enabledInThisProjectCheckBox = new JBCheckBox(LanguageServerBundle.message("language.server.enabled.in.this.project"));
     private LanguageServerPanel languageServerPanel;
     private ServerMappingsPanel mappingPanel;
+    // Compare with template, for a user-defined language server created from a template (#2604), or null
+    private @Nullable ActionLink compareWithTemplateLink;
     private final Set<JComponent> validatedComponents = new LinkedHashSet<>();
     private boolean suppressValidation;
     private boolean disposed;
@@ -95,6 +105,7 @@ public class LanguageServerView implements Disposable {
     private @Nullable String syncedCommandLine;
     private @Nullable UserDefinedTransport syncedTransport;
     private @NotNull Map<String, String> syncedInputValues = Collections.emptyMap();
+    private @Nullable Runnable beforeApplyServerDefinitionCommit;
 
     public LanguageServerView(@NotNull LanguageServerDefinition languageServerDefinition,
                               @Nullable LanguageServerNameProvider languageServerNameProvider,
@@ -328,6 +339,11 @@ public class LanguageServerView implements Disposable {
         this.hasInstallerSyncBaseline = true;
     }
 
+    @ApiStatus.Internal
+    public void setBeforeApplyServerDefinitionCommit(@Nullable Runnable beforeApplyServerDefinitionCommit) {
+        this.beforeApplyServerDefinitionCommit = beforeApplyServerDefinitionCommit;
+    }
+
     /**
      * Selectively updates the command line, transport, and command input values from persisted settings
      * after an installer run, preserving any user edits made in unrelated fields or modified installer fields.
@@ -354,6 +370,7 @@ public class LanguageServerView implements Disposable {
                     : new LinkedHashMap<>(userDef.getInputValues());
         }
 
+        boolean formChanged = false;
         suppressValidation = true;
         try {
             if (!hasInstallerSyncBaseline) {
@@ -367,9 +384,11 @@ public class LanguageServerView implements Disposable {
             if (commandMatchesBaseline && transportMatchesBaseline) {
                 if (!isEquals(this.getCommandLine(), newCommandLine)) {
                     this.setCommandLine(newCommandLine);
+                    formChanged = true;
                 }
                 if (!Objects.equals(this.getTransport(), newTransport)) {
                     this.setTransport(newTransport);
+                    formChanged = true;
                 }
                 syncedCommandLine = normalizeNullable(newCommandLine);
                 syncedTransport = newTransport;
@@ -399,12 +418,15 @@ public class LanguageServerView implements Disposable {
             if (!Objects.equals(languageServerPanel.getInputs(), newInputs)
                     || !Objects.equals(currentInputValues, mergedInputValues)) {
                 languageServerPanel.setInputs(newInputs, mergedInputValues);
+                formChanged = true;
             }
             syncedInputValues = updatedSyncedInputValues;
         } finally {
             suppressValidation = false;
         }
-        updateValidation();
+        if (formChanged) {
+            updateValidation();
+        }
     }
 
     private static @NotNull String normalizeNullable(@Nullable String value) {
@@ -634,25 +656,100 @@ public class LanguageServerView implements Disposable {
                 .updateSettings(languageServerId, globalSettings, false);
 
         LanguageServerDefinitionListener.LanguageServerChangedEvent serverChangedEvent = null;
-        if (languageServerDefinition instanceof UserDefinedLanguageServerDefinition) {
-            // Update user-defined language server definition
-            serverChangedEvent = LanguageServersRegistry.getInstance()
-                    .updateServerDefinition(
-                            new LanguageServersRegistry.UpdateServerDefinitionRequest(project,
-                                    languageServerDefinition,
-                                    getDisplayName(),
-                                    getServerUrl(),
-                                    getCommandLine(),
-                                    getWorkingDir(),
-                                    getEnvData() != null ? getEnvData().getEnvs() : null,
-                                    isIncludeSystemEnvironmentVariables(),
-                                    getMappings(),
-                                    getClientConfigurationContent(),
-                                    getInstallerConfigurationContent(),
-                                    getWorkspaceFolderStrategyConfiguration(),
-                                    getTransport(),
-                                    getInputValues()),
-                            false);
+        if (languageServerDefinition instanceof UserDefinedLanguageServerDefinition userDef) {
+            if (beforeApplyServerDefinitionCommit != null) {
+                beforeApplyServerDefinitionCommit.run();
+            }
+            String commandLineToSave = getCommandLine();
+            UserDefinedTransport transportToSave = getTransport();
+            Map<String, String> inputValuesToSave = getInputValues();
+            List<UserDefinedInput> updatedInputs = null;
+            boolean updatedCommandOrTransportFromPersisted = false;
+            boolean updatedInputsFromPersisted = false;
+            synchronized (userDef) {
+                UserDefinedLanguageServerSettings.UserDefinedLanguageServerItemSettings userSettings =
+                        UserDefinedLanguageServerSettings.getInstance().getUserDefinedLanguageServerSettings(userDef.getId());
+                String persistedCommandLine = userSettings != null ? userSettings.getCommandLine() : userDef.getCommandLine();
+                UserDefinedTransport persistedTransport = userSettings != null ? userSettings.getTransport() : userDef.getTransport();
+                List<UserDefinedInput> persistedInputs = userSettings != null
+                        ? UserDefinedInputSettings.toInputs(userSettings.getInputs())
+                        : userDef.getInputs();
+                Map<String, String> persistedInputValues = userSettings != null
+                        ? new LinkedHashMap<>(userSettings.getInputValues())
+                        : new LinkedHashMap<>(userDef.getInputValues());
+
+                if (hasInstallerSyncBaseline) {
+                    boolean commandMatchesBaseline = isEquals(commandLineToSave, syncedCommandLine);
+                    boolean transportMatchesBaseline = Objects.equals(transportToSave, syncedTransport);
+                    if (commandMatchesBaseline && transportMatchesBaseline
+                            && (!isEquals(commandLineToSave, persistedCommandLine)
+                            || !Objects.equals(transportToSave, persistedTransport))) {
+                        commandLineToSave = persistedCommandLine;
+                        transportToSave = persistedTransport;
+                        updatedCommandOrTransportFromPersisted = true;
+                    }
+
+                    Map<String, String> mergedInputValues = new LinkedHashMap<>(inputValuesToSave);
+                    Set<String> allInputKeys = new LinkedHashSet<>();
+                    allInputKeys.addAll(inputValuesToSave.keySet());
+                    allInputKeys.addAll(syncedInputValues.keySet());
+                    allInputKeys.addAll(persistedInputValues.keySet());
+                    for (String key : allInputKeys) {
+                        String currentValue = normalizeNullable(inputValuesToSave.get(key));
+                        String syncedValue = normalizeNullable(syncedInputValues.get(key));
+                        if (Objects.equals(currentValue, syncedValue)) {
+                            if (persistedInputValues.containsKey(key)) {
+                                mergedInputValues.put(key, persistedInputValues.get(key));
+                            } else {
+                                mergedInputValues.remove(key);
+                            }
+                        }
+                    }
+                    if (!Objects.equals(languageServerPanel.getInputs(), persistedInputs)
+                            || !Objects.equals(inputValuesToSave, mergedInputValues)) {
+                        updatedInputs = persistedInputs;
+                        inputValuesToSave = mergedInputValues;
+                        updatedInputsFromPersisted = true;
+                    }
+                }
+
+                // Update user-defined language server definition atomically with the persisted installer comparison
+                serverChangedEvent = LanguageServersRegistry.getInstance()
+                        .updateServerDefinition(
+                                new LanguageServersRegistry.UpdateServerDefinitionRequest(project,
+                                        languageServerDefinition,
+                                        getDisplayName(),
+                                        getServerUrl(),
+                                        commandLineToSave,
+                                        getWorkingDir(),
+                                        getEnvData() != null ? getEnvData().getEnvs() : null,
+                                        isIncludeSystemEnvironmentVariables(),
+                                        getMappings(),
+                                        getClientConfigurationContent(),
+                                        getInstallerConfigurationContent(),
+                                        getWorkspaceFolderStrategyConfiguration(),
+                                        transportToSave,
+                                        inputValuesToSave),
+                                false);
+            }
+            if (updatedCommandOrTransportFromPersisted || updatedInputsFromPersisted) {
+                suppressValidation = true;
+                try {
+                    if (updatedCommandOrTransportFromPersisted) {
+                        if (!isEquals(this.getCommandLine(), commandLineToSave)) {
+                            this.setCommandLine(commandLineToSave);
+                        }
+                        if (!Objects.equals(this.getTransport(), transportToSave)) {
+                            this.setTransport(transportToSave);
+                        }
+                    }
+                    if (updatedInputsFromPersisted && updatedInputs != null) {
+                        languageServerPanel.setInputs(updatedInputs, inputValuesToSave);
+                    }
+                } finally {
+                    suppressValidation = false;
+                }
+            }
         }
 
         // Switched off before the events, which can restart the language server, and on after them, so that it starts
@@ -834,7 +931,92 @@ public class LanguageServerView implements Disposable {
         panel.add(enabledInAllProjectsCheckBox);
         panel.add(Box.createHorizontalStrut(JBUI.scale(20)));
         panel.add(enabledInThisProjectCheckBox);
+        if (languageServerDefinition instanceof UserDefinedLanguageServerDefinition userDefined
+                && userDefined.getTemplateId() != null) {
+            // Above the tabs, as it compares the values of several of them
+            compareWithTemplateLink = TemplateComparison.createLink(userDefined.getTemplateId(), findTemplate(),
+                    LanguageServerBundle.message("language.server.compare.with.template.tooltip"),
+                    this::compareWithTemplate);
+            panel.add(Box.createHorizontalStrut(JBUI.scale(20)));
+            panel.add(compareWithTemplateLink);
+        }
         return panel;
+    }
+
+    /**
+     * Returns the template which the user-defined language server was created from.
+     *
+     * @return the template, or null for a language server created without a template, or from one which LSP4IJ doesn't
+     * have, as an imported one.
+     */
+    private @Nullable LanguageServerTemplate findTemplate() {
+        String templateId = languageServerDefinition instanceof UserDefinedLanguageServerDefinition userDefined
+                ? userDefined.getTemplateId()
+                : null;
+        return templateId != null ? LanguageServerTemplateManager.getInstance().findTemplateById(templateId) : null;
+    }
+
+    /**
+     * Shows the values of the language server, as the page has them, against those of its template, in the diff viewer.
+     */
+    private void compareWithTemplate() {
+        var template = findTemplate();
+        if (template != null && compareWithTemplateLink != null) {
+            TemplateComparison.show(project, compareWithTemplateLink, template, getDisplayName(),
+                    createTemplateDiffRequests(template));
+        }
+    }
+
+    /**
+     * Returns the diff requests of Compare with template, in the order of the tabs of the page: one for each part of
+     * the language server which differs from its template. The diff viewer edits the configuration, the initialization
+     * options, the client configuration and the installer through their editors on the page, and the JSON Schema of the
+     * configuration as Edit JSON Schema does: what the user takes over changes the page, which Apply saves. The mappings,
+     * which tables edit, are shown read only.
+     *
+     * @param template the template which the language server was created from.
+     * @return the diff requests of the parts which differ.
+     */
+    @VisibleForTesting
+    @NotNull List<SimpleDiffRequest> createTemplateDiffRequests(@NotNull LanguageServerTemplate template) {
+        List<TemplateComparison.Part> parts = new ArrayList<>();
+        parts.add(TemplateComparison.Part.readOnly(project,
+                LanguageServerBundle.message("template.compare.part.mappings"),
+                ServerMappingSettings.toTemplateJson(template.getAllMappings()),
+                ServerMappingSettings.toTemplateJson(getMappings())));
+        addEditedPart(parts, "template.compare.part.configuration", template.getConfiguration(),
+                languageServerPanel.getConfigurationWidget());
+        parts.add(TemplateComparison.Part.edited(project,
+                LanguageServerBundle.message("template.compare.part.configurationSchema"),
+                template.getConfigurationSchema(),
+                getConfigurationSchemaContent(),
+                schema -> {
+                    // As Edit JSON Schema sets it, which the configuration is then checked against
+                    if (!disposed) {
+                        setConfigurationSchemaContent(schema);
+                    }
+                },
+                this));
+        addEditedPart(parts, "template.compare.part.initializationOptions", template.getInitializationOptions(),
+                languageServerPanel.getInitializationOptionsWidget());
+        addEditedPart(parts, "template.compare.part.clientConfiguration", template.getClientConfiguration(),
+                languageServerPanel.getClientConfigurationWidget());
+        addEditedPart(parts, "template.compare.part.installer", template.getInstallerConfiguration(),
+                languageServerPanel.getInstallerConfigurationWidget());
+        return TemplateComparison.createRequests(project, template, getDisplayName(),
+                LanguageServerBundle.message("language.server.compare.with.template.server", getDisplayName()), parts);
+    }
+
+    /**
+     * Adds the part of the given JSON editor of the page, which the diff viewer edits, if the page shows it.
+     */
+    private void addEditedPart(@NotNull List<TemplateComparison.Part> parts,
+                               @NotNull @PropertyKey(resourceBundle = LanguageServerBundle.BUNDLE) String titleKey,
+                               @Nullable String template,
+                               @Nullable JsonTextField field) {
+        if (field != null) {
+            parts.add(TemplateComparison.Part.edited(project, LanguageServerBundle.message(titleKey), template, field));
+        }
     }
 
     private UIConfiguration createUIConfiguration() {

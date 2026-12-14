@@ -23,7 +23,6 @@ import com.intellij.openapi.extensions.PluginDescriptor;
 import com.intellij.openapi.fileTypes.*;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.project.ProjectManager;
-import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.Pair;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiFile;
@@ -44,6 +43,9 @@ import com.redhat.devtools.lsp4ij.settings.GlobalLanguageServerSettings;
 import com.redhat.devtools.lsp4ij.settings.LanguageServerSettings;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import com.redhat.devtools.lsp4ij.usages.LSPFindUsagesProvider;
+import kotlinx.coroutines.CoroutineScope;
+import kotlinx.coroutines.CoroutineScopeKt;
+import kotlinx.coroutines.JobKt;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -91,11 +93,12 @@ public class LanguageServersRegistry implements Disposable {
     // them; otherwise the platform retains a hard ref to the contributing plugin's Language.
     private final Map<Language, LSPFindUsagesProvider> registeredFindUsagesProviders = new ConcurrentHashMap<>();
 
-    // The parent of the extension point listeners, which dispose() disposes, so that they end with this service. Not a
-    // CoroutineScope: ExtensionPointName's overload with one is internal up to 2026.2 (#2274), and ExtensionPoint's
-    // would need a scope that this service cancels (#1971)
-    private final Disposable extensionPointListenersDisposable =
-            Disposer.newDisposable("LSP4IJ language server extension point listeners");
+    // The scope of the extension point listeners, which dispose() cancels, so that they end with this service, as with
+    // a Disposable as their parent: ExtensionPoint's overload with a scope is public, unlike ExtensionPointName's,
+    // which is internal up to 2026.2 (#2274), and the one with a Disposable is deprecated (#1971). The CoroutineScope
+    // that a service can get in its constructor ends earlier: when LSP4IJ is unloaded, before the extensions of the
+    // plugins unloaded with it are removed
+    private final CoroutineScope extensionPointListenersScope = CoroutineScopeKt.CoroutineScope(JobKt.Job(null));
 
     private LanguageServersRegistry() {
         initialize();
@@ -132,7 +135,7 @@ public class LanguageServersRegistry implements Disposable {
     private <T> void registerEpListener(@NotNull ExtensionPointName<T> epName,
                                         @NotNull java.util.function.Consumer<T> onAdded,
                                         @NotNull java.util.function.Consumer<T> onRemoved) {
-        epName.addExtensionPointListener(new ExtensionPointListener<T>() {
+        var listener = new ExtensionPointListener<T>() {
             @Override
             public void extensionAdded(@NotNull T extension, @NotNull PluginDescriptor pluginDescriptor) {
                 try {
@@ -150,13 +153,14 @@ public class LanguageServersRegistry implements Disposable {
                     LOGGER.error("Error while handling extensionRemoved for {}", epName.getName(), e);
                 }
             }
-        }, extensionPointListenersDisposable);
+        };
+        epName.getPoint().addExtensionPointListener(extensionPointListenersScope, false, listener);
     }
 
     @Override
     public void dispose() {
         // Removes the extension point listeners
-        Disposer.dispose(extensionPointListenersDisposable);
+        CoroutineScopeKt.cancel(extensionPointListenersScope, null);
         // Undo platform-side LanguageFindUsages registrations: on lsp4ij's own unload, no
         // updateLanguages() call would otherwise prune them.
         for (var entry : registeredFindUsagesProviders.entrySet()) {
@@ -290,6 +294,7 @@ public class LanguageServersRegistry implements Disposable {
         definition.setTransport(settings.getTransport());
         definition.setInputs(UserDefinedInputSettings.toInputs(settings.getInputs()));
         definition.setInputValues(settings.getInputValues());
+        definition.setTemplateBase(settings.getTemplateBase());
         return definition;
     }
 
@@ -645,6 +650,7 @@ public class LanguageServersRegistry implements Disposable {
             if (serverDefinition instanceof UserDefinedLanguageServerDefinition userDefinedServer) {
                 UserDefinedLanguageServerSettings.UserDefinedLanguageServerItemSettings settings = new UserDefinedLanguageServerSettings.UserDefinedLanguageServerItemSettings();
                 settings.setTemplateId(userDefinedServer.getTemplateId());
+                settings.setTemplateBase(userDefinedServer.getTemplateBase());
                 settings.setServerId(languageServerId);
                 settings.setServerName(userDefinedServer.getDisplayName());
                 settings.setServerUrl(userDefinedServer.getUrl());

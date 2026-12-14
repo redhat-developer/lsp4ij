@@ -8,7 +8,7 @@
 package com.redhat.devtools.lsp4ij.installation.definition.tasks;
 
 import com.intellij.openapi.util.SystemInfo;
-import com.intellij.openapi.util.io.FileUtil;
+import com.intellij.openapi.util.io.NioFiles;
 import com.intellij.testFramework.TestApplicationManager;
 import com.redhat.devtools.lsp4ij.installation.CommandLineUpdater;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
@@ -234,7 +234,7 @@ public class ReplaceTemplateCommandTaskTest {
             assertTrue(check(descriptor, commands));
             assertEquals(List.of("/opt/llvm/bin/clangd"), commands);
         } finally {
-            FileUtil.delete(serverDist);
+            NioFiles.deleteRecursively(serverDist);
         }
     }
 

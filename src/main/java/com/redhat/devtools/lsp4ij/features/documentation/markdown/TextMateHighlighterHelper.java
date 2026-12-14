@@ -25,8 +25,16 @@ import org.jetbrains.annotations.Nullable;
 import org.jetbrains.plugins.textmate.TextMateService;
 import org.jetbrains.plugins.textmate.language.TextMateLanguageDescriptor;
 import org.jetbrains.plugins.textmate.language.syntax.highlighting.TextMateHighlighter;
+import com.intellij.textmate.joni.JoniRegexFactory;
+import org.jetbrains.plugins.textmate.language.syntax.lexer.TextMateCachingSyntaxMatcherCoreKt;
 import org.jetbrains.plugins.textmate.language.syntax.lexer.TextMateHighlightingLexer;
 import org.jetbrains.plugins.textmate.language.syntax.lexer.TextMateLexerDataStorage;
+import org.jetbrains.plugins.textmate.language.syntax.lexer.TextMateSyntaxMatcher;
+import org.jetbrains.plugins.textmate.language.syntax.lexer.TextMateSyntaxMatcherImpl;
+import org.jetbrains.plugins.textmate.language.syntax.selector.TextMateCachingSelectorWeigherKt;
+import org.jetbrains.plugins.textmate.language.syntax.selector.TextMateSelectorWeigherImpl;
+import org.jetbrains.plugins.textmate.regex.CaffeineCachingRegexProvider;
+import org.jetbrains.plugins.textmate.regex.RememberingLastMatchRegexFactory;
 
 import java.util.List;
 import java.util.Locale;
@@ -85,7 +93,7 @@ public class TextMateHighlighterHelper {
         // TextMate exists, highlight the code with the textmate
         int length = code.length();
         var textMateHighlighter = new TextMateHighlighter(new TextMateHighlightingLexer(languageDescriptor,
-                Registry.get("textmate.line.highlighting.limit").asInteger()));
+                createSyntaxMatcher(), Registry.get("textmate.line.highlighting.limit").asInteger()));
 
         EditorColorsScheme scheme = EditorColorsManager.getInstance().getGlobalScheme();
         var editorHighlighter = new TextMateLexerEditorHighlighter(textMateHighlighter, scheme);
@@ -97,6 +105,19 @@ public class TextMateHighlighterHelper {
         var htmlTextMate = HtmlSyntaxInfoUtil.getHtmlContent(code, highlighterRangeIterator, scheme, length);
         html.append(htmlTextMate);
         return true;
+    }
+
+    /**
+     * Returns the syntax matcher which the constructor of {@link TextMateHighlightingLexer} without one, deprecated
+     * since 2025.1, creates for each lexer, from 2025.3 to 2026.3: Joni regular expressions, which remember their last
+     * match, cached, with a cached selector weigher, and the matches cached.
+     */
+    private static @NotNull TextMateSyntaxMatcher createSyntaxMatcher() {
+        var regexProvider = new CaffeineCachingRegexProvider(
+                new RememberingLastMatchRegexFactory(new JoniRegexFactory()));
+        var selectorWeigher = TextMateCachingSelectorWeigherKt.caching(new TextMateSelectorWeigherImpl());
+        return TextMateCachingSyntaxMatcherCoreKt.caching(
+                new TextMateSyntaxMatcherImpl(regexProvider, selectorWeigher));
     }
 
     /**
