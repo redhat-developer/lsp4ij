@@ -19,8 +19,10 @@ import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.project.DumbAware;
 import com.intellij.openapi.project.Project;
+import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServerManager;
 import com.redhat.devtools.lsp4ij.installation.ServerInstallationContext;
+import com.redhat.devtools.lsp4ij.installation.ServerInstallerBase;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
@@ -94,8 +96,22 @@ public abstract class InstallServerActionBase extends AnAction implements DumbAw
             return;
         }
         LanguageServerDefinition serverDefinition = serverDefinitionSupplier.get();
+        if (serverDefinition != null && isInstalling(serverDefinition)) {
+            e.getPresentation().setEnabled(false);
+            e.getPresentation().setDescription(LanguageServerBundle.message("action.lsp.console.explorer.install.server.running"));
+            return;
+        }
         boolean enabled = serverDefinition != null && canInstall.test(serverDefinition);
         e.getPresentation().setEnabled(enabled);
+    }
+
+    /**
+     * Returns true while an installation of the given language server runs: another one, as a second Reinstall, would
+     * end it, and with it the start of the language server which it stopped for itself, as the second one finds it
+     * stopped (#2657).
+     */
+    private static boolean isInstalling(@NotNull LanguageServerDefinition serverDefinition) {
+        return serverDefinition.getServerInstaller() instanceof ServerInstallerBase installer && installer.isInstalling();
     }
 
     @Override
@@ -112,7 +128,7 @@ public abstract class InstallServerActionBase extends AnAction implements DumbAw
             return;
         }
         LanguageServerDefinition serverDefinition = serverDefinitionSupplier.get();
-        if (serverDefinition == null || !canInstall.test(serverDefinition)) {
+        if (serverDefinition == null || !canInstall.test(serverDefinition) || isInstalling(serverDefinition)) {
             return;
         }
         ServerInstallationContext invocationContext = new ServerInstallationContext()
