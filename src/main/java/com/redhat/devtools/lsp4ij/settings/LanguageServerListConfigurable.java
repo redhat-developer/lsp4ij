@@ -20,8 +20,8 @@ import com.intellij.ide.BrowserUtil;
 import com.intellij.ide.DataManager;
 import com.intellij.notification.Notification;
 import com.intellij.notification.NotificationType;
-import com.intellij.openapi.Disposable;
 import com.intellij.openapi.actionSystem.ActionPlaces;
+import com.intellij.openapi.actionSystem.ActionUiKind;
 import com.intellij.openapi.actionSystem.ActionUpdateThread;
 import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
@@ -30,6 +30,7 @@ import com.intellij.openapi.actionSystem.DataContext;
 import com.intellij.openapi.actionSystem.PlatformDataKeys;
 import com.intellij.openapi.actionSystem.Separator;
 import com.intellij.openapi.actionSystem.ex.ActionUtil;
+import com.intellij.openapi.actionSystem.impl.SimpleDataContext;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.options.ConfigurationException;
@@ -41,6 +42,7 @@ import com.intellij.openapi.ui.MessageType;
 import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.ui.popup.Balloon;
 import com.intellij.openapi.ui.popup.JBPopupFactory;
+import com.intellij.openapi.util.CheckedDisposable;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.NlsContexts;
 import com.intellij.openapi.vfs.VirtualFile;
@@ -157,7 +159,7 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
 
     private boolean isTreeInitialized;
     private final LanguageServersConfigurationTab configurationTab = new LanguageServersConfigurationTab();
-    private final Disposable balloonDisposable = Disposer.newDisposable("LanguageServerListConfigurable.balloons");
+    private final CheckedDisposable balloonDisposable = Disposer.newCheckedDisposable("LanguageServerListConfigurable.balloons");
     private final Set<String> pendingInstallerUpdateServerIds = ConcurrentHashMap.newKeySet();
     private final Map<Notification, AtomicReference<Balloon>> preparedFeedbackBalloons = Collections.synchronizedMap(new WeakHashMap<>());
     private @NotNull Supplier<? extends @NotNull Collection<? extends LanguageServerDefinition>> serverDefinitionsSupplier;
@@ -529,7 +531,7 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
                 ApplicationManager.getApplication().invokeLater(
                         hideBalloon, ModalityState.any(),
                         ignored -> project.isDisposed()
-                                || Disposer.isDisposed(balloonDisposable)
+                                || balloonDisposable.isDisposed()
                                 || balloon.isDisposed());
             }
         });
@@ -545,7 +547,7 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
                 preparedFeedbackBalloons.remove(notification);
                 return;
             }
-            if (project.isDisposed() || Disposer.isDisposed(balloonDisposable)) {
+            if (project.isDisposed() || balloonDisposable.isDisposed()) {
                 preparedFeedbackBalloons.remove(notification);
                 return;
             }
@@ -680,17 +682,16 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
                         child.setEnabled(false);
                     }
                     try {
-                        DataContext baseContext = DataManager.getInstance().getDataContext(anchorComponent);
-                        DataContext actionContext = dataId -> {
-                            if (Notification.KEY.is(dataId)) {
-                                return notification;
-                            }
-                            if (CommonDataKeys.PROJECT.is(dataId)) {
-                                return project;
-                            }
-                            return baseContext.getData(dataId);
-                        };
-                        ActionUtil.invokeAction(action, actionContext, ActionPlaces.NOTIFICATION, null, null);
+                        DataContext actionContext = SimpleDataContext.builder()
+                                .setParent(DataManager.getInstance().getDataContext(anchorComponent))
+                                .add(Notification.KEY, notification)
+                                .add(CommonDataKeys.PROJECT, project)
+                                .build();
+                        // As the deprecated ActionUtil.invokeAction(AnAction, DataContext, String, InputEvent, Runnable)
+                        // does, with the kind of UI of a notification's place
+                        AnActionEvent event = AnActionEvent.createEvent(action, actionContext, null,
+                                ActionPlaces.NOTIFICATION, ActionUiKind.NONE, null);
+                        ActionUtil.performAction(action, event);
                     } finally {
                         Balloon balloon = balloonRef[0];
                         if (balloon != null && !balloon.isDisposed()) {
