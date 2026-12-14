@@ -20,6 +20,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.stream.Collectors;
 
 /**
@@ -65,7 +66,12 @@ public class FileNamePatternServerMappingTablePanel extends AbstractServerMappin
 
             @Override
             public void setValue(ServerMappingSettings mapping, String value) {
-                mapping.setFileNamePatterns(Arrays.asList(value.split(";")));
+                // The table commits the value of a cell whether it changed or not: a mapping with a file type name and
+                // patterns, which is one row (#2626), keeps its file type name unless its patterns change
+                List<String> patterns = Arrays.asList(value.split(";"));
+                if (!patterns.equals(mapping.getFileNamePatterns())) {
+                    mapping.setFileNamePatterns(patterns);
+                }
             }
 
             @Override
