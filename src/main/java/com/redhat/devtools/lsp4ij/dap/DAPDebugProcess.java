@@ -559,19 +559,30 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
 
     /**
      * Sends a line typed in the debug console to the debug adapter as an evaluate request with the context repl, in
-     * the selected stack frame when the program is stopped, and prints its result, or the adapter's error, in the
-     * console. The lines are evaluated one after the other, so that the adapter gets them, and the console shows
-     * their results, in the order they were typed.
+     * the selected stack frame when the program is stopped, and else in the DAP session which Evaluate Expression
+     * evaluates in, and prints its result, or the adapter's error, in the console. The lines are evaluated one after
+     * the other, so that the adapter gets them, and the console shows their results, in the order they were typed.
      *
      * @param line the typed line, without its line end.
      */
     private void evaluateConsoleLine(@NotNull String line) {
         DAPStackFrame frame = getCurrentDapStackFrame();
-        DAPClient client = frame != null ? frame.getClient() : parentClient;
-        if (client == null) {
+        DAPClient client;
+        if (frame != null) {
+            client = frame.getClient();
+        } else if (parentClient == null) {
             // Typed before the debug session made its client: the line is not dropped silently
             print(DAPClient.CONSOLE_LINE_NOT_SENT, ConsoleViewContentType.ERROR_OUTPUT);
             return;
+        } else {
+            // While the program runs, the session which Evaluate Expression evaluates in: in a tree of DAP sessions, as
+            // vscode-js-debug starts, the root runs no program, and the session of the process or the page does (#2679)
+            DAPGlobalEvaluator.Target target = DAPGlobalEvaluator.getTarget(parentClient);
+            if (target.client() == null) {
+                print(target.error(), ConsoleViewContentType.ERROR_OUTPUT);
+                return;
+            }
+            client = target.client();
         }
         Integer frameId = frame != null ? frame.getFrameId() : null;
         synchronized (consoleLock) {

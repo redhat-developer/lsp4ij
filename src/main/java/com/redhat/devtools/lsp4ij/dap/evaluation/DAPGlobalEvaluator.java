@@ -130,7 +130,7 @@ public class DAPGlobalEvaluator extends XDebuggerEvaluator {
     /**
      * The DAP session which a global evaluation is sent to, or the error which says why there is none.
      */
-    record Target(@Nullable DAPClient client, @NotNull String error) {
+    public record Target(@Nullable DAPClient client, @NotNull String error) {
     }
 
     /**
@@ -141,7 +141,7 @@ public class DAPGlobalEvaluator extends XDebuggerEvaluator {
      * @param root the client of the DAP session which the debug session started, or null while there is none.
      * @return the DAP session to evaluate in, or the error which says why there is none.
      */
-    static @NotNull Target getTarget(@Nullable DAPClient root) {
+    public static @NotNull Target getTarget(@Nullable DAPClient root) {
         if (root == null) {
             return new Target(null, DAPBundle.message("dap.evaluation.global.error.notConnected"));
         }
