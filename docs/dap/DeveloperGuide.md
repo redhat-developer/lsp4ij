@@ -768,8 +768,9 @@ templates, so that they can be made again whenever the UI changes. These are the
 - `python-debugpy/attach_fields_preview.png` and `attach_fields_forced.png`, the same two of `ruby-rdbg`,
   `vscode-js-debug/run_configuration_ts.png`, and `buildx-dockerfile/setup-05-file-selection.png` and
   `config-01-dap-parameters.png`;
-- in `docs/images`, for the user guide of LSP4IJ: `LanguageServerPreferencesMappings.png`, the `Language Servers` page
-  with the `Mappings` tab of a language server of a template.
+- in `docs/images`, for the user guide of LSP4IJ: `LanguageServerPreferences.png` and
+  `LanguageServerPreferencesMappings.png`, the `Language Servers` page, with its toolbar, and the `Server` and the
+  `Mappings` tab of a language server of a template.
 
 The others are made by hand, and must be made again by hand when what they show changes: the `New Debug Adapter Server`
 dialog (`*/select_template.png`), the types of run configurations (`DAP_config_type.png`), the other steps of the
