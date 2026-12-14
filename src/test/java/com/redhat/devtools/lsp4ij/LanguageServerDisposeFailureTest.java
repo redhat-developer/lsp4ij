@@ -10,8 +10,11 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij;
 
+import com.intellij.openapi.Disposable;
+import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.util.Disposer;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.redhat.devtools.lsp4ij.client.LanguageClientImpl;
 import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures;
@@ -39,7 +42,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  * language servers from being disposed nor stays among the started servers: when its server definition is removed,
  * and when the project closes. A dispose that is canceled ends the disposing, and the language servers it did not reach
  * stay started, for a later removal or close to dispose. A language server whose language client fails to be disposed
- * still stops its connection.
+ * still stops its connection. A language server which is disposed leaves the Disposer tree with its children, where it
+ * would otherwise stay until its project is disposed (#2674).
  */
 public class LanguageServerDisposeFailureTest extends LSPCodeInsightFixtureTestCase {
 
@@ -210,6 +214,78 @@ public class LanguageServerDisposeFailureTest extends LSPCodeInsightFixtureTestC
             assertEquals(1, failingClient.stops.get());
         } finally {
             LanguageServersRegistry.getInstance().removeServerDefinition(project, failingClient);
+        }
+    }
+
+    public void testALanguageServerRemovedWithItsDefinitionLeavesTheDisposerTreeWithItsChildren() throws Exception {
+        var languageServer = start("one.failing");
+        var child = probe(languageServer);
+
+        LanguageServersRegistry.getInstance().removeServerDefinition(project, definition);
+
+        assertLeftTheDisposerTree(languageServer, child);
+    }
+
+    public void testALanguageServerDisposedAsTheProjectClosesLeavesTheDisposerTreeWithItsChildren() throws Exception {
+        var languageServer = start("other.ts");
+        var child = probe(languageServer);
+
+        // The project of the tests is not disposed after it, which would have cleared its part of the tree
+        accessor.projectClosing(project);
+
+        assertLeftTheDisposerTree(languageServer, child);
+    }
+
+    public void testALanguageServerRemovedOnAnotherThreadLeavesTheDisposerTreeOnTheUIThread() throws Exception {
+        var languageServer = start("one.failing");
+        var child = probe(languageServer);
+
+        var removal = ApplicationManager.getApplication().executeOnPooledThread(
+                () -> LanguageServersRegistry.getInstance().removeServerDefinition(project, definition));
+        PlatformTestUtil.waitWithEventsDispatching("the definition is removed", removal::isDone, 10);
+        removal.get();
+        PlatformTestUtil.waitWithEventsDispatching("the language server leaves the Disposer tree", child::isDisposed, 10);
+
+        assertTrue("its children, as its file listener, are disposed on the UI thread", child.onTheUIThread);
+        assertLeftTheDisposerTree(languageServer, child);
+    }
+
+    /**
+     * Returns a new child of the given language server in the Disposer tree, as its file listener and the synchronizers
+     * of its documents are.
+     */
+    private static @NotNull Probe probe(@NotNull LanguageServerWrapper languageServer) {
+        var probe = new Probe();
+        Disposer.register(languageServer, probe);
+        return probe;
+    }
+
+    private static void assertLeftTheDisposerTree(@NotNull LanguageServerWrapper languageServer, @NotNull Probe child) {
+        assertTrue(languageServer.isDisposed());
+        assertTrue("its children are disposed with it (#2674)", child.disposed);
+        // The Disposer takes no child for an object which it disposed: it would for one which only had its own dispose,
+        // which stays in the tree
+        var another = Disposer.newDisposable();
+        try {
+            assertFalse("it left the Disposer tree (#2674)", Disposer.tryRegister(languageServer, another));
+        } finally {
+            Disposer.dispose(another);
+        }
+    }
+
+    private static final class Probe implements Disposable {
+
+        private volatile boolean disposed;
+        private volatile boolean onTheUIThread;
+
+        @Override
+        public void dispose() {
+            onTheUIThread = ApplicationManager.getApplication().isDispatchThread();
+            disposed = true;
+        }
+
+        boolean isDisposed() {
+            return disposed;
         }
     }
 
