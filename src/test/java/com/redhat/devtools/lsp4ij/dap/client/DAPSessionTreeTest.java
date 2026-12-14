@@ -26,6 +26,7 @@ import com.redhat.devtools.lsp4ij.dap.DAPDebugProcess;
 import com.redhat.devtools.lsp4ij.dap.DebugMode;
 import com.redhat.devtools.lsp4ij.dap.DebugSessionConsoleText;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfiguration;
+import com.redhat.devtools.lsp4ij.dap.console.DAPConsoleView;
 import com.redhat.devtools.lsp4ij.dap.evaluation.DAPGlobalEvaluator;
 import org.eclipse.lsp4j.debug.Capabilities;
 import org.eclipse.lsp4j.debug.ConfigurationDoneArguments;
@@ -155,6 +156,56 @@ public class DAPSessionTreeTest extends HeavyPlatformTestCase {
         process.terminated();
         root.terminated();
         waitForTheDebugSessionToStop();
+    }
+
+    public void testALineTypedInTheConsoleWhileTheProgramRunsGoesToTheSessionOfEvaluateExpression() throws Exception {
+        var root = debug();
+        // As vscode-js-debug starts a session for a process, and one below it for each of its workers
+        var process = startChildSession(root);
+        var worker = startChildSession(process);
+
+        typeInTheConsole("1 + 1");
+
+        PlatformTestUtil.waitWithEventsDispatching("the session of the process gets the line", process.evaluated::isDone,
+                BOUND_SECONDS);
+        assertEquals("1 + 1", process.evaluated.get());
+        assertFalse("the root session, which runs no program, doesn't get it (#2679)", root.evaluated.isDone());
+        assertFalse("the session of the worker doesn't get it", worker.evaluated.isDone());
+
+        worker.terminated();
+        process.terminated();
+        root.terminated();
+        waitForTheDebugSessionToStop();
+    }
+
+    public void testALineTypedInTheConsoleWhileTheProgramRunsInTwoProcessesIsNotSent() throws Exception {
+        var root = debug();
+        var first = startChildSession(root);
+        var second = startChildSession(root);
+
+        typeInTheConsole("1 + 1");
+
+        String ambiguous = DAPBundle.message("dap.evaluation.global.error.ambiguous", 2);
+        PlatformTestUtil.waitWithEventsDispatching(() -> "the console says which session is unknown, console:\n" + console(),
+                () -> console().contains(ambiguous), BOUND_SECONDS);
+        assertFalse("the root session doesn't get it", root.evaluated.isDone());
+        assertFalse(first.evaluated.isDone());
+        assertFalse(second.evaluated.isDone());
+
+        first.terminated();
+        second.terminated();
+        root.terminated();
+        waitForTheDebugSessionToStop();
+    }
+
+    /**
+     * Types the given line in the debug console, as its input handler takes it once the user pressed Enter.
+     */
+    private void typeInTheConsole(@NotNull String line) {
+        var console = (DAPConsoleView) getDebugProcess().createConsole();
+        var input = console.getInputHandler();
+        assertNotNull("the debug console takes input", input);
+        input.accept(line);
     }
 
     public void testAGlobalEvaluationGoesToALiveSessionBelowATerminatedChild() throws Exception {

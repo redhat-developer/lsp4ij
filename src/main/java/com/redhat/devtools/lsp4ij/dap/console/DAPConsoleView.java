@@ -26,6 +26,7 @@ import com.redhat.devtools.lsp4ij.console.actions.AutoFoldingAction;
 import com.redhat.devtools.lsp4ij.console.actions.LSPClearConsoleAction;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.TestOnly;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -64,6 +65,14 @@ public class DAPConsoleView extends ConsoleViewImpl {
      */
     public void setInputHandler(@Nullable Consumer<String> inputHandler) {
         this.inputHandler = inputHandler;
+    }
+
+    /**
+     * Returns what takes each line typed in the console, as a test types one.
+     */
+    @TestOnly
+    public @Nullable Consumer<String> getInputHandler() {
+        return inputHandler;
     }
 
     /**
