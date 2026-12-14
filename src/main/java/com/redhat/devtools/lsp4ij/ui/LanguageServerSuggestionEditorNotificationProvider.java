@@ -14,6 +14,7 @@ import com.intellij.ide.util.PropertiesComponent;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.fileEditor.FileEditor;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.project.ProjectManager;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiFile;
 import com.intellij.ui.EditorNotificationPanel;
@@ -28,6 +29,7 @@ import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateManager;
 import com.redhat.devtools.lsp4ij.launching.ui.NewLanguageServerDialog;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NonNls;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -35,8 +37,11 @@ import org.jetbrains.annotations.VisibleForTesting;
 
 import javax.swing.*;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 
@@ -51,9 +56,49 @@ import java.util.function.Function;
 public class LanguageServerSuggestionEditorNotificationProvider implements EditorNotificationProvider {
 
     /**
-     * Key used in {@link PropertiesComponent} to determine if the notification should be suppressed.
+     * Key used in {@link PropertiesComponent}, for the whole IDE, of the ids of the templates whose suggestion the user
+     * dismissed (#1173). An LSP4IJ before 0.31.0 stored one flag under another key, which turned off the banner for every
+     * template and every file, and which nothing could turn on again: that flag is no longer read.
      */
-    private static final @NonNls String DISABLE_KEY = "lsp.install.server.notification.disabled";
+    private static final @NonNls String DISMISSED_TEMPLATES_KEY = "lsp.install.server.notification.dismissed.templates";
+
+    /**
+     * Returns the ids of the templates whose suggestion the user dismissed in the banner of a file, which the banner no
+     * longer suggests, in the order they were dismissed.
+     *
+     * @return the ids of the dismissed templates.
+     */
+    @ApiStatus.Internal
+    public static @NotNull List<String> getDismissedTemplateIds() {
+        List<String> ids = PropertiesComponent.getInstance().getList(DISMISSED_TEMPLATES_KEY);
+        return ids != null ? List.copyOf(ids) : List.of();
+    }
+
+    /**
+     * Dismisses the suggestion of the given templates: the banner of a file no longer suggests them, and still suggests
+     * the others.
+     *
+     * @param templateIds the ids of the templates.
+     */
+    @ApiStatus.Internal
+    public static void dismiss(@NotNull Collection<String> templateIds) {
+        Set<String> ids = new LinkedHashSet<>(getDismissedTemplateIds());
+        ids.addAll(templateIds);
+        PropertiesComponent.getInstance().setList(DISMISSED_TEMPLATES_KEY, List.copyOf(ids));
+    }
+
+    /**
+     * Makes the banner of a file suggest again the templates whose suggestion the user dismissed, in the editors which
+     * are open too.
+     */
+    @ApiStatus.Internal
+    public static void suggestDismissedAgain() {
+        // A list, which unsetValue doesn't remove
+        PropertiesComponent.getInstance().setList(DISMISSED_TEMPLATES_KEY, null);
+        for (Project project : ProjectManager.getInstance().getOpenProjects()) {
+            EditorNotifications.getInstance(project).updateAllNotifications();
+        }
+    }
 
     /**
      * Checks whether a notification should be shown for a given file in the editor.
@@ -70,8 +115,7 @@ public class LanguageServerSuggestionEditorNotificationProvider implements Edito
             @NotNull Project project,
             @NotNull VirtualFile virtualFile) {
 
-        // Do not show notification if user dismissed it
-        if (PropertiesComponent.getInstance().isTrueValue(DISABLE_KEY) || ApplicationManager.getApplication().isUnitTestMode()) {
+        if (ApplicationManager.getApplication().isUnitTestMode()) {
             return null;
         }
 
@@ -121,9 +165,12 @@ public class LanguageServerSuggestionEditorNotificationProvider implements Edito
         // Collect language server templates which match the file.
         List<LanguageServerTemplate> matchedTemplates = new ArrayList<>();
         Set<String> patterns = new HashSet<>();
+        // Not the templates whose suggestion the user dismissed (#1173)
+        var dismissed = getDismissedTemplateIds();
         for (var template : LanguageServerTemplateManager.getInstance().getTemplates()) {
             String filePattern = template.getMatchedMapping(virtualFile, project);
-            if (filePattern != null && template.isPromotable() && !isServerExists(template.getId())) {
+            if (filePattern != null && template.isPromotable() && !isServerExists(template.getId())
+                    && !dismissed.contains(template.getId())) {
                 matchedTemplates.add(template);
                 patterns.add(filePattern);
             }
@@ -183,10 +230,13 @@ public class LanguageServerSuggestionEditorNotificationProvider implements Edito
             });
         });
 
-        // Dismiss button (can be enhanced to persist dismissal if needed)
+        // Dismisses the templates which the banner suggests, and not the suggestion of others for other files (#1173),
+        // which Settings | Languages & Frameworks | Language Servers can make the banner suggest again
         panel.createActionLabel(LanguageServerBundle.message("language.server.suggest.install.dismiss"), () -> {
-            // Store preference to disable future notifications
-            PropertiesComponent.getInstance().setValue(DISABLE_KEY, true);
+            dismiss(matchedTemplates.stream()
+                    .map(LanguageServerTemplate::getId)
+                    .filter(Objects::nonNull)
+                    .toList());
             // Refresh notifications to hide the panel (deferred to avoid race condition)
             ApplicationManager.getApplication().invokeLater(() -> {
                 EditorNotifications.getInstance(project)
