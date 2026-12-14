@@ -350,8 +350,7 @@ public class DAPSessionTreeTest extends HeavyPlatformTestCase {
         child.terminated();
 
         assertEquals(Boolean.FALSE, waitForDisconnect(child).getTerminateDebuggee());
-        assertTheDebugSessionKeepsRunning(root);
-        assertFalse("the root session gets no disconnect while it is alive", root.disconnected.isDone());
+        assertTheRootGetsNoDisconnectOnceTheClientEnded(root, child);
     }
 
     public void testTheStopEndsWithoutErrorWhenTheAdapterAnswersDisconnectOnlyOnceItsChildSessionsAreDisconnected()
@@ -361,6 +360,173 @@ public class DAPSessionTreeTest extends HeavyPlatformTestCase {
         // As vscode-js-debug does for an attach to Node: the child session terminates, and the root session answers
         // 'disconnect' once the child session got 'disconnect' as well
         root.answerDisconnectOnceDisconnected(child);
+
+        session.stop();
+
+        PlatformTestUtil.waitWithEventsDispatching(() -> "the stop ends, console:\n" + console(),
+                () -> console().contains("Debug session ended.") || console().contains("DAP shutdown failed"),
+                BOUND_SECONDS);
+        assertFalse(console(), console().contains("DAP shutdown failed"));
+        assertEquals(Boolean.FALSE, waitForDisconnect(child).getTerminateDebuggee());
+    }
+
+    public void testAChildSessionWhichTerminatedWhileItsOwnChildWasAliveGetsDisconnectOnceThatChildEnds() throws Exception {
+        var root = debug();
+        var child = startChildSession(root);
+        var grandchild = startChildSession(child);
+
+        child.terminated();
+        assertTheDebugSessionKeepsRunning(child);
+        assertFalse("no 'disconnect' while a session below it is alive, which ending it would cut off",
+                child.disconnected.isDone());
+
+        grandchild.terminated();
+
+        assertEquals(Boolean.FALSE, waitForDisconnect(grandchild).getTerminateDebuggee());
+        assertEquals("once the session below it ended, the child session gets 'disconnect' too (#2641)", Boolean.FALSE,
+                waitForDisconnect(child).getTerminateDebuggee());
+        assertTheRootGetsNoDisconnectOnceTheClientEnded(root, child);
+    }
+
+    public void testAChildSessionGetsDisconnectOnceTheConnectionOfTheSessionBelowItClosed() throws Exception {
+        var root = debug();
+        var parent = startChildSession(root);
+        var child = startChildSession(parent);
+        var grandchild = startChildSession(child);
+        child.terminated();
+        assertTheDebugSessionKeepsRunning(child);
+
+        // As a debug adapter which closed the connection of a worker without 'terminated'
+        grandchild.dropConnection();
+
+        assertEquals("once the session below it ended, the child session gets 'disconnect' (#2641)", Boolean.FALSE,
+                waitForDisconnect(child).getTerminateDebuggee());
+        parent.terminated();
+        assertEquals("the session above it doesn't wait for it any more", Boolean.FALSE,
+                waitForDisconnect(parent).getTerminateDebuggee());
+        assertTheRootGetsNoDisconnectOnceTheClientEnded(root, parent);
+    }
+
+    public void testAChildSessionWhichAsksToRestartDoesNotKeepItsParentFromGettingDisconnect() throws Exception {
+        var root = debug();
+        var parent = startChildSession(root);
+        var child = startChildSession(parent);
+        parent.terminated();
+        assertTheDebugSessionKeepsRunning(parent);
+
+        // Which LSP4IJ doesn't do for a child session
+        child.terminatedAskingToRestart(Map.of("worker", 1));
+
+        assertEquals("the child session no longer keeps it alive (#2641)", Boolean.FALSE,
+                waitForDisconnect(parent).getTerminateDebuggee());
+        assertTheRootGetsNoDisconnectOnceTheClientEnded(root, parent);
+    }
+
+    public void testASessionWhichGetsNoDisconnectPassesTheEndOfTheSessionsBelowItToItsParent() throws Exception {
+        var root = debug();
+        var parent = startChildSession(root);
+        var child = startChildSession(parent);
+        var grandchild = startChildSession(child);
+        parent.terminated();
+        // Which gets no 'disconnect', while the session below it is alive
+        child.terminatedAskingToRestart(Map.of("worker", 1));
+        assertTheDebugSessionKeepsRunning(child);
+
+        grandchild.terminated();
+
+        assertEquals(Boolean.FALSE, waitForDisconnect(grandchild).getTerminateDebuggee());
+        assertEquals("once the last session below it ended, through the one which gets no 'disconnect' (#2641)",
+                Boolean.FALSE, waitForDisconnect(parent).getTerminateDebuggee());
+        assertFalse("the session which asked to restart gets no 'disconnect'", child.disconnected.isDone());
+        assertTheRootGetsNoDisconnectOnceTheClientEnded(root, parent);
+    }
+
+    /**
+     * Asserts that the root session gets no 'disconnect' once the client has ended the given session below it, after
+     * which a wrong end of the root would come at once.
+     */
+    private void assertTheRootGetsNoDisconnectOnceTheClientEnded(@NotNull Session root, @NotNull Session ended)
+            throws Exception {
+        PlatformTestUtil.waitWithEventsDispatching("the client ends the session below the root", ended.listening::isDone,
+                BOUND_SECONDS);
+        assertFalse("the root session gets no disconnect while it is alive", becomesDone(root.disconnected));
+        assertTheDebugSessionKeepsRunning(root);
+    }
+
+    public void testAChildSessionGetsDisconnectOnlyOnceEverySessionBelowItHasEnded() throws Exception {
+        var root = debug();
+        var child = startChildSession(root);
+        var first = startChildSession(child);
+        var second = startChildSession(child);
+        child.terminated();
+        assertTheDebugSessionKeepsRunning(child);
+        // The second session below it answers 'disconnect' only when the test says
+        var secondAnswer = new CompletableFuture<Void>();
+        second.answerDisconnectWith(secondAnswer);
+        second.terminated();
+        waitForDisconnect(second);
+
+        first.terminated();
+        waitForDisconnect(first);
+        PlatformTestUtil.waitWithEventsDispatching("the client ends the first session", first.listening::isDone,
+                BOUND_SECONDS);
+
+        assertFalse("no 'disconnect' while the 'disconnect' of a session below it isn't answered, which ending it would "
+                + "cut off (#2641)", becomesDone(child.disconnected));
+        assertFalse("the connection of the second session stays open until it answered", second.listening.isDone());
+        secondAnswer.complete(null);
+        assertEquals(Boolean.FALSE, waitForDisconnect(child).getTerminateDebuggee());
+        assertTheDebugSessionKeepsRunning(root);
+    }
+
+    /**
+     * Returns true if the given future is done within a second, dispatching the events of the IDE meanwhile: for what
+     * must not happen, which ends a few milliseconds after its cause when it does.
+     */
+    private static boolean becomesDone(@NotNull Future<?> future) throws InterruptedException {
+        long end = System.currentTimeMillis() + 1000;
+        while (System.currentTimeMillis() < end) {
+            if (future.isDone()) {
+                return true;
+            }
+            PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+            Thread.sleep(10);
+        }
+        return future.isDone();
+    }
+
+    public void testTheStopEndsWithoutErrorWhenTheAdapterAnswersDisconnectOnlyOnceANestedChildSessionIsDisconnected()
+            throws Exception {
+        var root = debug();
+        var child = startChildSession(root);
+        var grandchild = startChildSession(child);
+        // As a page whose worker goes on: the child session terminates while the session below it is alive
+        child.terminated();
+        assertTheDebugSessionKeepsRunning(child);
+        // As vscode-js-debug: at the 'disconnect' of the root, the worker terminates, and the root answers once every
+        // session below it got 'disconnect', the child session too (#2641)
+        root.answerDisconnectOnceDisconnected(grandchild, child);
+
+        session.stop();
+
+        PlatformTestUtil.waitWithEventsDispatching(() -> "the stop ends, console:\n" + console(),
+                () -> console().contains("Debug session ended.") || console().contains("DAP shutdown failed"),
+                BOUND_SECONDS);
+        assertFalse(console(), console().contains("DAP shutdown failed"));
+        assertEquals(Boolean.FALSE, waitForDisconnect(child).getTerminateDebuggee());
+    }
+
+    public void testTheStopEndsWithoutErrorWhenTheConnectionOfANestedChildSessionClosesAtTheDisconnectOfTheRoot()
+            throws Exception {
+        var root = debug();
+        var child = startChildSession(root);
+        var grandchild = startChildSession(child);
+        // The child session terminates while the session below it is alive
+        child.terminated();
+        assertTheDebugSessionKeepsRunning(child);
+        // At the 'disconnect' of the root, the worker goes away without 'terminated', and the root answers once every
+        // session below it got 'disconnect': the child session, which waited for the worker, gets it then too
+        root.answerDisconnectOnceDisconnectedDropping(grandchild, child);
 
         session.stop();
 
@@ -540,6 +706,10 @@ public class DAPSessionTreeTest extends HeavyPlatformTestCase {
         // Done with its expression once the client has sent this session an 'evaluate' request
         private final CompletableFuture<String> evaluated = new CompletableFuture<>();
         private volatile boolean dropConnectionOnDisconnect;
+        // At 'disconnect', the session which it sends 'terminated' on, or whose connection it closes, and the one whose
+        // 'disconnect' it answers after
+        private volatile Session terminatedOnDisconnect;
+        private volatile Session droppedOnDisconnect;
         private volatile Session answerOnceDisconnected;
         private volatile @Nullable CompletableFuture<Void> disconnectAnswer;
 
@@ -564,6 +734,15 @@ public class DAPSessionTreeTest extends HeavyPlatformTestCase {
 
         void terminated() {
             client.terminated(new TerminatedEventArguments());
+        }
+
+        /**
+         * Sends 'terminated' asking the client to restart the session, with the given value as '__restart'.
+         */
+        void terminatedAskingToRestart(@NotNull Object restart) {
+            var args = new TerminatedEventArguments();
+            args.setRestart(restart);
+            client.terminated(args);
         }
 
         /**
@@ -599,7 +778,24 @@ public class DAPSessionTreeTest extends HeavyPlatformTestCase {
          * At 'disconnect', sends 'terminated' on the given session, and answers once that session got 'disconnect'.
          */
         void answerDisconnectOnceDisconnected(@NotNull Session child) {
-            answerOnceDisconnected = child;
+            answerDisconnectOnceDisconnected(child, child);
+        }
+
+        /**
+         * At 'disconnect', sends 'terminated' on the given session, and answers once the other one got 'disconnect'.
+         */
+        void answerDisconnectOnceDisconnected(@NotNull Session terminated, @NotNull Session disconnected) {
+            terminatedOnDisconnect = terminated;
+            answerOnceDisconnected = disconnected;
+        }
+
+        /**
+         * At 'disconnect', closes the connection of the given session without 'terminated', as a worker which goes away
+         * does, and answers once the other one got 'disconnect'.
+         */
+        void answerDisconnectOnceDisconnectedDropping(@NotNull Session dropped, @NotNull Session disconnected) {
+            droppedOnDisconnect = dropped;
+            answerOnceDisconnected = disconnected;
         }
 
         @Override
@@ -643,7 +839,16 @@ public class DAPSessionTreeTest extends HeavyPlatformTestCase {
             }
             var child = answerOnceDisconnected;
             if (child != null) {
-                child.terminated();
+                var dropped = droppedOnDisconnect;
+                if (dropped != null) {
+                    try {
+                        dropped.dropConnection();
+                    } catch (IOException e) {
+                        throw new UncheckedIOException(e);
+                    }
+                } else {
+                    terminatedOnDisconnect.terminated();
+                }
                 return child.disconnected.thenApply(childArgs -> null);
             }
             if (dropConnectionOnDisconnect) {

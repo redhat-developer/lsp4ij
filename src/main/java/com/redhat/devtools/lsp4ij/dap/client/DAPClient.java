@@ -185,6 +185,9 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
     // The progress that the DAP server reports, which it sends since the client declares supportsProgressReporting
     private final @NotNull DAPProgressManager progressManager;
     private volatile boolean terminatedReceived;
+    // Set once this child session sent 'terminated' without asking to restart, before it counts as terminated: it gets
+    // 'disconnect' once the sessions below it have ended, and its parent, whose end would cut that off, waits for it
+    private volatile boolean disconnectDue;
     // Set once the client ends the session, with terminate() or dispose(): the end of its connection is expected then
     private volatile boolean ending;
     // dispose() runs once: the end of the connection, which it causes, may dispose the client too
@@ -1516,22 +1519,73 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
 
     @Override
     public void terminated(TerminatedEventArguments args) {
-        endSession();
         Object restart = args != null ? args.getRestart() : null;
+        if (parentClient != null && !isRestart(restart)) {
+            disconnectDue = true;
+        }
+        endSession();
         if (parentClient == null && isRestart(restart)) {
             // DAP: the debug adapter asks to restart the session, with this value as '__restart' of 'launch' or
             // 'attach' (#2108)
             debugProcess.runAgain(restart);
-        } else if (parentClient != null && !isRestart(restart) && !hasLiveSession()) {
+        } else if (parentClient != null) {
             // As VS Code answers the 'terminated' event of any session, with 'disconnect' and terminateDebuggee false,
             // a child session started with 'startDebugging' ends now, rather than only once its root is disposed: a
             // debug adapter may answer the 'disconnect' of the root only once its child sessions are disconnected, as
-            // vscode-js-debug does for an attach to Node. Not while a session below it is alive, which disposing this
-            // client would cut off. The root gets 'disconnect' as the debug process stops. Sent from a pooled thread, not
-            // from the one which reads this connection: LSP4J writes a request on the thread which sends it, and a write
-            // which blocks there would stop the reading of the connection as well.
-            AppExecutorUtil.getAppExecutorService().execute(this::terminateAsync);
+            // vscode-js-debug does for an attach to Node. Not while a session below it is alive, or still ending, which
+            // disposing this client would cut off: it gets it once they have ended (#2641). The root gets 'disconnect'
+            // as the debug process stops. A child session which asks to restart, which LSP4IJ doesn't do, gets none,
+            // but its parent may have waited for it to end. Sent from a pooled thread, not from the one which reads
+            // this connection: LSP4J writes a request on the thread which sends it, and a write which blocks there
+            // would stop the reading of the connection as well.
+            AppExecutorUtil.getAppExecutorService().execute(
+                    disconnectDue ? this::endOnceTheSessionsBelowEnded : this::endParentOnceTheSessionsBelowEnded);
         }
+    }
+
+    /**
+     * Ends this child session with 'disconnect' if it sent 'terminated' and every session below it has ended, then its
+     * parent in the same way, and so on up the tree: a child session which sent 'terminated' while a session below it
+     * was alive, which ending it would have cut off, gets 'disconnect' once no session below it is alive any more
+     * (#2641), as a debug adapter may answer the 'disconnect' of the root only once its child sessions are
+     * disconnected. Not the root, which ends as the debug process stops. Whichever session below it ends last ends it,
+     * so that its end, which disposes their clients, doesn't cut off a 'disconnect' which is not sent or answered yet.
+     */
+    private void endOnceTheSessionsBelowEnded() {
+        if (disconnectDue && !hasLiveSession() && haveTheSessionsBelowEnded()) {
+            terminateAsync().whenComplete((ignored, error) -> endParentOnceTheSessionsBelowEnded());
+        } else if (!disconnectDue) {
+            // No 'disconnect' for this session, as one which asked to restart or whose connection closed, nor for the
+            // root: a session above it may still wait for the sessions below it, as for the one which just ended
+            endParentOnceTheSessionsBelowEnded();
+        }
+    }
+
+    /**
+     * Ends the parent of this session as {@link #endOnceTheSessionsBelowEnded()} does, once this session has ended, or
+     * no longer keeps its parent from ending.
+     */
+    private void endParentOnceTheSessionsBelowEnded() {
+        DAPClient parent = parentClient;
+        if (parent != null) {
+            parent.endOnceTheSessionsBelowEnded();
+        }
+    }
+
+    /**
+     * Returns true when every session below this one which is due to get 'disconnect' has ended: its client is
+     * disposed, its connection is closed, or the debug adapter answered its 'disconnect'. Ending this session disposes
+     * their clients, which would cut off a 'disconnect' which is not sent or answered yet. One which won't get it, as a
+     * session whose connection closed or which asked to restart, doesn't count.
+     */
+    private boolean haveTheSessionsBelowEnded() {
+        return Stream.concat(childrenClient.stream(), terminatedChildren.stream())
+                .allMatch(child -> (!child.disconnectDue || child.hasEnded()) && child.haveTheSessionsBelowEnded());
+    }
+
+    private boolean hasEnded() {
+        var ending = termination;
+        return disposed.get() || isConnectionClosed() || (ending != null && ending.completion().isDone());
     }
 
     /**
@@ -1561,22 +1615,30 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
         }
         // A debug adapter may run a session per target, as vscode-js-debug does with 'startDebugging': when an iframe or
         // a worker goes away only its session terminates, and the debug process must go on for the others
-        terminatedReceived = true;
+        leaveTheLiveSessions();
         // Its progresses end with it: a child session which ends while others go on is disposed only with its root
         progressManager.dispose();
         DAPClient root = this;
         while (root.parentClient != null) {
             root = root.parentClient;
         }
+        if (root.hasLiveSession()) {
+            return;
+        }
+        root.debugProcess.stop();
+    }
+
+    /**
+     * Makes this session one which no longer keeps the debug process running, nor a session above it waiting: it sent
+     * 'terminated', or its connection closed.
+     */
+    private void leaveTheLiveSessions() {
+        terminatedReceived = true;
         if (parentClient != null) {
             // In one list or the other at any time, so that a parent being disposed meanwhile disposes it
             parentClient.terminatedChildren.add(this);
             parentClient.childrenClient.remove(this);
         }
-        if (root.hasLiveSession()) {
-            return;
-        }
-        root.debugProcess.stop();
     }
 
     /**
@@ -1629,16 +1691,24 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
                 var pending = termination;
                 if (pending != null) {
                     pending.connectionClosed(disposed.get());
-                } else {
+                } else if (ending) {
                     dispose();
+                } else {
+                    // A session above it is ending, as when the debug process stops: its parent may have waited for
+                    // it to end, as a session which sent 'terminated' while it was alive, whose 'disconnect' the debug
+                    // adapter may wait for before it answers the one of the root
+                    leaveTheLiveSessions();
+                    dispose();
+                    AppExecutorUtil.getAppExecutorService().execute(this::endParentOnceTheSessionsBelowEnded);
                 }
                 return;
             }
-            if (terminatedReceived) {
-                return;
+            if (!terminatedReceived) {
+                debugProcess.print(DAPBundle.message("dap.session.connection.closed"), ConsoleViewContentType.SYSTEM_OUTPUT);
+                endSession();
             }
-            debugProcess.print(DAPBundle.message("dap.session.connection.closed"), ConsoleViewContentType.SYSTEM_OUTPUT);
-            endSession();
+            // Its parent may have waited for this session to end (#2641). From a pooled thread, as in terminated()
+            AppExecutorUtil.getAppExecutorService().execute(this::endParentOnceTheSessionsBelowEnded);
         });
     }
 
