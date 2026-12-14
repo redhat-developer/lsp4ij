@@ -14,17 +14,24 @@ import com.intellij.execution.RunManager;
 import com.intellij.execution.configurations.ConfigurationType;
 import com.intellij.execution.executors.DefaultDebugExecutor;
 import com.intellij.execution.runners.ExecutionEnvironmentBuilder;
+import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.testFramework.HeavyPlatformTestCase;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.xdebugger.XDebugSession;
 import com.intellij.xdebugger.XDebuggerManager;
+import com.intellij.xdebugger.evaluation.XDebuggerEvaluator;
+import com.intellij.xdebugger.frame.XValue;
+import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.dap.DAPDebugProcess;
 import com.redhat.devtools.lsp4ij.dap.DebugMode;
 import com.redhat.devtools.lsp4ij.dap.DebugSessionConsoleText;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfiguration;
+import com.redhat.devtools.lsp4ij.dap.evaluation.DAPGlobalEvaluator;
 import org.eclipse.lsp4j.debug.Capabilities;
 import org.eclipse.lsp4j.debug.ConfigurationDoneArguments;
 import org.eclipse.lsp4j.debug.DisconnectArguments;
+import org.eclipse.lsp4j.debug.EvaluateArguments;
+import org.eclipse.lsp4j.debug.EvaluateResponse;
 import org.eclipse.lsp4j.debug.InitializeRequestArguments;
 import org.eclipse.lsp4j.debug.StartDebuggingRequestArguments;
 import org.eclipse.lsp4j.debug.StartDebuggingRequestArgumentsType;
@@ -35,6 +42,7 @@ import org.eclipse.lsp4j.debug.services.IDebugProtocolClient;
 import org.eclipse.lsp4j.debug.services.IDebugProtocolServer;
 import org.eclipse.lsp4j.jsonrpc.RemoteEndpoint;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -44,7 +52,10 @@ import java.net.Socket;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Queue;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -121,6 +132,109 @@ public class DAPSessionTreeTest extends HeavyPlatformTestCase {
 
         grandchild.terminated();
         waitForTheDebugSessionToStop();
+    }
+
+    public void testAGlobalEvaluationGoesToTheTopmostLiveSessionBelowTheRoot_notToTheSessionOfAWorker() throws Exception {
+        var root = debug();
+        // As vscode-js-debug starts a session for a process, and one below it for each of its workers
+        var process = startChildSession(root);
+        var worker = startChildSession(process);
+        var otherWorker = startChildSession(process);
+
+        evaluateGlobally();
+        PlatformTestUtil.waitWithEventsDispatching("the session of the process gets the evaluation",
+                process.evaluated::isDone, BOUND_SECONDS);
+        assertFalse("the root session doesn't get it", root.evaluated.isDone());
+        assertFalse("the session of a worker doesn't get it", worker.evaluated.isDone());
+        assertFalse("the session of a worker doesn't get it", otherWorker.evaluated.isDone());
+
+        worker.terminated();
+        otherWorker.terminated();
+        process.terminated();
+        root.terminated();
+        waitForTheDebugSessionToStop();
+    }
+
+    public void testAGlobalEvaluationGoesToALiveSessionBelowATerminatedChild() throws Exception {
+        var root = debug();
+        var child = startChildSession(root);
+        var grandchild = startChildSession(child);
+
+        // As when the session of a process ends while the session of its worker goes on
+        child.terminated();
+        assertTheDebugSessionKeepsRunning(child);
+
+        evaluateGlobally();
+        PlatformTestUtil.waitWithEventsDispatching("the grandchild session gets the evaluation",
+                grandchild.evaluated::isDone, BOUND_SECONDS);
+        assertFalse("the root session doesn't get it", root.evaluated.isDone());
+        assertFalse("the terminated child session doesn't get it", child.evaluated.isDone());
+
+        grandchild.terminated();
+        root.terminated();
+        waitForTheDebugSessionToStop();
+    }
+
+    public void testAGlobalEvaluationWhichWaitsWhileItsSessionTerminates_isNotSent() throws Exception {
+        var root = debug();
+        var child = startChildSession(root);
+        var evaluator = (DAPGlobalEvaluator) Objects.requireNonNull(getDebugProcess().getEvaluator());
+        var childClients = Objects.requireNonNull(evaluator.getRootClient()).getTopmostLiveClients();
+        assertSize(1, childClients);
+        // The requests of the child session wait, as behind the write of a request to a debug adapter which doesn't read
+        // its input (#2646)
+        Queue<Runnable> waiting = new ConcurrentLinkedQueue<>();
+        DAPClientTestAccess.setRequestExecutor(childClients.get(0), waiting::add);
+        // Its connection stays open until the test answers its 'disconnect'
+        var disconnectAnswer = new CompletableFuture<Void>();
+        child.answerDisconnectWith(disconnectAnswer);
+        var outcome = new CompletableFuture<String>();
+        evaluator.evaluate("counter++", new XDebuggerEvaluator.XEvaluationCallback() {
+            @Override
+            public void evaluated(@NotNull XValue result) {
+                outcome.complete("evaluated");
+            }
+
+            @Override
+            public void errorOccurred(@NotNull String errorMessage) {
+                outcome.complete(errorMessage);
+            }
+        }, null);
+        assertSize(1, waiting);
+
+        // As the session of a worker which ends while the debug session goes on
+        child.terminated();
+        waitForDisconnect(child);
+        // The request which waited goes now, as the write which held it ends
+        for (var request : waiting) {
+            ApplicationManager.getApplication().executeOnPooledThread(request).get(BOUND_SECONDS, TimeUnit.SECONDS);
+        }
+
+        PlatformTestUtil.waitWithEventsDispatching("the evaluation ends", outcome::isDone, BOUND_SECONDS);
+        assertEquals(DAPBundle.message("dap.evaluation.global.error.terminated"), outcome.join());
+        assertFalse("an evaluation never reaches a session which has ended, as it could change the program",
+                child.evaluated.isDone());
+        disconnectAnswer.complete(null);
+        assertTheDebugSessionKeepsRunning(root);
+    }
+
+    /**
+     * Evaluates an expression with the evaluator of the debug process while the program runs: there is no stack
+     * frame, so the evaluation is global. It must be sent, not refused.
+     */
+    private void evaluateGlobally() {
+        var evaluator = getDebugProcess().getEvaluator();
+        assertNotNull(evaluator);
+        evaluator.evaluate("1 + 1", new XDebuggerEvaluator.XEvaluationCallback() {
+            @Override
+            public void evaluated(@NotNull XValue result) {
+            }
+
+            @Override
+            public void errorOccurred(@NotNull String errorMessage) {
+                fail("the global evaluation is sent, not refused: " + errorMessage);
+            }
+        }, null);
     }
 
     public void testTheDebugSessionStopsWhenItsConnectionClosesWithoutTerminated() throws Exception {
@@ -350,8 +464,11 @@ public class DAPSessionTreeTest extends HeavyPlatformTestCase {
         private final CompletableFuture<Void> configured = new CompletableFuture<>();
         // Done with the arguments of the first 'disconnect' which the client sends
         private final CompletableFuture<DisconnectArguments> disconnected = new CompletableFuture<>();
+        // Done with its expression once the client has sent this session an 'evaluate' request
+        private final CompletableFuture<String> evaluated = new CompletableFuture<>();
         private volatile boolean dropConnectionOnDisconnect;
         private volatile Session answerOnceDisconnected;
+        private volatile @Nullable CompletableFuture<Void> disconnectAnswer;
 
         Session(@NotNull Socket socket, @NotNull ExecutorService executor) throws IOException {
             this.socket = socket;
@@ -392,6 +509,13 @@ public class DAPSessionTreeTest extends HeavyPlatformTestCase {
         }
 
         /**
+         * Answers 'disconnect' with the given future, which the test completes.
+         */
+        void answerDisconnectWith(@NotNull CompletableFuture<Void> answer) {
+            disconnectAnswer = answer;
+        }
+
+        /**
          * Closes the connection when the client sends 'disconnect', without answering it.
          */
         void dropConnectionOnDisconnect() {
@@ -423,6 +547,14 @@ public class DAPSessionTreeTest extends HeavyPlatformTestCase {
         }
 
         @Override
+        public CompletableFuture<EvaluateResponse> evaluate(EvaluateArguments args) {
+            evaluated.complete(args.getExpression());
+            var response = new EvaluateResponse();
+            response.setResult("2");
+            return CompletableFuture.completedFuture(response);
+        }
+
+        @Override
         public CompletableFuture<ThreadsResponse> threads() {
             var response = new ThreadsResponse();
             response.setThreads(new org.eclipse.lsp4j.debug.Thread[0]);
@@ -432,6 +564,10 @@ public class DAPSessionTreeTest extends HeavyPlatformTestCase {
         @Override
         public CompletableFuture<Void> disconnect(DisconnectArguments args) {
             disconnected.complete(args);
+            var answer = disconnectAnswer;
+            if (answer != null) {
+                return answer;
+            }
             var child = answerOnceDisconnected;
             if (child != null) {
                 child.terminated();

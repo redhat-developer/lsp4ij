@@ -71,6 +71,7 @@ import com.redhat.devtools.lsp4ij.LSPNotificationConstants;
 import com.redhat.devtools.lsp4ij.dap.breakpoints.DAPBreakpointTypeBase;
 import com.redhat.devtools.lsp4ij.dap.breakpoints.DAPForwardedLineBreakpointHandler;
 import com.intellij.xdebugger.evaluation.XDebuggerEditorsProvider;
+import com.intellij.xdebugger.evaluation.XDebuggerEvaluator;
 import com.intellij.xdebugger.frame.XStackFrame;
 import com.intellij.xdebugger.frame.XSuspendContext;
 import com.intellij.xdebugger.stepping.XSmartStepIntoHandler;
@@ -97,6 +98,7 @@ import com.redhat.devtools.lsp4ij.dap.descriptors.DefaultDebugAdapterDescriptor;
 import com.redhat.devtools.lsp4ij.dap.disassembly.DAPAlternativeSourceHandler;
 import com.redhat.devtools.lsp4ij.dap.disassembly.DisassemblyFile;
 import com.redhat.devtools.lsp4ij.dap.disassembly.breakpoints.DisassemblyBreakpointHandlerBase;
+import com.redhat.devtools.lsp4ij.dap.evaluation.DAPGlobalEvaluator;
 import com.redhat.devtools.lsp4ij.dap.settings.ui.DebugSessionCommandLineUpdater;
 import com.redhat.devtools.lsp4ij.dap.sources.LoadedSourcesPanel;
 import com.redhat.devtools.lsp4ij.dap.sources.ModulesPanel;
@@ -237,6 +239,8 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
     private Supplier<TransportStreams> streamsSupplier;
     // Set by the task which starts the debug session, and read by stop(), which another thread can run
     private volatile DAPClient parentClient;
+    // The evaluator of Evaluate Expression while the program runs
+    private @Nullable DAPGlobalEvaluator globalEvaluator;
     private final CompletableFuture<Void> stopCompletion = new CompletableFuture<>();
     // Whether the debug adapter's process ended by itself, and what it wrote to its error output
     private final @NotNull DAPAdapterExitListener adapterExit;
@@ -1265,6 +1269,34 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
     @NotNull
     public DebugAdapterDescriptor getServerDescriptor() {
         return serverDescriptor;
+    }
+
+    /**
+     * Returns the evaluator of IntelliJ's Evaluate Expression: that of the selected stack frame when there is one, as
+     * IntelliJ has it, and, while the program runs, the {@link DAPGlobalEvaluator}, which evaluates in the global scope
+     * with an 'evaluate' request without 'frameId'. A suspended session without a selected frame has none: an
+     * evaluation which is meant for a frame is never sent without it.
+     *
+     * @return the evaluator of the selected stack frame, the global evaluator while the program runs, or null.
+     */
+    @Override
+    public @Nullable XDebuggerEvaluator getEvaluator() {
+        XDebugSession session = getSession();
+        XStackFrame frame = session.getCurrentStackFrame();
+        if (frame != null) {
+            return frame.getEvaluator();
+        }
+        if (session.isSuspended() || session.isStopped() || isStopping() || parentClient == null) {
+            return null;
+        }
+        return getGlobalEvaluator();
+    }
+
+    private synchronized @NotNull DAPGlobalEvaluator getGlobalEvaluator() {
+        if (globalEvaluator == null) {
+            globalEvaluator = new DAPGlobalEvaluator(getSession(), () -> parentClient);
+        }
+        return globalEvaluator;
     }
 
     public @Nullable DAPStackFrame getCurrentDapStackFrame() {
