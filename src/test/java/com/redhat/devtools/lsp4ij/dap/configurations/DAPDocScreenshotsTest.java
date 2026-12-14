@@ -10,6 +10,8 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.dap.configurations;
 
+import com.intellij.diff.DiffManager;
+import com.intellij.diff.tools.util.DiffSplitter;
 import com.intellij.execution.RunManager;
 import com.intellij.execution.RunnerAndConfigurationSettings;
 import com.intellij.execution.impl.SingleConfigurationConfigurable;
@@ -42,6 +44,7 @@ import com.intellij.ui.components.JBTabbedPane;
 import com.intellij.ui.icons.CoreIconManager;
 import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.JBUI;
+import com.intellij.util.ui.UIUtil;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager;
 import com.redhat.devtools.lsp4ij.dap.DebugMode;
@@ -138,6 +141,9 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
     // The size of a settings page with its list of servers, the part of the Settings dialog at the right of its tree
     private static final int SETTINGS_LIST_WIDTH = 960;
     private static final int SETTINGS_LIST_HEIGHT = 580;
+    // The size of the diff viewer of Show differences, as high as the values of a debug adapter
+    private static final int DIFFERENCES_WIDTH = 1000;
+    private static final int DIFFERENCES_HEIGHT = 400;
     // The home directory of the examples of the documentation
     private static final String HOME = "/home/user";
     // The rectangles of the screenshots which the documentation has
@@ -217,19 +223,23 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
                             }""");
                 })
                 .callout(ui -> ui.link("Reset to the debug configuration")));
+        Consumer<DAPRunConfiguration> copiedBy030 = c -> {
+            // As LSP4IJ 0.30 copied its debug adapter, whose command changed since
+            var debugAdapter = (UserDefinedDebugAdapterServerDefinition) c.getOptions().getDebugAdapterServer();
+            c.setServerName(debugAdapter.getDisplayName());
+            c.setServerUrl(debugAdapter.getUrl());
+            c.setCommand("python3.12 -m debugpy.adapter");
+            c.setServerMappings(new ArrayList<>(debugAdapter.getFileTypeMappings()));
+            c.setFile(PROJECT + "/test.py");
+        };
         shots.add(runConfiguration("DAP_run_configuration_own_values.png", "Debug Python", "python-debugpy")
                 .shared()
-                .with(c -> {
-                    // As LSP4IJ 0.30 copied its debug adapter, whose command changed since
-                    var debugAdapter = (UserDefinedDebugAdapterServerDefinition) c.getOptions().getDebugAdapterServer();
-                    c.setServerName(debugAdapter.getDisplayName());
-                    c.setServerUrl(debugAdapter.getUrl());
-                    c.setCommand("python3.12 -m debugpy.adapter");
-                    c.setServerMappings(new ArrayList<>(debugAdapter.getFileTypeMappings()));
-                    c.setFile(PROJECT + "/test.py");
-                })
+                .with(copiedBy030)
                 .callout(ui -> ui.union(ui.textStartingWith("This run configuration has its own"),
                         ui.link("Move them to a debug adapter of the settings"))));
+        // What Show differences of that run configuration shows (#2622)
+        shots.add(differences("DAP_run_configuration_own_values_differences.png", "Debug Python", "python-debugpy")
+                .with(copiedBy030));
         shots.add(debugAdapters("DAP_settings.png", "vscode-js-debug", "Server",
                 "go-delve", "julia-debugadapter", "swift-lldb"));
         shots.add(settings("DAP_settings_server.png", "vscode-js-debug", "Server"));
@@ -392,6 +402,14 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
     }
 
     /**
+     * Returns a screenshot of what Show differences shows of a run configuration of the given name, which uses the
+     * debug adapter of the given template.
+     */
+    private static @NotNull Shot differences(@NotNull String path, @NotNull String name, @NotNull String template) {
+        return new Shot(path, Kind.DIFFERENCES, template, name, null);
+    }
+
+    /**
      * Returns a screenshot of the given tab of the settings page of the debug adapter of the given template.
      */
     private static @NotNull Shot settings(@NotNull String path, @NotNull String template, @NotNull String tab) {
@@ -423,7 +441,7 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
      * Debug Adapter Protocol or Language Servers settings page, with its list of servers, as the Settings dialog shows
      * it at the right of its tree.
      */
-    private enum Kind {RUN_CONFIGURATION, SETTINGS, DEBUG_ADAPTERS, LANGUAGE_SERVERS}
+    private enum Kind {RUN_CONFIGURATION, DIFFERENCES, SETTINGS, DEBUG_ADAPTERS, LANGUAGE_SERVERS}
 
     /**
      * A screenshot: the run configuration or the settings page which it shows, what it crops, and what its rectangles
@@ -530,6 +548,7 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
     private @NotNull Picture picture(@NotNull Shot shot) throws Exception {
         return switch (shot.kind) {
             case RUN_CONFIGURATION -> showRunConfiguration(shot);
+            case DIFFERENCES -> showDifferences(shot);
             case SETTINGS -> showSettings(shot);
             case DEBUG_ADAPTERS, LANGUAGE_SERVERS -> showSettingsList(shot);
         };
@@ -609,6 +628,33 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
             crop.height = part.y + part.height + MARGIN;
         }
         return new Picture(root, crop, shot.callouts.stream().map(callout -> callout.apply(ui)).toList(), ui);
+    }
+
+    /**
+     * Shows what Show differences of the hint of a run configuration shows in the diff viewer, in its panel rather than
+     * in its dialog.
+     */
+    private @NotNull Picture showDifferences(@NotNull Shot shot) {
+        var debugAdapter = createDebugAdapter(Objects.requireNonNull(shot.template));
+        var factory = DAPConfigurationType.getInstance().getConfigurationFactories()[0];
+        var configuration = (DAPRunConfiguration) RunManager.getInstance(getProject())
+                .createConfiguration(Objects.requireNonNull(shot.name), factory)
+                .getConfiguration();
+        configuration.setServerId(debugAdapter.getId());
+        configuration.setWorkingDirectory(PROJECT);
+        shot.setup.accept(configuration);
+        var comparison = DAPOwnValuesComparison.compare(configuration, shot.name, debugAdapter, true);
+        Disposable disposable = Disposer.newDisposable();
+        cleanups.push(() -> Disposer.dispose(disposable));
+        var panel = DiffManager.getInstance().createRequestPanel(getProject(), disposable, null);
+        panel.setRequest(DAPOwnValuesComparison.createRequest(getProject(), comparison));
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        // Without the curves between the changes of both sides, which the divider paints at the place of the editors
+        // on the screen, which a component of the tests, without a window, has none of
+        UIUtil.findComponentsOfType(panel.getComponent(), DiffSplitter.class)
+                .forEach(splitter -> splitter.setPainter((g, divider) -> {}));
+        JPanel root = show(panel.getComponent(), DIFFERENCES_WIDTH, DIFFERENCES_HEIGHT);
+        return new Picture(root, new Rectangle(0, 0, root.getWidth(), root.getHeight()), List.of(), new Ui(root));
     }
 
     private @NotNull Picture showSettings(@NotNull Shot shot) throws Exception {

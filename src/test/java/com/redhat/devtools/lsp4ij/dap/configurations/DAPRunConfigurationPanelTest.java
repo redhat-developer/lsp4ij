@@ -10,6 +10,7 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.dap.configurations;
 
+import com.intellij.diff.util.DiffUserDataKeys;
 import com.intellij.execution.RunManager;
 import com.intellij.execution.configuration.EnvironmentVariablesData;
 import com.intellij.ide.nls.NlsMessages;
@@ -57,6 +58,7 @@ import java.io.InputStream;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -699,6 +701,100 @@ public class DAPRunConfigurationPanelTest extends BasePlatformTestCase {
         editor.resetFrom(configuration);
 
         assertFalse(isShown(overrideHint()));
+    }
+
+    // Show differences (#2622)
+
+    public void testShowDifferencesComparesWhatTheRunConfigurationRunsWithToItsDebugAdapter() throws Exception {
+        var configuration = create();
+        configuration.setServerId(SERVER_ID);
+        configuration.setCommand("dlv-0.30 dap");
+        configuration.setEnvData(EnvironmentVariablesData.create(Map.of("PANEL_TEST", "2"), true));
+
+        editor.resetFrom(configuration);
+        assertTrue(isShown(showDifferences()));
+        var differences = editor.getPanel().getDifferences();
+
+        assertNotNull(differences);
+        // Its own command and environment variables, and the wait and the mappings of its debug adapter, which it has
+        // no own values of
+        assertEquals(text("dlv-0.30 dap", "PANEL_TEST=2", "1000 ms", "*.py"), differences.runConfiguration());
+        assertEquals(text("dlv dap", "PANEL_TEST=1", "1000 ms", "*.py"), differences.debugAdapter());
+        String newName = DAPBundle.message("dap.migration.debugAdapter.copy.name", server.getDisplayName(),
+                configuration.getName());
+        assertEquals(DAPBundle.message("dap.settings.editor.override.compare.conversion.new", newName),
+                differences.conversion());
+        var request = DAPOwnValuesComparison.createRequest(getProject(), differences);
+        assertSize(1, Objects.requireNonNull(request.getUserData(DiffUserDataKeys.NOTIFICATION_PROVIDERS)));
+        // Nothing changes: the conversion only told what the link does
+        assertNull(DebugAdapterManager.getInstance().getDebugAdapterServers().stream()
+                .filter(debugAdapter -> newName.equals(debugAdapter.getDisplayName()))
+                .findFirst()
+                .orElse(null));
+        assertTrue(isShown(overrideHint()));
+        editor.applyTo(configuration);
+        assertEquals(EnumSet.of(DebugAdapterField.COMMAND, DebugAdapterField.ENVIRONMENT_VARIABLES),
+                configuration.getOwnDebugAdapterFields());
+        assertEquals(SERVER_ID, configuration.getServerId());
+    }
+
+    public void testShowDifferencesSaysThatMoveKeepsADebugAdapterWithTheValuesWhichTheRunConfigurationRunsWith()
+            throws Exception {
+        var configuration = create();
+        configuration.setServerId(SERVER_ID);
+        // The command of its debug adapter, as one which an earlier LSP4IJ copied, which didn't change since
+        configuration.setCommand("dlv dap");
+
+        editor.resetFrom(configuration);
+        var differences = editor.getPanel().getDifferences();
+
+        assertNotNull(differences);
+        assertEquals(differences.debugAdapter(), differences.runConfiguration());
+        assertEquals(DAPBundle.message("dap.settings.editor.override.compare.conversion.same",
+                server.getDisplayName()), differences.conversion());
+    }
+
+    public void testShowDifferencesSaysWhichDebugAdapterOfTheSettingsMoveUses() throws Exception {
+        var configuration = create();
+        configuration.setServerId(SERVER_ID);
+        configuration.setDebugConfigurationId("launch_one");
+        configuration.setCommand("dlv-0.30 dap");
+        // A debug adapter of the settings with the values which the run configuration runs with, and its debug session
+        var equal = new UserDefinedDebugAdapterServerDefinition("4f1c9b0e-2d7a-4e55-9c1b-6a3e8d2f7b10",
+                "Panel test 0.30", "dlv-0.30 dap", List.of(), server.getFileTypeMappings());
+        equal.setLaunchConfigurations(server.getLaunchConfigurations());
+        equal.setAttachAddress(server.getAttachAddress());
+        equal.setAttachPort(server.getAttachPort());
+        equal.setConnectTimeout(server.getConnectTimeout());
+        equal.setUserEnvironmentVariables(server.getUserEnvironmentVariables());
+        equal.setInstallerConfiguration(server.getInstallerConfiguration());
+        DebugAdapterManager.getInstance().addDebugAdapterServerWithoutNotification(equal);
+        try {
+            editor.resetFrom(configuration);
+            var differences = editor.getPanel().getDifferences();
+
+            assertNotNull(differences);
+            assertEquals(DAPBundle.message("dap.settings.editor.override.compare.conversion.other",
+                    equal.getDisplayName()), differences.conversion());
+        } finally {
+            DebugAdapterManager.getInstance().removeDebugAdapterServer(equal);
+        }
+    }
+
+    public void testShowDifferencesIsOfferedOnlyForValuesWhichARunUsesWithAUserDefinedDebugAdapter() throws Exception {
+        var withUrlOnly = create();
+        withUrlOnly.setServerId(SERVER_ID);
+        withUrlOnly.setServerUrl("https://example.org/own");
+        editor.resetFrom(withUrlOnly);
+        assertTrue(isShown(overrideHint()));
+        assertFalse("a URL of its own, which a run doesn't use, has nothing to compare", showDifferences().isVisible());
+
+        var withoutDebugAdapter = create();
+        withoutDebugAdapter.setCommand("node dapDebugServer.js ${port}");
+        editor.resetFrom(withoutDebugAdapter);
+        assertTrue(isShown(overrideHint()));
+        assertFalse("no debug adapter to compare with", showDifferences().isVisible());
+        assertNull(editor.getPanel().getDifferences());
     }
 
     // DAP parameters
@@ -1554,6 +1650,36 @@ public class DAPRunConfigurationPanelTest extends BasePlatformTestCase {
      * Returns the hint which names the settings of the debug adapter which the run configuration overrides: the parent
      * of the panel of its link.
      */
+    private @NotNull HyperlinkLabel showDifferences() {
+        String text = DAPBundle.message("dap.settings.editor.override.compare");
+        return UIUtil.findComponentsOfType(editor.getComponent(), HyperlinkLabel.class).stream()
+                .filter(link -> text.equals(link.getText()))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("No link " + text));
+    }
+
+    /**
+     * Returns the values which Show differences shows of a run configuration or a debug adapter with the given
+     * command, environment variable, connect timeout and file name pattern, and the environment of the IDE.
+     */
+    private static @NotNull String text(@NotNull String command, @NotNull String variable, @NotNull String wait,
+                                        @NotNull String pattern) {
+        return String.join("\n",
+                DAPBundle.message("dap.settings.editor.server.command.field"),
+                "    " + command,
+                "",
+                DAPBundle.message("dap.settings.editor.override.compare.environmentVariables"),
+                "    " + variable,
+                "    " + DAPBundle.message("dap.settings.editor.override.compare.environmentVariables.ide"),
+                "",
+                DAPBundle.message("dap.settings.editor.override.compare.debugServerWait"),
+                "    " + wait,
+                "",
+                DAPBundle.message("dap.settings.editor.override.compare.mappings"),
+                "    " + DAPBundle.message("dap.settings.editor.override.compare.mapping",
+                        DAPBundle.message("dap.settings.editor.mappings.fileNamePattern"), pattern)) + "\n";
+    }
+
     private @NotNull JComponent overrideHint() {
         return (JComponent) useTheDebugAdaptersSettings().getParent().getParent();
     }

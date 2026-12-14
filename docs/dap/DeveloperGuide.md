@@ -756,7 +756,9 @@ Most screenshots of the DAP guides which show the editor of a run configuration,
 templates, so that they can be made again whenever the UI changes. These are the ones which its `shots()` lists:
 
 - in `docs/dap/images`: `DAP_run_configuration.png`, `DAP_run_configuration_new.png`,
-  `DAP_run_configuration_own_parameters.png`, `DAP_run_configuration_own_values.png`, `DAP_settings.png` (the
+  `DAP_run_configuration_own_parameters.png`, `DAP_run_configuration_own_values.png`,
+  `DAP_run_configuration_own_values_differences.png` (what `Show differences` shows in the diff viewer, without the
+  curves between the changes of both sides, which a test can't paint), `DAP_settings.png` (the
   `Debug Adapter Protocol` page with its list of debug adapters, the part of the `Settings` dialog at the right of its
   tree), `DAP_settings_server.png`, `DAP_settings_mappings.png`, `DAP_settings_configuration.png` and
   `DAP_settings_installer.png`;

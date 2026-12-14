@@ -279,7 +279,7 @@ public final class DAPRunConfigurationMigration {
      * @param debugServerReadyPattern           the debug server ready pattern, or an empty string.
      * @param mappings                          the mappings, all kinds together.
      */
-    private record DebugAdapterValues(@NotNull String command,
+    record DebugAdapterValues(@NotNull String command,
                                       @NotNull Map<String, String> environmentVariables,
                                       boolean includeSystemEnvironmentVariables,
                                       int connectTimeout,
@@ -402,7 +402,7 @@ public final class DAPRunConfigurationMigration {
      * @param debugServerWait                   the strategy of the wait, with the only value of it which the run uses.
      * @param mappings                          the mappings in effect, in any order.
      */
-    private record InEffect(@NotNull String command,
+    record InEffect(@NotNull String command,
                             @NotNull Map<String, String> environmentVariables,
                             boolean includeSystemEnvironmentVariables,
                             @NotNull DebugServerWait debugServerWait,

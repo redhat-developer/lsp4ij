@@ -50,6 +50,7 @@ import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Nls;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.VisibleForTesting;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -159,6 +160,9 @@ public final class DAPRunConfigurationPanel implements Disposable {
             new HyperlinkLabel(DAPBundle.message("dap.settings.editor.override.use"));
     private final @NotNull HyperlinkLabel convertLink =
             new HyperlinkLabel(DAPBundle.message("dap.settings.editor.override.convert"));
+    // Shows the values which the links change, which the editor doesn't show (#2622)
+    private final @NotNull HyperlinkLabel compareLink =
+            new HyperlinkLabel(DAPBundle.message("dap.settings.editor.override.compare"));
     private final @NotNull DebugSessionPanel sessionPanel;
     // The command which the run starts the debug adapter with, read only (#2634): the one of the debug adapter, or the
     // run configuration's own one, neither of which the editor edits
@@ -290,10 +294,14 @@ public final class DAPRunConfigurationPanel implements Disposable {
         convertLink.addHyperlinkListener(e -> convert());
         // A debug adapter which it creates is added to the settings only once the run configuration is applied
         convertLink.setToolTipText(DAPBundle.message("dap.settings.editor.override.convert.tooltip"));
+        compareLink.addHyperlinkListener(e -> showDifferences());
+        compareLink.setToolTipText(DAPBundle.message("dap.settings.editor.override.compare.tooltip"));
         // One below the other: on one row, a dialog narrower than the page wrapped the second one to a row which the
         // panel, as high as one row, cut off (#2618). A layout which wraps them only when needed gets the height of
         // two rows only from a second layout at the narrower width, which nothing makes as the dialog opens
         var linkPanel = new JPanel(new VerticalLayout(0, SwingConstants.LEFT));
+        // First, as what to look at before choosing one of the others
+        linkPanel.add(compareLink);
         linkPanel.add(useDebugAdapterSettingsLink);
         linkPanel.add(convertLink);
         overrideHint.addToCenter(overrideText);
@@ -815,6 +823,10 @@ public final class DAPRunConfigurationPanel implements Disposable {
             // Without a debug adapter, the run configuration has nothing else to run with
             useDebugAdapterSettingsLink.setVisible(debugAdapter != null);
             convertLink.setVisible(canConvert);
+            // With values which a run uses, against those of a user-defined debug adapter, which the conversion compares
+            // them with: not those of a debug adapter of a plugin, which a plugin gives
+            compareLink.setVisible(debugAdapter instanceof UserDefinedDebugAdapterServerDefinition
+                    && (!runFields.isEmpty() || copyOfUserDefined));
         }
         overrideHint.revalidate();
         overrideHint.repaint();
@@ -834,12 +846,7 @@ public final class DAPRunConfigurationPanel implements Disposable {
             return;
         }
         var before = getOwnSessionValues();
-        // The own values of the run configuration, which the editor doesn't change, with what the user edited
-        var converted = (DAPRunConfiguration) DAPConfigurationType.getInstance().getConfigurationFactories()[0]
-                .createTemplateConfiguration(project);
-        converted.setName(configuration.getName());
-        configuration.copyTo(converted);
-        apply(converted);
+        var converted = createEditedCopy(configuration);
         var converting = DAPRunConfigurationMigration.convert(converted, configuration.getName(), true);
         if (converting == null) {
             // The link is shown only for a run configuration which can be converted
@@ -865,6 +872,50 @@ public final class DAPRunConfigurationPanel implements Disposable {
         conversionChanges = new ConversionChanges(ownFieldsBefore, before, getOwnSessionValues());
         refreshDebugAdapters();
         changeListener.run();
+    }
+
+    /**
+     * Returns a copy of the given run configuration with what the editor shows: the own values of the run configuration,
+     * which the editor doesn't change, with what the user edited.
+     */
+    private @NotNull DAPRunConfiguration createEditedCopy(@NotNull DAPRunConfiguration configuration) {
+        var copy = (DAPRunConfiguration) DAPConfigurationType.getInstance().getConfigurationFactories()[0]
+                .createTemplateConfiguration(project);
+        copy.setName(configuration.getName());
+        configuration.copyTo(copy);
+        apply(copy);
+        return copy;
+    }
+
+    /**
+     * Shows the values which the run configuration runs with against those of its debug adapter in the diff viewer, with
+     * what "Move them to a debug adapter of the settings" does (#2622).
+     */
+    private void showDifferences() {
+        var comparison = getDifferences();
+        if (comparison != null) {
+            DAPOwnValuesComparison.show(project, component, comparison);
+        }
+    }
+
+    /**
+     * Returns the values which the run configuration runs with against those of its user-defined debug adapter, as
+     * "Show differences" shows them, or null if it has no user-defined debug adapter.
+     *
+     * @return the comparison, or null.
+     */
+    @VisibleForTesting
+    @Nullable DAPOwnValuesComparison.Comparison getDifferences() {
+        var configuration = shown;
+        if (configuration == null) {
+            return null;
+        }
+        var copy = createEditedCopy(configuration);
+        // The debug adapter which the conversion converts from, which the editor shows
+        if (!(copy.getOptions().getDebugAdapterServer() instanceof UserDefinedDebugAdapterServerDefinition debugAdapter)) {
+            return null;
+        }
+        return DAPOwnValuesComparison.compare(copy, configuration.getName(), debugAdapter, convertLink.isVisible());
     }
 
     /**
