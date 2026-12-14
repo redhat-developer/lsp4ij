@@ -83,6 +83,26 @@ public class UserDefinedSocketConnectionTest extends BasePlatformTestCase {
         assertTrue(provider.toString(), provider.toString().contains("connect to " + bothLoopbackAddresses(4389)));
     }
 
+    public void testAStartedLanguageServerGetsTheEnvironmentWhichItsStartCheckChecked() {
+        var definition = definition("server --port ${port}", null);
+        definition.setTransport(new UserDefinedTransport(UserDefinedTransport.Mode.START_AND_ACCEPT, null, 0));
+        definition.setUserEnvironmentVariables(Map.of("LSP4IJ_TEST_VARIABLE", "checked"));
+        var provider = assertInstanceOf(definition.createConnectionProvider(getProject()),
+                UserDefinedSocketStreamConnectionProvider.class);
+        // The start check of the installer reads the environment of the start (#2502)
+        assertEquals("checked", provider.getStartEnvironment().get("LSP4IJ_TEST_VARIABLE"));
+
+        // Applied in the settings while the check runs
+        definition.setUserEnvironmentVariables(Map.of("LSP4IJ_TEST_VARIABLE", "changed"));
+        definition.setIncludeSystemEnvironmentVariables(false);
+
+        // The start, with the same command line function, gets the environment which was checked (#2627)
+        var environment = provider.getStartEnvironment();
+        assertEquals("checked", environment.get("LSP4IJ_TEST_VARIABLE"));
+        assertTrue("the system environment is still included, as when the check ran",
+                environment.size() > 1);
+    }
+
     public void testAStartedLanguageServerConnectsToTheFreePortItsCommandLineTakes() throws Exception {
         var definition = definition(java(SocketTestConnectingServer.class) + " ${port}", null);
         definition.setTransport(new UserDefinedTransport(UserDefinedTransport.Mode.START_AND_ACCEPT, null, 0));
