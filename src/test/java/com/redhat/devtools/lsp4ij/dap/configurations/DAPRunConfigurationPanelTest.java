@@ -1268,6 +1268,28 @@ public class DAPRunConfigurationPanelTest extends BasePlatformTestCase {
         assertTrue("a launch starts it", isShown(commandField()));
     }
 
+    public void testThePortOfAnAttachWhichConnectsToARunningDebugAdapterSaysWhatItIs() throws Exception {
+        var configuration = create();
+        configuration.setServerId(SERVER_ID);
+        configuration.setDebugMode(DebugMode.ATTACH);
+        configuration.setAttachStartServer(false);
+        var hint = label(DAPBundle.message("dap.settings.editor.configuration.attach.port.hint"));
+
+        editor.resetFrom(configuration);
+        assertTrue("as the attach port of a language server says (#2563)", isShown(hint));
+        assertTrue(hint.isEnabled());
+
+        attachStartServerCheckBox().doClick();
+        assertTrue("shown, as the Port, which the form doesn't move", isShown(hint));
+        assertFalse("disabled, as the Port: no debug adapter runs, the run starts it", hint.isEnabled());
+        attachStartServerCheckBox().doClick();
+        assertTrue(hint.isEnabled());
+
+        debugModeButton("dap.settings.editor.configuration.debug.mode.launch").doClick();
+        assertTrue("shown, as the Port, which the form doesn't move (#2558)", isShown(hint));
+        assertFalse("disabled, as the Port: a launch has no port to connect to", hint.isEnabled());
+    }
+
     public void testAnAttachWhichStartsTheDebugAdapterShowsTheCommand() throws Exception {
         var configuration = create();
         configuration.setServerId(SERVER_ID);
