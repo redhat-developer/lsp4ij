@@ -1869,6 +1869,11 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
             // Match file name patterns?
             if (mapping.getFileNamePatterns() != null) {
                 for (var pattern : mapping.getFileNamePatterns()) {
+                    if (StringUtils.isBlank(pattern)) {
+                        // As a run configuration whose stored mappings have an empty or malformed pattern, which
+                        // createMatcher refuses, as it threw while IntelliJ registered the breakpoints (#2654)
+                        continue;
+                    }
                     var p = FileNameMatcherFactory.getInstance().createMatcher(pattern);
                     if (p.acceptsCharSequence(file.getName())) {
                         return true;
