@@ -13,6 +13,7 @@ import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfigurationOptions;
 import org.eclipse.lsp4j.debug.*;
 import org.eclipse.lsp4j.debug.services.IDebugProtocolServer;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.nio.file.*;
 import java.util.*;
@@ -147,6 +148,56 @@ public class DAPBreakpointHandlerBaseTest extends HeavyPlatformTestCase {
             handler.dispose();
             com.intellij.openapi.util.io.FileUtil.delete(dir.toFile());
         }
+    }
+
+    /**
+     * IntelliJ 2026.3 resets the position which a line breakpoint caches from a background thread, as the editor reports
+     * where its marker is just after it is added, and its getSourcePosition() can then answer null: the breakpoint is
+     * still sent, rather than left out, or marked as not in a file which the debug adapter debugs.
+     */
+    public void testABreakpointWhosePositionIsBeingResetIsStillSent() throws Exception {
+        var handler = handler();
+        var requests = new ArrayList<SetBreakpointsArguments>();
+        var dir = Files.createTempDirectory("dap-breakpoints-");
+        try {
+            var breakpoint = withoutPosition(breakpoint(dir.resolve("a.lua"), 1));
+            var position = BreakpointPositions.of(breakpoint);
+            assertNotNull("its position is made from its file and its line", position);
+            assertEquals(1, position.getLine());
+
+            handler.registerBreakpoint(breakpoint);
+            handler.initialize(server(requests), new Capabilities()).join();
+
+            assertLines(requests, dir.resolve("a.lua"), 2);
+        } finally {
+            handler.dispose();
+            com.intellij.openapi.util.io.FileUtil.delete(dir.toFile());
+        }
+    }
+
+    /**
+     * Returns the given breakpoint as IntelliJ 2026.3 shows it while its position is being reset: its getSourcePosition()
+     * answers null.
+     */
+    @SuppressWarnings("unchecked")
+    private static XLineBreakpoint<DAPBreakpointProperties> withoutPosition(XLineBreakpoint<DAPBreakpointProperties> breakpoint) {
+        return (XLineBreakpoint<DAPBreakpointProperties>) Proxy.newProxyInstance(XLineBreakpoint.class.getClassLoader(),
+                new Class<?>[]{XLineBreakpoint.class}, (proxy, method, args) -> {
+                    if (method.getName().equals("getSourcePosition")) {
+                        return null;
+                    }
+                    if (method.getName().equals("equals")) {
+                        return proxy == args[0];
+                    }
+                    if (method.getName().equals("hashCode")) {
+                        return System.identityHashCode(proxy);
+                    }
+                    try {
+                        return method.invoke(breakpoint, args);
+                    } catch (InvocationTargetException e) {
+                        throw e.getCause();
+                    }
+                });
     }
 
     /**

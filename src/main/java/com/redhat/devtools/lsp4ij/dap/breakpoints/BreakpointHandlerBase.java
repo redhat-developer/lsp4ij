@@ -183,7 +183,7 @@ public abstract class BreakpointHandlerBase<B extends XBreakpoint<?>> extends XB
 
         if (!supportsBreakpoint(breakpoint)) {
             // Log why the breakpoint is not supported to help diagnose issues like #1433
-            var sourcePosition = breakpoint.getSourcePosition();
+            var sourcePosition = BreakpointPositions.of(breakpoint);
             LOGGER.warn("Breakpoint not supported - enabled={}, sourcePosition={}, type={}",
                        breakpoint.isEnabled(),
                        sourcePosition,
@@ -219,7 +219,7 @@ public abstract class BreakpointHandlerBase<B extends XBreakpoint<?>> extends XB
         // DAP replaces breakpoints per source, not per session. Include the removed
         // source even when other files still have breakpoints, so its last breakpoint
         // is cleared by an empty setBreakpoints request.
-        var sourcePosition = breakpoint.getSourcePosition();
+        var sourcePosition = BreakpointPositions.of(breakpoint);
         sendBreakpoints(null, sourcePosition != null ? new TemporaryBreakpoint(sourcePosition, false) : null);
     }
 

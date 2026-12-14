@@ -48,6 +48,7 @@ import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSett
 import com.redhat.devtools.lsp4ij.internal.IntelliJPlatformUtils;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.settings.ServerTrace;
+import com.redhat.devtools.lsp4ij.dap.breakpoints.BreakpointPositions;
 import org.eclipse.lsp4j.debug.InitializeRequestArguments;
 import org.eclipse.lsp4j.debug.InitializeRequestArgumentsPathFormat;
 import org.jetbrains.annotations.ApiStatus;
@@ -430,7 +431,7 @@ public abstract class DebugAdapterDescriptor implements DebuggableFile {
         if (!(breakpoint instanceof XLineBreakpoint<?> lineBreakpoint)) {
             return false;
         }
-        XSourcePosition sourcePosition = lineBreakpoint.getSourcePosition();
+        XSourcePosition sourcePosition = BreakpointPositions.of(lineBreakpoint);
         if (sourcePosition == null) {
             return false;
         }
