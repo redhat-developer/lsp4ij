@@ -401,7 +401,8 @@ the `DAP parameters (JSON)` of the attach: `$` and its key, with `.` for a value
 `$connect.host`, or the same in braces, as `${port}` or `${connect.host}`. A reference keeps the field and the JSON the
 same, as for debugpy, whose `connect.host` and `connect.port` are the address of the debug adapter itself. The value of
 a reference is shown next to its field, for an attach, and `?` when the JSON has no such value. The tooltip of each
-field says this too.
+field says this too, and the hint under the `Port` says what it is, `The port that the running debug adapter listens
+on.`, as the one of a language server which attaches to a running language server.
 
 An empty `Address` or `Port` takes the one of the debug adapter, which the [Configuration tab](#configuration-tab) of
 its settings has, as its template gives it, as `$connect.host` and `$connect.port` for Python - Debugpy: the empty

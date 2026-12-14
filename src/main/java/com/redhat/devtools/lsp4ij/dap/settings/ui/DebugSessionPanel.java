@@ -168,6 +168,11 @@ public final class DebugSessionPanel {
             new JBLabel(DAPBundle.message("dap.settings.editor.configuration.attach.address.field"));
     private final @NotNull JBLabel attachPortLabel =
             new JBLabel(DAPBundle.message("dap.settings.editor.configuration.attach.port.field"));
+    // Under the Port, as the attach port of a language server says (#2563): enabled as the Port, while an attach connects
+    // to a debug adapter which runs, and disabled otherwise rather than hidden, as the fields of an attach, so that
+    // nothing moves when the debug mode or the check box changes (#2558)
+    private final @NotNull JBLabel attachPortHint =
+            new JBLabel(DAPBundle.message("dap.settings.editor.configuration.attach.port.hint"));
     private final @NotNull JBTextField attachAddressField = new JBTextField();
     private final @NotNull JBTextField attachPortField = new JBTextField();
     private final @NotNull AttachFieldAndPreviewLabel attachAddressPreview;
@@ -281,6 +286,7 @@ public final class DebugSessionPanel {
         attachAddressField.setToolTipText(
                 DAPBundle.message("dap.settings.editor.configuration.attach.address.tooltip"));
         attachPortField.setToolTipText(DAPBundle.message("dap.settings.editor.configuration.attach.port.tooltip"));
+        attachPortHint.setForeground(JBUI.CurrentTheme.ContextHelp.FOREGROUND);
         attachAddressLabel.setLabelFor(attachAddressPreview);
         attachPortLabel.setLabelFor(attachPortPreview);
         // Wide enough for the address and the port of the debug adapter, which they show in a run configuration while
@@ -432,6 +438,10 @@ public final class DebugSessionPanel {
         fields.add(attachPortLabel, constraints);
         constraints.gridx = 1;
         fields.add(attachPortPreview, constraints);
+        // Under the field of the Port
+        constraints.gridy = 2;
+        constraints.insets = JBUI.emptyInsets();
+        fields.add(attachPortHint, constraints);
         return fields;
     }
 
@@ -1126,6 +1136,7 @@ public final class DebugSessionPanel {
         for (var component : List.of(attachAddressLabel, attachAddressField, attachPortLabel, attachPortField)) {
             component.setEnabled(connects);
         }
+        attachPortHint.setEnabled(connects);
         // Whether the run starts the debug adapter changes with the debug mode and with the check box, which both
         // come here
         startingDebugAdapterListeners.forEach(Runnable::run);
