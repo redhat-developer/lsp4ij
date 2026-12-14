@@ -491,11 +491,15 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
         String longCollisionPrefix = "TruncPrefix_".repeat(17); // 204 bytes -> collides after 200-byte truncation
         var truncDup1 = addUserDefined(longCollisionPrefix + "_one", "trunc1 --stdio", null);
         var truncDup2 = addUserDefined(longCollisionPrefix + "_two", "trunc2 --stdio", null);
+        // The same name with a decomposed and a precomposed \u00e9, which APFS takes for the same folder
+        var decomposed = addUserDefined("Cafe\u0301 NFD", "nfd-1 --stdio", null);
+        var precomposed = addUserDefined("Caf\u00e9 NFD", "nfd-2 --stdio", null);
+        var loneSurrogate = addUserDefined("Lone \uD800 surrogate", "lone --stdio", null);
 
         List<LanguageServerDefinition> exportDefs = List.of(
                 case1, case2, case3, unicode1, unicode2, longAscii1, longAscii2, longUnicode,
                 windowsUnsafeChars, reservedCon, reservedNulExt, reservedCom1, trailingDotsSpaces,
-                sanitizedDup1, sanitizedDup2, truncDup1, truncDup2);
+                sanitizedDup1, sanitizedDup2, truncDup1, truncDup2, decomposed, precomposed, loneSurrogate);
         configurable.reset();
         configurable.setServerDefinitionsSupplier(() -> exportDefs);
 
@@ -569,6 +573,9 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
                 assertTrue(entryNames.contains("dots-and-spaces/template.json"));
                 assertTrue(entryNames.contains("A_B/template.json"));
                 assertTrue(entryNames.contains("A_B (2)/template.json"));
+                assertTrue(entryNames.contains("Caf\u00e9 NFD/template.json"));
+                assertTrue(entryNames.contains("Caf\u00e9 NFD (2)/template.json"));
+                assertTrue(entryNames.contains("Lone _ surrogate/template.json"));
 
                 // Verify full original display names are preserved inside template.json
                 List<String> templateJsonNames = entryNames.stream()

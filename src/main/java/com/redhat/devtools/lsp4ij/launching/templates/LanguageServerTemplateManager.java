@@ -32,6 +32,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.text.Normalizer;
 import java.util.AbstractMap.SimpleEntry;
 import java.util.HashSet;
 import java.util.List;
@@ -295,7 +296,7 @@ public class LanguageServerTemplateManager extends ServerTemplateManager<Languag
         String baseName = sanitizeZipFolderName(displayName);
         String candidate = normalizeTruncatedFolderName(truncateUtf8(baseName, MAX_FOLDER_NAME_BYTES), MAX_FOLDER_NAME_BYTES);
         int suffix = 2;
-        while (!usedFolderNames.add(candidate.toLowerCase(Locale.ROOT))) {
+        while (!usedFolderNames.add(folderNameKey(candidate))) {
             String suffixText = " (" + suffix + ")";
             int maxBaseBytes = Math.max(1, MAX_FOLDER_NAME_BYTES - utf8ByteLength(suffixText));
             String truncatedBase = normalizeTruncatedFolderName(truncateUtf8(baseName, maxBaseBytes), maxBaseBytes);
@@ -303,6 +304,15 @@ public class LanguageServerTemplateManager extends ServerTemplateManager<Languag
             suffix++;
         }
         return candidate;
+    }
+
+    /**
+     * Returns the key of a folder name, which is the same for the names that a file system may take for the same folder:
+     * names that differ only in their case, as on Windows and macOS, or in the normalization of their Unicode characters,
+     * as on APFS.
+     */
+    private static @NotNull String folderNameKey(@NotNull String folderName) {
+        return Normalizer.normalize(folderName.toLowerCase(Locale.ROOT), Normalizer.Form.NFC);
     }
 
     private static @NotNull String normalizeTruncatedFolderName(@NotNull String truncated, int maxBytes) {
@@ -327,10 +337,14 @@ public class LanguageServerTemplateManager extends ServerTemplateManager<Languag
             return "language-server";
         }
         StringBuilder sb = new StringBuilder(displayName.length());
-        String trimmed = displayName.trim();
+        // Composed, so that two spellings of a name in Unicode give one folder name
+        String trimmed = Normalizer.normalize(displayName.trim(), Normalizer.Form.NFC);
         for (int i = 0; i < trimmed.length(); i++) {
             char c = trimmed.charAt(i);
-            if (c < 0x20 || c == 0x7F || c == '<' || c == '>' || c == ':' || c == '"'
+            if (Character.isHighSurrogate(c) && i + 1 < trimmed.length() && Character.isLowSurrogate(trimmed.charAt(i + 1))) {
+                // A surrogate pair, such as an emoji, stays
+                sb.append(c).append(trimmed.charAt(++i));
+            } else if (Character.isSurrogate(c) || c < 0x20 || c == 0x7F || c == '<' || c == '>' || c == ':' || c == '"'
                     || c == '/' || c == '\\' || c == '|' || c == '?' || c == '*') {
                 sb.append('_');
             } else {
