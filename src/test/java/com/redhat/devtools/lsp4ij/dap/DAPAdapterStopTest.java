@@ -170,9 +170,14 @@ public class DAPAdapterStopTest extends HeavyPlatformTestCase {
         assertEquals(List.of("launch", "disconnect"), Files.readAllLines(trace).subList(0, 2));
     }
 
+    /**
+     * Waits until the process handler of the debug adapter has the exit code of its process. It says that the process
+     * terminated just before it stores the code (ProcessHandler.notifyTerminated), so that the code is still null for
+     * a moment once isProcessTerminated() is true.
+     */
     private void waitForExit() {
         PlatformTestUtil.waitWithEventsDispatching(() -> console(),
-                () -> session.getDebugProcess().getProcessHandler().isProcessTerminated(), 30);
+                () -> session.getDebugProcess().getProcessHandler().getExitCode() != null, 30);
     }
 
     private void debug(String mode) throws Exception {
