@@ -338,7 +338,10 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
                 })
                 .callout(ui -> ui.json()));
 
-        // The user guide of LSP4IJ, in docs/images: the Mappings tab of a language server of a template
+        // The user guide of LSP4IJ, in docs/images: the page with its toolbar, and the Mappings tab of a language server of
+        // a template
+        shots.add(languageServers("../../images/LanguageServerPreferences.png", "gopls", "Server",
+                "rust-analyzer", "typescript-language-server"));
         shots.add(languageServers("../../images/LanguageServerPreferencesMappings.png", "gopls", "Mappings",
                 "rust-analyzer", "typescript-language-server"));
         return shots;
@@ -619,7 +622,7 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
         configurable.reset();
         JPanel root = show(component, SETTINGS_WIDTH, shot.height > 0 ? shot.height : 1000);
         Ui ui = new Ui(root);
-        JBTabbedPane tabs = selectTab(ui, Objects.requireNonNull(shot.tab));
+        JBTabbedPane tabs = selectTab(ui, Objects.requireNonNull(shot.tab), true);
         var crop = new Rectangle(0, 0, root.getWidth(), root.getHeight());
         if (shot.height <= 0) {
             // Down to the last field of the tab, rather than down to the height of the highest tab
@@ -660,7 +663,7 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
         Splitter splitter = configurable.getSplitter();
         int listWidth = splitter.getFirstComponent().getPreferredSize().width + MARGIN;
         splitter.setProportion(Math.max(splitter.getProportion(), (float) listWidth / splitter.getWidth()));
-        selectTab(ui, Objects.requireNonNull(shot.tab));
+        selectTab(ui, Objects.requireNonNull(shot.tab), shot.kind == Kind.DEBUG_ADAPTERS);
         // The page sets the preview of its command once it is shown
         hideLocalDirectories(root);
         // The page of the server of the template is shown
@@ -672,9 +675,11 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
     /**
      * Selects the tab of the given title of the page of a server, and, for its Mappings tab, the file name patterns.
      *
+     * @param debugAdapter whether the server is a debug adapter, whose Server tab has a log pattern
+     *
      * @return the tabs of the page.
      */
-    private static @NotNull JBTabbedPane selectTab(@NotNull Ui ui, @NotNull String tab) {
+    private static @NotNull JBTabbedPane selectTab(@NotNull Ui ui, @NotNull String tab, boolean debugAdapter) {
         JBTabbedPane tabs = ui.find(JBTabbedPane.class, pane -> pane.indexOfTab(tab) >= 0);
         tabs.setSelectedIndex(tabs.indexOfTab(tab));
         if (tab.equals("Mappings")) {
@@ -683,7 +688,7 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
             mappings.setSelectedIndex(fileNamePatternsTab(mappings));
         }
         layOut(ui.root());
-        if (tab.equals("Server")) {
+        if (debugAdapter && tab.equals("Server")) {
             // The log pattern from its start, which the guides then give in full: its text leaves the caret at its
             // end, which a pattern longer than the field, as the one of Ruby Debug, shows instead
             ui.logPatternField().setCaretPosition(0);
