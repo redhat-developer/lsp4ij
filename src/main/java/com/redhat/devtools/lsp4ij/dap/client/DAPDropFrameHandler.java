@@ -60,7 +60,7 @@ public class DAPDropFrameHandler implements XDropFrameHandler {
         // The values of the frames of this stop can't be set once the program resumes, unless the frame isn't restarted
         var client = dapFrame.getClient();
         int ended = client.endExecutionEpochBeforeResuming();
-        restartFrame(server, dapFrame.getFrameId(), client.getRequestExecutor(), session, client.getSessionChanges(), context,
+        restartFrame(server, dapFrame.getFrameId(), client.getResumingRequestExecutor(), session, client.getSessionChanges(), context,
                 () -> client.stoppedOrContinuedSince(ended), error -> {
                     client.resumeRefused(ended);
                     debugProcess.print(DAPBundle.message("dap.frames.restart.failed", error.getMessage()), ConsoleViewContentType.ERROR_OUTPUT);

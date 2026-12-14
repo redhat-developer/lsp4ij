@@ -27,9 +27,13 @@ import java.util.function.Supplier;
  * adapter may give them to something else at the next stop, as GDB numbers the frames of each stop from 0.
  * <p>
  * A request which names references of an epoch is sent with {@link #send(int, Supplier)}, which checks that the epoch
- * is the current one and sends the request under the lock which {@link #endBeforeResuming()} takes before the client
- * sends a request which resumes the program. LSP4J writes a request on the thread which sends it, so the request is
- * written before the request which resumes the program, or not at all.
+ * is the current one and writes the request under a lock. The client ends the epoch with {@link #endBeforeResuming()}
+ * before it sends a request which resumes the program, without that lock, as it does on the EDT when the user resumes
+ * the program, so that the EDT never waits for a request which a debug adapter that doesn't read its input blocks
+ * (#2651). The thread which then writes the request that resumes the program takes the lock first
+ * ({@link #awaitRequestsOfEndedEpoch()}). LSP4J writes a request on the thread which sends it, so a request which checked
+ * the epoch before it ended is written before the request which resumes the program, and one which checks it after
+ * isn't sent: it is written before the program resumes, or not at all.
  * <p>
  * When the debug adapter refuses a request which resumes the program, the epoch which it ended is the current one
  * again ({@link #resumeRefused(int)}). Several such requests can be pending at a stop, since Step Back, Reverse Continue
@@ -57,7 +61,8 @@ final class DAPExecutionEpoch {
     // The epoch which the last 'stopped' or 'continued' event which ended an epoch started: the program ran since the
     // requests which resumed it before, and no refusal makes their epochs current again
     private final AtomicInteger lastEvent = new AtomicInteger();
-    // Held only while a request of an epoch is written, and while an epoch ends before a request resumes the program
+    // Held while a request of an epoch is written, and taken by the thread which writes a request that resumes the
+    // program, before it writes it (awaitRequestsOfEndedEpoch)
     private final Object lock = new Object();
     // Guarded by itself, not by the lock, which the thread that reads the messages of the debug adapter doesn't wait
     // for: the epochs which requests that the debug adapter refused ended, while a request sent after them, which the
@@ -87,14 +92,27 @@ final class DAPExecutionEpoch {
     }
 
     /**
-     * Ends the current epoch before the client sends a request which resumes the program: a request which
-     * {@link #send(int, Supplier)} writes meanwhile is written first.
+     * Ends the current epoch before the client sends a request which resumes the program, without waiting for a request
+     * of the epoch which {@link #send(int, Supplier)} writes meanwhile, as the EDT ends it when the user resumes the
+     * program (#2651): a request which checks the epoch from now on isn't sent, and the thread which writes the request
+     * that resumes the program waits for one being written with {@link #awaitRequestsOfEndedEpoch()}, so that it is
+     * written first.
      *
      * @return the epoch which ended.
      */
     int endBeforeResuming() {
+        return current.getAndIncrement();
+    }
+
+    /**
+     * Waits until a request of an epoch which {@link #send(int, Supplier)} writes is written. The thread which writes a
+     * request that resumes the program calls it right before it writes it, once {@link #endBeforeResuming()} ended the
+     * epoch: a request which checked the epoch before it ended is then written before the request which resumes the
+     * program.
+     */
+    void awaitRequestsOfEndedEpoch() {
         synchronized (lock) {
-            return current.getAndIncrement();
+            // A request of an epoch is written with the lock held: taking it once waits for that request
         }
     }
 

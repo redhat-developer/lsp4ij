@@ -77,6 +77,7 @@ import java.util.Queue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -160,6 +161,27 @@ public class DAPRequestsOffTheEDTSessionTest extends HeavyPlatformTestCase {
     }
 
     /**
+     * An action which resumes the program ends the execution epoch of the stop on the EDT without waiting for a request
+     * of the stop which is being written, as one which a debug adapter that doesn't read its input blocks: its own
+     * request is written once that request is, on the thread of the requests, so that the request of the stop is still
+     * written before the program resumes (#2651).
+     */
+    public void testTheActionsWhichResumeTheProgramDoNotWaitOnTheEDTForARequestOfTheStopWhichIsWritten()
+            throws Exception {
+        debug();
+        var debugProcess = (DAPDebugProcess) session.getDebugProcess();
+        assertResumesWithoutWaiting("next", () -> session.stepOver(false));
+        assertResumesWithoutWaiting("stepIn", () -> session.stepInto());
+        assertResumesWithoutWaiting("stepOut", () -> session.stepOut());
+        assertResumesWithoutWaiting("stepBack", () -> debugProcess.startStepBack(session.getSuspendContext()));
+        assertResumesWithoutWaiting("reverseContinue",
+                () -> debugProcess.startReverseContinue(session.getSuspendContext()));
+        assertResumesWithoutWaiting("restartFrame",
+                () -> debugProcess.getDropFrameHandler().drop(session.getCurrentStackFrame()));
+        assertResumesWithoutWaiting("continue", () -> session.resume());
+    }
+
+    /**
      * IntelliJ evaluates an expression, as Evaluate Expression, a watch and the hover do, and sets a value, on the EDT,
      * and LSP4IJ evaluates a line typed in the debug console there: their requests are sent off the EDT too, in the
      * order they were asked for (#2642).
@@ -219,6 +241,59 @@ public class DAPRequestsOffTheEDTSessionTest extends HeavyPlatformTestCase {
         send(requests);
         PlatformTestUtil.waitWithEventsDispatching("the DAP server gets '" + request + "'",
                 () -> server.requests.size() > sent && request.equals(server.requests.get(sent)), BOUND_SECONDS);
+    }
+
+    /**
+     * Writes a request of the stop on a thread of the application's pool, held in its write as by a debug adapter which
+     * doesn't read its input, runs the given action, which resumes the program, on the EDT, which must return while the
+     * request is still held, and then lets the request be written: the DAP server must get it before the request of the
+     * action, and the program must stop again, unless the action is Resume Program.
+     */
+    private void assertResumesWithoutWaiting(@NotNull String request, @NotNull Runnable action) throws Exception {
+        assertTrue(ApplicationManager.getApplication().isDispatchThread());
+        var frame = (DAPStackFrame) session.getCurrentStackFrame();
+        assertNotNull(frame);
+        var client = frame.getClient();
+        var dapServer = client.getDebugProtocolServer();
+        assertNotNull(dapServer);
+        var writing = new CountDownLatch(1);
+        var mayWrite = new CountDownLatch(1);
+        var held = ApplicationManager.getApplication().executeOnPooledThread(() ->
+                client.sendInExecutionEpoch(frame, () -> {
+                    writing.countDown();
+                    try {
+                        assertTrue(mayWrite.await(BOUND_SECONDS, TimeUnit.SECONDS));
+                    } catch (InterruptedException e) {
+                        java.lang.Thread.currentThread().interrupt();
+                    }
+                    var args = new EvaluateArguments();
+                    args.setExpression("x");
+                    args.setFrameId(frame.getFrameId());
+                    return dapServer.evaluate(args);
+                }));
+        assertTrue(writing.await(BOUND_SECONDS, TimeUnit.SECONDS));
+        // Lets the request go after a while, so that an action which waits for it on the EDT returns, too late
+        var release = AppExecutorUtil.getAppScheduledExecutorService().schedule(mayWrite::countDown, 10,
+                TimeUnit.SECONDS);
+        XSuspendContext before = session.getSuspendContext();
+        int sent = server.requests.size();
+        try {
+            action.run();
+            assertEquals("'" + request + "' must not wait on the EDT for the request of the stop which is written (#2651)",
+                    1, mayWrite.getCount());
+        } finally {
+            mayWrite.countDown();
+            release.cancel(false);
+        }
+        held.get(BOUND_SECONDS, TimeUnit.SECONDS);
+        PlatformTestUtil.waitWithEventsDispatching("the DAP server gets '" + request + "'",
+                () -> server.requests.size() >= sent + 2, BOUND_SECONDS);
+        assertEquals("the request of the stop is written before '" + request + "'", List.of("evaluate", request),
+                server.requests.subList(sent, sent + 2));
+        if (!"continue".equals(request)) {
+            PlatformTestUtil.waitWithEventsDispatching("the program stops again after '" + request + "'",
+                    () -> isStopped() && session.getSuspendContext() != before, BOUND_SECONDS);
+        }
     }
 
     /**

@@ -195,7 +195,36 @@ public class DAPExecutionEpochTest {
     }
 
     @Test
-    void aResumeWaitsUntilTheRequestOfTheEpochIsWritten() throws Exception {
+    void aResumeEndsTheEpochWithoutWaitingForARequestOfTheEpochWhichIsWritten() throws Exception {
+        int stop = epoch.end();
+        var writing = new CountDownLatch(1);
+        var mayWrite = new CountDownLatch(1);
+        // Set Value checks the epoch and writes its request, which a debug adapter that doesn't read its input blocks...
+        var setValue = new Thread(() -> epoch.send(stop, () -> {
+            writing.countDown();
+            await(mayWrite);
+            return setVariable();
+        }), "Set Value");
+        setValue.start();
+        assertTrue(writing.await(BOUND_MILLIS, TimeUnit.MILLISECONDS));
+        try {
+            // ... while the EDT ends the epoch, as the user resumes the program
+            var edt = new Thread(epoch::endBeforeResuming, "EDT");
+            edt.start();
+
+            assertEquals(Thread.State.TERMINATED, waitUntilBlockedByOrEnded(edt, setValue),
+                    "the EDT doesn't wait for the request which is written (#2651)");
+            assertEquals(stop + 1, epoch.get());
+        } finally {
+            mayWrite.countDown();
+            setValue.join(BOUND_MILLIS);
+        }
+        assertEquals(List.of("setVariable"), written);
+        assertNull(epoch.send(stop, this::setVariable), "a request of the epoch which ended isn't sent");
+    }
+
+    @Test
+    void theRequestWhichResumesTheProgramIsWrittenAfterTheRequestOfTheEpochWhichIsWritten() throws Exception {
         int stop = epoch.end();
         var writing = new CountDownLatch(1);
         var mayWrite = new CountDownLatch(1);
@@ -207,20 +236,20 @@ public class DAPExecutionEpochTest {
         }), "Set Value");
         setValue.start();
         assertTrue(writing.await(BOUND_MILLIS, TimeUnit.MILLISECONDS));
-        // ... while Step Over ends the epoch to resume the program
-        var step = new Thread(() -> {
-            epoch.endBeforeResuming();
+        // ... while Step Over ends the epoch on the EDT, and its request is written on the thread of the requests
+        epoch.endBeforeResuming();
+        var requests = new Thread(() -> {
+            epoch.awaitRequestsOfEndedEpoch();
             written.add("next");
-        }, "Step Over");
-        step.start();
+        }, "DAP Requests");
+        requests.start();
 
-        assertEquals(Thread.State.BLOCKED, waitUntilBlockedByOrEnded(step, setValue),
-                "the resume waits for the request");
-        assertEquals(stop, epoch.get(), "the epoch doesn't end while its request is written");
+        assertEquals(Thread.State.BLOCKED, waitUntilBlockedByOrEnded(requests, setValue),
+                "the request which resumes the program waits for the request of the epoch");
         mayWrite.countDown();
         setValue.join(BOUND_MILLIS);
-        step.join(BOUND_MILLIS);
-        assertEquals(List.of("setVariable", "next"), written, "the request is written before the resume");
+        requests.join(BOUND_MILLIS);
+        assertEquals(List.of("setVariable", "next"), written, "the request of the epoch is written before the resume");
         assertNull(epoch.send(stop, this::setVariable), "the request of the epoch isn't sent after the resume");
     }
 

@@ -14,12 +14,14 @@ import com.intellij.execution.configurations.ConfigurationType;
 import com.intellij.execution.executors.DefaultDebugExecutor;
 import com.intellij.execution.impl.ConsoleViewImpl;
 import com.intellij.execution.runners.ExecutionEnvironmentBuilder;
+import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.actionSystem.ActionManager;
 import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.impl.SimpleDataContext;
 import com.intellij.testFramework.HeavyPlatformTestCase;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.TestActionEvent;
+import com.intellij.util.concurrency.AppExecutorUtil;
 import com.intellij.xdebugger.XDebugSession;
 import com.intellij.xdebugger.XDebuggerManager;
 import com.intellij.xdebugger.frame.XStackFrame;
@@ -29,6 +31,7 @@ import org.eclipse.lsp4j.debug.Capabilities;
 import org.eclipse.lsp4j.debug.CapabilitiesEventArguments;
 import org.eclipse.lsp4j.debug.ConfigurationDoneArguments;
 import org.eclipse.lsp4j.debug.DisconnectArguments;
+import org.eclipse.lsp4j.debug.EvaluateArguments;
 import org.eclipse.lsp4j.debug.InitializeRequestArguments;
 import org.eclipse.lsp4j.debug.RestartArguments;
 import org.eclipse.lsp4j.debug.Scope;
@@ -64,6 +67,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -76,6 +81,8 @@ public class DAPRestartSessionTest extends HeavyPlatformTestCase {
      * Bounds the waits for the session and the DAP server, so that a test fails instead of hanging.
      */
     private static final int BOUND_SECONDS = 120;
+    // The expression of a request of the stop, which the DAP server sees as it reads it
+    private static final String HELD_EXPRESSION = "held request of the stop";
     private static final String CONFIGURATION = "{\"program\": \"app.js\", \"port\": 9229}";
 
     private RestartServer server;
@@ -117,6 +124,58 @@ public class DAPRestartSessionTest extends HeavyPlatformTestCase {
         assertEquals("the same session goes on", 1, XDebuggerManager.getInstance(getProject()).getDebugSessions().length);
         assertSame(session, XDebuggerManager.getInstance(getProject()).getDebugSessions()[0]);
         waitForConsoleLine("Restarting the program in this session");
+    }
+
+    public void testARestartDoesNotWaitOnTheEDTForARequestOfTheStopWhichIsWritten() throws Exception {
+        debug(true);
+        server.stop("run");
+        waitForTheStopAt("run");
+        var frame = (DAPStackFrame) stopFrame();
+        assertNotNull(frame);
+        var client = frame.getClient();
+        var dapServer = client.getDebugProtocolServer();
+        assertNotNull(dapServer);
+        var writing = new CountDownLatch(1);
+        var mayWrite = new CountDownLatch(1);
+        // A request of the stop, held in its write as by a debug adapter which doesn't read its input
+        var held = ApplicationManager.getApplication().executeOnPooledThread(() ->
+                client.sendInExecutionEpoch(frame, () -> {
+                    writing.countDown();
+                    try {
+                        assertTrue(mayWrite.await(BOUND_SECONDS, TimeUnit.SECONDS));
+                    } catch (InterruptedException e) {
+                        java.lang.Thread.currentThread().interrupt();
+                    }
+                    var args = new EvaluateArguments();
+                    args.setExpression(HELD_EXPRESSION);
+                    args.setFrameId(frame.getFrameId());
+                    return dapServer.evaluate(args);
+                }));
+        assertTrue(writing.await(BOUND_SECONDS, TimeUnit.SECONDS));
+        // Lets the request go after a while, so that a restart which waits for it on the EDT returns, too late
+        var release = AppExecutorUtil.getAppScheduledExecutorService().schedule(mayWrite::countDown, 10,
+                TimeUnit.SECONDS);
+        try {
+            performRestart();
+            assertEquals("Restart must not wait on the EDT for the request of the stop which is written (#2651)", 1,
+                    mayWrite.getCount());
+        } finally {
+            mayWrite.countDown();
+            release.cancel(false);
+        }
+        held.get(BOUND_SECONDS, TimeUnit.SECONDS);
+
+        PlatformTestUtil.waitWithEventsDispatching("the DAP server gets the restart request",
+                () -> server.restartArguments() != null, BOUND_SECONDS);
+        var commands = server.messagesRead().stream()
+                .filter(message -> message.has("command"))
+                .map(message -> "evaluate".equals(message.get("command").getAsString())
+                        ? message.getAsJsonObject("arguments").get("expression").getAsString()
+                        : message.get("command").getAsString())
+                .toList();
+        assertTrue("the request of the stop is written before the restart: " + commands,
+                commands.indexOf(HELD_EXPRESSION) >= 0 && commands.indexOf(HELD_EXPRESSION) < commands.indexOf("restart"));
+        waitForTheStopAt("restarted");
     }
 
     public void testARefusedRestartLeavesTheSessionAsItIs() throws Exception {
