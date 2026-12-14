@@ -18,6 +18,8 @@ import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.net.SocketTimeoutException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
@@ -85,33 +87,76 @@ public abstract class TransportStreams {
 		}
 
 		/**
+		 * Opens a socket connected to the port of the address, which waits at most the given time, or as long as the
+		 * system does with 0.
+		 */
+		@FunctionalInterface
+		interface Connector {
+			@NotNull Socket connect(@NotNull InetAddress address, int port, int timeoutMillis) throws IOException;
+		}
+
+		private static final Connector SOCKET_CONNECTOR = (address, port, timeoutMillis) -> {
+			var socket = new Socket();
+			try {
+				socket.connect(new InetSocketAddress(address, port), timeoutMillis);
+				return socket;
+			} catch (IOException e) {
+				try {
+					socket.close();
+				} catch (IOException ignored) {
+					// The failure of the connection is the one to report
+				}
+				throw e;
+			}
+		};
+
+		private static @NotNull Socket connect(@NotNull List<InetAddress> addresses, int port) throws IOException {
+			return connect(addresses, port, SOCKET_CONNECTOR);
+		}
+
+		/**
 		 * Connects to the first of the given addresses which takes the connection. Each address but the last waits
 		 * {@link #CONNECT_TIMEOUT_MILLIS}, so that one which drops the connection doesn't hold up the next ones; the last
-		 * one, as a single address, waits as long as the system does. When none takes the connection, it fails as the
-		 * first address did, as with "Connection refused", and the failures of the others are suppressed in it.
+		 * one, as a single address, waits as long as the system does. An address which ran out of that time, rather
+		 * than refused the connection, is tried again once the others failed, and then waits as long as the system
+		 * does: the DAP server which listens on it may take longer to answer, as on a loaded machine. When none takes
+		 * the connection, it fails as the first address did, as with "Connection refused", and the failures of the
+		 * others are suppressed in it.
 		 */
-		private static @NotNull Socket connect(@NotNull List<InetAddress> addresses, int port) throws IOException {
+		static @NotNull Socket connect(@NotNull List<InetAddress> addresses, int port,
+									   @NotNull Connector connector) throws IOException {
 			IOException failure = null;
+			List<InetAddress> timedOut = new ArrayList<>();
 			for (int i = 0; i < addresses.size(); i++) {
-				var socket = new Socket();
+				boolean last = i == addresses.size() - 1;
 				try {
-					socket.connect(new InetSocketAddress(addresses.get(i), port),
-							i < addresses.size() - 1 ? CONNECT_TIMEOUT_MILLIS : 0);
-					return socket;
+					return connector.connect(addresses.get(i), port, last ? 0 : CONNECT_TIMEOUT_MILLIS);
 				} catch (IOException e) {
-					try {
-						socket.close();
-					} catch (IOException ignored) {
-						// The failure of the connection is the one to report
+					if (e instanceof SocketTimeoutException && !last) {
+						timedOut.add(addresses.get(i));
 					}
-					if (failure == null) {
-						failure = e;
-					} else {
-						failure.addSuppressed(e);
-					}
+					failure = suppressed(failure, e);
+				}
+			}
+			for (InetAddress address : timedOut) {
+				try {
+					return connector.connect(address, port, 0);
+				} catch (IOException e) {
+					failure = suppressed(failure, e);
 				}
 			}
 			throw Objects.requireNonNull(failure, "no address to connect to");
+		}
+
+		/**
+		 * Returns the first failure, with the given one suppressed in it, or the given one when it is the first.
+		 */
+		private static @NotNull IOException suppressed(@Nullable IOException first, @NotNull IOException failure) {
+			if (first == null) {
+				return failure;
+			}
+			first.addSuppressed(failure);
+			return first;
 		}
 
 		@Override

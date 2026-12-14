@@ -17,9 +17,14 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.SocketTimeoutException;
+import java.util.ArrayList;
+import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -52,6 +57,68 @@ public class DAPLoopbackConnectionTest {
                     () -> new TransportStreams.SocketTransportStreams("127.0.0.1", ipv6Only.port()));
             assertInstanceOf(ConnectException.class, failure.getCause());
         }
+    }
+
+    /**
+     * The first loopback address waits only a short time, so that one which drops the connection doesn't hold up the
+     * other. A DAP server which listens on it, but answers later, as on a loaded Windows machine, still gets the
+     * connection, once the other address refused it, rather than the session failing with the timeout.
+     */
+    @Test
+    void anAddressWhichRanOutOfTimeIsTriedAgainWithoutATimeOnceTheOthersFailed() throws IOException {
+        var ipv4 = InetAddress.getByName("127.0.0.1");
+        var ipv6 = InetAddress.getByName("::1");
+        List<String> attempts = new ArrayList<>();
+        var connected = new Socket();
+
+        var socket = TransportStreams.SocketTransportStreams.connect(List.of(ipv4, ipv6), 4711, (address, port, timeout) -> {
+            attempts.add(address.getHostAddress() + " " + timeout);
+            if (address.equals(ipv4) && timeout > 0) {
+                throw new SocketTimeoutException("Connect timed out");
+            }
+            if (address.equals(ipv6)) {
+                throw new ConnectException("Connection refused");
+            }
+            return connected;
+        });
+
+        assertSame(connected, socket);
+        assertEquals(List.of("127.0.0.1 " + TransportStreams.SocketTransportStreams.CONNECT_TIMEOUT_MILLIS,
+                ipv6.getHostAddress() + " 0", "127.0.0.1 0"), attempts);
+    }
+
+    @Test
+    void anAddressWhichRefusedTheConnectionIsNotTriedAgain() throws IOException {
+        var ipv4 = InetAddress.getByName("127.0.0.1");
+        var ipv6 = InetAddress.getByName("::1");
+        List<String> attempts = new ArrayList<>();
+
+        var failure = assertThrows(ConnectException.class, () -> TransportStreams.SocketTransportStreams.connect(
+                List.of(ipv4, ipv6), 4711, (address, port, timeout) -> {
+                    attempts.add(address.getHostAddress() + " " + timeout);
+                    throw new ConnectException("Connection refused: " + address.getHostAddress());
+                }));
+
+        assertEquals(List.of("127.0.0.1 " + TransportStreams.SocketTransportStreams.CONNECT_TIMEOUT_MILLIS,
+                ipv6.getHostAddress() + " 0"), attempts);
+        assertEquals("Connection refused: 127.0.0.1", failure.getMessage(), "it fails as the first address did");
+        assertEquals(1, failure.getSuppressed().length);
+    }
+
+    @Test
+    void whenTheAddressWhichRanOutOfTimeFailsAgainItFailsAsTheFirstAddressDid() throws IOException {
+        var ipv4 = InetAddress.getByName("127.0.0.1");
+        var ipv6 = InetAddress.getByName("::1");
+
+        var failure = assertThrows(SocketTimeoutException.class, () -> TransportStreams.SocketTransportStreams.connect(
+                List.of(ipv4, ipv6), 4711, (address, port, timeout) -> {
+                    if (address.equals(ipv4) && timeout > 0) {
+                        throw new SocketTimeoutException("Connect timed out");
+                    }
+                    throw new ConnectException("Connection refused: " + address.getHostAddress());
+                }));
+
+        assertEquals(2, failure.getSuppressed().length, "the refusals of both addresses are suppressed in it");
     }
 
     @Test
