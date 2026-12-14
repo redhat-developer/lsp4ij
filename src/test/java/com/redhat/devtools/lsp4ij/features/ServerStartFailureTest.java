@@ -13,6 +13,7 @@ import com.intellij.notification.Notification;
 import com.intellij.notification.NotificationDisplayType;
 import com.intellij.notification.NotificationGroupManager;
 import com.intellij.notification.Notifications;
+import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.editor.EditorFactory;
 import com.intellij.openapi.editor.ScrollingModel;
 import com.intellij.openapi.editor.event.EditorFactoryEvent;
@@ -42,9 +43,14 @@ import com.redhat.devtools.lsp4ij.fixtures.LSPTestFixtureFactory;
 import com.redhat.devtools.lsp4ij.internal.CancellationSupport;
 import com.redhat.devtools.lsp4ij.mock.MockConnectionProvider;
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServerDefinition;
+import com.redhat.devtools.lsp4ij.installation.ServerNotInstalledException;
 import com.redhat.devtools.lsp4ij.server.CannotStartProcessException;
 import com.redhat.devtools.lsp4ij.server.StreamConnectionProvider;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
+import com.redhat.devtools.lsp4ij.settings.ErrorReportingKind;
+import com.redhat.devtools.lsp4ij.settings.ProjectLanguageServerSettings;
+import com.redhat.devtools.lsp4ij.settings.actions.DisableLanguageServerErrorAction;
+import com.redhat.devtools.lsp4ij.settings.actions.ReportErrorInLogAction;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import org.eclipse.lsp4j.CodeLensParams;
 import org.eclipse.lsp4j.TextDocumentIdentifier;
@@ -166,6 +172,64 @@ public class ServerStartFailureTest extends UsefulTestCase {
                 notificationGroup.getDisplayType());
         assertServerCannotStart(file.getProject());
         assertEquals("the start failure, which is reported, must not be logged again", List.of(), warnings(logged));
+        assertTrue("a start error offers to change its error reporting", startFailure.getActions().stream()
+                .anyMatch(action -> action instanceof DisableLanguageServerErrorAction));
+        assertTrue(startFailure.getActions().stream().anyMatch(action -> action instanceof ReportErrorInLogAction));
+    }
+
+    public void testAStartFailureOfALanguageServerWhoseErrorReportingIsDisabledShowsNoNotification() throws Exception {
+        setErrorReportingKind(ErrorReportingKind.none);
+        var notifications = startErrorNotifications();
+        var other = addServer("other-server");
+        PsiFile file = myFixture.addFileToProject("main.foo", "a\n");
+
+        var logged = logRecordsOf(CancellationSupport.class, () -> assertEquals(List.of(other),
+                definitionsOf(waitFor(getAccessor().getLanguageServers(file, null, null)))));
+
+        assertServerCannotStart(file.getProject());
+        dispatchTheEventsQueuedSoFar();
+        assertEquals("Disable error reporting must hide the start errors too (#2616)", List.of(), notifications);
+        assertEquals(List.of(), warnings(logged));
+    }
+
+    public void testAStartFailureOfALanguageServerWhichReportsErrorsInTheLogIsLoggedWithoutANotification()
+            throws Exception {
+        setErrorReportingKind(ErrorReportingKind.in_log);
+        var notifications = startErrorNotifications();
+        var other = addServer("other-server");
+        PsiFile file = myFixture.addFileToProject("main.foo", "a\n");
+
+        var logged = logRecordsOf(CancellationSupport.class, () -> assertEquals(List.of(other),
+                definitionsOf(waitFor(getAccessor().getLanguageServers(file, null, null)))));
+
+        assertServerCannotStart(file.getProject());
+        dispatchTheEventsQueuedSoFar();
+        assertEquals("Report error in log must log the start errors instead of showing them (#2616)", List.of(),
+                notifications);
+        var warnings = warnings(logged);
+        assertFalse("the start failure must be logged", warnings.isEmpty());
+        assertTrue(warnings.get(0).getMessage(), warnings.get(0).getMessage().startsWith("Cannot start language server"));
+        assertEquals("Cannot run program \"missing\"", warnings.get(0).getThrown().getMessage());
+    }
+
+    public void testALanguageServerWhichIsNotInstalledIsShownAlsoWhenItsErrorReportingIsDisabled() throws Exception {
+        setErrorReportingKind(ErrorReportingKind.none);
+        addServer("other-server");
+        PsiFile file = myFixture.addFileToProject("main.foo", "a\n");
+        waitFor(getAccessor().getLanguageServers(file, null, null));
+        var server = startedServer(file.getProject());
+        var notifications = startErrorNotifications();
+
+        server.reportNotInstalled(new ServerNotInstalledException("Install the test server with npm."));
+
+        dispatchTheEventsQueuedSoFar();
+        assertEquals("the notification which says how to install the language server must stay", 1,
+                notifications.size());
+        var notInstalled = notifications.get(0);
+        assertEquals("Install the test server with npm.", notInstalled.getContent());
+        assertFalse("the error reporting doesn't apply to it, so it doesn't offer to change it",
+                notInstalled.getActions().stream().anyMatch(action -> action instanceof DisableLanguageServerErrorAction
+                        || action instanceof ReportErrorInLogAction));
     }
 
     public void testAnUnexpectedFailureOfALanguageServerIsLoggedAndLeavesItOut() throws Exception {
@@ -321,6 +385,44 @@ public class ServerStartFailureTest extends UsefulTestCase {
         }
     }
 
+    /**
+     * Sets the error reporting of the language server which cannot start, as its Disable error reporting and Report
+     * error in log actions do.
+     */
+    private void setErrorReportingKind(@NotNull ErrorReportingKind kind) {
+        var settings = new ProjectLanguageServerSettings.LanguageServerDefinitionSettings();
+        settings.setErrorReportingKind(kind);
+        ProjectLanguageServerSettings.getInstance(myFixture.getProject()).updateSettings(serverDefinition.getId(),
+                settings);
+    }
+
+    /**
+     * Returns the notifications of the group of start errors which the project gets from now on.
+     */
+    private @NotNull List<Notification> startErrorNotifications() {
+        var notifications = new CopyOnWriteArrayList<Notification>();
+        var connection = myFixture.getProject().getMessageBus().connect(getTestRootDisposable());
+        connection.subscribe(Notifications.TOPIC, new Notifications() {
+            @Override
+            public void notify(@NotNull Notification notification) {
+                if (LSPNotificationConstants.LANGUAGE_SERVER_START_ERRORS_ID.equals(notification.getGroupId())) {
+                    notifications.add(notification);
+                }
+            }
+        });
+        return notifications;
+    }
+
+    /**
+     * Waits until the events which the EDT queue has now have run, as a notification which a failed start posted
+     * before its future failed: a marker queued after them, rather than one dispatch, which a write action could hold.
+     */
+    private static void dispatchTheEventsQueuedSoFar() {
+        var marker = new AtomicBoolean();
+        ApplicationManager.getApplication().invokeLater(() -> marker.set(true));
+        PlatformTestUtil.waitWithEventsDispatching("the events queued so far must run", marker::get, 30);
+    }
+
     private void assertServerCannotStart(@NotNull Project project) {
         assertInstanceOf(startedServer(project).getServerError(), CannotStartProcessException.class);
     }
@@ -374,6 +476,11 @@ public class ServerStartFailureTest extends UsefulTestCase {
      * SLF4J, which IntelliJ binds to java.util.logging.
      */
     private static @NotNull List<LogRecord> logRecordsOf(@NotNull ThrowableRunnable<Exception> code) throws Exception {
+        return logRecordsOf(LanguageServiceAccessor.class, code);
+    }
+
+    private static @NotNull List<LogRecord> logRecordsOf(@NotNull Class<?> loggerClass,
+                                                         @NotNull ThrowableRunnable<Exception> code) throws Exception {
         List<LogRecord> records = new CopyOnWriteArrayList<>();
         var handler = new Handler() {
             @Override
@@ -389,7 +496,7 @@ public class ServerStartFailureTest extends UsefulTestCase {
             public void close() {
             }
         };
-        var logger = Logger.getLogger(LanguageServiceAccessor.class.getName());
+        var logger = Logger.getLogger(loggerClass.getName());
         logger.addHandler(handler);
         try {
             code.run();
