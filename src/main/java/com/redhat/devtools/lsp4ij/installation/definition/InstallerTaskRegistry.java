@@ -22,6 +22,7 @@ import org.jetbrains.annotations.Nullable;
 import java.io.StringReader;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Installer task registry.
@@ -40,16 +41,28 @@ public class InstallerTaskRegistry {
 
     // Concurrent: EP listener callbacks mutate this on arbitrary threads, readers run on background tasks.
     private final @NotNull Map<String, InstallerTaskFactory> factories = new ConcurrentHashMap<>();
+    // Changes each time a factory is registered or unregistered
+    private final AtomicLong factoriesModificationCount = new AtomicLong();
 
     public InstallerTaskRegistry() {
     }
 
     public void registerFactory(String type, InstallerTaskFactory factory) {
         factories.put(type, factory);
+        factoriesModificationCount.incrementAndGet();
     }
 
     public void unregisterFactory(String type) {
         factories.remove(type);
+        factoriesModificationCount.incrementAndGet();
+    }
+
+    /**
+     * Returns a count which changes each time a factory of installer tasks is registered or unregistered, so that a
+     * failed load of an installer, which a factory may have caused, can be tried again with the new factories.
+     */
+    public long getFactoriesModificationCount() {
+        return factoriesModificationCount.get();
     }
 
     public @NotNull ServerInstallerDescriptor loadInstaller(@NotNull String json) {
@@ -154,6 +167,8 @@ public class InstallerTaskRegistry {
             if (factory != null) {
                 return factory.create(stepObject.get(type).getAsJsonObject(), serverInstallerDeclaration);
             }
+            // No factory knows the type yet, as one that a plugin which isn't loaded brings
+            serverInstallerDeclaration.markUnresolvedTask();
         }
         return null;
     }
