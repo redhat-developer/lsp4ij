@@ -26,7 +26,7 @@
         "prerelease": false,
         "asset": "js-debug-dap-*.tar.gz"
       },
-      "url": "https://github.com/microsoft/vscode-js-debug/releases/download/v1.100.1/js-debug-dap-v1.100.1.tar.gz",
+      "url": "https://github.com/microsoft/vscode-js-debug/releases/download/v1.151.0/js-debug-dap-v1.151.0.tar.gz",
       "output": {
         "dir": "${serverDist}"
       },
