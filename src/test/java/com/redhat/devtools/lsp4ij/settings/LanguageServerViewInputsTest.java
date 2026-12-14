@@ -17,6 +17,7 @@ import com.intellij.util.ui.UIUtil;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.launching.UserDefinedLanguageServerSettings;
+import com.redhat.devtools.lsp4ij.launching.ui.UICommandLineUpdater;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinitionListener;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedInput;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
@@ -32,6 +33,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Tests the inputs of the command of a user-defined language server on its settings page (#2368): the table below
@@ -152,6 +155,51 @@ public class LanguageServerViewInputsTest extends BasePlatformTestCase {
         assertNull(validationInfo(table()));
         view.apply();
         assertEquals(Map.of(), settings().getInputValues());
+    }
+
+    public void testApplyRefusesTheEditsOfThePageWithAnUpdateOfAnInstallerWhichAreInvalidTogether() throws Exception {
+        // The command doesn't take the JDK, whose input may then stay empty
+        String withoutJavaHome = "/opt/jdk-21/bin/java -jar ${input:installpath}";
+        definition.setCommandLine(withoutJavaHome);
+        settings().setCommandLine(withoutJavaHome);
+        view.reset();
+        table().setValueAt("", 0, 1);
+        assertNull(validationInfo(table()));
+        // An installer saves a command which takes the JDK, after the page synced, and before it saves
+        var installed = new CountDownLatch(1);
+        view.setBeforeApplyServerDefinitionCommit(() -> {
+            var installer = new Thread(() -> {
+                new UICommandLineUpdater(definition, getProject()).setCommandLine(COMMAND);
+                installed.countDown();
+            }, "Installer");
+            installer.start();
+            try {
+                assertTrue(installed.await(10, TimeUnit.SECONDS));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new AssertionError(e);
+            }
+        });
+
+        try {
+            view.apply();
+            fail("apply() saved the command of the installer with the empty input which it takes (#2657)");
+        } catch (ConfigurationException e) {
+            assertEquals(LanguageServerBundle.message("language.server.validation.input.empty", JAVA_HOME.description()),
+                    e.getLocalizedMessage());
+        }
+        assertEquals("the page shows the update of the installer", COMMAND, view.getCommandLine());
+        assertEquals("the installer saved its command", COMMAND, settings().getCommandLine());
+        assertEquals("the page saved nothing", Map.of("javahome", "/opt/jdk-21"), settings().getInputValues());
+        assertTrue("the edit of the input is still to apply", view.isModified());
+
+        // Once the user fills the input, Apply saves it with the command of the installer
+        view.setBeforeApplyServerDefinitionCommit(null);
+        table().setValueAt("/opt/jdk-25", 0, 1);
+        view.apply();
+        assertEquals(COMMAND, settings().getCommandLine());
+        assertEquals("/opt/jdk-25", settings().getInputValues().get("javahome"));
+        assertFalse(view.isModified());
     }
 
     public void testTheInputsOfALanguageServerWhichRunsAlreadyAreNeitherShownNorChecked() throws ConfigurationException {

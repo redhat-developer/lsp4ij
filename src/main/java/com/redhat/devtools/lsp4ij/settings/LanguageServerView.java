@@ -637,13 +637,52 @@ public class LanguageServerView implements Disposable {
      * starts once, with the new settings, and a failure of the one doesn't skip the others.
      *
      * @throws ConfigurationException if a JSON field is not valid JSON, the transport can't be used, or a required
-     *                                input of the command is empty, in which case nothing is saved. A warning, such as
-     *                                a stdio command which takes the port, doesn't keep the settings from being saved.
+     *                                input of the command is empty, in which case nothing is saved, also when an update
+     *                                of an installer made them so. A warning, such as a stdio command which takes the
+     *                                port, doesn't keep the settings from being saved.
      */
     public void apply() throws ConfigurationException {
         syncInstallerUpdates();
-        // The same checks as the New Language Server dialog, every error listed. Warnings don't block Apply, as they
-        // don't block OK in the dialog
+        throwIfInvalid();
+        AppliedChanges changes;
+        if (languageServerDefinition instanceof UserDefinedLanguageServerDefinition userDef) {
+            if (beforeApplyServerDefinitionCommit != null) {
+                beforeApplyServerDefinitionCommit.run();
+            }
+            // Until the settings are saved, no update of an installer lands, which writes under the same lock
+            // (UICommandLineUpdater): one which landed since the sync above is merged now, as it merges any, and the
+            // values which are checked are those which are saved, rather than the edits of this page with an update of
+            // an installer, which may be invalid together, as a command which takes an input that the page left empty
+            // (#2657). Nothing is saved when they are invalid, and the page shows the update.
+            synchronized (userDef) {
+                syncInstallerUpdates();
+                throwIfInvalid();
+                changes = saveSettings();
+                // What the page saved is what an update of an installer is compared with from now on, also if one of
+                // the events below fails, which would otherwise let the next Apply save the page over an update
+                recordSyncedInstallerBaseline();
+            }
+        } else {
+            changes = saveSettings();
+        }
+        fireChanges(changes);
+    }
+
+    /**
+     * What {@link #saveSettings()} changed, whose events {@link #fireChanges(AppliedChanges)} fires.
+     */
+    private record AppliedChanges(boolean enabledInAllProjects,
+                                  boolean enabledInThisProject,
+                                  @Nullable LanguageServerSettingsListener.LanguageServerSettingsChangedEvent projectSettingsChangedEvent,
+                                  @Nullable LanguageServerSettingsListener.LanguageServerSettingsChangedEvent globalSettingsChangedEvent,
+                                  @Nullable LanguageServerDefinitionListener.LanguageServerChangedEvent serverChangedEvent) {
+    }
+
+    /**
+     * Throws the errors of the fields, as the New Language Server dialog shows them, every error listed. Warnings don't
+     * block Apply, as they don't block OK in the dialog.
+     */
+    private void throwIfInvalid() throws ConfigurationException {
         var problems = languageServerPanel.validateFields().stream().filter(problem -> !problem.warning).toList();
         if (problems.size() == 1) {
             throw new ConfigurationException(problems.get(0).message);
@@ -654,7 +693,14 @@ public class LanguageServerView implements Disposable {
                     .wrapWithHtmlBody()
                     .toString());
         }
+    }
 
+    /**
+     * Saves the fields in the settings, without firing their events.
+     *
+     * @return what changed.
+     */
+    private @NotNull AppliedChanges saveSettings() {
         String languageServerId = languageServerDefinition.getId();
         // Read before anything is saved: a change of the settings fills the LSP console again from them
         boolean enabledInAllProjects = isEnabledInAllProjects();
@@ -700,9 +746,6 @@ public class LanguageServerView implements Disposable {
 
         LanguageServerDefinitionListener.LanguageServerChangedEvent serverChangedEvent = null;
         if (languageServerDefinition instanceof UserDefinedLanguageServerDefinition userDef) {
-            if (beforeApplyServerDefinitionCommit != null) {
-                beforeApplyServerDefinitionCommit.run();
-            }
             String commandLineToSave = getCommandLine();
             UserDefinedTransport transportToSave = getTransport();
             Map<String, String> inputValuesToSave = getInputValues();
@@ -795,12 +838,23 @@ public class LanguageServerView implements Disposable {
             }
         }
 
+        return new AppliedChanges(enabledInAllProjects, enabledInThisProject, projectSettingsChangedEvent,
+                globalSettingsChangedEvent, serverChangedEvent);
+    }
+
+    /**
+     * Fires the events of the given changes, outside the lock of the definition, as they can restart the language
+     * server.
+     */
+    private void fireChanges(@NotNull AppliedChanges changes) {
         // Switched off before the events, which can restart the language server, and on after them, so that it starts
         // once, with the new settings
         try {
-            applyEnablement(false, enabledInAllProjects, enabledInThisProject);
+            applyEnablement(false, changes.enabledInAllProjects(), changes.enabledInThisProject());
         } finally {
             try {
+                var projectSettingsChangedEvent = changes.projectSettingsChangedEvent();
+                var globalSettingsChangedEvent = changes.globalSettingsChangedEvent();
                 if (projectSettingsChangedEvent != null) {
                     // Settings has changed, fire the event
                     ProjectLanguageServerSettings
@@ -813,15 +867,14 @@ public class LanguageServerView implements Disposable {
                             .getInstance()
                             .handleChanged(globalSettingsChangedEvent);
                 }
-                if (serverChangedEvent != null) {
+                if (changes.serverChangedEvent() != null) {
                     // Server definition has changed, fire the event
-                    LanguageServersRegistry.getInstance().handleChangeEvent(serverChangedEvent);
+                    LanguageServersRegistry.getInstance().handleChangeEvent(changes.serverChangedEvent());
                 }
             } finally {
-                applyEnablement(true, enabledInAllProjects, enabledInThisProject);
+                applyEnablement(true, changes.enabledInAllProjects(), changes.enabledInThisProject());
             }
         }
-        recordSyncedInstallerBaseline();
     }
 
     /**
