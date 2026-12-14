@@ -154,6 +154,12 @@ with the same `languageId`. The banner shows only in a file which IntelliJ opens
 file type of your own from the `File Types` settings, and which no language server maps: one of yours, from a template
 or not, or one of a plugin, also while it is disabled.
 
+`Dismiss` in the banner hides the templates which it suggests, and only them: the banner of a file of another language
+still suggests its templates. *Settings | Languages & Frameworks | Language Servers (LSP4IJ)*, tab *Configuration*, lists
+the dismissed templates under `Dismissed suggestions`, and `Suggest them again` makes the banner suggest them again, once
+applied. An LSP4IJ before 0.31.0 turned the banner off for every template with `Dismiss`, which nothing turned on again:
+0.31.0 shows it again.
+
 #### Command
 
 `programArgs` holds the command by OS. LSP4IJ takes the value of the OS it runs on, `windows`, `mac` or `unix` (Linux

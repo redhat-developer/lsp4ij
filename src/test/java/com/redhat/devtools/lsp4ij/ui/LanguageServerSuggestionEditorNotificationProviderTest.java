@@ -23,6 +23,7 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.Map;
 import java.util.UUID;
 
@@ -40,6 +41,51 @@ public class LanguageServerSuggestionEditorNotificationProviderTest extends Base
         String templates = PathManager.getResourceRoot(LanguageServerTemplateManager.class, "/templates/lsp");
         assertNotNull(templates);
         VfsRootAccess.allowRootAccess(getTestRootDisposable(), templates);
+        LanguageServerSuggestionEditorNotificationProvider.suggestDismissedAgain();
+    }
+
+    @Override
+    protected void tearDown() throws Exception {
+        try {
+            // The dismissed templates are kept for the whole IDE
+            LanguageServerSuggestionEditorNotificationProvider.suggestDismissedAgain();
+        } catch (Throwable e) {
+            addSuppressedException(e);
+        } finally {
+            super.tearDown();
+        }
+    }
+
+    /**
+     * Dismiss in the banner of a file hides the templates which it suggests, and only them: the banner of a file of
+     * another language still suggests its template, rather than no banner suggesting any template ever again (#1173).
+     */
+    public void testADismissedTemplateIsNoLongerSuggested_andTheOthersStillAre() {
+        var erlang = erlangFile();
+        var go = myFixture.addFileToProject("src/main.go", "package main\n").getVirtualFile();
+        var before = templateIds(Objects.requireNonNull(
+                new LanguageServerSuggestionEditorNotificationProvider().suggest(getProject(), go)));
+        assertContainsElements(before, "gopls");
+
+        LanguageServerSuggestionEditorNotificationProvider.dismiss(List.of("erlang-elp"));
+
+        assertNull("the dismissed template", new LanguageServerSuggestionEditorNotificationProvider().suggest(getProject(), erlang));
+        var other = new LanguageServerSuggestionEditorNotificationProvider().suggest(getProject(), go);
+        assertNotNull("the templates of another language", other);
+        assertEquals(before, templateIds(other));
+    }
+
+    public void testSuggestAgainSuggestsTheDismissedTemplates() {
+        var erlang = erlangFile();
+        LanguageServerSuggestionEditorNotificationProvider.dismiss(List.of("erlang-elp"));
+        assertEquals(List.of("erlang-elp"), LanguageServerSuggestionEditorNotificationProvider.getDismissedTemplateIds());
+
+        LanguageServerSuggestionEditorNotificationProvider.suggestDismissedAgain();
+
+        assertEquals(List.of(), LanguageServerSuggestionEditorNotificationProvider.getDismissedTemplateIds());
+        var suggestion = new LanguageServerSuggestionEditorNotificationProvider().suggest(getProject(), erlang);
+        assertNotNull(suggestion);
+        assertEquals(List.of("erlang-elp"), templateIds(suggestion));
     }
 
     /**
