@@ -943,7 +943,11 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
             var resuming = new AtomicReference<@Nullable Resuming>();
             breakpointsReached(getSession(), sessionChanges, server, reached, context, topFrame.getId(),
                     stoppedThread.getId(), singleThread, reverse,
-                    () -> resuming.set(beforeResuming(stoppedThread.getId(), singleThread)), continued)
+                    () -> {
+                        resuming.set(beforeResuming(stoppedThread.getId(), singleThread));
+                        // On the thread which writes the 'continue' right after it, which isn't the EDT
+                        executionEpoch.awaitRequestsOfEndedEpoch();
+                    }, continued)
                     .exceptionally(error -> {
                         var refused = resuming.get();
                         if (refused == null) {
@@ -1924,6 +1928,33 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
     }
 
     /**
+     * Returns the executor which sends a request that resumes the program, once the execution epoch has ended
+     * ({@link #beforeResuming}, {@link #endExecutionEpochBeforeResuming()}): it sends it in order, as {@link #sendInOrder}
+     * does, once a request of the ended epoch which is being written is written. It waits for that request on the thread
+     * which writes the request that resumes the program, rather than on the one which ended the epoch, as the EDT, which
+     * a debug adapter that doesn't read its input would otherwise block (#2651).
+     *
+     * @return the executor.
+     */
+    @NotNull Executor getResumingRequestExecutor() {
+        return command -> requestExecutor.execute(() -> {
+            executionEpoch.awaitRequestsOfEndedEpoch();
+            command.run();
+        });
+    }
+
+    /**
+     * Sends the given request, which resumes the program, with {@link #getResumingRequestExecutor()}.
+     *
+     * @param request sends the request.
+     * @param <T>     the type of the answer.
+     * @return the future of the answer of the debug adapter, which fails if the request can't be sent.
+     */
+    private <T> CompletableFuture<T> sendResumingInOrder(@NotNull Supplier<CompletableFuture<T>> request) {
+        return sendOn(getResumingRequestExecutor(), request);
+    }
+
+    /**
      * Sets the executor which {@link #sendInOrder} sends the requests on, so that a test can send them when it chooses.
      *
      * @param requestExecutor the executor.
@@ -1958,7 +1989,7 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
         reverseResumed = false;
         var resuming = beforeResuming(threadId, singleThread);
         // Not async: a refusal is handled before the events which follow the answer, such as a 'stopped' event
-        return sendInOrder(request).whenComplete((answer, error) -> {
+        return sendResumingInOrder(request).whenComplete((answer, error) -> {
             if (error != null) {
                 runForwardRefused(resuming, context, getCause(error), failedKey);
             }
@@ -2319,7 +2350,7 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
         // The threads run once the debug adapter has accepted the request, right before the session resumes
         // (resumeWhenAnswered), which then no longer has this suspend context: a refused request leaves them stopped,
         // and a stop which came meanwhile is newer
-        var accepted = sendInOrder(request).thenApply(response -> {
+        var accepted = sendResumingInOrder(request).thenApply(response -> {
             // Checked in the update which writes the states, as a stop writes them once its execution epoch has ended:
             // a stop which comes between the check and the write makes the update try again, and keeps the thread
             // stopped, rather than show it running
@@ -3206,7 +3237,8 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
         boolean reverse = reverseResumed;
         reverseResumed = false;
         debugProcess.print(DAPBundle.message("dap.session.restarting"), ConsoleViewContentType.SYSTEM_OUTPUT);
-        var request = endpoint.request("restart", Map.of("arguments", configuration));
+        // Off the calling thread, as the EDT, as the other requests which resume the program (#2416, #2651)
+        var request = sendResumingInOrder(() -> endpoint.request("restart", Map.of("arguments", configuration)));
         return resumeWhenAnswered(request, session, sessionChanges, context, () -> stoppedOrContinuedSince(ended),
                 error -> {
                     reverseResumed = reverse;
@@ -3360,7 +3392,8 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
     }
 
     /**
-     * Ends the current execution epoch before a request of this client which resumes the program is sent.
+     * Ends the current execution epoch before a request of this client which resumes the program is sent, with
+     * {@link #getResumingRequestExecutor()}, without waiting for a request of the epoch which is being written.
      *
      * @return the execution epoch which ended.
      */
