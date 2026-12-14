@@ -2498,6 +2498,30 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
         return sendInOrder(() -> evaluate(server, expression, frameId, context, format));
     }
 
+    /**
+     * Evaluates the given expression in the global scope of this DAP session while the program runs (#2621), as
+     * {@link #evaluate} does without a stack frame, but only while this session is alive: one which waits behind another
+     * request of this client (#2646) when this session sends 'terminated', as a child session which ends while the debug
+     * session goes on, fails rather than reach a session which has ended.
+     *
+     * @param expression the expression.
+     * @param context    the context of the evaluation, as {@code repl}.
+     * @return the future of the result, or of null when the client is not connected to the debug adapter.
+     */
+    public CompletableFuture<EvaluateResponse> evaluateInLiveSession(@NotNull String expression,
+                                                                     @NotNull String context) {
+        var server = debugProtocolServer;
+        if (server == null) {
+            return CompletableFuture.completedFuture(null);
+        }
+        var format = getValueFormat();
+        // Checked as the request is sent, on the thread which sends it
+        return sendInOrder(() -> terminatedReceived
+                ? CompletableFuture.failedFuture(
+                new IllegalStateException(DAPBundle.message("dap.evaluation.global.error.terminated")))
+                : evaluate(server, expression, null, context, format));
+    }
+
     private static CompletableFuture<EvaluateResponse> evaluate(@NotNull IDebugProtocolServer server,
                                                                 @NotNull String expression,
                                                                 @Nullable Integer frameId,
@@ -3449,6 +3473,40 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
      */
     public boolean isSupportsEvaluateForHovers() {
         return Boolean.TRUE.equals(getCapabilities().getSupportsEvaluateForHovers());
+    }
+
+    /**
+     * Returns the topmost live clients below this client in its tree of DAP sessions ('startDebugging'): its child
+     * sessions which have not sent 'terminated', and, below a child session which has sent it, its topmost live ones
+     * in turn. Without any, this client, unless it has sent 'terminated'. A debug adapter which starts child sessions,
+     * as vscode-js-debug does for each JavaScript target, debugs the program in them, not in the session which started
+     * them; the session of a worker or an iframe is below the session of its process or page, whose global scope is the
+     * one the user means. A session which sent 'terminated' is never returned, but a live session below it is, as
+     * {@link #hasLiveSession()} counts it.
+     *
+     * @return the topmost live clients below this client, or this client itself.
+     */
+    @ApiStatus.Internal
+    public @NotNull List<DAPClient> getTopmostLiveClients() {
+        List<DAPClient> clients = new ArrayList<>();
+        addTopmostLiveChildClients(clients);
+        if (clients.isEmpty() && !terminatedReceived) {
+            clients.add(this);
+        }
+        return clients;
+    }
+
+    private void addTopmostLiveChildClients(@NotNull List<DAPClient> clients) {
+        // A child which sent 'terminated' may be in either list for a moment, and may still have live children
+        for (List<DAPClient> children : List.of(childrenClient, terminatedChildren)) {
+            for (DAPClient child : children) {
+                if (child.terminatedReceived) {
+                    child.addTopmostLiveChildClients(clients);
+                } else if (!clients.contains(child)) {
+                    clients.add(child);
+                }
+            }
+        }
     }
 
     /**
