@@ -219,6 +219,9 @@ public class LanguageServerView implements Disposable {
                     && isEquals(this.getWorkspaceFolderStrategyConfiguration(), settings.getWorkspaceFolderStrategyConfiguration()))) {
                 return true;
             }
+            if (hasEditsKeptOverInstallerUpdates()) {
+                return true;
+            }
         }
 
         // Check if there are some modification from commons settings (project scope)
@@ -327,6 +330,33 @@ public class LanguageServerView implements Disposable {
             suppressValidation = false;
         }
         updateValidation();
+    }
+
+    /**
+     * Returns true if the page keeps an edit of the command, the transport or an input value over the updates of an
+     * installer ({@link #syncInstallerUpdates()}), also one that equals what an installer has saved since: the next
+     * update of an installer keeps it too, so the page is modified until it is applied or reset, and the actions which
+     * need the applied settings, as Reinstall, wait for it. Otherwise a Reinstall could save another command, which a
+     * later Apply of the kept edit would write over (#2657).
+     *
+     * @return true if the page keeps an edit over the updates of an installer.
+     */
+    private boolean hasEditsKeptOverInstallerUpdates() {
+        if (!hasInstallerSyncBaseline) {
+            return false;
+        }
+        if (!isEquals(this.getCommandLine(), syncedCommandLine) || !Objects.equals(this.getTransport(), syncedTransport)) {
+            return true;
+        }
+        Map<String, String> currentInputValues = this.getInputValues();
+        Set<String> keys = new LinkedHashSet<>(currentInputValues.keySet());
+        keys.addAll(syncedInputValues.keySet());
+        for (String key : keys) {
+            if (!Objects.equals(normalizeNullable(currentInputValues.get(key)), normalizeNullable(syncedInputValues.get(key)))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void recordSyncedInstallerBaseline() {

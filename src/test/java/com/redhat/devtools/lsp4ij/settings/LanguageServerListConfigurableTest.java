@@ -929,6 +929,41 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
         }
     }
 
+    public void testAnEditWhichAnInstallerSavedTooKeepsThePageModifiedUntilItIsApplied() throws Exception {
+        var server = addUserDefined("Kept Edit Server", "cmd-A --stdio", VALID_INSTALLER);
+        configurable.reset();
+        configurable.selectNodeAndInitializeDetails(server);
+        AnAction reinstallAction = actionByText(toolbarActions, "action.lsp.console.explorer.reinstall.server.text");
+        assertTrue(update(reinstallAction).isEnabled());
+        CommandLineWidget commandWidget = UIUtil.findComponentOfType(configurable.getDetails().getComponent(),
+                CommandLineWidget.class);
+        assertNotNull(commandWidget);
+        commandWidget.setText("cmd-B --stdio");
+
+        // An installer saves the same command, which the page keeps as an edit over the next updates of installers
+        var updater = new UICommandLineUpdater(server, getProject());
+        updater.setCommandLine("cmd-B --stdio");
+        PlatformTestUtil.waitWithEventsDispatching("the installer update reaches the page",
+                () -> !configurable.hasPendingInstallerUpdates(), 10);
+        assertEquals("cmd-B --stdio", commandWidget.getText());
+        assertTrue("the page keeps the edit, so it is modified until it is applied (#2657)", configurable.isModified());
+        Presentation reinstall = update(reinstallAction);
+        assertFalse("Reinstall, which could save a command that a later Apply of the edit would write over, waits",
+                reinstall.isEnabled());
+        assertEquals(LanguageServerBundle.message("language.server.action.apply.changes.first"),
+                reinstall.getDescription());
+
+        configurable.apply();
+        assertFalse(configurable.isModified());
+        assertTrue(update(reinstallAction).isEnabled());
+        // The applied command is no longer an edit: the next update of an installer reaches the page
+        updater.setCommandLine("cmd-C --stdio");
+        PlatformTestUtil.waitWithEventsDispatching("the next installer update reaches the page",
+                () -> !configurable.hasPendingInstallerUpdates(), 10);
+        assertEquals("cmd-C --stdio", commandWidget.getText());
+        assertFalse(configurable.isModified());
+    }
+
     public void testPerServerAndExportAllActionsDisabledWhileModifiedAndUpdateOnApplyOrReset() throws Exception {
         CopyStartServerCommandAction.copyToClipboard("sentinel-before-edit");
         var userEdited = addUserDefined("Modified Test 1", "initial-cmd --stdio", VALID_INSTALLER);
