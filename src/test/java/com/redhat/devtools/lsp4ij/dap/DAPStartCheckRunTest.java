@@ -47,6 +47,7 @@ import org.jetbrains.annotations.Nullable;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
@@ -241,6 +242,31 @@ public class DAPStartCheckRunTest extends HeavyPlatformTestCase {
         waitUntilConnected();
     }
 
+    public void testADebugSessionStartsWithTheEnvironmentVariablesWhichTheStartCheckChecked() throws Exception {
+        Path recorded = workingDirectory.resolve("environment.txt");
+        var configuration = configurationOfTheDebugAdapter(
+                javaCommand(EnvironmentRecordingDebugAdapter.class) + " " + quote(recorded.toString()));
+        debugAdapter.setUserEnvironmentVariables(Map.of(EnvironmentRecordingDebugAdapter.VARIABLE, "checked"));
+        execute(configuration);
+
+        PlatformTestUtil.waitWithEventsDispatching("the start check runs",
+                () -> blockingStartCheck.checking.getCount() == 0, BOUND_SECONDS);
+        // Applied in the settings of the debug adapter while the check runs: the run configuration has no environment
+        // variables of its own, and uses those of its debug adapter
+        debugAdapter.setUserEnvironmentVariables(Map.of(EnvironmentRecordingDebugAdapter.VARIABLE, "changed"));
+        blockingStartCheck.release.countDown();
+
+        PlatformTestUtil.waitWithEventsDispatching("the debug session starts", () -> session.get() != null,
+                BOUND_SECONDS);
+        assertEquals("the check checks the environment variables of the debug adapter", List.of("checked"),
+                blockingStartCheck.variables);
+        PlatformTestUtil.waitWithEventsDispatching("the process of the debug adapter records its environment",
+                () -> Files.exists(recorded), BOUND_SECONDS);
+        assertEquals("the process starts with the environment variables which the check checked (#2612)", "checked",
+                Files.readString(recorded));
+        waitUntilConnected();
+    }
+
     public void testARunWithoutAStartCheckStartsTheCurrentCommand() throws Exception {
         String command = javaCommand(SilentDebugAdapter.class);
         var environment = ExecutionEnvironmentBuilder.create(getProject(),
@@ -414,6 +440,8 @@ public class DAPStartCheckRunTest extends HeavyPlatformTestCase {
     private static final class BlockingStartCheck extends DebugAdapterServerInstallerBase {
 
         private final List<String> commands = new CopyOnWriteArrayList<>();
+        // The value of EnvironmentRecordingDebugAdapter.VARIABLE in the environment of each check
+        private final List<String> variables = new CopyOnWriteArrayList<>();
         private final CountDownLatch checking = new CountDownLatch(1);
         private final CountDownLatch release = new CountDownLatch(1);
         private volatile boolean startCheck = true;
@@ -439,6 +467,7 @@ public class DAPStartCheckRunTest extends HeavyPlatformTestCase {
                                                                  @Nullable Map<String, String> environment,
                                                                  @Nullable Runnable startAgain) {
             commands.add(String.valueOf(commandLine));
+            variables.add(String.valueOf(environment != null ? environment.get(EnvironmentRecordingDebugAdapter.VARIABLE) : null));
             checking.countDown();
             try {
                 if (!release.await(BOUND_SECONDS, TimeUnit.SECONDS)) {

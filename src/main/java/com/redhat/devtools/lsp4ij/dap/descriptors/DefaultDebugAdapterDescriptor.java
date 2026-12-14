@@ -137,6 +137,11 @@ public class DefaultDebugAdapterDescriptor extends DebugAdapterDescriptor {
     }
 
     protected @Nullable EnvironmentVariablesData getEnvData() {
+        // Those which the start check of the installer checked before this run, also when the settings have others since
+        var checked = environment.getUserData(CHECKED_ENV_DATA);
+        if (checked != null) {
+            return checked;
+        }
         // Through the getter, which a run configuration of a plugin may override: the one of a DAP run configuration
         // gives its own ones, else those of its debug adapter
         if (environment.getRunProfile() instanceof EnvironmentVariablesDataConfigurable runConfiguration) {
@@ -181,6 +186,15 @@ public class DefaultDebugAdapterDescriptor extends DebugAdapterDescriptor {
      */
     @ApiStatus.Internal
     public static final Key<String> CHECKED_COMMAND = Key.create("lsp4ij.dap.checkedCommand");
+
+    /**
+     * The environment variables which the {@code start} check of the installer of the debug adapter checked before
+     * this run, which the run then starts with, as {@link #CHECKED_COMMAND} for the command: a run configuration
+     * without environment variables of its own uses the current ones of its debug adapter, which the user can change
+     * in the settings while the check runs (#2612). The runner sets and removes it with {@link #CHECKED_COMMAND}.
+     */
+    @ApiStatus.Internal
+    public static final Key<EnvironmentVariablesData> CHECKED_ENV_DATA = Key.create("lsp4ij.dap.checkedEnvData");
 
     /**
      * Starts the Debug Adapter server, unless the DAP parameters, or the command which the run starts, use

@@ -129,6 +129,7 @@ public class DAPDebugRunner extends AsyncProgramRunner<RunnerSettings> {
         // The environment of a rerun, and the copy which a run again copies, may still have the command which the start
         // check of an earlier run checked: this run starts the current command, unless it checks its start too (#2607)
         env.putUserData(DefaultDebugAdapterDescriptor.CHECKED_COMMAND, null);
+        env.putUserData(DefaultDebugAdapterDescriptor.CHECKED_ENV_DATA, null);
         var serverDefinition = dapState.getServerDescriptor().getServerDefinition();
         final ServerInstaller installer = serverDefinition != null ? serverDefinition.getServerInstaller() : null;
 
@@ -271,7 +272,10 @@ public class DAPDebugRunner extends AsyncProgramRunner<RunnerSettings> {
         // adapter in its settings while the check runs (#2607)
         env.putUserData(DefaultDebugAdapterDescriptor.CHECKED_COMMAND, Objects.requireNonNullElse(command, ""));
         String directory = dapState.getStartDirectory();
-        Map<String, String> environment = dapState.getStartEnvironment();
+        // As the command, the environment variables which the check checks (#2612)
+        var envData = dapState.getStartEnvData();
+        env.putUserData(DefaultDebugAdapterDescriptor.CHECKED_ENV_DATA, envData);
+        Map<String, String> environment = dapState.getStartEnvironment(envData);
         String serverName = dapState.getServerName();
         new Task.Backgroundable(project, DAPBundle.message("dap.start.check.title",
                 serverName != null ? serverName : env.getRunProfile().getName()), true) {

@@ -611,8 +611,9 @@ debug session (see [When the installer runs](../Installer.md#when-the-installer-
 `Command` sets it in the `Server` tab of the debug adapter, for every run configuration which uses it, and in the run
 configuration of the debug session when it has a command of its own. An installer with a `start` checks before each
 debug session that the debug adapter can start, with its command (see
-[Before each start](../Installer.md#before-each-start)), and the debug session starts the command which it checked: a
-`Command` which you apply in the settings while the check runs is used from the next debug session on.
+[Before each start](../Installer.md#before-each-start)), and the debug session starts the command which it checked, with the environment variables which it checked: a
+`Command` or environment variables which you apply in the settings while the check runs are used from the next debug
+session on.
 
 ![DAP settings/Installer](./images/DAP_settings_installer.png)
 
