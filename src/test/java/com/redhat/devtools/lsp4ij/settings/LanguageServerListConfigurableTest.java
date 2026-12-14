@@ -2410,6 +2410,43 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
         assertTrue("No concurrency errors expected: " + errors, errors.isEmpty());
     }
 
+    public void testAPreparedNotificationWhichExpiresWhileTheSettingsShowIt_getsNoSecondExpiryHandler() {
+        JButton showingAnchor = new JButton("Expiring Anchor") {
+            @Override
+            public boolean isShowing() {
+                return true;
+            }
+        };
+        showingAnchor.setSize(100, 24);
+        JRootPane rootPane = new JRootPane();
+        rootPane.getContentPane().add(showingAnchor);
+        var event = TestActionEvent.createTestEvent(
+                actionByText(toolbarActions, "action.lsp.console.explorer.reinstall.server.text"),
+                SimpleDataContext.getSimpleContext(PlatformDataKeys.CONTEXT_COMPONENT, showingAnchor));
+        AtomicInteger expiryHandlers = new AtomicInteger();
+        Notification notification = new Notification(LSPNotificationConstants.LSP4IJ_GENERAL_NOTIFICATIONS_ID,
+                "Expiring Prompt", "Message", NotificationType.ERROR) {
+            @Override
+            public @NotNull Notification whenExpired(@NotNull Runnable whenExpired) {
+                expiryHandlers.incrementAndGet();
+                return super.whenExpired(whenExpired);
+            }
+        };
+        notification.addAction(NotificationAction.createSimple("Fix", () -> {}));
+        configurable.prepareSettingsFeedback(notification);
+        assertEquals(1, expiryHandlers.get());
+        // The installer thread expires the prompt while the page shows it: after its first check, before its balloon
+        configurable.setFeedbackObserver((anchor, shown) -> shown.expire());
+
+        configurable.showSettingsFeedback(event, notification);
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+
+        assertEquals("a second whenExpired, while expire() runs the handlers on the installer thread, would throw "
+                + "ConcurrentModificationException", 1, expiryHandlers.get());
+        Balloon balloon = configurable.getLastFeedbackBalloon();
+        assertTrue("the balloon of the expired prompt must not stay", balloon == null || balloon.isDisposed());
+    }
+
     public void testNotificationHistoryPreservedAcrossBalloonCloseAndSettingsDisposal() throws Exception {
         JButton showingAnchor = new JButton("Showing Anchor") {
             @Override

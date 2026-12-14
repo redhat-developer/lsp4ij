@@ -512,7 +512,10 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
     private void registerFeedbackExpiryListener(@NotNull Notification notification,
                                                 @NotNull AtomicReference<Balloon> balloonRef) {
         notification.whenExpired(() -> {
-            preparedFeedbackBalloons.remove(notification);
+            // The entry of a prepared notification stays, so that showSettingsFeedback finds that its handler is
+            // registered, also once it ran: a second whenExpired, while expire() runs on the installer thread, would
+            // add to the list which expire() iterates, which IntelliJ 2025.3 doesn't synchronize
+            // (ConcurrentModificationException). The entry goes with the notification, as the map is weak.
             Balloon balloon = balloonRef.getAndSet(null);
             if (balloon == null) {
                 return;
@@ -580,8 +583,10 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
                 balloonRef[0] = balloon;
                 AtomicReference<Balloon> expiryBalloonRef = preparedFeedbackBalloons.remove(notification);
                 if (expiryBalloonRef != null) {
+                    // Prepared before it was published, with its handler: never a second one, also when it expired
                     expiryBalloonRef.set(balloon);
                 } else {
+                    // Not prepared, so not published by an installer thread which could expire it meanwhile
                     expiryBalloonRef = new AtomicReference<>(balloon);
                     registerFeedbackExpiryListener(notification, expiryBalloonRef);
                 }
