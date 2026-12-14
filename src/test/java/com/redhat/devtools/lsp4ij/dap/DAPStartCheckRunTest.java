@@ -137,12 +137,17 @@ public class DAPStartCheckRunTest extends HeavyPlatformTestCase {
                 PlatformTestUtil.waitWithEventsDispatching("the debug adapter process terminates",
                         terminatingHandler::isProcessTerminated, BOUND_SECONDS);
             }
-            if (debugAdapter != null) {
-                DebugAdapterManager.getInstance().removeDebugAdapterServer(debugAdapter);
-            }
         } catch (Throwable e) {
             addSuppressedException(e);
         } finally {
+            // Also when a wait above failed, so that the next test doesn't find the debug adapter of this one
+            if (debugAdapter != null) {
+                try {
+                    DebugAdapterManager.getInstance().removeDebugAdapterServer(debugAdapter);
+                } catch (Throwable e) {
+                    addSuppressedException(e);
+                }
+            }
             if (ignoreHeadless != null) {
                 System.setProperty(IGNORE_HEADLESS, ignoreHeadless);
             } else {
