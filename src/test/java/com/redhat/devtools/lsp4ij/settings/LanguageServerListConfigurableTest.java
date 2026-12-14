@@ -35,6 +35,7 @@ import com.intellij.openapi.fileChooser.FileSaverDialog;
 import com.intellij.openapi.fileChooser.impl.FileChooserFactoryImpl;
 import com.intellij.openapi.ide.CopyPasteManager;
 import com.intellij.openapi.progress.ProcessCanceledException;
+import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.DialogWrapper;
 import com.intellij.openapi.ui.MasterDetailsComponent;
@@ -75,6 +76,7 @@ import com.redhat.devtools.lsp4ij.installation.ConsoleProvider;
 import com.redhat.devtools.lsp4ij.installation.ServerInstallationContext;
 import com.redhat.devtools.lsp4ij.installation.ServerInstallationStatus;
 import com.redhat.devtools.lsp4ij.installation.ServerInstaller;
+import com.redhat.devtools.lsp4ij.installation.ServerInstallerBase;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerTask;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerManager;
@@ -1580,6 +1582,73 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
         } finally {
             LanguageServerManager.getInstance(getProject()).stop(brokenServer,
                     new LanguageServerManager.StopOptions().setWillDisable(false));
+            PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+            TestDialogManager.setTestDialog(previous);
+        }
+    }
+
+    public void testASecondInstallWhileAnInstallationRunsDoesNotLeaveTheRunningServerStopped() throws Exception {
+        // An installation which runs until the test releases it, or until a reset of the installer cancels it
+        var release = new CountDownLatch(1);
+        var runs = new AtomicInteger();
+        String blockingTask = "settingsConfigurableBlockingTask";
+        ServerInstallerManager.getInstance().registerFactory(blockingTask, (json, descriptor) ->
+                new InstallerTask(null, "run", null, null, descriptor) {
+                    @Override
+                    public boolean run(@NotNull InstallerContext context) {
+                        runs.incrementAndGet();
+                        try {
+                            while (!release.await(10, TimeUnit.MILLISECONDS)) {
+                                ProgressManager.checkCanceled();
+                            }
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                        }
+                        return true;
+                    }
+                });
+        AtomicInteger starts = new AtomicInteger();
+        AtomicInteger stops = new AtomicInteger();
+        var server = createMockUserDefined("Slowly Installed Server", "slow-ls --stdio",
+                "{\"run\": {\"" + blockingTask + "\": {}}}", starts, stops);
+        LanguageServersRegistry.getInstance().addServerDefinition(getProject(), server, List.of());
+        addedDefinitions.add(server);
+        TestDialog previous = TestDialogManager.setTestDialog(message -> Messages.OK);
+        var manager = LanguageServerManager.getInstance(getProject());
+        try {
+            manager.start(server, new LanguageServerManager.StartOptions().setForceStart(true));
+            PlatformTestUtil.waitWithEventsDispatching("the server must start",
+                    () -> starts.get() == 1 && manager.getServerStatus(server.getId()) == ServerStatus.started, 10);
+            configurable.reset();
+            selectDefinitions(server);
+            AnAction reinstallAction = actionByText(toolbarActions, "action.lsp.console.explorer.reinstall.server.text");
+            AnAction installAction = actionByText(toolbarActions, "action.lsp.console.explorer.install.server.text");
+            var installer = (ServerInstallerBase) server.getServerInstaller();
+            assertNotNull(installer);
+
+            perform(reinstallAction);
+            PlatformTestUtil.waitWithEventsDispatching("the reinstallation, which stopped the server, must run its task",
+                    () -> runs.get() == 1 && installer.isInstalling() && stops.get() >= 1, 10);
+            assertFalse("a second Reinstall would end the running one, and the restart of the server with it (#2657)",
+                    update(reinstallAction).isEnabled());
+            assertFalse(update(installAction).isEnabled());
+
+            // As an action that runs before its update, as a double click can
+            perform(reinstallAction);
+            perform(installAction);
+            PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+            assertTrue("the running installation must go on", installer.isInstalling());
+
+            release.countDown();
+            PlatformTestUtil.waitWithEventsDispatching("the installation must start again the server which it stopped",
+                    () -> !installer.isInstalling() && starts.get() == 2
+                            && manager.getServerStatus(server.getId()) == ServerStatus.started, 10);
+            assertEquals("the task must have run once, without a second installation", 1, runs.get());
+            assertTrue(update(reinstallAction).isEnabled());
+        } finally {
+            release.countDown();
+            ServerInstallerManager.getInstance().unregisterFactory(blockingTask);
+            manager.stop(server, new LanguageServerManager.StopOptions().setWillDisable(false));
             PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
             TestDialogManager.setTestDialog(previous);
         }

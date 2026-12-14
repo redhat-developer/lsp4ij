@@ -666,6 +666,19 @@ public abstract class ServerInstallerBase implements ServerInstaller {
     }
 
     /**
+     * Returns true while an installation runs, from its start until it ends, but not while it waits for the user to
+     * answer whether to install the server, which an installation that the user asks for answers (#1958): another
+     * installation would end it, and with it the start of the language server which it stopped for itself (#2657).
+     *
+     * @return true while an installation runs.
+     */
+    @ApiStatus.Internal
+    public boolean isInstalling() {
+        var future = installFuture;
+        return future != null && !future.isDone() && pendingQuestion == null;
+    }
+
+    /**
      * Asks again the question which asks the user whether to install the server, while it waits for its answer, as the
      * user may have lost it, as with a balloon which went to the Notifications tool window (#1958). It asks it as a
      * reminder, whose answer answers the question: nothing is withdrawn or cancelled, so an answer which the user gives
