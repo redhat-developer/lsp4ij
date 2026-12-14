@@ -94,6 +94,38 @@ public class ServerMappingsPanel {
         // refresh file type mappings
         List<ServerMappingSettings> fileTypeMappings = new ArrayList<>();
         List<ServerMappingSettings> fileNamePatternMappings = new ArrayList<>();
+        collectFileTypeMappings(template, fileTypeMappings, fileNamePatternMappings);
+
+        // refresh file type mappings list
+        setFileTypeMappings(fileTypeMappings);
+        // refresh file name pattern mappings
+        setFileNamePatternMappings(fileNamePatternMappings);
+    }
+
+    /**
+     * Returns the mappings which a language server created from the given template gets in this IDE, as
+     * {@link #refreshMappings(LanguageServerTemplate)} shows them: a mapping of the name of a file type which this IDE
+     * doesn't know is left out, as the template gives the patterns of that file type as a mapping of their own (#2656).
+     *
+     * @param template the language server template.
+     * @return copies of the mappings, languages first, as {@link #getAllMappings()} returns them.
+     */
+    public static @NotNull List<ServerMappingSettings> getMappingsOf(@NotNull LanguageServerTemplate template) {
+        List<ServerMappingSettings> mappings = template.getLanguageMappings().stream()
+                .map(ServerMappingSettings::copy)
+                .collect(Collectors.toCollection(ArrayList::new));
+        List<ServerMappingSettings> fileNamePatternMappings = new ArrayList<>();
+        collectFileTypeMappings(template, mappings, fileNamePatternMappings);
+        mappings.addAll(fileNamePatternMappings);
+        return mappings;
+    }
+
+    /**
+     * Adds copies of the file type mappings of the given template, which this IDE keeps, to the given lists.
+     */
+    private static void collectFileTypeMappings(@NotNull LanguageServerTemplate template,
+                                                @NotNull List<ServerMappingSettings> fileTypeMappings,
+                                                @NotNull List<ServerMappingSettings> fileNamePatternMappings) {
         // File type and file name patterns are defined in the same "fileType" object.
         // {
         //  "fileType": {
@@ -126,11 +158,6 @@ public class ServerMappingsPanel {
                 }
             }
         }
-
-        // refresh file type mappings list
-        setFileTypeMappings(fileTypeMappings);
-        // refresh file name pattern mappings
-        setFileNamePatternMappings(fileNamePatternMappings);
     }
 
     public List<ServerMappingSettings> getLanguageMappings() {
