@@ -35,6 +35,7 @@ import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfigurationOptions;
 import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
+import com.redhat.devtools.lsp4ij.internal.UiTexts;
 import com.redhat.devtools.lsp4ij.settings.ui.DescriptionPanel;
 import com.redhat.devtools.lsp4ij.settings.ui.SchemaBackedJsonTextField;
 import org.jetbrains.annotations.ApiStatus;
@@ -284,8 +285,8 @@ public final class DebugSessionPanel {
             return resolved != -1 ? String.valueOf(resolved) : "?";
         });
         attachAddressField.setToolTipText(
-                DAPBundle.message("dap.settings.editor.configuration.attach.address.tooltip"));
-        attachPortField.setToolTipText(DAPBundle.message("dap.settings.editor.configuration.attach.port.tooltip"));
+                UiTexts.html(DAPBundle.message("dap.settings.editor.configuration.attach.address.tooltip")));
+        attachPortField.setToolTipText(UiTexts.html(DAPBundle.message("dap.settings.editor.configuration.attach.port.tooltip")));
         attachPortHint.setForeground(JBUI.CurrentTheme.ContextHelp.FOREGROUND);
         attachAddressLabel.setLabelFor(attachAddressPreview);
         attachPortLabel.setLabelFor(attachPortPreview);
@@ -949,7 +950,7 @@ public final class DebugSessionPanel {
         var linkPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
         linkPanel.add(link);
         var source = new BorderLayoutPanel();
-        source.addToTop(DescriptionPanel.create(DAPBundle.message(commentKey)));
+        source.addToTop(DescriptionPanel.create(UiTexts.body(DAPBundle.message(commentKey))));
         source.addToBottom(linkPanel);
         return source;
     }

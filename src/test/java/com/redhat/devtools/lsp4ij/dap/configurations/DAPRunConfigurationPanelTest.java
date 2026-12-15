@@ -33,6 +33,7 @@ import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfigurationOptions.
 import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptorFactory;
+import com.redhat.devtools.lsp4ij.internal.UiTexts;
 import com.redhat.devtools.lsp4ij.server.definition.ServerMapping;
 import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
 import com.redhat.devtools.lsp4ij.settings.ServerReferenceChoices;
@@ -1153,7 +1154,7 @@ public class DAPRunConfigurationPanelTest extends BasePlatformTestCase {
         // The previews resolve the references of the debug adapter in the DAP parameters which the run sends
         assertEquals(List.of("127.0.0.1", "5678"), attachPreviews());
         // The tooltips still say what the fields take (#2582)
-        assertEquals(DAPBundle.message("dap.settings.editor.configuration.attach.address.tooltip"), address.getToolTipText());
+        assertEquals(UiTexts.html(DAPBundle.message("dap.settings.editor.configuration.attach.address.tooltip")), address.getToolTipText());
         editor.applyTo(configuration);
         assertEquals("", configuration.getOptions().getOwnAttachAddress());
         assertEquals("$host", configuration.getAttachAddress());

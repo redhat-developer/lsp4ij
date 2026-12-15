@@ -15,6 +15,7 @@ import com.google.common.reflect.TypeToken;
 import com.google.gson.*;
 import com.redhat.devtools.lsp4ij.JSONUtils;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
+import com.redhat.devtools.lsp4ij.internal.UiTexts;
 import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
 import com.redhat.devtools.lsp4ij.server.definition.launching.TransportSupport;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedInput;
@@ -222,8 +223,8 @@ public class LanguageServerTemplateDeserializer extends ServerTemplateJsonDeseri
         if (filledBy.isJsonPrimitive() && UserDefinedInput.FILLED_BY_INSTALLER.equals(filledBy.getAsString())) {
             return true;
         }
-        problems.add(LanguageServerBundle.message("language.server.template.input.filledBy", id,
-                filledBy.isJsonPrimitive() ? filledBy.getAsString() : filledBy.toString()));
+        problems.add(LanguageServerBundle.message("language.server.template.input.filledBy", UiTexts.value(id),
+                UiTexts.value(filledBy.isJsonPrimitive() ? filledBy.getAsString() : filledBy.toString())));
         return false;
     }
 

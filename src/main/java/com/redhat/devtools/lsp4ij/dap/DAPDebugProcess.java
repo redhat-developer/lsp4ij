@@ -50,7 +50,6 @@ import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.Key;
 import com.intellij.openapi.util.NlsContexts;
-import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.ui.AppUIUtil;
@@ -112,6 +111,7 @@ import com.redhat.devtools.lsp4ij.installation.CommandLineUpdater;
 import com.redhat.devtools.lsp4ij.internal.CancellationSupport;
 import com.redhat.devtools.lsp4ij.internal.CompletableFutures;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
+import com.redhat.devtools.lsp4ij.internal.UiTexts;
 import com.redhat.devtools.lsp4ij.settings.ServerTrace;
 import com.redhat.devtools.lsp4ij.settings.ui.InstallerPanel;
 import org.eclipse.lsp4j.debug.BreakpointLocation;
@@ -622,7 +622,7 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
             try {
                 String startFailure = getStartFailure();
                 if (startFailure != null) {
-                    print(startFailure, ConsoleViewContentType.ERROR_OUTPUT);
+                    print(UiTexts.plain(startFailure), ConsoleViewContentType.ERROR_OUTPUT);
                     notifyStartFailure(startFailure);
                 }
                 DAPClient client = parentClient;
@@ -711,11 +711,11 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
             Integer exitCode = getProcessHandler().getExitCode();
             String exit = exitCode != null ? ProcessTerminatedListener.stringifyExitCode(exitCode) : "?";
             message = new StringBuilder(serverName != null
-                    ? DAPBundle.message("dap.session.adapter.exited", serverName, exit)
+                    ? DAPBundle.message("dap.session.adapter.exited", UiTexts.value(serverName), exit)
                     : DAPBundle.message("dap.session.adapter.exited.unnamed", exit));
         } else {
             message = new StringBuilder(serverName != null
-                    ? DAPBundle.message("dap.session.adapter.closed", serverName)
+                    ? DAPBundle.message("dap.session.adapter.closed", UiTexts.value(serverName))
                     : DAPBundle.message("dap.session.adapter.closed.unnamed"));
         }
         String errorOutput = adapterExit.getErrorOutputEnd();
@@ -723,7 +723,7 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
             message.append("\n")
                     .append(DAPBundle.message("dap.session.adapter.exited.errorOutput"))
                     .append("\n")
-                    .append(errorOutput);
+                    .append(UiTexts.value(errorOutput));
         }
         return message.toString();
     }
@@ -737,8 +737,8 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
         String serverName = dapState.getServerName();
         long seconds = notReady.getTimeout().toSeconds();
         var message = new StringBuilder(serverName != null
-                ? DAPBundle.message("dap.session.adapter.notReady", serverName, notReady.getPattern(), seconds)
-                : DAPBundle.message("dap.session.adapter.notReady.unnamed", notReady.getPattern(), seconds))
+                ? DAPBundle.message("dap.session.adapter.notReady", UiTexts.value(serverName), UiTexts.value(notReady.getPattern()), seconds)
+                : DAPBundle.message("dap.session.adapter.notReady.unnamed", UiTexts.value(notReady.getPattern()), seconds))
                 .append("\n");
         List<String> printedLines = notReady.getPrintedLines();
         if (printedLines.isEmpty()) {
@@ -746,7 +746,7 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
         } else {
             message.append(DAPBundle.message("dap.session.adapter.notReady.output"))
                     .append("\n")
-                    .append(String.join("\n", printedLines));
+                    .append(UiTexts.value(String.join("\n", printedLines)));
         }
         return message.toString();
     }
@@ -760,7 +760,7 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
     private void notifyStartFailure(@NotNull String message) {
         new Notification(LSPNotificationConstants.LSP4IJ_GENERAL_NOTIFICATIONS_ID,
                 DAPBundle.message("dap.session.adapter.exited.title"),
-                StringUtil.escapeXmlEntities(message).replace("\n", "<br>"),
+                UiTexts.body(message),
                 NotificationType.ERROR)
                 .notify(getProject());
     }
