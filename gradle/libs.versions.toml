@@ -1,7 +1,8 @@
 [versions]
 # libraries
 junit = "4.13.2"
-junit-jupiter = "5.10.3"
+# JUnit 5: Jupiter, Vintage and the Platform launcher, from one BOM
+junit5 = "5.14.5"
 
 # plugins
 testlogger = "4.0.0"
@@ -15,8 +16,9 @@ kover = "0.9.11"
 
 [libraries]
 junit = { group = "junit", name = "junit", version.ref = "junit" }
-junit-jupiter-api = { group = "org.junit.jupiter", name = "junit-jupiter-api", version.ref = "junit-jupiter" }
-junit-vintage-engine = { group = "org.junit.vintage", name = "junit-vintage-engine", version.ref = "junit-jupiter" }
+junit-bom = { group = "org.junit", name = "junit-bom", version.ref = "junit5" }
+junit-jupiter-api = { group = "org.junit.jupiter", name = "junit-jupiter-api" }
+junit-vintage-engine = { group = "org.junit.vintage", name = "junit-vintage-engine" }
 
 [plugins]
 changelog = { id = "org.jetbrains.changelog", version.ref = "changelog" }

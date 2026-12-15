@@ -130,12 +130,14 @@ dependencies {
     implementation("com.vladsch.flexmark:flexmark-ext-gfm-strikethrough:$flexmarkVersion")
 
     testImplementation(libs.junit)
+    // The versions of JUnit 5's Jupiter, Vintage and Platform launcher, which must match
+    testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter.api)
     testRuntimeOnly("org.junit.jupiter:junit-jupiter-engine")
     testRuntimeOnly(libs.junit.vintage.engine)
     // Required for IntelliJ Platform 2026.1 to discover and run tests via JUnit Platform, and by HangingTestWatchdog,
     // a listener of the launcher
-    testImplementation("org.junit.platform:junit-platform-launcher:1.11.0")
+    testImplementation("org.junit.platform:junit-platform-launcher")
 }
 
 // Set the JDK version used by the toolchain to build the project (Java 21, and Java 25 for platform 2026.2 and later, whose
