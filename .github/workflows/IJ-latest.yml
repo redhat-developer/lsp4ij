@@ -8,6 +8,10 @@ on:
   - cron: "0 0 * * *"
   workflow_dispatch:
 
+# What the GITHUB_TOKEN may do: read the repository. The cache and the artifacts don't need it
+permissions:
+  contents: read
+
 jobs:
 
   # Finds the newest IntelliJ IDEA build, which the job build tests, whether ci.yml is behind the newest release,
@@ -39,7 +43,7 @@ jobs:
 
       # Setup Gradle
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v5
+        uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
         with:
           # Restores the entries of ci.yml and IJ.yml and saves none: this job's downloads would add entries of
           # their own to the repository's 10 GB, and evict those of the jobs which run on each pull request
@@ -179,7 +183,7 @@ jobs:
           java-version: 21
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v5
+        uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
         with:
           # Restores the entries of ci.yml and IJ.yml and saves none: this job's downloads would add entries of
           # their own to the repository's 10 GB, and evict those of the jobs which run on each pull request
@@ -238,7 +242,7 @@ jobs:
           java-version: 21
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v5
+        uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
         with:
           # Restores the entries of ci.yml and IJ.yml and saves none: this job's downloads would add entries of
           # their own to the repository's 10 GB, and evict those of the jobs which run on each pull request
@@ -309,7 +313,7 @@ jobs:
           java-version: 21
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v5
+        uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
         with:
           # Restores the entries of ci.yml and IJ.yml and saves none: this job's downloads would add entries of
           # their own to the repository's 10 GB, and evict those of the jobs which run on each pull request
@@ -388,7 +392,7 @@ jobs:
           java-version: 21
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v5
+        uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
         with:
           # Restores the entries of ci.yml and IJ.yml and saves none: this job's downloads would add entries of
           # their own to the repository's 10 GB, and evict those of the jobs which run on each pull request

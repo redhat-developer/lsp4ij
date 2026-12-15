@@ -12,6 +12,10 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
+# What the GITHUB_TOKEN may do: read the repository. The cache and the artifacts don't need it
+permissions:
+  contents: read
+
 jobs:
 
   # Prepare environment and build the plugin
@@ -26,7 +30,7 @@ jobs:
 
       # Validate wrapper
       - name: Gradle Wrapper Validation
-        uses: gradle/actions/wrapper-validation@v5
+        uses: gradle/actions/wrapper-validation@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
 
       # Set up Java environment for the next steps
       - name: Setup Java
@@ -37,7 +41,7 @@ jobs:
 
       # Setup Gradle
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v5
+        uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
         with:
           # Restores the entries of ci.yml and IJ.yml and saves none: this job's downloads would add entries of
           # their own to the repository's 10 GB, and evict those of the jobs which run on each pull request
