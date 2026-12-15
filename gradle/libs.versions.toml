@@ -1,5 +1,9 @@
 [versions]
 # libraries
+# LSP4J releases all its modules, the debug (DAP) ones included, at one version; the plugin bundles them
+lsp4j = "1.0.0"
+# The Markdown of the documentation, which the plugin bundles
+flexmark = "0.64.8"
 junit = "4.13.2"
 # JUnit 5: Jupiter, Vintage and the Platform launcher, from one BOM
 junit5 = "5.14.5"
@@ -15,6 +19,14 @@ gradleIntelliJPlugin = "2.20.1"
 kover = "0.9.11"
 
 [libraries]
+lsp4j = { group = "org.eclipse.lsp4j", name = "org.eclipse.lsp4j", version.ref = "lsp4j" }
+lsp4j-jsonrpc = { group = "org.eclipse.lsp4j", name = "org.eclipse.lsp4j.jsonrpc", version.ref = "lsp4j" }
+lsp4j-debug = { group = "org.eclipse.lsp4j", name = "org.eclipse.lsp4j.debug", version.ref = "lsp4j" }
+lsp4j-jsonrpc-debug = { group = "org.eclipse.lsp4j", name = "org.eclipse.lsp4j.jsonrpc.debug", version.ref = "lsp4j" }
+flexmark = { group = "com.vladsch.flexmark", name = "flexmark", version.ref = "flexmark" }
+flexmark-ext-tables = { group = "com.vladsch.flexmark", name = "flexmark-ext-tables", version.ref = "flexmark" }
+flexmark-ext-autolink = { group = "com.vladsch.flexmark", name = "flexmark-ext-autolink", version.ref = "flexmark" }
+flexmark-ext-gfm-strikethrough = { group = "com.vladsch.flexmark", name = "flexmark-ext-gfm-strikethrough", version.ref = "flexmark" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 junit-bom = { group = "org.junit", name = "junit-bom", version.ref = "junit5" }
 junit-jupiter-api = { group = "org.junit.jupiter", name = "junit-jupiter-api" }
