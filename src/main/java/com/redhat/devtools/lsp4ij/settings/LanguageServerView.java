@@ -33,6 +33,7 @@ import com.intellij.ui.components.JBCheckBox;
 import com.intellij.ui.components.JBLabel;
 import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.JBUI;
+import com.redhat.devtools.lsp4ij.internal.UiTexts;
 import com.redhat.devtools.lsp4ij.settings.ui.DescriptionPanel;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServerManager;
@@ -662,13 +663,14 @@ public class LanguageServerView implements Disposable {
     private void throwIfInvalid() throws ConfigurationException {
         var problems = languageServerPanel.validateFields().stream().filter(problem -> !problem.warning).toList();
         if (problems.size() == 1) {
-            throw new ConfigurationException(problems.get(0).message);
+            // The message of a ValidationInfo is HTML, as ComponentValidator shows it
+            throw new ConfigurationException(problems.get(0).message).withHtmlMessage();
         }
         if (!problems.isEmpty()) {
             throw new ConfigurationException(new HtmlBuilder()
-                    .appendWithSeparators(HtmlChunk.br(), problems.stream().map(problem -> HtmlChunk.text(problem.message)).toList())
+                    .appendWithSeparators(HtmlChunk.br(), problems.stream().map(problem -> HtmlChunk.raw(problem.message)).toList())
                     .wrapWithHtmlBody()
-                    .toString());
+                    .toString()).withHtmlMessage();
         }
     }
 

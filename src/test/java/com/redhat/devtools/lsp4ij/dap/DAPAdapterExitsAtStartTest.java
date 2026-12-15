@@ -19,7 +19,6 @@ import com.intellij.execution.runners.ExecutionEnvironmentBuilder;
 import com.intellij.notification.Notification;
 import com.intellij.notification.Notifications;
 import com.intellij.openapi.application.PathManager;
-import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.testFramework.HeavyPlatformTestCase;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.xdebugger.XDebugProcess;
@@ -28,6 +27,7 @@ import com.intellij.xdebugger.XDebuggerManager;
 import com.intellij.xdebugger.XDebuggerManagerListener;
 import com.redhat.devtools.lsp4ij.dap.client.DAPClient;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfiguration;
+import com.redhat.devtools.lsp4ij.internal.UiTexts;
 import org.eclipse.lsp4j.debug.launch.DSPLauncher;
 import org.eclipse.lsp4j.jsonrpc.Launcher;
 import org.eclipse.lsp4j.jsonrpc.debug.json.DebugMessageJsonHandler;
@@ -312,11 +312,11 @@ public class DAPAdapterExitsAtStartTest extends HeavyPlatformTestCase {
     private void assertTheDebugAdapterDidNotStart(@NotNull String startFailure, @NotNull String outputHeading,
                                                   @NotNull String... outputTexts) {
         PlatformTestUtil.waitWithEventsDispatching(() -> "the console says that the debug adapter did not start, not:\n"
-                + getConsoleText(), () -> getConsoleText().contains(startFailure), BOUND_SECONDS);
+                + getConsoleText(), () -> getConsoleText().contains(UiTexts.plain(startFailure)), BOUND_SECONDS);
         String console = getConsoleText();
         String output = outputHeading + "\n";
         assertTrue("the console shows what the debug adapter wrote: " + console,
-                console.contains(startFailure + "\n" + output));
+                console.contains(UiTexts.plain(startFailure) + "\n" + output));
         for (String outputText : outputTexts) {
             assertTrue("what the console shows is what the debug adapter wrote: " + console,
                     console.substring(console.indexOf(output)).contains(outputText));
@@ -328,10 +328,10 @@ public class DAPAdapterExitsAtStartTest extends HeavyPlatformTestCase {
                 () -> notifications.stream().anyMatch(DAPAdapterExitsAtStartTest::isStartFailure), BOUND_SECONDS);
         Notification balloon = notifications.stream().filter(DAPAdapterExitsAtStartTest::isStartFailure).findFirst().orElseThrow();
         assertTrue("the balloon says why the debug adapter did not start: " + balloon.getContent(),
-                balloon.getContent().contains(StringUtil.escapeXmlEntities(startFailure)));
+                balloon.getContent().contains(UiTexts.body(startFailure)));
         for (String outputText : outputTexts) {
             assertTrue("the balloon shows what the debug adapter wrote: " + balloon.getContent(),
-                    balloon.getContent().contains(StringUtil.escapeXmlEntities(outputText)));
+                    balloon.getContent().contains(UiTexts.body(UiTexts.value(outputText))));
         }
     }
 

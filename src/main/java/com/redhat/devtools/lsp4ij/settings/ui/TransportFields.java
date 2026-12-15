@@ -18,6 +18,7 @@ import com.intellij.ui.components.JBRadioButton;
 import com.intellij.ui.components.JBTextField;
 import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.JBUI;
+import com.redhat.devtools.lsp4ij.internal.UiTexts;
 import com.redhat.devtools.lsp4ij.server.definition.launching.TransportSupport;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
 import org.jetbrains.annotations.NotNull;
@@ -257,10 +258,10 @@ final class TransportFields {
             return null;
         }
         if (attach.isSelected()) {
-            return new ValidationInfo(message("language.server.validation.socket.instances.attach"), attach);
+            return new ValidationInfo(UiTexts.body(message("language.server.validation.socket.instances.attach")), attach);
         }
         if (fixedPort.isSelected()) {
-            return new ValidationInfo(message("language.server.validation.socket.instances.port"), port);
+            return new ValidationInfo(UiTexts.body(message("language.server.validation.socket.instances.port")), port);
         }
         return null;
     }
@@ -386,8 +387,8 @@ final class TransportFields {
     private @NotNull String templateSocketHint(@NotNull TransportSupport transport) {
         String mode = modeButton(transport.mode()).getText();
         return transport.argument() != null
-                ? message("language.server.socket.template.hint", transport.argument(), mode)
-                : message("language.server.socket.template.mode.hint", mode);
+                ? UiTexts.html(message("language.server.socket.template.hint", UiTexts.value(transport.argument()), mode))
+                : UiTexts.html(message("language.server.socket.template.mode.hint", mode));
     }
 
     private @NotNull JBRadioButton modeButton(@NotNull UserDefinedTransport.Mode mode) {

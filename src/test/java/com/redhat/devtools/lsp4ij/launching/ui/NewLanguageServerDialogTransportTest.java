@@ -21,6 +21,7 @@ import com.intellij.ui.components.JBLabel;
 import com.intellij.ui.components.JBRadioButton;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
+import com.redhat.devtools.lsp4ij.internal.UiTexts;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateManager;
 import com.redhat.devtools.lsp4ij.server.definition.launching.TransportSupport;
@@ -394,14 +395,14 @@ public class NewLanguageServerDialogTransportTest extends BasePlatformTestCase {
         try {
             List<String> hints = form(dialog).stream()
                     .filter(component -> component instanceof JBLabel label && label.isVisible()
-                            && label.getText().startsWith("This language server takes"))
+                            && label.getText().startsWith("<html>This language server takes"))
                     .map(component -> ((JBLabel) component).getText())
                     .toList();
             assertEquals(List.of(
-                            LanguageServerBundle.message("language.server.socket.template.hint", "--port ${port}",
-                                    LanguageServerBundle.message("language.server.socket.startAndConnect")),
-                            LanguageServerBundle.message("language.server.socket.template.hint", "--socket=${port}",
-                                    LanguageServerBundle.message("language.server.socket.startAndAccept"))),
+                            UiTexts.html(LanguageServerBundle.message("language.server.socket.template.hint", "--port ${port}",
+                                    LanguageServerBundle.message("language.server.socket.startAndConnect"))),
+                            UiTexts.html(LanguageServerBundle.message("language.server.socket.template.hint", "--socket=${port}",
+                                    LanguageServerBundle.message("language.server.socket.startAndAccept")))),
                     hints);
         } finally {
             dialog.close(DialogWrapper.CANCEL_EXIT_CODE);
@@ -511,8 +512,8 @@ public class NewLanguageServerDialogTransportTest extends BasePlatformTestCase {
 
             click(dialog, "language.server.transport.socket");
 
-            assertTrue(labelWithText(dialog, LanguageServerBundle.message("language.server.socket.template.hint",
-                    "--socket=${port}", LanguageServerBundle.message("language.server.socket.startAndAccept"))).isVisible());
+            assertTrue(labelWithText(dialog, UiTexts.html(LanguageServerBundle.message("language.server.socket.template.hint",
+                    "--socket=${port}", LanguageServerBundle.message("language.server.socket.startAndAccept")))).isVisible());
             assertEquals("node css.js --socket=${port}", command(dialog));
             assertEmpty(dialog.doValidateAll());
         } finally {

@@ -48,6 +48,7 @@ import com.redhat.devtools.lsp4ij.features.workspaceFolder.ConfigurableWorkspace
 import com.redhat.devtools.lsp4ij.features.workspaceFolder.WorkspaceFolderStrategy;
 import com.redhat.devtools.lsp4ij.installation.CommandLineUpdater;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
+import com.redhat.devtools.lsp4ij.internal.UiTexts;
 import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
 import com.redhat.devtools.lsp4ij.server.definition.launching.TransportSupport;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedInput;
@@ -1150,7 +1151,7 @@ public class LanguageServerPanel implements Disposable {
                 .filter(entry -> !entry.isEmpty() && !isNameAndValue(entry))
                 .findFirst()
                 .map(entry -> new ValidationInfo(
-                        LanguageServerBundle.message("language.server.validation.environment.variable", entry), field))
+                        UiTexts.body(LanguageServerBundle.message("language.server.validation.environment.variable", UiTexts.value(entry))), field))
                 .orElse(null);
     }
 

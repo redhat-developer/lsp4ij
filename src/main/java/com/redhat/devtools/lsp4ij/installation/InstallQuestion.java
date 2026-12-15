@@ -20,12 +20,12 @@ import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.popup.JBPopupListener;
 import com.intellij.openapi.ui.popup.LightweightWindowEvent;
 import com.intellij.openapi.util.Disposer;
-import com.intellij.openapi.util.text.StringUtil;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.ServerMessageHandler;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerTask;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
 import com.redhat.devtools.lsp4ij.installation.definition.tasks.ExecTask;
+import com.redhat.devtools.lsp4ij.internal.UiTexts;
 import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
@@ -149,10 +149,10 @@ public record InstallQuestion(@NotNull String serverName, @NotNull List<String> 
         if (commands.isEmpty()) {
             return LanguageServerBundle.message("server.installer.global.question.content.without.command");
         }
-        String commandsHtml = commands.stream()
-                .map(command -> "<code>" + StringUtil.escapeXmlEntities(command) + "</code>")
+        String commandsCode = commands.stream()
+                .map(command -> "`" + UiTexts.value(command) + "`")
                 .collect(Collectors.joining(", "));
-        return LanguageServerBundle.message("server.installer.global.question.content", commandsHtml);
+        return UiTexts.body(LanguageServerBundle.message("server.installer.global.question.content", commandsCode));
     }
 
     /**

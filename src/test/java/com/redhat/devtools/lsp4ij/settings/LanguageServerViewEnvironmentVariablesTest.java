@@ -14,6 +14,7 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.intellij.util.ui.UIUtil;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
+import com.redhat.devtools.lsp4ij.internal.UiTexts;
 import com.redhat.devtools.lsp4ij.launching.UserDefinedLanguageServerSettings;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
@@ -68,7 +69,7 @@ public class LanguageServerViewEnvironmentVariablesTest extends BasePlatformTest
             view.apply();
             fail("apply() saved a variable without a value");
         } catch (ConfigurationException e) {
-            assertEquals(LanguageServerBundle.message("language.server.validation.environment.variable", "DEBUG"),
+            assertEquals(UiTexts.body(LanguageServerBundle.message("language.server.validation.environment.variable", "DEBUG")),
                     e.getLocalizedMessage());
         }
         assertEquals(Map.of(), settings().getUserEnvironmentVariables());
