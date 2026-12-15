@@ -10,6 +10,8 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.client;
 
+import com.google.gson.Gson;
+import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
@@ -38,6 +40,9 @@ import com.redhat.devtools.lsp4ij.settings.GlobalLanguageServerSettings;
 import com.redhat.devtools.lsp4ij.settings.ProjectLanguageServerSettings;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import org.eclipse.lsp4j.*;
+import org.eclipse.lsp4j.jsonrpc.json.JsonRpcMethod;
+import org.eclipse.lsp4j.jsonrpc.json.JsonRpcMethodProvider;
+import org.eclipse.lsp4j.jsonrpc.services.ServiceEndpoints;
 import org.eclipse.lsp4j.services.LanguageClient;
 import org.eclipse.lsp4j.services.LanguageServer;
 import org.jetbrains.annotations.ApiStatus;
@@ -45,8 +50,10 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.net.URI;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CancellationException;
@@ -58,7 +65,9 @@ import static com.redhat.devtools.lsp4ij.internal.ApplicationUtils.runCancellabl
 /**
  * LSP {@link LanguageClient} implementation for IntelliJ.
  */
-public class LanguageClientImpl implements LanguageClient, Disposable {
+public class LanguageClientImpl implements LanguageClient, JsonRpcMethodProvider, Disposable {
+
+    private static final String TELEMETRY_EVENT = "telemetry/event";
 
     private final @NotNull Project project;
     private Consumer<PublishDiagnosticsParams> diagnosticHandler;
@@ -237,9 +246,53 @@ public class LanguageClientImpl implements LanguageClient, Disposable {
         return true;
     }
 
+    /**
+     * Returns the JSON-RPC methods of this client as LSP4J reads them from its interfaces, except that
+     * {@code telemetry/event} takes no typed parameter, so that LSP4J passes its payload as the JSON which the server
+     * sent (#2248). Typed as an {@code Object}, the payload would be a {@code Map} whose numbers are all
+     * {@code Double}s, and LSP4J would pass the elements of an array payload as the parameters of the notification,
+     * so that only the first one came (eclipse-lsp4j/lsp4j#1025).
+     * <p>
+     * A client which overrides {@link #telemetryEvent(Object)} keeps the typed parameter, so that it still gets the
+     * payload as it did before {@link LSPClientFeatures#handleTelemetryEvent}.
+     */
+    @Override
+    public Map<String, JsonRpcMethod> supportedMethods() {
+        var methods = new LinkedHashMap<>(ServiceEndpoints.getSupportedMethods(getClass()));
+        if (!overridesTelemetryEvent()) {
+            methods.put(TELEMETRY_EVENT, JsonRpcMethod.notification(TELEMETRY_EVENT));
+        }
+        return methods;
+    }
+
+    private boolean overridesTelemetryEvent() {
+        try {
+            return getClass().getMethod("telemetryEvent", Object.class).getDeclaringClass() != LanguageClientImpl.class;
+        } catch (NoSuchMethodException e) {
+            return false;
+        }
+    }
+
     @Override
     public void telemetryEvent(Object object) {
-        // TODO
+        if (object == null) {
+            return;
+        }
+        // The JSON which the server sent (see supportedMethods()), unless a launcher of the client reads it otherwise
+        JsonElement params = object instanceof JsonElement json ? json : new Gson().toJsonTree(object);
+        // An array holds the parameters by position, of which the payload is the first: LSP4J and vscode-jsonrpc send
+        // an array payload in an array of its own
+        JsonElement payload = params instanceof JsonArray parameters
+                ? parameters.isEmpty() ? JsonNull.INSTANCE : parameters.get(0)
+                : params;
+        if (payload.isJsonNull()
+                || payload instanceof JsonObject event && event.isEmpty()
+                || payload instanceof JsonArray array && array.isEmpty()) {
+            return;
+        }
+        // One at a time, in their order, off this thread, which reads the messages of the server, and also across a
+        // restart of the server, whose queue a restart keeps
+        wrapper.getTelemetryEvents().add(payload);
     }
 
     @Override
