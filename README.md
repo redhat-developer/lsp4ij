@@ -123,7 +123,7 @@ Here are some projects that use LSP4IJ, grouped by the protocol they use it for.
  * [Dotprompt](https://github.com/google/dotprompt/tree/main/packages/jetbrains)
  * [DryGuard](https://github.com/bobrowsse-tech/dryguard/tree/main/packages/jetbrains-plugin)
  * [Ecko](https://plugins.jetbrains.com/plugin/33867-ecko)
- * [Ecstasy Language Support](https://plugins.jetbrains.com/plugin/31202-ecstasy-language-support)
+ * [Ecstasy Language Support](https://plugins.jetbrains.com/plugin/31202-ecstasy-language-support): the 0.5.0 release, and the [0.5.1 snapshots](https://plugins.jetbrains.com/plugin/31202-ecstasy-language-support/versions/alpha) on its alpha channel. Also [for VS Code](https://marketplace.visualstudio.com/items?itemName=xtclang.xtc-language), as the 0.5.0 release and pre-releases
  * [Elemenx](https://github.com/Qybercom/Elemenx/tree/main/editors/intellij)
  * [Eliot](https://github.com/eliotlang/eliot/tree/master/ide/intellij)
  * [Elixir Pro](https://plugins.jetbrains.com/plugin/32247-elixir-pro)
@@ -294,7 +294,7 @@ Here are some projects that use LSP4IJ, grouped by the protocol they use it for.
 
  * [aer Local Apex Debugger](https://www.octoberswimmer.com/tools/aer/docs/intellij-debugging/)
  * [C/C++ Project (LSP)](https://github.com/Ant-ON/intellij-c-cpp-lsp)
- * [Ecstasy Language Support](https://plugins.jetbrains.com/plugin/31202-ecstasy-language-support)
+ * [Ecstasy Language Support](https://plugins.jetbrains.com/plugin/31202-ecstasy-language-support): the 0.5.0 release, and the [0.5.1 snapshots](https://plugins.jetbrains.com/plugin/31202-ecstasy-language-support/versions/alpha) on its alpha channel. Also [for VS Code](https://marketplace.visualstudio.com/items?itemName=xtclang.xtc-language), as the 0.5.0 release and pre-releases
  * [Flint](https://github.com/Mission-Platform/composable-mission-ready-platform/tree/main/extensions/flint-ij)
  * [Gleam Pro](https://plugins.jetbrains.com/plugin/33935-gleam-pro)
  * [Go (gopls)](https://github.com/Xefise/jetbrains-go-plugin)
