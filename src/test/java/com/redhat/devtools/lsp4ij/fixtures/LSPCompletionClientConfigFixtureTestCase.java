@@ -21,6 +21,7 @@ import com.intellij.util.containers.ContainerUtil;
 import com.redhat.devtools.lsp4ij.JSONUtils;
 import com.redhat.devtools.lsp4ij.LanguageServerItem;
 import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures;
+import com.redhat.devtools.lsp4ij.client.features.LSPCompletionProposal;
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServer;
 import com.redhat.devtools.lsp4ij.server.definition.ClientConfigurableLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
@@ -33,6 +34,7 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 /**
@@ -46,6 +48,24 @@ public abstract class LSPCompletionClientConfigFixtureTestCase extends LSPCodeIn
     public LSPCompletionClientConfigFixtureTestCase(String... fileNamePatterns) {
         super(fileNamePatterns);
         setClientConfigurable(true);
+    }
+
+    @Override
+    protected void setUp() throws Exception {
+        super.setUp();
+        // The insertion of an item waits for its 'completionItem/resolve' at most 250 ms (#2434), which the mock language
+        // server can exceed on a loaded CI runner: the item would be inserted unresolved, without the snippet that its
+        // resolve brings, which these tests check, as Math.abs for Math.abs(x) on Windows
+        LSPCompletionProposal.setResolveOnApplyMillis(TimeUnit.SECONDS.toMillis(30));
+    }
+
+    @Override
+    protected void tearDown() throws Exception {
+        try {
+            LSPCompletionProposal.setResolveOnApplyMillis(-1);
+        } finally {
+            super.tearDown();
+        }
     }
 
     /**
