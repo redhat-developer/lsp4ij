@@ -33,8 +33,6 @@ plugins {
 group = prop("pluginGroup")
 version = prop("pluginVersion")
 
-val lsp4jVersion = prop("lsp4jVersion")
-val flexmarkVersion = prop("flexmarkVersion")
 
 val platformVersion = prop("platformVersion")
 val ideaVersionInt = when {
@@ -106,16 +104,16 @@ dependencies {
         testFramework(TestFrameworkType.Platform)
     }
 
-    implementation("org.eclipse.lsp4j:org.eclipse.lsp4j:$lsp4jVersion") {
+    implementation(libs.lsp4j) {
         exclude(group = "org.eclipse.lsp4j", module="org.eclipse.lsp4j.jsonrpc")
     }
-    implementation("org.eclipse.lsp4j:org.eclipse.lsp4j.jsonrpc:$lsp4jVersion") {
+    implementation(libs.lsp4j.jsonrpc) {
         exclude(group = "com.google.code.gson", module = "gson")
     }
-    implementation("org.eclipse.lsp4j:org.eclipse.lsp4j.debug:$lsp4jVersion") {
+    implementation(libs.lsp4j.debug) {
         exclude(group = "org.eclipse.lsp4j", module = "org.eclipse.lsp4j.jsonrpc.debug")
     }
-    implementation("org.eclipse.lsp4j:org.eclipse.lsp4j.jsonrpc.debug:$lsp4jVersion") {
+    implementation(libs.lsp4j.jsonrpc.debug) {
         exclude(group = "com.google.code.gson", module = "gson")
     }
 
@@ -124,10 +122,10 @@ dependencies {
         pluginComposedModule(implementation(project(":notebook")))
     }
 
-    implementation("com.vladsch.flexmark:flexmark:$flexmarkVersion")
-    implementation("com.vladsch.flexmark:flexmark-ext-tables:$flexmarkVersion")
-    implementation("com.vladsch.flexmark:flexmark-ext-autolink:$flexmarkVersion")
-    implementation("com.vladsch.flexmark:flexmark-ext-gfm-strikethrough:$flexmarkVersion")
+    implementation(libs.flexmark)
+    implementation(libs.flexmark.ext.tables)
+    implementation(libs.flexmark.ext.autolink)
+    implementation(libs.flexmark.ext.gfm.strikethrough)
 
     testImplementation(libs.junit)
     // The versions of JUnit 5's Jupiter, Vintage and Platform launcher, which must match
