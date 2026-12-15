@@ -278,10 +278,10 @@ public final class DebugSessionPanel {
         attachCard.addComponent(DescriptionPanel.create(
                 DAPBundle.message("dap.settings.editor.configuration.attach.startServer.comment")));
 
-        attachAddressField.setToolTipText(DAPBundle.message("dap.settings.editor.configuration.attach.address.tooltip"));
+        attachAddressField.setToolTipText(DAPBundle.messageHtml("dap.settings.editor.configuration.attach.address.tooltip"));
         attachCard.addLabeledComponent(DAPBundle.message("dap.settings.editor.configuration.attach.address.field"),
                 attachAddressPreview);
-        attachPortField.setToolTipText(DAPBundle.message("dap.settings.editor.configuration.attach.port.tooltip"));
+        attachPortField.setToolTipText(DAPBundle.messageHtml("dap.settings.editor.configuration.attach.port.tooltip"));
         attachCard.addLabeledComponent(DAPBundle.message("dap.settings.editor.configuration.attach.port.field"),
                 attachPortPreview);
         if (mode == Mode.REFER) {

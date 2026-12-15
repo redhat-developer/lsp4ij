@@ -637,7 +637,7 @@ public class DAPRunConfigurationPanelTest extends BasePlatformTestCase {
         // The previews resolve the references of the debug adapter in the DAP parameters which the run sends
         assertEquals(List.of("127.0.0.1", "5678"), attachPreviews());
         // The tooltips still say what the fields take (#2582)
-        assertEquals(DAPBundle.message("dap.settings.editor.configuration.attach.address.tooltip"), address.getToolTipText());
+        assertEquals(DAPBundle.messageHtml("dap.settings.editor.configuration.attach.address.tooltip"), address.getToolTipText());
         editor.applyTo(configuration);
         assertEquals("", configuration.getOptions().getOwnAttachAddress());
         assertEquals("$host", configuration.getAttachAddress());

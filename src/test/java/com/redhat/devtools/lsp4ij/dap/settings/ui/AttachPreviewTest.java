@@ -82,8 +82,8 @@ public class AttachPreviewTest extends BasePlatformTestCase {
                 .map(preview -> UIUtil.findComponentsOfType(preview, JTextField.class).get(0).getToolTipText())
                 .toList();
 
-        assertEquals(List.of(DAPBundle.message("dap.settings.editor.configuration.attach.address.tooltip"),
-                DAPBundle.message("dap.settings.editor.configuration.attach.port.tooltip")), fields);
+        assertEquals(List.of(DAPBundle.messageHtml("dap.settings.editor.configuration.attach.address.tooltip"),
+                DAPBundle.messageHtml("dap.settings.editor.configuration.attach.port.tooltip")), fields);
     }
 
     public void testAJsonWhichIsNotAnObjectLeavesTheReferencesUnresolved() {

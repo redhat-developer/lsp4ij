@@ -10,7 +10,7 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.dap;
 
-import com.intellij.DynamicBundle;
+import com.redhat.devtools.lsp4ij.UiTextBundle;
 import org.jetbrains.annotations.Nls;
 import org.jetbrains.annotations.NonNls;
 import org.jetbrains.annotations.NotNull;
@@ -21,22 +21,41 @@ import java.util.function.Supplier;
 /**
  * Debug Adapter Protocol (DAP) messages bundle.
  */
-public final class DAPBundle extends DynamicBundle {
+public final class DAPBundle {
 
   @NonNls public static final String BUNDLE = "messages.DAPBundle";
-  private static final DAPBundle INSTANCE = new DAPBundle();
+  private static final UiTextBundle INSTANCE = new UiTextBundle(DAPBundle.class, BUNDLE);
 
   private DAPBundle() {
-    super(DAPBundle.class, BUNDLE);
   }
 
   @NotNull
   public static @Nls String message(@NotNull @PropertyKey(resourceBundle = BUNDLE) String key, Object @NotNull ... params) {
-    return INSTANCE.getMessage(key, params);
+    return INSTANCE.message(key, params);
+  }
+
+  @NotNull
+  public static @Nls String messageHtml(@NotNull @PropertyKey(resourceBundle = BUNDLE) String key, Object @NotNull ... params) {
+    return INSTANCE.messageHtml(key, params);
+  }
+
+  @NotNull
+  public static @Nls String messagePlain(@NotNull @PropertyKey(resourceBundle = BUNDLE) String key, Object @NotNull ... params) {
+    return INSTANCE.messagePlain(key, params);
   }
 
   @NotNull
   public static Supplier<@Nls String> messagePointer(@NotNull @PropertyKey(resourceBundle = BUNDLE) String key, Object @NotNull ... params) {
-    return INSTANCE.getLazyMessage(key, params);
+    return INSTANCE.messagePointer(key, params);
+  }
+
+  @NotNull
+  public static Supplier<@Nls String> messageHtmlPointer(@NotNull @PropertyKey(resourceBundle = BUNDLE) String key, Object @NotNull ... params) {
+    return INSTANCE.messageHtmlPointer(key, params);
+  }
+
+  @NotNull
+  public static Supplier<@Nls String> messagePlainPointer(@NotNull @PropertyKey(resourceBundle = BUNDLE) String key, Object @NotNull ... params) {
+    return INSTANCE.messagePlainPointer(key, params);
   }
 }
