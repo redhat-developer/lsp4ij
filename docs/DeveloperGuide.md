@@ -308,6 +308,46 @@ public void handleServerStatusChanged(ServerStatus serverStatus) {
 }
 ```
 
+## Telemetry events
+
+A language server may send [telemetry/event](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#telemetry_event)
+notifications, which ask the client to log a telemetry event: jdtls does when telemetry is enabled in its preferences,
+and vscode-java forwards them to Red Hat telemetry. LSP4IJ itself sends nothing anywhere, and drops the events of a
+user-defined language server. A plugin which collects the telemetry of its language server, whatever it sends it to,
+overrides `LSPClientFeatures#handleTelemetryEvent(JsonElement payload)`:
+
+```java
+public class MyLanguageServerFactory implements LanguageServerFactory {
+
+    @Override
+    public @NotNull LSPClientFeatures createClientFeatures() {
+        return new LSPClientFeatures() {
+            @Override
+            public void handleTelemetryEvent(@NotNull JsonElement payload) {
+                if (payload instanceof JsonObject event && event.get("name") instanceof JsonPrimitive name) {
+                    MyTelemetry.send(name.getAsString(), event.getAsJsonObject("properties"));
+                }
+            }
+        };
+    }
+}
+```
+
+The events of a language server come one at a time, in the order the server sent them, also across a restart of the
+server, and on a pooled thread rather than the one which reads the messages of the server, so that a handler which sends
+them over the network holds up no other message. An event which the server sent before it stopped still comes, but not
+once the language server is removed or its project closed. An exception thrown by the handler is logged, and the next
+events still come. An event without a
+payload, or with an empty one, doesn't come. At most 1000 events wait for the handler, the one it handles included:
+while that many wait, the next events are dropped, with a warning in the log.
+
+The payload is the JSON which the server sent, a `JsonObject` or a `JsonArray`, with its numbers as the server wrote
+them, so that the handler formats them as its telemetry needs: `getAsString()` gives `"12"` for `12`, and `getAsLong()`
+or `getAsBigDecimal()` give its exact value.
+
+A `LanguageClientImpl` which overrides `telemetryEvent(Object)` gets the events there instead, as before
+`handleTelemetryEvent` existed: with their payload as LSP4J types it, a `Map` whose numbers are `Double`s.
+
 ## Extension point declaration
 
 The next step is to declare the server in your plugin.xml with the `com.redhat.devtools.lsp4ij.server` extension point

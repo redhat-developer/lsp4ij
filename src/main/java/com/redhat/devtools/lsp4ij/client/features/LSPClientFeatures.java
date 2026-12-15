@@ -10,6 +10,7 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.client.features;
 
+import com.google.gson.JsonElement;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vfs.VirtualFile;
@@ -246,6 +247,35 @@ public class LSPClientFeatures implements Disposable, FileUriSupport {
      * @param serverStatus server status
      */
     public void handleServerStatusChanged(@NotNull ServerStatus serverStatus) {
+        // Do nothing
+    }
+
+    /**
+     * Receives a <a href="https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#telemetry_event">telemetry/event</a>
+     * notification of the language server, which asks the client to log a telemetry event. LSP doesn't say what the
+     * client does with it, and LSP4IJ itself sends nothing anywhere: by default, the event is dropped. A plugin which
+     * collects the telemetry of its language server, as vscode-java forwards the events of jdtls to Red Hat telemetry,
+     * overrides this method.
+     * <p>
+     * The events of a language server come one at a time, in the order the server sent them, also across a restart of
+     * the server, on a pooled thread rather than the thread which reads the messages of the server, so that a slow
+     * handler holds up no other message. An event which the server sent before it stopped still comes, but not once the
+     * language server is removed or its project closed. An exception thrown here is logged, and the next events still
+     * come. An event without a payload, or with an empty
+     * one, doesn't come. At most 1000 events wait for this method, the one it handles included: while that many wait,
+     * the next events are dropped, with a warning in the log.
+     * <p>
+     * The payload is the JSON which the server sent, a {@link com.google.gson.JsonObject} or a
+     * {@link com.google.gson.JsonArray}, with its numbers as the server wrote them, so that the handler formats them
+     * as its telemetry needs: {@code getAsString()} gives {@code "12"} for {@code 12}, and {@code getAsLong()} or
+     * {@code getAsBigDecimal()} give its exact value.
+     * <p>
+     * A language client which overrides {@link com.redhat.devtools.lsp4ij.client.LanguageClientImpl#telemetryEvent}
+     * gets the events there instead, with their payload as LSP4J types it, as before this method.
+     *
+     * @param payload the payload of the event.
+     */
+    public void handleTelemetryEvent(@NotNull JsonElement payload) {
         // Do nothing
     }
 

@@ -144,7 +144,7 @@ Current state of [Window Features]( https://microsoft.github.io/language-server-
  * ✅ [window/showMessageRequest](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#window_showMessageRequest) (see [implementation details](#show-message-request))
  * ✅ [window/logMessage](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#window_logMessage) (see [implementation details](./UserGuide.md#lsp-console))
  * ✅ [window/showDocument](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#window_showDocument).
- * ❌ [telemetry/event](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#telemetry_event).
+ * ✅ [telemetry/event](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#telemetry_event): a plugin which declares its language server receives the events (see [Telemetry events](./DeveloperGuide.md#telemetry-events)). LSP4IJ itself sends nothing anywhere, and drops the events of a user-defined language server.
 
 ## Implementation details
 

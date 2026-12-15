@@ -37,6 +37,7 @@ import com.intellij.util.Alarm;
 import com.intellij.util.concurrency.AppExecutorUtil;
 import com.intellij.util.messages.MessageBusConnection;
 import com.redhat.devtools.lsp4ij.client.LanguageClientImpl;
+import com.redhat.devtools.lsp4ij.client.TelemetryEventQueue;
 import com.redhat.devtools.lsp4ij.client.WorkspaceFolderNotificationManager;
 import com.redhat.devtools.lsp4ij.client.features.FileUriSupport;
 import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures;
@@ -256,6 +257,9 @@ public class LanguageServerWrapper implements Disposable {
     private WorkspaceFolderNotificationManager workspaceFolderNotificationManager;
 
     private LSPClientFeatures clientFeatures;
+    // The telemetry/event notifications of the language server, which its restarts keep, as they keep its client
+    // features, so that the events of the client before a restart and of the one after it come in order (#2248)
+    private final TelemetryEventQueue telemetryEvents = new TelemetryEventQueue(this);
     // error notification displayed when server start fails.
     private volatile @Nullable Notification errorNotification;
     // The start error which was last reported without a notification, as the error reporting of the language server
@@ -3548,6 +3552,16 @@ public class LanguageServerWrapper implements Disposable {
             }
             LSPProjectErrors.update(this, file, diagnostics);
         }
+    }
+
+    /**
+     * Returns the queue of the telemetry/event notifications of this language server, which its restarts keep.
+     *
+     * @return the queue of the telemetry events of this language server.
+     */
+    @ApiStatus.Internal
+    public @NotNull TelemetryEventQueue getTelemetryEvents() {
+        return telemetryEvents;
     }
 
     @NotNull
