@@ -10,7 +10,7 @@ testlogger = "4.0.0"
 # newer Kotlin compiler accepts as long as it supports language version 2.2.
 kotlin = "2.3.21"
 changelog = "2.5.0"
-gradleIntelliJPlugin = "2.20.0"
+gradleIntelliJPlugin = "2.20.1"
 kover = "0.9.11"
 
 [libraries]
