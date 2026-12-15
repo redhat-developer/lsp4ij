@@ -48,7 +48,15 @@ val ideaVersionInt = when {
 // Configure project's dependencies
 repositories {
     mavenLocal()
-    mavenCentral()
+    // Not for JetBrains' artifacts, the IDE, its modules and plugins, and the JetBrains Runtime, which only the
+    // repositories of the IntelliJ Platform have: Gradle would ask Maven Central for them first, and a refusal there,
+    // as the "429 Too Many Requests" which Maven Central answers the shared addresses of the GitHub runners, fails the
+    // build instead of going on to the repositories which have them
+    mavenCentral {
+        content {
+            excludeGroupByRegex("""com\.jetbrains(\..+)?""")
+        }
+    }
 
     // IntelliJ Platform Gradle Plugin Repositories Extension - read more: https://plugins.jetbrains.com/docs/intellij/tools-intellij-platform-gradle-plugin-repositories-extension.html
     intellijPlatform {
