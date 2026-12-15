@@ -1,0 +1,53 @@
+# Dependabot opens pull requests when a new version is out of a GitHub Action of the workflows, or of a library, a
+# Gradle plugin or the Gradle wrapper of the build (#2100). The versions of the build are those of
+# gradle/libs.versions.toml and gradle/wrapper/gradle-wrapper.properties: Dependabot reads the build files without
+# running them. The version ranges of the Gradle updates are Maven's.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    # "ci(deps): bump …", which the check of the pull request titles accepts, and which the release notes leave out
+    commit-message:
+      prefix: "ci"
+      include: "scope"
+    labels:
+      - "build"
+    ignore:
+      # v6's caching is proprietary, or, with its basic provider, without the excludes of the extracted IDEs and the
+      # restore keys which v5's has (#2103)
+      - dependency-name: "gradle/actions*"
+        update-types: ["version-update:semver-major"]
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+
+  - package-ecosystem: "gradle"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    # "build(deps): bump …", which the release notes list under Build
+    commit-message:
+      prefix: "build"
+      include: "scope"
+    labels:
+      - "build"
+    ignore:
+      # Kotlin 2.5 deprecates language version 2.2, the Kotlin of IntelliJ 2025.3, which LSP4IJ compiles with while
+      # IntelliJ 2025.3 is the oldest it supports: see build.gradle.kts and gradle/libs.versions.toml
+      - dependency-name: "org.jetbrains.kotlin*"
+        versions: ["[2.5,)"]
+      # JUnit 6 deprecates the Vintage engine, which runs the JUnit 3 and 4 tests of the IntelliJ test framework
+      - dependency-name: "org.junit:junit-bom"
+        versions: ["[6,)"]
+      # The notebook module compiles against the notebook plugin of IntelliJ 2025.3, the oldest that LSP4IJ supports
+      # (notebook/build.gradle.kts): its version follows that IntelliJ version, not the latest release
+      - dependency-name: "com.jetbrains.plugins:*"
+    groups:
+      # One pull request a week for the minor and patch versions; a major version gets a pull request of its own
+      gradle-minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
