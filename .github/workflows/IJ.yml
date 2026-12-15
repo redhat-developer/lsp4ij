@@ -22,6 +22,9 @@ jobs:
 
   # Run plugin structure verification along with IntelliJ Plugin Verifier
   verify:
+    # What the GITHUB_TOKEN may do: read the repository. The cache and the artifacts don't need it
+    permissions:
+      contents: read
     name: Verify plugin
     needs: changes
     if: needs.changes.outputs.docs_only != 'true'
@@ -51,7 +54,7 @@ jobs:
 
       # Setup Gradle
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v5
+        uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
         with:
           # Leaves the extracted IDEs out of the Actions cache, see ci.yml
           gradle-home-cache-excludes: |

@@ -85,7 +85,7 @@ jobs:
 
       # Setup Gradle
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v5
+        uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
         with:
           # Leaves the extracted IDEs, Gradle's artifact transforms of up to 4 GB a job, out of the Actions cache. With
           # them, the entries that the jobs save on main exceed the repository's 10 GB, and GitHub evicts the other jobs'
@@ -127,7 +127,7 @@ jobs:
           path: ${{ github.workspace }}/build/reports/tests
 
       - name: Upload coverage reports to Codecov
-        uses: codecov/codecov-action@v7.1.1
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         if: runner.os == 'Linux' && matrix.platformVersion == ''
         with:
           use_oidc: true
@@ -165,7 +165,7 @@ jobs:
           java-version: 21
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v5
+        uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
         with:
           # Leaves the extracted IDEs out of the Actions cache, see the job test
           gradle-home-cache-excludes: |

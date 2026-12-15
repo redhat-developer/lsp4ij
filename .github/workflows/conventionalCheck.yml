@@ -10,6 +10,10 @@ on:
 # No concurrency group: a run that a newer one cancels stays on the commit as a failed check, and this check takes a
 # few seconds (#2066)
 
+# What the GITHUB_TOKEN may do: read the title of the pull request
+permissions:
+  pull-requests: read
+
 jobs:
   main:
     # An edit of the description alone doesn't change the title that this checks

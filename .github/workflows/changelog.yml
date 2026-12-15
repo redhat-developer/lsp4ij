@@ -5,6 +5,11 @@ on:
       tag:
         description: 'Tag of release'
         required: true
+# What the GITHUB_TOKEN may do: read the commits and the pull requests which the changelog lists
+permissions:
+  contents: read
+  pull-requests: read
+
 jobs:
   build:
     runs-on: ubuntu-latest

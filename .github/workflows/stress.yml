@@ -29,6 +29,9 @@ jobs:
       pull-requests: read
 
   tests:
+    # What the GITHUB_TOKEN may do: read the repository. The cache and the artifacts don't need it
+    permissions:
+      contents: read
     name: Changed test classes
     needs: changes
     if: needs.changes.outputs.docs_only != 'true'
@@ -63,6 +66,9 @@ jobs:
           echo "$count test classes: ${classes:-none}"
 
   stress:
+    # What the GITHUB_TOKEN may do: read the repository. The cache and the artifacts don't need it
+    permissions:
+      contents: read
     name: Stress (${{ matrix.os }})
     needs: tests
     if: needs.tests.outputs.classes != ''
@@ -84,7 +90,7 @@ jobs:
           java-version: 21
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v5
+        uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
         with:
           # Restores the entries of ci.yml and saves none, as the jobs of ci.yml do the same downloads
           cache-read-only: true
