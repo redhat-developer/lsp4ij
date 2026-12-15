@@ -9,6 +9,10 @@ package com.redhat.devtools.lsp4ij;
 import com.intellij.BundleBase;
 import com.intellij.testFramework.LoggedErrorProcessor;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
+import com.redhat.devtools.lsp4ij.dap.stepping.DAPJumpToCursorAction;
+import com.redhat.devtools.lsp4ij.dap.stepping.DAPReverseContinueAction;
+import com.redhat.devtools.lsp4ij.dap.stepping.DAPStepBackAction;
+import com.redhat.devtools.lsp4ij.dap.threads.DAPTerminateThreadAction;
 import org.junit.Test;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -130,6 +134,19 @@ public class UiTextBundleTest {
             assertEquals("!missing.key!", bundle.messagePlain("missing.key"));
         });
         assertTrue(bundle.messageHtml("invalid", "value").startsWith("!invalid format:"));
+    }
+
+    @Test
+    public void actionDescriptionsRemainPlainText() {
+        assertEquals(DAPBundle.messagePlain("action.DAP.TerminateThread.description"),
+                new DAPTerminateThreadAction().getTemplatePresentation().getDescription());
+        assertEquals(DAPBundle.messagePlain("action.DAP.StepBack.description"),
+                new DAPStepBackAction().getTemplatePresentation().getDescription());
+        assertEquals(DAPBundle.messagePlain("action.DAP.ReverseContinue.description"),
+                new DAPReverseContinueAction().getTemplatePresentation().getDescription());
+        assertEquals(DAPBundle.messagePlain("action.DAP.JumpToCursor.description"),
+                new DAPJumpToCursorAction().getTemplatePresentation().getDescription());
+        assertFalse(new DAPStepBackAction().getTemplatePresentation().getDescription().contains("`"));
     }
 
     @Test

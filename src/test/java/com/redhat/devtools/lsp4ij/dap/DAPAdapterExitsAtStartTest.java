@@ -237,7 +237,7 @@ public class DAPAdapterExitsAtStartTest extends HeavyPlatformTestCase {
                 () -> notifications.stream().anyMatch(DAPAdapterExitsAtStartTest::isStartFailure), BOUND_SECONDS);
         Notification balloon = notifications.stream().filter(DAPAdapterExitsAtStartTest::isStartFailure).findFirst().orElseThrow();
         assertTrue("the balloon says why the debug adapter did not start: " + balloon.getContent(),
-                balloon.getContent().contains(StringUtil.escapeXmlEntities(startFailure)));
+                StringUtil.unescapeXmlEntities(balloon.getContent().replace("<b><code>", "").replace("</code></b>", "")).contains(startFailure));
         assertTrue("the balloon shows the end of the error output: " + balloon.getContent(),
                 balloon.getContent().contains(StringUtil.escapeXmlEntities(errorOutputText)));
     }
@@ -247,7 +247,7 @@ public class DAPAdapterExitsAtStartTest extends HeavyPlatformTestCase {
      * started.
      */
     private static @NotNull String startFailure(@NotNull String exitCode) {
-        return DAPBundle.message("dap.session.adapter.exited", "exits-at-start", exitCode);
+        return DAPBundle.messagePlain("dap.session.adapter.exited", "exits-at-start", exitCode);
     }
 
     /**

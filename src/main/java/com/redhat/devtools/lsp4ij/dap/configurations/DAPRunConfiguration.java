@@ -687,9 +687,9 @@ public class DAPRunConfiguration extends DAPRunConfigurationBase<DAPRunConfigura
         }
         String key = LaunchUtils.getParameterKey(attachPort);
         if (key != null) {
-            return DAPBundle.message("dap.settings.editor.configuration.attach.port.unresolved", key, attachPort);
+            return DAPBundle.messageHtml("dap.settings.editor.configuration.attach.port.unresolved", key, attachPort);
         }
-        return DAPBundle.message("dap.settings.editor.configuration.attach.port.notNumber", attachPort);
+        return DAPBundle.messageHtml("dap.settings.editor.configuration.attach.port.notNumber", attachPort);
     }
 
     @Override

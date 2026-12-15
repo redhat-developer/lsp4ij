@@ -54,21 +54,21 @@ public class DAPRunConfigurationCheckTest extends LightPlatformTestCase {
     public void testAnAttachWhosePortHasNoValueInTheDapParametersIsAnError() {
         var configuration = attach(create(), "$port", ATTACH_WITHOUT_PORT);
 
-        assertError(DAPBundle.message("dap.settings.editor.configuration.attach.port.unresolved", "port", "$port"),
+        assertError(DAPBundle.messageHtml("dap.settings.editor.configuration.attach.port.unresolved", "port", "$port"),
                 configuration);
     }
 
     public void testAnAttachWhosePortIsNotANumberInTheDapParametersIsAnError() {
         var configuration = attach(create(), "$port", "{\"port\": \"12345\"}");
 
-        assertError(DAPBundle.message("dap.settings.editor.configuration.attach.port.unresolved", "port", "$port"),
+        assertError(DAPBundle.messageHtml("dap.settings.editor.configuration.attach.port.unresolved", "port", "$port"),
                 configuration);
     }
 
     public void testAnAttachWhosePortInBracesHasNoValueInTheDapParametersIsAnError() {
         var configuration = attach(create(), "${port}", ATTACH_WITHOUT_PORT);
 
-        assertError(DAPBundle.message("dap.settings.editor.configuration.attach.port.unresolved", "port", "${port}"),
+        assertError(DAPBundle.messageHtml("dap.settings.editor.configuration.attach.port.unresolved", "port", "${port}"),
                 configuration);
     }
 
@@ -89,7 +89,7 @@ public class DAPRunConfigurationCheckTest extends LightPlatformTestCase {
     public void testAnAttachWhosePortIsNotANumberIsAnError() {
         var configuration = attach(create(), "port", ATTACH_WITHOUT_PORT);
 
-        assertError(DAPBundle.message("dap.settings.editor.configuration.attach.port.notNumber", "port"), configuration);
+        assertError(DAPBundle.messageHtml("dap.settings.editor.configuration.attach.port.notNumber", "port"), configuration);
     }
 
     public void testAnAttachWithAPortNumberIsValid() throws RuntimeConfigurationException {
@@ -114,7 +114,7 @@ public class DAPRunConfigurationCheckTest extends LightPlatformTestCase {
                 List.of(), List.of());
         var configuration = attach(create(server), "$port", ATTACH_WITHOUT_PORT);
 
-        assertError(DAPBundle.message("dap.settings.editor.configuration.attach.port.unresolved", "port", "$port"),
+        assertError(DAPBundle.messageHtml("dap.settings.editor.configuration.attach.port.unresolved", "port", "$port"),
                 configuration);
     }
 
@@ -243,7 +243,7 @@ public class DAPRunConfigurationCheckTest extends LightPlatformTestCase {
 
         // Its port is checked all the same
         configuration.setAttachPort("port");
-        assertError(DAPBundle.message("dap.settings.editor.configuration.attach.port.notNumber", "port"),
+        assertError(DAPBundle.messageHtml("dap.settings.editor.configuration.attach.port.notNumber", "port"),
                 configuration);
 
         // One which starts the debug adapter needs one, or a command

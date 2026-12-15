@@ -36,6 +36,7 @@ import com.redhat.devtools.lsp4ij.dap.DAPIJUtils;
 import com.redhat.devtools.lsp4ij.dap.client.DAPSuspendContext;
 import org.eclipse.lsp4j.debug.GotoTarget;
 import org.eclipse.lsp4j.debug.Source;
+import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -58,6 +59,10 @@ import java.util.function.Function;
 public class DAPJumpToCursorAction extends AnAction implements DumbAware {
 
     public static final @NotNull String ID = "DAP.JumpToCursor";
+
+    public DAPJumpToCursorAction() {
+        getTemplatePresentation().setDescription(DAPBundle.messagePlainPointer("action.DAP.JumpToCursor.description"));
+    }
 
     @Override
     public @NotNull ActionUpdateThread getActionUpdateThread() {

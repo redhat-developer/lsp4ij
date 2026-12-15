@@ -28,7 +28,7 @@ class DAPBreakpointPropertiesPanel extends XBreakpointCustomPropertiesPanel<XLin
     private final JPanel panel;
 
     DAPBreakpointPropertiesPanel() {
-        hitConditionField.getEmptyText().setText(DAPBundle.message("dap.breakpoints.hit.condition.hint"));
+        hitConditionField.getEmptyText().setText(DAPBundle.messagePlain("dap.breakpoints.hit.condition.hint"));
         panel = FormBuilder.createFormBuilder()
                 .addLabeledComponent(DAPBundle.message("dap.breakpoints.hit.condition"), hitConditionField)
                 .getPanel();

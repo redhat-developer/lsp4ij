@@ -12,6 +12,7 @@ package com.redhat.devtools.lsp4ij.dap.stepping;
 
 import com.intellij.xdebugger.frame.XSuspendContext;
 import com.redhat.devtools.lsp4ij.dap.DAPDebugProcess;
+import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -22,6 +23,10 @@ import org.jetbrains.annotations.Nullable;
 public class DAPReverseContinueAction extends DAPReverseExecutionAction {
 
     public static final @NotNull String ID = "DAP.ReverseContinue";
+
+    public DAPReverseContinueAction() {
+        getTemplatePresentation().setDescription(DAPBundle.messagePlainPointer("action.DAP.ReverseContinue.description"));
+    }
 
     @Override
     protected void runBackwards(@NotNull DAPDebugProcess debugProcess, @Nullable XSuspendContext context) {

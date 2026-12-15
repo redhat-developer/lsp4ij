@@ -67,6 +67,7 @@ import com.intellij.xdebugger.breakpoints.XBreakpointHandler;
 import com.intellij.xdebugger.breakpoints.XBreakpointType;
 import com.intellij.xdebugger.breakpoints.XLineBreakpoint;
 import com.intellij.xdebugger.breakpoints.XLineBreakpointType;
+import com.intellij.util.ui.UIUtil;
 import com.redhat.devtools.lsp4ij.LSPNotificationConstants;
 import com.redhat.devtools.lsp4ij.dap.breakpoints.DAPBreakpointTypeBase;
 import com.redhat.devtools.lsp4ij.dap.breakpoints.DAPForwardedLineBreakpointHandler;
@@ -583,10 +584,10 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
         ApplicationManager.getApplication().executeOnPooledThread(() -> {
             Throwable failure = null;
             try {
-                String startFailure = getStartFailure();
+                StartFailureMessage startFailure = getStartFailure();
                 if (startFailure != null) {
-                    print(startFailure, ConsoleViewContentType.ERROR_OUTPUT);
-                    notifyStartFailure(startFailure);
+                    print(startFailure.plain(), ConsoleViewContentType.ERROR_OUTPUT);
+                    notifyStartFailure(startFailure.html());
                 }
                 DAPClient client = parentClient;
                 if (client != null) {
@@ -640,7 +641,7 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
      *
      * @return the message of a debug adapter which ended before it could start the debug session, or null.
      */
-    private @Nullable String getStartFailure() {
+    private @Nullable StartFailureMessage getStartFailure() {
         DAPClient client = parentClient;
         if (client != null && client.hasAnsweredInitialize()) {
             return null;
@@ -661,38 +662,41 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
             return null;
         }
         String serverName = dapState.getServerName();
-        StringBuilder message;
+        String key;
+        Object[] params;
         if (endedByItself) {
             Integer exitCode = getProcessHandler().getExitCode();
             String exit = exitCode != null ? ProcessTerminatedListener.stringifyExitCode(exitCode) : "?";
-            message = new StringBuilder(serverName != null
-                    ? DAPBundle.message("dap.session.adapter.exited", serverName, exit)
-                    : DAPBundle.message("dap.session.adapter.exited.unnamed", exit));
+            key = serverName != null ? "dap.session.adapter.exited" : "dap.session.adapter.exited.unnamed";
+            params = serverName != null ? new Object[]{serverName, exit} : new Object[]{exit};
         } else {
-            message = new StringBuilder(serverName != null
-                    ? DAPBundle.message("dap.session.adapter.closed", serverName)
-                    : DAPBundle.message("dap.session.adapter.closed.unnamed"));
+            key = serverName != null ? "dap.session.adapter.closed" : "dap.session.adapter.closed.unnamed";
+            params = serverName != null ? new Object[]{serverName} : new Object[0];
         }
+        String plain = DAPBundle.messagePlain(key, params);
+        String html = UIUtil.getHtmlBody(DAPBundle.messageHtml(key, params));
         String errorOutput = adapterExit.getErrorOutputEnd();
         if (!errorOutput.isEmpty()) {
-            message.append("\n")
-                    .append(DAPBundle.message("dap.session.adapter.exited.errorOutput"))
-                    .append("\n")
-                    .append(errorOutput);
+            String details = DAPBundle.message("dap.session.adapter.exited.errorOutput") + "\n" + errorOutput;
+            plain += "\n" + details;
+            html += "<br>" + StringUtil.escapeXmlEntities(details).replace("\n", "<br>");
         }
-        return message.toString();
+        return new StartFailureMessage(plain, "<html>" + html + "</html>");
+    }
+
+    private record StartFailureMessage(String plain, String html) {
     }
 
     /**
      * Shows the given message of a debug adapter which ended before it could start the debug session in a balloon, as
      * the console of the session can be hidden behind the other tabs of the Debug tool window.
      *
-     * @param message the message, which can have several lines.
+     * @param message the already escaped HTML message, including any code markup.
      */
     private void notifyStartFailure(@NotNull String message) {
         new Notification(LSPNotificationConstants.LSP4IJ_GENERAL_NOTIFICATIONS_ID,
                 DAPBundle.message("dap.session.adapter.exited.title"),
-                StringUtil.escapeXmlEntities(message).replace("\n", "<br>"),
+                message,
                 NotificationType.ERROR)
                 .notify(getProject());
     }

@@ -18,6 +18,7 @@ import com.intellij.openapi.project.Project;
 import com.intellij.xdebugger.XDebugSession;
 import com.intellij.xdebugger.XDebuggerManager;
 import com.redhat.devtools.lsp4ij.dap.client.DAPStackFrame;
+import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -35,6 +36,10 @@ import java.util.List;
 public class DAPTerminateThreadAction extends AnAction implements DumbAware {
 
     public static final @NotNull String ID = "DAP.TerminateThread";
+
+    public DAPTerminateThreadAction() {
+        getTemplatePresentation().setDescription(DAPBundle.messagePlainPointer("action.DAP.TerminateThread.description"));
+    }
 
     @Override
     public @NotNull ActionUpdateThread getActionUpdateThread() {
