@@ -20,7 +20,6 @@ import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.popup.JBPopupListener;
 import com.intellij.openapi.ui.popup.LightweightWindowEvent;
 import com.intellij.openapi.util.Disposer;
-import com.intellij.openapi.util.text.StringUtil;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.ServerMessageHandler;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerTask;
@@ -149,10 +148,7 @@ public record InstallQuestion(@NotNull String serverName, @NotNull List<String> 
         if (commands.isEmpty()) {
             return LanguageServerBundle.message("server.installer.global.question.content.without.command");
         }
-        String commandsHtml = commands.stream()
-                .map(command -> "<code>" + StringUtil.escapeXmlEntities(command) + "</code>")
-                .collect(Collectors.joining(", "));
-        return LanguageServerBundle.message("server.installer.global.question.content", commandsHtml);
+        return LanguageServerBundle.messageHtml("server.installer.global.question.content", String.join(", ", commands));
     }
 
     /**

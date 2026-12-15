@@ -7,6 +7,7 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.launching.ui;
 
+import com.intellij.util.ui.UIUtil;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.intellij.execution.configuration.EnvironmentVariablesComponent;
@@ -394,13 +395,13 @@ public class NewLanguageServerDialogTransportTest extends BasePlatformTestCase {
         try {
             List<String> hints = form(dialog).stream()
                     .filter(component -> component instanceof JBLabel label && label.isVisible()
-                            && label.getText().startsWith("This language server takes"))
+                            && UIUtil.getHtmlBody(label.getText()).startsWith("This language server takes"))
                     .map(component -> ((JBLabel) component).getText())
                     .toList();
             assertEquals(List.of(
-                            LanguageServerBundle.message("language.server.socket.template.hint", "--port ${port}",
+                            LanguageServerBundle.messageHtml("language.server.socket.template.hint", "--port ${port}",
                                     LanguageServerBundle.message("language.server.socket.startAndConnect")),
-                            LanguageServerBundle.message("language.server.socket.template.hint", "--socket=${port}",
+                            LanguageServerBundle.messageHtml("language.server.socket.template.hint", "--socket=${port}",
                                     LanguageServerBundle.message("language.server.socket.startAndAccept"))),
                     hints);
         } finally {
@@ -511,7 +512,7 @@ public class NewLanguageServerDialogTransportTest extends BasePlatformTestCase {
 
             click(dialog, "language.server.transport.socket");
 
-            assertTrue(labelWithText(dialog, LanguageServerBundle.message("language.server.socket.template.hint",
+            assertTrue(labelWithText(dialog, LanguageServerBundle.messageHtml("language.server.socket.template.hint",
                     "--socket=${port}", LanguageServerBundle.message("language.server.socket.startAndAccept"))).isVisible());
             assertEquals("node css.js --socket=${port}", command(dialog));
             assertEmpty(dialog.doValidateAll());

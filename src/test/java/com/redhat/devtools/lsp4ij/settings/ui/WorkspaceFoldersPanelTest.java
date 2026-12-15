@@ -380,8 +380,12 @@ public class WorkspaceFoldersPanelTest extends BasePlatformTestCase {
         configure("{\"rootType\": \"SOURCE_ROOTS\"}");
 
         assertTrue(checkBox.isEnabled());
-        assertEquals(LanguageServerBundle.message("language.server.workspaceFolders.sendAtInit.tooltip"),
-                checkBox.getToolTipText());
+        String tooltip = checkBox.getToolTipText();
+        assertTrue(tooltip, tooltip.startsWith("<html>"));
+        assertTrue(tooltip, tooltip.contains("<b><code><a href="));
+        assertTrue(tooltip, tooltip.contains("#initialize"));
+        assertTrue(tooltip, tooltip.contains("#workspace_didChangeWorkspaceFolders"));
+        assertFalse(tooltip, tooltip.contains("`"));
     }
 
     /**

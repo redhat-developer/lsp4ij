@@ -30,6 +30,7 @@ import com.intellij.ui.components.JBCheckBox;
 import com.intellij.ui.components.JBLabel;
 import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.JBUI;
+import com.intellij.util.ui.UIUtil;
 import com.redhat.devtools.lsp4ij.settings.ui.DescriptionPanel;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServerManager;
@@ -475,7 +476,8 @@ public class LanguageServerView implements Disposable {
         }
         if (!problems.isEmpty()) {
             throw new ConfigurationException(new HtmlBuilder()
-                    .appendWithSeparators(HtmlChunk.br(), problems.stream().map(problem -> HtmlChunk.text(problem.message)).toList())
+                    .appendWithSeparators(HtmlChunk.br(), problems.stream().map(problem -> problem.message.startsWith("<html>")
+                            ? HtmlChunk.raw(UIUtil.getHtmlBody(problem.message)) : HtmlChunk.text(problem.message)).toList())
                     .wrapWithHtmlBody()
                     .toString());
         }

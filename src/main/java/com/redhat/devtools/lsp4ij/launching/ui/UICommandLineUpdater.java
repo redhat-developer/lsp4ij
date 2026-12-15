@@ -139,7 +139,7 @@ public class UICommandLineUpdater implements CommandLineUpdater {
      * standard input and output instead of the socket it had.
      */
     private void warnOfTheSwitchToStandardInputAndOutput() {
-        warn(LanguageServerBundle.message("language.server.installer.transport.stdio"));
+        warn(LanguageServerBundle.messageHtml("language.server.installer.transport.stdio"));
     }
 
     /**
@@ -148,7 +148,7 @@ public class UICommandLineUpdater implements CommandLineUpdater {
      * command takes the port.
      */
     private void warnOfTheMissingPort() {
-        warn(LanguageServerBundle.message("language.server.installer.transport.socket.only"));
+        warn(LanguageServerBundle.messageHtml("language.server.installer.transport.socket.only"));
     }
 
     /**

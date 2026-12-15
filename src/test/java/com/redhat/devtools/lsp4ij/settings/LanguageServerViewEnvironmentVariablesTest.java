@@ -65,10 +65,26 @@ public class LanguageServerViewEnvironmentVariablesTest extends BasePlatformTest
             view.apply();
             fail("apply() saved a variable without a value");
         } catch (ConfigurationException e) {
-            assertEquals(LanguageServerBundle.message("language.server.validation.environment.variable", "DEBUG"),
+            assertEquals(LanguageServerBundle.messageHtml("language.server.validation.environment.variable", "DEBUG"),
                     e.getLocalizedMessage());
         }
         assertEquals(Map.of(), settings().getUserEnvironmentVariables());
+    }
+
+    public void testSeveralErrorsPreserveCodeMarkupAndEscapeVariableText() {
+        view.setCommandLine("");
+        environmentVariables().setText("DEBUG<unsafe>");
+
+        try {
+            view.apply();
+            fail("apply() saved invalid settings");
+        } catch (ConfigurationException e) {
+            String message = e.getLocalizedMessage();
+            assertTrue(message, message.contains("<b><code>DEBUG&lt;unsafe&gt;</code></b>"));
+            assertTrue(message, message.contains(LanguageServerBundle.message(
+                    "new.language.server.dialog.validation.commandLine.must.be.set")));
+            assertFalse(message, message.contains("&lt;html&gt;"));
+        }
     }
 
     public void testTheHiddenVariablesOfALanguageServerWhichRunsAlreadyAreNotChecked() throws ConfigurationException {

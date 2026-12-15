@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static com.redhat.devtools.lsp4ij.LanguageServerBundle.message;
+import static com.redhat.devtools.lsp4ij.LanguageServerBundle.messageHtml;
 
 /**
  * Tests the transport in the Server tab of a user-defined language server, as the user sees and clicks it: the socket's
@@ -188,7 +189,7 @@ public class TransportFieldsTest extends LightPlatformTestCase {
                 new TransportSupport(UserDefinedTransport.Mode.START_AND_ACCEPT, "--socket=${port}")));
         assertTrue(radio("language.server.transport.socket").isEnabled());
         assertFalse(label("language.server.transport.stdio.only").isVisible());
-        String hint = message("language.server.socket.template.hint", "--socket=${port}",
+        String hint = messageHtml("language.server.socket.template.hint", "--socket=${port}",
                 message("language.server.socket.startAndAccept"));
         assertFalse("only a socket has the hint", labelWithText(hint).isVisible());
 
@@ -204,11 +205,11 @@ public class TransportFieldsTest extends LightPlatformTestCase {
                 new TransportSupport(UserDefinedTransport.Mode.START_AND_CONNECT, "--port ${port}"),
                 new TransportSupport(UserDefinedTransport.Mode.START_AND_ACCEPT, "--socket=${port}"),
                 new TransportSupport(UserDefinedTransport.Mode.ATTACH, null)));
-        String connect = message("language.server.socket.template.hint", "--port ${port}",
+        String connect = messageHtml("language.server.socket.template.hint", "--port ${port}",
                 message("language.server.socket.startAndConnect"));
-        String accept = message("language.server.socket.template.hint", "--socket=${port}",
+        String accept = messageHtml("language.server.socket.template.hint", "--socket=${port}",
                 message("language.server.socket.startAndAccept"));
-        String attach = message("language.server.socket.template.mode.hint", message("language.server.socket.attach"));
+        String attach = messageHtml("language.server.socket.template.mode.hint", message("language.server.socket.attach"));
         assertEmpty("only a socket has the hints", templateSocketHints());
 
         radio("language.server.transport.socket").doClick();
@@ -294,7 +295,7 @@ public class TransportFieldsTest extends LightPlatformTestCase {
         assertTrue(radio("language.server.transport.socket").isEnabled());
         assertFalse(label("language.server.transport.stdio.only").isVisible());
         assertTrue(UIUtil.findComponentsOfType(form, JBLabel.class).stream()
-                .noneMatch(label -> label.isVisible() && label.getText().startsWith("This language server takes")));
+                .noneMatch(label -> label.isVisible() && UIUtil.getHtmlBody(label.getText()).startsWith("This language server takes")));
         assertNull("nor a warning", fields.validateForTemplate());
     }
 
@@ -383,8 +384,8 @@ public class TransportFieldsTest extends LightPlatformTestCase {
      */
     private @NotNull List<String> templateSocketHints() {
         return UIUtil.findComponentsOfType(form, JBLabel.class).stream()
-                .filter(label -> label.isVisible() && (label.getText().startsWith("This language server takes")
-                        || label.getText().startsWith("This language server supports")))
+                .filter(label -> label.isVisible() && (UIUtil.getHtmlBody(label.getText()).startsWith("This language server takes")
+                        || UIUtil.getHtmlBody(label.getText()).startsWith("This language server supports")))
                 .map(JBLabel::getText)
                 .toList();
     }

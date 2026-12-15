@@ -139,7 +139,7 @@ public class CommandExecutor {
                     MarkdownConverter.getInstance(project).toHtml(LanguageServerBundle.message("lsp.command.error.without.ls.content", commandId));
 
             Notification notification = new Notification(LSPNotificationConstants.LSP4IJ_GENERAL_NOTIFICATIONS_ID,
-                    LanguageServerBundle.message("lsp.command.error.title", commandId),
+                    LanguageServerBundle.messagePlain("lsp.command.error.title", commandId),
                     content,
                     NotificationType.ERROR);
             notification.setIcon(AllIcons.General.Error);

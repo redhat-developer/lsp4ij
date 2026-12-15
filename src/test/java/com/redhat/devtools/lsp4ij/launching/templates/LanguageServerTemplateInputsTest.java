@@ -98,7 +98,7 @@ public class LanguageServerTemplateInputsTest extends LightPlatformTestCase {
                 LanguageServerBundle.message("language.server.template.input.id.missing"),
                 LanguageServerBundle.message("language.server.template.input.id.duplicate", "installpath"),
                 LanguageServerBundle.message("language.server.template.input.description.missing", "definitions"),
-                LanguageServerBundle.message("language.server.template.input.filledBy", "javahome", "user"),
+                LanguageServerBundle.messageHtml("language.server.template.input.filledBy", "javahome", "user"),
                 // once, whatever the OS of its command
                 LanguageServerBundle.message("language.server.template.input.undeclared", "${input:config}", "config")),
                 template.getProblems());

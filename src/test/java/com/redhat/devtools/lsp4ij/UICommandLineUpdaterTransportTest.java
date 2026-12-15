@@ -80,7 +80,7 @@ public class UICommandLineUpdaterTransportTest extends LightPlatformTestCase {
         // and the user is told so
         UIUtil.dispatchAllInvocationEvents();
         assertEquals(1, warnings.size());
-        assertEquals(LanguageServerBundle.message("language.server.installer.transport.stdio"), warnings.get(0).getContent());
+        assertEquals(LanguageServerBundle.messageHtml("language.server.installer.transport.stdio"), warnings.get(0).getContent());
         assertTrue(warnings.get(0).getContent().contains("${port}"));
     }
 
@@ -128,7 +128,7 @@ public class UICommandLineUpdaterTransportTest extends LightPlatformTestCase {
         // but it can't learn the port which LSP4IJ chooses, and the user is told so
         UIUtil.dispatchAllInvocationEvents();
         assertEquals(1, warnings.size());
-        assertEquals(LanguageServerBundle.message("language.server.installer.transport.socket.only"),
+        assertEquals(LanguageServerBundle.messageHtml("language.server.installer.transport.socket.only"),
                 warnings.get(0).getContent());
     }
 

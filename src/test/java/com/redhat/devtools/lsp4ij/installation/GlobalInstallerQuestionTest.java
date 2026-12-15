@@ -648,8 +648,8 @@ public class GlobalInstallerQuestionTest extends BasePlatformTestCase {
         String gemInstall = SystemInfo.isWindows ? "cmd /C gem install ruby-lsp" : "gem install ruby-lsp";
         assertEquals(List.of(gemInstall, "gem install --install-dir " + gems + " ruby-lsp"), question.commands());
         assertEquals("Ruby LSP needs to be installed", question.getTitle());
-        assertTrue(question.getContent(), question.getContent().startsWith("Its installer runs <code>" + gemInstall
-                + "</code>, <code>gem install --install-dir "));
+        assertTrue(question.getContent(), question.getContent().startsWith("<html>Its installer runs <b><code>" + gemInstall
+                + ", gem install --install-dir "));
 
         // Without "scope": "global", the installer doesn't ask
         var lsp4ijDescriptor = ServerInstallerManager.getInstance().loadInstaller("""

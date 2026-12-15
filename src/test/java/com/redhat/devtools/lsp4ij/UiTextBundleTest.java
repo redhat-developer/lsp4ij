@@ -133,6 +133,14 @@ public class UiTextBundleTest {
     }
 
     @Test
+    public void migratedTooltipRetainsLineBreaksAndCode() {
+        String tooltip = LanguageServerBundle.messageHtml("language.server.fileOperations.timeout.tooltip");
+        assertTrue(tooltip, tooltip.contains("<br>"));
+        assertTrue(tooltip, tooltip.contains("<b><code>workspace/will*</code></b>"));
+        assertFalse(tooltip, tooltip.contains("&lt;html&gt;"));
+    }
+
+    @Test
     public void usesTheRealBundleFacades() {
         String key = "dap.settings.editor.configuration.attach.port.tooltip";
         assertTrue(DAPBundle.message(key).contains("`$port`"));

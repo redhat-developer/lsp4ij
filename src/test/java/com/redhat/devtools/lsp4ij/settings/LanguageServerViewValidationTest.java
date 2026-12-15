@@ -131,14 +131,14 @@ public class LanguageServerViewValidationTest extends BasePlatformTestCase {
         assertNoValidation(envField);
 
         envField.setText("PATH=/usr/bin;DEBUG");
-        assertError(envField, LanguageServerBundle.message("language.server.validation.environment.variable", "DEBUG"));
+        assertError(envField, LanguageServerBundle.messageHtml("language.server.validation.environment.variable", "DEBUG"));
 
         radio("language.server.transport.socket").doClick();
         radio("language.server.socket.attach").doClick();
         assertNoValidation(envField);
 
         radio("language.server.transport.stdio").doClick();
-        assertError(envField, LanguageServerBundle.message("language.server.validation.environment.variable", "DEBUG"));
+        assertError(envField, LanguageServerBundle.messageHtml("language.server.validation.environment.variable", "DEBUG"));
 
         envField.setText("PATH=/usr/bin;DEBUG=1");
         assertNoValidation(envField);
@@ -202,7 +202,7 @@ public class LanguageServerViewValidationTest extends BasePlatformTestCase {
         WriteCommandAction.runWriteCommandAction(getProject(),
                 () -> workspaceJson.setText("{\"serverInstances\": {}}"));
 
-        assertError(attach, LanguageServerBundle.message("language.server.validation.socket.instances.attach"));
+        assertError(attach, LanguageServerBundle.messageHtml("language.server.validation.socket.instances.attach"));
 
         WriteCommandAction.runWriteCommandAction(getProject(),
                 () -> workspaceJson.setText(""));

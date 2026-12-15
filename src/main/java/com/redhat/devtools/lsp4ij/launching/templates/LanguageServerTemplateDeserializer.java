@@ -222,7 +222,7 @@ public class LanguageServerTemplateDeserializer extends ServerTemplateJsonDeseri
         if (filledBy.isJsonPrimitive() && UserDefinedInput.FILLED_BY_INSTALLER.equals(filledBy.getAsString())) {
             return true;
         }
-        problems.add(LanguageServerBundle.message("language.server.template.input.filledBy", id,
+        problems.add(LanguageServerBundle.messageHtml("language.server.template.input.filledBy", id,
                 filledBy.isJsonPrimitive() ? filledBy.getAsString() : filledBy.toString()));
         return false;
     }

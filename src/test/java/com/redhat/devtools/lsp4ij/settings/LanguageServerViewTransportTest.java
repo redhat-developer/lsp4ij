@@ -160,7 +160,7 @@ public class LanguageServerViewTransportTest extends BasePlatformTestCase {
         view.setWorkspaceFolderStrategyConfiguration("{\"serverInstances\": {}}");
         view.setTransport(new UserDefinedTransport(UserDefinedTransport.Mode.ATTACH, "127.0.0.1", 6005));
 
-        assertEquals(LanguageServerBundle.message("language.server.validation.socket.instances.attach"), applyError());
+        assertEquals(LanguageServerBundle.messageHtml("language.server.validation.socket.instances.attach"), applyError());
         assertEquals("nothing is saved", ACCEPT, savedTransport());
     }
 
@@ -178,7 +178,7 @@ public class LanguageServerViewTransportTest extends BasePlatformTestCase {
         view.setWorkspaceFolderStrategyConfiguration("{\"serverInstances\": {}}");
         view.setTransport(new UserDefinedTransport(UserDefinedTransport.Mode.START_AND_CONNECT, null, 4389));
 
-        assertEquals(LanguageServerBundle.message("language.server.validation.socket.instances.port"), applyError());
+        assertEquals(LanguageServerBundle.messageHtml("language.server.validation.socket.instances.port"), applyError());
         assertEquals("nothing is saved", ACCEPT, savedTransport());
     }
 

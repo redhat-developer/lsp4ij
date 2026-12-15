@@ -26,6 +26,7 @@ import com.intellij.openapi.fileChooser.FileChooserDescriptor;
 import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Pair;
+import com.intellij.openapi.util.text.HtmlChunk;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.ui.ColoredTreeCellRenderer;
 import com.intellij.ui.HyperlinkLabel;
@@ -275,7 +276,7 @@ public class WorkspaceFoldersPanel extends JPanel implements Disposable {
             // Create checkbox without text
             sendAtInitCheckbox = new JBCheckBox("", false);
             sendAtInitCheckbox.setOpaque(false);
-            sendAtInitCheckbox.setToolTipText(LanguageServerBundle.message("language.server.workspaceFolders.sendAtInit.tooltip"));
+            sendAtInitCheckbox.setToolTipText(initializeModeTooltip());
             sendAtInitCheckbox.addActionListener(e -> postUpdate());
             dropZone.add(sendAtInitCheckbox);
 
@@ -640,9 +641,9 @@ public class WorkspaceFoldersPanel extends JPanel implements Disposable {
             if (sendAtInitCheckbox != null) {
                 boolean instances = strategy.hasServerInstances();
                 sendAtInitCheckbox.setEnabled(!instances);
-                sendAtInitCheckbox.setToolTipText(LanguageServerBundle.message(instances
-                        ? "language.server.workspaceFolders.sendAtInit.instances.tooltip"
-                        : "language.server.workspaceFolders.sendAtInit.tooltip"));
+                sendAtInitCheckbox.setToolTipText(instances
+                        ? LanguageServerBundle.message("language.server.workspaceFolders.sendAtInit.instances.tooltip")
+                        : initializeModeTooltip());
             }
         } catch (Exception e) {
             // On error, clear the tree
@@ -944,4 +945,15 @@ public class WorkspaceFoldersPanel extends JPanel implements Disposable {
             }
         }
     }
+
+    private static @NotNull String initializeModeTooltip() {
+        String tooltip = LanguageServerBundle.messageHtml("language.server.workspaceFolders.sendAtInit.tooltip");
+        String spec = "https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/";
+        // These fixed protocol names are escaped text from the bundle; keep their
+        // documentation links outside the translated text and the shared renderer.
+        return tooltip.replace("initialize", HtmlChunk.link(spec + "#initialize", "initialize").toString())
+                .replace("workspace/didChangeWorkspaceFolders", HtmlChunk.link(
+                        spec + "#workspace_didChangeWorkspaceFolders", "workspace/didChangeWorkspaceFolders").toString());
+    }
+
 }

@@ -1113,7 +1113,7 @@ public class LanguageServerPanel implements Disposable {
                 .filter(entry -> !entry.isEmpty() && !isNameAndValue(entry))
                 .findFirst()
                 .map(entry -> new ValidationInfo(
-                        LanguageServerBundle.message("language.server.validation.environment.variable", entry), field))
+                        LanguageServerBundle.messageHtml("language.server.validation.environment.variable", entry), field))
                 .orElse(null);
     }
 

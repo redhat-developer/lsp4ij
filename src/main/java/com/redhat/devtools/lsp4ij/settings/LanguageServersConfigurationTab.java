@@ -38,7 +38,7 @@ final class LanguageServersConfigurationTab {
                         LanguageServerSettings.DEFAULT_FILE_OPERATIONS_TIMEOUT,
                         0, 60000, 500));
         fileOperationsTimeoutSpinner.setToolTipText(
-                LanguageServerBundle.message("language.server.fileOperations.timeout.tooltip"));
+                LanguageServerBundle.messageHtml("language.server.fileOperations.timeout.tooltip"));
 
         JPanel timeoutRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
         timeoutRow.add(fileOperationsTimeoutSpinner);

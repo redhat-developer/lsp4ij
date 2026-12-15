@@ -113,7 +113,7 @@ final class GitHubTokenField implements Disposable {
         // deprecated
         return form.addLabeledComponent(label, row)
                 .addComponentToRightColumn(DescriptionPanel.create(
-                        LanguageServerBundle.message("language.server.github.token.comment")));
+                        LanguageServerBundle.messageHtml("language.server.github.token.comment")));
     }
 
     /**

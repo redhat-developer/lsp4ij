@@ -38,6 +38,7 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import static com.redhat.devtools.lsp4ij.LanguageServerBundle.message;
+import static com.redhat.devtools.lsp4ij.LanguageServerBundle.messageHtml;
 
 /**
  * The transport of a user-defined language server in its Server tab: the standard input and output of its process, or
@@ -257,10 +258,10 @@ final class TransportFields {
             return null;
         }
         if (attach.isSelected()) {
-            return new ValidationInfo(message("language.server.validation.socket.instances.attach"), attach);
+            return new ValidationInfo(messageHtml("language.server.validation.socket.instances.attach"), attach);
         }
         if (fixedPort.isSelected()) {
-            return new ValidationInfo(message("language.server.validation.socket.instances.port"), port);
+            return new ValidationInfo(messageHtml("language.server.validation.socket.instances.port"), port);
         }
         return null;
     }
@@ -386,8 +387,8 @@ final class TransportFields {
     private @NotNull String templateSocketHint(@NotNull TransportSupport transport) {
         String mode = modeButton(transport.mode()).getText();
         return transport.argument() != null
-                ? message("language.server.socket.template.hint", transport.argument(), mode)
-                : message("language.server.socket.template.mode.hint", mode);
+                ? messageHtml("language.server.socket.template.hint", transport.argument(), mode)
+                : messageHtml("language.server.socket.template.mode.hint", mode);
     }
 
     private @NotNull JBRadioButton modeButton(@NotNull UserDefinedTransport.Mode mode) {
