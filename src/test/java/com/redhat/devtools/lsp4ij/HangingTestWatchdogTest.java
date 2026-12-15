@@ -63,6 +63,7 @@ public class HangingTestWatchdogTest {
         assertTrue(text.contains("\"" + Thread.currentThread().getName() + "\" "), "the report has every thread: " + text);
         // The bottom of this thread's stack, far below the 8 frames which ThreadInfo.toString() shows
         assertTrue(text.contains("org.junit.platform.launcher"), "the report has whole stacks: " + text);
+        assertTrue(text.contains("The coroutines, "), "the report has the coroutines: " + text);
     }
 
     @Test

@@ -7,6 +7,7 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij;
 
+import com.intellij.diagnostic.CoroutineDumperKt;
 import org.jetbrains.annotations.NotNull;
 import org.junit.platform.engine.TestExecutionResult;
 import org.junit.platform.launcher.TestExecutionListener;
@@ -89,8 +90,24 @@ public final class HangingTestWatchdog implements TestExecutionListener {
 
     private void hangs(@NotNull TestIdentifier test) {
         report.accept("The test " + test.getUniqueId() + " has run for longer than " + limit.toSeconds() +
-                " seconds: it hangs, so the tests end here. The stacks of all threads:\n\n" + threadDump());
+                " seconds: it hangs, so the tests end here. The stacks of all threads:\n\n" + threadDump()
+                + "The coroutines, whose stacks a thread dump doesn't show while they are suspended:\n\n" + coroutineDump());
         end.run();
+    }
+
+    /**
+     * Returns the coroutines of the IDE, as the tree of their scopes, with the stack of each one which is suspended: a
+     * coroutine which doesn't end once its scope is cancelled, as one which the close of a project waits for, shows
+     * only there. Nothing, when the coroutine debug probes aren't installed, as outside the IDE.
+     */
+    static @NotNull String coroutineDump() {
+        try {
+            String dump = CoroutineDumperKt.dumpCoroutines(null, true, true);
+            return dump != null ? dump : "none: the coroutine debug probes aren't installed\n";
+        } catch (RuntimeException | LinkageError e) {
+            // The report of the hang comes first
+            return "none: " + e + "\n";
+        }
     }
 
     static @NotNull String threadDump() {
