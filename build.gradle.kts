@@ -484,7 +484,12 @@ tasks.withType<Test>().configureEach {
     // asynchronous initialization ends, on a slow runner after the test fixture has listed the listeners, and removes
     // it once the scope of its project service has ended: the listener leak check that follows the close of a test's
     // project can find it still there. With this registry value, the close waits until the project's coroutines end.
-    systemProperty("ide.await.project.scope.completion", "true")
+    // Not on IntelliJ 2026.2: once the scope of its project is cancelled, its yFiles cache cleaner
+    // (intellij.platform.graph.impl) cleans up on Dispatchers.UI without ModalityState.any(), which the close, waiting
+    // on the EDT in a modal progress, never runs, so the close waits for good. 2026.3 cleans up with ModalityState.any().
+    if (ideaVersionInt != 262) {
+        systemProperty("ide.await.project.scope.completion", "true")
+    }
     maxParallelForks = testForks
     if (testForks > 1) {
         systemProperty("lsp4ij.test.forks", testForks)
