@@ -23,8 +23,8 @@
         "replaceTemplateCommand": {
           "name": "Configure Ada Language Server command",
           "templateCommand": {
-            "windows": "\"${BASE_DIR}/ada_language_server.exe\"",
-            "default": "\"${BASE_DIR}/ada_language_server\""
+            "windows": "ada_language_server.exe",
+            "default": "ada_language_server"
           },
           "command": "\"${check.file}\""
         }

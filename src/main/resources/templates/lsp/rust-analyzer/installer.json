@@ -23,8 +23,8 @@
         "replaceTemplateCommand": {
           "name": "Configure Rust Language server command",
           "templateCommand": {
-            "windows": "${BASE_DIR}/rust-analyzer.exe",
-            "default": "${BASE_DIR}/rust-analyzer"
+            "windows": "rust-analyzer.exe",
+            "default": "rust-analyzer"
           },
           "command": "\"${check.file}\""
         }

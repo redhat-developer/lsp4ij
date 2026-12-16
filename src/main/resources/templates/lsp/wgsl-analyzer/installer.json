@@ -23,8 +23,8 @@
         "replaceTemplateCommand": {
           "name": "Configure WGSL Language server command",
           "templateCommand": {
-            "windows": "${BASE_DIR}/wgsl-analyzer.exe",
-            "default": "${BASE_DIR}/wgsl-analyzer"
+            "windows": "wgsl-analyzer.exe",
+            "default": "wgsl-analyzer"
           },
           "command": "\"${check.file}\""
         }

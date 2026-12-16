@@ -9,10 +9,10 @@ You can use [Rust Analyzer](https://rust-analyzer.github.io/) to benefit from `R
 1. **Open the New Language Server Dialog**. This can usually be found under the IDE settings related to Language Server Protocol (LSP). For more information, refer to the [New Language Server Dialog documentation](../UserDefinedLanguageServer.md#new-language-server-dialog).
 
 2. **Select Rust Language Server as the template** from the available options.
-   This will populate the command field with a default command:
+   This will populate the command field with a default command, the rust-analyzer on the `PATH`:
 
-    * `${BASE_DIR}/rust-analyzer.exe` for Windows OS.
-    * `${BASE_DIR}/rust-analyzer` for other OS.
+    * `rust-analyzer.exe` for Windows OS.
+    * `rust-analyzer` for other OS.
 
    ![Rust Analyzer template](../images/user-defined-ls/rust-analyzer/select_template.png)
 
@@ -20,10 +20,12 @@ You can use [Rust Analyzer](https://rust-analyzer.github.io/) to benefit from `R
    [rust-analyzer release](https://github.com/rust-lang/rust-analyzer/releases) for your OS and architecture into
    `$USER_HOME$/.lsp4ij/lsp/rust-analyzer`, and sets the command to the executable, as
    `"$USER_HOME$/.lsp4ij/lsp/rust-analyzer/rust-analyzer-x86_64-unknown-linux-gnu"` on Linux x64 or
-   `"$USER_HOME$/.lsp4ij/lsp/rust-analyzer/rust-analyzer.exe"` on Windows.
+   `"$USER_HOME$/.lsp4ij/lsp/rust-analyzer/rust-analyzer.exe"` on Windows. If the installation fails, the language
+   server starts with the default command.
 
    To install rust-analyzer yourself, [download the rust-analyzer language server binary](https://rust-analyzer.github.io/book/rust_analyzer_binary.html),
-   set the command to it, and empty the `Installer` tab before you click **OK**, so that LSP4IJ doesn't install the
+   or install it with `rustup component add rust-analyzer`. Keep the default command if rust-analyzer is on the `PATH`,
+   or set the command to it, and empty the `Installer` tab before you click **OK**, so that LSP4IJ doesn't install the
    server.
 
 3. **Optional**: You may also customize the mappings section:

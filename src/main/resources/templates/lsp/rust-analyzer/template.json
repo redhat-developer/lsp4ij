@@ -2,8 +2,8 @@
   "id": "rust-analyzer",
   "name": "Rust Language Server",
   "programArgs": {
-    "default": "${BASE_DIR}/rust-analyzer",
-    "windows": "${BASE_DIR}/rust-analyzer.exe"
+    "default": "rust-analyzer",
+    "windows": "rust-analyzer.exe"
   },
   "expandConfiguration": true,
   "fileTypeMappings": [

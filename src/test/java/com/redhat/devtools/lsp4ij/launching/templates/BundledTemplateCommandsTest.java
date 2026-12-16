@@ -214,6 +214,37 @@ public class BundledTemplateCommandsTest {
     }
 
     /**
+     * The command of a bundled language server template has no {@code ${name}} that LSP4IJ never replaces, as the
+     * {@code ${BASE_DIR}} that the Ada, rust-analyzer and WGSL templates had: the language server would start with it as
+     * it is, and the New Language Server dialog would show it as the command (#2700). The inputs of a command,
+     * {@code ${input:id}}, are replaced.
+     */
+    @Test
+    void theCommandOfATemplateHasNoPlaceholderThatLsp4ijNeverReplaces() throws IOException, URISyntaxException {
+        Pattern placeholder = Pattern.compile("\\$\\{([^}]*)}");
+        List<String> commands = new ArrayList<>();
+        List<String> problems = new ArrayList<>();
+        bundledFiles().forEach((file, json) -> {
+            if (!file.startsWith("lsp/") || !file.endsWith("/template.json")) {
+                return;
+            }
+            List<String> fileCommands = new ArrayList<>();
+            collectByOs(json.get("programArgs"), fileCommands);
+            for (String command : fileCommands) {
+                commands.add(file + ": " + command);
+                Matcher matcher = placeholder.matcher(command);
+                while (matcher.find()) {
+                    if (!matcher.group(1).startsWith("input:")) {
+                        problems.add(file + ": " + command);
+                    }
+                }
+            }
+        });
+        assertTrue(commands.size() > 30, "the commands of the templates: " + commands);
+        assertEquals(List.of(), problems, "a command with a placeholder that LSP4IJ never replaces");
+    }
+
+    /**
      * A template whose server has no fixed path, as clangd, whose archive has a folder named after the version of clangd,
      * or rust-analyzer, a file by architecture, keeps the command of its template when the check of its installer finds
      * the server installed, since the download doesn't run: so the check gives it the command that the download gives,
