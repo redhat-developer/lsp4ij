@@ -1,17 +1,33 @@
 # Rust Intelligence
 
-The template starts [Rust Intelligence](https://github.com/alex09x/rust-intelligence) for `*.rs` files. It uses the Rust language ID (`rust`).
+[Rust Intelligence](https://github.com/alex09x/rust-intelligence) uses the Rust compiler to index a project.
+The template maps `*.rs` files to the language ID `rust`.
 
-1. Install [rustup](https://rustup.rs/). Rust Intelligence 0.3.29 needs the toolchain that it names, which you install with `rustup toolchain install 1.100.0 --profile minimal --component rust-src`. A later version follows the `rust-version` that its release includes.
-2. Open the [New Language Server dialog](../UserDefinedLanguageServer.md#new-language-server-dialog) and select **Rust Intelligence**.
-3. Click **OK**. LSP4IJ creates the server and starts the installation.
-4. Run `ridx index .` from the root of your Rust project.
+## Install the server
 
-The [installer](../Installer.md) downloads the archive of the latest stable [release](https://github.com/alex09x/rust-intelligence/releases) for your OS and architecture, and falls back to v0.3.29 when GitHub can't be reached. It extracts `ridx` and `ridx-driver` together, without the root folder of the archive, into `$USER_HOME$/.lsp4ij/lsp/rust-intelligence`, and sets the command to `"$USER_HOME$/.lsp4ij/lsp/rust-intelligence/ridx" lsp` (`ridx.exe` on Windows). It doesn't use a shell and installs nothing globally. The check looks for both files, so a missing `ridx-driver` triggers the installation too. If the files are there, the check sets the command only while the server still has the command of the template, and keeps a command that you changed.
+1. Install [rustup](https://rustup.rs/) and make it available to the IDE. For Rust Intelligence 0.3.29, run
+   `rustup toolchain install 1.100.0 --profile minimal --component rust-src`.
+   For other releases, check the `rust-version` file in the archive. You can keep your project's own toolchain.
+2. Open the [New Language Server dialog](../UserDefinedLanguageServer.md#new-language-server-dialog),
+   select **Rust Intelligence** and click **OK**.
+3. Open a Rust file in a Cargo project. On first start, LSP4IJ checks for both `ridx` and `ridx-driver`.
+   If either is missing, the [installer](../Installer.md) downloads the release for your platform.
+   The server builds its index in the background.
 
-The supported platforms are macOS (Apple silicon and Intel), Linux (`x86_64` and `aarch64`, GNU) and Windows (`x86_64`). On another platform, or to install the server yourself, put `ridx` and `ridx-driver` in the same folder, set the command in the `Server` tab to `"path/to/ridx" lsp` (`ridx.exe lsp` on Windows) and empty the `Installer` tab before you click **OK**.
+The installer supports macOS on Apple silicon and Intel, GNU/Linux on x86-64 and ARM64, and Windows on x86-64.
+On Windows the only available archive is x64. There is no native Windows ARM64 build.
+It uses the latest stable [GitHub release](https://github.com/alex09x/rust-intelligence/releases),
+with 0.3.29 as the fallback. It keeps both executables in `$USER_HOME$/.lsp4ij/lsp/rust-intelligence`.
+The command runs `ridx lsp` (`ridx.exe lsp` on Windows) from that directory.
 
-The `Client` tab has the settings for Rust, such as the comment syntax (`//` and `/* */`), the case sensitivity, the statement terminator (`;`) and the behavior of snippets in completion. The `Initialization Options` accept the options that Rust Intelligence 0.3.29 supports:
+To use your own installation, clear the **Installer** tab before clicking **OK**.
+Set the command to the full path of `ridx` in double quotes followed by ` lsp` and keep the matching driver beside it.
+The [rust-analyzer template](./rust-analyzer.md) remains available separately.
+
+## Configure the server
+
+The **Client** tab sets Rust comment syntax, case sensitivity and completion behavior.
+In **Initialization Options**, the defaults are:
 
 ```json
 {
@@ -24,9 +40,9 @@ The `Client` tab has the settings for Rust, such as the comment syntax (`//` and
 }
 ```
 
-* `buildScripts`: a boolean, `true` by default, to run build scripts.
-* `completion.callable.snippets`: a string. `fill_arguments` (the default) inserts the call with its arguments, `add_parentheses` inserts only the parentheses and `none` inserts the name alone.
+Set `buildScripts` to `false` to disable build scripts during indexing.
+With snippet support, `fill_arguments` gives each argument a tab stop.
+Use `add_parentheses` for parentheses only or `none` for the name alone.
 
-The server ignores `workspace/didChangeConfiguration`, so the template has no `settings.json` and no schema. Restart the server after you change the options.
-
-You can still select [Rust Language Server](./rust-analyzer.md) for rust-analyzer.
+Restart the language server after changing these options. Rust Intelligence 0.3.29 reads them at initialization
+and ignores `workspace/didChangeConfiguration`.
