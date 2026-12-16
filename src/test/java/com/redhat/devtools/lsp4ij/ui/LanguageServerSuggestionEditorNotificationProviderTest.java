@@ -105,6 +105,22 @@ public class LanguageServerSuggestionEditorNotificationProviderTest extends Base
     }
 
     /**
+     * In an IDE without Python support, as PhpStorm or RubyMine, the banner of a Python file suggests basedpyright, which
+     * maps the Python files too (#2707).
+     */
+    public void testTheBannerOfAPythonFileSuggestsBasedpyright() {
+        PsiFile file = myFixture.addFileToProject("src/hello.py", "print('hello')\n");
+        assertTextFile(file);
+
+        var suggestion = new LanguageServerSuggestionEditorNotificationProvider().suggest(getProject(),
+                file.getVirtualFile());
+
+        assertNotNull("the banner of a Python file should suggest a template", suggestion);
+        assertContainsElements(templateIds(suggestion), "basedpyright");
+        assertContainsElements(suggestion.patterns(), "*.py");
+    }
+
+    /**
      * A Jupyter notebook which the IDE opens as text, without notebook support, gets no banner: a language server
      * created for it would get the JSON of the notebook as a text document, as basedpyright would as Python (#2707).
      */

@@ -1,9 +1,9 @@
 # basedpyright
 
 [basedpyright](https://docs.basedpyright.com/) is a language server for Python, built on
-[Pyright](https://github.com/microsoft/pyright). The `basedpyright` template gives the Python cells of Jupyter
-notebooks its diagnostics: see [Notebooks](../UserGuide.md#notebooks) for the IDE plugins that notebooks need, and an
-example.
+[Pyright](https://github.com/microsoft/pyright). The `basedpyright` template gives Python files and the Python cells of
+Jupyter notebooks its diagnostics: see [Notebooks](../UserGuide.md#notebooks) for the IDE plugins that notebooks need,
+and an example.
 
 ## Install the language server
 
@@ -15,14 +15,14 @@ example.
    This will populate:
 
    * the command with `basedpyright-langserver --stdio`, the basedpyright on the PATH;
-   * the mappings with Jupyter notebooks, with the file name pattern `*.ipynb`: a mapping of `*.py` files or of the
-     Python language doesn't match notebooks;
+   * the mappings with Python files, with the file name patterns `*.py` and `*.pyi`, and with Jupyter notebooks, with
+     `*.ipynb`: a mapping of `*.py` files or of the Python language doesn't match notebooks;
    * the `Initialization Options` of the `Configuration` tab with `{"disablePullDiagnostics": true}`, so that
      basedpyright sends its diagnostics itself: LSP4IJ doesn't pull the diagnostics of the cells of a notebook.
 
 3. **Click OK**.
 
-When a notebook is opened the first time, the installer checks that the command starts basedpyright. If it doesn't,
+When a Python file or a notebook is opened the first time, the installer checks that the command starts basedpyright. If it doesn't,
 the installer installs the `basedpyright` npm package into `$USER_HOME$/.lsp4ij/lsp/basedpyright` with `npm install`,
 and sets the command to
 `"$USER_HOME$/.lsp4ij/lsp/basedpyright/node_modules/.bin/basedpyright-langserver" --stdio`
@@ -37,11 +37,14 @@ the `Server` tab to its full path.
 
 ## Python files
 
-The template maps no Python file: notebooks need the Python plugin, which supports Python files itself, and
-basedpyright would check them a second time. PyCharm can also run basedpyright for Python files itself, as an
-[LSP tool](https://www.jetbrains.com/help/pycharm/lsp-tools.html). In an IDE without Python support, as PhpStorm or
-RubyMine, add the file name patterns `*.py` and `*.pyi` in the `Mappings` tab, with the language id `python`, for
-basedpyright to check Python files too.
+The template maps Python files, `*.py` and `*.pyi`, with the language id `python`. In an IDE without Python support,
+as PhpStorm or RubyMine, the banner above a Python file suggests the template, and basedpyright then checks Python files
+out of the box.
+
+In PyCharm, and in an IDE with the Python plugin, which notebooks need, the IDE supports Python files itself, and
+basedpyright checks them a second time, with duplicate diagnostics, completion and hover. To keep basedpyright to
+notebooks there, remove the `*.py` and `*.pyi` patterns in the `Mappings` tab. PyCharm can also run basedpyright for
+Python files itself, as an [LSP tool](https://www.jetbrains.com/help/pycharm/lsp-tools.html).
 
 ## Python environment
 

@@ -49,7 +49,7 @@ it up. Most templates install their language server the first time it starts.
 |------------------------------------------------------------------------------------------------|------------------------------------------------------------|
 | [Ada Language Server](./user-defined-ls/ada-language-server.md)                                | Ada                                                        |
 | [Astro Language Server](./user-defined-ls/astro-ls.md)                                         | Astro                                                      |
-| [basedpyright](./user-defined-ls/basedpyright.md)                                              | the Python cells of Jupyter notebooks                      |
+| [basedpyright](./user-defined-ls/basedpyright.md)                                              | Python, and the Python cells of Jupyter notebooks          |
 | [C# Language Server (OmniSharp)](./user-defined-ls/omnisharp-roslyn.md)                        | C#                                                         |
 | [C# Language Server (Roslyn)](./user-defined-ls/roslyn-language-server.md)                     | C#                                                         |
 | [CSS Language Server](./user-defined-ls/vscode-css-language-server.md)                         | CSS, SCSS and Less                                         |

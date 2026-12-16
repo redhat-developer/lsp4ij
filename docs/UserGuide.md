@@ -608,6 +608,9 @@ Open the [New Language Server dialog](./UserDefinedLanguageServer.md#new-languag
 
 * maps Jupyter notebooks, with the file name pattern `*.ipynb`: a mapping of `*.py` files or of the Python language
   doesn't match notebooks;
+* maps Python files too, with `*.py` and `*.pyi`: as the Python plugin supports them already, remove these two patterns
+  in its `Mappings` tab, or basedpyright checks Python files a second time, with duplicate diagnostics, completion and
+  hover;
 * sets the `Initialization Options` of its `Configuration` tab to `{"disablePullDiagnostics": true}`: without it,
   basedpyright reports no diagnostics in notebooks, as LSP4IJ doesn't pull the diagnostics of cells.
 

@@ -13,6 +13,7 @@ package com.redhat.devtools.lsp4ij.launching.templates;
 import com.google.gson.JsonParser;
 import com.intellij.openapi.application.PathManager;
 import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess;
+import com.intellij.testFramework.LightVirtualFile;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerManager;
@@ -27,10 +28,9 @@ import java.util.List;
  * The basedpyright template gives the Python cells of Jupyter notebooks the diagnostics of basedpyright, as the
  * notebooks section of the user guide did by hand: it maps the notebooks, which a mapping of the Python files doesn't
  * match, and has basedpyright push its diagnostics, as LSP4IJ doesn't pull the diagnostics of the cells of a notebook.
- * It maps no Python file, which the Python plugin that notebooks need serves already, and the banner doesn't suggest
- * it, as it would only for a notebook that the IDE doesn't open as one. Its installer keeps a basedpyright that the
- * command starts, as one that pip installed on the PATH, and otherwise installs the npm package, once Node.js runs
- * (#2701).
+ * It maps the Python files too, which an IDE without Python support, as PhpStorm, opens with TextMate, and whose banner
+ * suggests it (#2707). Its installer keeps a basedpyright that the command starts, as one that pip installed on the
+ * PATH, and otherwise installs the npm package, once Node.js runs (#2701).
  */
 public class BasedpyrightTemplateTest extends BasePlatformTestCase {
 
@@ -44,23 +44,34 @@ public class BasedpyrightTemplateTest extends BasePlatformTestCase {
         VfsRootAccess.allowRootAccess(getTestRootDisposable(), templates);
     }
 
-    public void testTheTemplateStartsTheBasedpyrightOnThePathForNotebooks() {
+    public void testTheTemplateStartsTheBasedpyrightOnThePathForPythonFilesAndNotebooks() {
         LanguageServerTemplate template = template();
         assertEquals("basedpyright", template.getName());
         assertEquals("basedpyright-langserver --stdio", template.getProgramArgs());
         assertTrue(template.getUrl(), template.getUrl().endsWith("/docs/user-defined-ls/basedpyright.md"));
 
+        // By file name patterns, which match also where no plugin gives Python files a file type of their own
         List<ServerMappingSettings> mappings = template.getFileTypeMappings();
-        assertEquals(1, mappings.size());
+        assertEquals(2, mappings.size());
         assertNull(mappings.get(0).getFileType());
-        assertEquals(List.of("*.ipynb"), mappings.get(0).getFileNamePatterns());
+        assertEquals(List.of("*.py", "*.pyi"), mappings.get(0).getFileNamePatterns());
         assertEquals("python", mappings.get(0).getLanguageId());
+        assertNull(mappings.get(1).getFileType());
+        assertEquals(List.of("*.ipynb"), mappings.get(1).getFileNamePatterns());
+        assertEquals("python", mappings.get(1).getLanguageId());
         assertEquals(List.of(), template.getLanguageMappings());
-        assertFalse("an .ipynb file which the banner sees is one that the IDE doesn't open as a notebook",
-                template.isPromotable());
+        assertTrue("the banner of a Python file which the IDE opens as text suggests it", template.isPromotable());
 
         var initializationOptions = JsonParser.parseString(template.getInitializationOptions()).getAsJsonObject();
         assertTrue(initializationOptions.get("disablePullDiagnostics").getAsBoolean());
+    }
+
+    public void testTheTemplateMapsPythonFilesStubsAndNotebooks() {
+        LanguageServerTemplate template = template();
+        assertEquals("*.py", template.getMatchedMapping(new LightVirtualFile("main.py"), getProject()));
+        assertEquals("*.pyi", template.getMatchedMapping(new LightVirtualFile("main.pyi"), getProject()));
+        assertEquals("*.ipynb", template.getMatchedMapping(new LightVirtualFile("analysis.ipynb"), getProject()));
+        assertNull(template.getMatchedMapping(new LightVirtualFile("main.rb"), getProject()));
     }
 
     public void testTheInstallerChecksTheCommandAndOtherwiseInstallsTheNpmPackageOnceNodeJsRuns() {
