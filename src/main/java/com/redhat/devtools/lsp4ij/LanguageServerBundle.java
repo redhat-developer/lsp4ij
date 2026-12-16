@@ -13,7 +13,6 @@
  *******************************************************************************/
 package com.redhat.devtools.lsp4ij;
 
-import com.intellij.DynamicBundle;
 import org.jetbrains.annotations.Nls;
 import org.jetbrains.annotations.NonNls;
 import org.jetbrains.annotations.NotNull;
@@ -24,22 +23,52 @@ import java.util.function.Supplier;
 /**
  * Language server messages bundle.
  */
-public final class LanguageServerBundle extends DynamicBundle {
+public final class LanguageServerBundle {
 
   @NonNls public static final String BUNDLE = "messages.LanguageServerBundle";
-  private static final LanguageServerBundle INSTANCE = new LanguageServerBundle();
+  private static final UiTextBundle INSTANCE = new UiTextBundle(LanguageServerBundle.class, BUNDLE);
 
   private LanguageServerBundle() {
-    super(LanguageServerBundle.class, BUNDLE);
   }
 
   @NotNull
   public static @Nls String message(@NotNull @PropertyKey(resourceBundle = BUNDLE) String key, Object @NotNull ... params) {
-    return INSTANCE.getMessage(key, params);
+    return INSTANCE.message(key, params);
+  }
+
+  @NotNull
+  public static @Nls String messageHtml(@NotNull @PropertyKey(resourceBundle = BUNDLE) String key, Object @NotNull ... params) {
+    return INSTANCE.messageHtml(key, params);
+  }
+
+  @NotNull
+  public static @Nls String messageHtmlBody(@NotNull @PropertyKey(resourceBundle = BUNDLE) String key, Object @NotNull ... params) {
+    return INSTANCE.messageHtmlBody(key, params);
+  }
+
+  @NotNull
+  public static @Nls String messagePlain(@NotNull @PropertyKey(resourceBundle = BUNDLE) String key, Object @NotNull ... params) {
+    return INSTANCE.messagePlain(key, params);
   }
 
   @NotNull
   public static Supplier<@Nls String> messagePointer(@NotNull @PropertyKey(resourceBundle = BUNDLE) String key, Object @NotNull ... params) {
-    return INSTANCE.getLazyMessage(key, params);
+    return INSTANCE.messagePointer(key, params);
   }
+
+  @NotNull
+  public static Supplier<@Nls String> messageHtmlPointer(@NotNull @PropertyKey(resourceBundle = BUNDLE) String key, Object @NotNull ... params) {
+    return INSTANCE.messageHtmlPointer(key, params);
+  }
+
+  @NotNull
+  public static Supplier<@Nls String> messageHtmlBodyPointer(@NotNull @PropertyKey(resourceBundle = BUNDLE) String key, Object @NotNull ... params) {
+    return INSTANCE.messageHtmlBodyPointer(key, params);
+  }
+
+  @NotNull
+  public static Supplier<@Nls String> messagePlainPointer(@NotNull @PropertyKey(resourceBundle = BUNDLE) String key, Object @NotNull ... params) {
+    return INSTANCE.messagePlainPointer(key, params);
+  }
+
 }
