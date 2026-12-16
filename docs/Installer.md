@@ -1060,7 +1060,7 @@ LSP4IJ runs installers since 0.14.0, which has almost all the tasks and keys of 
 | 0.30.3 | the [`checkRuntime`](#task-checkruntime) task                                                                                                | ignores it: in an `onFail`, the task which has it fails without its message; as the whole `check` or `run`, it leaves the installer none |
 | 0.30.3 | the [properties](#properties) in the arguments of the `command` of an `exec`                                                                 | passes `${name}` to the command as it is: give the value itself |
 | 0.31.0 | `${file}` in the `launch` command of a debug adapter's `template.json`, see [LSP4IJ placeholders](./dap/UserGuide.md#lsp4ij-placeholders)   | starts the debug adapter with `${file}` as it is, so a template whose command takes it needs `"minLsp4ijVersion": "0.31.0"`, as Ruby Debug's |
-| 0.31.0 | the default [`${serverDist}`](#properties), the folder of the `id` of an installer which doesn't declare `serverDist` | doesn't replace `${serverDist}`, so an installer which uses it without declaring it needs `"minLsp4ijVersion": "0.31.0"`, as the bundled installers |
+| 0.31.1 | the default [`${serverDist}`](#properties), the folder of the `id` of an installer which doesn't declare `serverDist` | doesn't replace `${serverDist}`: a `fileExists` doesn't find the server, a `download` or the `workingDir` of an `exec` creates a folder named `${serverDist}` in the directory of the IDE, or fails, as in `/` for an IDE started from the Dock, and a `configureServer` gives the server a command with `${serverDist}` in it. So an installer which uses it without declaring it needs `"minLsp4ijVersion": "0.31.1"`, as the bundled installers have: 0.30.3 and later refuse it, and say why, but 0.30.2 and earlier don't know `minLsp4ijVersion`, and can't install its server |
 
 ### What an earlier version does with what it doesn't know
 
@@ -1119,4 +1119,6 @@ uses a task or a key that an earlier version would misread, as those of the tabl
 release, as `0.31.0-SNAPSHOT`, counts as that version.
 
 LSP4IJ 0.30.2 and earlier don't know `minLsp4ijVersion`, and ignore it as any key that they don't know. So a new task
-or key still has to work, or do nothing, in those versions, as in [When it matters](#when-it-matters).
+or key still has to work, or do nothing, in those versions, as in [When it matters](#when-it-matters), where it can. The
+default `${serverDist}` can't: an installer which names no folder of LSP4IJ, as the bundled installers since 0.31.1,
+can't install its server in those versions, as the [table above](#compatibility-with-earlier-versions-of-lsp4ij) says.
