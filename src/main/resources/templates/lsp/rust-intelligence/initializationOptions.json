@@ -1,0 +1,8 @@
+{
+  "buildScripts": true,
+  "completion": {
+    "callable": {
+      "snippets": "fill_arguments"
+    }
+  }
+}
