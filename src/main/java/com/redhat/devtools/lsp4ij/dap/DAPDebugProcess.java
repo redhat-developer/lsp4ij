@@ -109,6 +109,7 @@ import com.redhat.devtools.lsp4ij.dap.stepping.DAPStepIntoVariant;
 import com.redhat.devtools.lsp4ij.dap.stepping.DAPStepOnlyCurrentThreadAction;
 import com.redhat.devtools.lsp4ij.dap.threads.ThreadsPanel;
 import com.redhat.devtools.lsp4ij.installation.CommandLineUpdater;
+import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
 import com.redhat.devtools.lsp4ij.internal.CancellationSupport;
 import com.redhat.devtools.lsp4ij.internal.CompletableFutures;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
@@ -1386,7 +1387,7 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
                                                         @NotNull CommandLineUpdater commandLineUpdater,
                                                         @NotNull Project project,
                                                         @Nullable DAPInstallerOutput installerOutput) {
-        var installerPanel = new InstallerPanel(builder, true, project);
+        var installerPanel = new InstallerPanel(builder, true, ServerInstallerDescriptor.ServerKind.DEBUG_ADAPTER, project);
         installerPanel.setCommandLineUpdater(commandLineUpdater);
         if (installerConfiguration != null) {
             // Not once the project is closed, which the session's tab can be created just before

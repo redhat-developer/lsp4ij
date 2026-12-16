@@ -31,6 +31,7 @@ import com.redhat.devtools.lsp4ij.ServerMessageHandler;
 import com.redhat.devtools.lsp4ij.installation.CommandLineUpdater;
 import com.redhat.devtools.lsp4ij.installation.ConsoleProvider;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
+import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerManager;
 import com.redhat.devtools.lsp4ij.settings.jsonSchema.ServerInstallerJsonSchemaFileProvider;
 import org.jetbrains.annotations.NotNull;
@@ -52,6 +53,8 @@ import java.util.List;
 public class InstallerPanel implements Disposable {
 
     private final @NotNull Project project;
+    // What the installer installs, which gives it the default ${serverDist} (#2699)
+    private final @Nullable ServerInstallerDescriptor.ServerKind serverKind;
     private final @NotNull JsonTextField installerConfigurationWidget;
     private final @Nullable ConsoleView console;
     private @Nullable CommandLineUpdater commandLineUpdater;
@@ -61,7 +64,24 @@ public class InstallerPanel implements Disposable {
     public InstallerPanel(@NotNull FormBuilder builder,
                           boolean canExecuteInstaller,
                           @NotNull Project project) {
+        this(builder, canExecuteInstaller, null, project);
+    }
+
+    /**
+     * Creates the panel of the installer of the given kind of server.
+     *
+     * @param builder             the builder of the form which the panel is added to.
+     * @param canExecuteInstaller true to show the links which check and run the installer, and its console.
+     * @param serverKind          what the installer installs, which gives it the default {@code ${serverDist}} (#2699),
+     *                            or null for none.
+     * @param project             the project.
+     */
+    public InstallerPanel(@NotNull FormBuilder builder,
+                          boolean canExecuteInstaller,
+                          @Nullable ServerInstallerDescriptor.ServerKind serverKind,
+                          @NotNull Project project) {
         this.project = project;
+        this.serverKind = serverKind;
 
         if (canExecuteInstaller) {
             // Display on the left Json editor to fill installer.json content
@@ -117,7 +137,7 @@ public class InstallerPanel implements Disposable {
         try {
             ServerInstallerManager
                     .getInstance()
-                    .install(installerConfigurationWidget.getText(), context);
+                    .install(installerConfigurationWidget.getText(), serverKind, context);
         } catch (Exception s) {
             String message = s.getMessage() != null ? s.getMessage() : s.toString();
             // In the console too, which shows what a check or a run did, rather than nothing (#2480)

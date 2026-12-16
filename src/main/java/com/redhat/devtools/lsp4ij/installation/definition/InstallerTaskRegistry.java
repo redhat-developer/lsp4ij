@@ -29,6 +29,7 @@ import java.util.concurrent.atomic.AtomicLong;
  */
 public class InstallerTaskRegistry {
 
+    private static final @NotNull String INSTALLER_ID_JSON_PROPERTY = "id";
     private static final @NotNull String INSTALLER_NAME_JSON_PROPERTY = "name";
     private static final @NotNull String INSTALLER_EXECUTE_ON_START_SERVER_JSON_PROPERTY = "executeOnStartServer";
     private static final @NotNull String INSTALLER_PROPERTIES_JSON_PROPERTY = "properties";
@@ -65,12 +66,54 @@ public class InstallerTaskRegistry {
         return factoriesModificationCount.get();
     }
 
+    /**
+     * Loads the given installer, without the default {@code ${serverDist}}: an installer which takes
+     * {@code ${serverDist}} without declaring it is loaded with
+     * {@link #loadInstaller(String, ServerInstallerDescriptor.ServerKind)} (#2699).
+     *
+     * @param json the JSON of the installer.
+     * @return the installer.
+     */
     public @NotNull ServerInstallerDescriptor loadInstaller(@NotNull String json) {
-        JsonObject installer = loadJson(json);
-        return loadInstaller(installer);
+        return loadInstaller(json, null);
     }
 
+    /**
+     * Loads the given installer of the given kind of server, which gives it the default {@code ${serverDist}} when it
+     * doesn't declare one (#2699).
+     *
+     * @param json the JSON of the installer.
+     * @param kind what the installer installs, or null for an installer without a default {@code ${serverDist}}.
+     * @return the installer.
+     */
+    public @NotNull ServerInstallerDescriptor loadInstaller(@NotNull String json,
+                                                            @Nullable ServerInstallerDescriptor.ServerKind kind) {
+        JsonObject installer = loadJson(json);
+        return loadInstaller(installer, kind);
+    }
+
+    /**
+     * Loads the given installer, without the default {@code ${serverDist}}: an installer which takes
+     * {@code ${serverDist}} without declaring it is loaded with
+     * {@link #loadInstaller(JsonObject, ServerInstallerDescriptor.ServerKind)} (#2699).
+     *
+     * @param json the JSON of the installer.
+     * @return the installer.
+     */
     public @NotNull ServerInstallerDescriptor loadInstaller(@NotNull JsonObject json) {
+        return loadInstaller(json, null);
+    }
+
+    /**
+     * Loads the given installer of the given kind of server, which gives it the default {@code ${serverDist}} when it
+     * doesn't declare one (#2699).
+     *
+     * @param json the JSON of the installer.
+     * @param kind what the installer installs, or null for an installer without a default {@code ${serverDist}}.
+     * @return the installer.
+     */
+    public @NotNull ServerInstallerDescriptor loadInstaller(@NotNull JsonObject json,
+                                                            @Nullable ServerInstallerDescriptor.ServerKind kind) {
         String name = JSONUtils.getString(json, INSTALLER_NAME_JSON_PROPERTY);
         boolean executeOnStartServer = JSONUtils.getBoolean(json, INSTALLER_EXECUTE_ON_START_SERVER_JSON_PROPERTY);
         ServerInstallerDescriptor serverInstallerDescriptor = new ServerInstallerDescriptor(name != null ? name : "Untitled", executeOnStartServer,this);
@@ -83,6 +126,14 @@ public class InstallerTaskRegistry {
                 ? null
                 : scope.isJsonPrimitive() && scope.getAsJsonPrimitive().isString() ? scope.getAsString() : ""));
         loadProperties(json, serverInstallerDescriptor);
+        if (kind != null && !serverInstallerDescriptor.getProperties().containsKey(ServerInstallerDescriptor.SERVER_DIST_PROPERTY)) {
+            // The folder of the server, which the installer doesn't need to declare: ~/.lsp4ij/lsp/<id> or ~/.lsp4ij/dap/<id>
+            String serverDist = ServerInstallerDescriptor.getDefaultServerDist(kind,
+                    JSONUtils.getString(json, INSTALLER_ID_JSON_PROPERTY));
+            if (serverDist != null) {
+                serverInstallerDescriptor.addProperty(ServerInstallerDescriptor.SERVER_DIST_PROPERTY, serverDist);
+            }
+        }
         loadTask(json, INSTALLER_CHECK_JSON_PROPERTY, serverInstallerDescriptor);
         loadTask(json, INSTALLER_RUN_JSON_PROPERTY, serverInstallerDescriptor);
         loadTask(json, INSTALLER_START_JSON_PROPERTY, serverInstallerDescriptor);
