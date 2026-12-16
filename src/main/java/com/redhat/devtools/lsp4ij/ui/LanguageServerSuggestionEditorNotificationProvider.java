@@ -25,6 +25,7 @@ import com.redhat.devtools.lsp4ij.LSPIJEditorUtils;
 import com.redhat.devtools.lsp4ij.LSPIJUtils;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
+import com.redhat.devtools.lsp4ij.internal.notebook.NotebookSupport;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateManager;
 import com.redhat.devtools.lsp4ij.launching.ui.NewLanguageServerDialog;
@@ -140,8 +141,8 @@ public class LanguageServerSuggestionEditorNotificationProvider implements Edito
 
     /**
      * Returns the templates which the banner suggests for the given file, and null if it suggests none: for a file that
-     * IntelliJ opens as plain text, with TextMate or with a file type of the user, and that no language server maps, the
-     * promotable templates which match it, and which no language server was created from.
+     * IntelliJ opens as plain text, with TextMate or with a file type of the user, which is no Jupyter notebook, and that
+     * no language server maps, the promotable templates which match it, and which no language server was created from.
      *
      * @param project     the project.
      * @param virtualFile the file.
@@ -153,6 +154,12 @@ public class LanguageServerSuggestionEditorNotificationProvider implements Edito
         // LSP4IJ should assume that the file is already handled in a first-class manner and the user should not be prompted.
         PsiFile file = LSPIJUtils.getPsiFile(virtualFile, project);
         if (file == null || !(LSPIJEditorUtils.isPlainTextFile(file) || LSPIJEditorUtils.isAbstractFileTypeFile(file) || LSPIJEditorUtils.isTextMateFile(file))) {
+            return null;
+        }
+
+        // A Jupyter notebook which the IDE opens as text has no notebook support: a language server created for it would
+        // get the JSON of the notebook as a text document, as basedpyright would as Python
+        if (NotebookSupport.isNotebookFile(virtualFile)) {
             return null;
         }
 
