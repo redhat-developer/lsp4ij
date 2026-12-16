@@ -21,7 +21,6 @@ import com.intellij.ui.components.JBLabel;
 import com.intellij.ui.components.JBRadioButton;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
-import com.redhat.devtools.lsp4ij.internal.UiTexts;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateManager;
 import com.redhat.devtools.lsp4ij.server.definition.launching.TransportSupport;
@@ -399,10 +398,10 @@ public class NewLanguageServerDialogTransportTest extends BasePlatformTestCase {
                     .map(component -> ((JBLabel) component).getText())
                     .toList();
             assertEquals(List.of(
-                            UiTexts.html(LanguageServerBundle.message("language.server.socket.template.hint", "--port ${port}",
-                                    LanguageServerBundle.message("language.server.socket.startAndConnect"))),
-                            UiTexts.html(LanguageServerBundle.message("language.server.socket.template.hint", "--socket=${port}",
-                                    LanguageServerBundle.message("language.server.socket.startAndAccept")))),
+                            LanguageServerBundle.messageHtml("language.server.socket.template.hint", "--port ${port}",
+                                    LanguageServerBundle.message("language.server.socket.startAndConnect")),
+                            LanguageServerBundle.messageHtml("language.server.socket.template.hint", "--socket=${port}",
+                                    LanguageServerBundle.message("language.server.socket.startAndAccept"))),
                     hints);
         } finally {
             dialog.close(DialogWrapper.CANCEL_EXIT_CODE);
@@ -427,13 +426,13 @@ public class NewLanguageServerDialogTransportTest extends BasePlatformTestCase {
 
     public void testWhatTheTemplateGivesWrongIsAWarningBelowTheFieldsWhichDoesNotBlockOk() {
         var template = template("server --stdio", UserDefinedTransport.STDIO);
-        template.setProblems(List.of(LanguageServerBundle.message("language.server.template.socket.mode", "atach")));
+        template.setProblems(List.of(LanguageServerBundle.messageHtmlBody("language.server.template.socket.mode", "atach")));
         var dialog = dialog(template);
         try {
             var warnings = dialog.doValidateAll().stream().filter(problem -> problem.warning).toList();
 
             assertEquals(1, warnings.size());
-            assertEquals(LanguageServerBundle.message("language.server.template.socket.mode", "atach"), warnings.get(0).message);
+            assertEquals(LanguageServerBundle.messageHtmlBody("language.server.template.socket.mode", "atach"), warnings.get(0).message);
             assertNull("listed below the fields", warnings.get(0).component);
             assertTrue(warnings.get(0).okEnabled);
         } finally {
@@ -512,8 +511,8 @@ public class NewLanguageServerDialogTransportTest extends BasePlatformTestCase {
 
             click(dialog, "language.server.transport.socket");
 
-            assertTrue(labelWithText(dialog, UiTexts.html(LanguageServerBundle.message("language.server.socket.template.hint",
-                    "--socket=${port}", LanguageServerBundle.message("language.server.socket.startAndAccept")))).isVisible());
+            assertTrue(labelWithText(dialog, LanguageServerBundle.messageHtml("language.server.socket.template.hint",
+                    "--socket=${port}", LanguageServerBundle.message("language.server.socket.startAndAccept"))).isVisible());
             assertEquals("node css.js --socket=${port}", command(dialog));
             assertEmpty(dialog.doValidateAll());
         } finally {
@@ -528,7 +527,7 @@ public class NewLanguageServerDialogTransportTest extends BasePlatformTestCase {
         assertEquals(accept, template.getTransport());
         assertEquals(STDIO_ONLY, template.getSupportedTransports());
         // the export is a template whose socket isn't one of its transports, which LSP4IJ reports when it loads it
-        assertEquals(List.of(LanguageServerBundle.message("language.server.template.socket.mode.not.listed",
+        assertEquals(List.of(LanguageServerBundle.messageHtmlBody("language.server.template.socket.mode.not.listed",
                 "startAndAccept")), template.getProblems());
 
         var dialog = dialog(template);

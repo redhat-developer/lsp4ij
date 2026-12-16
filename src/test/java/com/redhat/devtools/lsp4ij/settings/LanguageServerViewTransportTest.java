@@ -17,7 +17,6 @@ import com.intellij.ui.components.JBRadioButton;
 import com.intellij.util.ui.UIUtil;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
-import com.redhat.devtools.lsp4ij.internal.UiTexts;
 import com.redhat.devtools.lsp4ij.launching.UserDefinedLanguageServerSettings;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateManager;
@@ -164,7 +163,7 @@ public class LanguageServerViewTransportTest extends BasePlatformTestCase {
         view.setWorkspaceFolderStrategyConfiguration("{\"serverInstances\": {}}");
         view.setTransport(new UserDefinedTransport(UserDefinedTransport.Mode.ATTACH, "127.0.0.1", 6005));
 
-        assertEquals(UiTexts.body(LanguageServerBundle.message("language.server.validation.socket.instances.attach")), applyError());
+        assertEquals(LanguageServerBundle.messageHtmlBody("language.server.validation.socket.instances.attach"), applyError());
         assertEquals("nothing is saved", ACCEPT, savedTransport());
     }
 
@@ -182,7 +181,7 @@ public class LanguageServerViewTransportTest extends BasePlatformTestCase {
         view.setWorkspaceFolderStrategyConfiguration("{\"serverInstances\": {}}");
         view.setTransport(new UserDefinedTransport(UserDefinedTransport.Mode.START_AND_CONNECT, null, 4389));
 
-        assertEquals(UiTexts.body(LanguageServerBundle.message("language.server.validation.socket.instances.port")), applyError());
+        assertEquals(LanguageServerBundle.messageHtmlBody("language.server.validation.socket.instances.port"), applyError());
         assertEquals("nothing is saved", ACCEPT, savedTransport());
     }
 

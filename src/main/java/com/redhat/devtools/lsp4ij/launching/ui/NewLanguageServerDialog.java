@@ -30,7 +30,6 @@ import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.installation.CommandLineUpdater;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
-import com.redhat.devtools.lsp4ij.internal.UiTexts;
 import com.redhat.devtools.lsp4ij.settings.UIConfiguration;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate;
@@ -453,7 +452,7 @@ public class NewLanguageServerDialog extends DialogWrapper {
                         : new ValidationInfo(problem.message))
                 .forEach(listed::add);
         // What LSP4IJ couldn't use in the template is told below the fields too, without blocking OK
-        templateProblems.forEach(problem -> listed.add(new ValidationInfo(UiTexts.body(problem)).asWarning().withOKEnabled()));
+        templateProblems.forEach(problem -> listed.add(new ValidationInfo(problem).asWarning().withOKEnabled()));
         return listed;
     }
 

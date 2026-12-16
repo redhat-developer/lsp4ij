@@ -10,6 +10,7 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.internal;
 
+import com.redhat.devtools.lsp4ij.UiTextBundle;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Test;
 
@@ -28,41 +29,31 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Tests {@link UiTexts}, which shows the code that the texts of the bundles mark between backticks (#2625), and that
+ * Tests {@link UiTextBundle}, which shows the code that the texts of the bundles mark between backticks (#2625), and that
  * the texts of the bundles mark it so that it shows.
  */
-class UiTextsTest {
+class UiTextBundleMarkupTest {
+
+    private final UiTextBundle bundle = new UiTextBundle(UiTextBundleMarkupTest.class, "messages.UiTextBundleTestBundle");
 
     private static final Pattern CODE = Pattern.compile("`([^`]*)`");
 
     @Test
     void aTextShowsItsCodeInBoldCodeAndTheRestEscaped() {
         assertEquals("<html>A port number, or <b><code>$key</code></b> or <b><code>${key}</code></b></html>",
-                UiTexts.html("A port number, or `$key` or `${key}`"));
+                bundle.messageHtml("sample.port"));
         assertEquals("a &lt;b&gt; &amp; <b><code>x &lt; y</code></b><br>next line",
-                UiTexts.body("a <b> & `x < y`\nnext line"));
-    }
-
-    @Test
-    void aBacktickWithoutItsClosingOneShowsAsItIs() {
-        assertEquals("<b><code>a</code></b> and ` alone", UiTexts.body("`a` and ` alone"));
-        assertEquals("a and ` alone", UiTexts.plain("`a` and ` alone"));
-    }
-
-    @Test
-    void aPlainTextHasItsCodeWithoutTheBackticks() {
-        assertEquals("Write the environment variable FOO as NAME=value",
-                UiTexts.plain("Write the environment variable `FOO` as `NAME=value`"));
+                bundle.messageHtmlBody("sample.body"));
     }
 
     @Test
     void theBackticksOfAValueShowAsTheyAre() {
         String command = "echo `date`";
-        String text = "Its installer runs `" + UiTexts.value(command) + "`, and " + UiTexts.value("a`b");
-
-        assertEquals("Its installer runs <b><code>echo `date`</code></b>, and a`b", UiTexts.body(text));
-        assertEquals("Its installer runs echo `date`, and a`b", UiTexts.plain(text));
-        assertEquals("null", UiTexts.value(null));
+        assertEquals("Its installer runs <b><code>echo `date`</code></b>, and a`b",
+                bundle.messageHtmlBody("sample.runtime", command, "a`b"));
+        assertEquals("Its installer runs echo `date`, and a`b",
+                bundle.messagePlain("sample.runtime", command, "a`b"));
+        assertEquals("<b><code>null</code></b>: null", bundle.messageHtmlBody("objects", null, null));
     }
 
     /**
@@ -112,7 +103,7 @@ class UiTextsTest {
     }
 
     private static @NotNull Properties load(@NotNull String file) throws IOException {
-        try (InputStream in = UiTextsTest.class.getResourceAsStream("/messages/" + file)) {
+        try (InputStream in = UiTextBundleMarkupTest.class.getResourceAsStream("/messages/" + file)) {
             assertNotNull(in, file);
             var properties = new Properties();
             properties.load(new InputStreamReader(in, StandardCharsets.UTF_8));

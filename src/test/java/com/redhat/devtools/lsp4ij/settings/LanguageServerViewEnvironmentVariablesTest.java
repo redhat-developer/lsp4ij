@@ -14,7 +14,6 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.intellij.util.ui.UIUtil;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
-import com.redhat.devtools.lsp4ij.internal.UiTexts;
 import com.redhat.devtools.lsp4ij.launching.UserDefinedLanguageServerSettings;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
@@ -69,10 +68,24 @@ public class LanguageServerViewEnvironmentVariablesTest extends BasePlatformTest
             view.apply();
             fail("apply() saved a variable without a value");
         } catch (ConfigurationException e) {
-            assertEquals(UiTexts.body(LanguageServerBundle.message("language.server.validation.environment.variable", "DEBUG")),
+            assertEquals(LanguageServerBundle.messageHtmlBody("language.server.validation.environment.variable", "DEBUG"),
                     e.getLocalizedMessage());
+            assertTrue(e.getMessageHtml().toString().contains("<b><code>DEBUG</code></b>"));
         }
         assertEquals(Map.of(), settings().getUserEnvironmentVariables());
+    }
+
+    public void testSeveralErrorsPreserveCodeMarkupInTheRenderedException() {
+        view.setCommandLine("");
+        environmentVariables().setText("DEBUG<unsafe>");
+        try {
+            view.apply();
+            fail("apply() saved invalid settings");
+        } catch (ConfigurationException e) {
+            String html = e.getMessageHtml().toString();
+            assertTrue(html, html.contains("<b><code>DEBUG&lt;unsafe&gt;</code></b>"));
+            assertFalse(html, html.contains("&lt;b&gt;"));
+        }
     }
 
     public void testTheHiddenVariablesOfALanguageServerWhichRunsAlreadyAreNotChecked() throws ConfigurationException {
