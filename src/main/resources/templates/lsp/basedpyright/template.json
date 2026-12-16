@@ -1,0 +1,26 @@
+{
+  "id": "basedpyright",
+  "name": "basedpyright",
+  "programArgs": {
+    "default": "basedpyright-langserver --stdio"
+  },
+  "fileTypeMappings": [
+    {
+      "fileType": {
+        "patterns": [
+          "*.py",
+          "*.pyi"
+        ]
+      },
+      "languageId": "python"
+    },
+    {
+      "fileType": {
+        "patterns": [
+          "*.ipynb"
+        ]
+      },
+      "languageId": "python"
+    }
+  ]
+}

@@ -105,6 +105,36 @@ public class LanguageServerSuggestionEditorNotificationProviderTest extends Base
     }
 
     /**
+     * In an IDE without Python support, as PhpStorm or RubyMine, the banner of a Python file suggests basedpyright, which
+     * maps the Python files too (#2707).
+     */
+    public void testTheBannerOfAPythonFileSuggestsBasedpyright() {
+        PsiFile file = myFixture.addFileToProject("src/hello.py", "print('hello')\n");
+        assertTextFile(file);
+
+        var suggestion = new LanguageServerSuggestionEditorNotificationProvider().suggest(getProject(),
+                file.getVirtualFile());
+
+        assertNotNull("the banner of a Python file should suggest a template", suggestion);
+        assertContainsElements(templateIds(suggestion), "basedpyright");
+        assertContainsElements(suggestion.patterns(), "*.py");
+    }
+
+    /**
+     * A Jupyter notebook which the IDE opens as text, without notebook support, gets no banner: a language server
+     * created for it would get the JSON of the notebook as a text document, as basedpyright would as Python (#2707).
+     */
+    public void testNoTemplateIsSuggestedForAJupyterNotebookWhichTheIdeOpensAsText() {
+        PsiFile file = myFixture.addFileToProject("src/analysis.ipynb", """
+                {"cells": [], "metadata": {}, "nbformat": 4, "nbformat_minor": 5}
+                """);
+        assertTextFile(file);
+
+        assertNull(new LanguageServerSuggestionEditorNotificationProvider().suggest(getProject(),
+                file.getVirtualFile()));
+    }
+
+    /**
      * A user of erlang-ls, whose language server maps the Erlang files, isn't offered ELP or another template for them.
      */
     public void testNoTemplateIsSuggestedForAFileThatALanguageServerFromATemplateMaps() {
@@ -181,6 +211,11 @@ public class LanguageServerSuggestionEditorNotificationProviderTest extends Base
         assertTrue("hello.erl should be plain text or TextMate, not " + file.getLanguage(),
                 LSPIJEditorUtils.isPlainTextFile(file) || LSPIJEditorUtils.isTextMateFile(file));
         return file.getVirtualFile();
+    }
+
+    private static void assertTextFile(@NotNull PsiFile file) {
+        assertTrue(file.getName() + " should be plain text or TextMate, not " + file.getLanguage(),
+                LSPIJEditorUtils.isPlainTextFile(file) || LSPIJEditorUtils.isTextMateFile(file));
     }
 
     private static @NotNull List<String> templateIds(

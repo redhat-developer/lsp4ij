@@ -497,33 +497,39 @@ public class LanguageServiceAccessor implements Disposable {
         VirtualFile[] files = FileEditorManager.getInstance(project).getOpenFiles();
         List<CompletableFuture<Void>> connections = new ArrayList<>(files.length);
         for (VirtualFile file : files) {
-            // TODO : revisit that
-            PsiFile psiFile = LSPIJUtils.getPsiFile(file, project);
-            if (psiFile != null) {
-                connections.add(sendDidOpenAndRefreshEditorFeatureFor(psiFile, serverDefinition, beforeStartingServerFilter));
-            }
+            connections.add(sendDidOpenAndRefreshEditorFeatureFor(file, serverDefinition, beforeStartingServerFilter));
         }
         return CompletableFuture.allOf(connections.toArray(CompletableFuture[]::new));
     }
 
-    private CompletableFuture<Void> sendDidOpenAndRefreshEditorFeatureFor(@NotNull PsiFile file,
+    private CompletableFuture<Void> sendDidOpenAndRefreshEditorFeatureFor(@NotNull VirtualFile file,
                                                                           @NotNull LanguageServerDefinition serverDefinition,
                                                                           @Nullable Predicate<LSPClientFeatures> beforeStartingServerFilter) {
         // Completes also when the connection fails or is cancelled, as by a later one for the same file
         var connected = new CompletableFuture<Void>();
-        ReadAction.nonBlocking(() ->
-                        // Try to send a textDocument/didOpen notification if the file is associated to the language server definition
-                        LanguageServiceAccessor.getInstance(project)
-                                .getLanguageServers(file, beforeStartingServerFilter, null, serverDefinition)
-                                .thenAccept(servers -> {
-                                    // textDocument/didOpen notification has been sent
-                                    if (servers.isEmpty()) {
-                                        return;
-                                    }
-                                    // refresh IJ code visions, inlay hints, folding features, color, structure view
-                                    EditorFeatureManager.getInstance(project)
-                                            .refreshEditorFeature(file, EditorFeatureType.ALL, true, new PsiFileCancelChecker(file));
-                                }))
+        ReadAction.nonBlocking(() -> {
+                    if (project.isDisposed()) {
+                        return CompletableFuture.<Void>completedFuture(null);
+                    }
+                    // The PSI of the file as it is now, in this read action: the IDE can make a new PSI for the file
+                    // after the file was listed, as when it loads a plugin, which makes the PSI from before invalid (#2709)
+                    PsiFile psiFile = LSPIJUtils.getPsiFile(file, project);
+                    if (psiFile == null) {
+                        return CompletableFuture.<Void>completedFuture(null);
+                    }
+                    // Try to send a textDocument/didOpen notification if the file is associated to the language server definition
+                    return LanguageServiceAccessor.getInstance(project)
+                            .getLanguageServers(psiFile, beforeStartingServerFilter, null, serverDefinition)
+                            .thenAccept(servers -> {
+                                // textDocument/didOpen notification has been sent
+                                if (servers.isEmpty()) {
+                                    return;
+                                }
+                                // refresh IJ code visions, inlay hints, folding features, color, structure view
+                                EditorFeatureManager.getInstance(project)
+                                        .refreshEditorFeature(psiFile, EditorFeatureType.ALL, true, new PsiFileCancelChecker(psiFile));
+                            });
+                })
                 .coalesceBy(this, file)
                 .submit(OPEN_FILES_EXECUTOR)
                 .onSuccess(sent -> sent.whenComplete((unused, error) -> connected.complete(null)))
