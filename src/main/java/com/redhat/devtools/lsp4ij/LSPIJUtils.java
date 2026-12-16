@@ -646,17 +646,24 @@ public class LSPIJUtils {
      * Returns the document corresponding to the PSI element
      *
      * @param element the PSI element
-     * @return the document corresponding to the PSI element, or {@code null} if no document could be found
+     * @return the document corresponding to the PSI element, or {@code null} if no document could be found, or the
+     * element is no longer valid
      */
     public static @Nullable Document getDocument(@NotNull PsiElement element) {
         if (ApplicationManager.getApplication().isReadAccessAllowed()) {
-            PsiFile psiFile = element.getContainingFile();
-            return psiFile != null ? psiFile.getViewProvider().getDocument() : null;
+            return doGetDocument(element);
         }
-        return runCancellableReadAction(() -> {
-            PsiFile psiFile = element.getContainingFile();
-            return psiFile != null ? psiFile.getViewProvider().getDocument() : null;
-        }, element.getProject());
+        return runCancellableReadAction(() -> doGetDocument(element), element.getProject());
+    }
+
+    private static @Nullable Document doGetDocument(@NotNull PsiElement element) {
+        // An element that is no longer valid, as the PSI of a file which the IDE has made anew, may throw when asked for
+        // its file, as the PSI of a class file and stub-based PSI do (#2709)
+        if (!element.isValid()) {
+            return null;
+        }
+        PsiFile psiFile = element.getContainingFile();
+        return psiFile != null ? psiFile.getViewProvider().getDocument() : null;
     }
 
     /**
