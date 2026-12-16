@@ -90,13 +90,18 @@ public class BundledInstallerStartChecksTest extends BasePlatformTestCase {
     public void testEachTemplateWhichNeedsARuntimeChecksItBeforeEachStart() throws IOException {
         // From the folders of the templates, with those which only show in the dev mode, as jdt-ls and lemminx
         Map<String, String> installers = new TreeMap<>();
-        for (var manager : List.of(LanguageServerTemplateManager.getInstance(), DAPTemplateManager.getInstance())) {
-            VirtualFile root = manager.getTemplateRoot();
+        // What each installer installs, which gives it its default ${serverDist} (#2699)
+        Map<String, ServerInstallerDescriptor.ServerKind> kinds = new TreeMap<>();
+        for (var kind : ServerInstallerDescriptor.ServerKind.values()) {
+            VirtualFile root = (kind == ServerInstallerDescriptor.ServerKind.LANGUAGE_SERVER
+                    ? LanguageServerTemplateManager.getInstance().getTemplateRoot()
+                    : DAPTemplateManager.getInstance().getTemplateRoot());
             assertNotNull(root);
             for (VirtualFile folder : root.getChildren()) {
                 VirtualFile installer = folder.findChild("installer.json");
                 if (installer != null) {
                     installers.put(folder.getName(), VfsUtilCore.loadText(installer));
+                    kinds.put(folder.getName(), kind);
                 }
             }
         }
@@ -105,7 +110,7 @@ public class BundledInstallerStartChecksTest extends BasePlatformTestCase {
         installers.forEach((id, json) -> {
             JsonObject start = JsonParser.parseString(json).getAsJsonObject().getAsJsonObject("start");
             if (start != null) {
-                checked.put(id, assertChecksARuntime(id, json, start));
+                checked.put(id, assertChecksARuntime(id, json, kinds.get(id), start));
             }
         });
         assertEquals(new TreeMap<>(RUNTIMES), checked);
@@ -115,8 +120,10 @@ public class BundledInstallerStartChecksTest extends BasePlatformTestCase {
      * Asserts that the given {@code start} of the installer of the given template is a {@code checkRuntime}, which
      * loads, and names the tool of its runtime for mise and for asdf, and returns its runtime.
      */
-    private static @NotNull String assertChecksARuntime(@NotNull String id, @NotNull String json, @NotNull JsonObject start) {
-        var installer = ServerInstallerManager.getInstance().loadInstaller(json);
+    private static @NotNull String assertChecksARuntime(@NotNull String id, @NotNull String json,
+                                                        @NotNull ServerInstallerDescriptor.ServerKind kind,
+                                                        @NotNull JsonObject start) {
+        var installer = ServerInstallerManager.getInstance().loadInstaller(json, kind);
         assertInstanceOf(installer.getStart(), CheckRuntimeTask.class);
         JsonObject check = start.getAsJsonObject("checkRuntime");
         assertNotNull(id, check);
@@ -124,8 +131,8 @@ public class BundledInstallerStartChecksTest extends BasePlatformTestCase {
         JsonObject versionManagers = check.getAsJsonObject("versionManagers");
         assertNotNull(id, versionManagers);
         assertTrue(id, versionManagers.has("mise") && versionManagers.has("asdf"));
-        JsonObject properties = JsonParser.parseString(json).getAsJsonObject().getAsJsonObject("properties");
-        assertKnownProperties(id, start, properties != null ? properties.keySet() : Set.of());
+        // Those that the installer declares, and its default ${serverDist}
+        assertKnownProperties(id, start, installer.getProperties().keySet());
         return check.get("runtime").getAsString();
     }
 

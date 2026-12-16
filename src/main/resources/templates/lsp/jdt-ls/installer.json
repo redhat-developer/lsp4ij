@@ -1,9 +1,7 @@
 {
   "id": "jdt-ls",
   "name": "jdt-ls",
-  "properties": {
-    "serverDist": "$USER_HOME$/.lsp4ij/lsp/jdt-ls"
-  },
+  "minLsp4ijVersion": "0.31.1",
   "check": {
     "fileExists": {
       "name": "Check if jdt-ls is installed",
@@ -30,7 +28,7 @@
       "onSuccess": {
         "configureServer": {
           "name": "Configure jdt-ls server command",
-          "command": "\"${output.dir}/${output.file.name}\" -configuration \"$USER_HOME$/.cache/jdtls\" -data \"$USER_HOME$/.lsp4ij/lsp/jdt-ls/data/$ProjectLocationHash$\"",
+          "command": "\"${output.dir}/${output.file.name}\" -configuration \"$USER_HOME$/.cache/jdtls\" -data \"${serverDist}/data/$ProjectLocationHash$\"",
           "update": true
         }
       }

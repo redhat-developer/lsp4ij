@@ -1,10 +1,8 @@
 {
   "id": "rust-intelligence",
   "name": "Rust Intelligence",
+  "minLsp4ijVersion": "0.31.1",
   "executeOnStartServer": false,
-  "properties": {
-    "serverDist": "$USER_HOME$/.lsp4ij/lsp/rust-intelligence"
-  },
   "check": {
     "fileExists": {
       "name": "Check if ridx is installed",

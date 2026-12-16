@@ -1,10 +1,8 @@
 {
   "id": "camel-lsp-server",
   "name": "Camel Language Server",
+  "minLsp4ijVersion": "0.31.1",
   "executeOnStartServer": false,
-  "properties": {
-    "serverDist": "$USER_HOME$/.lsp4ij/lsp/camel-lsp-server"
-  },
   "check": {
     "fileExists": {
       "name": "Check if Camel Language Server is installed",

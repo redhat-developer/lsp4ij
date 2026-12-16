@@ -1,9 +1,7 @@
 {
   "id": "emmylua-dap",
   "name": "EmmyLua Debug Adapter (Lua)",
-  "properties": {
-    "serverDist": "$USER_HOME$/.lsp4ij/dap/emmylua-dap"
-  },
+  "minLsp4ijVersion": "0.31.1",
   "check": {
     "fileExists": {
       "name": "Check if emmylua_dap is installed",

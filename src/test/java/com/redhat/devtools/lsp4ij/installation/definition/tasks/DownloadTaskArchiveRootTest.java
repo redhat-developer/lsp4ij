@@ -17,6 +17,7 @@ import com.intellij.openapi.util.io.NioFiles;
 import com.intellij.testFramework.TestApplicationManager;
 import com.redhat.devtools.lsp4ij.installation.CommandLineUpdater;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
+import com.redhat.devtools.lsp4ij.installation.definition.InstallerJson;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerTaskRegistry;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
@@ -194,7 +195,7 @@ public class DownloadTaskArchiveRootTest {
         JsonObject json = JsonParser.parseString(
                         Files.readString(Paths.get("src/main/resources/templates/lsp/cpp_ls/installer.json")))
                 .getAsJsonObject();
-        json.getAsJsonObject("properties").addProperty("serverDist", slashes(serverDist));
+        InstallerJson.declareProperty(json, "serverDist", slashes(serverDist));
         JsonObject download = json.getAsJsonObject("run").getAsJsonObject("download");
         download.remove("github");
         download.addProperty("url", asset.toUri().toString());

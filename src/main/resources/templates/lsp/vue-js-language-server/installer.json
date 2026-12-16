@@ -1,10 +1,8 @@
 {
   "id": "vue-js-language-server",
   "name": "Vue.js Language Server",
+  "minLsp4ijVersion": "0.31.1",
   "executeOnStartServer": false,
-  "properties": {
-    "workingDir" : "$USER_HOME$/.lsp4ij/lsp/vue-js-language-server/node_modules"
-  },
   "check": {
     "exec": {
       "name": "Trying current command",
@@ -20,7 +18,7 @@
   "run": {
     "exec": {
       "name": "Install Vue.js Language Server",
-      "workingDir": "${workingDir}",
+      "workingDir": "${serverDist}/node_modules",
       "ignoreStderr": true,
       "command": {
         "windows": "npm.cmd install @vue/language-server typescript --force",
@@ -30,8 +28,8 @@
         "configureServer": {
           "name": "Configure Vue.js Language Server command",
           "command": {
-            "windows": "\"${workingDir}/.bin/vue-language-server.cmd\" --stdio",
-            "default": "\"${workingDir}/.bin/vue-language-server\" --stdio"
+            "windows": "\"${serverDist}/node_modules/.bin/vue-language-server.cmd\" --stdio",
+            "default": "\"${serverDist}/node_modules/.bin/vue-language-server\" --stdio"
           },
           "update": true
         }

@@ -1,10 +1,8 @@
 {
   "id": "ada_language_server",
   "name": "Ada Language Server",
+  "minLsp4ijVersion": "0.31.1",
   "executeOnStartServer": false,
-  "properties": {
-    "serverDist": "$USER_HOME$/.lsp4ij/lsp/ada_language_server"
-  },
   "check": {
     "fileExists": {
       "name": "Check if Ada Language Server is installed",

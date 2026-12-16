@@ -1,10 +1,8 @@
 {
   "id": "zls",
   "name": "Zig Language Server (ZLS)",
+  "minLsp4ijVersion": "0.31.1",
   "executeOnStartServer": false,
-  "properties": {
-    "serverDist": "$USER_HOME$/.lsp4ij/lsp/zls"
-  },
   "check": {
     "exec": {
       "name": "Trying current command",

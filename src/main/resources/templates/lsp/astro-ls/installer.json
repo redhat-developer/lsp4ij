@@ -1,10 +1,8 @@
 {
   "id": "astro-ls",
   "name": "Astro Language Server",
+  "minLsp4ijVersion": "0.31.1",
   "executeOnStartServer": false,
-  "properties": {
-    "workingDir" : "$USER_HOME$/.lsp4ij/lsp/astro-ls/node_modules"
-  },
   "check": {
     "exec": {
       "name": "Trying current command",
@@ -20,7 +18,7 @@
   "run": {
     "exec": {
       "name": "Install Astro Language Server",
-      "workingDir": "${workingDir}",
+      "workingDir": "${serverDist}/node_modules",
       "ignoreStderr": true,
       "command": {
         "windows": "npm.cmd install @astrojs/language-server prettier-plugin-astro typescript --force",
@@ -30,8 +28,8 @@
         "configureServer": {
           "name": "Configure Astro Language Server command",
           "command": {
-            "windows": "\"${workingDir}/.bin/astro-ls.cmd\" --stdio",
-            "default": "\"${workingDir}/.bin/astro-ls\" --stdio"
+            "windows": "\"${serverDist}/node_modules/.bin/astro-ls.cmd\" --stdio",
+            "default": "\"${serverDist}/node_modules/.bin/astro-ls\" --stdio"
           },
           "update": true
         }
