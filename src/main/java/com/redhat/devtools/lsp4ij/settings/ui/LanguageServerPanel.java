@@ -47,6 +47,7 @@ import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.features.workspaceFolder.ConfigurableWorkspaceFolderStrategy;
 import com.redhat.devtools.lsp4ij.features.workspaceFolder.WorkspaceFolderStrategy;
 import com.redhat.devtools.lsp4ij.installation.CommandLineUpdater;
+import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.internal.UiTexts;
 import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
@@ -394,7 +395,8 @@ public class LanguageServerPanel implements Disposable {
             return;
         }
         FormBuilder installerTab = addTab(tabbedPane, LanguageServerBundle.message("language.server.tab.installer"), false);
-        this.installerPanel = new InstallerPanel(installerTab, canExecuteInstaller, project);
+        this.installerPanel = new InstallerPanel(installerTab, canExecuteInstaller,
+                ServerInstallerDescriptor.ServerKind.LANGUAGE_SERVER, project);
         Disposer.register(this, installerPanel);
     }
 

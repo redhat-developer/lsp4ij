@@ -425,7 +425,8 @@ public class UserDefinedDebugAdapterServerDefinition extends DebugAdapterServerD
     public ServerInstallerDescriptor getServerInstallerDescriptor() {
         if ((serverInstallerDescriptor == null) && (installerConfiguration != null) && !installerConfiguration.isBlank()) {
             try {
-                serverInstallerDescriptor = ServerInstallerManager.getInstance().loadInstaller(installerConfiguration);
+                serverInstallerDescriptor = ServerInstallerManager.getInstance().loadInstaller(installerConfiguration,
+                        ServerInstallerDescriptor.ServerKind.DEBUG_ADAPTER);
             } catch (Exception e) {
                 // Do nothing
             }

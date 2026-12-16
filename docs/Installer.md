@@ -38,7 +38,7 @@ It should follow this structure:
 
 | Key                    | Value                                                                                                                                                           | Default                                                     |
 |------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------|-------------------------------------------------------------|
-| `id`                   | not read by LSP4IJ                                                                                                                                              | none                                                        |
+| `id`                   | the name of the folder where the installer installs its server, `${serverDist}`, unless it declares `serverDist`, see [Properties](#properties) | none: no `${serverDist}` unless the installer declares it |
 | `name`                 | the name of the installation, in its console and its notifications, as "Installation of `name` completed successfully."                                         | `Untitled`                                                  |
 | `executeOnStartServer` | `true` checks the installation at the first start of the language server in each IDE session, not only at its first start ever                                  | `false`                                                     |
 | `properties`           | strings, numbers or booleans, which the tasks take as `${name}`, see [Properties](#properties)                                                                  | none                                                        |
@@ -135,7 +135,8 @@ The tasks take these values as `${name}`:
 | `${server.command}`                       | the command of the language server or debug adapter when the installation starts, but not in the `Installer` tab of a debug session   |
 | `${server.command.program}`               | the program of `${server.command}`: its first argument, without its quotes, as `node` or the path of a `node`. Since LSP4IJ 0.30.3 |
 | `${server.workingDir}`                    | in a [`start`](#before-each-start), the directory where the server starts. Since LSP4IJ 0.30.3 |
-| the `properties` of the installer         | each value as written, such as `${serverDist}` for `"serverDist": "$USER_HOME$/.lsp4ij/lsp/clojure-lsp"` in the clojure-lsp installer |
+| `${serverDist}`                           | the folder where the installer installs its server: `$USER_HOME$/.lsp4ij/lsp/<id>` for a language server and `$USER_HOME$/.lsp4ij/dap/<id>` for a debug adapter, where `<id>` is the `id` of the installer, such as `$USER_HOME$/.lsp4ij/lsp/clojure-lsp` for the clojure-lsp installer. An installer which declares `serverDist` in its `properties` gets its own value. An installer without an `id`, or whose `id` doesn't start with a letter, a digit or `_` followed only by letters, digits, `_`, `.` and `-`, as `my server`, `.server` or `../server`, gets none. The installer of a language server or a debug adapter that a plugin declares gets the default only when the plugin loads it with `ServerInstallerManager.getInstance().loadInstaller(json, ServerKind.LANGUAGE_SERVER)`, or `ServerKind.DEBUG_ADAPTER`. Since LSP4IJ 0.31.1 |
+| the `properties` of the installer         | each value as written, such as `${myDir}` for `"myDir": "$USER_HOME$/my-server"`                                                      |
 | `${output.dir}` and `${output.file.name}` | where a [download](#task-download) put the server, for the tasks that run after it                                                    |
 
 LSP4IJ replaces them in the `workingDir` of an `exec`, the `output.dir` of a `download`, the `command` of a
@@ -143,6 +144,10 @@ LSP4IJ replaces them in the `workingDir` of an `exec`, the `output.dir` of a `do
 a `checkRuntime`. An earlier version replaces only `${server.command}` there, and only when it is the whole command, as in
 `"command": "${server.command}"`, which still gives the command of the server split into its arguments. A property is replaced with its value as written: its macros, such as
 `$USER_HOME$`, are expanded where the value is used.
+
+Use `${serverDist}` for the folder of the server, rather than a folder of `$USER_HOME$/.lsp4ij` that you write: an
+installer copied from another one then installs its server into the folder of its own `id`, and not into the folder of
+the server it was copied from.
 
 ## When the installer runs
 
@@ -355,10 +360,8 @@ as the bundled template does:
 {
   "id": "typescript-language-server",
   "name": "TypeScript Language Server",
+  "minLsp4ijVersion": "0.31.1",
   "executeOnStartServer": false,
-  "properties": {
-    "workingDir" : "$USER_HOME$/.lsp4ij/lsp/typescript-language-server/node_modules"
-  },
   "check": {
     "exec": {
       "name": "Trying current command",
@@ -374,7 +377,7 @@ as the bundled template does:
   "run": {
     "exec": {
       "name": "Install TypeScript Language Server",
-      "workingDir": "${workingDir}",
+      "workingDir": "${serverDist}/node_modules",
       "ignoreStderr": true,
       "command": {
         "windows": "npm.cmd install typescript-language-server typescript --force",
@@ -384,8 +387,8 @@ as the bundled template does:
         "configureServer": {
           "name": "Configure TypeScript Language Server command",
           "command": {
-            "windows": "\"${workingDir}/.bin/typescript-language-server.cmd\" --stdio",
-            "default": "\"${workingDir}/.bin/typescript-language-server\" --stdio"
+            "windows": "\"${serverDist}/node_modules/.bin/typescript-language-server.cmd\" --stdio",
+            "default": "\"${serverDist}/node_modules/.bin/typescript-language-server\" --stdio"
           }
         }
       }
@@ -397,7 +400,10 @@ as the bundled template does:
 `npm install` runs in the `node_modules` folder of the server, because npm installs into the first folder, from its
 working directory up, which has a `package.json` or a `node_modules` folder. Run in a new, empty folder, it would install
 into a parent folder which has one, such as the home directory. Run in `node_modules`, it installs into its parent,
-`$USER_HOME$/.lsp4ij/lsp/typescript-language-server`, so the command is in `${workingDir}/.bin`.
+`${serverDist}`, `$USER_HOME$/.lsp4ij/lsp/typescript-language-server`, so the command is in
+`${serverDist}/node_modules/.bin`. As the installer doesn't declare `serverDist`, its `minLsp4ijVersion` makes an
+earlier LSP4IJ, which has no default `${serverDist}`, refuse it, see
+[A minimum version of LSP4IJ](#a-minimum-version-of-lsp4ij).
 
 An `exec` whose command still runs at its `timeout` succeeds: that's meant for a command which waits, as a language
 server does, but a command which hangs, waits for input, or fails later, succeeds too. That's why the `check` above
@@ -633,13 +639,14 @@ Example: downloading a JAR and configuring the start command
 {
   "id": "camel-lsp-server",
   "name": "Camel Language Server",
+  "minLsp4ijVersion": "0.31.1",
   "check": {},
   "run": {
     "download": {
       "name": "Download Camel Language Server",
       "url": "https://repo1.maven.org/maven2/com/github/camel-tooling/camel-lsp-server/1.31.0/camel-lsp-server-1.31.0.jar",
       "output": {
-        "dir": "$USER_HOME$/.lsp4ij/lsp/camel-lsp-server"
+        "dir": "${serverDist}"
       },
       "onSuccess": {
         "configureServer": {
@@ -904,8 +911,8 @@ falls back to `url`.
 #### Output customization
 
 You can customize the output directory and executable name, as the
-[rust-analyzer installer](../src/main/resources/templates/lsp/rust-analyzer/installer.json) does, whose `serverDist`
-property is `$USER_HOME$/.lsp4ij/lsp/rust-analyzer`:
+[rust-analyzer installer](../src/main/resources/templates/lsp/rust-analyzer/installer.json) does, whose `${serverDist}`
+is the folder of its `id`, `$USER_HOME$/.lsp4ij/lsp/rust-analyzer`:
 
 ```json5
 {
@@ -1053,6 +1060,7 @@ LSP4IJ runs installers since 0.14.0, which has almost all the tasks and keys of 
 | 0.30.3 | the [`checkRuntime`](#task-checkruntime) task                                                                                                | ignores it: in an `onFail`, the task which has it fails without its message; as the whole `check` or `run`, it leaves the installer none |
 | 0.30.3 | the [properties](#properties) in the arguments of the `command` of an `exec`                                                                 | passes `${name}` to the command as it is: give the value itself |
 | 0.31.0 | `${file}` in the `launch` command of a debug adapter's `template.json`, see [LSP4IJ placeholders](./dap/UserGuide.md#lsp4ij-placeholders)   | starts the debug adapter with `${file}` as it is, so a template whose command takes it needs `"minLsp4ijVersion": "0.31.0"`, as Ruby Debug's |
+| 0.31.0 | the default [`${serverDist}`](#properties), the folder of the `id` of an installer which doesn't declare `serverDist` | doesn't replace `${serverDist}`, so an installer which uses it without declaring it needs `"minLsp4ijVersion": "0.31.0"`, as the bundled installers |
 
 ### What an earlier version does with what it doesn't know
 

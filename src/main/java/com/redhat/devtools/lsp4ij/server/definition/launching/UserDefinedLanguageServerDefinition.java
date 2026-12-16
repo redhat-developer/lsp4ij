@@ -538,7 +538,8 @@ public class UserDefinedLanguageServerDefinition extends LanguageServerDefinitio
                 if ((installerConfigurationContent != null) && !installerConfigurationContent.isBlank()) {
                     long factories = installerManager.getFactoriesModificationCount();
                     try {
-                        serverInstallerDescriptor = installerManager.loadInstaller(installerConfigurationContent);
+                        serverInstallerDescriptor = installerManager.loadInstaller(installerConfigurationContent,
+                                ServerInstallerDescriptor.ServerKind.LANGUAGE_SERVER);
                         serverInstallerDescriptorError = null;
                         serverInstallerDescriptorFactories = factories;
                         serverInstallerDescriptorLoaded = true;

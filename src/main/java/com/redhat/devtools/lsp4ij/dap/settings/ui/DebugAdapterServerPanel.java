@@ -36,6 +36,7 @@ import com.redhat.devtools.lsp4ij.dap.LaunchConfiguration;
 import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.installation.CommandLineUpdater;
+import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.settings.ServerTrace;
 import com.redhat.devtools.lsp4ij.settings.ui.CommandLineWidget;
@@ -270,7 +271,8 @@ public class DebugAdapterServerPanel implements Disposable {
 
     private void addInstallerTab(@NotNull JBTabbedPane tabbedPane, boolean canExecuteInstaller) {
         FormBuilder installerTab = addTab(tabbedPane, DAPBundle.message("dap.settings.editor.installer.tab"), false);
-        this.installerPanel = new InstallerPanel(installerTab, canExecuteInstaller, project);
+        this.installerPanel = new InstallerPanel(installerTab, canExecuteInstaller,
+                ServerInstallerDescriptor.ServerKind.DEBUG_ADAPTER, project);
     }
 
     public void setCommandLineUpdater(@Nullable CommandLineUpdater commandLineUpdater) {

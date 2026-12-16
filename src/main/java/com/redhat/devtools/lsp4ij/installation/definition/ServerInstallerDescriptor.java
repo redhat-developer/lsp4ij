@@ -18,6 +18,7 @@ import org.jetbrains.annotations.Nullable;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Pattern;
 
 /**
  * Describes an installable server by declaring the installer tasks associated with it.
@@ -64,6 +65,66 @@ public class ServerInstallerDescriptor {
         public static @NotNull Scope of(@Nullable String scope) {
             return scope == null || "lsp4ij".equalsIgnoreCase(scope.trim()) ? LSP4IJ : GLOBAL;
         }
+    }
+
+    /**
+     * The property of the folder where an installer installs its server, which its tasks take as
+     * {@code ${serverDist}}. An installer which doesn't declare it in its {@code properties} gets the folder of its
+     * {@code id} ({@link #getDefaultServerDist(ServerKind, String)}, #2699).
+     */
+    public static final @NotNull String SERVER_DIST_PROPERTY = "serverDist";
+
+    // An id which is one folder name, so that the folder of the server is a folder of ~/.lsp4ij/lsp or ~/.lsp4ij/dap
+    private static final @NotNull Pattern SERVER_DIST_ID = Pattern.compile("[A-Za-z0-9_][A-Za-z0-9._-]*");
+
+    /**
+     * What an installer installs, which says where it installs it by default, as {@code ${serverDist}} (#2699).
+     */
+    public enum ServerKind {
+
+        /**
+         * A language server, which its installer installs by default into {@code ~/.lsp4ij/lsp/<id>}.
+         */
+        LANGUAGE_SERVER("lsp"),
+
+        /**
+         * A debug adapter, which its installer installs by default into {@code ~/.lsp4ij/dap/<id>}.
+         */
+        DEBUG_ADAPTER("dap");
+
+        private final @NotNull String folder;
+
+        ServerKind(@NotNull String folder) {
+            this.folder = folder;
+        }
+
+        /**
+         * Returns the folder of {@code ~/.lsp4ij} where the installers of this kind of server install their servers by
+         * default, as {@code lsp}.
+         *
+         * @return the folder of {@code ~/.lsp4ij}.
+         */
+        public @NotNull String getFolder() {
+            return folder;
+        }
+    }
+
+    /**
+     * Returns the folder where an installer which doesn't declare {@code serverDist} installs its server, its
+     * {@code ${serverDist}}: {@code $USER_HOME$/.lsp4ij/lsp/<id>} for a language server and
+     * {@code $USER_HOME$/.lsp4ij/dap/<id>} for a debug adapter, where {@code id} is the {@code id} of the installer, as
+     * the bundled installers declared it up to LSP4IJ 0.31.0 (#2699).
+     *
+     * @param kind what the installer installs.
+     * @param id   the {@code id} of the installer, or null if it has none.
+     * @return the folder of the server, with the macro {@code $USER_HOME$}, or null when the id is missing or isn't one
+     * folder name, as {@code ../server}, so that the installer has no default {@code ${serverDist}}.
+     */
+    public static @Nullable String getDefaultServerDist(@NotNull ServerKind kind, @Nullable String id) {
+        if (id == null || !SERVER_DIST_ID.matcher(id).matches()) {
+            return null;
+        }
+        return "$USER_HOME$/.lsp4ij/" + kind.getFolder() + "/" + id;
     }
 
     private final @NotNull String name;

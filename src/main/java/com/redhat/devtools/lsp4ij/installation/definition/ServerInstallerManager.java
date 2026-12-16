@@ -162,7 +162,22 @@ public class ServerInstallerManager extends InstallerTaskRegistry implements Dis
 
     public void install(@NotNull String installerConfigurationContent,
                         @NotNull InstallerContext context) {
-        final var serverInstallerDescriptor = loadInstaller(installerConfigurationContent);
+        install(installerConfigurationContent, null, context);
+    }
+
+    /**
+     * Installs the server of the given installer, in the background, as the {@code Installer} tab of a language server or
+     * a debug adapter does.
+     *
+     * @param installerConfigurationContent the JSON of the installer.
+     * @param kind                          what the installer installs, which gives it the default
+     *                                      {@code ${serverDist}} (#2699), or null for none.
+     * @param context                       the context of the installation.
+     */
+    public void install(@NotNull String installerConfigurationContent,
+                        @Nullable ServerInstallerDescriptor.ServerKind kind,
+                        @NotNull InstallerContext context) {
+        final var serverInstallerDescriptor = loadInstaller(installerConfigurationContent, kind);
         String installerName = serverInstallerDescriptor.getName();
         context.setInstallerName(installerName);
         String refusal = serverInstallerDescriptor.checkMinLsp4ijVersion();
