@@ -1,0 +1,54 @@
+{
+  "id": "basedpyright",
+  "name": "basedpyright",
+  "executeOnStartServer": false,
+  "properties": {
+    "workingDir": "$USER_HOME$/.lsp4ij/lsp/basedpyright/node_modules"
+  },
+  "check": {
+    "exec": {
+      "name": "Trying current command",
+      "command": "${server.command}",
+      "timeout": 2000,
+      "onSuccess": {
+        "initialize": {
+          "name": "Check that basedpyright-langserver starts"
+        }
+      }
+    }
+  },
+  "run": {
+    "checkRuntime": {
+      "name": "Check that Node.js runs, to install basedpyright with npm",
+      "runtime": "Node.js",
+      "url": "https://nodejs.org/",
+      "program": ["node", "nodejs"],
+      "command": "\"${runtime.program}\" --version",
+      "versionManagers": {
+        "mise": "node",
+        "asdf": "nodejs"
+      },
+      "onSuccess": {
+        "exec": {
+          "name": "Install basedpyright",
+          "workingDir": "${workingDir}",
+          "ignoreStderr": true,
+          "command": {
+            "windows": "npm.cmd install basedpyright --force",
+            "default": "npm install basedpyright --force"
+          },
+          "onSuccess": {
+            "configureServer": {
+              "name": "Configure basedpyright command",
+              "command": {
+                "windows": "\"${workingDir}/.bin/basedpyright-langserver.cmd\" --stdio",
+                "default": "\"${workingDir}/.bin/basedpyright-langserver\" --stdio"
+              },
+              "update": true
+            }
+          }
+        }
+      }
+    }
+  }
+}

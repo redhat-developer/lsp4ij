@@ -601,41 +601,26 @@ gets none of them to check.
 
 Restart the IDE if it asks for it.
 
-### 2. Install the language server
+### 2. Add the language server in LSP4IJ
 
-With [Python](https://www.python.org/downloads/) installed, run in a terminal:
+Open the [New Language Server dialog](./UserDefinedLanguageServer.md#new-language-server-dialog), choose the
+[basedpyright](./user-defined-ls/basedpyright.md) template, and click `OK`. The template:
 
-```shell
-pip install basedpyright
-```
+* maps Jupyter notebooks, with the file name pattern `*.ipynb`: a mapping of `*.py` files or of the Python language
+  doesn't match notebooks;
+* sets the `Initialization Options` of its `Configuration` tab to `{"disablePullDiagnostics": true}`: without it,
+  basedpyright reports no diagnostics in notebooks, as LSP4IJ doesn't pull the diagnostics of cells.
 
-If `pip` fails with `externally-managed-environment`, as with the Python of Homebrew or Debian, use
-`pipx install basedpyright` or `uv tool install basedpyright` instead.
+When you open a notebook the first time, LSP4IJ starts the `basedpyright-langserver` on the PATH of the IDE, or, if
+there is none, installs basedpyright with npm, which needs [Node.js](https://nodejs.org/). To install it yourself
+instead, with [Python](https://www.python.org/downloads/) installed, run `pip install basedpyright` in a terminal before
+you open the notebook, or `pipx install basedpyright` or `uv tool install basedpyright` if `pip` fails with
+`externally-managed-environment`, as with the Python of Homebrew or Debian.
 
-### 3. Add the language server in LSP4IJ
+If you already have a language server for basedpyright, add the file name pattern `*.ipynb` in its `Mappings` tab and
+the initialization options above in its `Configuration` tab, rather than adding another one.
 
-Open the [New Language Server dialog](./UserDefinedLanguageServer.md#new-language-server-dialog) and set:
-
-1. In the `Server` tab:
-   * `Name`: `basedpyright`
-   * `Command`: `basedpyright-langserver --stdio`
-2. In the `Mappings` tab, add the file name pattern `*.ipynb`. A mapping of `*.py` files or of the Python language
-   alone doesn't match notebooks: add this pattern too if you already use basedpyright for Python files.
-3. In the `Configuration` tab, in its `Server` tab, set the `Initialization Options` to:
-
-   ```json
-   {
-     "disablePullDiagnostics": true
-   }
-   ```
-
-   Without it, basedpyright reports no diagnostics in notebooks, as LSP4IJ doesn't pull the diagnostics of cells.
-4. Click `OK`.
-
-If the language server doesn't start because the command is not found, use the full path of
-`basedpyright-langserver` in `Command`.
-
-### 4. Try it
+### 3. Try it
 
 1. Create a Jupyter notebook in your project, with `New | Jupyter Notebook` in the Project view.
 2. In the first cell, type:
@@ -664,14 +649,14 @@ basedpyright:
 If nothing is underlined, check in the [LSP console](#lsp-console) that `basedpyright` is started, then set its trace
 to `verbose` and look at what LSP4IJ sends when you open the notebook:
 
-* `textDocument/didOpen` for the `.ipynb` file: check the plugins of step 1 and the mapping of step 3.
+* `textDocument/didOpen` for the `.ipynb` file: check the plugins of step 1 and the mapping of step 2.
 * `notebookDocument/didOpen` with empty `cells`: check the plugins of step 1.
-* `notebookDocument/didOpen` with your cells: check the initialization options of step 3. LSP4IJ also logs a warning in
+* `notebookDocument/didOpen` with your cells: check the initialization options of step 2. LSP4IJ also logs a warning in
   `idea.log` when a language server supports pull diagnostics.
 
 ### Which language servers support notebooks?
 
 A language server must declare the `notebookDocumentSync` capability to receive notebooks.
 For instance, [basedpyright](https://docs.basedpyright.com/) and [Ruff](https://docs.astral.sh/ruff/editors/) declare
-it for Python cells. A language server without it receives the `.ipynb` file as a text document. LSP4IJ has no
-[template](./UserDefinedLanguageServer.md#using-template) for basedpyright nor Ruff yet.
+it for Python cells. A language server without it receives the `.ipynb` file as a text document. LSP4IJ has a
+[template](./UserDefinedLanguageServer.md#using-template) for basedpyright, but none for Ruff yet.
