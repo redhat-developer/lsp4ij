@@ -25,6 +25,7 @@ import com.intellij.openapi.application.PathManager;
 import com.intellij.openapi.editor.colors.EditorColorsManager;
 import com.intellij.openapi.editor.colors.EditorColorsScheme;
 import com.intellij.openapi.editor.colors.impl.EditorColorsSchemeImpl;
+import com.intellij.openapi.ui.DialogWrapper;
 import com.intellij.openapi.ui.MasterDetailsComponent;
 import com.intellij.openapi.ui.Painter;
 import com.intellij.openapi.ui.Splitter;
@@ -59,6 +60,7 @@ import com.redhat.devtools.lsp4ij.dap.settings.DebugAdapterServerListConfigurabl
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateBase;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateManager;
+import com.redhat.devtools.lsp4ij.launching.ui.NewLanguageServerDialog;
 import com.redhat.devtools.lsp4ij.server.definition.ServerMapping;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.settings.LanguageServerListConfigurable;
@@ -141,6 +143,9 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
     // The size of a settings page with its list of servers, the part of the Settings dialog at the right of its tree
     private static final int SETTINGS_LIST_WIDTH = 960;
     private static final int SETTINGS_LIST_HEIGHT = 580;
+    // The size of the form of the New Language Server dialog, as the dialog shows it when it opens
+    private static final int NEW_LANGUAGE_SERVER_WIDTH = 740;
+    private static final int NEW_LANGUAGE_SERVER_HEIGHT = 540;
     // The size of the diff viewer of Show differences, as high as the values of a debug adapter
     private static final int DIFFERENCES_WIDTH = 1000;
     private static final int DIFFERENCES_HEIGHT = 400;
@@ -354,6 +359,13 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
                 "rust-analyzer", "typescript-language-server"));
         shots.add(languageServers("../../images/LanguageServerPreferencesMappings.png", "gopls", "Mappings",
                 "rust-analyzer", "typescript-language-server"));
+        // The pages of the templates whose command is the program on the PATH until their installer gives them the one
+        // it downloads (#2700)
+        shots.add(newLanguageServer("../../images/user-defined-ls/rust-analyzer/select_template.png", "rust-analyzer"));
+        shots.add(newLanguageServer("../../images/user-defined-ls/ada-language-server/new_language_server_dialog.png",
+                "ada_language_server"));
+        shots.add(newLanguageServer("../../images/user-defined-ls/wgsl-analyzer/new_language_server_dialog.png",
+                "wgsl-analyzer"));
         return shots;
     }
 
@@ -434,14 +446,21 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
         return new Shot(path, Kind.LANGUAGE_SERVERS, template, null, tab).others(others);
     }
 
+    /**
+     * Returns a screenshot of the Server tab of the New Language Server dialog, with the given template chosen.
+     */
+    private static @NotNull Shot newLanguageServer(@NotNull String path, @NotNull String template) {
+        return new Shot(path, Kind.NEW_LANGUAGE_SERVER, template, null, "Server");
+    }
+
     // Rendering
 
     /**
      * What a screenshot shows: the editor of a run configuration, the page of a debug adapter in the settings, or the
      * Debug Adapter Protocol or Language Servers settings page, with its list of servers, as the Settings dialog shows
-     * it at the right of its tree.
+     * it at the right of its tree, or the New Language Server dialog with a template.
      */
-    private enum Kind {RUN_CONFIGURATION, DIFFERENCES, SETTINGS, DEBUG_ADAPTERS, LANGUAGE_SERVERS}
+    private enum Kind {RUN_CONFIGURATION, DIFFERENCES, SETTINGS, DEBUG_ADAPTERS, LANGUAGE_SERVERS, NEW_LANGUAGE_SERVER}
 
     /**
      * A screenshot: the run configuration or the settings page which it shows, what it crops, and what its rectangles
@@ -551,6 +570,7 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
             case DIFFERENCES -> showDifferences(shot);
             case SETTINGS -> showSettings(shot);
             case DEBUG_ADAPTERS, LANGUAGE_SERVERS -> showSettingsList(shot);
+            case NEW_LANGUAGE_SERVER -> showNewLanguageServer(shot);
         };
     }
 
@@ -714,6 +734,31 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
         hideLocalDirectories(root);
         // The page of the server of the template is shown
         ui.button("Compare with template");
+        var crop = new Rectangle(0, 0, root.getWidth(), root.getHeight());
+        return new Picture(root, crop, shot.callouts.stream().map(callout -> callout.apply(ui)).toList(), ui);
+    }
+
+    /**
+     * Shows the form of the New Language Server dialog, as it opens with the template of the shot chosen, without its
+     * window and its buttons.
+     */
+    private @NotNull Picture showNewLanguageServer(@NotNull Shot shot) {
+        String templateId = Objects.requireNonNull(shot.template);
+        LanguageServerTemplate template = LanguageServerTemplateManager.getInstance().findTemplateById(templateId);
+        assertNotNull("The " + templateId + " template is bundled", template);
+        var dialog = new NewLanguageServerDialog(getProject());
+        cleanups.push(() -> dialog.close(DialogWrapper.CANCEL_EXIT_CODE));
+        dialog.loadFromTemplate(template);
+        // Without a window, the form is the topmost parent of the server name field
+        Component form = dialog.getPreferredFocusedComponent();
+        assertNotNull(templateId + ": the server name field", form);
+        while (form.getParent() != null) {
+            form = form.getParent();
+        }
+        JPanel root = show((JComponent) form, NEW_LANGUAGE_SERVER_WIDTH, NEW_LANGUAGE_SERVER_HEIGHT);
+        Ui ui = new Ui(root);
+        selectTab(ui, Objects.requireNonNull(shot.tab), false);
+        hideLocalDirectories(root);
         var crop = new Rectangle(0, 0, root.getWidth(), root.getHeight());
         return new Picture(root, crop, shot.callouts.stream().map(callout -> callout.apply(ui)).toList(), ui);
     }

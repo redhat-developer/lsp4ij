@@ -26,10 +26,13 @@ To enable [WGSL](https://www.w3.org/TR/WGSL/) language support in your IDE, you 
 The installer downloads the asset of the latest [wgsl-analyzer release](https://github.com/wgsl-analyzer/wgsl-analyzer/releases)
 for your OS and architecture into `$USER_HOME$/.lsp4ij/lsp/wgsl-analyzer`, and sets the command to the executable,
 as `"$USER_HOME$/.lsp4ij/lsp/wgsl-analyzer/wgsl-analyzer-x86_64-unknown-linux-gnu"` on Linux x64 or
-`"$USER_HOME$/.lsp4ij/lsp/wgsl-analyzer/wgsl-analyzer.exe"` on Windows.
+`"$USER_HOME$/.lsp4ij/lsp/wgsl-analyzer/wgsl-analyzer.exe"` on Windows. Until then, the command is the one of the
+template, `wgsl-analyzer` (`wgsl-analyzer.exe` on Windows), the wgsl-analyzer on the `PATH`, which also starts if the
+installation fails.
 
 To install the server yourself, download and extract that asset, set the command in the `Server` tab to the
-executable, and empty the `Installer` tab before you click **OK**, so that LSP4IJ doesn't install the server.
+executable, or keep the command of the template if `wgsl-analyzer` is on the `PATH`, and empty the `Installer` tab
+before you click **OK**, so that LSP4IJ doesn't install the server.
 
 ### Troubleshooting Installation
 

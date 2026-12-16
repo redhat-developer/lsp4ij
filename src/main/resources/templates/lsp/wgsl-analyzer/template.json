@@ -2,8 +2,8 @@
   "id": "wgsl-analyzer",
   "name": "WGSL Analyzer",
   "programArgs": {
-    "default": "${BASE_DIR}/wgsl-analyzer",
-    "windows": "${BASE_DIR}/wgsl-analyzer.exe"
+    "default": "wgsl-analyzer",
+    "windows": "wgsl-analyzer.exe"
   },
   "expandConfiguration": true,
   "fileTypeMappings": [
