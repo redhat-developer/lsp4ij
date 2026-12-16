@@ -445,7 +445,7 @@ public class InstallerTaskRegistryFileExistsTest {
                     Files.readString(Paths.get("src/main/resources/templates/lsp/camel-lsp-server/installer.json")))
                     .getAsJsonObject();
             String dist = serverDist.toString().replace('\\', '/');
-            json.getAsJsonObject("properties").addProperty("serverDist", dist);
+            InstallerJson.declareProperty(json, "serverDist", dist);
             ServerInstallerDescriptor descriptor = createRegistry().loadInstaller(json.toString());
 
             List<String> commands = new ArrayList<>(List.of(templateCommand("lsp/camel-lsp-server")));
@@ -785,7 +785,7 @@ public class InstallerTaskRegistryFileExistsTest {
                                                                         List<String> dotnetCommand) throws Exception {
         JsonObject json = JsonParser.parseString(Files.readString(
                 Paths.get("src/main/resources/templates/lsp/roslyn-language-server/installer.json"))).getAsJsonObject();
-        json.getAsJsonObject("properties").addProperty("serverDist", serverDist.toString().replace('\\', '/'));
+        InstallerJson.declareProperty(json, "serverDist", serverDist.toString().replace('\\', '/'));
         JsonObject run = json.getAsJsonObject("run").getAsJsonObject("exec");
         for (JsonObject exec : List.of(json.getAsJsonObject("check").getAsJsonObject("exec"), run)) {
             assertEquals("dotnet --list-sdks", exec.get("command").getAsString());
@@ -850,7 +850,7 @@ public class InstallerTaskRegistryFileExistsTest {
         JsonObject json = JsonParser.parseString(
                         Files.readString(Paths.get("src/main/resources/templates/lsp/omnisharp-roslyn/installer.json")))
                 .getAsJsonObject();
-        json.getAsJsonObject("properties").addProperty("serverDist", serverDist.toString().replace('\\', '/'));
+        InstallerJson.declareProperty(json, "serverDist", serverDist.toString().replace('\\', '/'));
         JsonObject run = json.getAsJsonObject("run").getAsJsonObject("exec");
         JsonObject download = run.getAsJsonObject("onSuccess").getAsJsonObject("download");
         download.remove("github");
@@ -889,7 +889,7 @@ public class InstallerTaskRegistryFileExistsTest {
             JsonObject json = JsonParser.parseString(
                     Files.readString(Paths.get("src/main/resources/templates", templatePath, "installer.json")))
                     .getAsJsonObject();
-            json.getAsJsonObject("properties").addProperty("serverDist", serverDist.toString().replace('\\', '/'));
+            InstallerJson.declareProperty(json, "serverDist", serverDist.toString().replace('\\', '/'));
             JsonObject download = json.getAsJsonObject("run").getAsJsonObject("download");
             download.remove("github");
             download.addProperty("url", archive.toUri().toString());
@@ -952,7 +952,7 @@ public class InstallerTaskRegistryFileExistsTest {
             JsonObject json = JsonParser.parseString(
                     Files.readString(Paths.get("src/main/resources/templates", templatePath, "installer.json")))
                     .getAsJsonObject();
-            json.getAsJsonObject("properties").addProperty("serverDist", serverDist.toString().replace('\\', '/'));
+            InstallerJson.declareProperty(json, "serverDist", serverDist.toString().replace('\\', '/'));
             JsonObject run = json.getAsJsonObject("run");
             // An exec of the run before its download checks a tool that the server needs, as node for vscode-js-debug
             JsonObject exec = run.getAsJsonObject("exec");
@@ -1022,7 +1022,7 @@ public class InstallerTaskRegistryFileExistsTest {
             JsonObject json = JsonParser.parseString(
                     Files.readString(Paths.get("src/main/resources/templates", templatePath, "installer.json")))
                     .getAsJsonObject();
-            json.getAsJsonObject("properties").addProperty("serverDist", dist);
+            InstallerJson.declareProperty(json, "serverDist", dist);
             JsonObject download = json.getAsJsonObject("run").getAsJsonObject("download");
             download.remove("github");
             download.addProperty("url", archive.toUri().toString());

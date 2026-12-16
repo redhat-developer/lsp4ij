@@ -1,10 +1,8 @@
 {
   "id": "cpp_ls",
   "name": "cpp_ls",
+  "minLsp4ijVersion": "0.31.1",
   "executeOnStartServer": false,
-  "properties": {
-    "serverDist": "$USER_HOME$/.lsp4ij/lsp/cpp_ls"
-  },
   "check": {
     "fileExists": {
       "name": "Check if cpp_ls is installed",

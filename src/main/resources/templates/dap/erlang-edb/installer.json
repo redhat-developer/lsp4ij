@@ -1,10 +1,8 @@
 {
   "id": "erlang-edb",
   "name": "edb",
+  "minLsp4ijVersion": "0.31.1",
   "executeOnStartServer": false,
-  "properties": {
-    "serverDist": "$USER_HOME$/.lsp4ij/dap/erlang-edb"
-  },
   "check": {
     "fileExists": {
       "name": "Check if edb is installed",

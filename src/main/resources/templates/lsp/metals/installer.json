@@ -1,10 +1,8 @@
 {
   "id": "metals",
   "name": "Scala Language Server (Metals)",
+  "minLsp4ijVersion": "0.31.1",
   "executeOnStartServer": false,
-  "properties": {
-    "workingDir" : "$USER_HOME$/.lsp4ij/lsp/metals"
-  },
   "check": {
     "exec": {
       "name": "Trying current command",
@@ -24,8 +22,8 @@
             "fileExists": {
               "name": "Check if Scala Language Server is installed",
               "file": {
-                "windows": "${workingDir}/metals.bat",
-                "default": "${workingDir}/metals"
+                "windows": "${serverDist}/metals.bat",
+                "default": "${serverDist}/metals"
               }
             }
           },
@@ -38,8 +36,8 @@
                 "fileExists": {
                   "name": "Check if Scala Language Server is installed",
                   "file": {
-                    "windows": "${workingDir}/metals.bat",
-                    "default": "${workingDir}/metals"
+                    "windows": "${serverDist}/metals.bat",
+                    "default": "${serverDist}/metals"
                   }
                 }
               },
@@ -66,15 +64,15 @@
       "onSuccess": {
         "exec": {
           "name": "Install Scala Language Server",
-          "workingDir": "${workingDir}",
+          "workingDir": "${serverDist}",
           "ignoreStderr": true,
           "command": "cs install metals --install-dir .",
           "onSuccess": {
             "configureServer": {
               "name": "Configure Scala Language Server command",
               "command": {
-                "windows": "\"${workingDir}/metals.bat\"",
-                "default": "\"${workingDir}/metals\""
+                "windows": "\"${serverDist}/metals.bat\"",
+                "default": "\"${serverDist}/metals\""
               },
               "update": true
             }
@@ -84,15 +82,15 @@
       "onFail": {
         "exec": {
           "name": "Install Scala Language Server with coursier",
-          "workingDir": "${workingDir}",
+          "workingDir": "${serverDist}",
           "ignoreStderr": true,
           "command": "coursier install metals --install-dir .",
           "onSuccess": {
             "configureServer": {
               "name": "Configure Scala Language Server command",
               "command": {
-                "windows": "\"${workingDir}/metals.bat\"",
-                "default": "\"${workingDir}/metals\""
+                "windows": "\"${serverDist}/metals.bat\"",
+                "default": "\"${serverDist}/metals\""
               },
               "update": true
             }

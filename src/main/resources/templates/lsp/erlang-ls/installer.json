@@ -1,10 +1,8 @@
 {
   "id": "erlang-ls",
   "name": "erlang-ls",
+  "minLsp4ijVersion": "0.31.1",
   "executeOnStartServer": false,
-  "properties": {
-    "serverDist": "$USER_HOME$/.lsp4ij/lsp/erlang-ls"
-  },
   "check": {
     "exec": {
       "name": "Check erlang runtime",

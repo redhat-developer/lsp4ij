@@ -52,14 +52,14 @@ public class MetalsInstallerTest {
     // The command of the template, which the check runs first
     private static final String TEMPLATE_COMMAND = "\"$USER_HOME$/.lsp4ij/lsp/metals/metals\"";
     // The command that the run gives the server
-    private static final String LAUNCHER = "\"${workingDir}/metals\"";
+    private static final String LAUNCHER = "\"${serverDist}/metals\"";
     // The configureServer task is LSP4IJ's own, which gives the command for the OS that the test runs on
-    private static final String HOST_LAUNCHER = SystemInfo.isWindows ? "\"${workingDir}/metals.bat\"" : LAUNCHER;
+    private static final String HOST_LAUNCHER = SystemInfo.isWindows ? "\"${serverDist}/metals.bat\"" : LAUNCHER;
 
     private final List<String> ran = new ArrayList<>();
     private final List<String> messages = new ArrayList<>();
     private final List<String> commands = new ArrayList<>();
-    private Path workingDir;
+    private Path serverDist;
 
     // The fileExists task resolves the macros of its file with an application service
     @BeforeClass
@@ -69,12 +69,12 @@ public class MetalsInstallerTest {
 
     @Before
     public void createTheWorkingDir() throws IOException {
-        workingDir = Files.createTempDirectory("lsp4ij-metals");
+        serverDist = Files.createTempDirectory("lsp4ij-metals");
     }
 
     @After
     public void deleteTheWorkingDir() throws IOException {
-        NioFiles.deleteRecursively(workingDir);
+        NioFiles.deleteRecursively(serverDist);
     }
 
     @Test
@@ -143,8 +143,8 @@ public class MetalsInstallerTest {
      * directory.
      */
     private void installTheLauncher() throws IOException {
-        Files.writeString(workingDir.resolve("metals"), "#!/bin/sh");
-        Files.writeString(workingDir.resolve("metals.bat"), "@echo off");
+        Files.writeString(serverDist.resolve("metals"), "#!/bin/sh");
+        Files.writeString(serverDist.resolve("metals.bat"), "@echo off");
     }
 
     private boolean check(@NotNull String os, @NotNull Set<String> onThePath) throws IOException {
@@ -166,7 +166,7 @@ public class MetalsInstallerTest {
         JsonObject json = JsonParser.parseString(
                 Files.readString(Paths.get("src/main/resources/templates/lsp/metals/installer.json")))
                 .getAsJsonObject();
-        json.getAsJsonObject("properties").addProperty("workingDir", workingDir.toString().replace('\\', '/'));
+        InstallerJson.declareProperty(json, "serverDist", serverDist.toString().replace('\\', '/'));
         var registry = new InstallerTaskRegistry();
         registry.registerFactory("exec", new FakeExecTaskFactory(os, onThePath));
         registry.registerFactory("fileExists", new FileExistsTaskFactory());
@@ -205,8 +205,8 @@ public class MetalsInstallerTest {
 
             @Override
             public void setCommandLine(String commandLine) {
-                // As written, with ${workingDir} put back, so that it doesn't depend on the temp dir
-                commands.add(commandLine.replace(workingDir.toString().replace('\\', '/'), "${workingDir}"));
+                // As written, with ${serverDist} put back, so that it doesn't depend on the temp dir
+                commands.add(commandLine.replace(serverDist.toString().replace('\\', '/'), "${serverDist}"));
             }
         });
         context.putProperty("server.command", context.getCommandLineUpdater().getCommandLine());

@@ -1,6 +1,7 @@
 {
   "id": "sdl-lsp",
   "name": "sdl-lsp",
+  "minLsp4ijVersion": "0.31.1",
   "executeOnStartServer": false,
   "check": {
     "exec": {
@@ -19,7 +20,7 @@
       "name": "Download sdl-lsp",
       "url": "https://github.com/smart-data-lake/sdl-lsp/releases/latest/download/sdl-lsp.jar",
       "output": {
-        "dir": "$USER_HOME$/.lsp4ij/lsp/sdl-lsp",
+        "dir": "${serverDist}",
         "file": {
           "name": "sdl-lsp.jar"
         }

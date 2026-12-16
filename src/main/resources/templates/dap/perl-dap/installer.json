@@ -1,9 +1,7 @@
 {
   "id": "perl-dap",
   "name": "perl-dap",
-  "properties": {
-    "serverDist": "$USER_HOME$/.lsp4ij/dap/perl-dap"
-  },
+  "minLsp4ijVersion": "0.31.1",
   "check": {
     "fileExists": {
       "name": "Check if Perl DAP is installed",

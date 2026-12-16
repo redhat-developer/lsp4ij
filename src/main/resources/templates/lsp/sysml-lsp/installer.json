@@ -1,6 +1,7 @@
 {
   "id": "sysml-lsp",
   "name": "SysML v2 Language Server",
+  "minLsp4ijVersion": "0.31.1",
   "executeOnStartServer": false,
   "check": {
     "exec": {
@@ -45,7 +46,7 @@
         }
       },
       "output": {
-        "dir": "$USER_HOME$/.lsp4ij/lsp/sysml-lsp",
+        "dir": "${serverDist}",
         "file": {
           "name": {
             "windows": "sysml-lsp-windows-amd64.exe",

@@ -13,6 +13,8 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.intellij.util.system.CpuArch;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerTaskFactoryBase;
+import com.redhat.devtools.lsp4ij.installation.definition.InstallerTaskRegistry;
+import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
 import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -153,11 +155,7 @@ public class BundledTemplateCommandsTest {
             } else {
                 // The command which the installer gives the language server or debug adapter once it has installed
                 // it, with the properties of the installer, and the directory where it put it
-                var declared = json.getAsJsonObject("properties");
-                if (declared != null) {
-                    declared.entrySet().forEach(property -> properties.put(property.getKey(),
-                            property.getValue().getAsString()));
-                }
+                properties.putAll(installerProperties(file, json));
                 collectInstallation(json, properties, fileCommands);
                 properties.put("output.file.name", "server");
                 // The file that the check found
@@ -204,7 +202,7 @@ public class BundledTemplateCommandsTest {
             assertNotNull(installer, server);
             for (String os : List.of("windows", "default")) {
                 String command = byOs(template.get("programArgs"), os);
-                String installed = installedCommand(installer, os);
+                String installed = installedCommand("lsp/" + server + "/installer.json", installer, os);
                 if (!command.equals(installed)) {
                     problems.add(server + " (" + os + "): " + command + ", installed: " + installed);
                 }
@@ -261,9 +259,7 @@ public class BundledTemplateCommandsTest {
             var installer = files.get(server + "/installer.json");
             assertNotNull(template, server);
             assertNotNull(installer, server);
-            Map<String, String> properties = new HashMap<>();
-            installer.getAsJsonObject("properties").entrySet()
-                    .forEach(property -> properties.put(property.getKey(), property.getValue().getAsString()));
+            Map<String, String> properties = installerProperties(server + "/installer.json", installer);
             var fileExists = installer.getAsJsonObject("check").getAsJsonObject("fileExists");
             var onSuccess = fileExists.getAsJsonObject("onSuccess");
             if (onSuccess == null || !onSuccess.has("replaceTemplateCommand")) {
@@ -429,12 +425,7 @@ public class BundledTemplateCommandsTest {
             if (!file.endsWith("/installer.json")) {
                 return;
             }
-            Map<String, String> properties = new HashMap<>();
-            var declared = json.getAsJsonObject("properties");
-            if (declared != null) {
-                declared.entrySet().forEach(property -> properties.put(property.getKey(),
-                        property.getValue().getAsString()));
-            }
+            Map<String, String> properties = installerProperties(file, json);
             collectNpmInstalls(json, file, properties, installs, problems);
         });
         assertTrue(installs.size() > 5, "the npm installs of the installers: " + installs);
@@ -510,12 +501,9 @@ public class BundledTemplateCommandsTest {
      * the given OS, {@code windows} or {@code default}, with the directory and the file of the download, or the
      * properties of the installer, as the working directory of an {@code npm install}.
      */
-    private static @NotNull String installedCommand(@NotNull JsonObject installer, @NotNull String os) {
-        Map<String, String> properties = new HashMap<>();
-        var declared = installer.getAsJsonObject("properties");
-        if (declared != null) {
-            declared.entrySet().forEach(property -> properties.put(property.getKey(), property.getValue().getAsString()));
-        }
+    private static @NotNull String installedCommand(@NotNull String installerFile, @NotNull JsonObject installer,
+                                                    @NotNull String os) {
+        Map<String, String> properties = installerProperties(installerFile, installer);
         var run = installer.getAsJsonObject("run");
         var exec = run.getAsJsonObject("exec");
         // An exec of the run before its download checks a tool that the server needs, as the .NET SDK of OmniSharp
@@ -640,6 +628,21 @@ public class BundledTemplateCommandsTest {
         } else if (command.isJsonObject()) {
             command.getAsJsonObject().entrySet().forEach(os -> collectByOs(os.getValue(), commands));
         }
+    }
+
+    /**
+     * Returns the properties of the given bundled installer, as {@code lsp/clangd/installer.json}, as LSP4IJ loads them
+     * for its kind of server: those that it declares, and the default {@code ${serverDist}}, the folder of its id
+     * (#2699).
+     */
+    static @NotNull Map<String, String> installerProperties(@NotNull String file, @NotNull JsonObject installer) {
+        var kind = file.startsWith("dap/")
+                ? ServerInstallerDescriptor.ServerKind.DEBUG_ADAPTER
+                : ServerInstallerDescriptor.ServerKind.LANGUAGE_SERVER;
+        Map<String, String> properties = new HashMap<>();
+        new InstallerTaskRegistry().loadInstaller(installer, kind).getProperties()
+                .forEach((name, value) -> properties.put(name, String.valueOf(value)));
+        return properties;
     }
 
     /**
