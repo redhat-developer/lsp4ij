@@ -16,10 +16,14 @@ import com.intellij.execution.RunManager;
 import com.intellij.execution.RunnerAndConfigurationSettings;
 import com.intellij.execution.impl.SingleConfigurationConfigurable;
 import com.intellij.icons.AllIcons;
+import com.intellij.ide.ui.html.LafCssProviderKt;
 import com.intellij.ide.ui.laf.LookAndFeelThemeAdapter;
 import com.intellij.ide.ui.laf.LookAndFeelThemeAdapterKt;
 import com.intellij.ide.ui.laf.UIThemeLookAndFeelInfoImpl;
 import com.intellij.ide.ui.laf.UiThemeProviderListManager;
+import com.intellij.notification.Notification;
+import com.intellij.notification.Notifications;
+import com.intellij.notification.impl.NotificationsManagerImpl;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.actionSystem.AnActionHolder;
 import com.intellij.openapi.application.PathManager;
@@ -35,22 +39,29 @@ import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.DummyIcon;
 import com.intellij.openapi.util.IconLoader;
 import com.intellij.openapi.util.JDOMUtil;
+import com.intellij.openapi.util.Ref;
 import com.intellij.openapi.util.registry.Registry;
 import com.intellij.openapi.util.text.TextWithMnemonic;
 import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess;
 import com.intellij.openapi.wm.IdeGlassPane;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
+import com.intellij.ui.BalloonImpl;
+import com.intellij.ui.BalloonLayoutConfiguration;
+import com.intellij.ui.BalloonLayoutData;
 import com.intellij.ui.EditorTextField;
 import com.intellij.ui.HyperlinkLabel;
 import com.intellij.ui.IconManager;
 import com.intellij.ui.components.DropDownLink;
 import com.intellij.ui.components.JBTabbedPane;
+import com.intellij.ui.components.labels.LinkLabel;
 import com.intellij.ui.icons.CoreIconManager;
 import com.intellij.util.ui.FormBuilder;
+import com.intellij.util.ui.JBInsets;
 import com.intellij.util.ui.JBUI;
 import com.intellij.util.ui.UIUtil;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
+import com.redhat.devtools.lsp4ij.ServerMessageHandler;
 import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager;
 import com.redhat.devtools.lsp4ij.dap.DebugMode;
 import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
@@ -72,7 +83,11 @@ import com.redhat.devtools.lsp4ij.settings.ServerTrace;
 import com.redhat.devtools.lsp4ij.settings.ui.CommandLineWidget;
 import com.redhat.devtools.lsp4ij.settings.ui.JsonTextField;
 import com.redhat.devtools.lsp4ij.settings.ui.ServerMappingsPanel;
+import kotlin.coroutines.EmptyCoroutineContext;
+import kotlinx.coroutines.BuildersKt;
 import kotlinx.coroutines.CoroutineScope;
+import org.eclipse.lsp4j.MessageParams;
+import org.eclipse.lsp4j.MessageType;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -93,15 +108,19 @@ import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
 import javax.swing.UnsupportedLookAndFeelException;
 import javax.swing.plaf.FontUIResource;
+import javax.swing.text.html.StyleSheet;
 import java.awt.BasicStroke;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Cursor;
+import java.awt.Dimension;
 import java.awt.Font;
+import java.awt.Graphics;
 import java.awt.GraphicsEnvironment;
 import java.awt.Graphics2D;
+import java.awt.Insets;
 import java.awt.Rectangle;
 import java.awt.RenderingHints;
 import java.awt.event.MouseListener;
@@ -128,8 +147,9 @@ import java.util.stream.Stream;
 /**
  * Renders the screenshots of the DAP documentation which show the editor of a DAP run configuration and the Debug
  * Adapter Protocol settings page, with the debug adapters of the templates of LSP4IJ, so that they can be made again
- * whenever these change (docs/dap/DeveloperGuide.md#screenshots-of-the-documentation), and the screenshot of the user
- * guide of LSP4IJ which shows the Language Servers settings page with a language server of a template.
+ * whenever these change (docs/dap/DeveloperGuide.md#screenshots-of-the-documentation), and the screenshots of the user
+ * guide of LSP4IJ which show the Language Servers settings page with a language server of a template, and the
+ * notification of a window/showMessage.
  * <p>
  * With the environment variable {@value #IMAGES_DIRECTORY_VARIABLE} set to the images directory of the DAP
  * documentation, {@code docs/dap/images}, it renders them as the IDE shows them with the New UI and its Dark theme, at
@@ -165,6 +185,12 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
     private static final int MARGIN = 8;
 
     private static final String PROJECT = HOME + "/project";
+    // The message of the window/showMessage of the user guide
+    private static final String SHOW_MESSAGE = "Failed to discover workspace.\nConsider adding the `Cargo.toml` of the "
+            + "workspace to the [`linkedProjects`](https://rust-analyzer.github.io/manual.html#rust-analyzer.linkedProjects)"
+            + " setting.\n\nFailed to load workspaces.";
+    // The key of the style sheet of the IDE in the UI defaults, which the HTML editor kits of the IDE add to theirs
+    private static final String GLOBAL_STYLE_SHEET = "HTMLEditorKit.jbStyleSheet";
 
     static {
         // AllIcons keeps the icons which the icon manager gives as it is first used, as the application of the tests
@@ -376,6 +402,8 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
                 "ada_language_server"));
         shots.add(newLanguageServer("../../images/user-defined-ls/wgsl-analyzer/new_language_server_dialog.png",
                 "wgsl-analyzer"));
+        // The notification of a window/showMessage, with the action of the link of its message under it (#2655)
+        shots.add(notification("../../images/lsp-support/window_showMessage.png"));
         return shots;
     }
 
@@ -463,14 +491,24 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
         return new Shot(path, Kind.NEW_LANGUAGE_SERVER, template, null, "Server");
     }
 
+    /**
+     * Returns a screenshot of the balloon of the notification of the window/showMessage of the user guide, the error of
+     * Rust Analyzer whose message has a link.
+     */
+    private static @NotNull Shot notification(@NotNull String path) {
+        return new Shot(path, Kind.NOTIFICATION, null, null, null);
+    }
+
     // Rendering
 
     /**
      * What a screenshot shows: the editor of a run configuration, the page of a debug adapter in the settings, or the
      * Debug Adapter Protocol or Language Servers settings page, with its list of servers, as the Settings dialog shows
-     * it at the right of its tree, or the New Language Server dialog with a template.
+     * it at the right of its tree, or the New Language Server dialog with a template, or the balloon of a notification.
      */
-    private enum Kind {RUN_CONFIGURATION, DIFFERENCES, SETTINGS, DEBUG_ADAPTERS, LANGUAGE_SERVERS, NEW_LANGUAGE_SERVER}
+    private enum Kind {
+        RUN_CONFIGURATION, DIFFERENCES, SETTINGS, DEBUG_ADAPTERS, LANGUAGE_SERVERS, NEW_LANGUAGE_SERVER, NOTIFICATION
+    }
 
     /**
      * A screenshot: the run configuration or the settings page which it shows, what it crops, and what its rectangles
@@ -604,6 +642,7 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
             case SETTINGS -> showSettings(shot);
             case DEBUG_ADAPTERS, LANGUAGE_SERVERS -> showSettingsList(shot);
             case NEW_LANGUAGE_SERVER -> showNewLanguageServer(shot);
+            case NOTIFICATION -> showNotification();
         };
     }
 
@@ -845,6 +884,54 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
     }
 
     /**
+     * Shows the balloon of the notification which LSP4IJ makes of the window/showMessage of the user guide, expanded,
+     * as the IDE shows it at the width of its balloons, and painted as the balloon paints it in its window, which a
+     * test can't show.
+     */
+    private @NotNull Picture showNotification() throws InterruptedException {
+        // The style sheet which the IDE gives the HTML of its components as it starts, which the application of the
+        // tests has none of: without it, the code of a message, as Cargo.toml, isn't in the font of the editor
+        var styleSheet = new StyleSheet();
+        styleSheet.addRule(LafCssProviderKt.getCssForCurrentLaf());
+        styleSheet.addRule(BuildersKt.runBlocking(EmptyCoroutineContext.INSTANCE,
+                (scope, continuation) -> LafCssProviderKt.getCssForCurrentEditorScheme(continuation)));
+        Object previousStyleSheet = UIManager.getDefaults().get(GLOBAL_STYLE_SHEET);
+        UIManager.getDefaults().put(GLOBAL_STYLE_SHEET, styleSheet);
+        cleanups.push(() -> UIManager.getDefaults().put(GLOBAL_STYLE_SHEET, previousStyleSheet));
+        var notifications = new ArrayList<Notification>();
+        Disposable disposable = Disposer.newDisposable();
+        cleanups.push(() -> Disposer.dispose(disposable));
+        getProject().getMessageBus().connect(disposable).subscribe(Notifications.TOPIC, new Notifications() {
+            @Override
+            public void notify(@NotNull Notification notification) {
+                notifications.add(notification);
+            }
+        });
+        ServerMessageHandler.showMessage("Rust Analyzer", new MessageParams(MessageType.Error, SHOW_MESSAGE),
+                getProject());
+        assertSize(1, notifications);
+        Notification notification = notifications.getFirst();
+        cleanups.push(notification::expire);
+        var layoutData = new BalloonLayoutData();
+        layoutData.project = getProject();
+        // The balloons of a window are laid out again as one of them is expanded, and this one has no window
+        layoutData.doLayout = () -> {};
+        var balloon = (BalloonImpl) NotificationsManagerImpl.createBalloon((JComponent) null, notification, false,
+                false, new Ref<>(layoutData), disposable);
+        // The whole message, as the user guide gives it: the balloon shows two lines of it until it is expanded
+        new Ui(balloon.getContent())
+                .find(LinkLabel.class, link -> link.getIcon() == AllIcons.Ide.Notification.Expand)
+                .doClick();
+        var shape = new BalloonShape(balloon);
+        JPanel root = show(shape, shape.getPreferredSize().width + 2 * MARGIN,
+                shape.getPreferredSize().height + 2 * MARGIN);
+        Ui ui = new Ui(root);
+        // The link of the message is an action under it
+        ui.find(LinkLabel.class, link -> "linkedProjects".equals(link.getText()));
+        return new Picture(root, new Rectangle(0, 0, root.getWidth(), root.getHeight()), List.of(), ui);
+    }
+
+    /**
      * Selects the tab of the given title of the page of a server, and, for its Mappings tab, the file name patterns.
      *
      * @param debugAdapter whether the server is a debug adapter, whose Server tab has a log pattern
@@ -953,6 +1040,39 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
 
         @Override
         public void setCursor(@Nullable Cursor cursor, @NotNull Object requestor) {
+        }
+    }
+
+    /**
+     * A balloon as its window shows it: its content in its shape, with the border and the shadow around it which the
+     * balloon paints, at the width at which the IDE lays out the balloons of notifications.
+     */
+    private static final class BalloonShape extends JComponent {
+
+        private final @NotNull BalloonImpl balloon;
+        private final @NotNull JComponent content;
+
+        private BalloonShape(@NotNull BalloonImpl balloon) {
+            this.balloon = balloon;
+            this.content = balloon.getContent();
+            add(content);
+            Insets shadow = balloon.getShadowBorderInsets();
+            setPreferredSize(new Dimension(BalloonLayoutConfiguration.FixedWidth(),
+                    content.getPreferredSize().height + shadow.top + shadow.bottom));
+        }
+
+        @Override
+        public void doLayout() {
+            Rectangle bounds = new Rectangle(getWidth(), getHeight());
+            JBInsets.removeFrom(bounds, balloon.getShadowBorderInsets());
+            content.setBounds(bounds);
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            var border = Objects.requireNonNull(balloon.getShadowBorderProvider());
+            border.paintShadow(this, g);
+            border.paintBorder(content.getBounds(), (Graphics2D) g);
         }
     }
 

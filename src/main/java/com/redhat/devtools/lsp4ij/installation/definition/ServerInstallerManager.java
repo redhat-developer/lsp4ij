@@ -12,7 +12,6 @@ package com.redhat.devtools.lsp4ij.installation.definition;
 
 import com.intellij.ide.actions.ShowLogAction;
 import com.intellij.notification.Notification;
-import com.intellij.notification.NotificationListener;
 import com.intellij.notification.NotificationType;
 import com.intellij.notification.Notifications;
 import com.intellij.openapi.Disposable;
@@ -27,6 +26,7 @@ import com.intellij.openapi.util.text.StringUtil;
 import com.redhat.devtools.lsp4ij.ServerMessageHandler;
 import com.redhat.devtools.lsp4ij.installation.ConsoleProvider;
 import com.redhat.devtools.lsp4ij.installation.PrintableProgressIndicator;
+import com.redhat.devtools.lsp4ij.internal.NotificationLinks;
 import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
 import kotlinx.coroutines.CoroutineScope;
 import kotlinx.coroutines.CoroutineScopeKt;
@@ -119,14 +119,16 @@ public class ServerInstallerManager extends InstallerTaskRegistry implements Dis
     private static @NotNull Notification getNotification(@NotNull String name,
                                                          @NotNull InstallerContext context,
                                                          boolean hasError) {
-        String message = getMessage(context);
+        var message = NotificationLinks.extract(getMessage(context));
         // A warning of a task, as a download which installed the fixed version of its 'url' (#1961)
         boolean hasWarning = context.getStatus().stream().anyMatch(item -> item.level() == Level.WARNING);
         var notification = new Notification(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID,
                 (hasError ? "Installation of <code>" + name + "</code> failed." : "Installation of <code>" + name + "</code> completed successfully."),
-                message,
+                message.html(),
                 hasError ? NotificationType.ERROR : hasWarning ? NotificationType.WARNING : NotificationType.INFORMATION);
-        notification.setListener(NotificationListener.URL_OPENING_LISTENER);
+        // The links of the messages of the tasks, as the documentation of a key of the installer, are actions, before
+        // those which show what the installation printed (#2655)
+        notification.addActions(message.actions());
         if (hasError) {
             // What the installation printed, and the IDE's log, which has each step, as its command, its exit code and
             // the output of a step which failed (#2296)

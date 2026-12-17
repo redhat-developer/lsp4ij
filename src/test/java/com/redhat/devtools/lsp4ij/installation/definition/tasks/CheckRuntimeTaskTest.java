@@ -27,6 +27,7 @@ import com.redhat.devtools.lsp4ij.installation.definition.InstallerTaskRegistry;
 import com.redhat.devtools.lsp4ij.installation.definition.PrintOutput;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerManager;
+import com.redhat.devtools.lsp4ij.internal.NotificationLinks;
 import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -121,9 +122,20 @@ public class CheckRuntimeTaskTest extends HeavyPlatformTestCase {
         assertFalse("no second notification says that the installation failed", context.isShowNotification());
         PlatformTestUtil.waitWithEventsDispatching("a notification shows the message",
                 () -> notifications.stream().anyMatch(n -> "Java doesn&#39;t run".equals(n.getTitle())), BOUND_SECONDS);
-        String content = notifications.stream().filter(n -> "Java doesn&#39;t run".equals(n.getTitle()))
-                .findFirst().orElseThrow().getContent();
+        var notification = notifications.stream().filter(n -> "Java doesn&#39;t run".equals(n.getTitle()))
+                .findFirst().orElseThrow();
+        String content = notification.getContent();
         assertTrue(content, content.contains("where the installer runs it"));
+        // The links of the message are actions, labelled with their text, which stays in the message (#2655)
+        assertFalse(content, content.contains("<a "));
+        assertTrue(content, content.contains("needs Java. Install it"));
+        assertTrue(content, content.contains("With a version manager such as mise or asdf, whose"));
+        assertEquals(List.of("Java -> https://adoptium.net/", "mise -> https://mise.jdx.dev/",
+                        "asdf -> https://asdf-vm.com/"),
+                notification.getActions().stream()
+                        .map(action -> action.getTemplateText() + " -> "
+                                + assertInstanceOf(action, NotificationLinks.LinkAction.class).getUrl())
+                        .toList());
     }
 
     public void testTheOnFailOfTheTaskSaysWhyInsteadOfIt() {

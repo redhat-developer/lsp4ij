@@ -838,7 +838,10 @@ trigger characters are typed.
 
 ### Show Message
 
-[window/showMessage](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#window_showMessage) supports Markdown messages and clickable links.
+[window/showMessage](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#window_showMessage) supports Markdown messages and their links.
+Since LSP4IJ 0.31.1, each link of a message is an action under the notification, labelled with the text of the link,
+which stays in the message: a web page opens in the browser, a mail address in the mail application, and a local file
+in the application of the system. A link of another kind, as a `command:` URI, stays text.
 
 Here is an example with [Rust Analyzer](https://rust-analyzer.github.io/) reporting an error:
 
@@ -848,7 +851,7 @@ Here is an example with [Rust Analyzer](https://rust-analyzer.github.io/) report
   "message": "Failed to discover workspace.\nConsider adding the `Cargo.toml` of the workspace to the [`linkedProjects`](https://rust-analyzer.github.io/manual.html#rust-analyzer.linkedProjects) setting.\n\nFailed to load workspaces."
 }
 ```
-is rendered as a `Balloon` notification: 
+is rendered as a `Balloon` notification, whose `linkedProjects` action opens the page of the setting:
 
 ![window/showMessage](./images/lsp-support/window_showMessage.png)
 

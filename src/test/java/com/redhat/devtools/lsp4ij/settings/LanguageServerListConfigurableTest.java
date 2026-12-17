@@ -82,6 +82,8 @@ import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerTask;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerManager;
 import com.redhat.devtools.lsp4ij.installation.definition.tasks.ShowMessageTask;
+import com.redhat.devtools.lsp4ij.internal.NotificationLinks;
+import com.redhat.devtools.lsp4ij.internal.RecordingBrowserLauncher;
 import com.redhat.devtools.lsp4ij.launching.UserDefinedInputSettings;
 import com.redhat.devtools.lsp4ij.launching.UserDefinedLanguageServerSettings;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateManager;
@@ -2505,6 +2507,48 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
                 10);
     }
 
+    /**
+     * The links of a message are actions of its notification (#2655), which wait for no answer, as the link of its text
+     * didn't: an information whose only actions are links fades as it did, and one with another action stays.
+     */
+    public void testASettingsBalloonWhoseOnlyActionsAreLinksFades() {
+        JButton showingAnchor = new JButton("Showing Anchor") {
+            @Override
+            public boolean isShowing() {
+                return true;
+            }
+        };
+        showingAnchor.setSize(100, 24);
+        JRootPane rootPane = new JRootPane();
+        rootPane.getContentPane().add(showingAnchor);
+        AnAction dummyAction = actionByText(toolbarActions, "action.lsp.console.explorer.reinstall.server.text");
+        DataContext context = SimpleDataContext.getSimpleContext(PlatformDataKeys.CONTEXT_COMPONENT, showingAnchor);
+        var event = TestActionEvent.createTestEvent(dummyAction, context);
+
+        Notification withLinks = new Notification(LSPNotificationConstants.LSP4IJ_GENERAL_NOTIFICATIONS_ID,
+                "Installed", "See the docs.", NotificationType.INFORMATION);
+        withLinks.addAction(new NotificationLinks.LinkAction("the docs", "https://example.com/docs"));
+        configurable.showSettingsFeedback(event, withLinks);
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+
+        assertNotNull(configurable.getLastFeedbackBalloon());
+        assertEquals(7000L, configurable.getLastFeedbackFadeoutTime());
+        configurable.getLastFeedbackBalloon().hide();
+
+        Notification withAnAction = new Notification(LSPNotificationConstants.LSP4IJ_GENERAL_NOTIFICATIONS_ID,
+                "Installed", "See the docs.", NotificationType.INFORMATION);
+        withAnAction.addAction(new NotificationLinks.LinkAction("the docs", "https://example.com/docs"));
+        withAnAction.addAction(NotificationAction.createSimple("Restart", () -> {}));
+        configurable.showSettingsFeedback(event, withAnAction);
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+
+        assertNotNull(configurable.getLastFeedbackBalloon());
+        assertEquals(0L, configurable.getLastFeedbackFadeoutTime());
+        configurable.getLastFeedbackBalloon().hide();
+        withLinks.expire();
+        withAnAction.expire();
+    }
+
     public void testSettingsFeedbackConcurrentExpiryBeforeAndDuringRegistration() throws Exception {
         JButton showingAnchor = new JButton("Concurrent Anchor") {
             @Override
@@ -2732,6 +2776,7 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
     }
 
     public void testModalSettingsFeedbackPreservesActionsHtmlEscapingFadeoutAndFallbacks() throws Exception {
+        var browser = RecordingBrowserLauncher.install(getTestRootDisposable());
         // D6: HTML escaping preserves trusted tags & escapes untrusted / plain-text characters
         Notification htmlCheck = new Notification(LSPNotificationConstants.LSP4IJ_GENERAL_NOTIFICATIONS_ID,
                 "Install <server> & \"tools\"",
@@ -2847,16 +2892,33 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
             List<ActionLink> links = UIUtil.findComponentsOfType(panel, ActionLink.class);
             assertTrue("Balloon must preserve notification ActionLink(s)",
                     links.stream().anyMatch(link -> "Fix Now".equals(link.getText())));
+            // The link of the message is an action after the one of the installer, and text in the message (#2655)
+            assertEquals(List.of("Fix Now", "help"), links.stream().map(ActionLink::getText).toList());
             JEditorPane pane = UIUtil.findComponentOfType(panel, JEditorPane.class);
             assertNotNull(pane);
             assertTrue(pane.getText().contains("&lt;missing&gt;"));
+            assertFalse(pane.getText(), pane.getText().contains("<a "));
 
-            // Clicking the action link must invoke the notification action exactly once so showMessage finishes cleanly,
-            // while retaining the bus notification in notification history
             ActionLink fixLink = links.stream()
                     .filter(link -> "Fix Now".equals(link.getText()))
                     .findFirst()
                     .orElseThrow();
+            // Opening the link of the message is no choice (#2655): the balloon stays, with the action of the installer
+            ActionLink helpLink = links.stream()
+                    .filter(link -> "help".equals(link.getText()))
+                    .findFirst()
+                    .orElseThrow();
+            helpLink.doClick();
+            PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+            assertEquals(List.of("https://example.com"), browser.getUrls());
+            assertFalse("Opening a link must not close the balloon", balloon.isDisposed());
+            assertTrue("Opening a link must leave the action of the installer enabled", fixLink.isEnabled());
+            assertTrue(helpLink.isEnabled());
+            assertFalse("Opening a link must not close the notification", shownNotification.isExpired());
+            assertEquals(0, fixTaskRunCount.get());
+
+            // Clicking the action link must invoke the notification action exactly once so showMessage finishes cleanly,
+            // while retaining the bus notification in notification history
             fixLink.doClick();
             fixLink.doClick();
             assertFalse("ActionLink must be disabled after click to prevent duplicate invocation", fixLink.isEnabled());

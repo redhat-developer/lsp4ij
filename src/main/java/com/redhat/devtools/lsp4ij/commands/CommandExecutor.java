@@ -19,7 +19,6 @@ import com.google.gson.JsonPrimitive;
 import com.intellij.icons.AllIcons;
 import com.intellij.ide.DataManager;
 import com.intellij.notification.Notification;
-import com.intellij.notification.NotificationListener;
 import com.intellij.notification.NotificationType;
 import com.intellij.notification.Notifications;
 import com.intellij.openapi.actionSystem.*;
@@ -36,6 +35,7 @@ import com.intellij.psi.PsiFile;
 import com.redhat.devtools.lsp4ij.*;
 import com.redhat.devtools.lsp4ij.client.features.FileUriSupport;
 import com.redhat.devtools.lsp4ij.features.documentation.MarkdownConverter;
+import com.redhat.devtools.lsp4ij.internal.NotificationLinks;
 import org.eclipse.lsp4j.*;
 import org.eclipse.lsp4j.services.LanguageServer;
 import org.jetbrains.annotations.NotNull;
@@ -63,6 +63,9 @@ public class CommandExecutor {
     public static final DataKey<LSPCommand> LSP_COMMAND = DataKey.create("com.redhat.devtools.lsp4ij.command");
 
     public static final DataKey<LanguageServerItem> LSP_COMMAND_LANGUAGE_SERVER = DataKey.create("com.redhat.devtools.lsp4ij.command.server");
+
+    // The section of the developer guide which says how a plugin contributes the command of a language server
+    private static final String LSP_COMMANDS_URL = "https://github.com/redhat-developer/lsp4ij/blob/main/docs/DeveloperGuide.md#lsp-commands";
 
     /**
      * The command response.
@@ -138,12 +141,15 @@ public class CommandExecutor {
                     MarkdownConverter.getInstance(project).toHtml(LanguageServerBundle.message("lsp.command.error.with.ls.content", commandId, preferredLanguageServer.getServerDefinition().getDisplayName())) :
                     MarkdownConverter.getInstance(project).toHtml(LanguageServerBundle.message("lsp.command.error.without.ls.content", commandId));
 
+            // The guide which says how to contribute a command is an action (#2655). A translation which still links
+            // to it in its text keeps the text of its link, without the link, which nothing would open
             Notification notification = new Notification(LSPNotificationConstants.LSP4IJ_GENERAL_NOTIFICATIONS_ID,
                     LanguageServerBundle.message("lsp.command.error.title", commandId),
-                    content,
+                    NotificationLinks.extract(content).html(),
                     NotificationType.ERROR);
             notification.setIcon(AllIcons.General.Error);
-            notification.setListener(NotificationListener.URL_OPENING_LISTENER);
+            notification.addAction(new NotificationLinks.LinkAction(
+                    LanguageServerBundle.message("lsp.command.error.contribute.action"), LSP_COMMANDS_URL));
             Notifications.Bus.notify(notification, context.getProject());
         }
         return LSPCommandResponse.NOT_FOUND;

@@ -317,7 +317,9 @@ server shows this one when `go` isn't installed:
 ```
 
 * `name`: the title of the notification, `Error` by default.
-* `content`: the message, in HTML: a string, or an array of strings, each a paragraph. A link opens in the browser.
+* `content`: the message, in HTML: a string, or an array of strings, each a paragraph. Since LSP4IJ 0.31.1, each link is
+  an action under the notification, after the `actions`, labelled with the text of the link, which stays in the
+  message, and opens it in the browser; the example above has an action *Install Go*.
 * `actions` (optional): an array of tasks, each an action of the notification, named by its `name`.
 
 Without `actions`, the task shows the message as an error and fails, and the installation shows no notification of
@@ -470,7 +472,7 @@ Since LSP4IJ 0.30.3, the `checkRuntime` task checks that a runtime which the ser
 | Key               | Value                                                                                                                                                                              | Default                                                                          |
 |-------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------|
 | `runtime`         | the name of the runtime, in the message                                                                                                                                            | the program of the command                                                       |
-| `url`             | the page which says how to install the runtime, which the message links to                                                                                                         | none                                                                             |
+| `url`             | the page which says how to install the runtime, which an action of the message, labelled with the name of the runtime, opens                                                       | none                                                                             |
 | `program`         | the name of the program of the runtime, as `"java"`, or an array of its names, as `["node", "nodejs"]`. The command takes `${runtime.program}`: the program of the server's command when it is one of them, as `/opt/node/bin/node` or `/usr/bin/nodejs`, so that the check runs the one which the server runs, and otherwise the first of them which the PATH of the server finds, as for an npm script which starts with `#!/usr/bin/env node`, or the first name if it finds none | none |
 | `command`         | the command which runs the runtime, as for an [exec](#task-exec): a string, an array, or either for each OS. `${server.command.program}` runs the program of the server's command. A command which is empty for the OS, or which has a property of LSP4IJ that the check doesn't have, as `${runtime.program}` without a `program`, is an error of the installer, which the message says | none                                                                             |
 | `workingDir`      | the directory where the command runs                                                                                                                                               | in a `start`, the directory where the server starts, and otherwise the project's |

@@ -63,6 +63,7 @@ import com.redhat.devtools.lsp4ij.console.explorer.actions.ExportServerAction;
 import com.redhat.devtools.lsp4ij.console.explorer.actions.InstallServerAction;
 import com.redhat.devtools.lsp4ij.console.explorer.actions.ReinstallServerAction;
 import com.redhat.devtools.lsp4ij.installation.definition.tasks.ShowMessageTask;
+import com.redhat.devtools.lsp4ij.internal.NotificationLinks;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate;
 import com.redhat.devtools.lsp4ij.launching.ui.NewLanguageServerDialog;
@@ -567,7 +568,10 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
                     case WARNING -> MessageType.WARNING;
                     default -> MessageType.INFO;
                 };
-                boolean hasActions = !notification.getActions().isEmpty();
+                // A link of the message (#2655) waits for no answer, as the link of its text didn't, so a balloon whose
+                // only actions are links fades, as it did before.
+                boolean hasActions = notification.getActions().stream()
+                        .anyMatch(action -> !(action instanceof NotificationLinks.LinkAction));
                 boolean isWaitingPrompt = ShowMessageTask.isWaitingInstallerPrompt(notification);
                 Balloon[] balloonRef = new Balloon[1];
                 AtomicBoolean actionHandled = new AtomicBoolean();
@@ -684,12 +688,17 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
                 if (StringUtils.isBlank(actionText)) {
                     continue;
                 }
+                // A link of the message opens as the link of its text did (#2655): it doesn't answer the notification,
+                // whose balloon stays with the actions which do, as those of an installer which waits for a choice
+                boolean answers = !(action instanceof NotificationLinks.LinkAction);
                 ActionLink link = new ActionLink(actionText, actionEvent -> {
-                    if (notification.isExpired() || !actionHandled.compareAndSet(false, true)) {
+                    if (notification.isExpired() || (answers && !actionHandled.compareAndSet(false, true))) {
                         return;
                     }
-                    for (Component child : actionsPanel.getComponents()) {
-                        child.setEnabled(false);
+                    if (answers) {
+                        for (Component child : actionsPanel.getComponents()) {
+                            child.setEnabled(false);
+                        }
                     }
                     try {
                         DataContext actionContext = SimpleDataContext.builder()
@@ -704,7 +713,7 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
                         ActionUtil.performAction(action, event);
                     } finally {
                         Balloon balloon = balloonRef[0];
-                        if (balloon != null && !balloon.isDisposed()) {
+                        if (answers && balloon != null && !balloon.isDisposed()) {
                             balloon.hide(true);
                         }
                     }

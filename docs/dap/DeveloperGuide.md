@@ -810,7 +810,9 @@ templates, so that they can be made again whenever the UI changes. These are the
   `config-01-dap-parameters.png`;
 - in `docs/images`, for the user guide of LSP4IJ: `LanguageServerPreferences.png` and
   `LanguageServerPreferencesMappings.png`, the `Language Servers` page, with its toolbar, and the `Server` and the
-  `Mappings` tab of a language server of a template.
+  `Mappings` tab of a language server of a template, and `lsp-support/window_showMessage.png`, the balloon of the
+  notification of a `window/showMessage`, expanded, with the border and the shadow which the balloon paints around it,
+  as a test can't show the window of a balloon.
 
 The others are made by hand, and must be made again by hand when what they show changes: the `New Debug Adapter Server`
 dialog (`*/select_template.png`), the types of run configurations (`DAP_config_type.png`), the other steps of the
