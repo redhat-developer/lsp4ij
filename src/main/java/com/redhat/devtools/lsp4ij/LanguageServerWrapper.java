@@ -129,6 +129,14 @@ public class LanguageServerWrapper implements Disposable {
     @ApiStatus.Internal
     public static final int MAX_PENDING_TRACES = 1_000;
 
+    /**
+     * The most lines of the Log tab that wait for the LSP console to show them, as before the node of the process of
+     * the language server exists (#2725). Lines wait only until the next dispatch of the EDT once the node exists, so
+     * the cap matters for a language server whose node never comes.
+     */
+    @ApiStatus.Internal
+    public static final int MAX_PENDING_LOGS = 10_000;
+
     private static final @NotNull TextDocumentSyncOptions DEFAULT_SYNC_OPTIONS;
 
     static {
@@ -272,6 +280,11 @@ public class LanguageServerWrapper implements Disposable {
     // Held to remove a trace and read it, so that the traces are read in their order
     private final Object traceLock = new Object();
     private @Nullable Alarm traceFlushAlarm;
+    // The lines of its Log tab which the LSP console hasn't shown yet, as the lines of its standard error before the
+    // console has the node of its process (#2725), oldest first
+    private final ConcurrentLinkedQueue<LSPLogMessage> pendingLogs = new ConcurrentLinkedQueue<>();
+    // The size of pendingLogs, which ConcurrentLinkedQueue.size() counts one by one
+    private final AtomicInteger pendingLogCount = new AtomicInteger();
     private volatile @Nullable InitializingContext currentInitializingContext;
     // Where the connection of a document runs once its start attempt is initialized: the executor that
     // thenComposeAsync uses by default, which a test can replace to run the connection when it chooses
@@ -3703,6 +3716,37 @@ public class LanguageServerWrapper implements Disposable {
     }
 
     /**
+     * Keeps the given line of the Log tab until the LSP console shows it, which can be later, as when the Language
+     * Servers window opens after the language server wrote it, or loads the node of its process after it (#2725). If more
+     * than {@link #MAX_PENDING_LOGS} lines wait, the oldest goes.
+     *
+     * @param params the line, with its type.
+     * @param error  true if the tab "Errors" shows the line too.
+     */
+    @ApiStatus.Internal
+    public void addPendingLog(@NotNull MessageParams params, boolean error) {
+        pendingLogs.add(new LSPLogMessage(params, error));
+        if (pendingLogCount.incrementAndGet() > MAX_PENDING_LOGS) {
+            pollPendingLog();
+        }
+    }
+
+    /**
+     * Removes the oldest line of the Log tab that the LSP console hasn't shown yet, and returns it, or null if there is
+     * none.
+     *
+     * @return the oldest line that the LSP console hasn't shown yet, or null.
+     */
+    @ApiStatus.Internal
+    public @Nullable LSPLogMessage pollPendingLog() {
+        var log = pendingLogs.poll();
+        if (log != null) {
+            pendingLogCount.decrementAndGet();
+        }
+        return log;
+    }
+
+    /**
      * Returns true if some LSP traces wait for the LSP console to show them and false otherwise.
      *
      * @return true if some LSP traces wait for the LSP console to show them and false otherwise.
@@ -4286,6 +4330,16 @@ public class LanguageServerWrapper implements Disposable {
      */
     @ApiStatus.Internal
     public record LSPTraceMessage(@NotNull String text, boolean error) {
+    }
+
+    /**
+     * A line of the Log tab of the LSP console, which waits for the console to show it.
+     *
+     * @param params the line, with its type.
+     * @param error  true if the tab "Errors" shows the line too.
+     */
+    @ApiStatus.Internal
+    public record LSPLogMessage(@NotNull MessageParams params, boolean error) {
     }
 
     private class InitializingContext {
