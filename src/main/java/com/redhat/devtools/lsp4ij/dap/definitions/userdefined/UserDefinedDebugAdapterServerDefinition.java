@@ -109,6 +109,11 @@ public class UserDefinedDebugAdapterServerDefinition extends DebugAdapterServerD
     // from the run configuration of one project, only for a file which no other debug adapter matches (#2610)
     private boolean createdByMigration;
 
+    // Set by the migration for one which it made from the own values of a run configuration without a debug adapter, as
+    // a plugin creates one with a command for one run (#2731): Debug from a file doesn't choose it at all, as no debug
+    // adapter debugged the files of its mappings before
+    private boolean createdFromRunConfigurationWithoutDebugAdapter;
+
     /**
      * Creates a user-defined debug adapter server definition.
      *
@@ -565,8 +570,9 @@ public class UserDefinedDebugAdapterServerDefinition extends DebugAdapterServerD
     /**
      * Returns true if the migration of the DAP run configurations of an earlier LSP4IJ created this debug adapter
      * (#2556). Debug from a file, which chooses the debug adapter of a file without a run configuration which names
-     * one, chooses it only for a file which no other debug adapter matches (#2610). A run configuration which refers
-     * to it by its id uses it as any other.
+     * one, chooses it only for a file which no other debug adapter matches (#2610), and not at all if the migration made
+     * it from a run configuration without a debug adapter ({@link #isCreatedFromRunConfigurationWithoutDebugAdapter()}).
+     * A run configuration which refers to it by its id uses it as any other.
      *
      * @return true if the migration of the DAP run configurations created this debug adapter.
      */
@@ -578,6 +584,27 @@ public class UserDefinedDebugAdapterServerDefinition extends DebugAdapterServerD
     @ApiStatus.Internal
     public void setCreatedByMigration(boolean createdByMigration) {
         this.createdByMigration = createdByMigration;
+    }
+
+    /**
+     * Returns true if the migration of the DAP run configurations of an earlier LSP4IJ created this debug adapter from
+     * the own values of a run configuration without a debug adapter, or whose debug adapter was removed, rather than
+     * as a copy of a debug adapter (#2731). Debug from a file doesn't choose it, nor do the breakpoints of a file
+     * which no run configuration of the project debugs: the command of such a run configuration may be one for its
+     * own run, as a plugin sets it, and no debug adapter debugged the files of its mappings before LSP4IJ 0.31.0. A
+     * run configuration which refers to it by its id uses it as any other.
+     *
+     * @return true if the migration created this debug adapter from a run configuration without a debug adapter.
+     */
+    @ApiStatus.Internal
+    public boolean isCreatedFromRunConfigurationWithoutDebugAdapter() {
+        return createdFromRunConfigurationWithoutDebugAdapter;
+    }
+
+    @ApiStatus.Internal
+    public void setCreatedFromRunConfigurationWithoutDebugAdapter(
+            boolean createdFromRunConfigurationWithoutDebugAdapter) {
+        this.createdFromRunConfigurationWithoutDebugAdapter = createdFromRunConfigurationWithoutDebugAdapter;
     }
 
 }

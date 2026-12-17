@@ -594,7 +594,80 @@ configurations, as a preset of its own, or a subclass of `DAPRunConfiguration`:
   [Run configurations of an earlier LSP4IJ](./UserGuide.md#run-configurations-of-an-earlier-lsp4ij)) converts only
   those of LSP4IJ's own type whose class is `DAPRunConfiguration` itself: the configurations of a plugin's own type, and
   the subclasses of `DAPRunConfiguration`, are left as they are, and so are the values which a preset sets over a DAP
-  server of a plugin.
+  server of a plugin, and temporary configurations.
+
+## A configuration with a command for each run
+
+Some DAP servers take what they debug, as the working directory and the test to run, on their command line rather than
+in the DAP parameters, so that no one DAP server of the settings fits every run. A plugin can then create a generic
+DAP Run/Debug configuration without a DAP server, with a command of its own for each run, as a temporary one for a
+test which the user debugs from a line marker:
+
+```java
+RunManager runManager = RunManager.getInstance(project);
+RunnerAndConfigurationSettings settings = runManager.createConfiguration(
+        "Debug " + testName,
+        DAPConfigurationType.getInstance().getConfigurationFactories()[0]);
+DAPRunConfiguration configuration = (DAPRunConfiguration) settings.getConfiguration();
+
+// No DAP server: the run starts the configuration's own command
+configuration.setServerId(null);
+configuration.setCommand(commandLine);               // this run's working directory and target
+configuration.setWorkingDirectory(workingDirectory);
+// The files whose breakpoints a debug session sends to the DAP server
+configuration.setServerMappings(List.of(
+        ServerMappingSettings.createFileTypeMappingSettings(myTestFileType.getName(), null)));
+// The debug mode first, then the DAP parameters of that mode
+configuration.setDebugMode(DebugMode.LAUNCH);
+configuration.setDapParameters("""
+        {"request": "launch"}
+        """);
+
+settings.setTemporary(true);
+runManager.setTemporaryConfiguration(settings);
+ProgramRunnerUtil.executeConfiguration(settings, DefaultDebugExecutor.getDebugExecutorInstance());
+```
+
+A blank `serverId`, or `none`, which an earlier editor stored, means no DAP server. The run then starts the
+configuration's own command, with `DefaultDebugAdapterDescriptor`. A configuration which LSP4IJ 0.31.0 or later
+creates is never converted, and neither is a temporary one (see
+[Run configurations of an earlier LSP4IJ](./UserGuide.md#run-configurations-of-an-earlier-lsp4ij)). Without a DAP
+server, the exception breakpoints which the user chooses in a debug session belong to the configuration, so that each
+new temporary one starts from the default ones.
+
+Your plugin can also register its DAP server with the `debugAdapterServer` extension point, without a command, and
+give each configuration its id with `setServerId("my-test-debugger")`, and its command for the run with `setCommand`,
+which overrides the DAP server's. Its factory then decides which files the DAP server debugs, without mappings in each
+configuration, and what `Debug` from a file does for them: `prepareConfiguration` returning `false` creates no
+configuration, so that your line markers create them. The exception breakpoints are those of the DAP server, for all
+its runs, and the conversion never changes a configuration of a DAP server of a plugin.
+
+```xml
+<extensions defaultExtensionNs="com.redhat.devtools.lsp4ij">
+    <debugAdapterServer id="my-test-debugger"
+                        name="My Test Debugger"
+                        factoryClass="my.plugin.MyTestDebugAdapterFactory"/>
+</extensions>
+```
+
+```java
+public class MyTestDebugAdapterFactory extends DebugAdapterDescriptorFactory {
+
+    @Override
+    public boolean isDebuggableFile(@NotNull VirtualFile file, @NotNull Project project) {
+        // Where breakpoints can be put, and which ones a debug session sends
+        return file.getFileType() == MyTestFileType.INSTANCE;
+    }
+
+    @Override
+    public boolean prepareConfiguration(@NotNull RunConfiguration configuration,
+                                        @NotNull VirtualFile file,
+                                        @NotNull Project project) {
+        // The line markers of the plugin create the configurations, not Debug from a file
+        return false;
+    }
+}
+```
 
 ## Executors
 

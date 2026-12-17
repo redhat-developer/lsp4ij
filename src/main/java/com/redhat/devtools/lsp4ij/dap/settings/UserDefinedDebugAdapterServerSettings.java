@@ -25,6 +25,7 @@ import com.intellij.util.xmlb.annotations.XCollection;
 import com.redhat.devtools.lsp4ij.dap.LaunchConfiguration;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplateBase;
+import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import org.eclipse.lsp4j.debug.ExceptionBreakpointsFilter;
 import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
@@ -79,6 +80,9 @@ public class UserDefinedDebugAdapterServerSettings implements PersistentStateCom
                 // LSP4IJ talk to it, and is stored with that transport at the next save (#2563)
                 settings.setTransport(settings.getTransport());
             }
+            // One which the migration of LSP4IJ 0.31.0 created, and stored without saying from what, is told, and is
+            // stored with it at the next save (#2731)
+            settings.tellCreatedFromRunConfigurationWithoutDebugAdapter();
         });
         myState = state;
     }
@@ -203,6 +207,11 @@ public class UserDefinedDebugAdapterServerSettings implements PersistentStateCom
 
         private String templateId;
         private boolean createdByMigration;
+
+        // Whether the migration made the debug adapter from the own values of a run configuration without a debug
+        // adapter (#2731), for one which it created. Null for another one, and for one which LSP4IJ 0.31.0 created and
+        // stored without it, which is told as the settings load
+        private @Nullable Boolean createdFromRunConfigurationWithoutDebugAdapter;
 
         // The values of the template which the debug adapter was created from, and its version, for a later update
         // from the template (#2604). Null for a debug adapter created without a template, or before LSP4IJ 0.31.0
@@ -420,6 +429,39 @@ public class UserDefinedDebugAdapterServerSettings implements PersistentStateCom
         @ApiStatus.Internal
         public void setCreatedByMigration(boolean createdByMigration) {
             this.createdByMigration = createdByMigration;
+        }
+
+        /**
+         * Returns whether the migration of the DAP run configurations of an earlier LSP4IJ made this debug adapter from
+         * the own values of a run configuration without a debug adapter, rather than as a copy of a debug adapter
+         * (#2731): Debug from a file then doesn't choose it.
+         *
+         * @return true or false for a debug adapter which the migration created, and null for another one, or for one
+         * which LSP4IJ 0.31.0 stored without it, until the settings load ({@link #loadState}).
+         */
+        @ApiStatus.Internal
+        public @Nullable Boolean getCreatedFromRunConfigurationWithoutDebugAdapter() {
+            return createdFromRunConfigurationWithoutDebugAdapter;
+        }
+
+        @ApiStatus.Internal
+        public void setCreatedFromRunConfigurationWithoutDebugAdapter(
+                @Nullable Boolean createdFromRunConfigurationWithoutDebugAdapter) {
+            this.createdFromRunConfigurationWithoutDebugAdapter = createdFromRunConfigurationWithoutDebugAdapter;
+        }
+
+        /**
+         * Tells, for a debug adapter which the migration of LSP4IJ 0.31.0 created, and stored without saying from what,
+         * whether it made it from a run configuration without a debug adapter: it gave such a debug adapter no
+         * installer, and a copy the installer of the debug adapter which it copied. A copy of a debug adapter without an
+         * installer is taken for one made from a run configuration too: Debug from a file then chooses the debug
+         * adapter which it copied, whose mappings it has, and for the other files of its mappings none, as before
+         * LSP4IJ 0.31.0.
+         */
+        void tellCreatedFromRunConfigurationWithoutDebugAdapter() {
+            if (createdByMigration && createdFromRunConfigurationWithoutDebugAdapter == null) {
+                createdFromRunConfigurationWithoutDebugAdapter = StringUtils.isBlank(installerConfiguration);
+            }
         }
 
         /**

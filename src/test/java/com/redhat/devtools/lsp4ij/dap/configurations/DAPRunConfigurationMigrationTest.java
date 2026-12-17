@@ -16,7 +16,9 @@ import com.intellij.execution.configuration.EnvironmentVariablesData;
 import com.intellij.execution.configurations.ConfigurationFactory;
 import com.intellij.execution.configurations.ConfigurationTypeBase;
 import com.intellij.execution.configurations.RunConfiguration;
+import com.intellij.execution.executors.DefaultDebugExecutor;
 import com.intellij.execution.impl.RunManagerImpl;
+import com.intellij.execution.runners.ExecutionEnvironmentBuilder;
 import com.intellij.icons.AllIcons;
 import com.intellij.ide.nls.NlsMessages;
 import com.intellij.notification.Notification;
@@ -47,6 +49,7 @@ import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfigurationOptions.
 import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptorFactory;
+import com.redhat.devtools.lsp4ij.dap.descriptors.DefaultDebugAdapterDescriptor;
 import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplateManager;
 import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSettings;
 import com.redhat.devtools.lsp4ij.server.definition.ServerMapping;
@@ -201,6 +204,12 @@ public class DAPRunConfigurationMigrationTest extends BasePlatformTestCase {
 
         var copy = assertOneCreated(created, SERVER_NAME + " (index.js) (2)", "index.js");
         assertEquals(copy.getId(), configuration.getServerId());
+        // Which Debug from a file chooses for a file which no other debug adapter matches (#2610), and the settings say
+        // so, which tell a debug adapter which LSP4IJ 0.31.0 stored without it otherwise (#2731)
+        assertTrue(copy.isCreatedByMigration());
+        assertFalse(copy.isCreatedFromRunConfigurationWithoutDebugAdapter());
+        assertEquals(Boolean.FALSE, UserDefinedDebugAdapterServerSettings.getInstance().getSettings(copy.getId())
+                .getCreatedFromRunConfigurationWithoutDebugAdapter());
         assertEquals(EnumSet.noneOf(DebugAdapterField.class), configuration.getOwnDebugAdapterFields());
         // The debug configuration of its debug mode only (#2559)
         assertEquals(Set.of("referenceFormat", "serverId", "lastKnownServerName", "file", "launchConfigurationId"),
@@ -310,10 +319,13 @@ public class DAPRunConfigurationMigrationTest extends BasePlatformTestCase {
 
         var debugAdapter = assertOneCreated(created, SERVER_NAME + " (2)", "main.txt");
         assertEquals(debugAdapter.getId(), configuration.getServerId());
-        // Which Debug from a file chooses only for a file which no other debug adapter matches (#2610)
+        // Which Debug from a file doesn't choose, as its command may be one for this run configuration only (#2731)
         assertTrue(debugAdapter.isCreatedByMigration());
         assertTrue(UserDefinedDebugAdapterServerSettings.getInstance().getSettings(debugAdapter.getId())
                 .isCreatedByMigration());
+        assertTrue(debugAdapter.isCreatedFromRunConfigurationWithoutDebugAdapter());
+        assertEquals(Boolean.TRUE, UserDefinedDebugAdapterServerSettings.getInstance()
+                .getSettings(debugAdapter.getId()).getCreatedFromRunConfigurationWithoutDebugAdapter());
         assertEquals(COMMAND, debugAdapter.getCommandLine());
         assertEquals(URL, debugAdapter.getUrl());
         assertNull("not its own installer, which a run without a debug adapter never ran",
@@ -2188,6 +2200,84 @@ public class DAPRunConfigurationMigrationTest extends BasePlatformTestCase {
         assertEquals(SERVER_ID, configuration(temporary).getServerId());
     }
 
+    public void testATemporaryRunConfigurationWhichTheWorkspaceStoredIsNotMigratedOnceTheProjectIsOpen()
+            throws Exception {
+        // As a plugin creates one for one run, with the command of that run and no debug adapter, which the workspace
+        // stored with the run configurations of the project, as an LSP4IJ before 0.31.0 stored it (#2731)
+        var temporary = withCommandOfItsOwn("temporary.js", OTHER_COMMAND);
+        temporary.setTemporary(true);
+        addToRunManager(temporary);
+        assertTrue(temporary.isTemporary());
+        String before = JDOMUtil.write(store(configuration(temporary)));
+        var permanent = addToRunManager(withCommandOfItsOwn("permanent.js", COMMAND));
+
+        DAPRunConfigurationMigration.getInstance(getProject()).migrateAllLater();
+
+        // The one which is migrated, in the same pass
+        PlatformTestUtil.waitWithEventsDispatching("the permanent run configuration must be migrated",
+                () -> configuration(permanent).getOwnDebugAdapterFields().isEmpty(), 10);
+        assertKeptAsACopy(before, configuration(temporary));
+        assertFalse(configuration(temporary).getOptions().hasDebugAdapterId());
+        assertEquals("only the permanent one gets a debug adapter", List.of("permanent.js"),
+                createdDebugAdapters().stream().map(DebugAdapterServerDefinition::getDisplayName)
+                        .filter(name -> !name.equals(SERVER_NAME)).toList());
+        assertRunsWithItsOwnCommand(configuration(temporary), OTHER_COMMAND);
+
+        // Nor the next time the project opens
+        var migration = DAPRunConfigurationMigration.getInstance(getProject());
+        migration.reset();
+        var next = addToRunManager(withCommandOfItsOwn("next.js", OTHER_COMMAND + " --next"));
+        migration.migrateAllLater();
+
+        PlatformTestUtil.waitWithEventsDispatching("the permanent run configuration must be migrated",
+                () -> configuration(next).getOwnDebugAdapterFields().isEmpty(), 10);
+        assertKeptAsACopy(before, configuration(temporary));
+        assertRunsWithItsOwnCommand(configuration(temporary), OTHER_COMMAND);
+    }
+
+    public void testATemporaryRunConfigurationWhichTheWorkspaceStoredIsMigratedOnceItIsSaved() throws Exception {
+        var runManager = RunManager.getInstance(getProject());
+        // As an LSP4IJ before 0.31.0 stored it, and as this one creates it
+        var stored = withCommandOfItsOwn("stored.js", OTHER_COMMAND);
+        stored.setTemporary(true);
+        addToRunManager(stored);
+        var created = createNewSettings("created.js");
+        configuration(created).setCommand(OTHER_COMMAND + " --created");
+        created.setTemporary(true);
+        addToRunManager(created);
+        String createdBefore = JDOMUtil.write(store(configuration(created)));
+        var permanent = addToRunManager(withCommandOfItsOwn("permanent.js", COMMAND));
+        var migration = DAPRunConfigurationMigration.getInstance(getProject());
+        migration.migrateAllLater();
+        PlatformTestUtil.waitWithEventsDispatching("the permanent run configuration must be migrated",
+                () -> configuration(permanent).getOwnDebugAdapterFields().isEmpty(), 10);
+        String storedBefore = JDOMUtil.write(store(configuration(stored)));
+
+        // Save Configuration
+        runManager.makeStable(stored);
+        runManager.makeStable(created);
+
+        // Saving it doesn't add it: it runs as it did until the project opens again
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        assertFalse(stored.isTemporary());
+        assertKeptAsACopy(storedBefore, configuration(stored));
+
+        migration.reset();
+        migration.migrateAllLater();
+
+        // Converted as any other run configuration which an LSP4IJ before 0.31.0 stored
+        PlatformTestUtil.waitWithEventsDispatching("the saved run configuration must be migrated",
+                () -> configuration(stored).getOwnDebugAdapterFields().isEmpty(), 10);
+        var debugAdapter = DebugAdapterManager.getInstance().getDebugAdapterServerById(
+                configuration(stored).getServerId());
+        assertInstanceOf(debugAdapter, UserDefinedDebugAdapterServerDefinition.class);
+        assertEquals("stored.js", debugAdapter.getDisplayName());
+        assertEquals(OTHER_COMMAND, ((UserDefinedDebugAdapterServerDefinition) debugAdapter).getCommandLine());
+        // One which this LSP4IJ created, in the same pass, never is
+        assertEquals(createdBefore, JDOMUtil.write(store(configuration(created))));
+        assertRunsWithItsOwnCommand(configuration(created), OTHER_COMMAND + " --created");
+    }
+
     // A run configuration which is removed before it is migrated
 
     public void testARunConfigurationRemovedBeforeItIsMigratedIsNotMigrated() {
@@ -2406,6 +2496,38 @@ public class DAPRunConfigurationMigrationTest extends BasePlatformTestCase {
         configuration.setAttachAddress("localhost");
         configuration.setAttachPort("9229");
         return settings;
+    }
+
+    /**
+     * Creates a run configuration without a debug adapter, with a command of its own, as an LSP4IJ before 0.31.0 stored
+     * one which a plugin created for one run: its mappings, for its breakpoints, and DAP parameters of its own.
+     */
+    private @NotNull RunnerAndConfigurationSettings withCommandOfItsOwn(@NotNull String name, @NotNull String command) {
+        var settings = createSettings(name);
+        var configuration = configuration(settings);
+        configuration.setServerId(null);
+        configuration.setCommand(command);
+        configuration.setServerMappings(List.of(patternMapping()));
+        configuration.setDebugMode(DebugMode.LAUNCH);
+        // Without ${file}, which the run would need a file for
+        configuration.setLaunchConfiguration("""
+                {"type": "test", "request": "launch"}""");
+        return settings;
+    }
+
+    /**
+     * Asserts that the run configuration runs without a debug adapter, with its own command.
+     */
+    private void assertRunsWithItsOwnCommand(@NotNull DAPRunConfiguration configuration, @NotNull String command)
+            throws Exception {
+        configuration.checkConfiguration();
+        var environment = ExecutionEnvironmentBuilder.create(getProject(),
+                DefaultDebugExecutor.getDebugExecutorInstance(), configuration).build();
+        var state = (DAPCommandLineState) environment.getState();
+        assertNotNull(state);
+        assertInstanceOf(state.getServerDescriptor(), DefaultDebugAdapterDescriptor.class);
+        assertNull("no debug adapter", state.getServerDescriptor().getServerDefinition());
+        assertEquals(command, state.getStartCommand());
     }
 
     private static @NotNull DAPRunConfiguration copyOf(@NotNull DAPRunConfiguration configuration) {

@@ -219,9 +219,15 @@ command, didn't reach the run configuration.
 
 LSP4IJ 0.31.0 converts each run configuration which has such a copy, once: those of the project and the template of
 the DAP run configurations when the project opens, and then each run configuration which is added, as one which is
-imported, but a temporary one. A run configuration which can't be converted doesn't stop the conversion of the others,
-and is tried again the next time the project opens. A run configuration which LSP4IJ 0.31.0 created or converted isn't
-converted again: values of its own which you set, also ones which equal those of its debug adapter, stay.
+imported. A run configuration which can't be converted doesn't stop the conversion of the others, and is tried again
+the next time the project opens. A run configuration which LSP4IJ 0.31.0 created or converted isn't converted again:
+values of its own which you set, also ones which equal those of its debug adapter, stay.
+
+A temporary run configuration isn't converted, neither one which the workspace kept nor one which is added later: a
+plugin may create one for a single run, with a command for that run, which a debug adapter of the settings would keep
+after the run configuration is gone (since LSP4IJ 0.31.1; 0.31.0 converted those which the workspace kept). It runs
+with its own values, as before, and its editor offers to convert it (see [Settings of its own](#settings-of-its-own)).
+Once you save it (`Save Configuration`), it is converted the next time the project opens, as the others.
 
 A copy without environment variables gets those of its debug adapter: `Debug` from a file in LSP4IJ 0.30 didn't copy
 them, so that a copy most likely has none only because they weren't copied. A copy without a wait, which `Debug` from a
@@ -251,6 +257,7 @@ configuration keeps those of its debug mode, which a run sent, and only these ar
   values, named after its own name of the debug adapter, or else after the run configuration, with its DAP parameters
   of its debug mode as its debug configuration. An equal one has no installer, and the one made from its values gets
   none: a run without a debug adapter never ran the installer of its copy, which the run configuration keeps, unused.
+  `Debug` from a file doesn't choose the one made from its values (see below).
   If that installer has the id of a template of LSP4IJ, or the one which its installer had before LSP4IJ 0.30.3, the
   debug adapter made from its values remembers that [template](#templates). This is so also when a debug adapter
   created since from the same template, or with the same name, stands in for the removed one as the run configuration
@@ -271,9 +278,13 @@ keep their copy: the log of the IDE says why, and the notification is then a war
 settings. There is no notification when every converted run configuration kept its debug adapter.
 
 `Debug` from a file, for a file without a saved run configuration, chooses a debug adapter which the conversion
-created, with the command of a run configuration of one project, only when no other debug adapter matches the file,
-also after a restart and once you edit it in the settings; a run configuration which uses it still does. One which
-`Move them to a debug adapter of the settings` creates is chosen as any other.
+created as a copy of a debug adapter, with the command of a run configuration of one project, only when no other debug
+adapter matches the file, also after a restart and once you edit it in the settings. It never chooses one which the
+conversion made from the values of a run configuration without a debug adapter: its command may be one for that run
+only, as a plugin sets it, and no debug adapter debugged the files of its mappings before (since LSP4IJ 0.31.1). One
+which LSP4IJ 0.31.0 created is taken for such a one when it has no installer, which the conversion never gave it. A run
+configuration which uses either still does. One which `Move them to a debug adapter of the settings` creates is chosen
+as any other.
 
 These run configurations are left as they are, with their [settings of their own](#settings-of-its-own):
 

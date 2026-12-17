@@ -146,6 +146,10 @@ public class DebugAdapterManager implements DebuggableFile {
             settings.setInstallerConfiguration(definitionFromSettings.getInstallerConfiguration());
             settings.setTemplateId(definitionFromSettings.getTemplateId());
             settings.setCreatedByMigration(definitionFromSettings.isCreatedByMigration());
+            // Stored for each one which the migration created, also false, as one stored without it is told otherwise
+            settings.setCreatedFromRunConfigurationWithoutDebugAdapter(definitionFromSettings.isCreatedByMigration()
+                    ? definitionFromSettings.isCreatedFromRunConfigurationWithoutDebugAdapter()
+                    : null);
             settings.setTemplateBase(definitionFromSettings.getTemplateBase());
             settings.setIgnoredTemplateVersion(definitionFromSettings.getIgnoredTemplateVersion());
             UserDefinedDebugAdapterServerSettings.getInstance().setSettings(debugAdapterServerId, settings);
@@ -396,7 +400,8 @@ public class DebugAdapterManager implements DebuggableFile {
     /**
      * Returns the debug adapter which debugs the given file when no run configuration names one, as Debug from a file
      * for a file without a saved run configuration: the first one whose mappings match the file, but one which the
-     * migration of the DAP run configurations created only when no other one matches it.
+     * migration of the DAP run configurations created as a copy of a debug adapter only when no other one matches it,
+     * and never one which it made from a run configuration without a debug adapter (#2731).
      *
      * @param file    the file.
      * @param breakpointType the breakpoint type and null otherwise.
@@ -410,9 +415,16 @@ public class DebugAdapterManager implements DebuggableFile {
         // A debug adapter which the migration created has the mappings of the one which it copied, and the command of a
         // run configuration of one project. After a restart, the settings load the debug adapters by id, so that it
         // may come first, and would debug the files of other projects with that command (#2610). It still debugs a
-        // file which no other debug adapter matches
+        // file which no other debug adapter matches. One which it made from a run configuration without a debug adapter
+        // has the command of that run configuration, which may be one for its own run, as a plugin sets it, and no
+        // debug adapter debugged the files of its mappings before: it debugs only the run configurations which refer to
+        // it (#2731)
         DebugAdapterServerDefinition createdByMigration = null;
         for (var serverDefinition : getDebugAdapterServers()) {
+            if (serverDefinition instanceof UserDefinedDebugAdapterServerDefinition userDefined
+                    && userDefined.isCreatedFromRunConfigurationWithoutDebugAdapter()) {
+                continue;
+            }
             var factory = serverDefinition.getFactory();
             if (factory.isDebuggableFile(file, project) && (breakpointType == null || factory.supportsBreakpointType(breakpointType))) {
                 if (!(serverDefinition instanceof UserDefinedDebugAdapterServerDefinition userDefined
@@ -604,6 +616,8 @@ public class DebugAdapterManager implements DebuggableFile {
                 ? setting.getTemplateId()
                 : DAPTemplateManager.findTemplateIdOfInstaller(setting.getInstallerConfiguration()));
         serverDefinition.setCreatedByMigration(setting.isCreatedByMigration());
+        serverDefinition.setCreatedFromRunConfigurationWithoutDebugAdapter(
+                Boolean.TRUE.equals(setting.getCreatedFromRunConfigurationWithoutDebugAdapter()));
         serverDefinition.setTemplateBase(setting.getTemplateBase());
         serverDefinition.setIgnoredTemplateVersion(setting.getIgnoredTemplateVersion());
         return serverDefinition;
