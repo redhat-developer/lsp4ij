@@ -101,6 +101,8 @@ public class UserDefinedDebugAdapterServerDefinition extends DebugAdapterServerD
     private @Nullable String templateId;
     // The values of the template which the debug adapter was created from, which its settings store (#2604)
     private @Nullable DAPTemplateBase templateBase;
+    // The version of its template which the user chose to ignore, which its settings store (#2589)
+    private @Nullable String ignoredTemplateVersion;
 
     // Set by the migration of the DAP run configurations for the debug adapters which it creates, and kept by the
     // settings, where editing the debug adapter doesn't change it: Debug from a file chooses such a debug adapter, made
@@ -531,6 +533,20 @@ public class UserDefinedDebugAdapterServerDefinition extends DebugAdapterServerD
      */
     public void setTemplateBase(@Nullable DAPTemplateBase templateBase) {
         this.templateBase = templateBase;
+    }
+
+    /**
+     * Returns the version of its template which the user chose to ignore for the debug adapter: no update from the template is
+     * offered until the template changes again (#2589).
+     *
+     * @return the ignored version of the template, or null.
+     */
+    public @Nullable String getIgnoredTemplateVersion() {
+        return ignoredTemplateVersion;
+    }
+
+    public void setIgnoredTemplateVersion(@Nullable String ignoredTemplateVersion) {
+        this.ignoredTemplateVersion = ignoredTemplateVersion;
     }
 
     @Nullable

@@ -59,6 +59,19 @@ public class LanguageServerTemplateBaseSettingsTest extends LightPlatformTestCas
         assertSameBase(base, loaded.getUserDefinedLanguageServerSettings("server").getTemplateBase());
     }
 
+    public void testTheIgnoredVersionOfTheTemplateIsStoredAndLoadedAgain() {
+        // As Ignore this version of the notification of an update from the template stores it (#2589)
+        var settings = settings();
+        settings.setIgnoredTemplateVersion("0.31.2");
+
+        var element = XmlSerializer.serialize(settings, new SkipDefaultsSerializationFilter());
+        var loaded = XmlSerializer.deserialize(element, UserDefinedLanguageServerItemSettings.class);
+
+        assertEquals("0.31.2", loaded.getIgnoredTemplateVersion());
+        assertEquals("0.31.2", LanguageServersRegistry.createUserDefinedServerDefinition("server", loaded, null)
+                .getIgnoredTemplateVersion());
+    }
+
     public void testSettingsWithoutABaseStoreNone() {
         // As those of a language server created without a template, or by an LSP4IJ before 0.31.0
         var element = XmlSerializer.serialize(settings(), new SkipDefaultsSerializationFilter());

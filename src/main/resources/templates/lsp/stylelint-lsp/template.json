@@ -1,6 +1,7 @@
 {
   "id": "stylelint-lsp",
   "name": "Stylelint Language Server",
+  "lastChanged": "0.31.0",
   "programArgs": {
     "windows": "stylelint-lsp.cmd --stdio",
     "default": "stylelint-lsp --stdio"

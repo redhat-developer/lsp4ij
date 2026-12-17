@@ -1,6 +1,7 @@
 {
   "id": "lua-language-server",
   "name": "Lua Language Server (LuaLS)",
+  "lastChanged": "0.31.0",
   "programArgs": {
     "default": "lua-language-server"
   },

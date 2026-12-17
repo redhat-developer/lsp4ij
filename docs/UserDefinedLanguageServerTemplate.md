@@ -61,7 +61,40 @@ and want to share it with others, you can contribute it to the official template
 - [ ] Documentation is placed under `/docs/user-defined-ls/<your-language-server-name>.md`, named after the `id` of the template or set as its `url`
 - [ ] The template folder has no `README.md`: its instructions are its documentation page only
 - [ ] Template is listed in the [Default template](https://github.com/redhat-developer/lsp4ij/blob/main/docs/UserDefinedLanguageServer.md#default-template)
+- [ ] `./gradlew updateTemplateVersions` was run, which gave the template its `lastChanged` and its hash (see [Changing a template](#changing-a-template))
 - [ ] Pull Request includes only relevant files and follows the structure of existing examples
+
+### Changing a template
+
+A user-defined language server or debug adapter copies the values of its template once. When a later LSP4IJ changes
+them, LSP4IJ tells the user, and offers to take the changes (see [Template updates](./UserGuide.md#template-updates)).
+The values are those which a server takes from its template: the mappings, the configuration and its JSON Schema, the
+initialization options, the client configuration and the installer of a language server, and the mappings, the debug
+configurations and the installer of a debug adapter. The command, the name and the other fields aren't.
+
+The build keeps a hash of these values of each bundled template in
+[`src/test/resources/templates/template-hashes.properties`](https://github.com/redhat-developer/lsp4ij/tree/main/src/test/resources/templates/template-hashes.properties),
+and a test fails when they change, with a message which names the template. After a change of a template, or a new one,
+run:
+
+```bash
+./gradlew updateTemplateVersions
+```
+
+It sets the [`lastChanged`](#fields) of each template whose values changed to the version of LSP4IJ which is being
+built, as `0.31.2`, and writes their new hashes: commit both. `lastChanged` is the release of the last change which the
+users of the template should get: those of a server created from an earlier release of the template are told of the
+update once they install that release. For a change which they needn't be told of, write the hashes only, and
+`lastChanged` stays as it is:
+
+```bash
+./gradlew updateTemplateVersions -PtemplateChangeNotifies=false
+```
+
+Such a change is a fixed typo in a description of the configuration, a file which is only formatted anew, as the hash
+of a file is that of its text, or an installer which installs into the same folder in another way. Each bundled
+template started with `lastChanged` `0.31.0`, as LSP4IJ 0.31.0 was the first release whose servers stored their
+template: a server created by 0.31.0 or earlier is told only of a change in a later release.
  
 ## Template descriptor
 
@@ -148,6 +181,7 @@ This language server talks LSP over its standard input and output only, so the t
 | `disablePromotionFor` | plugin ids: while one of these plugins is installed, the banner which suggests the template for a file it supports doesn't show, as the Clojure LSP template does for `com.github.clojure-lsp`                                                                         | none                                                                                                           |
 | `promotable`          | `false`: the banner which suggests templates for a file never suggests this one, as for the discontinued erlang-ls. The New Language Server dialog still lists it. LSP4IJ 0.30.1 and earlier don't know the field, and still suggest it                                 | `true`                                                                                                         |
 | `minLsp4ijVersion`    | the earliest version of LSP4IJ which reads the template, as `"0.31.0"`: an earlier LSP4IJ, from 0.30.3 on, neither imports it nor creates a language server from it. See [A minimum version of LSP4IJ](./Installer.md#a-minimum-version-of-lsp4ij)                     | none: every version reads the template                                                                         |
+| `lastChanged`         | the release of LSP4IJ of the last change of the values which a language server takes from the template, and which its users should get, as `"0.31.1"`: a language server created from an earlier release of the template is told of the update (see [Template updates](./UserGuide.md#template-updates)). `./gradlew updateTemplateVersions` sets it, see [Changing a template](#changing-a-template) | none: a hash of these values tells that the template changed, but not in which release                         |
 
 A `fileType` with both a `name` and `patterns` gives two mappings, one for the file type and one for the patterns,
 with the same `languageId`. The banner shows only in a file which IntelliJ opens as plain text, with TextMate, or with a

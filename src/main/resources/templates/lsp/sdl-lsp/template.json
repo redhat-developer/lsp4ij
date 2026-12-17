@@ -1,6 +1,7 @@
 {
   "id": "sdl-lsp",
   "name": "Smart Data Lake Language Server",
+  "lastChanged": "0.31.0",
   "programArgs": {
     "default": "java -jar \"$USER_HOME$/.lsp4ij/lsp/sdl-lsp/sdl-lsp.jar\""
   },

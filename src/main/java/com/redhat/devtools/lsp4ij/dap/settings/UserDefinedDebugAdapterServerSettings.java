@@ -208,6 +208,9 @@ public class UserDefinedDebugAdapterServerSettings implements PersistentStateCom
         // from the template (#2604). Null for a debug adapter created without a template, or before LSP4IJ 0.31.0
         private DAPTemplateBase templateBase;
 
+        // The version of its template which the user chose to ignore, until the template changes again (#2589)
+        private String ignoredTemplateVersion;
+
         public String getServerId() {
             return debugAdapterServerId;
         }
@@ -432,6 +435,20 @@ public class UserDefinedDebugAdapterServerSettings implements PersistentStateCom
 
         public void setTemplateBase(@Nullable DAPTemplateBase templateBase) {
             this.templateBase = templateBase;
+        }
+
+        /**
+         * Returns the version of its template which the user chose to ignore for the debug adapter: no update from the
+         * template is offered until the template changes again (#2589).
+         *
+         * @return the ignored version of the template, or null.
+         */
+        public @Nullable String getIgnoredTemplateVersion() {
+            return ignoredTemplateVersion;
+        }
+
+        public void setIgnoredTemplateVersion(@Nullable String ignoredTemplateVersion) {
+            this.ignoredTemplateVersion = ignoredTemplateVersion;
         }
     }
 

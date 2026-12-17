@@ -1,6 +1,7 @@
 {
   "id": "clangd",
   "name": "Clangd",
+  "lastChanged": "0.31.0",
   "programArgs": {
     "default": "clangd"
   },

@@ -1,6 +1,7 @@
 {
   "id": "erlang-edb",
   "name": "Erlang - edb",
+  "lastChanged": "0.31.0",
   "launch": {
     "default": "edb dap"
   },

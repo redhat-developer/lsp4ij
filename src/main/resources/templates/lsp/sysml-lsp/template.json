@@ -1,6 +1,7 @@
 {
   "id": "sysml-lsp",
   "name": "SysML v2 Language Server",
+  "lastChanged": "0.31.0",
   "programArgs": {
     "default": "sysml-lsp --stdio",
     "windows": "sysml-lsp --stdio"

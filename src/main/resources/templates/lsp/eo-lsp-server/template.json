@@ -1,6 +1,7 @@
 {
   "id": "eo-lsp-server",
   "name": "LSP Server for EOLANG",
+  "lastChanged": "0.31.0",
   "programArgs": {
     "windows": "eo-lsp-server.cmd --stdio",
     "default": "eo-lsp-server --stdio"

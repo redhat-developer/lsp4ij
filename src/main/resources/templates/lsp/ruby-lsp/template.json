@@ -1,6 +1,7 @@
 {
   "id": "ruby-lsp",
   "name": "Ruby LSP",
+  "lastChanged": "0.31.0",
   "programArgs": {
     "default": "ruby-lsp"
   },

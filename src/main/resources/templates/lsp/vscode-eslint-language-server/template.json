@@ -1,6 +1,7 @@
 {
   "id": "vscode-eslint-language-server",
   "name": "ESLint Language Server",
+  "lastChanged": "0.31.0",
   "programArgs": {
     "default": "node \"$USER_HOME$/.lsp4ij/lsp/vscode-langservers-extracted/node_modules/vscode-langservers-extracted/lib/eslint-language-server/eslintServer.js\" --stdio"
   },

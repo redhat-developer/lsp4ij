@@ -1,6 +1,7 @@
 {
   "id": "vscode-css-language-server",
   "name": "CSS Language Server",
+  "lastChanged": "0.31.0",
   "programArgs": {
     "default": "node \"$USER_HOME$/.lsp4ij/lsp/vscode-langservers-extracted/node_modules/vscode-langservers-extracted/lib/css-language-server/node/cssServerMain.js\" --stdio"
   },

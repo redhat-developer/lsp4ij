@@ -22,6 +22,7 @@ import com.redhat.devtools.lsp4ij.server.definition.ServerFileNamePatternMapping
 import com.redhat.devtools.lsp4ij.server.definition.ServerFileTypeMapping;
 import com.redhat.devtools.lsp4ij.server.definition.ServerLanguageMapping;
 import com.redhat.devtools.lsp4ij.server.definition.ServerMapping;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -54,6 +55,8 @@ public abstract class ServerTemplate {
     public static final String DEV_JSON_PROPERTY = "dev";
     public static final String URL_JSON_PROPERTY = "url";
     public static final String DEFAULT_JSON_PROPERTY = "default";
+    // The LSP4IJ release in which the values of the template last changed (#2589)
+    public static final String LAST_CHANGED_JSON_PROPERTY = "lastChanged";
 
     // Env
     public static final String ENV_JSON_PROPERTY = "env";
@@ -83,6 +86,7 @@ public abstract class ServerTemplate {
 
     private String installerConfiguration;
     private @Nullable String minLsp4ijVersion;
+    private @Nullable String lastChanged;
     private List<ServerMapping> serverMappings;
     private boolean dev;
 
@@ -215,6 +219,33 @@ public abstract class ServerTemplate {
             return refusal;
         }
         return MinLsp4ijVersion.check(MinLsp4ijVersion.read(installerConfiguration), "The installer of " + template);
+    }
+
+    // ---------- Version of the template (#2589)
+
+    /**
+     * Returns the LSP4IJ release of the last change of the values of the template which its users should get, which
+     * its {@code template.json} says as {@code lastChanged}, as {@code "0.31.1"}: a server created from the template
+     * stores it as the version of its template, and is offered an update when a later LSP4IJ has a template which
+     * changed in a later release. The {@code updateTemplateVersions} task of the build sets it.
+     *
+     * @return the release in which the template last changed, or null for a template which doesn't say, as one which
+     * a user imports: its version is then a hash of its values.
+     */
+    @ApiStatus.Internal
+    public @Nullable String getLastChanged() {
+        return lastChanged;
+    }
+
+    /**
+     * Sets the release of the last change of the values of the template which its users should get
+     * ({@link #getLastChanged()}).
+     *
+     * @param lastChanged the release, or null for a template which doesn't say.
+     */
+    @ApiStatus.Internal
+    public void setLastChanged(@Nullable String lastChanged) {
+        this.lastChanged = lastChanged;
     }
 
     // ---------- Commons Methods for installation

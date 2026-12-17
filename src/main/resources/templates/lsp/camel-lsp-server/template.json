@@ -1,6 +1,7 @@
 {
   "id": "camel-lsp-server",
   "name": "Camel Language Server",
+  "lastChanged": "0.31.0",
   "programArgs": {
     "default": "java -jar \"$USER_HOME$/.lsp4ij/lsp/camel-lsp-server/camel-lsp-server.jar\""
   },

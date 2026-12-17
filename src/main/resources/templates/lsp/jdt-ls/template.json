@@ -1,6 +1,7 @@
 {
   "id": "jdt-ls",
   "name": "JDT Language Server",
+  "lastChanged": "0.31.0",
   "dev": true,
   "programArgs": {
     "windows": "\"$USER_HOME$/.lsp4ij/lsp/jdt-ls/bin/jdtls.bat\" -configuration \"$USER_HOME$/.cache/jdtls\" -data \"$USER_HOME$/.lsp4ij/lsp/jdt-ls/data/$ProjectLocationHash$\"",

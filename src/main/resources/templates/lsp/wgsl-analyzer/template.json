@@ -1,6 +1,7 @@
 {
   "id": "wgsl-analyzer",
   "name": "WGSL Analyzer",
+  "lastChanged": "0.31.0",
   "programArgs": {
     "default": "wgsl-analyzer",
     "windows": "wgsl-analyzer.exe"

@@ -1,6 +1,7 @@
 {
   "id": "metals",
   "name": "Scala Language Server (Metals)",
+  "lastChanged": "0.31.0",
   "programArgs": {
     "windows": "\"$USER_HOME$/.lsp4ij/lsp/metals/metals.bat\"",
     "default": "\"$USER_HOME$/.lsp4ij/lsp/metals/metals\""

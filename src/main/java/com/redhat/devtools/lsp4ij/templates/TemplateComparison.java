@@ -237,7 +237,7 @@ public final class TemplateComparison {
         return DiffContentFactory.getInstance().create(project, nonNull(value), getJsonFileType());
     }
 
-    private static @NotNull FileType getJsonFileType() {
+    static @NotNull FileType getJsonFileType() {
         // The JSON support of the IDE is optional: plain text without it
         return FileTypeManager.getInstance().getStdFileType("JSON");
     }

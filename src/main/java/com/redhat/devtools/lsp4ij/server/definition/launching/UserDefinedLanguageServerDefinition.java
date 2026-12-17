@@ -74,6 +74,8 @@ public class UserDefinedLanguageServerDefinition extends LanguageServerDefinitio
     private final String templateId;
     // The values of the template which the language server was created from, which its settings store (#2604)
     private @Nullable LanguageServerTemplateBase templateBase;
+    // The version of its template which the user chose to ignore, which its settings store (#2589)
+    private @Nullable String ignoredTemplateVersion;
     @SerializedName("displayName")
     private String name;
     private String url;
@@ -328,6 +330,20 @@ public class UserDefinedLanguageServerDefinition extends LanguageServerDefinitio
      */
     public void setTemplateBase(@Nullable LanguageServerTemplateBase templateBase) {
         this.templateBase = templateBase;
+    }
+
+    /**
+     * Returns the version of its template which the user chose to ignore for the language server: no update from the template is
+     * offered until the template changes again (#2589).
+     *
+     * @return the ignored version of the template, or null.
+     */
+    public @Nullable String getIgnoredTemplateVersion() {
+        return ignoredTemplateVersion;
+    }
+
+    public void setIgnoredTemplateVersion(@Nullable String ignoredTemplateVersion) {
+        this.ignoredTemplateVersion = ignoredTemplateVersion;
     }
 
     public void setName(String name) {

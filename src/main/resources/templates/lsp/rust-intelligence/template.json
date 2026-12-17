@@ -1,6 +1,7 @@
 {
   "id": "rust-intelligence",
   "name": "Rust Intelligence",
+  "lastChanged": "0.31.0",
   "programArgs": {
     "default": "ridx lsp",
     "windows": "ridx.exe lsp"

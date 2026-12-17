@@ -1,6 +1,7 @@
 {
   "id": "gopls",
   "name": "Go Language Server",
+  "lastChanged": "0.31.0",
   "programArgs": {
     "default": "gopls -mode=stdio",
     "windows": "gopls -mode=stdio"

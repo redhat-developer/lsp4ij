@@ -1,6 +1,7 @@
 {
   "id": "docker-language-server",
   "name": "Docker Language Server",
+  "lastChanged": "0.31.0",
   "programArgs": {
     "default": "docker-language-server start --stdio"
   },

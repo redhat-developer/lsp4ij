@@ -1,6 +1,7 @@
 {
   "id": "gdb",
   "name": "GDB",
+  "lastChanged": "0.31.0",
   "launch": {
     "default": "gdb -i dap"
   },

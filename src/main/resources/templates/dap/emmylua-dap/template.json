@@ -1,6 +1,7 @@
 {
   "id": "emmylua-dap",
   "name": "EmmyLua Debug Adapter (Lua)",
+  "lastChanged": "0.31.0",
   "launch": {
     "windows": "\"$USER_HOME$/.lsp4ij/dap/emmylua-dap/emmylua_dap.exe\"",
     "default": "\"$USER_HOME$/.lsp4ij/dap/emmylua-dap/emmylua_dap\""

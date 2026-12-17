@@ -17,6 +17,7 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
 import com.intellij.lang.Language;
 import com.intellij.openapi.fileTypes.FileType;
@@ -29,6 +30,7 @@ import com.redhat.devtools.lsp4ij.server.definition.ServerFileNamePatternMapping
 import com.redhat.devtools.lsp4ij.server.definition.ServerFileTypeMapping;
 import com.redhat.devtools.lsp4ij.server.definition.ServerLanguageMapping;
 import com.redhat.devtools.lsp4ij.server.definition.ServerMapping;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -36,6 +38,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 import static com.redhat.devtools.lsp4ij.server.definition.extension.LanguageMappingExtensionPointBean.DEFAULT_DOCUMENT_MATCHER;
@@ -222,6 +225,85 @@ public class ServerMappingSettings {
         fileTypeMappings.addAll(toSortedArray(fileNamePatternMappings));
         template.add(ServerTemplate.FILE_TYPE_MAPPINGS_JSON_PROPERTY, fileTypeMappings);
         return new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create().toJson(template);
+    }
+
+    /**
+     * Returns the mappings of the given JSON, the {@code languageMappings} and the {@code fileTypeMappings} of a
+     * {@code template.json}, as {@link #toTemplateJson(List)} writes them: those of an update from a template, which the
+     * user may have merged (#2589). A file type with a name and patterns gives a mapping of the file type and one of
+     * the patterns, as a template does.
+     *
+     * @param json the JSON of the mappings.
+     * @return the mappings, languages first.
+     * @throws IllegalArgumentException if the JSON isn't that of mappings.
+     */
+    @ApiStatus.Internal
+    public static @NotNull List<ServerMappingSettings> fromTemplateJson(@NotNull String json) {
+        List<ServerMappingSettings> languageMappings = new ArrayList<>();
+        List<ServerMappingSettings> fileTypeMappings = new ArrayList<>();
+        try {
+            readTemplateMappings(JsonParser.parseString(json).getAsJsonObject(), languageMappings::add,
+                    fileTypeMappings::add);
+        } catch (RuntimeException e) {
+            // Gson's accessors throw an unchecked exception for a value of another type than a template has there
+            throw new IllegalArgumentException(Objects.requireNonNullElse(e.getMessage(), e.toString()), e);
+        }
+        languageMappings.addAll(fileTypeMappings);
+        return languageMappings;
+    }
+
+    /**
+     * Reads the {@code languageMappings} and the {@code fileTypeMappings} of the given JSON object of a
+     * {@code template.json}: a {@code fileType} with {@code patterns} gives a mapping of the patterns, and one with a
+     * {@code name} a mapping of the file type.
+     *
+     * @param json             the JSON object of a {@code template.json}.
+     * @param languageMappings takes each mapping of a language.
+     * @param fileTypeMappings takes each mapping of a file type or of patterns.
+     */
+    static void readTemplateMappings(@NotNull JsonObject json,
+                                     @NotNull Consumer<ServerMappingSettings> languageMappings,
+                                     @NotNull Consumer<ServerMappingSettings> fileTypeMappings) {
+        JsonArray fileTypes = json.getAsJsonArray(ServerTemplate.FILE_TYPE_MAPPINGS_JSON_PROPERTY);
+        if (fileTypes != null) {
+            for (JsonElement ftm : fileTypes) {
+                String languageId = getString(ftm.getAsJsonObject(), ServerTemplate.LANGUAGE_ID_JSON_PROPERTY);
+                List<String> patterns = new ArrayList<>();
+                JsonObject fileType = ftm.getAsJsonObject().getAsJsonObject(ServerTemplate.FILE_TYPE_JSON_PROPERTY);
+                JsonArray patternArray = fileType.getAsJsonArray(ServerTemplate.PATTERNS_JSON_PROPERTY);
+                if (patternArray != null) {
+                    for (JsonElement pattern : patternArray) {
+                        patterns.add(pattern.getAsString());
+                    }
+                }
+                if (!patterns.isEmpty()) {
+                    fileTypeMappings.accept(createFileNamePatternsMappingSettings(patterns, languageId));
+                }
+                String name = getString(fileType, ServerTemplate.NAME_JSON_PROPERTY);
+                if (name != null) {
+                    fileTypeMappings.accept(createFileTypeMappingSettings(name, languageId));
+                }
+            }
+        }
+        JsonArray languages = json.getAsJsonArray(ServerTemplate.LANGUAGE_MAPPINGS_JSON_PROPERTY);
+        if (languages != null) {
+            for (JsonElement language : languages) {
+                String lang = getString(language.getAsJsonObject(), ServerTemplate.LANGUAGE_JSON_PROPERTY);
+                if (lang != null) {
+                    languageMappings.accept(createLanguageMappingSettings(lang,
+                            getString(language.getAsJsonObject(), ServerTemplate.LANGUAGE_ID_JSON_PROPERTY)));
+                }
+            }
+        }
+    }
+
+    /**
+     * Returns the string of the given name of the given JSON object, as its text for a value which isn't a string,
+     * or null if it has none.
+     */
+    private static @Nullable String getString(@NotNull JsonObject json, @NotNull String name) {
+        JsonElement value = json.get(name);
+        return value != null && !value.isJsonNull() ? value.getAsString() : null;
     }
 
     private static @NotNull JsonObject toTemplateJson(@NotNull String property,

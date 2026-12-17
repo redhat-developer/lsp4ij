@@ -179,6 +179,34 @@ It works for language servers created by an earlier LSP4IJ too. The link is disa
 a language server whose template this LSP4IJ doesn't have, as one created from an imported template, and the page of a
 language server created without a template doesn't have it.
 
+#### Template updates
+
+When the IDE starts, once the first project is open, LSP4IJ tells which of your language servers created from a
+template have a template which a later LSP4IJ improved: one notification for each, as *The template of 'Go Language
+Server' was updated in LSP4IJ 0.31.2*, with these actions:
+
+* `Show changes` shows each value which the template changed, and which the language server doesn't have, in the
+  three-way merge window of the IDE: the language server on the left, the template as it is now on the right, and in
+  the middle the template as it was when the language server took it, where you make the result. Once you have
+  accepted the result of each value, the language server has them, and takes the template as it is now as the one it
+  took. Cancel a window and nothing is saved: the notification stays.
+* `Apply` merges each value three-way and saves the result at once. The JSON values, the configuration, its JSON
+  Schema, the initialization options, the client configuration and the installer, are merged key by key: a key which
+  the template added is added, a key which only the template changed takes its value from the template, a key which you
+  deleted stays deleted, and your own changes stay. The mappings are merged whole. A value which you and the template
+  both changed, each in its own way, opens the merge window for that value only.
+* `Ignore this version` tells nothing more until the template changes again. [Compare with
+  template](#compare-with-template) still shows what differs.
+
+The values are those which [Compare with template](#compare-with-template) compares: the command, the working
+directory and the environment variables, which have your own paths, aren't updated. A language server created by LSP4IJ
+0.31.0 counts as having taken its template from 0.31.0: it is told only of a change in a later release. A language
+server created by an earlier LSP4IJ doesn't know what its template was, so it is told only of a change in a release
+after 0.31.0, and only when the template has JSON keys which its values lack. It gets `Show changes` without `Apply`:
+the merge window shows its own value in the middle, and on the right its value with the keys of the template which it
+lacks. A language server whose template this LSP4IJ doesn't have, as one created from an imported template, isn't told
+anything.
+
 ### Configuration of a project
 
 The `Configuration` tab of a language server which takes a configuration, as a user-defined language server does,

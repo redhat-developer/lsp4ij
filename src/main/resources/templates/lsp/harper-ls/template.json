@@ -1,6 +1,7 @@
 {
   "id": "harper-ls",
   "name": "Harper Language Server",
+  "lastChanged": "0.31.0",
   "programArgs": {
     "default": "\"$USER_HOME$/.lsp4ij/lsp/harper-ls/harper-ls\" --stdio",
     "windows": "\"$USER_HOME$/.lsp4ij/lsp/harper-ls/harper-ls.exe\" --stdio"

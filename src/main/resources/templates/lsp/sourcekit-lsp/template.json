@@ -1,6 +1,7 @@
 {
   "id": "sourcekit-lsp",
   "name": "SourceKit-LSP",
+  "lastChanged": "0.31.0",
   "programArgs": {
     "default": "sourcekit-lsp"
   },

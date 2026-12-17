@@ -1,6 +1,7 @@
 {
   "id": "typescript-language-server",
   "name": "TypeScript Language Server",
+  "lastChanged": "0.31.0",
   "programArgs": {
     "windows": "typescript-language-server.cmd --stdio",
     "default": "typescript-language-server --stdio"

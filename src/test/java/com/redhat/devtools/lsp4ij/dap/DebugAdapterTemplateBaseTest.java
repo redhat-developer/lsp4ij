@@ -92,6 +92,21 @@ public class DebugAdapterTemplateBaseTest extends LightPlatformTestCase {
         assertEquals(template("go-delve").getInstallerConfiguration(), base.getInstallerConfiguration());
     }
 
+    public void testTheIgnoredVersionOfTheTemplateIsStoredAndLoadedAgain() {
+        // As Ignore this version of the notification of an update from the template stores it (#2589)
+        var server = server();
+        server.setIgnoredTemplateVersion("0.31.2");
+        DebugAdapterManager.getInstance().addDebugAdapterServerWithoutNotification(server);
+
+        var element = XmlSerializer.serialize(settings(), new SkipDefaultsSerializationFilter());
+        var loaded = DebugAdapterManager.createUserDefinedServerDefinition(
+                XmlSerializer.deserialize(element, UserDefinedDebugAdapterServerSettings.ItemSettings.class));
+
+        assertEquals("0.31.2", loaded.getIgnoredTemplateVersion());
+        DebugAdapterManager.getInstance().addDebugAdapterServerWithoutNotification(loaded);
+        assertEquals("0.31.2", settings().getIgnoredTemplateVersion());
+    }
+
     public void testADebugAdapterWithoutABaseStoresNone() {
         // As one created without a template, or by an LSP4IJ before 0.31.0, which gets its template from its installer
         var server = server();

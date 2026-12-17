@@ -1,6 +1,7 @@
 {
   "id": "vscode-js-debug",
   "name": "VSCode JS Debug",
+  "lastChanged": "0.31.0",
   "launch": {
     "default": "node \"$USER_HOME$/.lsp4ij/dap/vscode-js-debug/js-debug/src/dapDebugServer.js\" ${port} 127.0.0.1"
   },
