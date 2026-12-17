@@ -36,7 +36,8 @@ import com.redhat.devtools.lsp4ij.internal.PsiFileCancelChecker;
 import com.redhat.devtools.lsp4ij.internal.adapters.ConfigurationResult;
 import com.redhat.devtools.lsp4ij.internal.editor.EditorFeatureManager;
 import com.redhat.devtools.lsp4ij.internal.editor.EditorFeatureType;
-import com.redhat.devtools.lsp4ij.settings.GlobalLanguageServerSettings;
+import com.redhat.devtools.lsp4ij.launching.UserDefinedLanguageServerStore;
+import com.redhat.devtools.lsp4ij.settings.LanguageServerSettings;
 import com.redhat.devtools.lsp4ij.settings.ProjectLanguageServerSettings;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import org.eclipse.lsp4j.*;
@@ -85,11 +86,14 @@ public class LanguageClientImpl implements LanguageClient, JsonRpcMethodProvider
 
     private final SettingsLanguageListener languageServerStartedListener;
 
+    // The settings which the listener was added to, so that dispose() removes it from them: those of the store of the
+    // language server, which is known once setServerWrapper() runs. Null before it, and after dispose()
+    private @Nullable LanguageServerSettings configurations;
+
     public LanguageClientImpl(@NotNull Project project) {
         this.project = project;
         this.progressManager = new LSPProgressManager();
         this.languageServerStartedListener = new SettingsLanguageListener(this, project);
-        GlobalLanguageServerSettings.getInstance().addSettingsListener(languageServerStartedListener);
         ProjectLanguageServerSettings.getInstance(getProject()).addSettingsListener(languageServerStartedListener);
     }
 
@@ -100,6 +104,19 @@ public class LanguageClientImpl implements LanguageClient, JsonRpcMethodProvider
     @ApiStatus.Internal
     public void setServerWrapper(@NotNull LanguageServerWrapper wrapper) {
         this.wrapper = wrapper;
+        listenToConfigurations(UserDefinedLanguageServerStore.of(wrapper.getServerDefinition()).getConfigurations());
+    }
+
+    /**
+     * Listens to the given settings of the configuration of all projects of the language server, once. A disposed
+     * client listens to none, as {@link #dispose()} may have run first.
+     */
+    private synchronized void listenToConfigurations(@NotNull LanguageServerSettings configurations) {
+        if (disposed || this.configurations != null) {
+            return;
+        }
+        configurations.addSettingsListener(languageServerStartedListener);
+        this.configurations = configurations;
     }
 
     @NotNull LanguageServerWrapper getServerWrapper() {
@@ -590,7 +607,7 @@ public class LanguageClientImpl implements LanguageClient, JsonRpcMethodProvider
     protected Object createSettings() {
         String languageServerId = getServerDefinition().getId();
         var project = getProject();
-        var globalSettings = GlobalLanguageServerSettings.getInstance();
+        var globalSettings = UserDefinedLanguageServerStore.of(getServerDefinition()).getConfigurations();
         var settings = globalSettings.getLanguageServerSettings(languageServerId);
         boolean expandConfiguration = settings == null || settings.isExpandConfiguration();
         JsonElement configuration = globalSettings.getLanguageServerConfiguration(languageServerId, project, expandConfiguration);
@@ -687,9 +704,11 @@ public class LanguageClientImpl implements LanguageClient, JsonRpcMethodProvider
             workspaceDiagnostics.dispose();
         }
         this.progressManager.dispose();
-        var globalSettings = GlobalLanguageServerSettings.getInstance();
-        if (globalSettings != null) {
-            globalSettings.removeSettingsListener(languageServerStartedListener);
+        synchronized (this) {
+            if (configurations != null) {
+                configurations.removeSettingsListener(languageServerStartedListener);
+                configurations = null;
+            }
         }
         var project = getProject();
         if (!project.isDisposed()) {

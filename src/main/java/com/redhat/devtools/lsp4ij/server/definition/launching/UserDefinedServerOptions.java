@@ -12,7 +12,7 @@ package com.redhat.devtools.lsp4ij.server.definition.launching;
 
 import com.google.gson.JsonElement;
 import com.intellij.openapi.project.Project;
-import com.redhat.devtools.lsp4ij.settings.GlobalLanguageServerSettings;
+import com.redhat.devtools.lsp4ij.launching.UserDefinedLanguageServerStore;
 import com.redhat.devtools.lsp4ij.settings.LanguageServerSettings;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -49,6 +49,7 @@ final class UserDefinedServerOptions {
 
     private static @Nullable LanguageServerSettings.LanguageServerDefinitionSettings settings(
             @NotNull UserDefinedLanguageServerDefinition definition) {
-        return GlobalLanguageServerSettings.getInstance().getLanguageServerSettings(definition.getId());
+        return UserDefinedLanguageServerStore.of(definition).getConfigurations()
+                .getLanguageServerSettings(definition.getId());
     }
 }

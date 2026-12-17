@@ -33,6 +33,7 @@ import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAd
 import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplate;
 import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplateManager;
 import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSettings;
+import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterStore;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import com.redhat.devtools.lsp4ij.templates.TemplateComparison;
 import com.redhat.devtools.lsp4ij.settings.ServerTrace;
@@ -104,7 +105,7 @@ public class DebugAdapterServerView implements Disposable {
     public boolean isModified() {
         String descriptorFactoryId = debugAdapterServer.getId();
         if (isUserDefined) {
-            UserDefinedDebugAdapterServerSettings.ItemSettings settings = UserDefinedDebugAdapterServerSettings.getInstance().getSettings(descriptorFactoryId);
+            UserDefinedDebugAdapterServerSettings.ItemSettings settings = UserDefinedDebugAdapterStore.of(debugAdapterServer).getItemSettings(descriptorFactoryId);
             if (settings == null) {
                 return true;
             }
@@ -139,7 +140,7 @@ public class DebugAdapterServerView implements Disposable {
 
         if (isUserDefined) {
             // User defined language server
-            UserDefinedDebugAdapterServerSettings.ItemSettings settings = UserDefinedDebugAdapterServerSettings.getInstance().getSettings(debugAdapterServerId);
+            UserDefinedDebugAdapterServerSettings.ItemSettings settings = UserDefinedDebugAdapterStore.of(debugAdapterServer).getItemSettings(debugAdapterServerId);
             if (settings != null) {
                 this.setTransport(settings.getTransport());
                 this.setCommandLine(settings.getCommandLine());

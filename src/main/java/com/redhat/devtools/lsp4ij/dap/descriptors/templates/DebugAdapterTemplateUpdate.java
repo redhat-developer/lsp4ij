@@ -23,6 +23,7 @@ import com.redhat.devtools.lsp4ij.dap.DebugMode;
 import com.redhat.devtools.lsp4ij.dap.LaunchConfiguration;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSettings;
+import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterStore;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
@@ -64,12 +65,14 @@ public final class DebugAdapterTemplateUpdate extends TemplateUpdate {
 
     private final @NotNull UserDefinedDebugAdapterServerDefinition definition;
     private final @NotNull DAPTemplate template;
+    private final @NotNull UserDefinedDebugAdapterStore store;
 
     private DebugAdapterTemplateUpdate(@NotNull UserDefinedDebugAdapterServerDefinition definition,
                                        @NotNull DAPTemplate template) {
         super(template, definition.getTemplateBase(), DAPTemplateBase.of(template));
         this.definition = definition;
         this.template = template;
+        this.store = UserDefinedDebugAdapterStore.of(definition);
     }
 
     /**
@@ -166,10 +169,7 @@ public final class DebugAdapterTemplateUpdate extends TemplateUpdate {
     @Override
     protected void setIgnoredTemplateVersion(@Nullable String version) {
         definition.setIgnoredTemplateVersion(version);
-        var settings = getSettings();
-        if (settings != null) {
-            settings.setIgnoredTemplateVersion(version);
-        }
+        store.setIgnoredTemplateVersion(getServerId(), version);
     }
 
     @Override
@@ -217,7 +217,7 @@ public final class DebugAdapterTemplateUpdate extends TemplateUpdate {
                         settings.getTransport()),
                 true);
 
-        settings.setTemplateBase(newBase);
+        store.setTemplateBase(getServerId(), newBase);
         definition.setTemplateBase(newBase);
     }
 
@@ -274,7 +274,7 @@ public final class DebugAdapterTemplateUpdate extends TemplateUpdate {
     }
 
     private @Nullable UserDefinedDebugAdapterServerSettings.ItemSettings getSettings() {
-        return UserDefinedDebugAdapterServerSettings.getInstance().getSettings(getServerId());
+        return store.getItemSettings(getServerId());
     }
 
     private static @NotNull String nonNull(@Nullable String value) {
