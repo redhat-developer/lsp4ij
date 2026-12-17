@@ -134,6 +134,7 @@ public class DAPDebugRunner extends AsyncProgramRunner<RunnerSettings> {
         // check of an earlier run checked: this run starts the current command, unless it checks its start too (#2607)
         env.putUserData(DefaultDebugAdapterDescriptor.CHECKED_COMMAND, null);
         env.putUserData(DefaultDebugAdapterDescriptor.CHECKED_ENV_DATA, null);
+        env.putUserData(DefaultDebugAdapterDescriptor.CHECKED_TRANSPORT, null);
         var serverDefinition = dapState.getServerDescriptor().getServerDefinition();
         final ServerInstaller installer = serverDefinition != null ? serverDefinition.getServerInstaller() : null;
 
@@ -276,6 +277,8 @@ public class DAPDebugRunner extends AsyncProgramRunner<RunnerSettings> {
         // The descriptor starts the command which the check checks, and not the one which the user may give the debug
         // adapter in its settings while the check runs (#2607)
         env.putUserData(DefaultDebugAdapterDescriptor.CHECKED_COMMAND, Objects.requireNonNullElse(command, ""));
+        // And the transport which it talks with (#2563)
+        env.putUserData(DefaultDebugAdapterDescriptor.CHECKED_TRANSPORT, dapState.getStartTransport());
         String directory = dapState.getStartDirectory();
         // As the command, the environment variables which the check checks (#2612)
         var envData = dapState.getStartEnvData();

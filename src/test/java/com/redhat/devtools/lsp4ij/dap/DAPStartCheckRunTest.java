@@ -41,6 +41,7 @@ import com.redhat.devtools.lsp4ij.dap.installation.DebugAdapterServerInstallerBa
 import com.redhat.devtools.lsp4ij.installation.InstallerMessageShownException;
 import com.redhat.devtools.lsp4ij.installation.ServerInstaller;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
+import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -240,6 +241,26 @@ public class DAPStartCheckRunTest extends HeavyPlatformTestCase {
                 started.endsWith(SilentDebugAdapter.class.getName()));
         // Before the end of the test, which stops the session (#2509)
         waitUntilConnected();
+    }
+
+    public void testADebugSessionTalksWithTheTransportWhichTheStartCheckChecked() throws Exception {
+        String command = javaCommand(SilentDebugAdapter.class);
+        var configuration = configurationOfTheDebugAdapter(command);
+        debugAdapter.setTransport(UserDefinedTransport.STDIO);
+        execute(configuration);
+
+        PlatformTestUtil.waitWithEventsDispatching("the start check runs",
+                () -> blockingStartCheck.checking.getCount() == 0, BOUND_SECONDS);
+        // Applied in the settings of the debug adapter while the check runs: a socket on a port where nothing listens
+        debugAdapter.setTransport(new UserDefinedTransport(UserDefinedTransport.Mode.START_AND_CONNECT, null,
+                freePort()));
+        blockingStartCheck.release.countDown();
+
+        PlatformTestUtil.waitWithEventsDispatching("the debug session starts", () -> session.get() != null,
+                BOUND_SECONDS);
+        // Over the standard input and output of the command which the check checked, and not over a socket (#2563)
+        waitUntilConnected();
+        assertEquals(List.of(), notStartedCauses);
     }
 
     public void testADebugSessionStartsWithTheEnvironmentVariablesWhichTheStartCheckChecked() throws Exception {

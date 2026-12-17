@@ -25,6 +25,7 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import javax.swing.*;
+import java.util.Objects;
 
 /**
  * UI settings to configure a given debug adapter server
@@ -101,13 +102,18 @@ public class DebugAdapterServerConfigurable extends NamedConfigurable<DebugAdapt
      * Shows the command of the user-defined debug adapter in the Command field, as an installer which ran from the
      * Installer tab has set it, and leaves the other fields as they are, with the edits which aren't applied yet: a full
      * {@link #reset()} would discard them, as the installer JSON that just ran (#2570). The transport which the fields
-     * show stays too, unless it is the standard input and output and the command of the installer takes
-     * {@code ${port}}: then it is a socket on a free port, as the installer made it for the debug adapter (#2563).
+     * show stays too, unless an installer set a command, other than the one which the page shows, which takes
+     * {@code ${port}} while the fields show the standard input and output: then it is a socket on a free port, as the
+     * installer made it for the debug adapter (#2563). After an Apply of the page itself, which also changes the command
+     * and the transport, the page already shows them, and the standard input and output stays as it was applied.
      */
     public void resetCommandLine() {
         if (myView != null && serverDefinition instanceof UserDefinedDebugAdapterServerDefinition userDefinedServer) {
-            myView.setTransport(UserDefinedDebugAdapterServerDefinition.forInstalledCommand(myView.getTransport(),
-                    userDefinedServer.getCommandLine()));
+            String command = userDefinedServer.getCommandLine();
+            if (!Objects.equals(myView.getCommandLine(), command)) {
+                myView.setTransport(UserDefinedDebugAdapterServerDefinition.forInstalledCommand(myView.getTransport(),
+                        command));
+            }
             myView.setCommandLine(userDefinedServer.getCommandLine());
         }
     }

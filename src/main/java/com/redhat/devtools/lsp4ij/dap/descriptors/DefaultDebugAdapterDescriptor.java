@@ -34,6 +34,7 @@ import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSettings.FilterItemSettings;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
+import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -119,7 +120,7 @@ public class DefaultDebugAdapterDescriptor extends DebugAdapterDescriptor {
 
             // The command of a user-defined debug adapter talks as its transport says (#2563), and any other one as
             // before, with a socket on a free port for its ${port}
-            var transport = dapOptions.resolveTransport();
+            var transport = resolveRunTransport(dapOptions);
             if (transport != null) {
                 return createStartServerCommandLine(
                         workingDirectory,
@@ -206,6 +207,16 @@ public class DefaultDebugAdapterDescriptor extends DebugAdapterDescriptor {
      */
     @ApiStatus.Internal
     public static final Key<EnvironmentVariablesData> CHECKED_ENV_DATA = Key.create("lsp4ij.dap.checkedEnvData");
+
+    /**
+     * The transport of the debug adapter when the {@code start} check of its installer checked its command
+     * ({@link #CHECKED_COMMAND}), which the run then talks with, as it starts that command: the user can change the
+     * transport in the settings while the check runs (#2563). Null with a checked command for a run which talks as
+     * without a transport, as one with a command of the run configuration itself. The runner sets and removes it with
+     * {@link #CHECKED_COMMAND}.
+     */
+    @ApiStatus.Internal
+    public static final Key<UserDefinedTransport> CHECKED_TRANSPORT = Key.create("lsp4ij.dap.checkedTransport");
 
     /**
      * Starts the Debug Adapter server, unless the DAP parameters, or the command which the run starts, use
