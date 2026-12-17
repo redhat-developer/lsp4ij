@@ -313,7 +313,12 @@ factory.
 
 * `createStartServerCommandLine(command)` parses the command and replaces `${port}` with a free port, which the client
   then uses. `createStartServerCommandLine(workingDirectory, command, environmentVariables, includeSystemEnvironment)`
-  sets the working directory and the environment variables of the process too.
+  sets the working directory and the environment variables of the process too. These keep the rule which came before
+  the `Transport` of a user-defined debug adapter: `${port}` is a free port. The variant which also takes a
+  `UserDefinedTransport` creates the command line as that transport says: over the standard input and output,
+  `${port}` stays as it is, and a socket on a fixed port gives `${port}` that port, which the client connects to also
+  when the command doesn't take it. The generic DAP Run/Debug configuration uses it for the command of its user-defined
+  DAP server.
   `LaunchUtils.getWorkingDirectory(workingDirectory, file, project)` gives the working directory of the generic
   configuration: the one it sets, and without one the directory of its file, or the project's directory.
 * `startServer(GeneralCommandLine)` starts the process. When the process ends, the console shows its exit code.

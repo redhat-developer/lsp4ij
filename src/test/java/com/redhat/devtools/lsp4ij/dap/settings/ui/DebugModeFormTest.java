@@ -197,7 +197,9 @@ public class DebugModeFormTest extends BasePlatformTestCase {
         Rectangle attach = bounds(component, attachButton(component));
         Rectangle address = bounds(component,
                 label(component, "dap.settings.editor.configuration.attach.address.field"));
-        Rectangle port = bounds(component, label(component, "dap.settings.editor.configuration.attach.port.field"));
+        // In the Configuration tab: the Port of the transport of the Server tab has the same text (#2563)
+        Rectangle port = bounds(component, label(configurationTab(),
+                "dap.settings.editor.configuration.attach.port.field"));
         Rectangle addressField = bounds(component, attachField(component, 0));
         Rectangle portField = bounds(component, attachField(component, 1));
         Rectangle startServer = bounds(component, startServerCheckBox(component));

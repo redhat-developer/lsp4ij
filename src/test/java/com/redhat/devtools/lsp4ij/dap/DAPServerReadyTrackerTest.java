@@ -13,6 +13,7 @@ package com.redhat.devtools.lsp4ij.dap;
 import com.intellij.execution.process.NopProcessHandler;
 import com.intellij.execution.process.ProcessOutputType;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
+import com.redhat.devtools.lsp4ij.dap.configurations.extractors.NetworkAddressExtractor;
 import com.redhat.devtools.lsp4ij.dap.descriptors.ServerReadyConfig;
 import org.jetbrains.annotations.NotNull;
 
@@ -53,6 +54,25 @@ public class DAPServerReadyTrackerTest extends BasePlatformTestCase {
         tracker.get(BOUND_SECONDS, TimeUnit.SECONDS);
         assertEquals("::1", tracker.getAddress());
         assertEquals(Integer.valueOf(12345), tracker.getPort());
+        assertNull(tracker.getNotReadyFailure());
+    }
+
+    public void testTheLineOfADebugAdapterWhichTalksOverItsStandardInputAndOutputOnlySaysThatItIsReady()
+            throws Exception {
+        // A debug adapter whose transport is stdio is talked to over its standard input and output, whatever address and
+        // port the line has (#2563)
+        var processHandler = startedProcessHandler();
+        var tracker = new DAPServerReadyTracker(
+                ServerReadyConfig.readyPatternOnly(new NetworkAddressExtractor(RDBG_PATTERN)), DebugMode.LAUNCH,
+                processHandler);
+        tracker.track();
+
+        processHandler.notifyTextAvailable("DEBUGGER: Debugger can attach via TCP/IP (127.0.0.1:12345)\n",
+                ProcessOutputType.STDERR);
+
+        tracker.get(BOUND_SECONDS, TimeUnit.SECONDS);
+        assertNull(tracker.getAddress());
+        assertNull(tracker.getPort());
         assertNull(tracker.getNotReadyFailure());
     }
 

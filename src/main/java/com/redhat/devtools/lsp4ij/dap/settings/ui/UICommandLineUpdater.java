@@ -41,13 +41,19 @@ public class UICommandLineUpdater implements CommandLineUpdater {
 
     @Override
     public void setCommandLine(String commandLine) {
+        // A command which takes ${port} listens on it: a debug adapter which talked over its standard input and output
+        // talks over a socket on that port from now on (#2563)
+        var previousTransport = createdServer.getTransport();
+        var transport = UserDefinedDebugAdapterServerDefinition.forInstalledCommand(previousTransport, commandLine);
         createdServer.setCommandLine(commandLine);
+        createdServer.setTransport(transport);
 
         // Update command line settings
         String serverId = createdServer.getId();
         var settings = UserDefinedDebugAdapterServerSettings.getInstance().getSettings(serverId);
         if (settings != null) {
             settings.setCommandLine(commandLine);
+            settings.setTransport(transport);
             UserDefinedDebugAdapterServerSettings.getInstance().setSettings(serverId, settings);
         }
 
@@ -64,7 +70,9 @@ public class UICommandLineUpdater implements CommandLineUpdater {
                 false,
                 false,
                 false,
-                false);
+                false,
+                false,
+                !transport.equals(previousTransport));
         DebugAdapterManager.getInstance().handleChangeEvent(event);
     }
 }

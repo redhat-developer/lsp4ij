@@ -20,6 +20,8 @@ import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.JBUI;
 import com.redhat.devtools.lsp4ij.server.definition.launching.TransportSupport;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
+import org.jetbrains.annotations.ApiStatus;
+import org.jetbrains.annotations.Nls;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -45,8 +47,12 @@ import static com.redhat.devtools.lsp4ij.LanguageServerBundle.messageHtml;
  * The transport of a user-defined language server in its Server tab: the standard input and output of its process, or
  * a socket, in one of three modes, with its port. The socket's fields show only for a socket, the host only for a
  * language server which runs already, and the choice of a free port only for a language server which LSP4IJ starts.
+ * <p>
+ * The transport of a user-defined debug adapter ({@link #forDebugAdapter(String)}) has one socket mode only, in which
+ * LSP4IJ starts the debug adapter and connects to it, so it has neither the modes nor the host (#2563).
  */
-final class TransportFields {
+@ApiStatus.Internal
+public final class TransportFields {
 
     private static final int GAP = 12;
     private static final int MAX_PORT = 65_535;
@@ -83,8 +89,15 @@ final class TransportFields {
     private final JPanel portRow = row(0, portChoice, port);
     private final List<Runnable> changeListeners = new ArrayList<>();
     private List<TransportSupport> supportedTransports = List.of();
+    // False for a debug adapter, whose only socket mode is START_AND_CONNECT: its fields have no mode and no host
+    private final boolean hasSocketModes;
 
     TransportFields() {
+        this(true);
+    }
+
+    private TransportFields(boolean hasSocketModes) {
+        this.hasSocketModes = hasSocketModes;
         group(stdio, socket);
         group(attach, startAndConnect, startAndAccept);
         group(autoPort, fixedPort);
@@ -110,6 +123,22 @@ final class TransportFields {
     }
 
     /**
+     * Returns the transport fields of a user-defined debug adapter: the standard input and output of its process, or a
+     * socket on a port which is Auto or Fixed. A debug adapter has one socket mode only, in which LSP4IJ starts it, it
+     * listens, and LSP4IJ connects to it ({@link UserDefinedTransport.Mode#START_AND_CONNECT}): connecting to one which
+     * runs already is what an attach does, and the DAP client never listens for a debug adapter to connect. So the
+     * fields have neither the socket modes nor the host, and a socket is always in that mode.
+     *
+     * @param portHint the hint under the port, which says what Auto means for a debug adapter.
+     * @return the transport fields of a debug adapter.
+     */
+    public static @NotNull TransportFields forDebugAdapter(@NotNull @Nls String portHint) {
+        var fields = new TransportFields(false);
+        fields.portHint.setText(portHint);
+        return fields;
+    }
+
+    /**
      * Returns the host field of a language server which runs already.
      */
     @NotNull JBTextField getHostField() {
@@ -121,7 +150,14 @@ final class TransportFields {
      *
      * @param builder the form of the Server tab.
      */
-    void addTo(@NotNull FormBuilder builder) {
+    public void addTo(@NotNull FormBuilder builder) {
+        if (!hasSocketModes) {
+            // Neither the modes, nor the host, nor the hints of a template, which a debug adapter hasn't got
+            builder.addLabeledComponent(message("language.server.transport"), transportRow);
+            builder.addLabeledComponent(portLabel, portRow);
+            builder.addComponent(portHint, 0);
+            return;
+        }
         builder.addLabeledComponent(message("language.server.transport"), transportRow);
         builder.addComponent(stdioOnlyHint, 0);
         builder.addComponent(socketOnlyHint, 0);
@@ -140,7 +176,7 @@ final class TransportFields {
      *
      * @param listener the listener.
      */
-    void addChangeListener(@NotNull Runnable listener) {
+    public void addChangeListener(@NotNull Runnable listener) {
         changeListeners.add(listener);
     }
 
@@ -173,9 +209,13 @@ final class TransportFields {
      * @return the transport which the fields show.
      */
     @NotNull
-    UserDefinedTransport getTransport() {
+    public UserDefinedTransport getTransport() {
         if (!socket.isSelected()) {
             return UserDefinedTransport.STDIO;
+        }
+        if (!hasSocketModes) {
+            return new UserDefinedTransport(UserDefinedTransport.Mode.START_AND_CONNECT, null,
+                    autoPort.isSelected() ? 0 : port.getNumber());
         }
         if (attach.isSelected()) {
             String text = host.getText().trim();
@@ -189,12 +229,16 @@ final class TransportFields {
 
     /**
      * Shows the given transport. For the standard input and output, the socket's fields keep their defaults: a
-     * language server which connects to LSP4IJ, on a free port.
+     * language server which connects to LSP4IJ, on a free port. The fields of a debug adapter show any socket in their
+     * only mode, without its host.
      *
      * @param transport the transport.
      */
-    void setTransport(@NotNull UserDefinedTransport transport) {
-        switch (transport.mode()) {
+    public void setTransport(@NotNull UserDefinedTransport transport) {
+        var mode = hasSocketModes || transport.mode() == UserDefinedTransport.Mode.STDIO
+                ? transport.mode()
+                : UserDefinedTransport.Mode.START_AND_CONNECT;
+        switch (mode) {
             case STDIO -> {
                 stdio.setSelected(true);
                 startAndAccept.setSelected(true);
@@ -212,7 +256,7 @@ final class TransportFields {
                 startAndAccept.setSelected(true);
             }
         }
-        host.setText(transport.host() != null ? transport.host() : "");
+        host.setText(hasSocketModes && transport.host() != null ? transport.host() : "");
         (transport.port() == 0 ? autoPort : fixedPort).setSelected(true);
         port.setNumber(transport.port());
         update();
@@ -226,7 +270,7 @@ final class TransportFields {
      * @return the error of the host or port, or null if they can be used.
      */
     @Nullable
-    ValidationInfo validate() {
+    public ValidationInfo validate() {
         if (!socket.isSelected()) {
             return null;
         }
@@ -307,7 +351,7 @@ final class TransportFields {
         boolean isAttach = isSocket && attach.isSelected();
         for (var component : List.of(socketLabel, attach, startAndConnectLabel, startAndConnect, startAndAcceptLabel,
                 startAndAccept)) {
-            component.setVisible(isSocket);
+            component.setVisible(isSocket && hasSocketModes);
         }
         hostLabel.setVisible(isAttach);
         host.setVisible(isAttach);

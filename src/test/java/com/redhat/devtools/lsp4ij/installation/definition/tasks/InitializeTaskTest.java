@@ -11,6 +11,7 @@ import com.intellij.execution.ui.ConsoleViewContentType;
 import com.intellij.openapi.progress.EmptyProgressIndicator;
 import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.testFramework.TestApplicationManager;
+import com.intellij.util.net.NetUtils;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.installation.CommandLineUpdater;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
@@ -274,6 +275,34 @@ public class InitializeTaskTest {
 
         assertTrue(checkAServerWhichEnds(ANSWER_TIMEOUT, context),
                 "the debug adapter answers initialize over the socket: " + context.printed);
+        assertEquals(List.of("initialize", "disconnect"), received());
+        assertGone();
+    }
+
+    @Test
+    public void testADebugAdapterWithASocketOnAFixedPortIsCheckedOverASocketToThatPort() throws Exception {
+        // The command doesn't take the port: the debug adapter listens on it by itself, as its transport says (#2563)
+        int port = NetUtils.findAvailableSocketPort();
+        var server = debugAdapter(command("dap", "answer", "listen", String.valueOf(port)), null);
+        server.setTransport(new UserDefinedTransport(UserDefinedTransport.Mode.START_AND_CONNECT, null, port));
+        var context = context(server);
+
+        assertTrue(checkAServerWhichEnds(ANSWER_TIMEOUT, context),
+                "the debug adapter answers initialize over the socket: " + context.printed);
+        assertEquals(List.of("initialize", "disconnect"), received());
+        assertGone();
+    }
+
+    @Test
+    public void testADebugAdapterWhichTalksOverItsStandardInputAndOutputIsCheckedThereWithoutWaitingForItsPattern()
+            throws Exception {
+        // It never prints the line of its pattern, which only says that it is ready (#2563)
+        var server = debugAdapter(command("dap", "answer"), TRACE);
+        server.setTransport(UserDefinedTransport.STDIO);
+        var context = context(server);
+
+        assertTrue(checkAServerWhichEnds(ANSWER_TIMEOUT, context),
+                "the debug adapter answers initialize over its standard input and output: " + context.printed);
         assertEquals(List.of("initialize", "disconnect"), received());
         assertGone();
     }

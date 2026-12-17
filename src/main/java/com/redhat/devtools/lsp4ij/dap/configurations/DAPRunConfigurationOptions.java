@@ -37,6 +37,7 @@ import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.settings.ServerReference;
 import com.redhat.devtools.lsp4ij.settings.ServerReferenceChoices;
 import com.redhat.devtools.lsp4ij.settings.ServerReferenceChoices.Kind;
+import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
@@ -1072,6 +1073,29 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
     public @NotNull String getRunCommand() {
         // Through the deprecated getter, which a subclass of the options may override
         return Objects.requireNonNullElse(getCommand(), "");
+    }
+
+    /**
+     * Returns how a run talks to the debug adapter which it starts with the command of its user-defined debug adapter:
+     * the transport of the debug adapter (#2563). A run which starts another command, as the run configuration's own
+     * one, which a plugin sets, or one which the options of a plugin give through {@link #getCommand()}, and a run of a
+     * copy of the debug adapter that an older LSP4IJ stored ({@link #isCopyOfDebugAdapter()}), until it is migrated,
+     * talk as they did before the transport existed: over a
+     * socket to a free port for {@code ${port}} in the command, else to the port which the ready pattern finds, and
+     * otherwise over the standard input and output.
+     *
+     * @return the transport of the debug adapter, or null if the run doesn't start the command of a user-defined debug
+     * adapter.
+     */
+    @ApiStatus.Internal
+    public @Nullable UserDefinedTransport resolveTransport() {
+        if (StringUtils.isNotBlank(command.getValue(this)) || isCopyOfDebugAdapter()
+                || !(getDebugAdapterServer() instanceof UserDefinedDebugAdapterServerDefinition server)) {
+            return null;
+        }
+        // Through the getter, which the options of a plugin may override to give a command of their own
+        String runCommand = getRunCommand();
+        return runCommand.equals(Objects.requireNonNullElse(server.getCommandLine(), "")) ? server.getTransport() : null;
     }
 
     /**

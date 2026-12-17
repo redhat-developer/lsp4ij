@@ -20,6 +20,7 @@ import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplate;
 import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplateBase;
 import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplateManager;
 import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSettings;
+import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.List;
@@ -50,6 +51,40 @@ public class NewDebugAdapterServerDialogTemplateTest extends BasePlatformTestCas
             var stored = UserDefinedDebugAdapterServerSettings.getInstance().getSettings(added.getId());
             assertNotNull(stored);
             assertEquals("go-delve", stored.getTemplateId());
+        } finally {
+            DebugAdapterManager.getInstance().removeDebugAdapterServer(added);
+        }
+    }
+
+    public void testTheAddedDebugAdapterGetsTheTransportOfItsTemplate() {
+        // Go Delve prints the port it listens on, which its ready pattern finds (#2563)
+        var dialog = new NewDebugAdapterServerDialog(getProject());
+        dialog.loadFromTemplate(template("go-delve"));
+
+        var added = add(dialog);
+        try {
+            assertEquals(UserDefinedDebugAdapterServerDefinition.SOCKET_AUTO, added.getTransport());
+            var stored = UserDefinedDebugAdapterServerSettings.getInstance().getSettings(added.getId());
+            assertNotNull(stored);
+            assertSame(UserDefinedTransport.Mode.START_AND_CONNECT, stored.getTransportMode());
+            assertEquals(0, stored.getSocketPort());
+        } finally {
+            DebugAdapterManager.getInstance().removeDebugAdapterServer(added);
+        }
+    }
+
+    public void testADebugAdapterWhichTalksOverItsStandardInputAndOutputGetsThatTransportFromItsTemplate() {
+        var dialog = new NewDebugAdapterServerDialog(getProject());
+        dialog.loadFromTemplate(template("go-delve"));
+        // The template loaded last gives the transport
+        dialog.loadFromTemplate(template("python-debugpy"));
+
+        var added = add(dialog);
+        try {
+            assertSame(UserDefinedTransport.STDIO, added.getTransport());
+            var stored = UserDefinedDebugAdapterServerSettings.getInstance().getSettings(added.getId());
+            assertNotNull(stored);
+            assertSame(UserDefinedTransport.Mode.STDIO, stored.getTransportMode());
         } finally {
             DebugAdapterManager.getInstance().removeDebugAdapterServer(added);
         }

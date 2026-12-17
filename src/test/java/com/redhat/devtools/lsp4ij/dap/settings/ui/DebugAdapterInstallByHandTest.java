@@ -21,6 +21,7 @@ import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPSettingsEditor;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.settings.DebugAdapterServerConfigurable;
+import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
 import org.jetbrains.annotations.NotNull;
 
 import javax.swing.JComponent;
@@ -100,6 +101,38 @@ public class DebugAdapterInstallByHandTest extends BasePlatformTestCase {
 
             assertEquals("dlv dap --log", view.getCommandLine());
             assertEquals("the edit which isn't applied yet is kept", "edited.example.org", view.getAttachAddress());
+        } finally {
+            DebugAdapterManager.getInstance().removeDebugAdapterServer(server);
+        }
+    }
+
+    public void testAnInstallerWhichSetsTheCommandKeepsATransportWhichIsntAppliedYet() {
+        var server = new UserDefinedDebugAdapterServerDefinition("install-by-hand", "Install by hand", "dap-server",
+                List.of(), List.of());
+        server.setTransport(UserDefinedTransport.STDIO);
+        DebugAdapterManager.getInstance().addDebugAdapterServerWithoutNotification(server);
+        try {
+            var configurable = new DebugAdapterServerConfigurable(server, () -> {}, getProject());
+            configurable.createOptionsPanel();
+            configurable.reset();
+            Disposer.register(getTestRootDisposable(), configurable::disposeUIResources);
+            var view = view(configurable);
+            var fixed = new UserDefinedTransport(UserDefinedTransport.Mode.START_AND_CONNECT, null, 4711);
+            view.setTransport(fixed);
+            server.setCommandLine("dap-server --listen");
+
+            configurable.resetCommandLine();
+
+            assertEquals("the transport which isn't applied yet is kept", fixed, view.getTransport());
+
+            // The standard input and output which the page shows becomes a socket for a command which takes the port,
+            // as the installer makes it for the debug adapter
+            view.setTransport(UserDefinedTransport.STDIO);
+            server.setCommandLine("dap-server --port ${port}");
+
+            configurable.resetCommandLine();
+
+            assertEquals(UserDefinedDebugAdapterServerDefinition.SOCKET_AUTO, view.getTransport());
         } finally {
             DebugAdapterManager.getInstance().removeDebugAdapterServer(server);
         }

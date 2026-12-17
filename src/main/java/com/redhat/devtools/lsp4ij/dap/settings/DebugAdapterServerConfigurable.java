@@ -87,6 +87,8 @@ public class DebugAdapterServerConfigurable extends NamedConfigurable<DebugAdapt
 
     @Override
     public void apply() throws ConfigurationException {
+        // Nothing is saved with a transport which can't be used (#2563)
+        myView.checkFields();
         myView.apply();
     }
 
@@ -98,10 +100,14 @@ public class DebugAdapterServerConfigurable extends NamedConfigurable<DebugAdapt
     /**
      * Shows the command of the user-defined debug adapter in the Command field, as an installer which ran from the
      * Installer tab has set it, and leaves the other fields as they are, with the edits which aren't applied yet: a full
-     * {@link #reset()} would discard them, as the installer JSON that just ran (#2570).
+     * {@link #reset()} would discard them, as the installer JSON that just ran (#2570). The transport which the fields
+     * show stays too, unless it is the standard input and output and the command of the installer takes
+     * {@code ${port}}: then it is a socket on a free port, as the installer made it for the debug adapter (#2563).
      */
     public void resetCommandLine() {
         if (myView != null && serverDefinition instanceof UserDefinedDebugAdapterServerDefinition userDefinedServer) {
+            myView.setTransport(UserDefinedDebugAdapterServerDefinition.forInstalledCommand(myView.getTransport(),
+                    userDefinedServer.getCommandLine()));
             myView.setCommandLine(userDefinedServer.getCommandLine());
         }
     }
