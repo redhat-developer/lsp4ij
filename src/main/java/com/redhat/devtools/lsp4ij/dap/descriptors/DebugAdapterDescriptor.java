@@ -426,7 +426,7 @@ public abstract class DebugAdapterDescriptor implements DebuggableFile {
             var wait = dapOptions.resolveDebugServerWait();
             return switch (wait.strategy()) {
                 case TIMEOUT -> new ServerReadyConfig(wait.connectTimeout());
-                case TRACE -> isStdio(dapOptions.resolveTransport()) && dapOptions.getOwnDebugServerWait() == null
+                case TRACE -> isStdio(resolveRunTransport(dapOptions)) && dapOptions.getOwnDebugServerWait() == null
                         // The line of a debug adapter which talks over its standard input and output only says that it
                         // is ready (#2563). The ready pattern of the run configuration itself, which overrides the
                         // debug adapter's one, still gives the address, as it did before the transport existed
@@ -436,6 +436,17 @@ public abstract class DebugAdapterDescriptor implements DebuggableFile {
             };
         }
         return new ServerReadyConfig(500);
+    }
+
+    /**
+     * Returns the transport which the run talks to the debug adapter with: the one which it had when the start check of
+     * its installer checked the command which the run starts ({@link DefaultDebugAdapterDescriptor#CHECKED_TRANSPORT}),
+     * else the current one, or null if the run doesn't start the command of a user-defined debug adapter (#2563).
+     */
+    @Nullable UserDefinedTransport resolveRunTransport(@NotNull DAPRunConfigurationOptions dapOptions) {
+        return environment.getUserData(DefaultDebugAdapterDescriptor.CHECKED_COMMAND) != null
+                ? environment.getUserData(DefaultDebugAdapterDescriptor.CHECKED_TRANSPORT)
+                : dapOptions.resolveTransport();
     }
 
     private static boolean isStdio(@Nullable UserDefinedTransport transport) {

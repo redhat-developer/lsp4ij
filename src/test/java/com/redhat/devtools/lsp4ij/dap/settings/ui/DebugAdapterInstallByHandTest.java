@@ -138,6 +138,32 @@ public class DebugAdapterInstallByHandTest extends BasePlatformTestCase {
         }
     }
 
+    public void testAnApplyOfTheStandardInputAndOutputForACommandWhichTakesThePortKeepsIt() throws Exception {
+        var server = new UserDefinedDebugAdapterServerDefinition("install-by-hand", "Install by hand",
+                "dap-server --port ${port}", List.of(), List.of());
+        DebugAdapterManager.getInstance().addDebugAdapterServerWithoutNotification(server);
+        try {
+            var configurable = new DebugAdapterServerConfigurable(server, () -> {}, getProject());
+            configurable.createOptionsPanel();
+            configurable.reset();
+            Disposer.register(getTestRootDisposable(), configurable::disposeUIResources);
+            var view = view(configurable);
+            assertEquals(UserDefinedDebugAdapterServerDefinition.SOCKET_AUTO, view.getTransport());
+            // Applied with its warning, which lets it be saved
+            view.setTransport(UserDefinedTransport.STDIO);
+            configurable.apply();
+
+            // As the settings page does once the apply changed the transport
+            configurable.resetCommandLine();
+
+            assertSame("the transport which was applied stays", UserDefinedTransport.STDIO, view.getTransport());
+            assertSame(UserDefinedTransport.STDIO, server.getTransport());
+            assertFalse("the page has nothing left to apply", configurable.isModified());
+        } finally {
+            DebugAdapterManager.getInstance().removeDebugAdapterServer(server);
+        }
+    }
+
     /**
      * Returns the settings page of the configurable, which it creates in createOptionsPanel() and keeps to itself.
      */

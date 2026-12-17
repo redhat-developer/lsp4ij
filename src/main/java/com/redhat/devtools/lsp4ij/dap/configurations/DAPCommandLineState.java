@@ -30,6 +30,7 @@ import com.redhat.devtools.lsp4ij.dap.descriptors.ServerReadyConfig;
 import com.redhat.devtools.lsp4ij.installation.CommandLineUpdater;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
+import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
 import com.redhat.devtools.lsp4ij.settings.ServerTrace;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
@@ -180,6 +181,18 @@ public class DAPCommandLineState extends CommandLineState implements CommandLine
             return StringUtils.isBlank(command) ? null : command;
         }
         return getCommandLine();
+    }
+
+    /**
+     * Returns the transport which the descriptor talks to the Debug Adapter with, as it starts the command of
+     * {@link #getStartCommand()}: the one of its user-defined debug adapter, which the run keeps with the command that
+     * the {@code start} check of its installer checks (#2563).
+     *
+     * @return the transport, or null if the run talks as without one, as it does with a command of its own.
+     */
+    @ApiStatus.Internal
+    public @Nullable UserDefinedTransport getStartTransport() {
+        return options instanceof DAPRunConfigurationOptions dapOptions ? dapOptions.resolveTransport() : null;
     }
 
     /**
