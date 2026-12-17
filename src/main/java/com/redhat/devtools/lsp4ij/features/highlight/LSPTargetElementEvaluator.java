@@ -25,11 +25,24 @@ import com.redhat.devtools.lsp4ij.features.LSPPsiElement;
 import com.redhat.devtools.lsp4ij.features.semanticTokens.viewProvider.LSPSemanticTokensFileViewProvider;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.VisibleForTesting;
+
+import java.util.Set;
 
 /**
  * Finds the name identifier at the specified coordinates as the target PSI element.
  */
 public class LSPTargetElementEvaluator extends TargetElementEvaluatorEx2 {
+
+    /**
+     * The handlers of IntelliJ's Go to Declaration (or Usages), and of Go to Declaration only, by name, as the second
+     * is internal: both ask the GotoDeclarationHandlers first.
+     */
+    @VisibleForTesting
+    static final Set<String> GOTO_DECLARATION_HANDLERS = Set.of(
+            "com.intellij.codeInsight.navigation.actions.GotoDeclarationOrUsageHandler2",
+            "com.intellij.codeInsight.navigation.actions.GotoDeclarationOnlyHandler2");
+
     @Override
     @Nullable
     public PsiElement adjustReferenceOrReferencedElement(@NotNull PsiFile file,
@@ -60,9 +73,35 @@ public class LSPTargetElementEvaluator extends TargetElementEvaluatorEx2 {
             }
         }
 
+        // Go to Declaration, which Ctrl+hover shows the target of, asks the GotoDeclarationHandlers first, among them
+        // LSPGotoDeclarationHandler, which asks the language server for the definition. When it asks this evaluator
+        // next, the language server had none, and the word at the caret would be its own declaration: Ctrl+hover would
+        // underline any word as a link, and Go to Declaration would go to its start (#2722). Go to Type Declaration asks
+        // with the same flags, and needs the word, to ask the language server for its type.
+        if (!BitUtil.isSet(flags, TargetElementUtil.ELEMENT_NAME_ACCEPTED) && isAskedByGotoDeclaration()) {
+            return null;
+        }
+
         // Nope. Try to find the word at the caret and return a fake PSI element for it
         TextRange targetTextRange = LSPIJUtils.getWordRangeAt(editor.getDocument(), file, offset);
         return targetTextRange != null ? new LSPPsiElement(file, targetTextRange) : null;
+    }
+
+    /**
+     * Returns true if Go to Declaration asks: IntelliJ tells an evaluator nothing else of the action which asks it.
+     *
+     * @return true if Go to Declaration asks.
+     */
+    private static boolean isAskedByGotoDeclaration() {
+        return StackWalker.getInstance().walk(frames -> frames
+                .map(frame -> outerClassName(frame.getClassName()))
+                .anyMatch(GOTO_DECLARATION_HANDLERS::contains));
+    }
+
+    // The class of its companion, or of a lambda, is in its outer class
+    private static @NotNull String outerClassName(@NotNull String className) {
+        int nested = className.indexOf('$');
+        return nested < 0 ? className : className.substring(0, nested);
     }
 
     /**
