@@ -460,6 +460,24 @@ public abstract class DebugAdapterDescriptor implements DebuggableFile {
     }
 
     /**
+     * Returns true if Evaluate Expression evaluates while the program runs, with no stopped frame to evaluate in. It
+     * then sends an 'evaluate' request with the context {@code repl} and no 'frameId', which DAP evaluates in the global
+     * scope: the same request as a line typed in the Debug console while the program runs.
+     * <p>
+     * A Debug Adapter which takes such a line as the input of the running program, as one that passes the lines of the
+     * Debug console to the program's standard input, can't tell the two apart: it would take an expression to evaluate
+     * as a line of input. Its descriptor returns false: Evaluate Expression is then not available while the program
+     * runs, as before LSP4IJ 0.31.0. Evaluation in a stopped frame, watches, the values shown by hovers and the lines of
+     * the Debug console are the same either way.
+     *
+     * @return true if Evaluate Expression evaluates while the program runs, which is the default.
+     * @since 0.31.1
+     */
+    public boolean isGlobalEvaluationEnabled() {
+        return true;
+    }
+
+    /**
      * Returns true if "Installer" tab must be shown and false otherwise.
      *
      * @return true if "Installer" tab must be shown and false otherwise.

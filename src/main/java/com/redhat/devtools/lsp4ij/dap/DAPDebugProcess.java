@@ -1312,10 +1312,12 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
     /**
      * Returns the evaluator of IntelliJ's Evaluate Expression: that of the selected stack frame when there is one, as
      * IntelliJ has it, and, while the program runs, the {@link DAPGlobalEvaluator}, which evaluates in the global scope
-     * with an 'evaluate' request without 'frameId'. A suspended session without a selected frame has none: an
-     * evaluation which is meant for a frame is never sent without it.
+     * with an 'evaluate' request without 'frameId', unless the descriptor of the Debug Adapter turns it off
+     * ({@link DebugAdapterDescriptor#isGlobalEvaluationEnabled()}). A suspended session without a selected frame has
+     * none: an evaluation which is meant for a frame is never sent without it.
      *
-     * @return the evaluator of the selected stack frame, the global evaluator while the program runs, or null.
+     * @return the evaluator of the selected stack frame, the global evaluator while the program runs, if the
+     * descriptor of the Debug Adapter doesn't turn it off, or null.
      */
     @Override
     public @Nullable XDebuggerEvaluator getEvaluator() {
@@ -1324,7 +1326,10 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
         if (frame != null) {
             return frame.getEvaluator();
         }
-        if (session.isSuspended() || session.isStopped() || isStopping() || parentClient == null) {
+        if (session.isSuspended() || session.isStopped() || isStopping() || parentClient == null
+                // The descriptor of a Debug Adapter which would take a global evaluation for a line of the program's
+                // input turns it off (#2719)
+                || !serverDescriptor.isGlobalEvaluationEnabled()) {
             return null;
         }
         return getGlobalEvaluator();
