@@ -161,6 +161,9 @@ public class SelectedEditorConnectionTest extends LSPCodeInsightFixtureTestCase 
         var reopened = expectDidOpen("closed.ts");
         var indexed = holdTheWaitsForIndexing();
         try {
+            // Deprecated (#2655), and marked for removal from 2026.2, with no version, but the only constructor which
+            // names a file without an editor, as the selection of a closed tab does: FileEditorWithProvider, which the
+            // other one takes, needs an editor
             projectEditorListeners().selectionChanged(
                     new FileEditorManagerEvent(editors, null, null, null, closed.getVirtualFile(), null, null));
         } finally {

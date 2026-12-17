@@ -135,6 +135,9 @@ public class EditorWindowConnectionTest extends LSPCodeInsightFixtureTestCase {
         editors.closeFile(file, source);
         file.putUserData(FileEditorManagerKeys.CLOSING_TO_REOPEN, null);
         assertFalse("the file must be in no editor until the drop opens it", editors.isFileOpen(file));
+        // Deprecated (#2655), and an error for a Kotlin caller from 2026.2, but the only call which opens a file in a
+        // given window: its replacement, openFile(VirtualFile, EditorWindow, FileEditorOpenOptions), takes
+        // FileEditorOpenOptions, which is internal in 2025.3 to 2026.2
         editors.openFileWithProviders(file, false, target);
 
         assertTrue("the drop must open the file in the other window", target.isFileOpen(file));

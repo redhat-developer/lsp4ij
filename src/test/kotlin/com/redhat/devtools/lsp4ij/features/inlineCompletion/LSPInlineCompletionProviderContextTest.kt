@@ -24,9 +24,16 @@ import org.eclipse.lsp4j.jsonrpc.messages.Either
 class LSPInlineCompletionProviderContextTest : LSPCompletionFixtureTestCase("*.inline-test") {
     private val provider = LSPInlineCompletionProvider()
 
+    /**
+     * The event of an explicit call of inline completion. Its constructor is deprecated, and marked for removal with no
+     * version in 2025.3 to 2026.2, as IntelliJ makes it internal (#2655), but no other public API makes the event.
+     */
+    private fun directCall() =
+        InlineCompletionEvent.DirectCall(myFixture.editor, myFixture.editor.caretModel.currentCaret)
+
     fun testDirectInvocationIsInvoked() {
         myFixture.configureByText("test.inline-test", "con<caret>")
-        val event = InlineCompletionEvent.DirectCall(myFixture.editor, myFixture.editor.caretModel.currentCaret)
+        val event = directCall()
         assertTrue("Explicit calls must replace an existing suggestion", provider.restartOn(event))
         val params = provider.createParams(event.toRequest()!!)
         assertEquals(InlineCompletionTriggerKind.Invoked, params.context.triggerKind)
@@ -62,7 +69,7 @@ class LSPInlineCompletionProviderContextTest : LSPCompletionFixtureTestCase("*.i
 
     fun testExplicitInvocationRetainsVisiblePopupSelection() {
         openLookup(CompletionItem("console"))
-        val event = InlineCompletionEvent.DirectCall(myFixture.editor, myFixture.editor.caretModel.currentCaret)
+        val event = directCall()
         val context = provider.createParams(event.toRequest()!!).context
         assertEquals(InlineCompletionTriggerKind.Invoked, context.triggerKind)
         assertEquals("console", context.selectedCompletionInfo.text)
