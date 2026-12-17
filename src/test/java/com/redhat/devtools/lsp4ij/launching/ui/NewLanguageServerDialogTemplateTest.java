@@ -14,7 +14,6 @@ import com.intellij.ui.components.JBTextField;
 import com.intellij.util.ui.UIUtil;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
-import com.redhat.devtools.lsp4ij.internal.UiTexts;
 import com.redhat.devtools.lsp4ij.launching.UserDefinedLanguageServerSettings;
 import com.redhat.devtools.lsp4ij.launching.UserDefinedInputSettings;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate;
@@ -98,7 +97,7 @@ public class NewLanguageServerDialogTemplateTest extends BasePlatformTestCase {
                 template.setTransport(new UserDefinedTransport(UserDefinedTransport.Mode.ATTACH, "127.0.0.1", 6005));
             }));
 
-            String error = UiTexts.body(LanguageServerBundle.message("language.server.validation.socket.instances.attach"));
+            String error = LanguageServerBundle.messageHtmlBody("language.server.validation.socket.instances.attach");
             assertTrue(dialog.doValidateAll().stream().anyMatch(problem -> error.equals(problem.message)));
         } finally {
             dialog.close(DialogWrapper.CANCEL_EXIT_CODE);

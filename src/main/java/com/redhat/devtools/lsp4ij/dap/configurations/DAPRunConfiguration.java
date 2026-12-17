@@ -795,7 +795,9 @@ public class DAPRunConfiguration extends DAPRunConfigurationBase<DAPRunConfigura
         }
         String attachPort = getOptions().resolveAttachPort();
         if (LaunchUtils.resolveAttachPort(attachPort, parameters) == -1) {
-            throw new RuntimeConfigurationError(getAttachPortError(attachPort));
+            var error = new RuntimeConfigurationError(getAttachPortError(attachPort));
+            error.withHtmlMessage();
+            throw error;
         }
     }
 
@@ -817,13 +819,13 @@ public class DAPRunConfiguration extends DAPRunConfigurationBase<DAPRunConfigura
      */
     private static @NotNull String getAttachPortError(@Nullable String attachPort) {
         if (StringUtils.isBlank(attachPort)) {
-            return DAPBundle.message("dap.settings.editor.configuration.attach.port.missing");
+            return DAPBundle.messageHtmlBody("dap.settings.editor.configuration.attach.port.missing");
         }
         String key = LaunchUtils.getParameterKey(attachPort);
         if (key != null) {
-            return DAPBundle.message("dap.settings.editor.configuration.attach.port.unresolved", key, attachPort);
+            return DAPBundle.messageHtmlBody("dap.settings.editor.configuration.attach.port.unresolved", key, attachPort);
         }
-        return DAPBundle.message("dap.settings.editor.configuration.attach.port.notNumber", attachPort);
+        return DAPBundle.messageHtmlBody("dap.settings.editor.configuration.attach.port.notNumber", attachPort);
     }
 
     @Override

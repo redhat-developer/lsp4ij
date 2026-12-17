@@ -16,7 +16,6 @@ import com.intellij.ui.components.JBLabel;
 import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.JBUI;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
-import com.redhat.devtools.lsp4ij.internal.UiTexts;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateManager;
 import com.redhat.devtools.lsp4ij.ui.LanguageServerSuggestionEditorNotificationProvider;
 import org.jetbrains.annotations.NotNull;
@@ -51,7 +50,7 @@ final class LanguageServersConfigurationTab {
                         LanguageServerSettings.DEFAULT_FILE_OPERATIONS_TIMEOUT,
                         0, 60000, 500));
         fileOperationsTimeoutSpinner.setToolTipText(
-                UiTexts.html(LanguageServerBundle.message("language.server.fileOperations.timeout.tooltip")));
+                LanguageServerBundle.messageHtml("language.server.fileOperations.timeout.tooltip"));
 
         JPanel timeoutRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
         timeoutRow.add(fileOperationsTimeoutSpinner);

@@ -14,7 +14,6 @@ import com.intellij.ui.components.JBRadioButton;
 import com.intellij.ui.components.JBTextField;
 import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.UIUtil;
-import com.redhat.devtools.lsp4ij.internal.UiTexts;
 import com.redhat.devtools.lsp4ij.server.definition.launching.TransportSupport;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
 import org.jetbrains.annotations.NotNull;
@@ -24,6 +23,7 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static com.redhat.devtools.lsp4ij.LanguageServerBundle.message;
+import static com.redhat.devtools.lsp4ij.LanguageServerBundle.messageHtml;
 
 /**
  * Tests the transport in the Server tab of a user-defined language server, as the user sees and clicks it: the socket's
@@ -189,8 +189,8 @@ public class TransportFieldsTest extends LightPlatformTestCase {
                 new TransportSupport(UserDefinedTransport.Mode.START_AND_ACCEPT, "--socket=${port}")));
         assertTrue(radio("language.server.transport.socket").isEnabled());
         assertFalse(label("language.server.transport.stdio.only").isVisible());
-        String hint = UiTexts.html(message("language.server.socket.template.hint", "--socket=${port}",
-                message("language.server.socket.startAndAccept")));
+        String hint = messageHtml("language.server.socket.template.hint", "--socket=${port}",
+                message("language.server.socket.startAndAccept"));
         assertFalse("only a socket has the hint", labelWithText(hint).isVisible());
 
         radio("language.server.transport.socket").doClick();
@@ -205,11 +205,11 @@ public class TransportFieldsTest extends LightPlatformTestCase {
                 new TransportSupport(UserDefinedTransport.Mode.START_AND_CONNECT, "--port ${port}"),
                 new TransportSupport(UserDefinedTransport.Mode.START_AND_ACCEPT, "--socket=${port}"),
                 new TransportSupport(UserDefinedTransport.Mode.ATTACH, null)));
-        String connect = UiTexts.html(message("language.server.socket.template.hint", "--port ${port}",
-                message("language.server.socket.startAndConnect")));
-        String accept = UiTexts.html(message("language.server.socket.template.hint", "--socket=${port}",
-                message("language.server.socket.startAndAccept")));
-        String attach = UiTexts.html(message("language.server.socket.template.mode.hint", message("language.server.socket.attach")));
+        String connect = messageHtml("language.server.socket.template.hint", "--port ${port}",
+                message("language.server.socket.startAndConnect"));
+        String accept = messageHtml("language.server.socket.template.hint", "--socket=${port}",
+                message("language.server.socket.startAndAccept"));
+        String attach = messageHtml("language.server.socket.template.mode.hint", message("language.server.socket.attach"));
         assertEmpty("only a socket has the hints", templateSocketHints());
 
         radio("language.server.transport.socket").doClick();

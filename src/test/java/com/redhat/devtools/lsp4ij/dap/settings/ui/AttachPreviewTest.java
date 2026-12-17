@@ -15,7 +15,6 @@ import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.UIUtil;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.dap.DebugMode;
-import com.redhat.devtools.lsp4ij.internal.UiTexts;
 import org.jetbrains.annotations.NotNull;
 
 import javax.swing.*;
@@ -85,8 +84,8 @@ public class AttachPreviewTest extends BasePlatformTestCase {
                 .map(preview -> UIUtil.findComponentsOfType(preview, JTextField.class).get(0).getToolTipText())
                 .toList();
 
-        assertEquals(List.of(UiTexts.html(DAPBundle.message("dap.settings.editor.configuration.attach.address.tooltip")),
-                UiTexts.html(DAPBundle.message("dap.settings.editor.configuration.attach.port.tooltip"))), fields);
+        assertEquals(List.of(DAPBundle.messageHtml("dap.settings.editor.configuration.attach.address.tooltip"),
+                DAPBundle.messageHtml("dap.settings.editor.configuration.attach.port.tooltip")), fields);
     }
 
     public void testALaunchShowsNoPreviews() {

@@ -23,7 +23,6 @@ import com.intellij.ui.components.JBTextField;
 import com.intellij.util.ui.UIUtil;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
-import com.redhat.devtools.lsp4ij.internal.UiTexts;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateManager;
 import com.redhat.devtools.lsp4ij.server.definition.launching.TransportSupport;
@@ -135,14 +134,14 @@ public class LanguageServerViewValidationTest extends BasePlatformTestCase {
         assertNoValidation(envField);
 
         envField.setText("PATH=/usr/bin;DEBUG");
-        assertError(envField, UiTexts.body(LanguageServerBundle.message("language.server.validation.environment.variable", "DEBUG")));
+        assertError(envField, LanguageServerBundle.messageHtmlBody("language.server.validation.environment.variable", "DEBUG"));
 
         radio("language.server.transport.socket").doClick();
         radio("language.server.socket.attach").doClick();
         assertNoValidation(envField);
 
         radio("language.server.transport.stdio").doClick();
-        assertError(envField, UiTexts.body(LanguageServerBundle.message("language.server.validation.environment.variable", "DEBUG")));
+        assertError(envField, LanguageServerBundle.messageHtmlBody("language.server.validation.environment.variable", "DEBUG"));
 
         envField.setText("PATH=/usr/bin;DEBUG=1");
         assertNoValidation(envField);
@@ -206,7 +205,7 @@ public class LanguageServerViewValidationTest extends BasePlatformTestCase {
         WriteCommandAction.runWriteCommandAction(getProject(),
                 () -> workspaceJson.setText("{\"serverInstances\": {}}"));
 
-        assertError(attach, UiTexts.body(LanguageServerBundle.message("language.server.validation.socket.instances.attach")));
+        assertError(attach, LanguageServerBundle.messageHtmlBody("language.server.validation.socket.instances.attach"));
 
         WriteCommandAction.runWriteCommandAction(getProject(),
                 () -> workspaceJson.setText(""));

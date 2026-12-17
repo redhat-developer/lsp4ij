@@ -94,13 +94,13 @@ public class LanguageServerTemplateInputsTest extends LightPlatformTestCase {
                 new UserDefinedInput("definitions", "definitions", true, false),
                 JAVA_HOME), template.getInputs());
         assertEquals(List.of(
-                LanguageServerBundle.message("language.server.template.input.not.object"),
-                LanguageServerBundle.message("language.server.template.input.id.missing"),
-                LanguageServerBundle.message("language.server.template.input.id.duplicate", "installpath"),
-                LanguageServerBundle.message("language.server.template.input.description.missing", "definitions"),
-                LanguageServerBundle.message("language.server.template.input.filledBy", "javahome", "user"),
+                LanguageServerBundle.messageHtmlBody("language.server.template.input.not.object"),
+                LanguageServerBundle.messageHtmlBody("language.server.template.input.id.missing"),
+                LanguageServerBundle.messageHtmlBody("language.server.template.input.id.duplicate", "installpath"),
+                LanguageServerBundle.messageHtmlBody("language.server.template.input.description.missing", "definitions"),
+                LanguageServerBundle.messageHtmlBody("language.server.template.input.filledBy", "javahome", "user"),
                 // once, whatever the OS of its command
-                LanguageServerBundle.message("language.server.template.input.undeclared", "${input:config}", "config")),
+                LanguageServerBundle.messageHtmlBody("language.server.template.input.undeclared", "${input:config}", "config")),
                 template.getProblems());
     }
 
@@ -113,7 +113,7 @@ public class LanguageServerTemplateInputsTest extends LightPlatformTestCase {
                 }""");
 
         assertEmpty(template.getInputs());
-        assertEquals(List.of(LanguageServerBundle.message("language.server.template.inputs.not.array")),
+        assertEquals(List.of(LanguageServerBundle.messageHtmlBody("language.server.template.inputs.not.array")),
                 template.getProblems());
     }
 

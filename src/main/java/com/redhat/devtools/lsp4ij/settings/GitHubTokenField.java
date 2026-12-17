@@ -27,7 +27,6 @@ import com.intellij.util.concurrency.AppExecutorUtil;
 import com.intellij.util.ui.FormBuilder;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.installation.download.GitHubTokenSettings;
-import com.redhat.devtools.lsp4ij.internal.UiTexts;
 import com.redhat.devtools.lsp4ij.settings.ui.DescriptionPanel;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -114,7 +113,7 @@ final class GitHubTokenField implements Disposable {
         // deprecated
         return form.addLabeledComponent(label, row)
                 .addComponentToRightColumn(DescriptionPanel.create(
-                        UiTexts.body(LanguageServerBundle.message("language.server.github.token.comment"))));
+                        LanguageServerBundle.messageHtmlBody("language.server.github.token.comment")));
     }
 
     /**

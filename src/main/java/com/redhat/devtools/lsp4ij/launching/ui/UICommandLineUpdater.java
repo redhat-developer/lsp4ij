@@ -24,7 +24,6 @@ import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.console.explorer.actions.EditServerAction;
 import com.redhat.devtools.lsp4ij.installation.CommandLineUpdater;
 import com.redhat.devtools.lsp4ij.installation.ServerStarter;
-import com.redhat.devtools.lsp4ij.internal.UiTexts;
 import com.redhat.devtools.lsp4ij.launching.UserDefinedLanguageServerSettings;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateManager;
@@ -146,7 +145,7 @@ public class UICommandLineUpdater implements CommandLineUpdater {
      * standard input and output instead of the socket it had.
      */
     private void warnOfTheSwitchToStandardInputAndOutput() {
-        warn(LanguageServerBundle.message("language.server.installer.transport.stdio"));
+        warn(LanguageServerBundle.messageHtmlBody("language.server.installer.transport.stdio"));
     }
 
     /**
@@ -155,7 +154,7 @@ public class UICommandLineUpdater implements CommandLineUpdater {
      * command takes the port.
      */
     private void warnOfTheMissingPort() {
-        warn(LanguageServerBundle.message("language.server.installer.transport.socket.only"));
+        warn(LanguageServerBundle.messageHtmlBody("language.server.installer.transport.socket.only"));
     }
 
     /**
@@ -164,7 +163,7 @@ public class UICommandLineUpdater implements CommandLineUpdater {
     private void warn(@NotNull String message) {
         var notification = new Notification(LSPNotificationConstants.LSP4IJ_GENERAL_NOTIFICATIONS_ID,
                 definition.getDisplayName(),
-                UiTexts.body(message),
+                message,
                 NotificationType.WARNING);
         notification.addAction(new EditServerAction(definition));
         Notifications.Bus.notify(notification, project);

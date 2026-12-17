@@ -15,7 +15,6 @@ import com.google.common.reflect.TypeToken;
 import com.google.gson.*;
 import com.redhat.devtools.lsp4ij.JSONUtils;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
-import com.redhat.devtools.lsp4ij.internal.UiTexts;
 import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
 import com.redhat.devtools.lsp4ij.server.definition.launching.TransportSupport;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedInput;
@@ -71,7 +70,7 @@ public class LanguageServerTemplateDeserializer extends ServerTemplateJsonDeseri
         if (transport.mode() != UserDefinedTransport.Mode.STDIO && !supportedTransports.isEmpty()
                 && supportedTransports.stream().noneMatch(supported -> supported.mode() == transport.mode())) {
             // The socket is then preselected, but the transports of the template may not let the user choose it again
-            problems.add(LanguageServerBundle.message("language.server.template.socket.mode.not.listed",
+            problems.add(LanguageServerBundle.messageHtmlBody("language.server.template.socket.mode.not.listed",
                     transport.mode().getId()));
         }
         languageServerTemplate.setTransport(transport);
@@ -114,9 +113,9 @@ public class LanguageServerTemplateDeserializer extends ServerTemplateJsonDeseri
         String modeId = JSONUtils.getString(socket, SOCKET_MODE_JSON_PROPERTY);
         var mode = UserDefinedTransport.Mode.fromId(modeId);
         if (modeId == null) {
-            problems.add(LanguageServerBundle.message("language.server.template.socket.mode.missing"));
+            problems.add(LanguageServerBundle.messageHtmlBody("language.server.template.socket.mode.missing"));
         } else if (!mode.getId().equals(modeId)) {
-            problems.add(LanguageServerBundle.message("language.server.template.socket.mode", modeId));
+            problems.add(LanguageServerBundle.messageHtmlBody("language.server.template.socket.mode", modeId));
         }
         return UserDefinedTransport.of(mode, JSONUtils.getString(socket, SOCKET_HOST_JSON_PROPERTY), port(socket, problems));
     }
@@ -130,7 +129,7 @@ public class LanguageServerTemplateDeserializer extends ServerTemplateJsonDeseri
         }
         Integer port = JSONUtils.getInteger(socket, SOCKET_PORT_JSON_PROPERTY);
         if (port == null || port < 0 || port > 65_535) {
-            problems.add(LanguageServerBundle.message("language.server.template.socket.port", socket.get(SOCKET_PORT_JSON_PROPERTY)));
+            problems.add(LanguageServerBundle.messageHtmlBody("language.server.template.socket.port", socket.get(SOCKET_PORT_JSON_PROPERTY)));
             return 0;
         }
         return port;
@@ -152,13 +151,13 @@ public class LanguageServerTemplateDeserializer extends ServerTemplateJsonDeseri
                 .flatMap(transport -> {
                     String id = JSONUtils.getString(transport, TRANSPORT_MODE_JSON_PROPERTY);
                     if (id == null) {
-                        problems.add(LanguageServerBundle.message("language.server.template.transports.mode.missing"));
+                        problems.add(LanguageServerBundle.messageHtmlBody("language.server.template.transports.mode.missing"));
                         return Stream.empty();
                     }
                     var mode = UserDefinedTransport.Mode.fromId(id);
                     // fromId reads an unknown mode as stdio
                     if (!mode.getId().equals(id)) {
-                        problems.add(LanguageServerBundle.message("language.server.template.transports.mode", id));
+                        problems.add(LanguageServerBundle.messageHtmlBody("language.server.template.transports.mode", id));
                         return Stream.empty();
                     }
                     return Stream.of(new TransportSupport(mode, JSONUtils.getString(transport, TRANSPORT_ARGUMENT_JSON_PROPERTY)));
@@ -178,28 +177,28 @@ public class LanguageServerTemplateDeserializer extends ServerTemplateJsonDeseri
             return List.of();
         }
         if (!inputs.isJsonArray()) {
-            problems.add(LanguageServerBundle.message("language.server.template.inputs.not.array"));
+            problems.add(LanguageServerBundle.messageHtmlBody("language.server.template.inputs.not.array"));
             return List.of();
         }
         Map<String, UserDefinedInput> inputsById = new LinkedHashMap<>();
         for (JsonElement element : inputs.getAsJsonArray()) {
             if (!element.isJsonObject()) {
-                problems.add(LanguageServerBundle.message("language.server.template.input.not.object"));
+                problems.add(LanguageServerBundle.messageHtmlBody("language.server.template.input.not.object"));
                 continue;
             }
             JsonObject input = element.getAsJsonObject();
             String id = JSONUtils.getString(input, INPUT_ID_JSON_PROPERTY);
             if (id == null || id.isBlank()) {
-                problems.add(LanguageServerBundle.message("language.server.template.input.id.missing"));
+                problems.add(LanguageServerBundle.messageHtmlBody("language.server.template.input.id.missing"));
                 continue;
             }
             if (inputsById.containsKey(id)) {
-                problems.add(LanguageServerBundle.message("language.server.template.input.id.duplicate", id));
+                problems.add(LanguageServerBundle.messageHtmlBody("language.server.template.input.id.duplicate", id));
                 continue;
             }
             String description = JSONUtils.getString(input, INPUT_DESCRIPTION_JSON_PROPERTY);
             if (description == null || description.isBlank()) {
-                problems.add(LanguageServerBundle.message("language.server.template.input.description.missing", id));
+                problems.add(LanguageServerBundle.messageHtmlBody("language.server.template.input.description.missing", id));
                 description = id;
             }
             inputsById.put(id, new UserDefinedInput(id, description,
@@ -223,8 +222,8 @@ public class LanguageServerTemplateDeserializer extends ServerTemplateJsonDeseri
         if (filledBy.isJsonPrimitive() && UserDefinedInput.FILLED_BY_INSTALLER.equals(filledBy.getAsString())) {
             return true;
         }
-        problems.add(LanguageServerBundle.message("language.server.template.input.filledBy", UiTexts.value(id),
-                UiTexts.value(filledBy.isJsonPrimitive() ? filledBy.getAsString() : filledBy.toString())));
+        problems.add(LanguageServerBundle.messageHtmlBody("language.server.template.input.filledBy", id,
+                filledBy.isJsonPrimitive() ? filledBy.getAsString() : filledBy.toString()));
         return false;
     }
 
@@ -244,7 +243,7 @@ public class LanguageServerTemplateDeserializer extends ServerTemplateJsonDeseri
                 .flatMap(command -> CommandUtils.getInputReferences(command).stream())
                 .distinct()
                 .filter(id -> !declared.contains(id))
-                .forEach(id -> problems.add(LanguageServerBundle.message("language.server.template.input.undeclared",
+                .forEach(id -> problems.add(LanguageServerBundle.messageHtmlBody("language.server.template.input.undeclared",
                         UserDefinedInput.reference(id), id)));
     }
 

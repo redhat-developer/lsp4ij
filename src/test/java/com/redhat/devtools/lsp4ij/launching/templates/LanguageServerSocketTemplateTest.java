@@ -113,7 +113,7 @@ public class LanguageServerSocketTemplateTest extends LightPlatformTestCase {
                         new TransportSupport(UserDefinedTransport.Mode.ATTACH, null)),
                 template.getSupportedTransports());
         assertEquals("the unknown mode is reported",
-                List.of(LanguageServerBundle.message("language.server.template.transports.mode", "pipe")), template.getProblems());
+                List.of(LanguageServerBundle.messageHtmlBody("language.server.template.transports.mode", "pipe")), template.getProblems());
         // listing a socket doesn't make it the transport
         assertSame(UserDefinedTransport.STDIO, template.getTransport());
     }
@@ -129,7 +129,7 @@ public class LanguageServerSocketTemplateTest extends LightPlatformTestCase {
 
         assertEquals(List.of(new TransportSupport(UserDefinedTransport.Mode.STDIO, "--stdio")),
                 template.getSupportedTransports());
-        assertEquals(List.of(LanguageServerBundle.message("language.server.template.transports.mode.missing")),
+        assertEquals(List.of(LanguageServerBundle.messageHtmlBody("language.server.template.transports.mode.missing")),
                 template.getProblems());
     }
 
@@ -143,7 +143,7 @@ public class LanguageServerSocketTemplateTest extends LightPlatformTestCase {
                   "transports": [ { "mode": "stdio" }, { "mode": "startAndAccept", "argument": "--socket=${port}" } ]
                 }""", LanguageServerTemplate.class);
 
-        assertEquals(List.of(LanguageServerBundle.message("language.server.template.socket.mode.not.listed",
+        assertEquals(List.of(LanguageServerBundle.messageHtmlBody("language.server.template.socket.mode.not.listed",
                 "startAndConnect")), template.getProblems());
     }
 
@@ -172,9 +172,9 @@ public class LanguageServerSocketTemplateTest extends LightPlatformTestCase {
 
         assertSame(UserDefinedTransport.STDIO, template.getTransport());
         assertEmpty(template.getSupportedTransports());
-        assertEquals(List.of(LanguageServerBundle.message("language.server.template.socket.mode", "atach"),
-                        LanguageServerBundle.message("language.server.template.socket.port", "\"6005\""),
-                        LanguageServerBundle.message("language.server.template.transports.mode", "pipe")),
+        assertEquals(List.of(LanguageServerBundle.messageHtmlBody("language.server.template.socket.mode", "atach"),
+                        LanguageServerBundle.messageHtmlBody("language.server.template.socket.port", "\"6005\""),
+                        LanguageServerBundle.messageHtmlBody("language.server.template.transports.mode", "pipe")),
                 template.getProblems());
     }
 
@@ -187,14 +187,14 @@ public class LanguageServerSocketTemplateTest extends LightPlatformTestCase {
                   "socket": { "mode": "startAndAccept", "port": 70000 }
                 }""", LanguageServerTemplate.class);
         assertEquals(new UserDefinedTransport(UserDefinedTransport.Mode.START_AND_ACCEPT, null, 0), outOfRange.getTransport());
-        assertEquals(List.of(LanguageServerBundle.message("language.server.template.socket.port", "70000")),
+        assertEquals(List.of(LanguageServerBundle.messageHtmlBody("language.server.template.socket.port", "70000")),
                 outOfRange.getProblems());
 
         var noMode = GSON.fromJson("""
                 { "id": "server", "name": "Server", "programArgs": { "default": "server" }, "socket": { "port": 6005 } }""",
                 LanguageServerTemplate.class);
         assertSame(UserDefinedTransport.STDIO, noMode.getTransport());
-        assertEquals(List.of(LanguageServerBundle.message("language.server.template.socket.mode.missing")),
+        assertEquals(List.of(LanguageServerBundle.messageHtmlBody("language.server.template.socket.mode.missing")),
                 noMode.getProblems());
     }
 

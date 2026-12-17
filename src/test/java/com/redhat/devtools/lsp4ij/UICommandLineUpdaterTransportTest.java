@@ -15,7 +15,6 @@ import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess;
 import com.intellij.testFramework.LightPlatformTestCase;
 import com.intellij.util.ui.UIUtil;
-import com.redhat.devtools.lsp4ij.internal.UiTexts;
 import com.redhat.devtools.lsp4ij.launching.UserDefinedLanguageServerSettings;
 import com.redhat.devtools.lsp4ij.launching.UserDefinedLanguageServerSettings.UserDefinedLanguageServerItemSettings;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate;
@@ -81,7 +80,7 @@ public class UICommandLineUpdaterTransportTest extends LightPlatformTestCase {
         // and the user is told so
         UIUtil.dispatchAllInvocationEvents();
         assertEquals(1, warnings.size());
-        assertEquals(UiTexts.body(LanguageServerBundle.message("language.server.installer.transport.stdio")), warnings.get(0).getContent());
+        assertEquals(LanguageServerBundle.messageHtmlBody("language.server.installer.transport.stdio"), warnings.get(0).getContent());
         assertTrue(warnings.get(0).getContent().contains("${port}"));
     }
 
@@ -129,7 +128,7 @@ public class UICommandLineUpdaterTransportTest extends LightPlatformTestCase {
         // but it can't learn the port which LSP4IJ chooses, and the user is told so
         UIUtil.dispatchAllInvocationEvents();
         assertEquals(1, warnings.size());
-        assertEquals(UiTexts.body(LanguageServerBundle.message("language.server.installer.transport.socket.only")),
+        assertEquals(LanguageServerBundle.messageHtmlBody("language.server.installer.transport.socket.only"),
                 warnings.get(0).getContent());
     }
 

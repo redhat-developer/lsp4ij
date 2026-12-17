@@ -475,6 +475,8 @@ val testForks = properties("testForks")
     .get()
 
 tasks.withType<Test>().configureEach {
+    // UiTextBundleUsageTest uses this path to read production Java call sites and bundle properties.
+    systemProperty("lsp4ij.sourceRoot", layout.projectDirectory.dir("src/main").asFile.absolutePath)
     dependsOn(deleteTestSystemDirectories)
     useJUnitPlatform()
     environment("GRADLE_RELEASE_REPOSITORY","https://services.gradle.org/distributions")

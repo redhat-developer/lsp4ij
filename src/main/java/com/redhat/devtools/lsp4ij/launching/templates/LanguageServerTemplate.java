@@ -108,7 +108,7 @@ public class LanguageServerTemplate extends ServerTemplate {
      * Returns what LSP4IJ couldn't use in the template, such as a socket mode it doesn't know, each as a message which
      * says what it does instead.
      *
-     * @return the problems of the template, empty if it has none.
+     * @return the problems of the template as escaped HTML fragments for validation, empty if it has none.
      */
     public @NotNull List<String> getProblems() {
         return problems;
