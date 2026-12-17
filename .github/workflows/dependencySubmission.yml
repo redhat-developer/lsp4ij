@@ -1,0 +1,39 @@
+# Submits the libraries of the Gradle build to the dependency graph of the repository, so that Dependabot alerts cover
+# LSP4J, flexmark and the other libraries which the plugin ships, as they cover the GitHub Actions of the workflows
+# (#2100). GitHub doesn't read a Gradle build by itself: the build has to submit its dependencies.
+name: Dependency submission
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dependency-submission:
+    runs-on: ubuntu-latest
+    permissions:
+      # To submit the dependency graph
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: 'temurin'
+          java-version: 21
+
+      # 6.4.1 or later: GHSA-chpw-2mqm-95cc affects dependency-submission up to 6.4.0
+      - name: Submit the dependencies
+        uses: gradle/actions/dependency-submission@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          # Without the caching of gradle/actions, which v6 provides under Gradle's Terms of Use unless its basic
+          # provider is chosen (#2103): the libraries below download in seconds
+          cache-disabled: true
+          # The libraries which the plugin ships, those of runtimeClasspath, rather than the IntelliJ Platform which it
+          # compiles and tests against, which isn't shipped and is several hundred MB to download
+          dependency-graph-include-configurations: '^runtimeClasspath$'
