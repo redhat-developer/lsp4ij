@@ -1,0 +1,89 @@
+{
+  "id": "rust-intelligence",
+  "name": "Rust Intelligence",
+  "executeOnStartServer": false,
+  "properties": {
+    "serverDist": "$USER_HOME$/.lsp4ij/lsp/rust-intelligence"
+  },
+  "check": {
+    "fileExists": {
+      "name": "Check if ridx is installed",
+      "file": {
+        "windows": "${serverDist}/ridx.exe",
+        "default": "${serverDist}/ridx"
+      },
+      "onSuccess": {
+        "fileExists": {
+          "name": "Check if ridx-driver is installed",
+          "file": {
+            "windows": "${serverDist}/ridx-driver.exe",
+            "default": "${serverDist}/ridx-driver"
+          },
+          "onSuccess": {
+            "replaceTemplateCommand": {
+              "name": "Configure Rust Intelligence server command",
+              "templateCommand": {
+                "windows": "ridx.exe lsp",
+                "default": "ridx lsp"
+              },
+              "command": {
+                "windows": "\"${serverDist}/ridx.exe\" lsp",
+                "default": "\"${serverDist}/ridx\" lsp"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "run": {
+    "download": {
+      "name": "Download Rust Intelligence",
+      "github": {
+        "owner": "alex09x",
+        "repository": "rust-intelligence",
+        "prerelease": false,
+        "asset": {
+          "windows": "ridx-x86_64-pc-windows-msvc.zip",
+          "unix": {
+            "x86_64": "ridx-x86_64-unknown-linux-gnu.tar.gz",
+            "arm64": "ridx-aarch64-unknown-linux-gnu.tar.gz"
+          },
+          "mac": {
+            "x86_64": "ridx-x86_64-apple-darwin.tar.gz",
+            "arm64": "ridx-aarch64-apple-darwin.tar.gz"
+          }
+        }
+      },
+      "url": {
+        "windows": "https://github.com/alex09x/rust-intelligence/releases/download/v0.3.29/ridx-x86_64-pc-windows-msvc.zip",
+        "unix": {
+          "x86_64": "https://github.com/alex09x/rust-intelligence/releases/download/v0.3.29/ridx-x86_64-unknown-linux-gnu.tar.gz",
+          "arm64": "https://github.com/alex09x/rust-intelligence/releases/download/v0.3.29/ridx-aarch64-unknown-linux-gnu.tar.gz"
+        },
+        "mac": {
+          "x86_64": "https://github.com/alex09x/rust-intelligence/releases/download/v0.3.29/ridx-x86_64-apple-darwin.tar.gz",
+          "arm64": "https://github.com/alex09x/rust-intelligence/releases/download/v0.3.29/ridx-aarch64-apple-darwin.tar.gz"
+        }
+      },
+      "output": {
+        "dir": "${serverDist}",
+        "stripRootFolder": true,
+        "file": {
+          "name": {
+            "windows": "ridx.exe",
+            "default": "ridx"
+          },
+          "executable": true
+        }
+      },
+      "onSuccess": {
+        "configureServer": {
+          "name": "Configure Rust Intelligence server command",
+          "command": "\"${output.dir}/${output.file.name}\" lsp",
+          "update": true
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "id": "rust-intelligence",
+  "name": "Rust Intelligence",
+  "programArgs": {
+    "default": "ridx lsp",
+    "windows": "ridx.exe lsp"
+  },
+  "fileTypeMappings": [
+    {
+      "fileType": {
+        "name": "Rust",
+        "patterns": [
+          "*.rs"
+        ]
+      },
+      "languageId": "rust"
+    }
+  ]
+}

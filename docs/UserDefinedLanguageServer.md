@@ -500,6 +500,7 @@ and potential configuration.
 * [Luau Language Server](./user-defined-ls/luau-lsp.md)
 * [Perl Language Server](./user-defined-ls/perl-lsp.md)
 * [Ruby LSP](./user-defined-ls/ruby-lsp.md)
+* [Rust Intelligence](./user-defined-ls/rust-intelligence.md)
 * [Rust Language Server](./user-defined-ls/rust-analyzer.md) 
 * [Scala Language Server (Metals)](./user-defined-ls/metals.md)
 * [Smart Data Lake Language Server](./user-defined-ls/sdl-lsp.md)
