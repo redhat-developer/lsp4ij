@@ -11,6 +11,7 @@
 package com.redhat.devtools.lsp4ij.dap;
 
 import com.redhat.devtools.lsp4ij.UiTextBundle;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Nls;
 import org.jetbrains.annotations.NonNls;
 import org.jetbrains.annotations.NotNull;
@@ -34,16 +35,19 @@ public final class DAPBundle {
     return INSTANCE.message(key, params);
   }
 
+  @ApiStatus.Internal
   @NotNull
   public static @Nls String messageHtml(@NotNull @PropertyKey(resourceBundle = BUNDLE) String key, Object @NotNull ... params) {
     return INSTANCE.messageHtml(key, params);
   }
 
+  @ApiStatus.Internal
   @NotNull
   public static @Nls String messageHtmlBody(@NotNull @PropertyKey(resourceBundle = BUNDLE) String key, Object @NotNull ... params) {
     return INSTANCE.messageHtmlBody(key, params);
   }
 
+  @ApiStatus.Internal
   @NotNull
   public static @Nls String messagePlain(@NotNull @PropertyKey(resourceBundle = BUNDLE) String key, Object @NotNull ... params) {
     return INSTANCE.messagePlain(key, params);
@@ -54,16 +58,19 @@ public final class DAPBundle {
     return INSTANCE.messagePointer(key, params);
   }
 
+  @ApiStatus.Internal
   @NotNull
   public static Supplier<@Nls String> messageHtmlPointer(@NotNull @PropertyKey(resourceBundle = BUNDLE) String key, Object @NotNull ... params) {
     return INSTANCE.messageHtmlPointer(key, params);
   }
 
+  @ApiStatus.Internal
   @NotNull
   public static Supplier<@Nls String> messageHtmlBodyPointer(@NotNull @PropertyKey(resourceBundle = BUNDLE) String key, Object @NotNull ... params) {
     return INSTANCE.messageHtmlBodyPointer(key, params);
   }
 
+  @ApiStatus.Internal
   @NotNull
   public static Supplier<@Nls String> messagePlainPointer(@NotNull @PropertyKey(resourceBundle = BUNDLE) String key, Object @NotNull ... params) {
     return INSTANCE.messagePlainPointer(key, params);

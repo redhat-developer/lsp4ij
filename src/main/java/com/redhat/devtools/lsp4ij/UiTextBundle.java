@@ -9,6 +9,7 @@ package com.redhat.devtools.lsp4ij;
 import com.intellij.BundleBase;
 import com.intellij.DynamicBundle;
 import com.intellij.openapi.util.text.HtmlChunk;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Nls;
 import org.jetbrains.annotations.NonNls;
 import org.jetbrains.annotations.NotNull;
@@ -28,6 +29,7 @@ import java.util.function.UnaryOperator;
  * HTML methods escape text parameters; an explicit {@link HtmlChunk} parameter
  * supplies prepared markup, such as a documentation link.
  */
+@ApiStatus.Internal
 public final class UiTextBundle {
 
     private final DynamicBundle delegate;

@@ -19,6 +19,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
+import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -164,7 +165,7 @@ class UiTextBundleUsageTest {
         assertTrue(problems.isEmpty(), String.join("\n", problems));
     }
 
-    private static void collectKeys(ExpressionTree expression, java.util.function.Consumer<String> consumer) {
+    private static void collectKeys(ExpressionTree expression, Consumer<String> consumer) {
         if (expression instanceof LiteralTree literal && literal.getValue() instanceof String key) consumer.accept(key);
         else if (expression instanceof ConditionalExpressionTree conditional) {
             collectKeys(conditional.getTrueExpression(), consumer);
