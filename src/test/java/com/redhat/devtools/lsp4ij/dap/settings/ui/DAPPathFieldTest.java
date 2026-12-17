@@ -22,8 +22,8 @@ import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.intellij.util.ui.UIUtil;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
+import com.redhat.devtools.lsp4ij.dap.configurations.DAPFragmentedEditorFixture;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfiguration;
-import com.redhat.devtools.lsp4ij.dap.configurations.DAPSettingsEditor;
 import org.jetbrains.annotations.NotNull;
 
 import javax.swing.JLabel;
@@ -43,14 +43,13 @@ import java.util.Map;
  */
 public class DAPPathFieldTest extends BasePlatformTestCase {
 
-    private DAPSettingsEditor editor;
+    private DAPFragmentedEditorFixture editor;
     private Path directory;
 
     @Override
     protected void setUp() throws Exception {
         super.setUp();
-        editor = new DAPSettingsEditor(getProject());
-        Disposer.register(getTestRootDisposable(), editor);
+        editor = new DAPFragmentedEditorFixture(getProject(), getTestRootDisposable());
         editor.resetFrom(create());
         // In the temporary directory of the test, whose path is canonical, as the VFS names the files and as a user
         // types them. The temporary directory of the JVM can have another name: on Windows a short 8.3 name, such as

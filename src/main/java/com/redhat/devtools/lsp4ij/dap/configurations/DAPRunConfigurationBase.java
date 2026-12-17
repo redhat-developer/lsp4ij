@@ -95,6 +95,8 @@ public abstract class DAPRunConfigurationBase<T> extends RunConfigurationBase<T>
     @Override
     public SettingsEditor<? extends RunConfiguration> getConfigurationEditor() {
         var serverFactory = getServerFactory();
+        // DAPSettingsEditor is deprecated since 0.31.1, whose DAPRunConfiguration has the fragmented editor instead
+        // (#2557): a run configuration of another class, which extends this one, keeps the editor that it had
         return serverFactory != null ?
                 serverFactory.getConfigurationEditor(getProject()) :
                 new DAPSettingsEditor(getProject());

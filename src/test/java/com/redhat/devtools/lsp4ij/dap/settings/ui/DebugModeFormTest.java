@@ -21,8 +21,8 @@ import com.intellij.util.ui.UIUtil;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.dap.DebugMode;
 import com.redhat.devtools.lsp4ij.dap.LaunchConfiguration;
+import com.redhat.devtools.lsp4ij.dap.configurations.DAPFragmentedEditorFixture;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfiguration;
-import com.redhat.devtools.lsp4ij.dap.configurations.DAPSettingsEditor;
 import com.redhat.devtools.lsp4ij.settings.ui.JsonTextField;
 import org.jetbrains.annotations.NotNull;
 
@@ -244,8 +244,7 @@ public class DebugModeFormTest extends BasePlatformTestCase {
     }
 
     public void testASavedAttachConfigurationOpensInTheAttachDebugMode() {
-        var editor = new DAPSettingsEditor(getProject());
-        Disposer.register(getTestRootDisposable(), editor);
+        var editor = new DAPFragmentedEditorFixture(getProject(), getTestRootDisposable());
         var configuration = create();
 
         configuration.setDebugMode(DebugMode.ATTACH);
@@ -262,8 +261,7 @@ public class DebugModeFormTest extends BasePlatformTestCase {
     }
 
     public void testTheFieldsOfAnAttachOfARunConfigurationAreOnTheLineUnderAttach() {
-        var editor = new DAPSettingsEditor(getProject());
-        Disposer.register(getTestRootDisposable(), editor);
+        var editor = new DAPFragmentedEditorFixture(getProject(), getTestRootDisposable());
         editor.resetFrom(create());
         JComponent root = editor.getComponent();
         // As wide as the dialog of the run configurations shows it

@@ -23,6 +23,7 @@ import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager;
 import com.redhat.devtools.lsp4ij.dap.DebugMode;
 import com.redhat.devtools.lsp4ij.dap.LaunchConfiguration;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
+import com.redhat.devtools.lsp4ij.settings.ServerTrace;
 import com.redhat.devtools.lsp4ij.settings.ui.JsonTextField;
 import org.jetbrains.annotations.NotNull;
 
@@ -90,16 +91,23 @@ public class DAPRunConfigurationLayoutTest extends BasePlatformTestCase {
 
     public void testANarrowDialogKeepsTheFieldsOfTheDebugAdapterTogether() {
         // As in the issue: an attach with its own copy of the DAP parameters
-        var editor = createEditor(attach(SERVER_ID, ATTACH));
+        var page = createPage(attach(SERVER_ID, ATTACH));
 
-        assertTheNarrowPageKeepsItsLayout(editor);
+        assertTheNarrowPageKeepsItsLayout(page);
+    }
+
+    public void testANarrowDialogKeepsTheFieldsOfDAPSettingsEditorTogether() {
+        // The one page of the editor which a plugin still gives
+        var page = createPageOfDAPSettingsEditor(attach(SERVER_ID, ATTACH));
+
+        assertTheNarrowPageKeepsItsLayout(page);
     }
 
     public void testANarrowDialogKeepsTheFieldsOfAMissingDebugAdapterTogether() {
         // "Missing: <id>" makes the drop-down, and the page, wide
-        var editor = createEditor(attach(MISSING_SERVER_ID, ATTACH));
+        var page = createPage(attach(MISSING_SERVER_ID, ATTACH));
 
-        assertTheNarrowPageKeepsItsLayout(editor);
+        assertTheNarrowPageKeepsItsLayout(page);
     }
 
     public void testANarrowDialogShowsBothLinksOfTheHintOfTheOwnValues() {
@@ -108,15 +116,15 @@ public class DAPRunConfigurationLayoutTest extends BasePlatformTestCase {
         var configuration = attach(SERVER_ID, ATTACH);
         configuration.getOptions().setCopyOfDebugAdapter();
         configuration.setCommand("rdbg --open --port 12345");
-        var editor = createEditor(configuration);
+        var page = createPage(configuration);
 
-        assertTheNarrowPageKeepsItsLayout(editor);
+        assertTheNarrowPageKeepsItsLayout(page);
 
         // The page is laid out at the narrow width
         for (String key : List.of("dap.settings.editor.override.use", "dap.settings.editor.override.convert")) {
-            var link = link(editor, key);
+            var link = link(page, key);
             assertTrue(link.getText() + " is shown", link.isVisible());
-            assertTrue(link.getText() + " is shown whole", isShownWhole(link, editor.getComponent()));
+            assertTrue(link.getText() + " is shown whole", isShownWhole(link, page));
         }
     }
 
@@ -130,20 +138,20 @@ public class DAPRunConfigurationLayoutTest extends BasePlatformTestCase {
                   "port": 12345
                 }""");
         configuration.setAttachAddress("${host}");
-        var editor = createEditor(configuration);
-        int preferredWidth = editor.getComponent().getPreferredSize().width;
+        var page = createPage(configuration);
+        int preferredWidth = page.getPreferredSize().width;
 
-        var page = show(editor, preferredWidth - 150);
+        show(page, preferredWidth - 150);
 
-        var port = labeled(editor, "dap.settings.editor.configuration.attach.port.field");
+        var port = labeled(page, "dap.settings.editor.configuration.attach.port.field");
         assertTrue("the Port is shown whole", isShownWhole(port, page));
     }
 
     public void testTheDapParametersAreAsHighAsTheirJson() {
-        var editor = createEditor(attach(SERVER_ID, ATTACH));
-        show(editor, editor.getComponent().getPreferredSize().width);
+        var page = createPage(attach(SERVER_ID, ATTACH));
+        show(page, page.getPreferredSize().width);
 
-        var jsonEditor = editorOf(parameters(editor));
+        var jsonEditor = editorOf(parameters(page));
         assertEquals("every line shows", jsonEditor.getContentComponent().getHeight(),
                 jsonEditor.getScrollingModel().getVisibleArea().height);
         assertFalse("no scroll bar", jsonEditor.getScrollPane().getVerticalScrollBar().isVisible());
@@ -153,10 +161,10 @@ public class DAPRunConfigurationLayoutTest extends BasePlatformTestCase {
         String parameters = IntStream.range(0, 40)
                 .mapToObj(i -> "  \"key" + i + "\": " + i)
                 .collect(Collectors.joining(",\n", "{\n", "\n}"));
-        var editor = createEditor(attach(SERVER_ID, parameters));
-        show(editor, editor.getComponent().getPreferredSize().width);
+        var page = createPage(attach(SERVER_ID, parameters));
+        show(page, page.getPreferredSize().width);
 
-        var jsonEditor = editorOf(parameters(editor));
+        var jsonEditor = editorOf(parameters(page));
         int lineHeight = jsonEditor.getLineHeight();
         assertEquals("15 lines of the 42 show", 15 * lineHeight,
                 jsonEditor.getScrollingModel().getVisibleArea().height);
@@ -179,22 +187,22 @@ public class DAPRunConfigurationLayoutTest extends BasePlatformTestCase {
     // Helpers
 
     /**
-     * Asserts that the page of the given editor, laid out narrower than its preferred width, at the height of its
+     * Asserts that the given page of an editor, laid out narrower than its preferred width, at the height of its
      * content, has its fields where it has them when it is wide enough, and that none is cut off.
      */
-    private void assertTheNarrowPageKeepsItsLayout(@NotNull DAPSettingsEditor editor) {
-        int preferredWidth = editor.getComponent().getPreferredSize().width;
-        var wide = Layout.of(editor, show(editor, preferredWidth + 200));
+    private void assertTheNarrowPageKeepsItsLayout(@NotNull JComponent page) {
+        int preferredWidth = page.getPreferredSize().width;
+        var wide = Layout.of(show(page, preferredWidth + 200));
         // The switch in the issue is sudden, between 575 and 615 points
-        var narrow = Layout.of(editor, show(editor, preferredWidth - 150));
+        var narrow = Layout.of(show(page, preferredWidth - 150));
 
         assertEquals("no gap above the debug adapter", wide.debugAdapter().y, narrow.debugAdapter().y);
         assertEquals("the DAP parameters are as high", wide.json().height, narrow.json().height);
         assertEquals("no space below the trace", wide.spaceBelowTrace(), narrow.spaceBelowTrace());
         assertEquals("the trace is where it is in a wide dialog", wide.trace().y, narrow.trace().y);
-        var fields = List.of(debugAdapterCombo(editor), parameters(editor), resetLink(editor), traceCombo(editor));
+        var fields = List.of(debugAdapterCombo(page), parameters(page), resetLink(page), traceCombo(page));
         for (var field : fields) {
-            assertTrue(field + " is shown whole", isShownWhole(field, editor.getComponent()));
+            assertTrue(field + " is shown whole", isShownWhole(field, page));
         }
         assertTrue("the DAP parameters are within the page",
                 narrow.json().x + narrow.json().width <= preferredWidth - 150);
@@ -206,12 +214,12 @@ public class DAPRunConfigurationLayoutTest extends BasePlatformTestCase {
     private record Layout(@NotNull Rectangle debugAdapter, @NotNull Rectangle json, @NotNull Rectangle trace,
                           int spaceBelowTrace) {
 
-        static @NotNull Layout of(@NotNull DAPSettingsEditor editor, @NotNull JComponent page) {
-            var trace = traceCombo(editor);
+        static @NotNull Layout of(@NotNull JComponent page) {
+            var trace = traceCombo(page);
             Rectangle traceBounds = boundsIn(trace, page);
             // The form of the page, whose last row is the trace
             Rectangle form = boundsIn(trace.getParent(), page);
-            return new Layout(boundsIn(debugAdapterCombo(editor), page), boundsIn(parameters(editor), page),
+            return new Layout(boundsIn(debugAdapterCombo(page), page), boundsIn(parameters(page), page),
                     traceBounds, form.y + form.height - (traceBounds.y + traceBounds.height));
         }
     }
@@ -225,25 +233,39 @@ public class DAPRunConfigurationLayoutTest extends BasePlatformTestCase {
         configuration.setDebugMode(DebugMode.ATTACH);
         configuration.setDebugConfigurationId("attach_rdbg");
         configuration.setDapParameters(parameters);
+        // Which the editor shows then, as the last field of the page
+        configuration.setServerTrace(ServerTrace.verbose);
         return configuration;
     }
 
-    private @NotNull DAPSettingsEditor createEditor(@NotNull DAPRunConfiguration configuration) {
-        var editor = new DAPSettingsEditor(getProject());
-        Disposer.register(getTestRootDisposable(), editor);
+    /**
+     * Returns the page of the editor of the given run configuration, which the dialog shows (#2557).
+     */
+    private @NotNull JComponent createPage(@NotNull DAPRunConfiguration configuration) {
+        var editor = new DAPFragmentedEditorFixture(configuration, getTestRootDisposable());
         editor.resetFrom(configuration);
-        return editor;
+        return editor.getComponent();
     }
 
     /**
-     * Shows the page of the given editor at the given width, as the dialog does: higher than its content, which is as
-     * high as its preferred height, with "Before launch" below it, and with a peer for the editor of the DAP
-     * parameters, which has none without one.
+     * Returns the page of {@link DAPSettingsEditor}, which a plugin whose factory gives it still shows.
+     */
+    private @NotNull JComponent createPageOfDAPSettingsEditor(@NotNull DAPRunConfiguration configuration) {
+        // Deprecated since 0.31.1, whose DAPFragmentedSettingsEditor replaces it: the editor of the plugins which
+        // still give it
+        var editor = new DAPSettingsEditor(getProject());
+        Disposer.register(getTestRootDisposable(), editor);
+        editor.resetFrom(configuration);
+        return editor.getComponent();
+    }
+
+    /**
+     * Shows the given page of an editor at the given width, as the dialog does: higher than its content, which is as
+     * high as its preferred height, and with a peer for the editor of the DAP parameters, which has none without one.
      *
      * @return the page.
      */
-    private @NotNull JComponent show(@NotNull DAPSettingsEditor editor, int width) {
-        JComponent page = editor.getComponent();
+    private @NotNull JComponent show(@NotNull JComponent page, int width) {
         if (window == null) {
             window = new JPanel(new BorderLayout());
             window.add(page, BorderLayout.CENTER);
@@ -288,25 +310,25 @@ public class DAPRunConfigurationLayoutTest extends BasePlatformTestCase {
         return true;
     }
 
-    private static @NotNull JComponent labeled(@NotNull DAPSettingsEditor editor, @NotNull String labelKey) {
+    private static @NotNull JComponent labeled(@NotNull JComponent page, @NotNull String labelKey) {
         String text = DAPBundle.message(labelKey);
-        return UIUtil.findComponentsOfType(editor.getComponent(), JLabel.class).stream()
+        return UIUtil.findComponentsOfType(page, JLabel.class).stream()
                 .filter(label -> text.equals(label.getText()) && label.getLabelFor() instanceof JComponent)
                 .map(label -> (JComponent) label.getLabelFor())
                 .findFirst()
                 .orElseThrow(() -> new AssertionError("No field labeled " + text));
     }
 
-    private static @NotNull JComponent debugAdapterCombo(@NotNull DAPSettingsEditor editor) {
-        return labeled(editor, "dap.settings.editor.server.field");
+    private static @NotNull JComponent debugAdapterCombo(@NotNull JComponent page) {
+        return labeled(page, "dap.settings.editor.server.field");
     }
 
-    private static @NotNull JComponent traceCombo(@NotNull DAPSettingsEditor editor) {
-        return labeled(editor, "dap.settings.editor.server.serverTrace.field");
+    private static @NotNull JComponent traceCombo(@NotNull JComponent page) {
+        return labeled(page, "dap.settings.editor.server.serverTrace.field");
     }
 
-    private static @NotNull JsonTextField parameters(@NotNull DAPSettingsEditor editor) {
-        return (JsonTextField) labeled(editor, "dap.settings.editor.configuration.parameters.field");
+    private static @NotNull JsonTextField parameters(@NotNull JComponent page) {
+        return (JsonTextField) labeled(page, "dap.settings.editor.configuration.parameters.field");
     }
 
     private static @NotNull EditorEx editorOf(@NotNull JsonTextField json) {
@@ -314,9 +336,9 @@ public class DAPRunConfigurationLayoutTest extends BasePlatformTestCase {
         return assertInstanceOf(json.getEditor(), EditorEx.class);
     }
 
-    private static @NotNull HyperlinkLabel link(@NotNull DAPSettingsEditor editor, @NotNull String key) {
+    private static @NotNull HyperlinkLabel link(@NotNull JComponent page, @NotNull String key) {
         String text = DAPBundle.message(key);
-        return UIUtil.findComponentsOfType(editor.getComponent(), HyperlinkLabel.class).stream()
+        return UIUtil.findComponentsOfType(page, HyperlinkLabel.class).stream()
                 .filter(link -> text.equals(link.getText()))
                 .findFirst()
                 .orElseThrow(() -> new AssertionError("No link " + text));
@@ -325,9 +347,9 @@ public class DAPRunConfigurationLayoutTest extends BasePlatformTestCase {
     /**
      * Returns "Reset to the debug configuration", below the own DAP parameters.
      */
-    private static @NotNull HyperlinkLabel resetLink(@NotNull DAPSettingsEditor editor) {
+    private static @NotNull HyperlinkLabel resetLink(@NotNull JComponent page) {
         String text = DAPBundle.message("dap.settings.editor.configuration.parameters.reset");
-        return UIUtil.findComponentsOfType((JComponent) parameters(editor).getParent(), HyperlinkLabel.class).stream()
+        return UIUtil.findComponentsOfType((JComponent) parameters(page).getParent(), HyperlinkLabel.class).stream()
                 .filter(link -> text.equals(link.getText()))
                 .findFirst()
                 .orElseThrow(() -> new AssertionError("No link " + text));

@@ -115,7 +115,21 @@ public abstract class DebugAdapterDescriptorFactory implements DebuggableFile {
         return getServerDefinition().isDebuggableFile(file, project);
     }
 
+    /**
+     * Returns the editor of a run configuration which uses the debug adapter of this factory, for a factory which gives
+     * an editor of its own.
+     * <p>
+     * Since 0.31.1, a {@link DAPRunConfiguration} calls it only when a factory overrides it: otherwise it has the
+     * platform's fragmented editor, which needs the run configuration, which this method doesn't get (#2557). A factory
+     * which overrides it to return {@link DAPSettingsEditor}, the default, keeps that editor, and gets the fragmented
+     * one once it no longer overrides it.
+     *
+     * @param project the project.
+     * @return the editor of the run configuration.
+     */
     public @NotNull SettingsEditor<? extends RunConfiguration> getConfigurationEditor(@NotNull Project project) {
+        // Deprecated since 0.31.1, which gives the fragmented editor of DAPRunConfiguration instead: for a caller of
+        // this method, which gets the editor that it got before
         return new DAPSettingsEditor(project);
     }
 

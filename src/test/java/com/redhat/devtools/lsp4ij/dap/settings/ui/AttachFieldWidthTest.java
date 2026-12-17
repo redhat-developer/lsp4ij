@@ -12,15 +12,14 @@ package com.redhat.devtools.lsp4ij.dap.settings.ui;
 
 import com.intellij.execution.RunManager;
 import com.intellij.execution.configurations.ConfigurationTypeUtil;
-import com.intellij.openapi.util.Disposer;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.intellij.ui.components.JBTextField;
 import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.UIUtil;
 import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager;
 import com.redhat.devtools.lsp4ij.dap.DebugMode;
+import com.redhat.devtools.lsp4ij.dap.configurations.DAPFragmentedEditorFixture;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfiguration;
-import com.redhat.devtools.lsp4ij.dap.configurations.DAPSettingsEditor;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 import org.jetbrains.annotations.NotNull;
 
@@ -119,8 +118,7 @@ public class AttachFieldWidthTest extends BasePlatformTestCase {
      * the debug adapter, and has none of its own, in this order.
      */
     private @NotNull List<JBTextField> runConfigurationFields() {
-        var editor = new DAPSettingsEditor(getProject());
-        Disposer.register(getTestRootDisposable(), editor);
+        var editor = new DAPFragmentedEditorFixture(getProject(), getTestRootDisposable());
         var configuration = create();
         configuration.setServerId(SERVER_ID);
         configuration.setDebugMode(DebugMode.ATTACH);

@@ -12,7 +12,6 @@ package com.redhat.devtools.lsp4ij.dap.configurations;
 
 import com.intellij.execution.RunManager;
 import com.intellij.openapi.ui.TextFieldWithBrowseButton;
-import com.intellij.openapi.util.Disposer;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.intellij.ui.components.JBTextField;
 import com.intellij.util.ui.UIUtil;
@@ -29,13 +28,12 @@ import javax.swing.JLabel;
  */
 public class DAPSettingsEditorWorkingDirectoryTest extends BasePlatformTestCase {
 
-    private DAPSettingsEditor editor;
+    private DAPFragmentedEditorFixture editor;
 
     @Override
     protected void setUp() throws Exception {
         super.setUp();
-        editor = new DAPSettingsEditor(getProject());
-        Disposer.register(getTestRootDisposable(), editor);
+        editor = new DAPFragmentedEditorFixture(getProject(), getTestRootDisposable());
     }
 
     public void testAnEmptyWorkingDirectoryWithAFileShowsTheFilesDirectory() throws Exception {

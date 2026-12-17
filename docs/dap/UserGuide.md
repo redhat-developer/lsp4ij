@@ -19,22 +19,48 @@ Here is an example with `JavaScript debugging`, which uses the [VSCode JS Debug 
 
 ## DAP Configuration Type:
 
-A DAP run configuration has, on one page, what belongs to one debug session, and refers to a debug adapter of the
-[DAP settings](#dap-settings) for the rest:
+A DAP run configuration has what belongs to one debug session, and refers to a debug adapter of the
+[DAP settings](#dap-settings) for the rest. Its editor is the one of the Application and Gradle run configurations:
+a short form with what every run configuration needs, and, under `Modify options`, what only some need, which shows
+once you add it, and while it has a value:
 
 ![DAP run configuration](./images/DAP_run_configuration.png)
+
+The short form:
 
 - `Debug adapter`: the debug adapter to debug with, with `Edit…` and `New…`, see [Debug adapter](#debug-adapter).
 - `Debug Mode`: `Launch` or `Attach`, with the `Address` and the `Port` of an attach under `Attach`, see
   [Debug Mode](#debug-mode) and [Attach](#attach).
-- `Working directory` and `File`: where the debug adapter runs, and what it runs or debugs, see
-  [Working directory and file](#working-directory-and-file).
-- `Debug configuration:` and `DAP parameters (JSON)`: the debug configuration of the debug adapter which the run
-  configuration uses in its debug mode, and the DAP parameters which the client sends, see
-  [Predefined configurations](#predefined-configurations) and [DAP parameters](#dap-parameters).
+- `Debug configuration:`: the debug configuration of the debug adapter which the run configuration uses in its debug
+  mode, see [Predefined configurations](#predefined-configurations).
 - `Command`: the command which starts the debug adapter, read only, when the run starts it, see
   [Debug adapter](#debug-adapter).
-- `Trace`: whether the console shows the DAP messages, see [DAP server traces](#dap-server-traces).
+
+`Modify options`, at the top right, lists the options which the run configuration can have, with a check mark at
+those which it shows, and a hint below them of the selected one:
+
+![Modify options](./images/DAP_run_configuration_modify_options.png)
+
+- `Working directory`, under `Operating System`, and `File`, under `Debug`: where the debug adapter runs, and what it
+  runs or debugs, see [Working directory and file](#working-directory-and-file).
+- `DAP parameters`, under `Debug`: the DAP parameters which the client sends, with `Edit DAP parameters`, which gives
+  the run configuration its own copy of them, see [DAP parameters](#dap-parameters).
+- `Trace`, under `Debug`: whether the console shows the DAP messages, see [DAP server traces](#dap-server-traces).
+- `Allow multiple instances`, under `Operating System`, and, under `Before Launch`,
+  `Open run/debug tool window when started`, `Focus run/debug tool window when started`,
+  `Show the run/debug configuration settings before start` and `Add before launch task`: the platform's options, as
+  other run configurations have them. They replace the check boxes `Allow multiple instances`, `Activate tool window`,
+  `Focus tool window` and `Show this page` of earlier versions.
+
+A new run configuration shows the short form only. The editor shows an option once you add it, and when the run
+configuration has a value for it: a working directory or a file, DAP parameters of its own, or a trace other than
+`off`. Removing an option, with its entry in `Modify options`, removes its value, as emptying its field does: the
+working directory or the file is empty, the run configuration uses the DAP parameters of its debug configuration
+again, and the trace is `off`. A run configuration is stored as before: one which an earlier LSP4IJ stored opens with
+the options which it has a value for.
+
+A plugin whose debug adapter has an editor of its own, which its factory gives (see
+[the developer guide](./DeveloperGuide.md#the-editor-of-a-run-configuration)), shows that editor instead.
 
 The command of the debug adapter, its environment variables, how the client waits for it, its mappings and its
 installer belong to the debug adapter, in the [DAP settings](#dap-settings): a change there reaches every run
@@ -277,7 +303,8 @@ of an attach.
 
 ### Working directory and file
 
-The working directory is the one of the debug adapter's process. Without one, the debug adapter runs in the directory of
+`Working directory` and `File` are options of `Modify options` (see [DAP Configuration Type](#dap-configuration-type)),
+which a run configuration created from a file shows with its file. The working directory is the one of the debug adapter's process. Without one, the debug adapter runs in the directory of
 the `File`, or in the `File` itself when it is a folder, such as a Go package, and without a file in the project's
 directory. The empty `Working directory` field shows this as `File's directory` or `Project directory`. A configuration
 created from a file has no working directory, so its debug adapter runs in the directory of that file. For a file whose
@@ -351,8 +378,8 @@ VS Code has it: LSP4IJ replaces its [IntelliJ macros](#intellij-macro-expansion)
 
 `Debug configuration:` lists the predefined debug configurations of the debug adapter for the selected debug mode, its
 launch configurations for `Launch`, and its attach configurations for `Attach`. The run configuration uses the one
-which you choose, and shows its DAP parameters below it (see [DAP parameters](#dap-parameters)), unless it has DAP
-parameters of its own, as its tooltip says.
+which you choose, and shows its DAP parameters below it once you add `DAP parameters` with `Modify options` (see
+[DAP parameters](#dap-parameters)), unless it has DAP parameters of its own, as its tooltip says.
 
 They come from the [template](#templates) of the debug adapter: the files next to its `template.json` whose names start
 with `launch.` or `attach.`, such as `launch.json` or `attach.tcp.json`
@@ -362,9 +389,9 @@ mode instead of an empty drop-down, and the run configuration uses LSP4IJ's defa
 `Launch file` or `Attach file`. So does a run configuration without a debug adapter, or whose debug adapter isn't
 found, whose hint says so. Then:
 
-- **Enter the DAP parameters**: click `Edit DAP parameters` and edit them (see [DAP parameters](#dap-parameters)): the
-  run configuration keeps them, and a copy of the run configuration (`Copy Configuration` in
-  `Run > Edit Configurations...`) starts with them.
+- **Enter the DAP parameters**: add `DAP parameters` with `Modify options`, click `Edit DAP parameters` and edit them
+  (see [DAP parameters](#dap-parameters)): the run configuration keeps them, and a copy of the run configuration
+  (`Copy Configuration` in `Run > Edit Configurations...`) starts with them.
 - **Create the debug adapter from a template**, with `Choose template...` in the `New Debug Adapter Server` dialog, when
   LSP4IJ has one for it: it comes with the template's predefined configurations.
 - **Contribute a template** for a debug adapter that LSP4IJ has none for: a folder in
@@ -373,11 +400,13 @@ found, whose hint says so. Then:
 
 A run configuration whose debug configuration isn't in its debug adapter any more, and which has no DAP parameters of
 its own, doesn't run: its check says, as `Launch configuration "<id>" is not in the debug adapter`, to choose another
-one, or to give the run configuration its own DAP parameters with `Edit DAP parameters`.
+one, or to give the run configuration its own DAP parameters with `Edit DAP parameters`, which the `DAP parameters`
+option of `Modify options` shows.
 
 #### DAP parameters
 
-`DAP parameters (JSON)` shows, read only, the DAP parameters of the debug configuration which the run configuration
+`DAP parameters` in `Modify options` shows them, and a run configuration with DAP parameters of its own shows them
+always. `DAP parameters (JSON)` shows, read only, the DAP parameters of the debug configuration which the run configuration
 uses, with `${file}` and `${workspaceFolder}` filled in from the `File` and the `Working directory`, as the run fills
 them (see [LSP4IJ placeholders](#lsp4ij-placeholders)). Without a `File`, `${file}` stays as it is: the run takes the
 file of the selected editor. The field is as high as its JSON, up to 15 lines: longer DAP parameters scroll in the
@@ -1279,7 +1308,7 @@ If you wish to show DAP request/response traces when you will debug:
 
 ![Show DAP traces](./images/vscode-js-debug/traces_in_console.png)
 
-you need to select `Trace` with `verbose` in the run configuration.
+you need to add `Trace` with `Modify options` in the run configuration, and select `verbose`.
 
 ![Set verbose traces](./images/vscode-js-debug/set_traces.png)
 

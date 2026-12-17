@@ -18,7 +18,7 @@ import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.UIUtil;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager;
-import com.redhat.devtools.lsp4ij.dap.configurations.DAPSettingsEditor;
+import com.redhat.devtools.lsp4ij.dap.configurations.DAPFragmentedEditorFixture;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.settings.DebugAdapterServerConfigurable;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
@@ -52,8 +52,7 @@ public class DebugAdapterInstallByHandTest extends BasePlatformTestCase {
     }
 
     public void testARunConfigurationDoesNotRunItsCopyOfTheInstaller() {
-        var editor = new DAPSettingsEditor(getProject());
-        Disposer.register(getTestRootDisposable(), editor);
+        var editor = new DAPFragmentedEditorFixture(getProject(), getTestRootDisposable());
 
         assertEquals(List.of(), installerLinks((JComponent) editor.getComponent()));
     }

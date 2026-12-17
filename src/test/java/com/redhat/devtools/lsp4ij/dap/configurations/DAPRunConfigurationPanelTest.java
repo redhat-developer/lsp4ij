@@ -118,7 +118,7 @@ public class DAPRunConfigurationPanelTest extends BasePlatformTestCase {
 
     private UserDefinedDebugAdapterServerDefinition server;
     private UserDefinedDebugAdapterServerDefinition otherServer;
-    private DAPSettingsEditor editor;
+    private DAPFragmentedEditorFixture editor;
 
     @Override
     protected void setUp() throws Exception {
@@ -806,6 +806,8 @@ public class DAPRunConfigurationPanelTest extends BasePlatformTestCase {
         configuration.setFile(FILE);
 
         editor.resetFrom(configuration);
+        // Which the editor shows once the user adds them, without DAP parameters of the run configuration's own (#2557)
+        editor.toggle(DAPBundle.message("dap.settings.editor.fragment.parameters"));
 
         var launch = parameters();
         assertTrue("read only", launch.isViewer());
@@ -843,6 +845,8 @@ public class DAPRunConfigurationPanelTest extends BasePlatformTestCase {
         configuration.setServerId(SERVER_ID);
         configuration.setFile(FILE);
         editor.resetFrom(configuration);
+        // Which the editor shows once the user adds them, without DAP parameters of the run configuration's own (#2557)
+        editor.toggle(DAPBundle.message("dap.settings.editor.fragment.parameters"));
 
         link("dap.settings.editor.configuration.parameters.edit").doClick();
 
@@ -1447,9 +1451,8 @@ public class DAPRunConfigurationPanelTest extends BasePlatformTestCase {
         return configuration;
     }
 
-    private @NotNull DAPSettingsEditor createEditor(@NotNull Project project) {
-        var created = new DAPSettingsEditor(project);
-        Disposer.register(getTestRootDisposable(), created);
+    private @NotNull DAPFragmentedEditorFixture createEditor(@NotNull Project project) {
+        var created = new DAPFragmentedEditorFixture(project, getTestRootDisposable());
         return created;
     }
 

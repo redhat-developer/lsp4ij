@@ -11,7 +11,6 @@
 package com.redhat.devtools.lsp4ij.dap.configurations;
 
 import com.intellij.execution.RunManager;
-import com.intellij.openapi.util.Disposer;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 import org.jetbrains.annotations.NotNull;
@@ -49,8 +48,7 @@ public class DAPSettingsEditorServerNoneTest extends BasePlatformTestCase {
 
         // A new editor for each opening, as the IDE creates one for each time the dialog opens
         for (int round = 1; round <= 3; round++) {
-            var editor = new DAPSettingsEditor(getProject());
-            Disposer.register(getTestRootDisposable(), editor);
+            var editor = new DAPFragmentedEditorFixture(getProject(), getTestRootDisposable());
             editor.resetFrom(configuration);
             editor.applyTo(configuration);
 

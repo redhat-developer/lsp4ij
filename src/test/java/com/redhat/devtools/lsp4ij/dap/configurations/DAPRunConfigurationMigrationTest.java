@@ -1349,7 +1349,7 @@ public class DAPRunConfigurationMigrationTest extends BasePlatformTestCase {
         other.setCommand("python3.12 -m debugpy.adapter");
         other.setServerName("Debugpy");
         var configurations = List.of(first, same, other);
-        List<DAPSettingsEditor> editors = new ArrayList<>();
+        List<DAPFragmentedEditorFixture> editors = new ArrayList<>();
         for (var configuration : configurations) {
             var editor = createEditor();
             editor.resetFrom(configuration);
@@ -2525,13 +2525,12 @@ public class DAPRunConfigurationMigrationTest extends BasePlatformTestCase {
         return notifications;
     }
 
-    private @NotNull DAPSettingsEditor createEditor() {
-        var editor = new DAPSettingsEditor(getProject());
-        Disposer.register(getTestRootDisposable(), editor);
+    private @NotNull DAPFragmentedEditorFixture createEditor() {
+        var editor = new DAPFragmentedEditorFixture(getProject(), getTestRootDisposable());
         return editor;
     }
 
-    private static @NotNull HyperlinkLabel link(@NotNull DAPSettingsEditor editor, @NotNull String key) {
+    private static @NotNull HyperlinkLabel link(@NotNull DAPFragmentedEditorFixture editor, @NotNull String key) {
         String text = DAPBundle.message(key);
         return UIUtil.findComponentsOfType(editor.getComponent(), HyperlinkLabel.class).stream()
                 .filter(link -> text.equals(link.getText()))
@@ -2543,7 +2542,7 @@ public class DAPRunConfigurationMigrationTest extends BasePlatformTestCase {
      * Returns the text of the hint which names the own values, without its markup: the hint is the parent of the
      * panel of its links.
      */
-    private static @NotNull String hintText(@NotNull DAPSettingsEditor editor) {
+    private static @NotNull String hintText(@NotNull DAPFragmentedEditorFixture editor) {
         var hint = (JComponent) link(editor, "dap.settings.editor.override.use").getParent().getParent();
         assertTrue("the hint is shown", isShown(editor, hint));
         return UIUtil.findComponentsOfType(hint, JEditorPane.class).stream()
@@ -2551,7 +2550,7 @@ public class DAPRunConfigurationMigrationTest extends BasePlatformTestCase {
                 .collect(Collectors.joining());
     }
 
-    private static boolean isShown(@NotNull DAPSettingsEditor editor, @NotNull JComponent component) {
+    private static boolean isShown(@NotNull DAPFragmentedEditorFixture editor, @NotNull JComponent component) {
         for (Component current = component; current != null && current != editor.getComponent();
              current = current.getParent()) {
             if (!current.isVisible()) {
@@ -2574,7 +2573,7 @@ public class DAPRunConfigurationMigrationTest extends BasePlatformTestCase {
         return text.replaceAll("<[^>]+>", "").replaceAll("\\s+", " ").trim();
     }
 
-    private static @NotNull JButton button(@NotNull DAPSettingsEditor editor, @NotNull String key) {
+    private static @NotNull JButton button(@NotNull DAPFragmentedEditorFixture editor, @NotNull String key) {
         String text = DAPBundle.message(key);
         return UIUtil.findComponentsOfType(editor.getComponent(), JButton.class).stream()
                 .filter(button -> text.equals(button.getText()))
@@ -2582,7 +2581,7 @@ public class DAPRunConfigurationMigrationTest extends BasePlatformTestCase {
                 .orElseThrow(() -> new AssertionError("No button " + text));
     }
 
-    private static @NotNull String selectedDebugAdapter(@NotNull DAPSettingsEditor editor) {
+    private static @NotNull String selectedDebugAdapter(@NotNull DAPFragmentedEditorFixture editor) {
         var combo = debugAdapterCombo(editor);
         return render(combo, combo.getSelectedItem());
     }
@@ -2590,7 +2589,7 @@ public class DAPRunConfigurationMigrationTest extends BasePlatformTestCase {
     /**
      * Returns the entries of the drop-down of the debug adapters, as it shows them.
      */
-    private static @NotNull List<String> debugAdapterEntries(@NotNull DAPSettingsEditor editor) {
+    private static @NotNull List<String> debugAdapterEntries(@NotNull DAPFragmentedEditorFixture editor) {
         var combo = debugAdapterCombo(editor);
         return IntStream.range(0, combo.getItemCount())
                 .mapToObj(index -> render(combo, combo.getItemAt(index)))
@@ -2600,7 +2599,7 @@ public class DAPRunConfigurationMigrationTest extends BasePlatformTestCase {
     /**
      * Switches the editor to the given debug mode with its radio button, as the user does.
      */
-    private static void switchDebugMode(@NotNull DAPSettingsEditor editor, @NotNull DebugMode debugMode) {
+    private static void switchDebugMode(@NotNull DAPFragmentedEditorFixture editor, @NotNull DebugMode debugMode) {
         String text = DAPBundle.message(debugMode == DebugMode.ATTACH
                 ? "dap.settings.editor.configuration.debug.mode.attach"
                 : "dap.settings.editor.configuration.debug.mode.launch");
@@ -2614,7 +2613,7 @@ public class DAPRunConfigurationMigrationTest extends BasePlatformTestCase {
     /**
      * Chooses the debug adapter of the given name in the drop-down of the editor, as the user does.
      */
-    private static void chooseDebugAdapter(@NotNull DAPSettingsEditor editor, @NotNull String name) {
+    private static void chooseDebugAdapter(@NotNull DAPFragmentedEditorFixture editor, @NotNull String name) {
         var combo = debugAdapterCombo(editor);
         var entry = IntStream.range(0, combo.getItemCount())
                 .mapToObj(combo::getItemAt)
@@ -2625,7 +2624,7 @@ public class DAPRunConfigurationMigrationTest extends BasePlatformTestCase {
     }
 
     @SuppressWarnings("unchecked")
-    private static @NotNull JComboBox<Object> debugAdapterCombo(@NotNull DAPSettingsEditor editor) {
+    private static @NotNull JComboBox<Object> debugAdapterCombo(@NotNull DAPFragmentedEditorFixture editor) {
         String label = DAPBundle.message("dap.settings.editor.server.field");
         return UIUtil.findComponentsOfType(editor.getComponent(), JLabel.class).stream()
                 .filter(candidate -> label.equals(candidate.getText()))
