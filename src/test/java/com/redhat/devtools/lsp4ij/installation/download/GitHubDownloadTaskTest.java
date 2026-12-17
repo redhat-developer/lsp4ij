@@ -23,6 +23,7 @@ import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerManager
 import com.redhat.devtools.lsp4ij.installation.definition.tasks.DownloadTask;
 import com.redhat.devtools.lsp4ij.installation.download.LocalHttpServer.Request;
 import com.redhat.devtools.lsp4ij.installation.download.LocalHttpServer.Response;
+import com.redhat.devtools.lsp4ij.internal.NotificationLinks;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.junit.After;
@@ -271,6 +272,36 @@ public class GitHubDownloadTaskTest {
         assertTrue(notification.getContent().startsWith("<p>Unable to retrieve the download URL for your platform "),
                 notification.getContent());
         assertFalse(notification.getContent().contains("refused the token"), notification.getContent());
+    }
+
+    /**
+     * The links of the message of an installation, as the documentation of the keys of an installer, are actions of its
+     * notification, labelled with their text, which stays in the message (#2655): a balloon makes no link of its text
+     * clickable without the deprecated listener.
+     */
+    @Test
+    public void testTheLinksOfTheNotificationOfADownloadWithoutUrlAreActions() throws Exception {
+        server.answer(RELEASES_PATH, Response.ok("[{\"tag_name\": \"v1.0\", \"prerelease\": false, \"assets\": []}]"));
+
+        var notification = install(createTask(Map.of(), null), new RecordingContext());
+
+        assertEquals(NotificationType.ERROR, notification.getType());
+        assertEquals("Installation of <code>test</code> failed.", notification.getTitle());
+        String content = notification.getContent();
+        assertFalse(content.contains("<a "), content);
+        assertTrue(content.contains("<p>You must define a valid url\nor github.asset\nin your <code>installer.json</code>"),
+                content);
+        // First, before the action which shows the log
+        var links = notification.getActions().stream()
+                .filter(NotificationLinks.LinkAction.class::isInstance)
+                .map(NotificationLinks.LinkAction.class::cast)
+                .map(action -> action.getTemplateText() + " -> " + action.getUrl())
+                .toList();
+        assertEquals(List.of("url -> https://github.com/redhat-developer/lsp4ij/blob/main/docs/Installer.md#unique-url",
+                "github.asset -> https://github.com/redhat-developer/lsp4ij/blob/main/docs/Installer.md#github-asset-download"),
+                links);
+        assertEquals(links.size(), notification.getActions().stream()
+                .takeWhile(NotificationLinks.LinkAction.class::isInstance).count());
     }
 
     @Test

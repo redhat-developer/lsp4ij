@@ -10,6 +10,9 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.commands;
 
+import com.intellij.notification.Notification;
+import com.intellij.notification.NotificationType;
+import com.intellij.notification.Notifications;
 import com.intellij.openapi.actionSystem.ActionManager;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.actionSystem.CommonDataKeys;
@@ -18,9 +21,14 @@ import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.io.FileUtil;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.openapi.vfs.VirtualFileManager;
+import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.redhat.devtools.lsp4ij.JSONUtils;
+import com.redhat.devtools.lsp4ij.LSPNotificationConstants;
+import com.redhat.devtools.lsp4ij.LanguageServerBundle;
+import com.redhat.devtools.lsp4ij.internal.NotificationLinks;
 import org.eclipse.lsp4j.Command;
+import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Assertions;
 
 import java.io.IOException;
@@ -151,6 +159,41 @@ public class CommandExecutorTest extends BasePlatformTestCase {
         assertEquals(id, dataContext.getData(CommandExecutor.LSP_COMMAND).getCommand());
         assertEquals(file, dataContext.getData(CommonDataKeys.VIRTUAL_FILE));
         assertSame(myFixture.getEditor(), dataContext.getData(CommonDataKeys.EDITOR));
+    }
+
+    /**
+     * The notification of a command which nothing executes says that a plugin must contribute it, and an action under
+     * it opens the guide which says how, rather than a link in its text, which a balloon doesn't make clickable without
+     * the deprecated listener (#2655).
+     */
+    public void testTheNotificationOfAMissingCommandOpensTheGuideWithAnAction() {
+        var notifications = new CopyOnWriteArrayList<Notification>();
+        getProject().getMessageBus().connect(getTestRootDisposable()).subscribe(Notifications.TOPIC, new Notifications() {
+            @Override
+            public void notify(@NotNull Notification notification) {
+                notifications.add(notification);
+            }
+        });
+        String id = "lsp4ij.test.missingCommand";
+        var context = new LSPCommandContext(new Command("Missing", id), getProject())
+                .setShowNotificationError(true);
+
+        var result = CommandExecutor.executeCommand(context);
+
+        assertFalse("nothing executes the command", result.exists());
+        PlatformTestUtil.waitWithEventsDispatching("a notification says that the command is missing",
+                () -> !notifications.isEmpty(), 10);
+        var notification = notifications.get(0);
+        assertEquals(LSPNotificationConstants.LSP4IJ_GENERAL_NOTIFICATIONS_ID, notification.getGroupId());
+        assertEquals(LanguageServerBundle.message("lsp.command.error.title", id), notification.getTitle());
+        assertEquals(NotificationType.ERROR, notification.getType());
+        assertEquals("<p>Missing <code>" + id + "</code> command! It needs to be contributed by an IntelliJ plugin.</p>\n",
+                notification.getContent());
+        assertSize(1, notification.getActions());
+        var guide = assertInstanceOf(notification.getActions().get(0), NotificationLinks.LinkAction.class);
+        assertEquals("How to contribute a command", guide.getTemplateText());
+        assertEquals("https://github.com/redhat-developer/lsp4ij/blob/main/docs/DeveloperGuide.md#lsp-commands",
+                guide.getUrl());
     }
 
     private void assertExecuteCommand(String command, boolean expected) throws IOException {

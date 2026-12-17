@@ -12,7 +12,6 @@ package com.redhat.devtools.lsp4ij.internal;
 
 import com.intellij.icons.AllIcons;
 import com.intellij.notification.Notification;
-import com.intellij.notification.NotificationListener;
 import com.intellij.notification.NotificationType;
 import com.intellij.notification.Notifications;
 import com.intellij.openapi.progress.ProcessCanceledException;
@@ -236,15 +235,17 @@ public class CancellationSupport implements CancelChecker {
 
     /**
      * Returns the content of the notification which shows the given error of a start of a language server: its
-     * message, or what the installer checks before the start says (#2502), so that a start which fails again with the
-     * same error doesn't show it anew.
+     * message, or what the installer checks before the start says (#2502), without its links, which are actions of the
+     * notification (#2655), so that a start which fails again with the same error doesn't show it anew.
      *
      * @param error the error of the start.
      * @return the content of the notification.
      */
     @ApiStatus.Internal
     public static @Nullable String getNotificationContent(@NotNull Throwable error) {
-        return error instanceof StartCheckFailedException failed ? failed.getFailure().toHtml() : error.getMessage();
+        return error instanceof StartCheckFailedException failed
+                ? NotificationLinks.extract(failed.getFailure().toHtml()).html()
+                : error.getMessage();
     }
 
     @ApiStatus.Internal
@@ -345,12 +346,13 @@ public class CancellationSupport implements CancelChecker {
 
     /**
      * Gives the given notification of the given error of a start the actions of what the installer checks before the
-     * start, which fix it, as one which sets a version of the runtime for the project, and opens its links (#2502).
+     * start, which fix it, as one which sets a version of the runtime for the project (#2502), and then those which
+     * open the links of its message (#2655).
      */
     private static void addStartCheckActions(@NotNull Notification notification, @NotNull Exception error) {
         if (error instanceof StartCheckFailedException failed) {
-            notification.setListener(NotificationListener.URL_OPENING_LISTENER);
             failed.getFailure().actions().forEach(notification::addAction);
+            notification.addActions(NotificationLinks.extract(failed.getFailure().toHtml()).actions());
         }
     }
 

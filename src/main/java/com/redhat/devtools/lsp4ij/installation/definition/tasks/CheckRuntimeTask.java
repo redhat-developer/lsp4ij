@@ -12,7 +12,6 @@ package com.redhat.devtools.lsp4ij.installation.definition.tasks;
 
 import com.intellij.notification.Notification;
 import com.intellij.notification.NotificationAction;
-import com.intellij.notification.NotificationListener;
 import com.intellij.notification.NotificationType;
 import com.intellij.notification.Notifications;
 import com.intellij.openapi.actionSystem.AnAction;
@@ -27,6 +26,7 @@ import com.redhat.devtools.lsp4ij.ServerMessageHandler;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerTask;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
+import com.redhat.devtools.lsp4ij.internal.NotificationLinks;
 import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -224,10 +224,12 @@ public class CheckRuntimeTask extends InstallerTask {
             context.setStartFailure(new InstallerContext.StartFailure(htmlTitle, content, actions));
             return;
         }
-        var notification = new Notification(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID, htmlTitle, content,
-                NotificationType.ERROR);
-        notification.setListener(NotificationListener.URL_OPENING_LISTENER);
+        // The links of the message, as the page of the runtime, are actions after the one which sets a version (#2655)
+        var message = NotificationLinks.extract(content);
+        var notification = new Notification(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID, htmlTitle,
+                message.html(), NotificationType.ERROR);
         actions.forEach(notification::addAction);
+        notification.addActions(message.actions());
         Notifications.Bus.notify(notification, context.getProject());
         // As a showMessage without actions: no second notification says it
         context.setShowNotification(false);

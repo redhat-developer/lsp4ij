@@ -16,7 +16,6 @@ package com.redhat.devtools.lsp4ij;
 import com.intellij.icons.AllIcons;
 import com.intellij.ide.BrowserUtil;
 import com.intellij.notification.Notification;
-import com.intellij.notification.NotificationListener;
 import com.intellij.notification.NotificationType;
 import com.intellij.notification.Notifications;
 import com.intellij.openapi.actionSystem.ActionUpdateThread;
@@ -31,6 +30,7 @@ import com.redhat.devtools.lsp4ij.client.features.FileUriSupport;
 import com.redhat.devtools.lsp4ij.console.LSPConsoleToolWindowPanel;
 import com.redhat.devtools.lsp4ij.features.documentation.MarkdownConverter;
 import com.redhat.devtools.lsp4ij.internal.CancellationSupport;
+import com.redhat.devtools.lsp4ij.internal.NotificationLinks;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import org.eclipse.lsp4j.*;
@@ -147,11 +147,13 @@ public class ServerMessageHandler {
     public static void showMessage(@NotNull String title,
                                    @NotNull MessageParams params,
                                    @NotNull Project project) {
+        // The links of the message, as its Markdown gives them, are actions under it (#2655)
+        var content = NotificationLinks.extract(MarkdownConverter.getInstance(project).toHtml(params.getMessage()));
         Notification notification = new Notification(LSP_WINDOW_SHOW_MESSAGE_GROUP_ID,
                 title,
-                MarkdownConverter.getInstance(project).toHtml(params.getMessage()),
+                content.html(),
                 messageTypeToNotificationType(params.getType()));
-        notification.setListener(NotificationListener.URL_OPENING_LISTENER);
+        notification.addActions(content.actions());
         notification.setIcon(messageTypeToIcon(params.getType()));
         Notifications.Bus.notify(notification, project);
     }

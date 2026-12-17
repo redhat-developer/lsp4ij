@@ -8,8 +8,11 @@
 package com.redhat.devtools.lsp4ij.installation.definition.tasks;
 
 import com.intellij.notification.Notification;
+import com.intellij.notification.NotificationType;
 import com.intellij.notification.Notifications;
+import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.DataContext;
+import com.intellij.openapi.actionSystem.impl.SimpleDataContext;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.progress.EmptyProgressIndicator;
 import com.intellij.openapi.progress.ProcessCanceledException;
@@ -20,6 +23,8 @@ import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerTask;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerTaskRegistry;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
+import com.redhat.devtools.lsp4ij.internal.NotificationLinks;
+import com.redhat.devtools.lsp4ij.internal.RecordingBrowserLauncher;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.Arrays;
@@ -148,6 +153,45 @@ public class ShowMessageTaskTest extends BasePlatformTestCase {
     }
 
     /**
+     * The links of the message are actions too, after those of the task, labelled with their text, which stays in the
+     * message (#2655): a balloon makes no link of its text clickable without the deprecated listener. Opening one is no
+     * choice: the task still waits, and runs the one of its actions which the user chooses then.
+     */
+    public void testTheLinksOfTheMessageAreActionsAfterThoseOfTheTask() throws Exception {
+        var browser = RecordingBrowserLauncher.install(getTestRootDisposable());
+        var task = createTask("Install <a href=\"https://example.com/tool\">the tool</a>, or read "
+                + "<a href='https://example.com/faq'>the FAQ</a>.");
+        Future<Boolean> result = executor.submit(() -> task.run(new InstallerContext(null, InstallerContext.InstallerAction.RUN)));
+        var notification = waitForTheNotification();
+
+        assertEquals("Server not found", notification.getTitle());
+        assertEquals(NotificationType.ERROR, notification.getType());
+        assertEquals("Install the tool, or read the FAQ.", notification.getContent());
+        var actions = notification.getActions();
+        assertEquals(List.of("Install", "the tool", "the FAQ"), actions.stream().map(AnAction::getTemplateText).toList());
+        assertEquals(List.of("https://example.com/tool", "https://example.com/faq"), actions.subList(1, 3).stream()
+                .map(action -> assertInstanceOf(action, NotificationLinks.LinkAction.class).getUrl())
+                .toList());
+
+        // As the balloon gives it, whose action of a notification gets the notification from its data
+        Notification.fire(notification, actions.get(1),
+                SimpleDataContext.getSimpleContext(Notification.KEY, notification));
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+
+        assertEquals(List.of("https://example.com/tool"), browser.getUrls());
+        assertFalse("Opening a link must not end the task, which waits for a choice", result.isDone());
+        assertFalse("Opening a link must not close the notification", notification.isExpired());
+        assertFalse(actionRan.get());
+
+        Notification.fire(notification, actions.get(0), DataContext.EMPTY_CONTEXT);
+
+        PlatformTestUtil.waitWithEventsDispatching("The task must run the chosen action", result::isDone, TIMEOUT);
+        assertTrue("The task gives the result of the chosen action", result.get());
+        assertTrue(actionRan.get());
+        notification.expire();
+    }
+
+    /**
      * Returns true if the given thread waits in {@link ShowMessageTask#run} for the user's choice: in
      * {@code Object.wait}, as the stack of that thread shows, since its state alone doesn't say what it waits for.
      */
@@ -164,6 +208,10 @@ public class ShowMessageTaskTest extends BasePlatformTestCase {
     }
 
     private @NotNull ShowMessageTask createTask() {
+        return createTask("Install it?");
+    }
+
+    private @NotNull ShowMessageTask createTask(@NotNull String content) {
         var descriptor = new ServerInstallerDescriptor("test", false, new InstallerTaskRegistry());
         InstallerTask action = new InstallerTask(null, "Install", null, null, descriptor) {
             @Override
@@ -172,7 +220,7 @@ public class ShowMessageTaskTest extends BasePlatformTestCase {
                 return true;
             }
         };
-        return new ShowMessageTask(null, "Server not found", "Install it?", null, null, List.of(action), descriptor);
+        return new ShowMessageTask(null, "Server not found", content, null, null, List.of(action), descriptor);
     }
 
     private @NotNull Notification waitForTheNotification() {

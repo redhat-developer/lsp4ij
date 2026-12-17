@@ -24,6 +24,7 @@ import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
 import com.redhat.devtools.lsp4ij.installation.download.LogRecorder;
 import com.redhat.devtools.lsp4ij.internal.CancellationSupport;
+import com.redhat.devtools.lsp4ij.internal.NotificationLinks;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
 import org.jetbrains.annotations.NotNull;
 
@@ -178,6 +179,59 @@ public class LanguageServerStartCheckTest extends BasePlatformTestCase {
         assertEquals("<b>Title</b><br>Text", new InstallerContext.StartFailure("Title", "Text", List.of()).toHtml());
         shown.expire();
         disabled.expire();
+    }
+
+    /**
+     * The links of what the check says are actions of the notifications of a failed start, after the ones of the check,
+     * labelled with their text, which stays in the message (#2655): a balloon makes no link of its text clickable
+     * without the deprecated listener. A start which fails again with it still doesn't show it anew.
+     */
+    public void testTheLinksOfTheMessageOfTheCheckAreActionsOfTheNotificationsOfAFailedStart() throws Exception {
+        create(createDirectory("lsp4ij-start-check"), "java -version");
+        var fix = new AnAction("Set Node.js 22 for This Project") {
+            @Override
+            public void actionPerformed(@NotNull AnActionEvent event) {
+            }
+        };
+        var error = new StartCheckFailedException(new InstallerContext.StartFailure("Node.js doesn&#39;t run",
+                "<p>Install <a href=\"https://nodejs.org/\">Node.js</a>, or set its version with "
+                        + "<a href=\"https://mise.jdx.dev/\">mise</a>.</p>", List.of(fix)));
+        String message = "<p>Install Node.js, or set its version with mise.</p>";
+        List<String> links = List.of("Node.js -> https://nodejs.org/", "mise -> https://mise.jdx.dev/");
+
+        // The notification which says that the language server can't start
+        var shown = CancellationSupport.showNotificationStartError(wrapper, "Cannot start server", error);
+        assertEquals("<b>Node.js doesn&#39;t run</b>" + message, shown.getContent());
+        assertEquals("a start which fails again with it doesn't show it anew", shown.getContent(),
+                CancellationSupport.getNotificationContent(error));
+        assertSame(fix, shown.getActions().get(0));
+        assertEquals(links, links(shown.getActions().subList(1, 3)));
+        assertFalse("the links come before the actions of every start error", shown.getActions()
+                .subList(3, shown.getActions().size()).stream().anyMatch(NotificationLinks.LinkAction.class::isInstance));
+        // And the one which says that the failed starts disabled it
+        var disabled = CancellationSupport.showNotificationDisabled(wrapper, error, 20);
+        assertEquals(shown.getContent(), disabled.getContent());
+        assertSame(fix, disabled.getActions().get(0));
+        assertEquals(links, links(disabled.getActions().subList(1, 3)));
+        // And the one of a debug session
+        var debug = error.getFailure().createNotification();
+        assertEquals("Node.js doesn&#39;t run", debug.getTitle());
+        assertEquals(message, debug.getContent());
+        assertSize(3, debug.getActions());
+        assertSame(fix, debug.getActions().get(0));
+        assertEquals(links, links(debug.getActions().subList(1, 3)));
+        shown.expire();
+        disabled.expire();
+    }
+
+    /**
+     * Returns the label and the URL of each of the given actions, which open links.
+     */
+    private static @NotNull List<String> links(@NotNull List<AnAction> actions) {
+        return actions.stream()
+                .map(action -> action.getTemplateText() + " -> "
+                        + assertInstanceOf(action, NotificationLinks.LinkAction.class).getUrl())
+                .toList();
     }
 
     /**

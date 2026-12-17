@@ -12,7 +12,6 @@ package com.redhat.devtools.lsp4ij.installation.definition;
 
 import com.intellij.execution.ui.ConsoleViewContentType;
 import com.intellij.notification.Notification;
-import com.intellij.notification.NotificationListener;
 import com.intellij.notification.NotificationType;
 import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.progress.ProgressIndicator;
@@ -25,6 +24,7 @@ import com.redhat.devtools.lsp4ij.installation.CommandLineUpdater;
 import com.redhat.devtools.lsp4ij.installation.ConsoleProvider;
 import com.redhat.devtools.lsp4ij.installation.definition.tasks.ShowMessageTask;
 import com.redhat.devtools.lsp4ij.installation.download.Reporter;
+import com.redhat.devtools.lsp4ij.internal.NotificationLinks;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -114,15 +114,17 @@ public class InstallerContext implements Reporter {
         }
 
         /**
-         * Returns an error notification with the title, the message, whose links open, and the actions.
+         * Returns an error notification with the title, the message, and the actions, followed by those which open the
+         * links of the message, whose text stays in it (#2655).
          *
          * @return the notification, which isn't shown yet.
          */
         public @NotNull Notification createNotification() {
-            var notification = new Notification(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID, title, content,
-                    NotificationType.ERROR);
-            notification.setListener(NotificationListener.URL_OPENING_LISTENER);
+            var message = NotificationLinks.extract(content);
+            var notification = new Notification(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID, title,
+                    message.html(), NotificationType.ERROR);
             actions.forEach(notification::addAction);
+            notification.addActions(message.actions());
             return notification;
         }
     }

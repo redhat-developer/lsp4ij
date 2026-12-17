@@ -23,6 +23,7 @@ import com.intellij.openapi.util.io.NioFiles;
 import com.intellij.testFramework.TestApplicationManager;
 import com.redhat.devtools.lsp4ij.installation.CommandLineUpdater;
 import com.redhat.devtools.lsp4ij.installation.definition.tasks.*;
+import com.redhat.devtools.lsp4ij.internal.NotificationLinks;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate;
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
@@ -665,8 +666,13 @@ public class InstallerTaskRegistryFileExistsTest {
                 throw new AssertionError("The run without the .NET SDK 10 or later showed no \".NET SDK 10 or later not "
                         + "found\" message in " + NOTIFICATION_TIMEOUT + " seconds", e);
             }
-            assertTrue(message.getContent().contains("https://dotnet.microsoft.com/download")
-                    && message.getContent().contains("10 or later"), message.getContent());
+            assertTrue(message.getContent().contains("needs the .NET SDK 10 or later"), message.getContent());
+            // The link to the page of the .NET SDK is an action of the message (#2655)
+            assertEquals(List.of(".NET SDK -> https://dotnet.microsoft.com/download"), message.getActions().stream()
+                    .filter(NotificationLinks.LinkAction.class::isInstance)
+                    .map(NotificationLinks.LinkAction.class::cast)
+                    .map(action -> action.getTemplateText() + " -> " + action.getUrl())
+                    .toList());
             try (var installed = Files.list(serverDist)) {
                 assertEquals(List.of(), installed.toList(), "The run should download nothing without the .NET SDK 10 or later");
             }

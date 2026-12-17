@@ -8,10 +8,12 @@
 package com.redhat.devtools.lsp4ij.internal;
 
 import com.intellij.notification.Notification;
+import com.intellij.notification.NotificationType;
 import com.intellij.notification.Notifications;
 import com.redhat.devtools.lsp4ij.LanguageServerItem;
 import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
 import com.redhat.devtools.lsp4ij.ServerMessageHandler;
+import com.redhat.devtools.lsp4ij.features.documentation.MarkdownConverter;
 import com.redhat.devtools.lsp4ij.fixtures.LSPCodeInsightFixtureTestCase;
 import com.redhat.devtools.lsp4ij.settings.ErrorReportingKind;
 import com.redhat.devtools.lsp4ij.settings.ProjectLanguageServerSettings;
@@ -56,6 +58,72 @@ public class LanguageServerErrorReportingTest extends LSPCodeInsightFixtureTestC
 
         assertEquals(1, notifications.size());
         assertEquals(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID, notifications.get(0).getGroupId());
+    }
+
+    /**
+     * The links of a window/showMessage are actions under its notification, labelled with their text, which stays in
+     * the message (#2655): a balloon makes no link of its text clickable without the deprecated listener.
+     */
+    public void testTheLinksOfAWindowShowMessageAreActionsOfItsNotification() {
+        var notifications = new CopyOnWriteArrayList<Notification>();
+        myFixture.getProject().getMessageBus().connect(getTestRootDisposable()).subscribe(Notifications.TOPIC, new Notifications() {
+            @Override
+            public void notify(@NotNull Notification notification) {
+                notifications.add(notification);
+            }
+        });
+
+        ServerMessageHandler.showMessage("Rust Analyzer", new MessageParams(MessageType.Error,
+                "Failed to discover workspace.\nConsider adding the `Cargo.toml` of the workspace to the "
+                        + "[`linkedProjects`](https://rust-analyzer.github.io/manual.html#rust-analyzer.linkedProjects) "
+                        + "setting, or see [the log](file:///tmp/rust-analyzer.log). "
+                        + "[Reload](command:rust-analyzer.reloadWorkspace) once done."), myFixture.getProject());
+        ServerMessageHandler.showMessage("Rust Analyzer", new MessageParams(MessageType.Info, "Workspace loaded."),
+                myFixture.getProject());
+
+        assertSize(2, notifications);
+        var withLinks = notifications.get(0);
+        assertEquals("Rust Analyzer", withLinks.getTitle());
+        assertEquals(NotificationType.ERROR, withLinks.getType());
+        assertEquals("<p>Failed to discover workspace.\nConsider adding the <code>Cargo.toml</code> of the workspace to "
+                        + "the <code>linkedProjects</code> setting, or see the log. Reload once done.</p>\n",
+                withLinks.getContent());
+        // A command of VS Code, which the listener couldn't open either, stays text
+        assertEquals(List.of("linkedProjects -> https://rust-analyzer.github.io/manual.html#rust-analyzer.linkedProjects",
+                        "the log -> file:///tmp/rust-analyzer.log"),
+                withLinks.getActions().stream()
+                        .map(action -> action.getTemplateText() + " -> " + ((NotificationLinks.LinkAction) action).getUrl())
+                        .toList());
+        var withoutLinks = notifications.get(1);
+        assertEquals("<p>Workspace loaded.</p>\n", withoutLinks.getContent());
+        assertEmpty(withoutLinks.getActions());
+    }
+
+    /**
+     * A file of another host in the Markdown of a window/showMessage, which LSPLinkResolver makes a file:////host URL
+     * of, stays text without an action (#2655): on Windows it is a UNC path, which opens over SMB and sends the hash of
+     * the user's password to that host.
+     */
+    public void testAFileOfAnotherHostInAWindowShowMessageStaysText() {
+        var notifications = new CopyOnWriteArrayList<Notification>();
+        myFixture.getProject().getMessageBus().connect(getTestRootDisposable()).subscribe(Notifications.TOPIC, new Notifications() {
+            @Override
+            public void notify(@NotNull Notification notification) {
+                notifications.add(notification);
+            }
+        });
+        String message = "See [the shared log](file://host/share/server.log) or [the log](file:///tmp/server.log).";
+        assertTrue("LSPLinkResolver makes a UNC URL of a file of another host",
+                MarkdownConverter.getInstance(myFixture.getProject()).toHtml(message)
+                        .contains("href=\"file:////host/share/server.log\""));
+
+        ServerMessageHandler.showMessage("Server", new MessageParams(MessageType.Warning, message), myFixture.getProject());
+
+        assertSize(1, notifications);
+        assertEquals("<p>See the shared log or the log.</p>\n", notifications.get(0).getContent());
+        assertEquals(List.of("the log -> file:///tmp/server.log"), notifications.get(0).getActions().stream()
+                .map(action -> action.getTemplateText() + " -> " + ((NotificationLinks.LinkAction) action).getUrl())
+                .toList());
     }
 
     public void testRequestErrorUsesItsWindowShowMessageNotificationGroup() throws Exception {

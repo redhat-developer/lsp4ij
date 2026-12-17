@@ -12,7 +12,6 @@ package com.redhat.devtools.lsp4ij.installation.definition.tasks;
 
 
 import com.intellij.notification.Notification;
-import com.intellij.notification.NotificationListener;
 import com.intellij.notification.NotificationType;
 import com.intellij.notification.Notifications;
 import com.intellij.openapi.actionSystem.AnAction;
@@ -25,6 +24,7 @@ import com.redhat.devtools.lsp4ij.ServerMessageHandler;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerTask;
+import com.redhat.devtools.lsp4ij.internal.NotificationLinks;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -77,16 +77,18 @@ public class ShowMessageTask extends InstallerTask {
                     List.of()));
             return false;
         }
+        // The links of the message are actions too, after those of the task: opening one isn't a choice, for which the
+        // task goes on waiting (#2655)
+        var message = NotificationLinks.extract(content);
         Notification notification = !actions.isEmpty()
                 ? new WaitingInstallerPromptNotification(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID,
                         title,
-                        content,
+                        message.html(),
                         NotificationType.ERROR)
                 : new Notification(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID,
                         title,
-                        content,
+                        message.html(),
                         NotificationType.ERROR);
-        notification.setListener(NotificationListener.URL_OPENING_LISTENER);
 
         for (var action : actions) {
             notification.addAction(new AnAction(action.getName()) {
@@ -99,6 +101,7 @@ public class ShowMessageTask extends InstallerTask {
                 }
             });
         }
+        notification.addActions(message.actions());
         if (!actions.isEmpty()) {
             // Wake the waiting installer thread immediately when the notification is closed or expired.
             notification.whenExpired(() -> {
