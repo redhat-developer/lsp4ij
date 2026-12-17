@@ -16,7 +16,7 @@ package com.redhat.devtools.lsp4ij.server.definition.launching;
 import com.redhat.devtools.lsp4ij.client.features.LSPWorkspaceFolderFeature;
 import com.redhat.devtools.lsp4ij.features.workspaceFolder.ConfigurableWorkspaceFolderStrategy;
 import com.redhat.devtools.lsp4ij.features.workspaceFolder.WorkspaceFolderStrategy;
-import com.redhat.devtools.lsp4ij.launching.UserDefinedLanguageServerSettings;
+import com.redhat.devtools.lsp4ij.launching.UserDefinedLanguageServerStore;
 import org.jetbrains.annotations.NotNull;
 
 /**
@@ -32,8 +32,8 @@ public class UserDefinedWorkspaceFolderFeature extends LSPWorkspaceFolderFeature
 
         // Load workspace folder configuration from settings
         var serverDefinition = getClientFeatures().getServerDefinition();
-        var settings = UserDefinedLanguageServerSettings.getInstance()
-                .getUserDefinedLanguageServerSettings(serverDefinition.getId());
+        var settings = UserDefinedLanguageServerStore.of(serverDefinition)
+                .getItemSettings(serverDefinition.getId());
         if (settings != null) {
             String config = settings.getWorkspaceFolderStrategyConfiguration();
             if (config != null && !config.trim().isEmpty()) {

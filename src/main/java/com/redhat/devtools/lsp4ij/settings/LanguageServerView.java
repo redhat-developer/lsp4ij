@@ -40,6 +40,7 @@ import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.launching.UserDefinedInputSettings;
 import com.redhat.devtools.lsp4ij.launching.UserDefinedLanguageServerSettings;
+import com.redhat.devtools.lsp4ij.launching.UserDefinedLanguageServerStore;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateManager;
 import com.redhat.devtools.lsp4ij.launching.ui.UICommandLineUpdater;
@@ -91,6 +92,7 @@ public class LanguageServerView implements Disposable {
     private final boolean canExecuteInstaller;
     private final JPanel myMainPanel;
     private final LanguageServerDefinition languageServerDefinition;
+    private final UserDefinedLanguageServerStore store;
     private final Project project;
     private final JBCheckBox enabledInAllProjectsCheckBox = new JBCheckBox(LanguageServerBundle.message("language.server.enabled.in.all.projects"));
     private final JBCheckBox enabledInThisProjectCheckBox = new JBCheckBox(LanguageServerBundle.message("language.server.enabled.in.this.project"));
@@ -113,6 +115,7 @@ public class LanguageServerView implements Disposable {
                               @NotNull Project project) {
         this.canExecuteInstaller = canExecuteInstaller;
         this.languageServerDefinition = languageServerDefinition;
+        this.store = UserDefinedLanguageServerStore.of(languageServerDefinition);
         this.languageServerNameProvider = languageServerNameProvider;
         this.project = project;
         boolean isLaunchConfiguration = languageServerDefinition instanceof UserDefinedLanguageServerDefinition;
@@ -197,8 +200,8 @@ public class LanguageServerView implements Disposable {
         // Check if there are some modification for user defined language server
         if (languageServerDefinition instanceof UserDefinedLanguageServerDefinition) {
             // Check is user defined language server settings has changed
-            UserDefinedLanguageServerSettings.UserDefinedLanguageServerItemSettings settings = UserDefinedLanguageServerSettings.getInstance()
-                    .getUserDefinedLanguageServerSettings(languageServerId);
+            UserDefinedLanguageServerSettings.UserDefinedLanguageServerItemSettings settings = store
+                    .getItemSettings(languageServerId);
             if (settings == null) {
                 return true;
             }
@@ -212,7 +215,7 @@ public class LanguageServerView implements Disposable {
                     && this.getTransport().equals(settings.getTransport())
                     && Objects.equals(this.getUserEnvironmentVariables(), settings.getUserEnvironmentVariables())
                     && this.isIncludeSystemEnvironmentVariables() == settings.isIncludeSystemEnvironmentVariables()
-                    && this.getInputValues().equals(settings.getInputValues())
+                    && this.getInputValues().equals(store.localValues().getInputValues(languageServerId))
                     && Objects.deepEquals(this.getMappings(), settings.getMappings())
                     && isEquals(this.getClientConfigurationContent(), settings.getClientConfigurationContent())
                     && isEquals(this.getInstallerConfigurationContent(), settings.getInstallerConfigurationContent())
@@ -232,7 +235,7 @@ public class LanguageServerView implements Disposable {
         }
 
         // Check if there are some modification from commons settings (global scope)
-        GlobalLanguageServerSettings.LanguageServerDefinitionSettings globalSettings = GlobalLanguageServerSettings.getInstance()
+        GlobalLanguageServerSettings.LanguageServerDefinitionSettings globalSettings = store.getConfigurations()
                 .getLanguageServerSettings(languageServerId);
         return isGlobalScopeModified(globalSettings);
     }
@@ -389,14 +392,14 @@ public class LanguageServerView implements Disposable {
         Map<String, String> newInputValues;
         synchronized (userDef) {
             UserDefinedLanguageServerSettings.UserDefinedLanguageServerItemSettings userSettings =
-                    UserDefinedLanguageServerSettings.getInstance().getUserDefinedLanguageServerSettings(userDef.getId());
+                    store.getItemSettings(userDef.getId());
             newCommandLine = userSettings != null ? userSettings.getCommandLine() : userDef.getCommandLine();
             newTransport = userSettings != null ? userSettings.getTransport() : userDef.getTransport();
             newInputs = userSettings != null
                     ? UserDefinedInputSettings.toInputs(userSettings.getInputs())
                     : userDef.getInputs();
             newInputValues = userSettings != null
-                    ? new LinkedHashMap<>(userSettings.getInputValues())
+                    ? new LinkedHashMap<>(store.localValues().getInputValues(userDef.getId()))
                     : new LinkedHashMap<>(userDef.getInputValues());
         }
 
@@ -483,7 +486,7 @@ public class LanguageServerView implements Disposable {
         this.setServerTrace(serverTrace);
         this.setProjectConfigurationContent(projectSettings != null ? projectSettings.getConfigurationContent() : null);
 
-        GlobalLanguageServerSettings.LanguageServerDefinitionSettings globalSettings = GlobalLanguageServerSettings.getInstance()
+        GlobalLanguageServerSettings.LanguageServerDefinitionSettings globalSettings = store.getConfigurations()
                 .getLanguageServerSettings(languageServerId);
         if (globalSettings != null) {
             this.setConfigurationContent(globalSettings.getConfigurationContent());
@@ -494,8 +497,8 @@ public class LanguageServerView implements Disposable {
         }
 
         if (languageServerDefinition instanceof UserDefinedLanguageServerDefinition userDef) {
-            UserDefinedLanguageServerSettings.UserDefinedLanguageServerItemSettings userSettings = UserDefinedLanguageServerSettings.getInstance()
-                    .getUserDefinedLanguageServerSettings(languageServerId);
+            UserDefinedLanguageServerSettings.UserDefinedLanguageServerItemSettings userSettings = store
+                    .getItemSettings(languageServerId);
             this.setServerUrl(getUrl(userDef));
             // User defined language server
             if (userSettings != null) {
@@ -511,7 +514,7 @@ public class LanguageServerView implements Disposable {
                     commandLine = userSettings.getCommandLine();
                     transport = userSettings.getTransport();
                     inputs.addAll(userSettings.getInputs());
-                    inputValues = new LinkedHashMap<>(userSettings.getInputValues());
+                    inputValues = new LinkedHashMap<>(store.localValues().getInputValues(languageServerId));
                 }
                 this.setCommandLine(commandLine);
                 this.setWorkingDir(userSettings.getWorkingDir());
@@ -718,8 +721,8 @@ public class LanguageServerView implements Disposable {
                 .updateSettings(languageServerId, projectSettings, false);
 
         // Register global settings without firing events
-        var globalSettingsChangedEvent = GlobalLanguageServerSettings
-                .getInstance()
+        var globalSettingsChangedEvent = store
+                .getConfigurations()
                 .updateSettings(languageServerId, globalSettings, false);
 
         LanguageServerDefinitionListener.LanguageServerChangedEvent serverChangedEvent = null;
@@ -732,14 +735,14 @@ public class LanguageServerView implements Disposable {
             boolean updatedInputsFromPersisted = false;
             synchronized (userDef) {
                 UserDefinedLanguageServerSettings.UserDefinedLanguageServerItemSettings userSettings =
-                        UserDefinedLanguageServerSettings.getInstance().getUserDefinedLanguageServerSettings(userDef.getId());
+                        store.getItemSettings(userDef.getId());
                 String persistedCommandLine = userSettings != null ? userSettings.getCommandLine() : userDef.getCommandLine();
                 UserDefinedTransport persistedTransport = userSettings != null ? userSettings.getTransport() : userDef.getTransport();
                 List<UserDefinedInput> persistedInputs = userSettings != null
                         ? UserDefinedInputSettings.toInputs(userSettings.getInputs())
                         : userDef.getInputs();
                 Map<String, String> persistedInputValues = userSettings != null
-                        ? new LinkedHashMap<>(userSettings.getInputValues())
+                        ? new LinkedHashMap<>(store.localValues().getInputValues(userDef.getId()))
                         : new LinkedHashMap<>(userDef.getInputValues());
 
                 if (hasInstallerSyncBaseline) {
@@ -841,8 +844,8 @@ public class LanguageServerView implements Disposable {
                 }
                 if (globalSettingsChangedEvent != null) {
                     // Settings has changed, fire the event
-                    GlobalLanguageServerSettings
-                            .getInstance()
+                    store
+                            .getConfigurations()
                             .handleChanged(globalSettingsChangedEvent);
                 }
                 if (changes.serverChangedEvent() != null) {

@@ -24,7 +24,7 @@ import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.console.explorer.actions.EditServerAction;
 import com.redhat.devtools.lsp4ij.installation.CommandLineUpdater;
 import com.redhat.devtools.lsp4ij.installation.ServerStarter;
-import com.redhat.devtools.lsp4ij.launching.UserDefinedLanguageServerSettings;
+import com.redhat.devtools.lsp4ij.launching.UserDefinedLanguageServerStore;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateManager;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinitionListener;
@@ -79,13 +79,7 @@ public class UICommandLineUpdater implements CommandLineUpdater {
             definition.setTransport(transport);
 
             // Update command line settings
-            String languageServerId = definition.getId();
-            UserDefinedLanguageServerSettings.UserDefinedLanguageServerItemSettings settings = UserDefinedLanguageServerSettings.getInstance().getUserDefinedLanguageServerSettings(languageServerId);
-            if (settings != null) {
-                settings.setCommandLine(commandLine);
-                settings.setTransport(transport);
-                UserDefinedLanguageServerSettings.getInstance().setUserDefinedLanguageServerSettings(languageServerId, settings);
-            }
+            UserDefinedLanguageServerStore.of(definition).setCommandLine(definition.getId(), commandLine, transport);
         }
 
         sendNotifications();
@@ -117,12 +111,7 @@ public class UICommandLineUpdater implements CommandLineUpdater {
                 return true;
             }
 
-            String languageServerId = definition.getId();
-            UserDefinedLanguageServerSettings.UserDefinedLanguageServerItemSettings settings = UserDefinedLanguageServerSettings.getInstance().getUserDefinedLanguageServerSettings(languageServerId);
-            if (settings != null) {
-                settings.setInputValues(values);
-                UserDefinedLanguageServerSettings.getInstance().setUserDefinedLanguageServerSettings(languageServerId, settings);
-            }
+            UserDefinedLanguageServerStore.of(definition).localValues().setInputValues(definition.getId(), values);
         }
         // As for a new command, so that the settings show the value
         sendNotifications();

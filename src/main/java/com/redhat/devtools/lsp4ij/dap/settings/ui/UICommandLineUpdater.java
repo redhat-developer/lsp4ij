@@ -13,7 +13,7 @@ package com.redhat.devtools.lsp4ij.dap.settings.ui;
 import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterServerListener;
-import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSettings;
+import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterStore;
 import com.redhat.devtools.lsp4ij.installation.CommandLineUpdater;
 import com.redhat.devtools.lsp4ij.installation.ServerStarter;
 import org.jetbrains.annotations.NotNull;
@@ -49,13 +49,7 @@ public class UICommandLineUpdater implements CommandLineUpdater {
         createdServer.setTransport(transport);
 
         // Update command line settings
-        String serverId = createdServer.getId();
-        var settings = UserDefinedDebugAdapterServerSettings.getInstance().getSettings(serverId);
-        if (settings != null) {
-            settings.setCommandLine(commandLine);
-            settings.setTransport(transport);
-            UserDefinedDebugAdapterServerSettings.getInstance().setSettings(serverId, settings);
-        }
+        UserDefinedDebugAdapterStore.of(createdServer).setCommandLine(createdServer.getId(), commandLine, transport);
 
         // Notifications
         DebugAdapterServerListener.ChangedEvent event = new DebugAdapterServerListener.ChangedEvent(

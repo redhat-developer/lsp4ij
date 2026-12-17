@@ -18,9 +18,9 @@ import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.launching.UserDefinedLanguageServerSettings;
+import com.redhat.devtools.lsp4ij.launching.UserDefinedLanguageServerStore;
 import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
-import com.redhat.devtools.lsp4ij.settings.GlobalLanguageServerSettings;
 import com.redhat.devtools.lsp4ij.settings.LanguageServerSettings;
 import com.redhat.devtools.lsp4ij.settings.ui.ServerMappingsPanel;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
@@ -63,12 +63,14 @@ public final class LanguageServerTemplateUpdate extends TemplateUpdate {
 
     private final @NotNull UserDefinedLanguageServerDefinition definition;
     private final @NotNull LanguageServerTemplate template;
+    private final @NotNull UserDefinedLanguageServerStore store;
 
     private LanguageServerTemplateUpdate(@NotNull UserDefinedLanguageServerDefinition definition,
                                          @NotNull LanguageServerTemplate template) {
         super(template, definition.getTemplateBase(), LanguageServerTemplateBase.of(template));
         this.definition = definition;
         this.template = template;
+        this.store = UserDefinedLanguageServerStore.of(definition);
     }
 
     /**
@@ -110,7 +112,7 @@ public final class LanguageServerTemplateUpdate extends TemplateUpdate {
     @Override
     public @NotNull List<TemplateValue> getValues() {
         var settings = getSettings();
-        var configuration = GlobalLanguageServerSettings.getInstance().getLanguageServerSettings(getServerId());
+        var configuration = store.getConfigurations().getLanguageServerSettings(getServerId());
         var base = definition.getTemplateBase();
         return List.of(
                 new TemplateValue(MAPPINGS, LanguageServerBundle.message("template.compare.part.mappings"), false,
@@ -166,10 +168,7 @@ public final class LanguageServerTemplateUpdate extends TemplateUpdate {
     @Override
     protected void setIgnoredTemplateVersion(@Nullable String version) {
         definition.setIgnoredTemplateVersion(version);
-        var settings = getSettings();
-        if (settings != null) {
-            settings.setIgnoredTemplateVersion(version);
-        }
+        store.setIgnoredTemplateVersion(getServerId(), version);
     }
 
     @Override
@@ -210,7 +209,7 @@ public final class LanguageServerTemplateUpdate extends TemplateUpdate {
                 || values.containsKey(INITIALIZATION_OPTIONS)) {
             // The configuration of all projects, its JSON Schema and the initialization options are stored with the
             // settings of all language servers, which keep their other fields
-            var configurations = GlobalLanguageServerSettings.getInstance();
+            var configurations = store.getConfigurations();
             var stored = configurations.getLanguageServerSettings(getServerId());
             var updated = stored != null ? stored.copy() : new LanguageServerSettings.LanguageServerDefinitionSettings();
             // An empty configuration clears it
@@ -230,12 +229,12 @@ public final class LanguageServerTemplateUpdate extends TemplateUpdate {
         }
 
         var newBase = (LanguageServerTemplateBase) base;
-        settings.setTemplateBase(newBase);
+        store.setTemplateBase(getServerId(), newBase);
         definition.setTemplateBase(newBase);
     }
 
     private @Nullable UserDefinedLanguageServerSettings.UserDefinedLanguageServerItemSettings getSettings() {
-        return UserDefinedLanguageServerSettings.getInstance().getUserDefinedLanguageServerSettings(getServerId());
+        return store.getItemSettings(getServerId());
     }
 
     private static @NotNull String nonNull(@Nullable String value) {

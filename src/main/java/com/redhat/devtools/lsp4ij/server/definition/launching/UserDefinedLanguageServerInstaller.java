@@ -25,7 +25,9 @@ import com.redhat.devtools.lsp4ij.installation.ServerInstallationContext;
 import com.redhat.devtools.lsp4ij.installation.ServerInstallationStatus;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
+import com.redhat.devtools.lsp4ij.launching.ServerLocalValues;
 import com.redhat.devtools.lsp4ij.launching.UserDefinedLanguageServerSettings;
+import com.redhat.devtools.lsp4ij.launching.UserDefinedLanguageServerStore;
 import com.redhat.devtools.lsp4ij.launching.ui.UICommandLineUpdater;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import org.jetbrains.annotations.NotNull;
@@ -92,7 +94,7 @@ public class UserDefinedLanguageServerInstaller extends DeclarativeLanguageServe
             // server in the next IDE session checks it again, and installs the server if the check fails. One that the
             // user cancelled is done, as before, so that the installer doesn't run again by itself
             if (settings != null && !hasRunFailed() && (error == null || error instanceof CancellationException)) {
-                settings.setInstallAlreadyDone(true);
+                setInstallAlreadyDone(true);
             }
             return result;
         });
@@ -239,7 +241,7 @@ public class UserDefinedLanguageServerInstaller extends DeclarativeLanguageServe
     /**
      * Checks if installation should be executed, even if the descriptor says not to.
      * <p>
-     * If {@link UserDefinedLanguageServerSettings.UserDefinedLanguageServerItemSettings#isInstallAlreadyDone()} is false,
+     * If {@link ServerLocalValues#isInstallAlreadyDone(String)} is false for a language server which its store has,
      * installation will proceed regardless of the descriptor's settings.
      * </p>
      *
@@ -253,7 +255,7 @@ public class UserDefinedLanguageServerInstaller extends DeclarativeLanguageServe
         }
         UserDefinedLanguageServerSettings.UserDefinedLanguageServerItemSettings settings = getSettings();
         if (settings != null) {
-            return !settings.isInstallAlreadyDone();
+            return !isInstallAlreadyDone();
         }
         return false;
     }
@@ -269,7 +271,29 @@ public class UserDefinedLanguageServerInstaller extends DeclarativeLanguageServe
             return null;
         }
         String languageServerId = serverDefinition.getId();
-        return UserDefinedLanguageServerSettings.getInstance().getUserDefinedLanguageServerSettings(languageServerId);
+        return UserDefinedLanguageServerStore.of(serverDefinition).getItemSettings(languageServerId);
+    }
+
+    /**
+     * Returns true if the installer of the current user-defined language server has run, as the values which its store
+     * keeps on this machine say, and false otherwise.
+     */
+    private boolean isInstallAlreadyDone() {
+        var serverDefinition = getUserDefinedLanguageServerDefinition();
+        return serverDefinition != null && UserDefinedLanguageServerStore.of(serverDefinition).localValues()
+                .isInstallAlreadyDone(serverDefinition.getId());
+    }
+
+    /**
+     * Sets whether the installer of the current user-defined language server has run, in the values which its store
+     * keeps on this machine.
+     */
+    private void setInstallAlreadyDone(boolean installAlreadyDone) {
+        var serverDefinition = getUserDefinedLanguageServerDefinition();
+        if (serverDefinition != null) {
+            UserDefinedLanguageServerStore.of(serverDefinition).localValues()
+                    .setInstallAlreadyDone(serverDefinition.getId(), installAlreadyDone);
+        }
     }
 
 
@@ -278,7 +302,7 @@ public class UserDefinedLanguageServerInstaller extends DeclarativeLanguageServe
         super.reset();
         var settings = getSettings();
         if (settings != null) {
-            settings.setInstallAlreadyDone(false);
+            setInstallAlreadyDone(false);
         }
     }
 }

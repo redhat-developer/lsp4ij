@@ -30,8 +30,8 @@ import com.redhat.devtools.lsp4ij.dap.configurations.options.FileOptionConfigura
 import com.redhat.devtools.lsp4ij.dap.configurations.options.WorkingDirectoryConfigurable;
 import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
-import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSettings;
 import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSettings.FilterItemSettings;
+import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterStore;
 import com.redhat.devtools.lsp4ij.installation.CommandLineUpdater;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.settings.ServerReference;
@@ -1465,7 +1465,7 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
         if (exceptionFilters.getValue(this) != null) {
             return;
         }
-        var filters = UserDefinedDebugAdapterServerSettings.getInstance().getFilterSettings(descriptorId);
+        var filters = UserDefinedDebugAdapterStore.ide().getFilterSettings(descriptorId);
         if (filters != null) {
             exceptionFilters.setValue(this, filters.copy());
         }
