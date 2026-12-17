@@ -1565,7 +1565,8 @@ public class LanguageServerWrapper implements Disposable {
             claim = new DocumentConnectionClaim(uri, connection, new AtomicBoolean());
         }
         scope.register(() -> releaseConnection(file, claim));
-        return connectDocument(file, info, claim, null, chosenUrl, null);
+        // The connection of an editor isn't made once the editor has closed since it asked for it (#2717)
+        return connectDocument(file, info, claim, scope.getEditorCloses(), chosenUrl, null);
     }
 
     private void promoteConnection(@Nullable URI uri) {

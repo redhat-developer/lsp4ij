@@ -78,11 +78,11 @@ public class ConnectDocumentToLanguageServerSetupParticipant implements FileEdit
 
     /**
      * Connects the file of a selected tab to its language servers. The connection is released once it is made, as a
-     * request's is: an editor that shows the file then keeps it connected, and a file whose tab closed meanwhile is
-     * disconnected again, since the close's disconnection has already happened.
+     * request's is: an editor that shows the file then keeps it connected. A file whose last editor closed since the
+     * given number of closes isn't connected, since the close's disconnection has already happened (#2717).
      */
-    private static void connectToLanguageServer(@NotNull PsiFile psiFile, @NotNull Project project) {
-        var connection = new DocumentConnectionScope();
+    private static void connectToLanguageServer(@NotNull PsiFile psiFile, @NotNull Project project, int editorCloses) {
+        var connection = DocumentConnectionScope.forEditor(editorCloses);
         LanguageServiceAccessor.getInstance(project)
                 .getLanguageServersForScope(psiFile, null, null, connection)
                 .whenComplete((servers, error) -> connection.close());
@@ -125,6 +125,9 @@ public class ConnectDocumentToLanguageServerSetupParticipant implements FileEdit
                                 if (project.isDisposed()) {
                                     return null;
                                 }
+                                // Before the check of its editor: a close after it is counted, and the connection then
+                                // leaves the file disconnected, rather than connecting it after the close (#2717)
+                                int editorCloses = getEditorCloses(file);
                                 if (!FileEditorManager.getInstance(project).isFileOpen(file)) {
                                     // The tab was closed before this ran, and its file has no editor to connect for
                                     return null;
@@ -136,7 +139,7 @@ public class ConnectDocumentToLanguageServerSetupParticipant implements FileEdit
                                     // showed connects it for its own time only, or not at all (#2341)
                                     return null;
                                 }
-                                connectToLanguageServer(psiFile, project);
+                                connectToLanguageServer(psiFile, project, editorCloses);
                                 return null;
                             })
                             .expireWhen(() -> project.isDisposed())

@@ -111,6 +111,46 @@ public class DocumentConnectionScopeTest extends LSPCodeInsightFixtureTestCase {
         }
     }
 
+    /**
+     * The connection that an editor asks for when it shows its file reaches the language server only after the last
+     * editor of the file has closed, whose disconnection has already happened: it leaves the file disconnected, rather
+     * than connecting it again until the connection is released (#2717).
+     */
+    public void testAnEditorsConnectionThatComesAfterTheCloseOfTheFileConnectsNothing() throws Exception {
+        var file = myFixture.addFileToProject("closed.ts", "const value=1;");
+        var other = myFixture.addFileToProject("other.ts", "const other=1;");
+        var wrapper = LanguageServiceAccessor.getInstance(myFixture.getProject()).getLanguageServers(other, null, null)
+                .get(30, TimeUnit.SECONDS).get(0).getServerWrapper();
+        var uri = wrapper.toUri(file.getVirtualFile());
+        int editorCloses = ConnectDocumentToLanguageServerSetupParticipant.getEditorCloses(file.getVirtualFile());
+        ConnectDocumentToLanguageServerSetupParticipant.countEditorClose(file.getVirtualFile());
+        try (var scope = DocumentConnectionScope.forEditor(editorCloses)) {
+            assertEmpty(connect(file, scope));
+            assertNull("the file closed since its editor asked for the connection", wrapper.getOpenedDocument(uri));
+            assertFalse(wrapper.isConnectedTo(uri));
+        }
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        assertNull(wrapper.getOpenedDocument(uri));
+    }
+
+    /**
+     * The connection that an editor asks for connects its file as a request's does, when the last editor of the file
+     * hasn't closed since.
+     */
+    public void testAnEditorsConnectionConnectsTheFileWhenItHasNotClosedSince() throws Exception {
+        var file = myFixture.addFileToProject("shown.ts", "const value=1;");
+        int editorCloses = ConnectDocumentToLanguageServerSetupParticipant.getEditorCloses(file.getVirtualFile());
+        try (var scope = DocumentConnectionScope.forEditor(editorCloses)) {
+            var wrapper = connect(file, scope).get(0).getServerWrapper();
+            var uri = wrapper.toUri(file.getVirtualFile());
+            assertNotNull(wrapper.getOpenedDocument(uri));
+            scope.close();
+            // No editor shows the file, so the release of the connection disconnects it
+            PlatformTestUtil.waitWithEventsDispatching("the released connection must disconnect the file",
+                    () -> wrapper.getOpenedDocument(uri) == null, IN_MEMORY_TIMEOUT_SECONDS);
+        }
+    }
+
     public void testCloseIsIdempotentAndReleasesLateRegistrations() {
         var releases = new AtomicInteger();
         var scope = new DocumentConnectionScope();

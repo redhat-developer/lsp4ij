@@ -184,11 +184,14 @@ public class SelectedEditorConnectionTest extends LSPCodeInsightFixtureTestCase 
         var initialize = MockLanguageServer.INSTANCE.holdInitialize();
         var waiting = myFixture.addFileToProject("waiting.ts", "const waiting=1;").getVirtualFile();
         var editors = FileEditorManager.getInstance(myFixture.getProject());
-        var opened = expectDidOpen("waiting.ts");
+        LanguageServerWrapper wrapper;
         try {
             editors.openFile(waiting, true);
             PlatformTestUtil.waitWithEventsDispatching("the selection must start the server",
                     () -> MockLanguageServer.INSTANCE.getNotifications().contains("initialize"), 10);
+            wrapper = ContainerUtil.getOnlyItem(LanguageServiceAccessor.getInstance(myFixture.getProject())
+                    .getStartedServers());
+            assertNotNull(wrapper);
             editors.closeFile(waiting);
             projectEditorListeners().fileClosed(editors, waiting);
         } finally {
@@ -197,12 +200,13 @@ public class SelectedEditorConnectionTest extends LSPCodeInsightFixtureTestCase 
         PlatformTestUtil.waitWithEventsDispatching("the server must be initialized",
                 () -> MockLanguageServer.INSTANCE.getNotifications().contains("initialized"), 10);
 
-        // The connection is made now, and its release, on the EDT, disconnects the file. Both are waited for, rather
-        // than a time, which a busy machine can exceed between the didOpen and the didClose that the server reads.
-        // The file is the server's last, so the release also stops the server, whose shutdown follows the didClose.
-        PlatformTestUtil.waitWithEventsDispatching("the selection's connection must be made", opened::isDone, 10);
-        PlatformTestUtil.waitWithEventsDispatching(() -> "the closed file must end disconnected; the server read, of "
-                + "waiting.ts, " + openCloseNotificationsOf("waiting.ts"), () -> !isConnected("waiting.ts"), 10);
+        // The connection reaches the server now, and connects nothing, as the tab closed since the selection asked
+        // for it (#2717). Its release, on the EDT, then stops the server, which has no file: that is waited for,
+        // rather than a time, which a busy machine can exceed. A connection made after the close would have sent a
+        // didOpen of the file, and its release a didClose, before the shutdown.
+        PlatformTestUtil.waitWithEventsDispatching("the release of the selection's connection must stop the server",
+                () -> wrapper.getServerStatus() == ServerStatus.stopped, 10);
+        assertEquals("the closed file must never be connected", List.of(), openCloseNotificationsOf("waiting.ts"));
     }
 
     public void testTheServerReadsTheDidCloseOfItsLastFileBeforeItStops() throws Exception {
@@ -367,17 +371,6 @@ public class SelectedEditorConnectionTest extends LSPCodeInsightFixtureTestCase 
                 && Arrays.stream(stack).anyMatch(frame ->
                         frame.getClassName().equals(LanguageServerWrapper.class.getName())
                                 && frame.getMethodName().equals("waitForTheNotifications"));
-    }
-
-    /** True if the last didOpen or didClose of the file that the server read is a didOpen. */
-    private static boolean isConnected(String fileName) {
-        boolean connected = false;
-        for (var notification : MockLanguageServer.INSTANCE.getTextDocumentService().getOpenCloseNotifications()) {
-            if (notification.uri().getPath().endsWith("/" + fileName)) {
-                connected = notification.open();
-            }
-        }
-        return connected;
     }
 
     /** The didOpen and didClose notifications of the file that the server read, in the order it read them. */
