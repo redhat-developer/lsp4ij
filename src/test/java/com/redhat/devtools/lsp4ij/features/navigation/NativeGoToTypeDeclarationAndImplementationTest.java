@@ -11,6 +11,9 @@
 package com.redhat.devtools.lsp4ij.features.navigation;
 
 import com.intellij.codeInsight.TargetElementEvaluator;
+import com.intellij.codeInsight.navigation.CtrlMouseData;
+import com.intellij.codeInsight.navigation.actions.GotoDeclarationOrUsageHandler2;
+import com.intellij.codeInsight.navigation.actions.GotoDeclarationOrUsageHandler2.GTDUOutcome;
 import com.intellij.extapi.psi.ASTWrapperPsiElement;
 import com.intellij.extapi.psi.PsiFileBase;
 import com.intellij.lang.ASTNode;
@@ -23,6 +26,8 @@ import com.intellij.lang.PsiParser;
 import com.intellij.lexer.Lexer;
 import com.intellij.lexer.LexerBase;
 import com.intellij.openapi.actionSystem.IdeActions;
+import com.intellij.openapi.application.ReadAction;
+import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.extensions.DefaultPluginDescriptor;
 import com.intellij.openapi.extensions.ExtensionPointName;
 import com.intellij.openapi.extensions.PluginId;
@@ -41,6 +46,7 @@ import com.intellij.psi.tree.IElementType;
 import com.intellij.psi.tree.IFileElementType;
 import com.intellij.psi.tree.TokenSet;
 import com.intellij.testFramework.PlatformTestUtil;
+import com.intellij.util.concurrency.AppExecutorUtil;
 import com.redhat.devtools.lsp4ij.LSPIJUtils;
 import com.redhat.devtools.lsp4ij.features.highlight.LSPTargetElementEvaluator;
 import com.redhat.devtools.lsp4ij.fixtures.LSPCodeInsightFixtureTestCase;
@@ -54,13 +60,16 @@ import org.jetbrains.annotations.Nullable;
 
 import javax.swing.Icon;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 /**
  * IntelliJ's own Navigate | Type Declaration and Navigate | Implementation(s) ask the language server with
  * textDocument/typeDefinition and textDocument/implementation about the word at the caret, and go to its answer, in a
  * plain text file and in a file of a language with its own PSI. IntelliJ looks up the evaluator which gives that word,
  * {@link LSPTargetElementEvaluator}, by the language of the PSI element at the caret only, so that a language with its
- * own PSI declares it for itself, as the documentation says (#2537): without it, the caret stays.
+ * own PSI declares it for itself, as the documentation says (#2537): without it, the caret stays. Go to Declaration,
+ * and Ctrl/Cmd+hover, which shows its target, go to the definition which the language server gives, and find nothing at
+ * a word which the language server has no definition for, rather than the word itself (#2722).
  */
 public class NativeGoToTypeDeclarationAndImplementationTest extends LSPCodeInsightFixtureTestCase {
 
@@ -119,6 +128,51 @@ public class NativeGoToTypeDeclarationAndImplementationTest extends LSPCodeInsig
         assertSize(1, requests);
         // At the start of the word at the caret
         assertEquals(new Position(2, 0), requests.get(0).getPosition());
+    }
+
+    public void testGoToDeclarationInALanguageWithItsOwnPsiGoesToTheDefinitionWhichTheLanguageServerGives() throws Exception {
+        PsiFile file = open("main." + EXTENSION, registerALanguageWithItsOwnPsi());
+        MockLanguageServer.INSTANCE.setDefinition(List.of(new Location(LSPIJUtils.toUriAsString(file), FOO)));
+
+        CtrlMouseData ctrlMouseData = ctrlMouseDataAt(file, CARET);
+        assertNotNull(ctrlMouseData);
+        assertTrue("Ctrl+hover underlines the word as a link", ctrlMouseData.isNavigatable());
+        assertEquals(GTDUOutcome.GTD, goToDeclarationAt(file, CARET));
+    }
+
+    public void testGoToDeclarationInALanguageWithItsOwnPsiFindsNothingWhereTheLanguageServerHasNoDefinition() throws Exception {
+        PsiFile file = open("main." + EXTENSION, registerALanguageWithItsOwnPsi());
+
+        // The language server has no definition of the word class, of the name of the class at its declaration, nor of
+        // the variable foo
+        for (int offset : new int[]{1, FOO_OFFSET + 1, CARET}) {
+            CtrlMouseData ctrlMouseData = ctrlMouseDataAt(file, offset);
+            assertTrue("Ctrl+hover underlines no link at " + offset, ctrlMouseData == null || !ctrlMouseData.isNavigatable());
+            assertNull("Go to Declaration finds nothing at " + offset, goToDeclarationAt(file, offset));
+        }
+    }
+
+    /**
+     * Computes what Ctrl/Cmd+hover shows at the given offset, as it does: in a read action off the event dispatch
+     * thread.
+     */
+    private @Nullable CtrlMouseData ctrlMouseDataAt(@NotNull PsiFile file, int offset) throws Exception {
+        Editor editor = myFixture.getEditor();
+        return ReadAction.nonBlocking(() -> GotoDeclarationOrUsageHandler2.getCtrlMouseData(editor, file, offset))
+                .submit(AppExecutorUtil.getAppExecutorService())
+                .get(IN_MEMORY_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+    }
+
+    /**
+     * Computes what Go to Declaration does at the given offset, in a read action off the event dispatch thread.
+     *
+     * @return GTD when it goes to a declaration, SU when it shows usages, and null when it finds nothing.
+     */
+    private @Nullable GTDUOutcome goToDeclarationAt(@NotNull PsiFile file, int offset) throws Exception {
+        Editor editor = myFixture.getEditor();
+        return ReadAction.nonBlocking(() -> GotoDeclarationOrUsageHandler2.testGTDUOutcome(editor, file, offset))
+                .submit(AppExecutorUtil.getAppExecutorService())
+                .get(IN_MEMORY_TIMEOUT_SECONDS, TimeUnit.SECONDS);
     }
 
     private void goToTheTypeDeclaration(@NotNull PsiFile file) {
