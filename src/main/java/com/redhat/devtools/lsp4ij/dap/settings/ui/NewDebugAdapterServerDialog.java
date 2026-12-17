@@ -131,8 +131,11 @@ public class NewDebugAdapterServerDialog extends DialogWrapper {
         // Update server Url
         debugAdapterServerPanel.setServerUrl(template.getUrl());
 
-        // Update command
+        // Update command, with the transport which it and the ready pattern of the template give: the template has
+        // none of its own (#2563)
         String command = getCommandLine(template);
+        this.debugAdapterServerPanel.setTransport(UserDefinedDebugAdapterServerDefinition.inferTransport(command,
+                template.getConnectTimeout(), template.getDebugServerReadyPattern()));
         this.debugAdapterServerPanel.setCommandLine(command);
         this.debugAdapterServerPanel.setEnvData(template.getEnvData());
 
@@ -168,6 +171,7 @@ public class NewDebugAdapterServerDialog extends DialogWrapper {
     protected @NotNull List<ValidationInfo> doValidateAll() {
         List<ValidationInfo> validations = new ArrayList<>();
         addValidationInfo(validateServerName(), validations);
+        addValidationInfo(debugAdapterServerPanel.validateTransport(), validations);
         return validations;
     }
 
@@ -225,6 +229,7 @@ public class NewDebugAdapterServerDialog extends DialogWrapper {
         createdServer.setIncludeSystemEnvironmentVariables(includeSystemEnvironmentVariables);
         createdServer.setConnectTimeout(connectTimeout);
         createdServer.setDebugServerReadyPattern(trackTrace);
+        createdServer.setTransport(debugAdapterServerPanel.getTransport());
         createdServer.setLaunchConfigurations(launchConfigurations);
         createdServer.setAttachAddress(attachAddress);
         createdServer.setAttachPort(attachPort);

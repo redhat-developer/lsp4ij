@@ -49,6 +49,7 @@ import com.redhat.devtools.lsp4ij.internal.IntelliJPlatformUtils;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.settings.ServerTrace;
 import com.redhat.devtools.lsp4ij.dap.breakpoints.BreakpointPositions;
+import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
 import org.eclipse.lsp4j.debug.InitializeRequestArguments;
 import org.eclipse.lsp4j.debug.InitializeRequestArgumentsPathFormat;
 import org.jetbrains.annotations.ApiStatus;
@@ -185,14 +186,51 @@ public abstract class DebugAdapterDescriptor implements DebuggableFile {
                                                                        @Nullable String command,
                                                                        @NotNull Map<String, String> userEnvironmentVariables,
                                                                        boolean includeSystemEnvironmentVariables) throws ExecutionException {
+        return createServerCommandLine(workingDirectory, command, userEnvironmentVariables,
+                includeSystemEnvironmentVariables, null);
+    }
+
+    /**
+     * Creates the command line used to launch the DAP server process with the given transport, as the Server tab of a
+     * user-defined debug adapter sets it (#2563), validating the working directory, in whose environment the
+     * executable is looked up. Over the standard input and output, {@code ${port}} stays as it is. Over a socket, it is
+     * replaced with the fixed port of the transport, which the client connects to also when the command doesn't take
+     * it, or else with a free port; a command without it gives none, and the client connects to the port which the
+     * DAP server prints, as its ready pattern finds it.
+     *
+     * @param workingDirectory the effective working directory, or null if none is configured.
+     * @param command the command string to execute.
+     * @param userEnvironmentVariables user-configured environment variables.
+     * @param includeSystemEnvironmentVariables whether system environment variables should be included.
+     * @param transport how the client talks to the DAP server.
+     * @return the initialized command line.
+     * @throws ExecutionException if the command string is blank.
+     */
+    protected @NotNull GeneralCommandLine createStartServerCommandLine(@Nullable String workingDirectory,
+                                                                       @Nullable String command,
+                                                                       @NotNull Map<String, String> userEnvironmentVariables,
+                                                                       boolean includeSystemEnvironmentVariables,
+                                                                       @NotNull UserDefinedTransport transport) throws ExecutionException {
+        return createServerCommandLine(workingDirectory, command, userEnvironmentVariables,
+                includeSystemEnvironmentVariables, transport);
+    }
+
+    /**
+     * Creates the command line used to launch the DAP server process, with the given transport, or without one, as for
+     * the descriptor of a plugin, by the rule which comes before the transport: {@code ${port}} in the command is a
+     * free port.
+     */
+    private @NotNull GeneralCommandLine createServerCommandLine(@Nullable String workingDirectory,
+                                                                @Nullable String command,
+                                                                @NotNull Map<String, String> userEnvironmentVariables,
+                                                                boolean includeSystemEnvironmentVariables,
+                                                                @Nullable UserDefinedTransport transport) throws ExecutionException {
         if (StringUtils.isBlank(command)) {
             throw new ExecutionException("DAP server command must be specified.");
         }
 
-        Integer port = null;
-        int portIndex = command.indexOf($_PORT);
-        if (portIndex != -1) {
-            port = getAvailablePort();
+        Integer port = choosePort(command, transport);
+        if (port != null) {
             command = command.replace($_PORT, String.valueOf(port));
         }
         command = fillCommandAfterPort(command);
@@ -226,6 +264,21 @@ public abstract class DebugAdapterDescriptor implements DebuggableFile {
      */
     protected @NotNull String fillCommandAfterPort(@NotNull String command) {
         return command;
+    }
+
+    /**
+     * Returns the port which the client connects to, as the command line is created: none over the standard input and
+     * output, the fixed port of a socket, else a free port for {@code ${port}} in the command, as without a transport,
+     * and otherwise none, as the DAP server may print the port it listens on.
+     */
+    private static @Nullable Integer choosePort(@NotNull String command, @Nullable UserDefinedTransport transport) {
+        if (transport != null && transport.mode() == UserDefinedTransport.Mode.STDIO) {
+            return null;
+        }
+        if (transport != null && transport.port() > 0) {
+            return transport.port();
+        }
+        return command.contains($_PORT) ? getAvailablePort() : null;
     }
 
     private static int getAvailablePort() {
@@ -373,11 +426,20 @@ public abstract class DebugAdapterDescriptor implements DebuggableFile {
             var wait = dapOptions.resolveDebugServerWait();
             return switch (wait.strategy()) {
                 case TIMEOUT -> new ServerReadyConfig(wait.connectTimeout());
-                case TRACE -> new ServerReadyConfig(dapOptions.getNetworkAddressExtractor(wait.readyPattern()));
+                case TRACE -> isStdio(dapOptions.resolveTransport()) && dapOptions.getOwnDebugServerWait() == null
+                        // The line of a debug adapter which talks over its standard input and output only says that it
+                        // is ready (#2563). The ready pattern of the run configuration itself, which overrides the
+                        // debug adapter's one, still gives the address, as it did before the transport existed
+                        ? ServerReadyConfig.readyPatternOnly(dapOptions.getNetworkAddressExtractor(wait.readyPattern()))
+                        : new ServerReadyConfig(dapOptions.getNetworkAddressExtractor(wait.readyPattern()));
                 default -> new ServerReadyConfig(0);
             };
         }
         return new ServerReadyConfig(500);
+    }
+
+    private static boolean isStdio(@Nullable UserDefinedTransport transport) {
+        return transport != null && transport.mode() == UserDefinedTransport.Mode.STDIO;
     }
 
     public abstract @Nullable FileType getFileType();

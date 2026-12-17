@@ -339,9 +339,10 @@ as one in a shared file which others use with an earlier LSP4IJ, it is stored as
 #### Launch
 
 In the `Launch` debug mode, the client starts the `Command` of the [Server tab](#server-tab) of the debug adapter,
-connects to the debug adapter over its standard input and output, over a socket on the port of its `${port}` (see
-[LSP4IJ placeholders](#lsp4ij-placeholders)), or at the address and the port that its `Log pattern before proceeding`
-finds, as for Go Delve, and sends the JSON of `DAP parameters (JSON)` as a `launch` request. That JSON is
+connects to the debug adapter as its `Transport` says: over its standard input and output, or over a socket, on the
+port of its `${port}` (see [LSP4IJ placeholders](#lsp4ij-placeholders)), on a fixed port, or at the address and the
+port that its `Log pattern before proceeding` finds, as for Go Delve, and sends the JSON of `DAP parameters (JSON)` as
+a `launch` request. That JSON is
 what the debug adapter documents as its launch configuration, as the `launch.json` of
 VS Code has it: LSP4IJ replaces its [IntelliJ macros](#intellij-macro-expansion) and its
 [LSP4IJ placeholders](#lsp4ij-placeholders), such as `${file}`, and sends the rest as it is.
@@ -464,12 +465,14 @@ to the `Command` and the `Working directory`.
 
 Next to the IntelliJ macros, LSP4IJ replaces placeholders of its own:
 
-- `${port}`, in the `Command` of the [Server tab](#server-tab) of the debug adapter: a free port, which LSP4IJ chooses
-  as it starts the DAP server. The client then connects to the server on that port, on `127.0.0.1` or `::1`, so a DAP
-  server which listens on `localhost` is reached either way.
+- `${port}`, in the `Command` of the [Server tab](#server-tab) of the debug adapter whose `Transport` is a socket: a
+  free port, which LSP4IJ chooses as it starts the DAP server, or the `Fixed` port. The client then connects to the
+  server on that port, on `127.0.0.1` or `::1`, so a DAP server which listens on `localhost` is reached either way.
+  Over the standard input and output, `${port}` stays as it is.
 - `${address}` and `${port}`, in the `Log pattern before proceeding` of the `Server` tab, as in
   `DAP server listening at: ${address}:${port}`: the client connects to the address and the port that the DAP server
-  writes in their place (see the [Go Delve example](./user-defined-dap/go-delve.md)). Each matches where the pattern
+  writes in their place (see the [Go Delve example](./user-defined-dap/go-delve.md)), when the `Transport` is a socket,
+  on an `Auto` port, and the command doesn't take `${port}`. Each matches where the pattern
   has it, right after the text before it, and not further on in the line. `${address}` takes a host name, an IPv4
   address, or an IPv6 address in brackets, as `[::1]` in what rdbg writes,
   `DEBUGGER: Debugger can attach via TCP/IP ([::1]:12345)`: the client connects to it without its brackets. For an
@@ -546,6 +549,14 @@ The `Server` tab specifies how the DAP server starts:
 
 ![DAP settings/Server](./images/DAP_settings_server.png)
 
+- `Transport`: how the client talks to the DAP server, `Standard input and output (stdio)` or `Socket`, and for a
+  socket, its `Port`: `Auto`, a free port which LSP4IJ chooses and which the command takes as `${port}`, or the port
+  which the DAP server chooses and writes, which the `Log pattern before proceeding` finds as `${port}`, as for Go
+  Delve; or `Fixed`, a port which the DAP server listens on, which the command takes as `${port}`, or which it listens
+  on by itself. LSP4IJ starts the DAP server and connects to it: to attach to one which runs already, use the `Attach`
+  debug mode (see [Attach](#attach)). A socket on an `Auto` port with a command which doesn't take `${port}` and no log
+  pattern which finds it can't be applied, and nor can a `Fixed` port of 0. A command which takes `${port}` with the
+  standard input and output gets a warning: `${port}` stays as it is then.
 - `Command`: the command which starts the DAP server. It can take `${port}` and `${file}`, see
   [LSP4IJ placeholders](#lsp4ij-placeholders).
 - The environment variables of the DAP server's process. A run configuration which needs other environment variables
@@ -558,10 +569,19 @@ The `Server` tab specifies how the DAP server starts:
 The `Trace` of this tab isn't kept: each run configuration has its own `Trace` (see
 [DAP server traces](#dap-server-traces)).
 
-The client connects to the DAP server with a socket when it knows a port: the port of `${port}` in the command, the one
-which the log pattern finds in the output of the DAP server, or, to attach, the `Port` under `Attach` of the
-run configuration, or else of the debug adapter. Otherwise it talks to the DAP server over the standard input and output
-of its process. An attach that starts the DAP server (see [Attach](#attach)) connects to it as a launch does.
+The client connects to the DAP server as its `Transport` says. Over the standard input and output, a `Log pattern
+before proceeding` only says that the DAP server is ready: its `${address}` and `${port}` aren't used. To attach, the
+client connects to the `Port` under `Attach` of the run configuration, or else of the debug adapter. An attach that
+starts the DAP server (see [Attach](#attach)) connects to it as a launch does.
+
+A debug adapter saved by an LSP4IJ before the `Transport` existed gets the one which matches how the client talked to
+it: a socket on an `Auto` port if its command takes `${port}`, or if its `Log pattern before proceeding`, which the
+client waits for, finds `${port}`, and otherwise the standard input and output. A debug adapter created from a
+[template](#templates) gets its transport the same way, and an installer which sets a command which takes `${port}`
+switches the standard input and output to a socket on an `Auto` port. A run configuration with a command of its own,
+as a plugin sets one, or one of an earlier LSP4IJ which isn't [converted](#run-configurations-of-an-earlier-lsp4ij) yet,
+is talked to as before: with a socket when the client knows a port, the one of `${port}` in its command or the one which
+the log pattern finds, and otherwise over the standard input and output.
 
 A DAP server whose process exits by itself before it answered the `initialize` request, as vscode-js-debug when its
 `node` is a version manager's shim without a version for the directory, is reported as a DAP server which didn't start,

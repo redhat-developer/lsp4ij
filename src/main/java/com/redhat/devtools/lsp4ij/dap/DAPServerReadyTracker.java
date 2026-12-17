@@ -362,15 +362,17 @@ public class DAPServerReadyTracker extends CompletableFuture<Void> implements Pr
                 if (trackTrace != null) {
                     var result = trackTrace.extract(text);
                     if (result.matches()) {
-                        // ex : text=DAP server listening at: 127.0.0.1:61537
-                        if (port == null) {
+                        // ex : text=DAP server listening at: 127.0.0.1:61537. A DAP server which talks over its standard
+                        // input and output only says that it is ready: the client connects to no address and no port
+                        // of its line (#2563)
+                        if (port == null && config.isAddressFromReadyPattern()) {
                             String extractedPort = result.port();
                             if (extractedPort != null) {
                                 // ex: extractedPort=61537
                                 port = Integer.valueOf(extractedPort);
                             }
                         }
-                        if (address == null) {
+                        if (address == null && config.isAddressFromReadyPattern()) {
                             address = result.address();
                         }
                         foundedTrace = true;

@@ -20,12 +20,15 @@ import com.intellij.openapi.components.Storage;
 import com.intellij.openapi.diagnostic.ControlFlowException;
 import com.intellij.util.containers.ContainerUtil;
 import com.intellij.util.xmlb.annotations.Tag;
+import com.intellij.util.xmlb.annotations.Transient;
 import com.intellij.util.xmlb.annotations.XCollection;
 import com.redhat.devtools.lsp4ij.dap.LaunchConfiguration;
+import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplateBase;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import org.eclipse.lsp4j.debug.ExceptionBreakpointsFilter;
 import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
+import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -70,6 +73,11 @@ public class UserDefinedDebugAdapterServerSettings implements PersistentStateCom
             var templateBase = settings.getTemplateBase();
             if (templateBase != null) {
                 templateBase.collapsePathMacros();
+            }
+            if (settings.getTransportMode() == null) {
+                // A debug adapter stored before it had a transport talks as its command and its ready pattern made
+                // LSP4IJ talk to it, and is stored with that transport at the next save (#2563)
+                settings.setTransport(settings.getTransport());
             }
         });
         myState = state;
@@ -176,6 +184,12 @@ public class UserDefinedDebugAdapterServerSettings implements PersistentStateCom
         private int connectTimeout;
         private String debugServerReadyPattern;
 
+        // How LSP4IJ talks to the debug adapter, and the port of a socket, with the names which the settings of a
+        // language server give them (#2563). Null in settings stored before, whose transport is inferred as they load
+        private @Nullable UserDefinedTransport.Mode transportMode;
+
+        private int socketPort;
+
         @XCollection(elementTypes = ServerMappingSettings.class)
         private List<ServerMappingSettings> mappings;
 
@@ -277,6 +291,54 @@ public class UserDefinedDebugAdapterServerSettings implements PersistentStateCom
 
         public void setDebugServerReadyPattern(String debugServerReadyPattern) {
             this.debugServerReadyPattern = debugServerReadyPattern;
+        }
+
+        /**
+         * Returns the stored transport mode of the debug adapter.
+         *
+         * @return the transport mode, or null for a debug adapter stored before it had a transport (#2563).
+         */
+        public @Nullable UserDefinedTransport.Mode getTransportMode() {
+            return transportMode;
+        }
+
+        public void setTransportMode(@Nullable UserDefinedTransport.Mode transportMode) {
+            this.transportMode = transportMode;
+        }
+
+        public int getSocketPort() {
+            return socketPort;
+        }
+
+        public void setSocketPort(int socketPort) {
+            this.socketPort = socketPort;
+        }
+
+        /**
+         * Returns how LSP4IJ talks to the debug adapter, from the transport mode and the socket port, or, for a debug
+         * adapter stored before it had a transport, the one which its command and its ready pattern give it
+         * ({@link UserDefinedDebugAdapterServerDefinition#inferTransport(String, int, String)}).
+         *
+         * @return how LSP4IJ talks to the debug adapter.
+         */
+        @Transient
+        public @NotNull UserDefinedTransport getTransport() {
+            return transportMode != null
+                    ? UserDefinedDebugAdapterServerDefinition.toDebugAdapterTransport(transportMode, socketPort)
+                    : UserDefinedDebugAdapterServerDefinition.inferTransport(commandLine, connectTimeout,
+                    debugServerReadyPattern);
+        }
+
+        /**
+         * Sets the transport mode and the socket port from how LSP4IJ talks to the debug adapter.
+         *
+         * @param transport how LSP4IJ talks to the debug adapter.
+         */
+        public void setTransport(@NotNull UserDefinedTransport transport) {
+            var debugAdapterTransport = UserDefinedDebugAdapterServerDefinition.toDebugAdapterTransport(transport.mode(),
+                    transport.port());
+            this.transportMode = debugAdapterTransport.mode();
+            this.socketPort = debugAdapterTransport.port();
         }
 
         public List<ServerMappingSettings> getMappings() {

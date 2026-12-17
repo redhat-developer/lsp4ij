@@ -14,7 +14,10 @@ import com.google.common.collect.Streams;
 import com.intellij.diff.requests.SimpleDiffRequest;
 import com.intellij.execution.configuration.EnvironmentVariablesData;
 import com.intellij.openapi.Disposable;
+import com.intellij.openapi.options.ConfigurationException;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.ui.ComponentValidator;
+import com.intellij.openapi.ui.ValidationInfo;
 import com.intellij.ui.IdeBorderFactory;
 import com.intellij.ui.components.ActionLink;
 import com.intellij.util.ui.FormBuilder;
@@ -33,6 +36,7 @@ import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSett
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import com.redhat.devtools.lsp4ij.templates.TemplateComparison;
 import com.redhat.devtools.lsp4ij.settings.ServerTrace;
+import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.VisibleForTesting;
@@ -70,6 +74,9 @@ public class DebugAdapterServerView implements Disposable {
 
     // Compare with template, for a user-defined debug adapter created from a template (#2604), or null
     private @Nullable ActionLink compareWithTemplateLink;
+
+    // The field which shows the problem of the transport, or null (#2563)
+    private @Nullable JComponent transportProblemComponent;
 
     public DebugAdapterServerView(@NotNull DebugAdapterServerDefinition debugAdapterServer,
                                   @Nullable DebugAdapterServerView.DebugAdapterServerNameProvider dapDescriptorFactoryNameProvider,
@@ -110,6 +117,7 @@ public class DebugAdapterServerView implements Disposable {
                     && isEquals(this.getAttachAddress(), settings.getAttachAddress())
                     && isEquals(this.getAttachPort(), settings.getAttachPort())
                     && this.isAttachStartServer() == settings.isAttachStartServer()
+                    && this.getTransport().equals(settings.getTransport())
                     && Objects.equals(this.getMappings(), settings.getMappings())
                     && isEquals(this.getInstallerConfiguration(), settings.getInstallerConfiguration()));
         }
@@ -133,6 +141,7 @@ public class DebugAdapterServerView implements Disposable {
             // User defined language server
             UserDefinedDebugAdapterServerSettings.ItemSettings settings = UserDefinedDebugAdapterServerSettings.getInstance().getSettings(debugAdapterServerId);
             if (settings != null) {
+                this.setTransport(settings.getTransport());
                 this.setCommandLine(settings.getCommandLine());
                 this.setServerUrl(settings.getServerUrl());
                 this.setEnvData(EnvironmentVariablesData.create(
@@ -153,6 +162,19 @@ public class DebugAdapterServerView implements Disposable {
             mappingPanel.setMappings(debugAdapterServer.getMappingSettings());
         }
         debugAdapterServerPanel.setServerId(debugAdapterServerId);
+    }
+
+    /**
+     * Checks the fields which {@link #apply()} saves, as the settings page does before it applies them.
+     *
+     * @throws ConfigurationException if the transport can't be used (#2563): the settings page then saves nothing.
+     */
+    public void checkFields() throws ConfigurationException {
+        var transportProblem = debugAdapterServerPanel.validateTransport();
+        if (transportProblem != null && !transportProblem.warning) {
+            // The message of a ValidationInfo is HTML, as ComponentValidator shows it
+            throw new ConfigurationException(transportProblem.message).withHtmlMessage();
+        }
     }
 
     /**
@@ -178,7 +200,8 @@ public class DebugAdapterServerView implements Disposable {
                                     getAttachAddress(),
                                     getAttachPort(),
                                     isAttachStartServer(),
-                                    getInstallerConfiguration()),
+                                    getInstallerConfiguration(),
+                                    getTransport()),
                             false);
             if (serverChangedEvent != null) {
                 // Server definition has changed, fire the event
@@ -211,8 +234,27 @@ public class DebugAdapterServerView implements Disposable {
         this.mappingPanel = debugAdapterServerPanel.getMappingsPanel();
         if (debugAdapterServer instanceof UserDefinedDebugAdapterServerDefinition def) {
             debugAdapterServerPanel.setCommandLineUpdater(new UICommandLineUpdater(def));
+            debugAdapterServerPanel.addTransportValidationListener(this::updateTransportValidation);
         }
         return builder.getPanel();
+    }
+
+    /**
+     * Shows the problem of the transport, an error or a warning, on its field through {@link ComponentValidator}, and
+     * clears the one which no longer applies (#2563).
+     */
+    private void updateTransportValidation() {
+        ValidationInfo problem = debugAdapterServerPanel.validateTransport();
+        JComponent component = problem != null ? problem.component : null;
+        if (transportProblemComponent != null && transportProblemComponent != component) {
+            ComponentValidator.getInstance(transportProblemComponent).ifPresent(validator -> validator.updateInfo(null));
+        }
+        if (component != null) {
+            ComponentValidator.getInstance(component)
+                    .orElseGet(() -> new ComponentValidator(this).installOn(component))
+                    .updateInfo(problem);
+        }
+        transportProblemComponent = component;
     }
 
 
@@ -314,6 +356,28 @@ public class DebugAdapterServerView implements Disposable {
 
     public String getServerUrl() {
         return debugAdapterServerPanel.getServerUrl();
+    }
+
+    /**
+     * Returns how LSP4IJ talks to the debug adapter, as the Server tab shows it (#2563).
+     *
+     * @return the transport.
+     */
+    public @NotNull UserDefinedTransport getTransport() {
+        return debugAdapterServerPanel.getTransport();
+    }
+
+    public void setTransport(@NotNull UserDefinedTransport transport) {
+        debugAdapterServerPanel.setTransport(transport);
+    }
+
+    /**
+     * Returns the problem of the transport, an error or a warning, as the Server tab shows it, or null.
+     *
+     * @return the problem of the transport, or null.
+     */
+    public @Nullable ValidationInfo validateTransport() {
+        return debugAdapterServerPanel.validateTransport();
     }
 
     public void setServerUrl(String serverUrl) {

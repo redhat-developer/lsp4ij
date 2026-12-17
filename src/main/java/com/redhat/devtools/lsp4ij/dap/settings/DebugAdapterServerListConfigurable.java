@@ -66,8 +66,8 @@ public class DebugAdapterServerListConfigurable extends MasterDetailsComponent i
 
         @Override
         public void handleChanged(@NotNull DebugAdapterServerListener.ChangedEvent event) {
-            if (event.commandChanged) {
-                // The command of DAP server has changed.
+            if (event.commandChanged || event.transportChanged) {
+                // The command of DAP server has changed, and with it, its transport, as an installer may set them.
                 var serverDefinition = event.serverDefinition;
                 MyNode[] selectedNodes = myTree.getSelectedNodes(MyNode.class, null);
                 for (var selectedNode : selectedNodes) {

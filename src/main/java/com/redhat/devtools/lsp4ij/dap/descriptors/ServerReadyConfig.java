@@ -11,6 +11,7 @@
 package com.redhat.devtools.lsp4ij.dap.descriptors;
 
 import com.redhat.devtools.lsp4ij.dap.configurations.extractors.NetworkAddressExtractor;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -28,6 +29,10 @@ public class ServerReadyConfig {
     // Used by "attach" request
     private final @Nullable String address;
     private final @Nullable Integer port;
+
+    // False for a DAP server which talks over its standard input and output, whose ready line only says that it is
+    // ready: the client connects to no address and no port of it (#2563)
+    private final boolean addressFromReadyPattern;
 
     /**
      * Creates a new ServerReadyConfig using the provided pattern.
@@ -70,10 +75,32 @@ public class ServerReadyConfig {
                              @Nullable Integer connectTimeout,
                               @Nullable String address,
                               @Nullable Integer port) {
+        this(debugServerReadyPattern, connectTimeout, address, port, true);
+    }
+
+    private ServerReadyConfig(@Nullable NetworkAddressExtractor debugServerReadyPattern,
+                              @Nullable Integer connectTimeout,
+                              @Nullable String address,
+                              @Nullable Integer port,
+                              boolean addressFromReadyPattern) {
         this.debugServerReadyPattern = debugServerReadyPattern;
         this.connectTimeout = connectTimeout;
         this.address = address;
         this.port = port;
+        this.addressFromReadyPattern = addressFromReadyPattern;
+    }
+
+    /**
+     * Creates a ServerReadyConfig which waits for a line of the given pattern only to know that the DAP server is
+     * ready, for a DAP server which talks over its standard input and output: the address and the port which the
+     * {@code ${address}} and {@code ${port}} of the pattern find in the line aren't used (#2563).
+     *
+     * @param debugServerReadyPattern the NetworkAddressExtractor of the pattern of the line.
+     * @return the config.
+     */
+    @ApiStatus.Internal
+    public static @NotNull ServerReadyConfig readyPatternOnly(@Nullable NetworkAddressExtractor debugServerReadyPattern) {
+        return new ServerReadyConfig(debugServerReadyPattern, null, null, null, false);
     }
 
     /**
@@ -100,5 +127,15 @@ public class ServerReadyConfig {
 
     public @Nullable Integer getPort() {
         return port;
+    }
+
+    /**
+     * Returns true if the client connects to the address and the port which the line of the ready pattern has, as it
+     * does unless the DAP server talks over its standard input and output ({@link #readyPatternOnly}).
+     *
+     * @return true if the client connects to the address and the port of the line of the ready pattern.
+     */
+    public boolean isAddressFromReadyPattern() {
+        return addressFromReadyPattern;
     }
 }

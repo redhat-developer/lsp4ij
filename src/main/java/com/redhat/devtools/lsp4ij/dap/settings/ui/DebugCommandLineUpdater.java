@@ -11,6 +11,7 @@
 package com.redhat.devtools.lsp4ij.dap.settings.ui;
 
 import com.intellij.openapi.application.ApplicationManager;
+import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.installation.CommandLineUpdater;
 import org.jetbrains.annotations.NotNull;
 
@@ -32,6 +33,11 @@ public class DebugCommandLineUpdater implements CommandLineUpdater {
 
     @Override
     public void setCommandLine(String commandLine) {
-        ApplicationManager.getApplication().invokeLater(() -> debugAdapterServerPanel.getCommandLineWidget().setText(commandLine));
+        ApplicationManager.getApplication().invokeLater(() -> {
+            // A command which takes ${port} listens on it: the standard input and output become a socket (#2563)
+            debugAdapterServerPanel.setTransport(UserDefinedDebugAdapterServerDefinition.forInstalledCommand(
+                    debugAdapterServerPanel.getTransport(), commandLine));
+            debugAdapterServerPanel.getCommandLineWidget().setText(commandLine);
+        });
     }
 }

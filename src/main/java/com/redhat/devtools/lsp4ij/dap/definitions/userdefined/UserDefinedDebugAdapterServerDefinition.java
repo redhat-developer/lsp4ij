@@ -25,6 +25,7 @@ import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerManager
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import com.redhat.devtools.lsp4ij.server.definition.ServerMapping;
+import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -61,6 +62,13 @@ public class UserDefinedDebugAdapterServerDefinition extends DebugAdapterServerD
 
     public static final UserDefinedDebugAdapterServerDefinition NONE = new UserDefinedDebugAdapterServerDefinition("none", "NONE", "", Collections.emptyList(), Collections.emptyList());
 
+    /**
+     * A socket on a port which LSP4IJ chooses, when the command takes it as {@value UserDefinedTransport#PORT_MACRO},
+     * or else which the debug adapter chooses and prints, as its ready pattern finds it (#2563).
+     */
+    @ApiStatus.Internal
+    public static final @NotNull UserDefinedTransport SOCKET_AUTO = socket(0);
+
     // Server
     private Map<String, String> userEnvironmentVariables;
     // As the settings of a debug adapter have it, so that a run configuration which uses the environment of a debug
@@ -69,6 +77,9 @@ public class UserDefinedDebugAdapterServerDefinition extends DebugAdapterServerD
     private String commandLine;
     private int connectTimeout;
     private String debugServerReadyPattern;
+    // How LSP4IJ talks to the debug adapter which it starts with the command (#2563), or null for a debug adapter
+    // created without one, as in code, whose transport follows its command and its ready pattern as they change
+    private @Nullable UserDefinedTransport transport;
 
     // Mappings
     private @NotNull List<ServerMappingSettings> languageMappings;
@@ -211,10 +222,10 @@ public class UserDefinedDebugAdapterServerDefinition extends DebugAdapterServerD
     }
 
     /**
-     * Returns how LSP4IJ starts the DAP server, with the command line, environment and wait strategy it has when the
-     * {@code initialize} task of its installer runs: over a socket to the port of {@code ${port}}, or to the address
-     * which the DAP server prints, as the debug server ready pattern says if the server is waited for with it, and
-     * otherwise over the standard input and output of its process.
+     * Returns how LSP4IJ starts the DAP server, with the command line, environment, wait strategy and transport it has
+     * when the {@code initialize} task of its installer runs: over a socket to the port of {@code ${port}}, to its
+     * fixed port, or to the address which the DAP server prints, as the debug server ready pattern says if the server
+     * is waited for with it, and otherwise over the standard input and output of its process (#2563).
      *
      * @return how LSP4IJ starts the DAP server.
      */
@@ -225,8 +236,109 @@ public class UserDefinedDebugAdapterServerDefinition extends DebugAdapterServerD
             return new DebugAdapterStreamConnectionProvider(resolveCommandLine(commandLine != null ? commandLine : "", project),
                     getUserEnvironmentVariables(),
                     includeSystemEnvironmentVariables,
-                    waitForTrace ? new NetworkAddressExtractor(debugServerReadyPattern) : null);
+                    waitForTrace ? new NetworkAddressExtractor(debugServerReadyPattern) : null,
+                    getTransport());
         });
+    }
+
+    /**
+     * Returns how LSP4IJ talks to the debug adapter which it starts with its command (#2563): over the standard input
+     * and output of its process, or over a socket, which the debug adapter listens on and LSP4IJ connects to, on a port
+     * which is Auto or fixed. A debug adapter created without a transport, as in code, has the one which its command
+     * and its ready pattern give it ({@link #inferTransport(String, int, String)}), as they change.
+     *
+     * @return how LSP4IJ talks to the debug adapter.
+     */
+    public @NotNull UserDefinedTransport getTransport() {
+        var set = transport;
+        return set != null ? set : inferTransport(commandLine, connectTimeout, debugServerReadyPattern);
+    }
+
+    /**
+     * Sets how LSP4IJ talks to the debug adapter which it starts with its command ({@link #getTransport()}). A socket
+     * is one which LSP4IJ connects to, without a host, whatever the mode of the given one.
+     *
+     * @param transport the transport, or null for the one which the command and the ready pattern give.
+     */
+    public void setTransport(@Nullable UserDefinedTransport transport) {
+        this.transport = transport != null ? toDebugAdapterTransport(transport) : null;
+    }
+
+    /**
+     * Returns the transport which a debug adapter stored without one has (#2563), which talks to it as LSP4IJ talked to
+     * it before the transport existed: a socket on a port which LSP4IJ chooses, if the command takes
+     * {@value UserDefinedTransport#PORT_MACRO}; a socket on the port which the debug adapter prints, if the client waits
+     * for its ready pattern and the pattern has {@value UserDefinedTransport#PORT_MACRO}, as for Go Delve; and
+     * otherwise its standard input and output.
+     *
+     * @param commandLine             the command of the debug adapter.
+     * @param connectTimeout          the connect timeout of the debug adapter, which, above 0, is used instead of the
+     *                                ready pattern.
+     * @param debugServerReadyPattern the ready pattern of the debug adapter.
+     * @return the transport which the command and the ready pattern give.
+     */
+    @ApiStatus.Internal
+    public static @NotNull UserDefinedTransport inferTransport(@Nullable String commandLine,
+                                                               int connectTimeout,
+                                                               @Nullable String debugServerReadyPattern) {
+        boolean commandTakesPort = commandLine != null && commandLine.contains(UserDefinedTransport.PORT_MACRO);
+        return commandTakesPort || readyPatternTakesPort(connectTimeout, debugServerReadyPattern)
+                ? SOCKET_AUTO
+                : UserDefinedTransport.STDIO;
+    }
+
+    /**
+     * Returns true if the client waits for the ready pattern of a debug adapter with the given connect timeout, which
+     * it does without one ({@link #getDebugServerWaitStrategy()}), and the pattern finds the port which the debug
+     * adapter prints, as {@value UserDefinedTransport#PORT_MACRO}.
+     *
+     * @param connectTimeout          the connect timeout of the debug adapter.
+     * @param debugServerReadyPattern the ready pattern of the debug adapter.
+     * @return true if the ready pattern which the client waits for finds the port.
+     */
+    @ApiStatus.Internal
+    public static boolean readyPatternTakesPort(int connectTimeout, @Nullable String debugServerReadyPattern) {
+        return connectTimeout <= 0 && StringUtils.isNotBlank(debugServerReadyPattern)
+                && debugServerReadyPattern.contains(UserDefinedTransport.PORT_MACRO);
+    }
+
+    /**
+     * Returns the transport to use with a command which an installer sets (#2563): a debug adapter which talks over its
+     * standard input and output, and whose new command takes {@value UserDefinedTransport#PORT_MACRO}, talks over a
+     * socket on that port from now on, as such a command listens on it. A socket stays as it is, with a fixed port too,
+     * and so does the standard input and output of a command without {@value UserDefinedTransport#PORT_MACRO}: a debug
+     * adapter may print the port it listens on, as Go Delve does.
+     *
+     * @param transport the transport of the debug adapter.
+     * @param command   the command which the installer sets.
+     * @return the transport to use with that command.
+     */
+    @ApiStatus.Internal
+    public static @NotNull UserDefinedTransport forInstalledCommand(@NotNull UserDefinedTransport transport,
+                                                                    @Nullable String command) {
+        return transport.mode() == UserDefinedTransport.Mode.STDIO && command != null
+                && command.contains(UserDefinedTransport.PORT_MACRO) ? SOCKET_AUTO : transport;
+    }
+
+    /**
+     * Returns the transport of a debug adapter with the given mode and port, as its settings store them: a socket of
+     * any mode is one which LSP4IJ connects to (#2563).
+     *
+     * @param mode the transport mode.
+     * @param port the port of a socket, 0 for Auto.
+     * @return the transport of the debug adapter.
+     */
+    @ApiStatus.Internal
+    public static @NotNull UserDefinedTransport toDebugAdapterTransport(@NotNull UserDefinedTransport.Mode mode, int port) {
+        return mode == UserDefinedTransport.Mode.STDIO ? UserDefinedTransport.STDIO : socket(port);
+    }
+
+    private static @NotNull UserDefinedTransport toDebugAdapterTransport(@NotNull UserDefinedTransport transport) {
+        return toDebugAdapterTransport(transport.mode(), transport.port());
+    }
+
+    private static @NotNull UserDefinedTransport socket(int port) {
+        return new UserDefinedTransport(UserDefinedTransport.Mode.START_AND_CONNECT, null, port);
     }
 
     /**

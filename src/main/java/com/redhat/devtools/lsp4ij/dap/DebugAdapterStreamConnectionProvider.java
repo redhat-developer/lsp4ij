@@ -26,6 +26,7 @@ import com.redhat.devtools.lsp4ij.server.CannotStartProcessException;
 import com.redhat.devtools.lsp4ij.server.LanguageServerLogErrorHandler;
 import com.redhat.devtools.lsp4ij.server.ProcessDataProvider;
 import com.redhat.devtools.lsp4ij.server.StreamConnectionProvider;
+import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -47,7 +48,9 @@ import static com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtil
  * {@code initialize} task of its installer: with its command line, whose {@code ${port}} becomes a free port, and its
  * environment. As a debug session, it talks to the debug adapter over a socket to that port, or to the address and port
  * which the debug adapter prints as its {@code debugServerReadyPattern} says, and otherwise over the standard input and
- * output of its process.
+ * output of its process. With a transport, as a user-defined debug adapter has one (#2563), it talks over the standard
+ * input and output, where {@code ${port}} stays as it is, or over a socket, to the fixed port of the transport, or else
+ * as without one.
  * <p>
  * {@link #start()} returns once connected, and {@link #stop()} ends it while it waits, and stops the debug adapter.
  * Each provider starts at most one debug adapter.
@@ -64,6 +67,8 @@ public class DebugAdapterStreamConnectionProvider implements StreamConnectionPro
     private final @NotNull Map<String, String> userEnvironmentVariables;
     private final boolean includeSystemEnvironmentVariables;
     private final @Nullable NetworkAddressExtractor debugServerReadyPattern;
+    // Null to talk as before the transport existed: over a socket for ${port} or the ready pattern, else over stdio
+    private final @Nullable UserDefinedTransport transport;
     private final List<LanguageServerLogErrorHandler> logErrorHandlers = new CopyOnWriteArrayList<>();
     // The address and port which the debug adapter printed, as its debugServerReadyPattern says
     private final CompletableFuture<ExtractorResult> printedAddress = new CompletableFuture<>();
@@ -91,10 +96,35 @@ public class DebugAdapterStreamConnectionProvider implements StreamConnectionPro
                                                 @NotNull Map<String, String> userEnvironmentVariables,
                                                 boolean includeSystemEnvironmentVariables,
                                                 @Nullable NetworkAddressExtractor debugServerReadyPattern) {
+        this(commandLine, userEnvironmentVariables, includeSystemEnvironmentVariables, debugServerReadyPattern, null);
+    }
+
+    /**
+     * Creates a provider which talks to the debug adapter as the given transport says.
+     *
+     * @param commandLine                       the command line of the debug adapter, with its macros resolved but
+     *                                          {@code ${port}}.
+     * @param userEnvironmentVariables          the environment variables of the user.
+     * @param includeSystemEnvironmentVariables true if the debug adapter gets the environment variables of the system
+     *                                          too.
+     * @param debugServerReadyPattern           the pattern of what the debug adapter prints once it listens, with the
+     *                                          address and the port it listens on, or null if it doesn't.
+     * @param transport                         how LSP4IJ talks to the debug adapter, or null to talk to it as without
+     *                                          one.
+     */
+    public DebugAdapterStreamConnectionProvider(@NotNull String commandLine,
+                                                @NotNull Map<String, String> userEnvironmentVariables,
+                                                boolean includeSystemEnvironmentVariables,
+                                                @Nullable NetworkAddressExtractor debugServerReadyPattern,
+                                                @Nullable UserDefinedTransport transport) {
         this.commandLine = commandLine;
         this.userEnvironmentVariables = userEnvironmentVariables;
         this.includeSystemEnvironmentVariables = includeSystemEnvironmentVariables;
-        this.debugServerReadyPattern = debugServerReadyPattern;
+        boolean stdio = transport != null && transport.mode() == UserDefinedTransport.Mode.STDIO;
+        // Over the standard input and output, the debug adapter is talked to at once: what it gets waits in its input
+        // until it reads it, and it gives no address to connect to
+        this.debugServerReadyPattern = stdio ? null : debugServerReadyPattern;
+        this.transport = transport;
     }
 
     @Override
@@ -133,7 +163,13 @@ public class DebugAdapterStreamConnectionProvider implements StreamConnectionPro
         }
         Integer port = null;
         String command = commandLine;
-        if (command.contains(PORT_MACRO)) {
+        // Over the standard input and output, ${port} stays as it is
+        boolean socket = transport == null || transport.mode() != UserDefinedTransport.Mode.STDIO;
+        if (socket && transport != null && transport.port() > 0) {
+            // The fixed port, which the debug adapter listens on, also when its command doesn't take it
+            port = transport.port();
+            command = command.replace(PORT_MACRO, String.valueOf(port));
+        } else if (socket && command.contains(PORT_MACRO)) {
             port = NetUtils.findAvailableSocketPort();
             command = command.replace(PORT_MACRO, String.valueOf(port));
         }

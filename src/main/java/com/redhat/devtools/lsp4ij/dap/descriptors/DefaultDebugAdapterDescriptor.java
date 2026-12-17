@@ -117,6 +117,17 @@ public class DefaultDebugAdapterDescriptor extends DebugAdapterDescriptor {
             // ${file} goes in last (see fillCommandAfterPort)
             String resolvedCommandLine = resolveCommandLine(command, project);
 
+            // The command of a user-defined debug adapter talks as its transport says (#2563), and any other one as
+            // before, with a socket on a free port for its ${port}
+            var transport = dapOptions.resolveTransport();
+            if (transport != null) {
+                return createStartServerCommandLine(
+                        workingDirectory,
+                        resolvedCommandLine,
+                        userEnvironmentVariables,
+                        includeSystemEnvironmentVariables,
+                        transport);
+            }
             return createStartServerCommandLine(
                     workingDirectory,
                     resolvedCommandLine,

@@ -22,10 +22,13 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.redhat.devtools.lsp4ij.dap.DebugMode;
 import com.redhat.devtools.lsp4ij.dap.LaunchConfiguration;
 import com.redhat.devtools.lsp4ij.dap.configurations.extractors.NetworkAddressExtractor;
+import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
+import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
 import org.jetbrains.annotations.NotNull;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Stream;
 
 /**
@@ -158,6 +161,28 @@ public class BundledDebugAdapterTemplatesTest extends BasePlatformTestCase {
 
     private static @NotNull String interpreter(@NotNull String command) {
         return command.substring(0, command.indexOf(' '));
+    }
+
+    /**
+     * A template has no transport: a debug adapter made from it gets the one which its command and its ready pattern
+     * give (#2563). One whose command takes {@code ${port}}, or whose ready pattern, which the client waits for, finds
+     * the port, as Go Delve's, talks over a socket on an Auto port, and the others over their standard input and output,
+     * as before the transport existed.
+     */
+    public void testADebugAdapterMadeFromATemplateGetsTheTransportOfItsCommandAndItsReadyPattern() {
+        var sockets = Set.of("go-delve", "julia-debugadapter", "ruby-rdbg", "vscode-js-debug");
+        var templates = DAPTemplateManager.getInstance().getTemplates();
+        assertContainsElements(templates.stream().map(DAPTemplate::getId).toList(), sockets);
+
+        for (var template : templates) {
+            var transport = UserDefinedDebugAdapterServerDefinition.inferTransport(template.getProgramArgs(),
+                    template.getConnectTimeout(), template.getDebugServerReadyPattern());
+            assertEquals(template.getId(), sockets.contains(template.getId())
+                    ? UserDefinedDebugAdapterServerDefinition.SOCKET_AUTO
+                    : UserDefinedTransport.STDIO, transport);
+        }
+        assertFalse("Go Delve's command takes no port: its ready pattern finds it",
+                template("go-delve").getProgramArgs().contains(UserDefinedTransport.PORT_MACRO));
     }
 
     /**

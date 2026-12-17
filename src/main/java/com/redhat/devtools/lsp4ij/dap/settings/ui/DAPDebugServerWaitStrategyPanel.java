@@ -10,13 +10,16 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.dap.settings.ui;
 
+import com.intellij.ui.DocumentAdapter;
 import com.intellij.ui.JBIntSpinner;
 import com.redhat.devtools.lsp4ij.dap.DebugServerWaitStrategy;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
+import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import javax.swing.*;
+import javax.swing.event.DocumentEvent;
 import java.awt.*;
 
 /**
@@ -100,6 +103,24 @@ public class DAPDebugServerWaitStrategyPanel extends JPanel {
 
     public String getTrace() {
         return traceField.getText();
+    }
+
+    /**
+     * Adds a listener which runs when the strategy, the timeout or the pattern changes, as the transport of the debug
+     * adapter, whose port the pattern may find, is checked again then (#2563).
+     *
+     * @param listener the listener.
+     */
+    public void addChangeListener(@NotNull Runnable listener) {
+        timeoutRadio.addItemListener(event -> listener.run());
+        traceRadio.addItemListener(event -> listener.run());
+        connectTimeoutField.addChangeListener(event -> listener.run());
+        traceField.getDocument().addDocumentListener(new DocumentAdapter() {
+            @Override
+            protected void textChanged(@NotNull DocumentEvent event) {
+                listener.run();
+            }
+        });
     }
 
 

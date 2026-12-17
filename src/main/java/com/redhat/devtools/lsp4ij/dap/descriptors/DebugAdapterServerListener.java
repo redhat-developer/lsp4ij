@@ -63,6 +63,8 @@ public interface DebugAdapterServerListener {
         private final boolean attachPortChanged;
         private final boolean attachStartServerChanged;
         private final boolean installerConfigurationChanged;
+        // How LSP4IJ talks to the debug adapter (#2563)
+        public final boolean transportChanged;
 
         public ChangedEvent(@NotNull DebugAdapterServerDefinition serverDefinition,
                             boolean nameChanged,
@@ -95,6 +97,26 @@ public interface DebugAdapterServerListener {
                             boolean attachPortChanged,
                             boolean attachStartServerChanged,
                             boolean installerConfigurationChanged) {
+            this(serverDefinition, nameChanged, commandChanged, userEnvironmentVariablesChanged,
+                    includeSystemEnvironmentVariablesChanged, waitForTimeoutChanged, debugServerReadyPatternChanged,
+                    mappingsChanged, launchConfigurationsContentChanged, attachAddressChanged, attachPortChanged,
+                    attachStartServerChanged, installerConfigurationChanged, false);
+        }
+
+        public ChangedEvent(@NotNull DebugAdapterServerDefinition serverDefinition,
+                            boolean nameChanged,
+                            boolean commandChanged,
+                            boolean userEnvironmentVariablesChanged,
+                            boolean includeSystemEnvironmentVariablesChanged,
+                            boolean waitForTimeoutChanged,
+                            boolean debugServerReadyPatternChanged,
+                            boolean mappingsChanged,
+                            boolean launchConfigurationsContentChanged,
+                            boolean attachAddressChanged,
+                            boolean attachPortChanged,
+                            boolean attachStartServerChanged,
+                            boolean installerConfigurationChanged,
+                            boolean transportChanged) {
             this.serverDefinition = serverDefinition;
             this.nameChanged = nameChanged;
             this.commandChanged = commandChanged;
@@ -108,6 +130,7 @@ public interface DebugAdapterServerListener {
             this.attachPortChanged = attachPortChanged;
             this.attachStartServerChanged = attachStartServerChanged;
             this.installerConfigurationChanged = installerConfigurationChanged;
+            this.transportChanged = transportChanged;
         }
     }
 

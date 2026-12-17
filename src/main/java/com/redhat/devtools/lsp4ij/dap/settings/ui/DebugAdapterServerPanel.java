@@ -15,9 +15,11 @@ import com.intellij.execution.configuration.EnvironmentVariablesData;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.ComboBox;
+import com.intellij.openapi.ui.ValidationInfo;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.NlsContexts;
 import com.intellij.openapi.util.NlsSafe;
+import com.intellij.ui.DocumentAdapter;
 import com.intellij.ui.HyperlinkLabel;
 import com.intellij.ui.ScrollPaneFactory;
 import com.intellij.ui.components.JBScrollPane;
@@ -43,6 +45,8 @@ import com.redhat.devtools.lsp4ij.settings.ui.CommandLineWidget;
 import com.redhat.devtools.lsp4ij.settings.ui.InstallerPanel;
 import com.redhat.devtools.lsp4ij.settings.ui.JsonTextField;
 import com.redhat.devtools.lsp4ij.settings.ui.ServerMappingsPanel;
+import com.redhat.devtools.lsp4ij.settings.ui.TransportFields;
+import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
@@ -73,6 +77,8 @@ public class DebugAdapterServerPanel implements Disposable {
     private @Nullable String serverUrl;
     private HyperlinkLabel serverUrlHyperlink;
     // Server / Launch settings
+    // The standard input and output, or a socket, for a user-defined debug adapter only (#2563)
+    private @Nullable TransportFields transportFields;
     private @Nullable EnvironmentVariablesComponent environmentVariables;
     private CommandLineWidget commandLine;
     private DAPDebugServerWaitStrategyPanel debugServerWaitStrategyPanel;
@@ -242,6 +248,11 @@ public class DebugAdapterServerPanel implements Disposable {
             createServerNameField(serverTab);
         }
         if (mode != EditionMode.EDIT_EXTENSION) {
+            // Standard input and output, or a socket, first, as for a language server: it says what the command and
+            // the log pattern give (#2563)
+            transportFields = TransportFields.forDebugAdapter(
+                    DAPBundle.message("dap.settings.editor.server.socket.port.hint", UserDefinedTransport.PORT_MACRO));
+            transportFields.addTo(serverTab);
             environmentVariables = new EnvironmentVariablesComponent();
             serverTab.addComponent(environmentVariables);
             // Command line
@@ -402,6 +413,83 @@ public class DebugAdapterServerPanel implements Disposable {
 
     public CommandLineWidget getCommandLineWidget() {
         return commandLine;
+    }
+
+    /**
+     * Returns how LSP4IJ talks to the debug adapter, as the Server tab shows it (#2563).
+     *
+     * @return the transport, or the standard input and output for a debug adapter of a plugin, which has no transport
+     * to set.
+     */
+    public @NotNull UserDefinedTransport getTransport() {
+        return transportFields != null ? transportFields.getTransport() : UserDefinedTransport.STDIO;
+    }
+
+    /**
+     * Shows how LSP4IJ talks to the debug adapter, for a user-defined debug adapter only.
+     *
+     * @param transport the transport.
+     */
+    public void setTransport(@NotNull UserDefinedTransport transport) {
+        if (transportFields != null) {
+            transportFields.setTransport(transport);
+        }
+    }
+
+    /**
+     * Returns an error when the transport can't be used, else a warning, or null (#2563). A fixed port isn't 0, and a
+     * socket on an Auto port needs a port which LSP4IJ chooses, which the command takes as
+     * {@value UserDefinedTransport#PORT_MACRO}, or which the debug adapter prints, which the log pattern finds as
+     * {@value UserDefinedTransport#PORT_MACRO} when the client waits for it: otherwise there is no port to connect to.
+     * A command which takes {@value UserDefinedTransport#PORT_MACRO} with the standard input and output, which give no
+     * port, is a warning, which doesn't block OK or Apply, as for a language server: the command may give the text to
+     * a shell of its own.
+     *
+     * @return the error of the transport, else its warning, or null if there is neither.
+     */
+    public @Nullable ValidationInfo validateTransport() {
+        if (transportFields == null || commandLine == null) {
+            return null;
+        }
+        var error = transportFields.validate();
+        if (error != null) {
+            return error;
+        }
+        var transport = transportFields.getTransport();
+        String command = commandLine.getText();
+        if (transport.mode() != UserDefinedTransport.Mode.STDIO && transport.port() == 0
+                // an empty command has nothing to take the port
+                && !command.isBlank() && !command.contains(UserDefinedTransport.PORT_MACRO)
+                && !UserDefinedDebugAdapterServerDefinition.readyPatternTakesPort(
+                debugServerWaitStrategyPanel.getConnectTimeout(), debugServerWaitStrategyPanel.getTrace())) {
+            return new ValidationInfo(DAPBundle.message("dap.settings.editor.server.validation.socket.port.macro",
+                    UserDefinedTransport.PORT_MACRO), commandLine);
+        }
+        if (transport.mode() == UserDefinedTransport.Mode.STDIO && command.contains(UserDefinedTransport.PORT_MACRO)) {
+            return new ValidationInfo(DAPBundle.message("dap.settings.editor.server.validation.stdio.port.macro",
+                    UserDefinedTransport.PORT_MACRO), commandLine).asWarning().withOKEnabled();
+        }
+        return null;
+    }
+
+    /**
+     * Adds a listener which runs when a field which {@link #validateTransport()} checks changes: the transport, the
+     * command, or how the client waits for the debug adapter.
+     *
+     * @param listener the listener.
+     */
+    public void addTransportValidationListener(@NotNull Runnable listener) {
+        if (transportFields == null || commandLine == null) {
+            return;
+        }
+        transportFields.addChangeListener(listener);
+        commandLine.getDocument().addDocumentListener(new DocumentAdapter() {
+            @Override
+            protected void textChanged(@NotNull DocumentEvent event) {
+                listener.run();
+            }
+        });
+        debugServerWaitStrategyPanel.addChangeListener(listener);
     }
 
     public void setEnvData(@Nullable EnvironmentVariablesData envData) {

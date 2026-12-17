@@ -38,6 +38,7 @@ import com.redhat.devtools.lsp4ij.server.definition.ServerMapping;
 import com.redhat.devtools.lsp4ij.server.definition.extension.FileNamePatternMappingExtensionPointBean;
 import com.redhat.devtools.lsp4ij.server.definition.extension.FileTypeMappingExtensionPointBean;
 import com.redhat.devtools.lsp4ij.server.definition.extension.LanguageMappingExtensionPointBean;
+import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
@@ -132,6 +133,8 @@ public class DebugAdapterManager implements DebuggableFile {
             settings.setCommandLine(definitionFromSettings.getCommandLine());
             settings.setConnectTimeout(definitionFromSettings.getConnectTimeout());
             settings.setDebugServerReadyPattern(definitionFromSettings.getDebugServerReadyPattern());
+            // The one which its command and its ready pattern give a debug adapter created without one (#2563)
+            settings.setTransport(definitionFromSettings.getTransport());
             List<ServerMappingSettings> newMappings = Stream.concat(definitionFromSettings.getLanguageMappings().stream(),
                             definitionFromSettings.getFileTypeMappings().stream())
                     .toList();
@@ -192,6 +195,11 @@ public class DebugAdapterManager implements DebuggableFile {
         }
     }
 
+    /**
+     * A change of a user-defined debug adapter.
+     *
+     * @param transport how LSP4IJ talks to the debug adapter, or null to keep the one it has (#2563).
+     */
     public record UpdateDebugAdapterServerRequest(
             @NotNull UserDefinedDebugAdapterServerDefinition serverDefinition,
             @Nullable String name,
@@ -207,7 +215,31 @@ public class DebugAdapterManager implements DebuggableFile {
             @Nullable String attachAddress,
             @Nullable String attachPort,
             boolean attachStartServer,
-            @Nullable String installerConfiguration) {
+            @Nullable String installerConfiguration,
+            @Nullable UserDefinedTransport transport) {
+
+        /**
+         * A request which keeps the transport of the debug adapter.
+         */
+        public UpdateDebugAdapterServerRequest(@NotNull UserDefinedDebugAdapterServerDefinition serverDefinition,
+                                               @Nullable String name,
+                                               @Nullable String url,
+                                               @Nullable Map<String, String> userEnvironmentVariables,
+                                               boolean includeSystemEnvironmentVariables,
+                                               @Nullable String commandLine,
+                                               int connectTimeout,
+                                               @Nullable String debugServerReadyPattern,
+                                               @NotNull List<ServerMappingSettings> languageMappings,
+                                               @NotNull List<ServerMappingSettings> fileTypeMappings,
+                                               @Nullable List<LaunchConfiguration> launchConfigurations,
+                                               @Nullable String attachAddress,
+                                               @Nullable String attachPort,
+                                               boolean attachStartServer,
+                                               @Nullable String installerConfiguration) {
+            this(serverDefinition, name, url, userEnvironmentVariables, includeSystemEnvironmentVariables, commandLine,
+                    connectTimeout, debugServerReadyPattern, languageMappings, fileTypeMappings, launchConfigurations,
+                    attachAddress, attachPort, attachStartServer, installerConfiguration, null);
+        }
 
         /**
          * A request whose attach connects to a Debug Adapter server which runs, at the attach address and port.
@@ -260,6 +292,14 @@ public class DebugAdapterManager implements DebuggableFile {
         serverDefinition.setAttachPort(request.attachPort());
         serverDefinition.setAttachStartServer(request.attachStartServer());
         serverDefinition.setInstallerConfiguration(request.installerConfiguration());
+        // Without one in the request, as from a caller from before the transport existed, the one it has, which, for a
+        // debug adapter created without one, its new command and ready pattern give, as its settings store it; a new
+        // command with ${port} makes it a socket on a free port, as such a command did before
+        serverDefinition.setTransport(request.transport() != null
+                ? request.transport()
+                : UserDefinedDebugAdapterServerDefinition.forInstalledCommand(serverDefinition.getTransport(),
+                request.commandLine()));
+        UserDefinedTransport transport = serverDefinition.getTransport();
 
         List<ServerMappingSettings> mappings = Stream.concat(request.languageMappings().stream(), request.fileTypeMappings().stream()).toList();
         UserDefinedDebugAdapterServerSettings.ItemSettings settings = UserDefinedDebugAdapterServerSettings.getInstance().getSettings(serverId);
@@ -275,6 +315,7 @@ public class DebugAdapterManager implements DebuggableFile {
         boolean attachPortChanged = !Objects.equals(settings.getAttachPort(), request.attachPort());
         boolean attachStartServerChanged = settings.isAttachStartServer() != request.attachStartServer();
         boolean installerConfigurationChanged = !Objects.equals(settings.getInstallerConfiguration(), request.installerConfiguration());
+        boolean transportChanged = !Objects.equals(settings.getTransport(), transport);
 
         // Not checking whether client config changed because that shouldn't result in a LanguageServerChangedEvent
 
@@ -291,11 +332,13 @@ public class DebugAdapterManager implements DebuggableFile {
         settings.setAttachPort(request.attachPort());
         settings.setAttachStartServer(request.attachStartServer());
         settings.setInstallerConfiguration(request.installerConfiguration());
+        settings.setTransport(transport);
 
         if (nameChanged || userEnvironmentVariablesChanged || includeSystemEnvironmentVariablesChanged ||
                 commandChanged || connectTimeoutChanged || debugServerReadyPatternChanged ||
                 mappingsChanged || launchConfigurationChanged ||
-        attachAddressChanged || attachPortChanged || attachStartServerChanged || installerConfigurationChanged) {
+        attachAddressChanged || attachPortChanged || attachStartServerChanged || installerConfigurationChanged
+                || transportChanged) {
             // Notifications
             DebugAdapterServerListener.ChangedEvent event = new DebugAdapterServerListener.ChangedEvent(
                     serverDefinition,
@@ -310,7 +353,8 @@ public class DebugAdapterManager implements DebuggableFile {
                     attachAddressChanged,
                     attachPortChanged,
                     attachStartServerChanged,
-                    installerConfigurationChanged);
+                    installerConfigurationChanged,
+                    transportChanged);
             if (notify) {
                 handleChangeEvent(event);
             }
@@ -549,6 +593,7 @@ public class DebugAdapterManager implements DebuggableFile {
         serverDefinition.setIncludeSystemEnvironmentVariables(setting.isIncludeSystemEnvironmentVariables());
         serverDefinition.setConnectTimeout(setting.getConnectTimeout());
         serverDefinition.setDebugServerReadyPattern(setting.getDebugServerReadyPattern());
+        serverDefinition.setTransport(setting.getTransport());
         serverDefinition.setLaunchConfigurations(setting.getLaunchConfigurations());
         serverDefinition.setAttachAddress(setting.getAttachAddress());
         serverDefinition.setAttachPort(setting.getAttachPort());
