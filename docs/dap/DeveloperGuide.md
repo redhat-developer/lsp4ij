@@ -676,6 +676,12 @@ and override what you need:
 * `DebugAdapterDescriptor#getFileType()` is the file type of the editors where the user types expressions, and
   `createDebuggerEditorsProvider(FileType, DAPDebugProcess)` creates their provider. Override it to give these editors
   your language's support.
+* While the program runs, `Evaluate Expression` sends an `evaluate` request with the context `repl` and no `frameId`,
+  the same request as a line typed in the Debug console while the program runs. If your DAP server takes such a line as
+  the program's input, as one that passes the lines of the Debug console to the program's standard input does, it
+  can't tell the two apart. Override `DebugAdapterDescriptor#isGlobalEvaluationEnabled()` to return `false`:
+  `Evaluate Expression` is then not available while the program runs, as before LSP4IJ 0.31.0, and evaluation in a
+  stopped frame and the Debug console are unchanged. Since 0.31.1.
 
 # Customize the DAP client
 

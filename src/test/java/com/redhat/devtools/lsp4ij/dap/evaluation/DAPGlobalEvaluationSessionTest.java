@@ -12,7 +12,9 @@ package com.redhat.devtools.lsp4ij.dap.evaluation;
 
 import com.intellij.execution.RunManager;
 import com.intellij.execution.configurations.ConfigurationType;
+import com.intellij.execution.configurations.RunConfigurationOptions;
 import com.intellij.execution.executors.DefaultDebugExecutor;
+import com.intellij.execution.runners.ExecutionEnvironment;
 import com.intellij.execution.runners.ExecutionEnvironmentBuilder;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.testFramework.HeavyPlatformTestCase;
@@ -23,11 +25,18 @@ import com.intellij.xdebugger.XDebuggerManager;
 import com.intellij.xdebugger.evaluation.XDebuggerEvaluator;
 import com.intellij.xdebugger.frame.XValue;
 import com.redhat.devtools.lsp4ij.dap.DAPDebugProcess;
+import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager;
 import com.redhat.devtools.lsp4ij.dap.DebugMode;
 import com.redhat.devtools.lsp4ij.dap.client.DAPClientTestAccess;
 import com.redhat.devtools.lsp4ij.dap.client.DAPStackFrame;
 import com.redhat.devtools.lsp4ij.dap.client.variables.DAPOutputValue;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfiguration;
+import com.redhat.devtools.lsp4ij.dap.console.DAPConsoleView;
+import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
+import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptor;
+import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptorFactory;
+import com.redhat.devtools.lsp4ij.dap.descriptors.DefaultDebugAdapterDescriptor;
+import com.redhat.devtools.lsp4ij.server.definition.ServerMapping;
 import org.eclipse.lsp4j.debug.CancelArguments;
 import org.eclipse.lsp4j.debug.Capabilities;
 import org.eclipse.lsp4j.debug.ConfigurationDoneArguments;
@@ -90,6 +99,7 @@ public class DAPGlobalEvaluationSessionTest extends HeavyPlatformTestCase {
 
     private final List<EvaluationServer> servers = new CopyOnWriteArrayList<>();
     private XDebugSession session;
+    private @Nullable DebugAdapterServerDefinition serverDefinition;
 
     @Override
     protected void tearDown() throws Exception {
@@ -101,6 +111,9 @@ public class DAPGlobalEvaluationSessionTest extends HeavyPlatformTestCase {
             }
             for (var server : servers) {
                 server.close();
+            }
+            if (serverDefinition != null) {
+                DebugAdapterManager.getInstance().removeDebugAdapterServer(serverDefinition);
             }
         } finally {
             super.tearDown();
@@ -342,6 +355,42 @@ public class DAPGlobalEvaluationSessionTest extends HeavyPlatformTestCase {
         }
     }
 
+    /**
+     * A debug adapter whose descriptor turns global evaluation off, as one which takes the lines of the Debug console as
+     * the program's input does (#2719): while the program runs, the debug process gives no evaluator, so Evaluate
+     * Expression isn't available, and sends nothing. A line typed in the Debug console still goes to the debug adapter,
+     * as the same 'evaluate' request, and Evaluate Expression in a stopped frame is unchanged.
+     */
+    public void testADescriptorWhichTurnsGlobalEvaluationOffGivesNoEvaluatorWhileTheProgramRuns() throws Exception {
+        serverDefinition = new NoGlobalEvaluationServerDefinition();
+        DebugAdapterManager.getInstance().addDebugAdapterServerWithoutNotification(serverDefinition);
+        var server = debug(false, serverDefinition.getId());
+
+        assertNull("no evaluator while the program runs", session.getDebugProcess().getEvaluator());
+
+        var console = (DAPConsoleView) session.getDebugProcess().createConsole();
+        var input = console.getInputHandler();
+        assertNotNull("the debug console takes input", input);
+        input.accept("1 + 2");
+        PlatformTestUtil.waitWithEventsDispatching("the console line reaches the debug adapter",
+                () -> !server.evaluations.isEmpty(), BOUND_SECONDS);
+        var line = server.single();
+        assertEquals("1 + 2", line.getExpression());
+        assertNull("no frameId", line.getFrameId());
+        assertEquals("repl", line.getContext());
+
+        server.stop();
+        PlatformTestUtil.waitWithEventsDispatching("the session is suspended in a frame", () -> session.isSuspended()
+                && session.getCurrentStackFrame() instanceof DAPStackFrame, BOUND_SECONDS);
+        var evaluator = session.getDebugProcess().getEvaluator();
+        assertInstanceOf(evaluator, DAPDebuggerEvaluator.class);
+        var result = new Result();
+        evaluator.evaluate("1 + 2", result, null);
+        assertNotNull(result.awaitValue());
+        assertEquals(2, server.evaluations.size());
+        assertEquals("the evaluation in the frame", Integer.valueOf(1), server.evaluations.get(1).getFrameId());
+    }
+
     private @NotNull DAPGlobalEvaluator globalEvaluator() {
         var evaluator = session.getDebugProcess().getEvaluator();
         assertInstanceOf(evaluator, DAPGlobalEvaluator.class);
@@ -397,6 +446,15 @@ public class DAPGlobalEvaluationSessionTest extends HeavyPlatformTestCase {
      * process has its DAP client.
      */
     private @NotNull EvaluationServer debug(boolean supportsCancel) throws Exception {
+        return debug(supportsCancel, null);
+    }
+
+    /**
+     * Starts debugging, as {@link #debug(boolean)} does, with the debug adapter of the given id, or the default one.
+     * The descriptor of the debug adapter may turn global evaluation off: the program then runs once the DAP server is
+     * configured, as the debug process made its DAP client before it connected.
+     */
+    private @NotNull EvaluationServer debug(boolean supportsCancel, @Nullable String serverId) throws Exception {
         var server = new EvaluationServer(supportsCancel);
         servers.add(server);
         var type = Arrays.stream(ConfigurationType.CONFIGURATION_TYPE_EP.getExtensions())
@@ -407,6 +465,9 @@ public class DAPGlobalEvaluationSessionTest extends HeavyPlatformTestCase {
         configuration.setAttachAddress(InetAddress.getLoopbackAddress().getHostAddress());
         configuration.setAttachPort(String.valueOf(server.getPort()));
         configuration.setAttachConfiguration("{}");
+        if (serverId != null) {
+            configuration.setServerId(serverId);
+        }
         // In the background, as DAPEvaluationCancelSessionTest explains
         PlatformTestUtil.withSystemProperty("intellij.progress.task.ignoreHeadless", "true", () ->
                 ExecutionEnvironmentBuilder.create(getProject(), DefaultDebugExecutor.getDebugExecutorInstance(), configuration)
@@ -417,10 +478,43 @@ public class DAPGlobalEvaluationSessionTest extends HeavyPlatformTestCase {
                     .filter(s -> !s.isStopped())
                     .findFirst().orElse(null);
             return session != null && server.configured.isDone()
-                    && session.getDebugProcess() instanceof DAPDebugProcess
-                    && session.getDebugProcess().getEvaluator() instanceof DAPGlobalEvaluator;
+                    && session.getDebugProcess() instanceof DAPDebugProcess debugProcess
+                    && (!debugProcess.getServerDescriptor().isGlobalEvaluationEnabled()
+                    || debugProcess.getEvaluator() instanceof DAPGlobalEvaluator);
         }, BOUND_SECONDS);
         return server;
+    }
+
+    /**
+     * A debug adapter whose descriptor turns global evaluation off, as the descriptor of one which takes the lines of
+     * the Debug console as the program's input does.
+     */
+    private static class NoGlobalEvaluationServerDefinition extends DebugAdapterServerDefinition {
+
+        NoGlobalEvaluationServerDefinition() {
+            super("dap-no-global-evaluation-test", "No global evaluation");
+        }
+
+        @Override
+        protected @NotNull DebugAdapterDescriptorFactory createFactory() {
+            return new DebugAdapterDescriptorFactory() {
+                @Override
+                public DebugAdapterDescriptor createDebugAdapterDescriptor(@NotNull RunConfigurationOptions options,
+                                                                           @NotNull ExecutionEnvironment environment) {
+                    return new DefaultDebugAdapterDescriptor(options, environment, getServerDefinition()) {
+                        @Override
+                        public boolean isGlobalEvaluationEnabled() {
+                            return false;
+                        }
+                    };
+                }
+            };
+        }
+
+        @Override
+        protected List<ServerMapping> getServerMappings() {
+            return List.of();
+        }
     }
 
     /**
