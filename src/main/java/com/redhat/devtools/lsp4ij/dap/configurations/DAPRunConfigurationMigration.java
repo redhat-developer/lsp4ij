@@ -106,8 +106,10 @@ import static com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptorF
  *     {@code ${server.command}} stays its own, and the debug adapter has the command of its debug adapter: the
  *     installer checked that one before each run, which started the run configuration's own one;</li>
  *     <li>without a debug adapter, but with a command of its own, refers to a debug adapter of the settings made from
- *     its values: an equal one, or else one which the migration creates. The id of a debug adapter of a plugin which
- *     isn't installed is kept, and so are the values: they are the plugin's own.</li>
+ *     its values: an equal one, or else one which the migration creates, which Debug from a file doesn't choose for
+ *     other files, as none did before, since its command may be one for this run configuration only, as a plugin sets
+ *     it (#2731). The id of a debug adapter of a plugin which isn't installed is kept, and so are the values: they are
+ *     the plugin's own.</li>
  * </ul>
  * It keeps the debug configuration and the own DAP parameters of its debug mode only, which the run used, as a run
  * configuration stores them once (#2559): an equal debug adapter must give the same DAP parameters of its debug mode
@@ -131,11 +133,15 @@ import static com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptorF
  * The migration runs on the EDT once the project is open, over the run configurations of the project and the template
  * of LSP4IJ, and then for each run configuration which is added, as one which is imported. A shared run configuration
  * is left as it is: the id of a user-defined debug adapter is the user's own, which the others who use the file don't
- * have. Its editor offers to convert it ({@link #convert}). A temporary run configuration which is added later is left
- * as it is too: a plugin may create one through the API, which would leave a debug adapter in the settings once it is
- * gone. The debug adapters which a migration creates, the existing ones which run configurations now use instead of
- * theirs, and the run configurations which it could not convert, are listed in one notification. A run configuration
- * which can't be converted keeps its own values, and the others are converted all the same.
+ * have. Its editor offers to convert it ({@link #convert}). A temporary run configuration is left as it is too, whether
+ * the workspace stored it or it is added later (#2731): a plugin may create one through the API for a single run, with a
+ * command for that run, and a debug adapter made from it would stay in the settings once the run configuration is gone,
+ * and debug the files of its mappings with that command. It keeps running with its own values, as a copy, and its
+ * editor offers to convert it. Once the user saves it, the migration converts it the next time the project opens, if an
+ * LSP4IJ before 0.31.0 stored it: saving it doesn't add it. The debug adapters which a migration creates, the existing
+ * ones which run configurations now use instead of theirs, and the run configurations which it could not convert, are
+ * listed in one notification. A run configuration which can't be converted keeps its own values, and the others are
+ * converted all the same.
  */
 @ApiStatus.Internal
 @Service(Service.Level.PROJECT)
@@ -452,7 +458,9 @@ public final class DAPRunConfigurationMigration {
 
         @Override
         public void runConfigurationAdded(@NotNull RunnerAndConfigurationSettings settings) {
-            if (!settings.isTemporary()) {
+            // As the migration decides it once it runs, which asks again: a temporary one, as a plugin adds for one run,
+            // isn't even queued
+            if (isMigrated(settings)) {
                 getInstance(project).migrateLater(settings);
             }
         }
@@ -615,11 +623,12 @@ public final class DAPRunConfigurationMigration {
 
     /**
      * Returns true if the migration converts the given run configuration: one of LSP4IJ itself, of its type and of
-     * the class {@link DAPRunConfiguration} exactly, which isn't shared. The run configurations of plugins, and their
-     * subclasses, have values of their own on purpose.
+     * the class {@link DAPRunConfiguration} exactly, which is neither shared nor temporary. The run configurations of
+     * plugins, and their subclasses, have values of their own on purpose, and so may a temporary one, which a plugin
+     * creates for one run, also one which the workspace stored (#2731).
      */
     private static boolean isMigrated(@NotNull RunnerAndConfigurationSettings settings) {
-        return isOfLsp4ij(settings.getConfiguration()) && !settings.isShared();
+        return isOfLsp4ij(settings.getConfiguration()) && !settings.isShared() && !settings.isTemporary();
     }
 
     /**
@@ -730,9 +739,12 @@ public final class DAPRunConfigurationMigration {
                         ? createCopy(userDefined, values, name)
                         : createFrom(configuration, values, name);
                 // One which the migration creates, without the user, has the command of a run configuration of this
-                // project: Debug from a file chooses it only for a file which no other debug adapter matches (#2610).
-                // One which the user asks for in the editor is theirs, as one which New… creates
+                // project: Debug from a file chooses it only for a file which no other debug adapter matches (#2610),
+                // and one made from a run configuration without a debug adapter not at all, as its command may be one
+                // for its own run, as a plugin sets it (#2731). One which the user asks for in the editor is theirs, as
+                // one which New… creates
                 target.setCreatedByMigration(!requested);
+                target.setCreatedFromRunConfigurationWithoutDebugAdapter(!requested && userDefined == null);
                 created = true;
                 if (!requested) {
                     // Before the run configuration refers to it, and so that the next run configuration which the
