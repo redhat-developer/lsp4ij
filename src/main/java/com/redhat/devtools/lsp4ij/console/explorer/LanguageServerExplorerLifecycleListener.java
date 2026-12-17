@@ -227,6 +227,10 @@ public class LanguageServerExplorerLifecycleListener implements LanguageServerLi
                     // A stop or start changes the enabled flag of the definition, which the other nodes show too
                     refreshProcessNodes(serverNode);
                 }
+                if ((inserted || replaced) && node.getLanguageServer() == languageServer) {
+                    // The lines of its Log tab from before the node, as from before the LSP console opened (#2725)
+                    explorer.showPendingLogs(node, languageServer);
+                }
                 if (select && !explorer.isEditingCommand(serverNode)) {
                     // The LSP console is selected only if the command used to start the language server is not editing.
                     explorer.selectAndExpand(node);

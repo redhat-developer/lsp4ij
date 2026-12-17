@@ -49,6 +49,7 @@ import com.intellij.util.ui.StatusText;
 import com.redhat.devtools.lsp4ij.LSP4IJWebsiteUrlConstants;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
+import com.redhat.devtools.lsp4ij.LanguageServerWrapper.LSPLogMessage;
 import com.redhat.devtools.lsp4ij.LanguageServerWrapper.LSPTraceMessage;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.console.actions.ApplyLanguageServerSettingsAction;
@@ -255,7 +256,11 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
     public static void showLog(@NotNull LanguageServerWrapper languageServer,
                                @NotNull MessageParams params,
                                boolean error) {
-        invokeOnPanel(languageServer.getProject(), panel -> panel.showLog(params, error, languageServer));
+        // Through the language server, which keeps the line until the node of its process shows it: the node comes from
+        // the status of the language server, which can come after the line, as when the window opens after its start
+        // (#2725). The lines show in their order, as only the EDT shows them.
+        languageServer.addPendingLog(params, error);
+        invokeOnPanel(languageServer.getProject(), panel -> panel.showPendingLogs(languageServer));
     }
 
     /**
@@ -725,17 +730,45 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
         showLog(params, error, serverNode.getActiveProcessTreeNode());
     }
 
-    private void showLog(@NotNull MessageParams params,
-                         boolean error,
-                         @NotNull LanguageServerWrapper languageServer) {
+    /**
+     * Shows the lines of the Log tab of the given language server that wait for the node of its process, once the
+     * explorer has that node: until then, as before it loaded the language server, they keep waiting (#2725).
+     *
+     * @param languageServer the language server.
+     */
+    private void showPendingLogs(@NotNull LanguageServerWrapper languageServer) {
         if (isDisposed()) {
             return;
         }
         LanguageServerTreeNode serverNode = explorer.findNodeForServer(languageServer.getServerDefinition());
-        if (serverNode == null) {
+        var processTreeNode = serverNode != null ? serverNode.findProcessTreeNode(languageServer) : null;
+        if (processTreeNode != null) {
+            showPendingLogs(processTreeNode, languageServer);
+        }
+    }
+
+    /**
+     * Shows the lines of the Log tab of the given language server that wait for the given node of its process, in its
+     * tabs "Log", and "Errors" for an error, as once the explorer created the node (#2725).
+     *
+     * @param processTreeNode the process node.
+     * @param languageServer  the language server.
+     */
+    @ApiStatus.Internal
+    public void showPendingLogs(@NotNull LanguageServerProcessTreeNode processTreeNode,
+                                @NotNull LanguageServerWrapper languageServer) {
+        // A late line must not bring back the panel of a node that is gone
+        if (isDisposed() || !isInTree(processTreeNode)) {
             return;
         }
-        showLog(params, error, serverNode.findProcessTreeNode(languageServer));
+        var consoleOrErrorPanel = consoles.getValue(processTreeNode, true);
+        if (consoleOrErrorPanel == null) {
+            return;
+        }
+        LSPLogMessage log;
+        while ((log = languageServer.pollPendingLog()) != null) {
+            consoleOrErrorPanel.showLog(log.params(), log.error());
+        }
     }
 
     private void showLog(@NotNull MessageParams params,

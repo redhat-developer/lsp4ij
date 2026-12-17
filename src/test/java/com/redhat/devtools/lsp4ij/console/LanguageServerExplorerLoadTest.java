@@ -14,6 +14,7 @@ import com.intellij.testFramework.PlatformTestUtil;
 import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
+import com.redhat.devtools.lsp4ij.ServerMessageHandler;
 import com.redhat.devtools.lsp4ij.ServerStatus;
 import com.redhat.devtools.lsp4ij.console.explorer.LanguageServerTreeRenderer;
 import com.redhat.devtools.lsp4ij.fixtures.LSPCodeInsightFixtureTestCase;
@@ -23,6 +24,8 @@ import com.redhat.devtools.lsp4ij.settings.LanguageServerSettings;
 import com.redhat.devtools.lsp4ij.settings.ProjectLanguageServerSettings;
 import com.redhat.devtools.lsp4ij.settings.ServerTrace;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
+import org.eclipse.lsp4j.MessageParams;
+import org.eclipse.lsp4j.MessageType;
 import org.eclipse.lsp4j.ServerInfo;
 import org.eclipse.lsp4j.jsonrpc.MessageConsumer;
 import org.eclipse.lsp4j.jsonrpc.RemoteEndpoint;
@@ -115,6 +118,40 @@ public class LanguageServerExplorerLoadTest extends LSPCodeInsightFixtureTestCas
         }
     }
 
+    public void testTheViewShowsTheLogOfALanguageServerFromBeforeItOpened() {
+        var languageServer = LanguageServiceAccessor.getInstance(project).forceCreateServer(definition);
+        // Written as the language server starts, before the view exists, as when the Language Servers window wasn't
+        // opened in the IDE session yet (#2725): a line of its standard error, and a window/logMessage
+        ServerMessageHandler.logStandardError(languageServer, "Starting the server, line 1");
+        ServerMessageHandler.logMessage(languageServer, new MessageParams(MessageType.Info, "Reading the configuration, line 2"));
+        languageServer.updateStatus(ServerStatus.started);
+        var panel = new LSPConsoleToolWindowPanel(project);
+        try {
+            String logs = waitForLogs(panel, "line 2");
+            assertTrue(logs, logs.contains("Starting the server, line 1"));
+            assertTrue("The lines keep their order: " + logs, logs.indexOf("line 1") < logs.indexOf("line 2"));
+        } finally {
+            Disposer.dispose(panel);
+        }
+    }
+
+    public void testOnlyTheLatestLinesOfTheLogWaitForTheView() {
+        var languageServer = LanguageServiceAccessor.getInstance(project).forceCreateServer(definition);
+        ServerMessageHandler.logStandardError(languageServer, "The dropped line");
+        for (int i = 1; i <= LanguageServerWrapper.MAX_PENDING_LOGS; i++) {
+            ServerMessageHandler.logStandardError(languageServer, "Kept line " + i);
+        }
+        languageServer.updateStatus(ServerStatus.started);
+        var panel = new LSPConsoleToolWindowPanel(project);
+        try {
+            String logs = waitForLogs(panel, "Kept line " + LanguageServerWrapper.MAX_PENDING_LOGS + "\n");
+            assertFalse("The oldest line went", logs.contains("The dropped line"));
+            assertTrue(logs.contains("Kept line 1\n"));
+        } finally {
+            Disposer.dispose(panel);
+        }
+    }
+
     public void testOnlyTheLatestTracesWaitForTheView() {
         traceWith(ServerTrace.messages);
         var languageServer = LanguageServiceAccessor.getInstance(project).forceCreateServer(definition);
@@ -191,6 +228,26 @@ public class LanguageServerExplorerLoadTest extends LSPCodeInsightFixtureTestCas
         response.setId(id);
         response.setResult("done");
         return response;
+    }
+
+    /**
+     * Waits until the Log tab of the language server in the given view contains the given text, and returns its text.
+     */
+    private @NotNull String waitForLogs(@NotNull LSPConsoleToolWindowPanel panel, @NotNull String text) {
+        var explorer = panel.getExplorer();
+        String[] logs = {""};
+        PlatformTestUtil.waitWithEventsDispatching("The view must show the log of the language server", () -> {
+            var node = explorer.findNodeForServer(definition);
+            var processNode = node != null ? node.getActiveProcessTreeNode() : null;
+            var view = processNode != null ? panel.getLogsConsoleView(processNode) : null;
+            if (view == null) {
+                return false;
+            }
+            ((ConsoleViewImpl) view).flushDeferredText();
+            logs[0] = ((ConsoleViewImpl) view).getText();
+            return logs[0].contains(text);
+        }, 10);
+        return logs[0];
     }
 
     /**

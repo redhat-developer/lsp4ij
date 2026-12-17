@@ -25,6 +25,7 @@ import com.intellij.ui.AnimatedIcon;
 import com.intellij.ui.PopupHandler;
 import com.intellij.ui.treeStructure.Tree;
 import com.intellij.util.concurrency.AppExecutorUtil;
+import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
 import com.redhat.devtools.lsp4ij.LanguageServerWrapper.LSPTraceMessage;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
@@ -415,6 +416,19 @@ public class LanguageServerExplorer extends SimpleToolWindowPanel implements Dis
     public void showTraces(@NotNull LanguageServerProcessTreeNode processTreeNode,
                            @NotNull List<LSPTraceMessage> traces) {
         panel.showTraces(processTreeNode, traces);
+    }
+
+    /**
+     * Shows the lines of the Log tab of the given language server that wait for the given node of its process, which
+     * the explorer just created or gave to it (#2725).
+     *
+     * @param processTreeNode the process node.
+     * @param languageServer  the language server.
+     */
+    @ApiStatus.Internal
+    public void showPendingLogs(@NotNull LanguageServerProcessTreeNode processTreeNode,
+                                @NotNull LanguageServerWrapper languageServer) {
+        panel.showPendingLogs(processTreeNode, languageServer);
     }
 
     public void showError(LanguageServerProcessTreeNode processTreeNode, Throwable exception) {
