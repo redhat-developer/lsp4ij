@@ -7,6 +7,7 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.ui;
 
+import com.intellij.json.JsonFileType;
 import com.intellij.openapi.application.PathManager;
 import com.intellij.openapi.fileTypes.PlainTextFileType;
 import com.intellij.openapi.util.Disposer;
@@ -18,9 +19,11 @@ import com.intellij.testFramework.LightVirtualFile;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.redhat.devtools.lsp4ij.LSPIJEditorUtils;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
+import com.redhat.devtools.lsp4ij.internal.notebook.NotebookSupport;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateManager;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
+import com.redhat.devtools.lsp4ij.settings.ui.ServerMappingsPanel;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -52,6 +55,7 @@ public class LanguageServerSuggestionEditorNotificationProviderTest extends Base
         try {
             // The dismissed templates are kept for the whole IDE
             LanguageServerSuggestionEditorNotificationProvider.suggestDismissedAgain();
+            NotebookSupport.setCellsProviderForTests(null);
         } catch (Throwable e) {
             addSuppressedException(e);
         } finally {
@@ -141,6 +145,57 @@ public class LanguageServerSuggestionEditorNotificationProviderTest extends Base
     }
 
     /**
+     * In an IDE which opens a Jupyter notebook with its notebook support, as PyCharm does, the banner of the notebook
+     * suggests basedpyright, which maps the notebooks (#2715). The notebook has a file type of the IDE, as Jupyter's,
+     * which JSON stands in for here, and the IDE synchronizes its cells.
+     */
+    public void testTheBannerOfANotebookWhichTheIdeOpensAsANotebookSuggestsBasedpyright() {
+        NotebookSupport.setCellsProviderForTests((project, document) -> null);
+        VirtualFile notebook = notebookOfTheIde();
+
+        var suggestion = new LanguageServerSuggestionEditorNotificationProvider().suggest(getProject(), notebook);
+
+        assertNotNull("the banner of a notebook which the IDE opens as a notebook should suggest a template", suggestion);
+        assertContainsElements(templateIds(suggestion), "basedpyright");
+        assertContainsElements(suggestion.patterns(), "*.ipynb");
+        assertTrue("the language server created from the banner maps the notebooks only", suggestion.notebook());
+    }
+
+    /**
+     * In an IDE without notebook support, a notebook which has a file type of the IDE gets no banner, as any other file
+     * which the IDE supports: LSP4IJ can't synchronize its cells.
+     */
+    public void testNoTemplateIsSuggestedForANotebookInAnIdeWithoutNotebookSupport() {
+        NotebookSupport.setNoCellsProviderForTests();
+
+        assertNull(new LanguageServerSuggestionEditorNotificationProvider().suggest(getProject(), notebookOfTheIde()));
+    }
+
+    /**
+     * A language server created from the banner of a notebook maps the notebooks, and not the Python files of the
+     * template, which the IDE supports itself (#2715).
+     */
+    public void testTheLanguageServerOfANotebooksBannerMapsOnlyTheNotebooks() {
+        var basedpyright = LanguageServerTemplateManager.getInstance().getTemplates().stream()
+                .filter(template -> "basedpyright".equals(template.getId()))
+                .findFirst().orElseThrow();
+        var mappings = ServerMappingsPanel.getMappingsOf(basedpyright);
+        assertTrue("the template maps the Python files too", mappings.stream()
+                .anyMatch(mapping -> mapping.getFileNamePatterns() != null
+                        && mapping.getFileNamePatterns().contains("*.py")));
+
+        var notebookMappings = LanguageServerSuggestionEditorNotificationProvider.getMappingsOfTheNotebook(mappings,
+                notebookOfTheIde(), null);
+
+        assertEquals(1, notebookMappings.size());
+        assertEquals(List.of("*.ipynb"), notebookMappings.get(0).getFileNamePatterns());
+        assertEquals("python", notebookMappings.get(0).getLanguageId());
+        // Copies: the mappings of the template are unchanged
+        assertTrue(mappings.stream().anyMatch(mapping -> mapping.getFileNamePatterns() != null
+                && mapping.getFileNamePatterns().contains("*.py")));
+    }
+
+    /**
      * A user of erlang-ls, whose language server maps the Erlang files, isn't offered ELP or another template for them.
      */
     public void testNoTemplateIsSuggestedForAFileThatALanguageServerFromATemplateMaps() {
@@ -217,6 +272,21 @@ public class LanguageServerSuggestionEditorNotificationProviderTest extends Base
         assertTrue("hello.erl should be plain text or TextMate, not " + file.getLanguage(),
                 LSPIJEditorUtils.isPlainTextFile(file) || LSPIJEditorUtils.isTextMateFile(file));
         return file.getVirtualFile();
+    }
+
+    /**
+     * A Jupyter notebook with a file type of the IDE, as an IDE with notebook support opens it, rather than as text.
+     */
+    private @NotNull VirtualFile notebookOfTheIde() {
+        VirtualFile notebook = new LightVirtualFile("analysis.ipynb", JsonFileType.INSTANCE, """
+                {"cells": [], "metadata": {}, "nbformat": 4, "nbformat_minor": 5}
+                """);
+        PsiFile file = PsiManager.getInstance(getProject()).findFile(notebook);
+        assertNotNull(file);
+        assertFalse("the notebook should have a file type of the IDE, not " + file.getLanguage(),
+                LSPIJEditorUtils.isPlainTextFile(file) || LSPIJEditorUtils.isTextMateFile(file)
+                        || LSPIJEditorUtils.isAbstractFileTypeFile(file));
+        return notebook;
     }
 
     private static void assertTextFile(@NotNull PsiFile file) {

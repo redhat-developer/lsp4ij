@@ -42,9 +42,13 @@ as PhpStorm or RubyMine, the banner above a Python file suggests the template, a
 out of the box.
 
 In PyCharm, and in an IDE with the Python plugin, which notebooks need, the IDE supports Python files itself, and
-basedpyright checks them a second time, with duplicate diagnostics, completion and hover. To keep basedpyright to
-notebooks there, remove the `*.py` and `*.pyi` patterns in the `Mappings` tab. PyCharm can also run basedpyright for
-Python files itself, as an [LSP tool](https://www.jetbrains.com/help/pycharm/lsp-tools.html).
+basedpyright would check them a second time, with duplicate diagnostics, completion and hover. There, the banner above
+a Jupyter notebook suggests the template, and the language server created from it maps only the notebooks, `*.ipynb`
+(since LSP4IJ 0.31.1). PyCharm also checks the Python of notebook cells itself, so the cells get basedpyright's
+diagnostics next to PyCharm's: `Dismiss` hides the suggestion if you don't want them. A language server created with
+`New Language Server` gets all the mappings of the template: remove the `*.py` and `*.pyi` patterns in the `Mappings`
+tab to keep basedpyright to notebooks. PyCharm can also run basedpyright for Python files itself, as an
+[LSP tool](https://www.jetbrains.com/help/pycharm/lsp-tools.html).
 
 ## Python environment
 

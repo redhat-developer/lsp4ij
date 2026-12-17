@@ -12,6 +12,7 @@ package com.redhat.devtools.lsp4ij.ui;
 
 import com.intellij.ide.util.PropertiesComponent;
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.lang.Language;
 import com.intellij.openapi.fileEditor.FileEditor;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.project.ProjectManager;
@@ -30,11 +31,14 @@ import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateManager;
 import com.redhat.devtools.lsp4ij.launching.ui.NewLanguageServerDialog;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
+import com.redhat.devtools.lsp4ij.internal.StringUtils;
+import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NonNls;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.VisibleForTesting;
+import org.jetbrains.jps.model.fileTypes.FileNameMatcherFactory;
 
 import javax.swing.*;
 import java.util.ArrayList;
@@ -126,8 +130,8 @@ public class LanguageServerSuggestionEditorNotificationProvider implements Edito
         }
 
         // Show the LSP4IJ editor notification to suggest installation of matched templates.
-        return fileEditor -> buildPanel(String.join(", ", suggestion.patterns()), suggestion.templates(), fileEditor,
-                project);
+        return fileEditor -> buildPanel(String.join(", ", suggestion.patterns()), suggestion.templates(),
+                suggestion.notebook() ? virtualFile : null, fileEditor, project);
     }
 
     /**
@@ -135,14 +139,18 @@ public class LanguageServerSuggestionEditorNotificationProvider implements Edito
      *
      * @param templates the templates, in the order of the template list.
      * @param patterns  the file name patterns, file types or languages by which they match the file.
+     * @param notebook  true if the file is a Jupyter notebook which the IDE opens with its notebook support: a language
+     *                  server created from the banner then maps only the notebooks (#2715).
      */
-    record Suggestion(@NotNull List<LanguageServerTemplate> templates, @NotNull Set<String> patterns) {
+    record Suggestion(@NotNull List<LanguageServerTemplate> templates, @NotNull Set<String> patterns,
+                      boolean notebook) {
     }
 
     /**
      * Returns the templates which the banner suggests for the given file, and null if it suggests none: for a file that
-     * IntelliJ opens as plain text, with TextMate or with a file type of the user, which is no Jupyter notebook, and that
      * no language server maps, the promotable templates which match it, and which no language server was created from.
+     * The file is one that IntelliJ opens as plain text, with TextMate or with a file type of the user, which is no
+     * Jupyter notebook, or a Jupyter notebook that the IDE opens with its notebook support, as PyCharm does (#2715).
      *
      * @param project     the project.
      * @param virtualFile the file.
@@ -153,13 +161,20 @@ public class LanguageServerSuggestionEditorNotificationProvider implements Edito
         // If the registered file type for the given file is not AbstractFileType, PlainTextFileType, or TextMateFileType,
         // LSP4IJ should assume that the file is already handled in a first-class manner and the user should not be prompted.
         PsiFile file = LSPIJUtils.getPsiFile(virtualFile, project);
-        if (file == null || !(LSPIJEditorUtils.isPlainTextFile(file) || LSPIJEditorUtils.isAbstractFileTypeFile(file) || LSPIJEditorUtils.isTextMateFile(file))) {
+        if (file == null) {
             return null;
         }
-
-        // A Jupyter notebook which the IDE opens as text has no notebook support: a language server created for it would
-        // get the JSON of the notebook as a text document, as basedpyright would as Python
-        if (NotebookSupport.isNotebookFile(virtualFile)) {
+        boolean text = LSPIJEditorUtils.isPlainTextFile(file) || LSPIJEditorUtils.isAbstractFileTypeFile(file)
+                || LSPIJEditorUtils.isTextMateFile(file);
+        boolean notebook = NotebookSupport.isNotebookFile(virtualFile);
+        if (notebook) {
+            // A Jupyter notebook which the IDE opens as text has no notebook support: a language server created for it
+            // would get the JSON of the notebook as a text document, as basedpyright would as Python (#2707). One which
+            // the IDE opens with its notebook support, whose cells LSP4IJ synchronizes, can have one (#2715)
+            if (text || NotebookSupport.getCellsProvider() == null) {
+                return null;
+            }
+        } else if (!text) {
             return null;
         }
 
@@ -184,7 +199,49 @@ public class LanguageServerSuggestionEditorNotificationProvider implements Edito
         }
 
         // No language server templates which match the file, don't show the LSP4IJ editor notification
-        return matchedTemplates.isEmpty() ? null : new Suggestion(matchedTemplates, patterns);
+        return matchedTemplates.isEmpty() ? null : new Suggestion(matchedTemplates, patterns, notebook);
+    }
+
+    /**
+     * Returns the mappings which a language server created from the banner of the given Jupyter notebook gets: those of
+     * the given mappings, a template's, which map the notebook, with only the file name patterns which match it. The IDE
+     * supports the other files of the template itself, as the Python files in an IDE which opens a notebook with its
+     * notebook support, so the language server doesn't map them, as the banner suggests none for them (#2715). The user
+     * can add them in the dialog.
+     *
+     * @param mappings the mappings of the template.
+     * @param notebook the Jupyter notebook.
+     * @param language the language of the notebook, or null if it is unknown.
+     * @return copies of the mappings which map the notebook, in the same order.
+     */
+    @VisibleForTesting
+    static @NotNull List<ServerMappingSettings> getMappingsOfTheNotebook(@NotNull List<ServerMappingSettings> mappings,
+                                                                         @NotNull VirtualFile notebook,
+                                                                         @Nullable Language language) {
+        List<ServerMappingSettings> notebookMappings = new ArrayList<>();
+        for (var mapping : mappings) {
+            var patterns = mapping.getFileNamePatterns();
+            if (patterns != null && !patterns.isEmpty()) {
+                var notebookPatterns = patterns.stream()
+                        // A blank pattern, which createMatcher refuses, maps nothing
+                        .filter(pattern -> !StringUtils.isBlank(pattern)
+                                && FileNameMatcherFactory.getInstance().createMatcher(pattern)
+                                .acceptsCharSequence(notebook.getName()))
+                        .toList();
+                if (!notebookPatterns.isEmpty()) {
+                    var copy = mapping.copy();
+                    copy.setFileNamePatterns(new ArrayList<>(notebookPatterns));
+                    notebookMappings.add(copy);
+                }
+            } else if (mapping.getLanguage() != null) {
+                if (language != null && mapping.getLanguage().equals(language.getID())) {
+                    notebookMappings.add(mapping.copy());
+                }
+            } else if (mapping.getFileType() != null && mapping.getFileType().equals(notebook.getFileType().getName())) {
+                notebookMappings.add(mapping.copy());
+            }
+        }
+        return notebookMappings;
     }
 
     /**
@@ -212,12 +269,15 @@ public class LanguageServerSuggestionEditorNotificationProvider implements Edito
      *
      * @param filePattern      textual description of matched patterns (e.g., file extensions)
      * @param matchedTemplates list of {@link LanguageServerTemplate} matching the current file
+     * @param notebook         the Jupyter notebook, which the IDE opens with its notebook support, that the banner is
+     *                         for, or null for another file
      * @param fileEditor       the file editor
      * @param project          the current project
      * @return an {@link EditorNotificationPanel} to be displayed in the editor
      */
     private EditorNotificationPanel buildPanel(@NotNull String filePattern,
                                                @NotNull List<LanguageServerTemplate> matchedTemplates,
+                                               @Nullable VirtualFile notebook,
                                                @NotNull FileEditor fileEditor,
                                                @NotNull Project project) {
 
@@ -228,7 +288,11 @@ public class LanguageServerSuggestionEditorNotificationProvider implements Edito
         matchedTemplates.forEach(template -> {
             panel.createActionLabel(LanguageServerBundle.message("language.server.suggest.install.template", template.getName()), () -> {
                 NewLanguageServerDialog dialog = new NewLanguageServerDialog(project);
-                dialog.loadFromTemplate(template);
+                if (dialog.tryLoadFromTemplate(template) && notebook != null) {
+                    // The language server of a notebook maps the notebooks only (#2715)
+                    dialog.setMappings(getMappingsOfTheNotebook(dialog.getMappings(), notebook,
+                            LSPIJUtils.getFileLanguage(notebook, project)));
+                }
                 dialog.show();
                 // Refresh notifications to hide it (deferred to avoid race condition)
                 ApplicationManager.getApplication().invokeLater(() -> {
