@@ -1582,13 +1582,14 @@ public class LanguageServerWrapper implements Disposable {
     }
 
     /**
-     * Returns true if the last editor of the file has closed since a connection was asked for, when it had closed the
-     * given number of times. A connection with no number is not checked. A close is counted before its disconnection
-     * takes documentsLock, so a caller that holds the lock and finds no new close connects the file before the close
-     * disconnects it.
+     * Returns true if the last editor of the file in the project of this language server has closed since a connection
+     * was asked for, when it had closed the given number of times. A connection with no number is not checked. A close
+     * is counted before its disconnection takes documentsLock, so a caller that holds the lock and finds no new close
+     * connects the file before the close disconnects it.
      */
-    private static boolean isEditorClosedSince(@NotNull VirtualFile file, @Nullable Integer editorCloses) {
-        return editorCloses != null && ConnectDocumentToLanguageServerSetupParticipant.getEditorCloses(file) != editorCloses;
+    private boolean isEditorClosedSince(@NotNull VirtualFile file, @Nullable Integer editorCloses) {
+        return editorCloses != null
+                && ConnectDocumentToLanguageServerSetupParticipant.getEditorCloses(file, initialProject) != editorCloses;
     }
 
     private void releaseConnection(@NotNull VirtualFile file, @NotNull DocumentConnectionClaim claim) {
@@ -2025,7 +2026,7 @@ public class LanguageServerWrapper implements Disposable {
                     if (entry.getValue().getSynchronizer() == synchronizer) {
                         file = entry.getValue().getFile();
                         // Read under the lock: a close or a move from now on leaves the file to its own disconnection
-                        editorCloses = ConnectDocumentToLanguageServerSetupParticipant.getEditorCloses(file);
+                        editorCloses = ConnectDocumentToLanguageServerSetupParticipant.getEditorCloses(file, initialProject);
                         url = file.getUrl();
                         // The start of the server which has the document: a stop from now on, as by the Pause action
                         // of the LSP console, leaves the file disconnected, as it disconnects the other files

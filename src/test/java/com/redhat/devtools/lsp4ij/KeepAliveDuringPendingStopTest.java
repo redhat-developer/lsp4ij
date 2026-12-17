@@ -656,7 +656,7 @@ public class KeepAliveDuringPendingStopTest extends UsefulTestCase {
                 () -> wrapper.isConnectedTo(wrapper.toUri(file)), 10);
         // A feature of the open file asks for its language server before the restart, as the selection of its editor
         // does, and the connection that it asks for then reaches the language server only once the restart has begun
-        int editorCloses = ConnectDocumentToLanguageServerSetupParticipant.getEditorCloses(file);
+        int editorCloses = ConnectDocumentToLanguageServerSetupParticipant.getEditorCloses(file, fixture.getProject());
         String url = file.getUrl();
 
         var initialize = definition.getServer().holdInitialize();
@@ -705,8 +705,8 @@ public class KeepAliveDuringPendingStopTest extends UsefulTestCase {
         var file = fixture.addFileToProject("closed.kept", "").getVirtualFile();
         // A feature of the file asks for its language server just before the last editor of the file closes, whose
         // disconnection, the last document's, schedules the stop
-        int editorCloses = ConnectDocumentToLanguageServerSetupParticipant.getEditorCloses(file);
-        ConnectDocumentToLanguageServerSetupParticipant.countEditorClose(file);
+        int editorCloses = ConnectDocumentToLanguageServerSetupParticipant.getEditorCloses(file, fixture.getProject());
+        ConnectDocumentToLanguageServerSetupParticipant.countEditorClose(file, fixture.getProject());
         startStopTimer(wrapper);
         Instant stopAt = wrapper.getPendingStopAt();
         assertNotNull(stopAt);
@@ -769,7 +769,7 @@ public class KeepAliveDuringPendingStopTest extends UsefulTestCase {
         var file = fixture.addFileToProject("closing.kept", "").getVirtualFile();
         // A feature of the file asks for its language server, and the connection registers the document only once a
         // pooled thread runs it
-        int editorCloses = ConnectDocumentToLanguageServerSetupParticipant.getEditorCloses(file);
+        int editorCloses = ConnectDocumentToLanguageServerSetupParticipant.getEditorCloses(file, fixture.getProject());
         var queued = new CopyOnWriteArrayList<Runnable>();
         wrapper.setConnectionExecutor(queued::add);
         var connection = wrapper.connect(file, new LanguageServerWrapper.LSPFileConnectionInfo(null, null, null, true),
@@ -783,7 +783,7 @@ public class KeepAliveDuringPendingStopTest extends UsefulTestCase {
         assertFalse(definition.statusChanges.contains(ServerStatus.stopping));
 
         // The last editor of the file closes before the connection registers the document, which it then doesn't
-        ConnectDocumentToLanguageServerSetupParticipant.countEditorClose(file);
+        ConnectDocumentToLanguageServerSetupParticipant.countEditorClose(file, fixture.getProject());
         queued.forEach(Runnable::run);
         assertNull(connection.get(10, TimeUnit.SECONDS));
 
@@ -888,7 +888,7 @@ public class KeepAliveDuringPendingStopTest extends UsefulTestCase {
         var file = fixture.addFileToProject("ending.kept", "").getVirtualFile();
         // A feature of the file asks for its language server, and the connection registers the document only once a
         // pooled thread runs it
-        int editorCloses = ConnectDocumentToLanguageServerSetupParticipant.getEditorCloses(file);
+        int editorCloses = ConnectDocumentToLanguageServerSetupParticipant.getEditorCloses(file, fixture.getProject());
         var queued = new CopyOnWriteArrayList<Runnable>();
         wrapper.setConnectionExecutor(queued::add);
         var connection = wrapper.connect(file, new LanguageServerWrapper.LSPFileConnectionInfo(null, null, null, true),
@@ -898,7 +898,7 @@ public class KeepAliveDuringPendingStopTest extends UsefulTestCase {
         wrapper.maybeShutdown();
         assertTrue("the stop for idleness must be held off for the connection", idleStopAskedWhileHeld(wrapper));
         // The last editor of the file closes before the connection registers the document, which it then doesn't
-        ConnectDocumentToLanguageServerSetupParticipant.countEditorClose(file);
+        ConnectDocumentToLanguageServerSetupParticipant.countEditorClose(file, fixture.getProject());
 
         long ending;
         CompletableFuture<LanguageServer> restarted;

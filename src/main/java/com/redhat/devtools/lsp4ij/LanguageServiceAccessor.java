@@ -746,7 +746,7 @@ public class LanguageServiceAccessor implements Disposable {
         Document document = readAccessAllowed || (!writeAccessAllowed) ? LSPIJUtils.getDocument(psiFile) : null;
         // A close of the file's last editor after this, as when a feature of the editor asks just as it closes,
         // disconnects the file, which the connection made later must not connect again
-        int editorCloses = ConnectDocumentToLanguageServerSetupParticipant.getEditorCloses(file);
+        int editorCloses = ConnectDocumentToLanguageServerSetupParticipant.getEditorCloses(file, project);
 
         // Try to get document, languageId information (used by didOpen) for each matched language server wrapper
         // since here we should be in Read Action allowed

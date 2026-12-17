@@ -8,6 +8,7 @@
 package com.redhat.devtools.lsp4ij;
 
 import com.intellij.openapi.fileEditor.FileEditorManager;
+import com.intellij.openapi.project.ProjectManager;
 import com.intellij.psi.PsiFile;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.redhat.devtools.lsp4ij.fixtures.LSPCodeInsightFixtureTestCase;
@@ -122,8 +123,10 @@ public class DocumentConnectionScopeTest extends LSPCodeInsightFixtureTestCase {
         var wrapper = LanguageServiceAccessor.getInstance(myFixture.getProject()).getLanguageServers(other, null, null)
                 .get(30, TimeUnit.SECONDS).get(0).getServerWrapper();
         var uri = wrapper.toUri(file.getVirtualFile());
-        int editorCloses = ConnectDocumentToLanguageServerSetupParticipant.getEditorCloses(file.getVirtualFile());
-        ConnectDocumentToLanguageServerSetupParticipant.countEditorClose(file.getVirtualFile());
+        var project = myFixture.getProject();
+        var virtualFile = file.getVirtualFile();
+        int editorCloses = ConnectDocumentToLanguageServerSetupParticipant.getEditorCloses(virtualFile, project);
+        ConnectDocumentToLanguageServerSetupParticipant.countEditorClose(virtualFile, project);
         try (var scope = DocumentConnectionScope.forEditor(editorCloses)) {
             assertEmpty(connect(file, scope));
             assertNull("the file closed since its editor asked for the connection", wrapper.getOpenedDocument(uri));
@@ -135,11 +138,15 @@ public class DocumentConnectionScopeTest extends LSPCodeInsightFixtureTestCase {
 
     /**
      * The connection that an editor asks for connects its file as a request's does, when the last editor of the file
-     * hasn't closed since.
+     * hasn't closed in its project since. A close in another project, whose language servers it disconnects the file
+     * from, while this project may still show the file, doesn't count.
      */
-    public void testAnEditorsConnectionConnectsTheFileWhenItHasNotClosedSince() throws Exception {
+    public void testAnEditorsConnectionConnectsTheFileWhenItHasNotClosedInItsProjectSince() throws Exception {
         var file = myFixture.addFileToProject("shown.ts", "const value=1;");
-        int editorCloses = ConnectDocumentToLanguageServerSetupParticipant.getEditorCloses(file.getVirtualFile());
+        int editorCloses = ConnectDocumentToLanguageServerSetupParticipant.getEditorCloses(file.getVirtualFile(),
+                myFixture.getProject());
+        var anotherProject = ProjectManager.getInstance().getDefaultProject();
+        ConnectDocumentToLanguageServerSetupParticipant.countEditorClose(file.getVirtualFile(), anotherProject);
         try (var scope = DocumentConnectionScope.forEditor(editorCloses)) {
             var wrapper = connect(file, scope).get(0).getServerWrapper();
             var uri = wrapper.toUri(file.getVirtualFile());
