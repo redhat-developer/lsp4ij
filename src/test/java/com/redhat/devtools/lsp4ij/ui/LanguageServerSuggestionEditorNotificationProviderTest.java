@@ -8,10 +8,13 @@
 package com.redhat.devtools.lsp4ij.ui;
 
 import com.intellij.openapi.application.PathManager;
+import com.intellij.openapi.fileTypes.PlainTextFileType;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess;
 import com.intellij.psi.PsiFile;
+import com.intellij.psi.PsiManager;
+import com.intellij.testFramework.LightVirtualFile;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.redhat.devtools.lsp4ij.LSPIJEditorUtils;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
@@ -123,15 +126,18 @@ public class LanguageServerSuggestionEditorNotificationProviderTest extends Base
     /**
      * A Jupyter notebook which the IDE opens as text, without notebook support, gets no banner: a language server
      * created for it would get the JSON of the notebook as a text document, as basedpyright would as Python (#2707).
+     * The notebook is plain text by its own file type, since an IDE with a Jupyter file type, as IntelliJ IDEA 2026.1,
+     * opens a notebook of the project as Jupyter, which gets no banner anyway.
      */
     public void testNoTemplateIsSuggestedForAJupyterNotebookWhichTheIdeOpensAsText() {
-        PsiFile file = myFixture.addFileToProject("src/analysis.ipynb", """
+        VirtualFile notebook = new LightVirtualFile("analysis.ipynb", PlainTextFileType.INSTANCE, """
                 {"cells": [], "metadata": {}, "nbformat": 4, "nbformat_minor": 5}
                 """);
+        PsiFile file = PsiManager.getInstance(getProject()).findFile(notebook);
+        assertNotNull(file);
         assertTextFile(file);
 
-        assertNull(new LanguageServerSuggestionEditorNotificationProvider().suggest(getProject(),
-                file.getVirtualFile()));
+        assertNull(new LanguageServerSuggestionEditorNotificationProvider().suggest(getProject(), notebook));
     }
 
     /**
