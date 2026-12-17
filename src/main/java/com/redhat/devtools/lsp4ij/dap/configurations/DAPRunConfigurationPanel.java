@@ -59,14 +59,21 @@ import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
 import javax.swing.SwingConstants;
+import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
+import java.awt.GridBagLayout;
 import java.awt.event.ItemEvent;
+import java.util.Collection;
 import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.stream.Stream;
 
 /**
@@ -87,11 +94,47 @@ import java.util.stream.Stream;
  * which runs with them without a debug adapter, can be converted on request, as the migration converts the others
  * ({@link DAPRunConfigurationMigration#convert}). A debug adapter which that conversion creates is added to the
  * settings only once the run configuration is applied (#2624).
+ * <p>
+ * Its parts ({@link Part}) are in one form, for {@link DAPSettingsEditor}, or each in a form of its own, which a
+ * fragment of {@link DAPFragmentedSettingsEditor} shows (#2557). Either way, the panel resets and applies all of them
+ * at once, in the order which they depend on each other in.
  */
 @ApiStatus.Internal
 public final class DAPRunConfigurationPanel implements Disposable {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(DAPRunConfigurationPanel.class);
+
+    /**
+     * A part of the editor, which the fragmented editor shows as a fragment (#2557), and {@link DAPSettingsEditor} in
+     * one form, in this order.
+     */
+    enum Part {
+        /**
+         * The drop-down of the debug adapters with Edit… and New…, and the hint of the own values which override the
+         * settings of the debug adapter, with its links.
+         */
+        DEBUG_ADAPTER,
+        DEBUG_MODE,
+        WORKING_DIRECTORY,
+        FILE,
+        DEBUG_CONFIGURATION,
+        PARAMETERS,
+        /**
+         * The command which the run starts the debug adapter with, read only, while the run starts it.
+         */
+        COMMAND,
+        TRACE;
+
+        private static @NotNull Part of(@NotNull DebugSessionPanel.Part part) {
+            return switch (part) {
+                case DEBUG_MODE -> DEBUG_MODE;
+                case WORKING_DIRECTORY -> WORKING_DIRECTORY;
+                case FILE -> FILE;
+                case DEBUG_CONFIGURATION -> DEBUG_CONFIGURATION;
+                case PARAMETERS -> PARAMETERS;
+            };
+        }
+    }
 
     /**
      * An entry of the drop-down of the debug adapters: one of the settings, or the one which the run configuration
@@ -149,7 +192,11 @@ public final class DAPRunConfigurationPanel implements Disposable {
     }
 
     private final @NotNull Project project;
+    // The one form of all the parts, or, in the fragmented editor, the part of the debug adapter, which the dialogs of
+    // the panel open over
     private final @NotNull JComponent component;
+    // In the fragmented editor, the form of each part, which a fragment shows (#2557)
+    private final @NotNull Map<Part, JComponent> parts = new EnumMap<>(Part.class);
     private final @NotNull ComboBox<DebugAdapterChoice> debugAdapterCombo = new ComboBox<>();
     private final @NotNull JButton editButton = new JButton(DAPBundle.message("dap.settings.editor.server.edit"));
     private final @NotNull JButton newButton = new JButton(DAPBundle.message("dap.settings.editor.server.new"));
@@ -195,6 +242,8 @@ public final class DAPRunConfigurationPanel implements Disposable {
     private final @NotNull BorderLayoutPanel noCommandHint = new BorderLayoutPanel();
     private final @NotNull HyperlinkLabel enterCommandLink =
             new HyperlinkLabel(DAPBundle.message("dap.settings.editor.server.command.none.edit"));
+    private final @NotNull JBLabel serverTraceLabel =
+            new JBLabel(DAPBundle.message("dap.settings.editor.server.serverTrace.field"));
     private final @NotNull ComboBox<ServerTrace> serverTraceComboBox =
             new ComboBox<>(new DefaultComboBoxModel<>(ServerTrace.values()));
     private final @NotNull Runnable changeListener;
@@ -256,17 +305,34 @@ public final class DAPRunConfigurationPanel implements Disposable {
     private boolean disposed;
 
     /**
-     * Creates the editor of a DAP run configuration.
+     * Creates the editor of a DAP run configuration, in one form.
      *
      * @param project        the project, or the default project for the templates of run configurations.
      * @param changeListener told of a change which the watcher of the run configuration editor doesn't see, as a click
      *                       on a link, so that the dialog knows that the run configuration is modified.
      */
     public DAPRunConfigurationPanel(@NotNull Project project, @NotNull Runnable changeListener) {
+        this(project, changeListener, false);
+    }
+
+    /**
+     * Creates the editor of a DAP run configuration.
+     *
+     * @param project        the project, or the default project for the templates of run configurations.
+     * @param changeListener told of a change which the watcher of the run configuration editor doesn't see, as a click
+     *                       on a link, so that the dialog knows that the run configuration is modified.
+     * @param fragmented     whether each part has a form of its own, which a fragment of the fragmented editor shows
+     *                       ({@link #getPart}), rather than one form for all of them.
+     */
+    DAPRunConfigurationPanel(@NotNull Project project, @NotNull Runnable changeListener, boolean fragmented) {
         this.project = project;
         this.changeListener = changeListener;
         // Its rows keep their heights in a dialog which is narrower than the page (#2618)
-        FormBuilder builder = PreferredHeightGridBagLayout.createFormBuilder();
+        FormBuilder oneForm = fragmented ? null : PreferredHeightGridBagLayout.createFormBuilder();
+        Map<Part, FormBuilder> forms = new EnumMap<>(Part.class);
+        Function<Part, FormBuilder> formOf = part -> forms.computeIfAbsent(part,
+                newPart -> oneForm != null ? oneForm : PreferredHeightGridBagLayout.createFormBuilder());
+        FormBuilder builder = formOf.apply(Part.DEBUG_ADAPTER);
 
         // Debug adapter, with Edit… and New…
         debugAdapterCombo.setRenderer(BuilderKt.textListCellRenderer(this::getText));
@@ -309,7 +375,8 @@ public final class DAPRunConfigurationPanel implements Disposable {
         builder.addComponentToRightColumn(overrideHint);
 
         // Debug Mode, Working directory, File, and the DAP parameters of the debug configuration
-        sessionPanel = new DebugSessionPanel(builder, DebugSessionPanel.Mode.REFER, project);
+        sessionPanel = new DebugSessionPanel(part -> formOf.apply(Part.of(part)), DebugSessionPanel.Mode.REFER,
+                project);
         sessionPanel.setChangeListener(changeListener);
 
         // The command which the run starts the debug adapter with, below what decides whether the run starts it, the
@@ -317,24 +384,31 @@ public final class DAPRunConfigurationPanel implements Disposable {
         commandField.setEditable(false);
         commandField.getEmptyText().setText(DAPBundle.message("dap.settings.editor.server.command.none.emptyText"));
         commandLabel.setLabelFor(commandField);
-        builder.addLabeledComponent(commandLabel, commandRow);
+        var commandForm = formOf.apply(Part.COMMAND);
+        commandForm.addLabeledComponent(commandLabel, commandRow);
         // Without a gap above: the form puts an empty label at their left, whose gap would stay while they are hidden
-        builder.addComponentToRightColumn(expandedCommandLabel, 0);
+        commandForm.addComponentToRightColumn(expandedCommandLabel, 0);
         enterCommandLink.addHyperlinkListener(e -> editDebugAdapter());
         var enterCommandPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
         enterCommandPanel.add(enterCommandLink);
         noCommandHint.addToCenter(
                 DescriptionPanel.create(DAPBundle.message("dap.settings.editor.server.command.none")));
         noCommandHint.addToBottom(enterCommandPanel);
-        builder.addComponentToRightColumn(noCommandHint, 0);
+        commandForm.addComponentToRightColumn(noCommandHint, 0);
         sessionPanel.addStartingDebugAdapterListener(this::updateCommand);
 
         // Trace, for one debug session
-        builder.addLabeledComponent(DAPBundle.message("dap.settings.editor.server.serverTrace.field"),
-                serverTraceComboBox);
+        serverTraceLabel.setLabelFor(serverTraceComboBox);
+        formOf.apply(Part.TRACE).addLabeledComponent(serverTraceLabel, serverTraceComboBox);
 
-        // At the height of its fields, so that the platform's "Before launch" follows them
-        component = JBUI.Panels.simplePanel().addToTop(builder.getPanel());
+        if (oneForm != null) {
+            // At the height of its fields, so that the platform's "Before launch" follows them
+            component = JBUI.Panels.simplePanel().addToTop(oneForm.getPanel());
+        } else {
+            forms.forEach((part, form) -> parts.put(part, new PartPanel(form.getPanel(), () -> hasContent(part))));
+            alignLabels(forms.values());
+            component = parts.get(Part.DEBUG_ADAPTER);
+        }
 
         refreshDebugAdapters();
         DebugAdapterManager.getInstance().addDebugAdapterServerListener(listener);
@@ -344,8 +418,133 @@ public final class DAPRunConfigurationPanel implements Disposable {
                 .invokeLater(this::refreshDebugAdaptersIfShown, ModalityState.any()), this);
     }
 
+    /**
+     * Returns the form of all the parts, or, in the fragmented editor, the part of the debug adapter.
+     *
+     * @return the component.
+     */
     public @NotNull JComponent getComponent() {
         return component;
+    }
+
+    /**
+     * Returns the form of the given part, which a fragment of the fragmented editor shows (#2557).
+     *
+     * @param part the part.
+     * @return the form of the part.
+     */
+    @NotNull JComponent getPart(@NotNull Part part) {
+        return Objects.requireNonNull(parts.get(part), "Only the panel of the fragmented editor has parts");
+    }
+
+    /**
+     * Returns true if the given part has something to show: the command only while the run starts the debug adapter.
+     * The form of a part is shown only then, as the fragment which shows it would otherwise keep its gap.
+     *
+     * @param part the part.
+     * @return true if the part has something to show.
+     */
+    private boolean hasContent(@NotNull Part part) {
+        return part != Part.COMMAND || commandRow.isVisible();
+    }
+
+    /**
+     * Returns the field of the given part which the user edits, which the fragmented editor focuses once the user adds
+     * its fragment.
+     *
+     * @param part the part.
+     * @return the field.
+     */
+    @NotNull JComponent getField(@NotNull Part part) {
+        return switch (part) {
+            case DEBUG_ADAPTER -> debugAdapterCombo;
+            case COMMAND -> commandField;
+            case TRACE -> serverTraceComboBox;
+            case DEBUG_MODE, WORKING_DIRECTORY, FILE, DEBUG_CONFIGURATION, PARAMETERS ->
+                    sessionPanel.getField(toSessionPart(part));
+        };
+    }
+
+    /**
+     * Stores the value of the given part, which a fragment of the fragmented editor shows, in the given run
+     * configuration, as {@link #apply} stores it (#2557). The editor checks a fragment alone too, on a copy of the run
+     * configuration, to tell the user that an option without a value will be hidden. A fragment which the user removed
+     * has no value, as {@link #clearPart} empties its field.
+     *
+     * @param part          the part: the working directory, the file, the DAP parameters or the trace, which the user
+     *                      can remove.
+     * @param configuration the run configuration.
+     */
+    void applyPart(@NotNull Part part, @NotNull DAPRunConfiguration configuration) {
+        switch (part) {
+            case WORKING_DIRECTORY -> setIfEdited(configuration.getWorkingDirectory(),
+                    sessionPanel.getWorkingDirectory(), configuration::setWorkingDirectory);
+            case FILE -> setIfEdited(configuration.getFile(), sessionPanel.getFile(), configuration::setFile);
+            // Of the debug mode of the run configuration, as apply() sets it first
+            case PARAMETERS -> configuration.setDapParameters(sessionPanel.getOwnParameters());
+            case TRACE -> configuration.setServerTrace(getServerTrace());
+            default -> throw new IllegalArgumentException("The " + part + " part is always shown");
+        }
+    }
+
+    /**
+     * Empties the field of the given part, as the user removes its fragment from the fragmented editor: the
+     * working directory and the file, the run configuration's own DAP parameters, as "Reset to the debug configuration"
+     * removes them, or the trace, which is then off.
+     *
+     * @param part the part: the working directory, the file, the DAP parameters or the trace, which the user can
+     *             remove.
+     */
+    void clearPart(@NotNull Part part) {
+        switch (part) {
+            case WORKING_DIRECTORY -> sessionPanel.setWorkingDirectory("");
+            case FILE -> sessionPanel.setFile("");
+            case PARAMETERS -> sessionPanel.setOwnParameters("");
+            case TRACE -> serverTraceComboBox.setSelectedItem(ServerTrace.getDefaultValue());
+            default -> throw new IllegalArgumentException("The " + part + " part is always shown");
+        }
+    }
+
+    private static @NotNull DebugSessionPanel.Part toSessionPart(@NotNull Part part) {
+        return switch (part) {
+            case DEBUG_MODE -> DebugSessionPanel.Part.DEBUG_MODE;
+            case WORKING_DIRECTORY -> DebugSessionPanel.Part.WORKING_DIRECTORY;
+            case FILE -> DebugSessionPanel.Part.FILE;
+            case DEBUG_CONFIGURATION -> DebugSessionPanel.Part.DEBUG_CONFIGURATION;
+            case PARAMETERS -> DebugSessionPanel.Part.PARAMETERS;
+            case DEBUG_ADAPTER, COMMAND, TRACE ->
+                    throw new IllegalArgumentException("The " + part + " part isn't one of the debug session");
+        };
+    }
+
+    /**
+     * Aligns the fields of the forms of the parts, which the fragmented editor shows one below the other, as one form
+     * aligns them: the label of each one as wide as the widest of them, also of a part which isn't shown, so that the
+     * fields don't move as the user adds or removes an option.
+     */
+    private static void alignLabels(@NotNull Collection<FormBuilder> forms) {
+        List<JBLabel> labels = forms.stream()
+                .map(FormBuilder::getPanel)
+                .flatMap(form -> Stream.of(form.getComponents())
+                        .filter(component -> isLabelOfARow(form, component))
+                        .map(JBLabel.class::cast))
+                .toList();
+        labels.stream()
+                .max(Comparator.comparingInt(label -> label.getPreferredSize().width))
+                .ifPresent(widest -> labels.forEach(label -> label.setAnchor(widest)));
+    }
+
+    /**
+     * Returns true if the given component of a form is the label of a row, at the left of its field, and not a label
+     * above a field, or the empty label which the form puts at the left of a component of the right column.
+     */
+    private static boolean isLabelOfARow(@NotNull JPanel form, @NotNull Component component) {
+        if (!(component instanceof JBLabel label) || StringUtils.isBlank(label.getText())
+                || !(form.getLayout() instanceof GridBagLayout layout)) {
+            return false;
+        }
+        var constraints = layout.getConstraints(component);
+        return constraints.gridx == 0 && constraints.gridwidth == 1;
     }
 
     /**
@@ -450,8 +649,7 @@ public final class DAPRunConfigurationPanel implements Disposable {
         // A blank address or port refers to the one of the debug adapter
         configuration.setAttachAddress(sessionPanel.getAttachAddress());
         configuration.setAttachPort(sessionPanel.getAttachPort());
-        configuration.setServerTrace((ServerTrace) Objects.requireNonNullElse(serverTraceComboBox.getSelectedItem(),
-                ServerTrace.getDefaultValue()));
+        configuration.setServerTrace(getServerTrace());
         if (clearOwnFields) {
             configuration.clearOwnDebugAdapterFields();
             if (!convertedInstaller.isEmpty() && convertedServerId.equals(serverId)) {
@@ -469,6 +667,11 @@ public final class DAPRunConfigurationPanel implements Disposable {
                 clearConversion();
             }
         }
+    }
+
+    private @NotNull ServerTrace getServerTrace() {
+        return (ServerTrace) Objects.requireNonNullElse(serverTraceComboBox.getSelectedItem(),
+                ServerTrace.getDefaultValue());
     }
 
     /**
@@ -1074,6 +1277,11 @@ public final class DAPRunConfigurationPanel implements Disposable {
         // projects, which the default project has, nor for one which a conversion created, until the run configuration
         // is applied
         enterCommandLink.setVisible(!project.isDefault() && debugAdapter != getPendingDebugAdapter());
+        var commandPart = parts.get(Part.COMMAND);
+        if (commandPart != null) {
+            // The whole fragment, whose gap would otherwise stay
+            commandPart.setVisible(visible);
+        }
         commandRow.revalidate();
         commandRow.repaint();
     }
@@ -1101,5 +1309,37 @@ public final class DAPRunConfigurationPanel implements Disposable {
         disposed = true;
         clearConversion();
         DebugAdapterManager.getInstance().removeDebugAdapterServerListener(listener);
+    }
+
+    /**
+     * The form of a part, which a fragment of the fragmented editor shows: its minimum height is its preferred height,
+     * as the one form of the parts keeps its rows at their preferred heights ({@link PreferredHeightGridBagLayout}),
+     * since the page of the fragments, narrower than its preferred width in a narrow dialog, lays them out at their
+     * minimum sizes, which would cut the JSON of the DAP parameters, or a hint, off (#2618). It is hidden while its
+     * part has nothing to show, as the command while the run doesn't start the debug adapter.
+     */
+    private static final class PartPanel extends BorderLayoutPanel {
+
+        private final @NotNull BooleanSupplier hasContent;
+
+        private PartPanel(@NotNull JComponent form, @NotNull BooleanSupplier hasContent) {
+            this.hasContent = hasContent;
+            addToCenter(form);
+        }
+
+        @Override
+        public void setVisible(boolean visible) {
+            // Hidden while the part has nothing to show, whatever shows it: the fragmented editor shows the form of a
+            // fragment once the fragment is selected, and, from IntelliJ 2026.3, after each reset and apply, which the
+            // dialog does to see whether the run configuration is modified
+            super.setVisible(visible && hasContent.getAsBoolean());
+        }
+
+        @Override
+        public Dimension getMinimumSize() {
+            Dimension size = super.getMinimumSize();
+            size.height = Math.max(size.height, getPreferredSize().height);
+            return size;
+        }
     }
 }

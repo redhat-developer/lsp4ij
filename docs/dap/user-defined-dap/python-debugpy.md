@@ -70,7 +70,7 @@ If you wish to show DAP request/response traces when you will debug:
 
 ![Show DAP traces](../images/python-debugpy/traces_in_console.png)
 
-you need to select `Trace` with `verbose` in the run configuration.
+you need to add `Trace` with `Modify options` in the run configuration, and select `verbose`.
 
 ![Set verbose traces](../images/python-debugpy/set_traces.png)
 

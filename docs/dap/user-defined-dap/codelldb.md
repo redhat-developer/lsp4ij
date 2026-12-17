@@ -80,7 +80,7 @@ If you wish to show DAP request/response traces when you will debug:
 
 ![Show DAP traces](../images/codelldb/traces_in_console.png)
 
-you need to select `Trace` with `verbose` in the run configuration.
+you need to add `Trace` with `Modify options` in the run configuration, and select `verbose`.
 
 ![Set verbose traces](../images/codelldb/set_traces.png)
 
@@ -109,7 +109,7 @@ Since the run configuration uses the `CodeLLDB` debug adapter, it uses its `Laun
 }
 ```
 
-You also need to `select the executable` in the `File` field:
+You also need to `select the executable` in the `File` field, which `Modify options` adds:
 
 ![DAP run configuration](../images/codelldb/run_configuration.png)
 

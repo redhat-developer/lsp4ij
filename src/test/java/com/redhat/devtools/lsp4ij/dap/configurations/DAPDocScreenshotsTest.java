@@ -21,6 +21,7 @@ import com.intellij.ide.ui.laf.LookAndFeelThemeAdapterKt;
 import com.intellij.ide.ui.laf.UIThemeLookAndFeelInfoImpl;
 import com.intellij.ide.ui.laf.UiThemeProviderListManager;
 import com.intellij.openapi.Disposable;
+import com.intellij.openapi.actionSystem.AnActionHolder;
 import com.intellij.openapi.application.PathManager;
 import com.intellij.openapi.editor.colors.EditorColorsManager;
 import com.intellij.openapi.editor.colors.EditorColorsScheme;
@@ -29,11 +30,13 @@ import com.intellij.openapi.ui.DialogWrapper;
 import com.intellij.openapi.ui.MasterDetailsComponent;
 import com.intellij.openapi.ui.Painter;
 import com.intellij.openapi.ui.Splitter;
+import com.intellij.openapi.ui.popup.ListPopup;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.DummyIcon;
 import com.intellij.openapi.util.IconLoader;
 import com.intellij.openapi.util.JDOMUtil;
 import com.intellij.openapi.util.registry.Registry;
+import com.intellij.openapi.util.text.TextWithMnemonic;
 import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess;
 import com.intellij.openapi.wm.IdeGlassPane;
 import com.intellij.testFramework.PlatformTestUtil;
@@ -41,6 +44,7 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.intellij.ui.EditorTextField;
 import com.intellij.ui.HyperlinkLabel;
 import com.intellij.ui.IconManager;
+import com.intellij.ui.components.DropDownLink;
 import com.intellij.ui.components.JBTabbedPane;
 import com.intellij.ui.icons.CoreIconManager;
 import com.intellij.util.ui.FormBuilder;
@@ -78,8 +82,10 @@ import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JEditorPane;
 import javax.swing.JLabel;
+import javax.swing.JList;
 import javax.swing.JPanel;
 import javax.swing.JRootPane;
+import javax.swing.JScrollBar;
 import javax.swing.JScrollPane;
 import javax.swing.JTextField;
 import javax.swing.LookAndFeel;
@@ -211,6 +217,10 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
         // User guide: a run configuration of VSCode JS Debug, and the settings page of its debug adapter
         shots.add(runConfiguration("DAP_run_configuration.png", "Debug JS", "vscode-js-debug")
                 .with(c -> c.setFile(PROJECT + "/test.js")));
+        // The short form of a run configuration, with the options of Modify options, as the user opens it (#2557)
+        shots.add(runConfiguration("DAP_run_configuration_modify_options.png", "Debug JS", "vscode-js-debug")
+                .with(c -> c.setWorkingDirectory(""))
+                .modifyOptions("File"));
         shots.add(runConfiguration("DAP_run_configuration_new.png", "Unnamed", null)
                 .cropBelow(ui -> ui.labelled("Debug adapter:"))
                 .callout(ui -> ui.button("New…")));
@@ -487,6 +497,8 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
         private @NotNull Consumer<DAPRunConfiguration> setup = c -> {};
         private @Nullable Function<Ui, Rectangle> crop;
         private @Nullable Function<Ui, Rectangle> cropBelow;
+        // The option of Modify options which is selected in its popup, which the screenshot shows open, or null
+        private @Nullable String modifyOptions;
 
         private Shot(@NotNull String path, @NotNull Kind kind, @Nullable String template, @Nullable String name,
                      @Nullable String tab) {
@@ -547,13 +559,34 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
             this.cropBelow = cropBelow;
             return this;
         }
+
+        /**
+         * Shows the popup of Modify options open below its link, with the given option selected, whose hint the popup
+         * shows at its bottom.
+         */
+        Shot modifyOptions(@NotNull String selected) {
+            this.modifyOptions = selected;
+            return this;
+        }
     }
 
     /**
      * What is rendered: the component, laid out, the part of it which the screenshot shows, and the rectangles.
      */
     private record Picture(@NotNull JComponent root, @NotNull Rectangle crop, @NotNull List<Rectangle> callouts,
-                           @NotNull Ui ui) {
+                           @NotNull Ui ui, @Nullable Popup popup) {
+
+        private Picture(@NotNull JComponent root, @NotNull Rectangle crop, @NotNull List<Rectangle> callouts,
+                        @NotNull Ui ui) {
+            this(root, crop, callouts, ui, null);
+        }
+    }
+
+    /**
+     * A popup which the screenshot shows over the component, as its window is: its content, laid out, at the given
+     * bounds in the component.
+     */
+    private record Popup(@NotNull JComponent content, @NotNull Rectangle bounds) {
     }
 
     private @NotNull BufferedImage render(@NotNull Shot shot) throws Exception {
@@ -579,12 +612,15 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
             Picture picture = picture(shot);
             BufferedImage image = paint(picture);
             assertTrue(shot.path() + ": painted", countColors(image) > 8);
-            if (shot.kind == Kind.RUN_CONFIGURATION) {
-                JsonTextField json = picture.ui().find(JsonTextField.class, Ui::isShown);
-                EditorTextField editor = new Ui(json).find(EditorTextField.class, field -> true);
+            // The DAP parameters, which the editor of a run configuration shows only while it has its own (#2557)
+            var json = shot.kind == Kind.RUN_CONFIGURATION
+                    ? picture.ui().findShown(JsonTextField.class)
+                    : Optional.<JsonTextField>empty();
+            if (json.isPresent()) {
+                EditorTextField editor = new Ui(json.get()).find(EditorTextField.class, field -> true);
                 // Without a peer, an editor text field has no editor, and paints nothing
                 assertNotNull(shot.path() + ": the DAP parameters have an editor", editor.getEditor());
-                assertFalse(shot.path() + ": the DAP parameters have a text", json.getText().isBlank());
+                assertFalse(shot.path() + ": the DAP parameters have a text", json.get().getText().isBlank());
             }
         } finally {
             cleanUp();
@@ -635,9 +671,8 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
         cleanups.push(configurable::disposeUIResources);
         JPanel root = show(component, RUN_CONFIGURATION_WIDTH, -1);
         Ui ui = new Ui(root);
-        // Without "Before launch", as the screenshots of the documentation
-        Rectangle trace = ui.labelled("Trace:");
-        Rectangle crop = new Rectangle(0, 0, root.getWidth(), trace.y + trace.height + MARGIN);
+        // Down to the last option which the editor shows, without the empty page below it
+        Rectangle crop = new Rectangle(0, 0, root.getWidth(), ui.formBottom() + MARGIN);
         if (shot.crop != null) {
             Rectangle part = shot.crop.apply(ui);
             // With room for the rectangles around what it shows
@@ -647,7 +682,53 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
             Rectangle part = shot.cropBelow.apply(ui);
             crop.height = part.y + part.height + MARGIN;
         }
-        return new Picture(root, crop, shot.callouts.stream().map(callout -> callout.apply(ui)).toList(), ui);
+        Popup popup = null;
+        if (shot.modifyOptions != null) {
+            popup = showModifyOptions(ui, shot.modifyOptions);
+            // With the popup, which may reach below the editor, as its window does
+            Rectangle bounds = new Rectangle(popup.bounds());
+            bounds.grow(MARGIN, MARGIN);
+            crop = crop.union(bounds);
+        }
+        return new Picture(root, crop, shot.callouts.stream().map(callout -> callout.apply(ui)).toList(), ui, popup);
+    }
+
+    /**
+     * Opens the popup of Modify options of the editor of a run configuration, as a click on its link does, with the
+     * given option selected, and lays it out below the link, as the popup shows, rather than in a window of its own,
+     * which a test can't show.
+     */
+    private @NotNull Popup showModifyOptions(@NotNull Ui ui, @NotNull String selected) {
+        DropDownLink<?> link = ui.find(DropDownLink.class, Ui::isShown);
+        assertEquals("Modify options", TextWithMnemonic.parse(link.getText()).getText());
+        ListPopup popup = DAPFragmentedEditorFixture.createModifyOptionsPopup(ui.root());
+        cleanups.push(() -> Disposer.dispose(popup));
+        JComponent content = popup.getContent();
+        JList<?> list = UIUtil.findComponentOfType(content, JList.class);
+        assertNotNull("The popup of Modify options has a list", list);
+        int index = IntStream.range(0, list.getModel().getSize())
+                .filter(i -> list.getModel().getElementAt(i) instanceof AnActionHolder holder
+                        && selected.equals(holder.getAction().getTemplateText()))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError(selected + " is in Modify options"));
+        // Which shows the hint of the option at the bottom of the popup
+        list.setSelectedIndex(index);
+        // In a parent with a peer, as its window, so that it is laid out and painted as it shows
+        JPanel window = new JPanel(new BorderLayout());
+        window.add(content, BorderLayout.CENTER);
+        window.addNotify();
+        cleanups.push(window::removeNotify);
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        window.setSize(content.getPreferredSize());
+        layOut(window);
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        layOut(window);
+        // Below the link, as the link shows it, and left of the edge of the editor, as the IDE keeps it on the screen
+        Rectangle linkBounds = ui.bounds(link);
+        Rectangle bounds = new Rectangle(linkBounds.x, linkBounds.y + linkBounds.height + JBUI.scale(4),
+                window.getWidth(), window.getHeight());
+        bounds.x = Math.max(MARGIN, Math.min(bounds.x, ui.root().getWidth() - MARGIN - bounds.width));
+        return new Popup(window, bounds);
     }
 
     /**
@@ -896,6 +977,16 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
             g.setColor(UIManager.getColor("Panel.background"));
             g.fillRect(crop.x, crop.y, crop.width, crop.height);
             picture.root().printAll(g);
+            Popup popup = picture.popup();
+            if (popup != null) {
+                Graphics2D popupGraphics = (Graphics2D) g.create(popup.bounds().x, popup.bounds().y,
+                        popup.bounds().width, popup.bounds().height);
+                try {
+                    popup.content().printAll(popupGraphics);
+                } finally {
+                    popupGraphics.dispose();
+                }
+            }
             g.setColor(CALLOUT_COLOR);
             g.setStroke(new BasicStroke(CALLOUT_WIDTH));
             for (Rectangle callout : picture.callouts()) {
@@ -1032,6 +1123,17 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
      * Finds the components of a page, and their bounds in it.
      */
     private record Ui(@NotNull JComponent root) {
+
+        /**
+         * Returns the component of the given type which is shown, if there is one.
+         */
+        <T extends Component> @NotNull Optional<T> findShown(@NotNull Class<T> type) {
+            return descendants(root)
+                    .filter(type::isInstance)
+                    .map(type::cast)
+                    .filter(Ui::isShown)
+                    .findFirst();
+        }
 
         <T extends Component> @NotNull T find(@NotNull Class<T> type, @NotNull Predicate<T> filter) {
             return descendants(root)
@@ -1173,6 +1275,22 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
         int contentBottom(@NotNull JComponent component) {
             return descendants(component)
                     .filter(c -> c instanceof Container container && container.getComponentCount() == 0)
+                    .filter(Ui::isShown)
+                    .filter(c -> c.getHeight() > 0)
+                    .map(this::bounds)
+                    .mapToInt(bounds -> bounds.y + bounds.height)
+                    .max()
+                    .orElseThrow();
+        }
+
+        /**
+         * Returns the bottom of the lowest field, label or link which the page shows: not of an empty panel, as the one
+         * which takes the height of the page below the options of a fragmented editor (#2557), nor of a scroll bar.
+         */
+        int formBottom() {
+            return descendants(root)
+                    .filter(c -> c instanceof Container container && container.getComponentCount() == 0)
+                    .filter(c -> !(c instanceof JPanel) && !(c instanceof JScrollBar))
                     .filter(Ui::isShown)
                     .filter(c -> c.getHeight() > 0)
                     .map(this::bounds)

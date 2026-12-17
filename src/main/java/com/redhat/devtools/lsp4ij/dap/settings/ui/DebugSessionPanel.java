@@ -67,6 +67,7 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Function;
 
 import static com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptorFactory.DEFAULT_LAUNCH_CONFIGURATIONS;
 
@@ -106,6 +107,28 @@ public final class DebugSessionPanel {
          * it had in that debug mode.
          */
         REFER
+    }
+
+    /**
+     * A part of the form, which the fragmented editor of a run configuration shows as a fragment of its own (#2557),
+     * and which the other forms show one below the other.
+     */
+    public enum Part {
+        /**
+         * Launch or Attach, with the fields which only an attach has.
+         */
+        DEBUG_MODE,
+        WORKING_DIRECTORY,
+        FILE,
+        /**
+         * The drop-down of the predefined debug configurations of the debug mode, or the hint which says why there are
+         * none.
+         */
+        DEBUG_CONFIGURATION,
+        /**
+         * The DAP parameters, with, in a run configuration, the line which says where they come from.
+         */
+        PARAMETERS
     }
 
     /**
@@ -228,6 +251,20 @@ public final class DebugSessionPanel {
     private final @NotNull List<Runnable> startingDebugAdapterListeners = new ArrayList<>();
 
     public DebugSessionPanel(@NotNull FormBuilder builder, @NotNull Mode mode, @NotNull Project project) {
+        this(part -> builder, mode, project);
+    }
+
+    /**
+     * Creates the form of the settings of a debug session, each part in the form which the given function gives it,
+     * in the order of the mode: one form for all of them, or a form for each, as the fragmented editor of a run
+     * configuration has (#2557).
+     *
+     * @param builders the form of each part.
+     * @param mode     where the panel is.
+     * @param project  the project.
+     */
+    public DebugSessionPanel(@NotNull Function<Part, FormBuilder> builders, @NotNull Mode mode,
+                             @NotNull Project project) {
         this.project = project;
         this.mode = mode;
         // In a run configuration, as high as their JSON, up to so many lines, beyond which they scroll (#2618)
@@ -298,18 +335,22 @@ public final class DebugSessionPanel {
         // port: these fields apply only then
         attachStartServerCheckBox.addItemListener(e -> updateAttachFields());
 
-        String workingDirectoryLabel = DAPBundle.message("dap.settings.editor.configuration.cwd.field");
-        String fileLabel = DAPBundle.message("dap.settings.editor.configuration.file.field");
+        // Labels which the fragmented editor of a run configuration can align with those of its other fragments
+        // (#2557), as their own forms don't
+        var workingDirectoryLabel = new JBLabel(DAPBundle.message("dap.settings.editor.configuration.cwd.field"));
+        workingDirectoryLabel.setLabelFor(workingDirectoryField);
+        var fileLabel = new JBLabel(DAPBundle.message("dap.settings.editor.configuration.file.field"));
+        fileLabel.setLabelFor(fileField);
         if (mode == Mode.REFER) {
             // The debug mode first, as it decides what the run sends: the page of a run configuration is about one
             // debug session
-            addDebugMode(builder);
-            builder.addLabeledComponent(workingDirectoryLabel, workingDirectoryField);
-            builder.addLabeledComponent(fileLabel, fileField);
+            addDebugMode(builders.apply(Part.DEBUG_MODE));
+            builders.apply(Part.WORKING_DIRECTORY).addLabeledComponent(workingDirectoryLabel, workingDirectoryField);
+            builders.apply(Part.FILE).addLabeledComponent(fileLabel, fileField);
         } else {
-            builder.addLabeledComponent(workingDirectoryLabel, workingDirectoryField);
-            builder.addLabeledComponent(fileLabel, fileField);
-            addDebugMode(builder);
+            builders.apply(Part.WORKING_DIRECTORY).addLabeledComponent(workingDirectoryLabel, workingDirectoryField);
+            builders.apply(Part.FILE).addLabeledComponent(fileLabel, fileField);
+            addDebugMode(builders.apply(Part.DEBUG_MODE));
         }
 
         // The drop-down of the predefined configurations of the debug adapter for the debug mode, with its label above
@@ -323,18 +364,19 @@ public final class DebugSessionPanel {
                 : "dap.settings.editor.configuration.debugConfiguration.tooltip.settings");
         comboLabel.setToolTipText(comboTooltip);
         combo.setToolTipText(comboTooltip);
-        builder.addLabeledComponent(comboLabel, combo, true);
+        var configurationForm = builders.apply(Part.DEBUG_CONFIGURATION);
+        configurationForm.addLabeledComponent(comboLabel, combo, true);
         for (var hintMode : DebugMode.values()) {
             var hint = DescriptionPanel.create(
                     DAPBundle.message(getNoneHintKey(hintMode), PREDEFINED_CONFIGURATIONS_URL));
             noneHints.put(hintMode, hint);
-            builder.addComponent(hint);
+            configurationForm.addComponent(hint);
         }
         noDebugAdapterHint = mode == Mode.REFER
                 ? DescriptionPanel.create(DAPBundle.message("dap.settings.editor.configuration.none.noDebugAdapter"))
                 : null;
         if (noDebugAdapterHint != null) {
-            builder.addComponent(noDebugAdapterHint);
+            configurationForm.addComponent(noDebugAdapterHint);
         }
         // The configurations of a debug adapter replace the model of the drop-down
         combo.addPropertyChangeListener("model", e -> updateConfigurationChoice());
@@ -357,16 +399,17 @@ public final class DebugSessionPanel {
 
         var parametersLabel = new JBLabel(DAPBundle.message("dap.settings.editor.configuration.parameters.field"));
         parametersLabel.setLabelFor(parameters);
-        builder.addComponent(parametersLabel);
+        var parametersForm = builders.apply(Part.PARAMETERS);
+        parametersForm.addComponent(parametersLabel);
         if (mode == Mode.REFER) {
             // At the height of its text, so that what follows it stays next to it
-            builder.addComponent(parameters, 0);
+            parametersForm.addComponent(parameters, 0);
             referred = createParametersSource("dap.settings.editor.configuration.parameters.referred",
                     "dap.settings.editor.configuration.parameters.edit", this::editParameters);
             ownCopy = createParametersSource("dap.settings.editor.configuration.parameters.own",
                     "dap.settings.editor.configuration.parameters.reset", this::resetParameters);
-            builder.addComponent(referred);
-            builder.addComponent(ownCopy);
+            parametersForm.addComponent(referred);
+            parametersForm.addComponent(ownCopy);
             // The watcher of the run configuration editor doesn't see the edits of the JSON of an own copy
             parameters.addDocumentListener(new DocumentListener() {
                 @Override
@@ -379,7 +422,7 @@ public final class DebugSessionPanel {
         } else {
             // The JSON editor of the DAP parameters takes the rest of the Configuration tab of a debug adapter, and
             // scrolls itself, rather than being as high as its text and cut off at the bottom of the tab (#2561)
-            builder.addComponentFillVertically(parameters, 0);
+            parametersForm.addComponentFillVertically(parameters, 0);
             referred = null;
             ownCopy = null;
         }
@@ -793,6 +836,24 @@ public final class DebugSessionPanel {
     public void switchToDebugMode(@NotNull DebugMode debugMode) {
         requireMode(Mode.REFER);
         switchDebugMode(debugMode);
+    }
+
+    /**
+     * Returns the field of the given part which the user edits, which the fragmented editor of a run configuration
+     * focuses once the user adds the fragment of the part (#2557).
+     *
+     * @param part the part.
+     * @return the field.
+     */
+    public @NotNull JComponent getField(@NotNull Part part) {
+        return switch (part) {
+            case DEBUG_MODE -> debugMode == DebugMode.ATTACH ? attachRadioButton : launchRadioButton;
+            case WORKING_DIRECTORY -> workingDirectoryField.getTextField();
+            case FILE -> fileField.getTextField();
+            case DEBUG_CONFIGURATION -> combo;
+            // The editor in it, which the focus goes to, rather than the panel around it
+            case PARAMETERS -> parameters.getComponent();
+        };
     }
 
     /**

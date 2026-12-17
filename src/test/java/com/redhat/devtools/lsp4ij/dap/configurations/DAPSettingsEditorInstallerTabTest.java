@@ -58,8 +58,7 @@ public class DAPSettingsEditorInstallerTabTest extends BasePlatformTestCase {
     }
 
     public void testTheRunConfigurationEditorHasNoInstallerTab() {
-        var editor = new DAPSettingsEditor(getProject());
-        Disposer.register(getTestRootDisposable(), editor);
+        var editor = new DAPFragmentedEditorFixture(getProject(), getTestRootDisposable());
         editor.resetFrom(create());
 
         assertDoesntContain(tabTitles(editor.getComponent()), installerTab());
@@ -77,8 +76,7 @@ public class DAPSettingsEditorInstallerTabTest extends BasePlatformTestCase {
     }
 
     public void testSavingTheRunConfigurationDoesNotCopyTheInstallerOfItsDebugAdapter() throws Exception {
-        var editor = new DAPSettingsEditor(getProject());
-        Disposer.register(getTestRootDisposable(), editor);
+        var editor = new DAPFragmentedEditorFixture(getProject(), getTestRootDisposable());
         var configuration = create();
         configuration.setServerId(SERVER_ID);
 
@@ -90,8 +88,7 @@ public class DAPSettingsEditorInstallerTabTest extends BasePlatformTestCase {
 
     public void testAnInstallerWhichTheRunConfigurationHasItselfIsKept() throws Exception {
         // As a run configuration of an older LSP4IJ has one, which a later change removes with its other own values
-        var editor = new DAPSettingsEditor(getProject());
-        Disposer.register(getTestRootDisposable(), editor);
+        var editor = new DAPFragmentedEditorFixture(getProject(), getTestRootDisposable());
         var configuration = create();
         configuration.setServerId(SERVER_ID);
         configuration.getOptions().setOwnInstallerConfiguration("{\"name\": \"Own installer\"}");

@@ -470,7 +470,31 @@ For a launch, extend `DAPRunConfigurationBase<T>` with options that extend `DAPR
   or `EnvironmentVariablesDataConfigurable` where they fit: a descriptor that reads its options through these
   interfaces, as `TypeScriptDebugAdapterDescriptor` does, works with the generic configuration and with yours.
 * `getConfigurationEditor()` returns your `SettingsEditor`. By default it returns the factory's
-  `getConfigurationEditor(Project)`, which is the generic editor.
+  `getConfigurationEditor(Project)`, which is `DAPSettingsEditor` unless the factory overrides it (see
+  [The editor of a run configuration](#the-editor-of-a-run-configuration)).
+
+## The editor of a run configuration
+
+Since LSP4IJ 0.31.1, the editor of a generic DAP Run/Debug configuration (`DAPRunConfiguration`) is the platform's
+fragmented editor, `DAPFragmentedSettingsEditor`, as the Application and Gradle run configurations have: a short form
+with the debug adapter, the debug mode, the debug configuration and the command, and the working directory, the file,
+the DAP parameters and the trace under `Modify options` (see the
+[user guide](./UserGuide.md#dap-configuration-type)). It stores a configuration as `DAPSettingsEditor` stores it.
+
+`DAPRunConfiguration.getConfigurationEditor()` chooses the editor from the factory of the configuration's DAP server:
+
+* A factory which doesn't override `DebugAdapterDescriptorFactory.getConfigurationEditor(Project)`, and a
+  configuration without a DAP server, get the fragmented editor. The configuration finds out from the class which
+  declares that method, the factory's own class or one between it and `DebugAdapterDescriptorFactory`.
+* A factory which overrides it keeps the editor which it returns, its own `SettingsEditor`, or `DAPSettingsEditor`.
+  The method keeps its signature, and its default still returns `DAPSettingsEditor`, for a configuration of your own
+  which extends `DAPRunConfigurationBase`: its `getConfigurationEditor()` still returns the factory's.
+
+`DAPSettingsEditor` is deprecated since 0.31.1: it keeps its class and its constructor, and edits the configuration
+on one page, as before. A factory which overrides `getConfigurationEditor(Project)` only to return it gets the
+fragmented editor once it no longer overrides it. The fragmented editor needs the configuration, which
+`getConfigurationEditor(Project)` doesn't get, so the factory can't return it; it is internal
+(`@ApiStatus.Internal`).
 
 ## The generic DAP Run/Debug configuration
 
@@ -557,7 +581,8 @@ configurations, as a preset of its own, or a subclass of `DAPRunConfiguration`:
 * `copyTo` copies the values as they are stored: the copy refers to the same DAP server and the same debug
   configurations, and has the same own values, and no others.
 * `DAPSettingsEditor`, which `DebugAdapterDescriptorFactory.getConfigurationEditor` returns, keeps its class and its
-  constructor. It edits the configuration on one page, and writes only what the configuration stores, never what the
+  constructor, and is deprecated since 0.31.1 (see
+  [The editor of a run configuration](#the-editor-of-a-run-configuration)). It edits the configuration on one page, and writes only what the configuration stores, never what the
   deprecated getters take from the DAP server, so it keeps the values which a preset sets. The constructor of
   `DebugAdapterServerPanel` which takes `showFactoryCombo` is deprecated since 0.31.0, and ignores it, and so is its
   `updateSelectedTab(String)`, which does nothing: the editor of a run configuration no longer uses this panel, which
@@ -766,7 +791,9 @@ Most screenshots of the DAP guides which show the editor of a run configuration,
 `Debug Adapter Protocol` settings, are made by a test, `DAPDocScreenshotsTest`, with the debug adapters of LSP4IJ's
 templates, so that they can be made again whenever the UI changes. These are the ones which its `shots()` lists:
 
-- in `docs/dap/images`: `DAP_run_configuration.png`, `DAP_run_configuration_new.png`,
+- in `docs/dap/images`: `DAP_run_configuration.png`, `DAP_run_configuration_modify_options.png` (the popup of
+  `Modify options`, which the test lays out below its link, as a test can't show the window of a popup),
+  `DAP_run_configuration_new.png`,
   `DAP_run_configuration_own_parameters.png`, `DAP_run_configuration_own_values.png`,
   `DAP_run_configuration_own_values_differences.png` (what `Show differences` shows in the diff viewer, without the
   curves between the changes of both sides, which a test can't paint), `DAP_settings.png` (the

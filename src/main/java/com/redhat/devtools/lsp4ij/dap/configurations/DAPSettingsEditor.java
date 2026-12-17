@@ -13,6 +13,7 @@ package com.redhat.devtools.lsp4ij.dap.configurations;
 import com.intellij.openapi.options.SettingsEditor;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Disposer;
+import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptorFactory;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.VisibleForTesting;
 
@@ -21,7 +22,13 @@ import javax.swing.*;
 /**
  * Debug Adapter Protocol (DAP) settings editor: the editor of a DAP run configuration, on one page, which refers to a
  * debug adapter of the settings (see {@link DAPRunConfigurationPanel}).
+ *
+ * @deprecated since 0.31.1, a {@link DAPRunConfiguration} has the platform's fragmented editor, as the Application and
+ * Gradle run configurations have, which {@link DAPRunConfiguration#getConfigurationEditor()} gives (#2557). A plugin
+ * whose {@link DebugAdapterDescriptorFactory#getConfigurationEditor} returns this editor keeps it, and gets the
+ * fragmented editor once it no longer overrides that method.
  */
+@Deprecated(since = "0.31.1")
 public class DAPSettingsEditor extends SettingsEditor<DAPRunConfiguration> {
 
     private final @NotNull Project project;

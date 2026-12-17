@@ -15,7 +15,6 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.intellij.execution.RunManager;
 import com.intellij.openapi.fileTypes.FileTypeManager;
-import com.intellij.openapi.util.Disposer;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.intellij.util.ui.FormBuilder;
 import com.redhat.devtools.lsp4ij.dap.settings.ui.DebugAdapterServerPanel;
@@ -50,8 +49,7 @@ public class DAPSettingsEditorMappingsTest extends BasePlatformTestCase {
     }
 
     public void testReopeningAndSavingKeepsTheMappings() throws Exception {
-        var editor = new DAPSettingsEditor(getProject());
-        Disposer.register(getTestRootDisposable(), editor);
+        var editor = new DAPFragmentedEditorFixture(getProject(), getTestRootDisposable());
         var configuration = create();
         configuration.setServerMappings(new ArrayList<>(allKindsOfMappings()));
 

@@ -29,6 +29,7 @@ import com.redhat.devtools.lsp4ij.dap.configurations.options.FileOptionConfigura
 import com.redhat.devtools.lsp4ij.dap.configurations.options.WorkingDirectoryConfigurable;
 import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
+import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptorFactory;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.settings.ServerTrace;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
@@ -600,13 +601,39 @@ public class DAPRunConfiguration extends DAPRunConfigurationBase<DAPRunConfigura
         getOptions().setOwnInstallerConfiguration(installerConfiguration);
     }
 
+    /**
+     * Returns the editor of this run configuration: the platform's fragmented editor (#2557), unless the factory of its
+     * debug adapter gives an editor of its own, by overriding
+     * {@link DebugAdapterDescriptorFactory#getConfigurationEditor(Project)}, which may be {@link DAPSettingsEditor}
+     * itself. The run configuration decides, as the fragmented editor needs it, which that method doesn't get.
+     *
+     * @return the editor of this run configuration.
+     */
     @NotNull
     @Override
     public SettingsEditor<? extends RunConfiguration> getConfigurationEditor() {
         var serverFactory = getServerFactory();
-        return serverFactory != null ?
+        return serverFactory != null && hasEditorOfItsOwn(serverFactory) ?
                 serverFactory.getConfigurationEditor(getProject()) :
-                new DAPSettingsEditor(getProject());
+                new DAPFragmentedSettingsEditor(this);
+    }
+
+    /**
+     * Returns true if the given factory gives an editor of its own: its class, or one between it and
+     * {@link DebugAdapterDescriptorFactory}, overrides {@link DebugAdapterDescriptorFactory#getConfigurationEditor},
+     * whose default gives {@link DAPSettingsEditor}, which the fragmented editor replaces (#2557).
+     *
+     * @param factory the factory of the debug adapter.
+     * @return true if the factory gives an editor of its own.
+     */
+    static boolean hasEditorOfItsOwn(@NotNull DebugAdapterDescriptorFactory factory) {
+        try {
+            return factory.getClass().getMethod("getConfigurationEditor", Project.class).getDeclaringClass()
+                    != DebugAdapterDescriptorFactory.class;
+        } catch (NoSuchMethodException e) {
+            // DebugAdapterDescriptorFactory declares it, public, so that every factory has it
+            throw new IllegalStateException(e);
+        }
     }
 
     @Override
