@@ -37,7 +37,8 @@ import java.util.stream.Stream;
  *     <li>{@code error}: answers {@code initialize} with an error, and else as {@code answer}.</li>
  *     <li>{@code silent}: answers nothing.</li>
  *     <li>{@code exit}: ends at once, with the exit code 1.</li>
- *     <li>{@code stay}: answers {@code initialize}, and nothing else, and doesn't end.</li>
+ *     <li>{@code stay}: answers {@code initialize} and {@code shutdown}, and nothing else, and doesn't end, not even on
+ *     {@code exit}.</li>
  *     <li>{@code echo}: sends back what it gets, as {@code cat} does.</li>
  * </ul>
  * With {@code listen}, it listens on the port, 0 for a free one, on the loopback address, instead of using its standard
@@ -117,7 +118,8 @@ public final class InitializeTestServer {
         for (String message = read(in); message != null; message = read(in)) {
             String name = find(lsp ? LSP_METHOD : DAP_COMMAND, message);
             record(record, name);
-            if (behavior.equals("silent") || (behavior.equals("stay") && !"initialize".equals(name))) {
+            if (behavior.equals("silent")
+                    || (behavior.equals("stay") && !"initialize".equals(name) && !"shutdown".equals(name))) {
                 continue;
             }
             if (lsp) {

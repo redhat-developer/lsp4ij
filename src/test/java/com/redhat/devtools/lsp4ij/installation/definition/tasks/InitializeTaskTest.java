@@ -60,6 +60,9 @@ public class InitializeTaskTest {
     // For the servers which end once asked to: as long as a slow machine takes to answer the end and to end, instead of
     // the 2 s each for a user, after which the task destroys a server, which may not have read all it was sent then
     private static final Duration END_TIMEOUT = Duration.ofSeconds(30);
+    // For the server which answers shutdown but doesn't end, whose test waits for all of it: as long as a slow machine
+    // takes to read exit
+    private static final Duration STAY_END_TIMEOUT = Duration.ofSeconds(10);
 
     private Path record;
 
@@ -148,9 +151,15 @@ public class InitializeTaskTest {
     @Test
     public void testALanguageServerWhichDoesNotEndOnceAskedToIsDestroyed() throws Exception {
         var context = context(languageServer(command("lsp", "stay")));
+        var task = task(ANSWER_TIMEOUT);
+        // The server answers shutdown, so the task sends exit at once, and then waits for all of the time, since the
+        // server doesn't end: long enough for a slow machine to read exit, which the 2 s of a user weren't on Windows
+        task.setEndTimeout(STAY_END_TIMEOUT);
 
-        assertTrue(check(ANSWER_TIMEOUT, context), "the language server answers initialize: " + context.printed);
+        assertTrue(task.run(context), "the language server answers initialize: " + context.printed);
         assertEquals(List.of("initialize", "shutdown", "exit"), received());
+        assertTrue(context.printed.contains("The server didn't end once asked to: its process is destroyed."),
+                context.printed.toString());
         assertGone();
     }
 
