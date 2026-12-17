@@ -350,6 +350,26 @@ public class NewLanguageServerDialog extends DialogWrapper {
         tryLoadFromTemplate(template);
     }
 
+    /**
+     * Returns the mappings which the dialog shows, as the language server would get them.
+     *
+     * @return the mappings, languages first.
+     */
+    @ApiStatus.Internal
+    public @NotNull List<ServerMappingSettings> getMappings() {
+        return languageServerPanel.getMappingsPanel().getAllMappings();
+    }
+
+    /**
+     * Replaces the mappings which the dialog shows, as those which a template gave.
+     *
+     * @param mappings the mappings.
+     */
+    @ApiStatus.Internal
+    public void setMappings(@NotNull List<ServerMappingSettings> mappings) {
+        languageServerPanel.getMappingsPanel().setMappings(mappings);
+    }
+
     @ApiStatus.Internal
     public boolean tryLoadFromTemplate(@NotNull LanguageServerTemplate template) {
         // A template which needs a newer LSP4IJ, which would misread it, isn't loaded (#2090)

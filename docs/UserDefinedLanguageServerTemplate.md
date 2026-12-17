@@ -186,8 +186,14 @@ This language server talks LSP over its standard input and output only, so the t
 A `fileType` with both a `name` and `patterns` gives two mappings, one for the file type and one for the patterns,
 with the same `languageId`. The banner shows only in a file which IntelliJ opens as plain text, with TextMate, or with a
 file type of your own from the `File Types` settings, and which no language server maps: one of yours, from a template
-or not, or one of a plugin, also while it is disabled. It never shows in a Jupyter notebook (`.ipynb`), which an IDE
-without notebook support opens as text: a language server would get the JSON of the notebook as a text document.
+or not, or one of a plugin, also while it is disabled. A Jupyter notebook (`.ipynb`) is the exception, both ways:
+
+* the banner never shows in a notebook which an IDE without notebook support opens as text: a language server would get
+  the JSON of the notebook as a text document;
+* it does show in a notebook which the IDE opens with its notebook support, as PyCharm does, whose cells LSP4IJ
+  synchronizes, and suggests the templates which map `*.ipynb`. A language server created from that banner maps only
+  the notebooks: the template's other mappings, as the Python files of basedpyright, which the IDE supports itself,
+  are left out, and can be added in the `Mappings` tab. Since LSP4IJ 0.31.1.
 
 `Dismiss` in the banner hides the templates which it suggests, and only them: the banner of a file of another language
 still suggests its templates. *Settings | Languages & Frameworks | Language Servers (LSP4IJ)*, tab *Configuration*, lists
