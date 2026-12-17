@@ -62,6 +62,11 @@ public class ServerAddedWithOpenFilesTest extends UsefulTestCase {
         var projectBuilder = IdeaTestFixtureFactory.getFixtureFactory().createFixtureBuilder(getName());
         fixture = LSPTestFixtureFactory.getFixtureFactory().createCodeInsightFixture(projectBuilder.getFixture());
         fixture.setUp();
+        // The accessor of the project hears of the added language servers, and connects the open files to them. In an
+        // IDE it is there once LSP4IJ has served the project, while here only the selection of an editor makes it, in
+        // the background once the indexing is done, which can come after the add: the add would then go unheard, and
+        // the selected file connected the way a selection connects it, which isn't what these tests check
+        LanguageServiceAccessor.getInstance(fixture.getProject());
     }
 
     @Override
