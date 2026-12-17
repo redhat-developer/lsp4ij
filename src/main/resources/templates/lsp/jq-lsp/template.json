@@ -1,6 +1,7 @@
 {
   "id": "jq-lsp",
   "name": "JQ Language Server",
+  "lastChanged": "0.31.0",
   "programArgs": {
     "default": "jq-lsp"
   },

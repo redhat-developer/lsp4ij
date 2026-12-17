@@ -1,6 +1,7 @@
 {
   "id": "erlang-elp",
   "name": "Erlang Language Platform (ELP)",
+  "lastChanged": "0.31.0",
   "programArgs": {
     "default": "elp server"
   },

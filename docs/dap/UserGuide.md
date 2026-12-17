@@ -572,6 +572,24 @@ It works for debug adapters created by an earlier LSP4IJ too, once they know the
 [Templates](#templates)). The link is disabled, with a tooltip which says why, for a debug adapter whose template this
 LSP4IJ doesn't have, and the page of a debug adapter created without a template doesn't have it.
 
+### Template updates
+
+When the IDE starts, once the first project is open, LSP4IJ tells which of your debug adapters created from a template
+have a template which a later LSP4IJ improved, as it tells it for language servers (see
+[Template updates](../UserGuide.md#template-updates)): one notification for each, with `Show changes`, `Apply` and
+`Ignore this version`. The values are those which [Compare with template](#compare-with-template) compares:
+
+- the mappings, merged whole,
+- each debug configuration, by the name of its file in the template, as `launch.json`, merged key by key: one which the
+  template added is added, and one which it removed is removed, unless you changed it,
+- the installer, merged key by key.
+
+The command and the environment variables, which have your own paths, aren't updated. As for a language server, a
+debug adapter created by LSP4IJ 0.31.0 or earlier is told only of a change in a release after 0.31.0. A debug adapter
+created by an LSP4IJ before 0.31.0 doesn't know what its template was: it gets `Show changes` without `Apply`, and the
+merge window shows its own value in the middle, and on the right its value with the keys of the template which it
+lacks.
+
 ### Server tab
 
 The `Server` tab specifies how the DAP server starts:
@@ -1343,7 +1361,8 @@ template had before LSP4IJ 0.30.3: `debugpy` for `python-debugpy`, `vscode-js-de
 `erlang-edb-installer` for `erlang-edb` and `perl-dap-installer` for `perl-dap`.
 
 [Compare with template](#compare-with-template), in the settings of a DAP server created from a template, shows what
-differs from the template which this LSP4IJ has.
+differs from the template which this LSP4IJ has, and [Template updates](#template-updates) tell when a later LSP4IJ
+improved it.
 
 ### Template descriptor
 
@@ -1391,3 +1410,4 @@ has these fields in its `template.json`:
 | `fileTypeMappings`        | the files of the DAP server, as in a [language server template](../UserDefinedLanguageServerTemplate.md#fields)                                                                                            | none                                                                                   |
 | `languageMappings`        | the files of the DAP server by IntelliJ language, as in a language server template                                                                                                                          | none                                                                                   |
 | `minLsp4ijVersion`        | the earliest version of LSP4IJ which reads the template, as `"0.31.0"`: an earlier LSP4IJ, from 0.30.3 on, doesn't create a DAP server from it. See [A minimum version of LSP4IJ](../Installer.md#a-minimum-version-of-lsp4ij) | none: every version reads the template                                                 |
+| `lastChanged`             | the release of LSP4IJ of the last change of the mappings, the debug configurations or the installer of the template which its users should get, as `"0.31.1"`: a DAP server created from an earlier release of the template is told of the update (see [Template updates](#template-updates)). `./gradlew updateTemplateVersions` sets it, see [Changing a template](../UserDefinedLanguageServerTemplate.md#changing-a-template) | none: a hash of these values tells that the template changed, but not in which release |

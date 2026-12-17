@@ -1,6 +1,7 @@
 {
   "id": "lemminx",
   "name": "XML Language Server",
+  "lastChanged": "0.31.0",
   "dev": true,
   "programArgs": {
     "default": "java -classpath \"$USER_HOME$/.lsp4ij/lsp/lemminx/org.eclipse.lemminx-uber.jar\" org.eclipse.lemminx.XMLServerLauncher"

@@ -1,6 +1,7 @@
 {
   "id": "rust-analyzer",
   "name": "Rust Language Server",
+  "lastChanged": "0.31.0",
   "programArgs": {
     "default": "rust-analyzer",
     "windows": "rust-analyzer.exe"

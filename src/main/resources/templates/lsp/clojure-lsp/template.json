@@ -1,6 +1,7 @@
 {
   "id": "clojure-lsp",
   "name": "Clojure LSP",
+  "lastChanged": "0.31.0",
   "programArgs": {
     "windows": "\"$USER_HOME$/.lsp4ij/lsp/clojure-lsp/clojure-lsp.exe\"",
     "default": "\"$USER_HOME$/.lsp4ij/lsp/clojure-lsp/clojure-lsp\""

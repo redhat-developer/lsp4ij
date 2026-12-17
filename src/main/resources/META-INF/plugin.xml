@@ -621,6 +621,9 @@
         <!-- Refreshes the JAR of the LSP and DAP templates in a development build, so that a rebuilt JAR gives its own templates -->
         <postStartupActivity
                 implementation="com.redhat.devtools.lsp4ij.templates.TemplateJarRefreshActivity"/>
+        <!-- Tells once per IDE start which user-defined servers have a template that a later LSP4IJ improved (#2589) -->
+        <postStartupActivity
+                implementation="com.redhat.devtools.lsp4ij.templates.TemplateUpdateActivity"/>
         <!-- Marks the files whose document changes, for the check of a workspace edit's targets; also a VFS listener below -->
         <editorFactoryDocumentListener
                 implementation="com.redhat.devtools.lsp4ij.WorkspaceEditSnapshot$TextChanges"/>

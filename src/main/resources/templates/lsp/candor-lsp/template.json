@@ -1,6 +1,7 @@
 {
   "id": "candor-lsp",
   "name": "Candor Language Server",
+  "lastChanged": "0.31.0",
   "programArgs": {
     "windows": "candor-lsp.cmd",
     "default": "candor-lsp"

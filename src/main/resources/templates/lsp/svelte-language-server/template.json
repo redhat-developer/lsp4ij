@@ -1,6 +1,7 @@
 {
   "id": "svelte-language-server",
   "name": "Svelte Language Server",
+  "lastChanged": "0.31.0",
   "programArgs": {
     "windows": "svelteserver.cmd --stdio",
     "default": "svelteserver --stdio"

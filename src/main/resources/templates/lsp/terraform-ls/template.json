@@ -1,6 +1,7 @@
 {
   "id": "terraform-ls",
   "name": "Terraform Language Server",
+  "lastChanged": "0.31.0",
   "expandConfiguration": true,
   "programArgs": {
     "windows": "terraform-ls.exe serve",

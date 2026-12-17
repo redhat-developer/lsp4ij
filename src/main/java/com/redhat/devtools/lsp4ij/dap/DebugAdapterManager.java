@@ -147,6 +147,7 @@ public class DebugAdapterManager implements DebuggableFile {
             settings.setTemplateId(definitionFromSettings.getTemplateId());
             settings.setCreatedByMigration(definitionFromSettings.isCreatedByMigration());
             settings.setTemplateBase(definitionFromSettings.getTemplateBase());
+            settings.setIgnoredTemplateVersion(definitionFromSettings.getIgnoredTemplateVersion());
             UserDefinedDebugAdapterServerSettings.getInstance().setSettings(debugAdapterServerId, settings);
         }
     }
@@ -604,6 +605,7 @@ public class DebugAdapterManager implements DebuggableFile {
                 : DAPTemplateManager.findTemplateIdOfInstaller(setting.getInstallerConfiguration()));
         serverDefinition.setCreatedByMigration(setting.isCreatedByMigration());
         serverDefinition.setTemplateBase(setting.getTemplateBase());
+        serverDefinition.setIgnoredTemplateVersion(setting.getIgnoredTemplateVersion());
         return serverDefinition;
     }
 

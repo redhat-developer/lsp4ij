@@ -365,6 +365,45 @@ intellijPlatformTesting.testIde.register("testNotebook") {
     }
 }
 
+// ./gradlew updateTemplateVersions, after a change of a template: sets the lastChanged of each template.json whose values
+// changed to this version of LSP4IJ, so that the servers created from it are offered the update, and writes the hashes
+// of the values of the templates to src/test/resources/templates/template-hashes.properties (#2589). It runs only
+// BundledTemplateHashesTest, which fails in test when a template changed without it, and which writes instead of
+// failing here. -PtemplateChangeNotifies=false writes the hashes only, for a change which the users needn't get, as a
+// fixed typo. The hashes are computed by the plugin's own code, from the templates of the plugin in the sandbox.
+val templateHashesTest = "**/BundledTemplateHashesTest.class"
+// The version of LSP4IJ which the next release has, and the changed templates get
+val templateVersion = prop("pluginVersion").removeSuffix("-SNAPSHOT")
+val templateChangeNotifies = providers.gradleProperty("templateChangeNotifies").getOrElse("true")
+
+intellijPlatformTesting.testIde.register("updateTemplateVersions") {
+    testFramework(TestFrameworkType.Platform)
+    task {
+        description = "Sets lastChanged in the changed templates and writes their hashes; -PtemplateChangeNotifies=false writes the hashes only."
+        group = LifecycleBasePlugin.BUILD_GROUP
+        // As for testJavaScript: the main classes come from the plugin in the sandbox
+        val testSourceSet = sourceSets.test.get()
+        testClassesDirs = testSourceSet.output.classesDirs
+        classpath += testSourceSet.runtimeClasspath - sourceSets.main.get().runtimeClasspath
+        include(templateHashesTest)
+        val report = layout.buildDirectory.file("tmp/updateTemplateVersions/report.txt")
+        systemProperty("lsp4ij.templates.update", "true")
+        systemProperty("lsp4ij.templates.version", templateVersion)
+        systemProperty("lsp4ij.templates.notifies", templateChangeNotifies)
+        systemProperty("lsp4ij.templates.report", report.get().asFile.absolutePath)
+        // It writes the sources, which are no output of the task: it runs each time, and never comes from the cache
+        outputs.upToDateWhen { false }
+        outputs.cacheIf("it writes the sources") { false }
+        doFirst {
+            report.get().asFile.delete()
+        }
+        doLast {
+            val changes = report.get().asFile
+            logger.lifecycle(if (changes.exists()) changes.readText().trimEnd() else "$path wrote no report")
+        }
+    }
+}
+
 /**
  * How many test JVMs a test task runs at once when -PtestForks doesn't say: half the CPUs, rounded up, since a test JVM
  * keeps more than one CPU busy, and no more than the memory holds, at 3 GB a JVM once 4 GB are left to Gradle and the OS.
@@ -514,10 +553,12 @@ tasks.withType<Test>().configureEach {
 
 // Configure Gradle Kover Plugin - read more: https://github.com/Kotlin/kotlinx-kover#configuration
 kover {
-    // check writes the coverage report, which would run every instrumented test task, testNotebook too
+    // check writes the coverage report, which would run every instrumented test task, testNotebook too, and
+    // updateTemplateVersions, which writes the templates and their hashes when a template changed (#2589)
     currentProject {
         instrumentation {
             disabledForTestTasks.add("testNotebook")
+            disabledForTestTasks.add("updateTemplateVersions")
         }
     }
     reports {

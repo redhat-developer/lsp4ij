@@ -1,6 +1,7 @@
 {
   "id": "vscode-html-language-server",
   "name": "HTML Language Server",
+  "lastChanged": "0.31.0",
   "dev": true,
   "programArgs": {
     "windows": "node \"$USER_HOME$/AppData/Local/Programs/Microsoft VS Code/resources/app/extensions/html-language-features/server/dist/node/htmlServerMain.js\" --stdio",

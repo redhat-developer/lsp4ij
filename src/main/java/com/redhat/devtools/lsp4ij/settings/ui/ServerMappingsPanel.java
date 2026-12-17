@@ -20,6 +20,7 @@ import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Nls;
 import org.jetbrains.annotations.NotNull;
 
@@ -115,7 +116,7 @@ public class ServerMappingsPanel {
         // refresh file type mappings
         List<ServerMappingSettings> fileTypeMappings = new ArrayList<>();
         List<ServerMappingSettings> fileNamePatternMappings = new ArrayList<>();
-        collectFileTypeMappings(template, fileTypeMappings, fileNamePatternMappings);
+        collectFileTypeMappings(template.getFileTypeMappings(), fileTypeMappings, fileNamePatternMappings);
 
         // refresh file type mappings list
         setFileTypeMappings(fileTypeMappings);
@@ -132,19 +133,35 @@ public class ServerMappingsPanel {
      * @return copies of the mappings, languages first, as {@link #getAllMappings()} returns them.
      */
     public static @NotNull List<ServerMappingSettings> getMappingsOf(@NotNull LanguageServerTemplate template) {
-        List<ServerMappingSettings> mappings = template.getLanguageMappings().stream()
+        return getMappingsOf(template.getLanguageMappings(), template.getFileTypeMappings());
+    }
+
+    /**
+     * Returns the mappings which a language server created from a template with the given mappings gets in this IDE,
+     * as {@link #getMappingsOf(LanguageServerTemplate)} does: also those of the base of a language server, which has
+     * the mappings of its template, so that an update from the template compares them with those which the language
+     * server got (#2589).
+     *
+     * @param languageMappings the mappings of languages of the template.
+     * @param fileTypeMappings the mappings of file types and of file name patterns of the template.
+     * @return copies of the mappings, languages first.
+     */
+    @ApiStatus.Internal
+    public static @NotNull List<ServerMappingSettings> getMappingsOf(@NotNull List<ServerMappingSettings> languageMappings,
+                                                                     @NotNull List<ServerMappingSettings> fileTypeMappings) {
+        List<ServerMappingSettings> mappings = languageMappings.stream()
                 .map(ServerMappingSettings::copy)
                 .collect(Collectors.toCollection(ArrayList::new));
         List<ServerMappingSettings> fileNamePatternMappings = new ArrayList<>();
-        collectFileTypeMappings(template, mappings, fileNamePatternMappings);
+        collectFileTypeMappings(fileTypeMappings, mappings, fileNamePatternMappings);
         mappings.addAll(fileNamePatternMappings);
         return mappings;
     }
 
     /**
-     * Adds copies of the file type mappings of the given template, which this IDE keeps, to the given lists.
+     * Adds copies of the given file type mappings of a template, which this IDE keeps, to the given lists.
      */
-    private static void collectFileTypeMappings(@NotNull LanguageServerTemplate template,
+    private static void collectFileTypeMappings(@NotNull List<ServerMappingSettings> templateMappings,
                                                 @NotNull List<ServerMappingSettings> fileTypeMappings,
                                                 @NotNull List<ServerMappingSettings> fileNamePatternMappings) {
         // File type and file name patterns are defined in the same "fileType" object.
@@ -161,7 +178,7 @@ public class ServerMappingsPanel {
         // Collect them by following this strategy:
         // - case 1: if fileType can be retrieved by the name, create a fileType mapping.
         // - case 2: if fileType cannot be retrieved, create file name pattern mapping.
-        for (var mapping : template.getFileTypeMappings()) {
+        for (var mapping : templateMappings) {
             boolean add = false;
             String fileType = mapping.getFileType();
             if (!StringUtils.isEmpty(fileType)) {

@@ -1,6 +1,7 @@
 {
   "id": "luau-lsp",
   "name": "Luau Language Server",
+  "lastChanged": "0.31.0",
   "minLsp4ijVersion": "0.30.3",
   "programArgs": {
     "windows": "\"$USER_HOME$/.lsp4ij/lsp/luau-lsp/luau-lsp.exe\" lsp \"--definitions=${input:definitions}\" \"--docs=${input:docs}\"",

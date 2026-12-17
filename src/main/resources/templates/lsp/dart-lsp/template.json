@@ -1,6 +1,7 @@
 {
   "id": "dart-lsp",
   "name": "Dart LSP server",
+  "lastChanged": "0.31.0",
   "programArgs": {
     "default": "dart language-server"
   },

@@ -1,6 +1,7 @@
 {
   "id": "ada_language_server",
   "name": "Ada Language Server",
+  "lastChanged": "0.31.0",
   "url": "https://github.com/redhat-developer/lsp4ij/tree/main/docs/user-defined-ls/ada-language-server.md",
   "programArgs": {
     "windows": "ada_language_server.exe",

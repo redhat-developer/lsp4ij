@@ -137,6 +137,9 @@ public class UserDefinedLanguageServerSettings implements PersistentStateCompone
         // from the template (#2604). Null for a language server created without a template, or before LSP4IJ 0.31.0
         private LanguageServerTemplateBase templateBase;
 
+        // The version of its template which the user chose to ignore, until the template changes again (#2589)
+        private String ignoredTemplateVersion;
+
         private String serverName;
 
         private String serverUrl;
@@ -204,6 +207,20 @@ public class UserDefinedLanguageServerSettings implements PersistentStateCompone
 
         public void setTemplateBase(@Nullable LanguageServerTemplateBase templateBase) {
             this.templateBase = templateBase;
+        }
+
+        /**
+         * Returns the version of its template which the user chose to ignore for the language server: no update from the
+         * template is offered until the template changes again (#2589).
+         *
+         * @return the ignored version of the template, or null.
+         */
+        public @Nullable String getIgnoredTemplateVersion() {
+            return ignoredTemplateVersion;
+        }
+
+        public void setIgnoredTemplateVersion(@Nullable String ignoredTemplateVersion) {
+            this.ignoredTemplateVersion = ignoredTemplateVersion;
         }
 
         public String getServerName() {

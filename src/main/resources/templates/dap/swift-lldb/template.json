@@ -1,6 +1,7 @@
 {
   "id": "swift-lldb",
   "name": "Swift lldb-dap",
+  "lastChanged": "0.31.0",
   "launch": {
     "default": "lldb-dap"
   },

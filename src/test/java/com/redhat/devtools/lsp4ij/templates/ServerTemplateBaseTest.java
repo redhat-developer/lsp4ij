@@ -27,8 +27,9 @@ import java.util.List;
 import java.util.function.Consumer;
 
 /**
- * The base of a server has the values of its template, and a version which is a hash of them (#2604): it changes when
- * a value changes, and only then.
+ * The base of a server has the values of its template, and a version, the release in which the template last changed,
+ * or for a template without one a hash of its values (#2604, #2589): the hash changes when a value changes, and only
+ * then.
  */
 public class ServerTemplateBaseTest extends LightPlatformTestCase {
 
@@ -76,6 +77,54 @@ public class ServerTemplateBaseTest extends LightPlatformTestCase {
             t.setWorkingDir("$USER_HOME$/server");
             t.setExperimental("{\"experimental\": true}");
         })).getTemplateVersion());
+    }
+
+    public void testTheVersionOfATemplateWithLastChangedIsThatRelease() {
+        // As each template of LSP4IJ has it since 0.31.1 (#2589)
+        var template = languageServerTemplate(t -> t.setLastChanged("0.31.1"));
+
+        assertEquals("0.31.1", LanguageServerTemplateBase.of(template).getTemplateVersion());
+        assertEquals("0.31.1", DAPTemplateBase.of(debugAdapterTemplate(t -> t.setLastChanged(" 0.31.1 ")))
+                .getTemplateVersion());
+    }
+
+    public void testABaseIsOlderThanATemplateWhichChangedInALaterRelease() {
+        var base = LanguageServerTemplateBase.of(languageServerTemplate(t -> t.setLastChanged("0.31.1")));
+
+        assertTrue(base.isOlderThan(LanguageServerTemplateBase.of(languageServerTemplate(
+                t -> t.setLastChanged("0.31.2")))));
+        assertTrue("releases are compared as versions, not as texts", base.isOlderThan(
+                LanguageServerTemplateBase.of(languageServerTemplate(t -> t.setLastChanged("0.31.10")))));
+        assertFalse("the same release", base.isOlderThan(LanguageServerTemplateBase.of(languageServerTemplate(
+                t -> t.setLastChanged("0.31.1")))));
+        assertFalse("an earlier release, as when the user goes back to an earlier LSP4IJ", base.isOlderThan(
+                LanguageServerTemplateBase.of(languageServerTemplate(t -> t.setLastChanged("0.31.0")))));
+        assertFalse("a template without a release, as an imported one, tells no later release", base.isOlderThan(
+                LanguageServerTemplateBase.of(languageServerTemplate(t -> t.setConfiguration("{}")))));
+    }
+
+    public void testABaseWhoseVersionIsAHashTookTheTemplateOfLsp4ij0310() {
+        // As a server which LSP4IJ 0.31.0 created, before the templates had lastChanged: a change of the template since,
+        // as the installers of #2699, which its users needn't get, keeps lastChanged at 0.31.0
+        var base = DAPTemplateBase.of(debugAdapterTemplate(t -> {}));
+        assertTrue(ServerTemplateBase.isHash(base.getTemplateVersion()));
+        Consumer<DAPTemplate> change = t -> t.setInstallerConfiguration("{\"id\": \"adapter\", \"check\": {}}");
+
+        assertFalse("a change since its hash, which its users needn't get", base.isOlderThan(
+                DAPTemplateBase.of(debugAdapterTemplate(change.andThen(t -> t.setLastChanged("0.31.0"))))));
+        assertTrue("a change in a later release", base.isOlderThan(
+                DAPTemplateBase.of(debugAdapterTemplate(change.andThen(t -> t.setLastChanged("0.31.1"))))));
+        assertFalse("the values of its hash, as a server created by a build after the change", base.isOlderThan(
+                DAPTemplateBase.of(debugAdapterTemplate(t -> t.setLastChanged("0.31.1")))));
+    }
+
+    public void testABaseWhoseVersionIsAHashIsOlderThanATemplateWithoutLastChangedWithOtherValues() {
+        // As a template which another plugin adds, which has no release
+        var base = DAPTemplateBase.of(debugAdapterTemplate(t -> {}));
+
+        assertFalse("the same values", base.isOlderThan(DAPTemplateBase.of(debugAdapterTemplate(t -> {}))));
+        assertTrue(base.isOlderThan(DAPTemplateBase.of(debugAdapterTemplate(
+                t -> t.setInstallerConfiguration("{\"id\": \"adapter\", \"check\": {}}")))));
     }
 
     public void testTheLineSeparatorsOfTheTemplateDoNotChangeTheVersion() {

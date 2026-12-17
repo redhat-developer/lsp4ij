@@ -1,6 +1,7 @@
 {
   "id": "zls",
   "name": "Zig Language Server (ZLS)",
+  "lastChanged": "0.31.0",
   "programArgs": {
     "default": "zls"
   },

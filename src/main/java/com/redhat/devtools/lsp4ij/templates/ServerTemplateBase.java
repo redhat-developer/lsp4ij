@@ -14,8 +14,10 @@
 package com.redhat.devtools.lsp4ij.templates;
 
 import com.intellij.openapi.util.text.StringUtil;
+import com.intellij.util.text.VersionComparatorUtil;
 import com.intellij.util.xmlb.annotations.XCollection;
 import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -36,13 +38,24 @@ import java.util.Objects;
  * template can tell what the template changed since from what the user changed, and merge both (#2589). A server
  * created without a template, or by an LSP4IJ before 0.31.0, has no base.
  * <p>
- * The templates of LSP4IJ have no version of their own, so the version is a hash of the values, as
- * {@code sha256:<hex>}: the template changed when the hash of its current values differs. The prefix leaves room for a
- * version which the templates may get later.
+ * The version is the LSP4IJ release of the last change of the values of the template which its users should get, its
+ * {@code lastChanged}, as {@code 0.31.1} (#2589). A template without one, as one which a user imports or another plugin
+ * adds, and the templates of LSP4IJ 0.31.0, which had none, have a hash of the values as their version,
+ * {@code sha256:<hex>}: such a template changed when the hash of its current values differs.
  */
 public abstract class ServerTemplateBase {
 
     private static final String HASH_PREFIX = "sha256:";
+
+    /**
+     * The release which a server took its template from when it has a hash as its version, or no base at all, while its
+     * template has a {@code lastChanged} (#2589). LSP4IJ 0.31.0 was the only release which stored the hash of a bundled
+     * template as the version, and the releases before it stored no base; the bundled templates got their
+     * {@code lastChanged} after it, as {@code 0.31.0}, the first release of each. A change of a template since 0.31.0
+     * which its users needn't get, as the installers of #2699, which install into the same folders, would otherwise make
+     * every such server outdated: only a template whose {@code lastChanged} is later makes it outdated.
+     */
+    public static final String FIRST_BASE_RELEASE = "0.31.0";
 
     private String templateVersion;
     private String installerConfiguration;
@@ -61,13 +74,15 @@ public abstract class ServerTemplateBase {
         mappings = template.getAllMappings().stream()
                 .map(ServerMappingSettings::copy)
                 .toList();
-        templateVersion = computeVersion();
+        String lastChanged = template.getLastChanged();
+        templateVersion = lastChanged != null && !lastChanged.isBlank() ? lastChanged.trim() : computeHash();
     }
 
     /**
-     * Returns the version of the template which the server was created from.
+     * Returns the version of the template which the server was created from, or last updated from.
      *
-     * @return the version, as {@code sha256:} and the hash of the values of the template.
+     * @return the version, as the release in which the template last changed, as {@code 0.31.1}, or as
+     * {@code sha256:} and the hash of the values of a template without one.
      */
     public String getTemplateVersion() {
         return templateVersion;
@@ -117,11 +132,73 @@ public abstract class ServerTemplateBase {
     }
 
     /**
-     * Computes the version of the values of the base: the SHA-256 hash of each value after its name, in the order of
-     * their names, with the line separators of each value as {@code \n}, so that a template whose files were checked
-     * out with other line separators has the same version.
+     * Returns true if the given version is a hash of the values of a template, which a template without
+     * {@code lastChanged} has, rather than a release.
+     *
+     * @param version a version of a template.
+     * @return true if the version is a hash.
      */
-    private @NotNull String computeVersion() {
+    @ApiStatus.Internal
+    public static boolean isHash(@Nullable String version) {
+        return version != null && version.startsWith(HASH_PREFIX);
+    }
+
+    /**
+     * Returns true if the given version of a template is a release later than the given one.
+     *
+     * @param version a version of a template, a release or a hash.
+     * @param release a release.
+     * @return true if the version is a later release, false for a hash, or no version.
+     */
+    @ApiStatus.Internal
+    public static boolean isReleaseLaterThan(@Nullable String version, @NotNull String release) {
+        return version != null && !version.isBlank() && !isHash(version)
+                && VersionComparatorUtil.compare(version.trim(), release) > 0;
+    }
+
+    /**
+     * Returns true if the template, whose values are now the given ones, changed since the server took this base from
+     * it, in a way which its users should get (#2589):
+     * <ul>
+     *     <li>for a base whose version is a release, if the template's {@code lastChanged} is a later release;</li>
+     *     <li>for a base whose version is a hash, as one which LSP4IJ 0.31.0 stored, if the template's
+     *     {@code lastChanged} is later than {@link #FIRST_BASE_RELEASE}, and the values of the template now have
+     *     another hash;</li>
+     *     <li>for a base whose version is a hash, of a template without {@code lastChanged}, as one which another plugin
+     *     adds, if the values of the template now have another hash.</li>
+     * </ul>
+     *
+     * @param template the base of the template now, as {@link #getTemplateVersion()} and {@link #computeHash()} give
+     *                 its version and its hash.
+     * @return true if the template changed since the server took this base from it.
+     */
+    @ApiStatus.Internal
+    public boolean isOlderThan(@NotNull ServerTemplateBase template) {
+        String version = getTemplateVersion();
+        String lastChanged = template.getTemplateVersion();
+        boolean released = lastChanged != null && !lastChanged.isBlank() && !isHash(lastChanged);
+        if (version != null && !version.isBlank() && !isHash(version)) {
+            return isReleaseLaterThan(lastChanged, version.trim());
+        }
+        // A hash, or no version, which the values of this base then tell
+        String hash = isHash(version) ? version : computeHash();
+        if (released && !isReleaseLaterThan(lastChanged, FIRST_BASE_RELEASE)) {
+            return false;
+        }
+        return !hash.equals(template.computeHash());
+    }
+
+    /**
+     * Computes the hash of the values of the base, as {@code sha256:<hex>}: the SHA-256 hash of each value after its
+     * name, in the order of their names, with the line separators of each value as {@code \n}, so that a template whose
+     * files were checked out with other line separators has the same hash. It is the version of a template without
+     * {@code lastChanged}, and the build checks with it that a template whose values change gets a new
+     * {@code lastChanged} (#2589).
+     *
+     * @return the hash of the values of the base.
+     */
+    @ApiStatus.Internal
+    public @NotNull String computeHash() {
         MessageDigest digest;
         try {
             digest = MessageDigest.getInstance("SHA-256");

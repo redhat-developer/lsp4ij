@@ -1,6 +1,7 @@
 {
   "id": "julia",
   "name": "Julia Language Server",
+  "lastChanged": "0.31.0",
   "programArgs": {
     "default": "julia -e \"using LanguageServer; runserver()\""
   },

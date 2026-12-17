@@ -21,9 +21,7 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.lang.reflect.Type;
-import java.util.ArrayList;
 import java.util.Collections;
-import java.util.List;
 import java.util.Map;
 
 import static com.redhat.devtools.lsp4ij.templates.ServerTemplate.*;
@@ -53,6 +51,8 @@ public abstract class ServerTemplateJsonDeserializer<T extends ServerTemplate>  
         fillServerIdentifier(jsonObject, serverTemplate);
         // The minimum version of LSP4IJ, which an older LSP4IJ refuses the template for (#2090)
         serverTemplate.setMinLsp4ijVersion(MinLsp4ijVersion.read(jsonObject));
+        // The release in which the template last changed, its version, which a server created from it stores (#2589)
+        serverTemplate.setLastChanged(JSONUtils.getString(jsonObject, LAST_CHANGED_JSON_PROPERTY));
         // Fill template with commons file mappings
         fillServerMappings(jsonObject, serverTemplate);
         // Fill template with custom Json data
@@ -70,38 +70,8 @@ public abstract class ServerTemplateJsonDeserializer<T extends ServerTemplate>  
     }
 
     private void fillServerMappings(@NotNull JsonObject jsonObject, @NotNull T serverTemplate) {
-        JsonArray fileTypeMappings = jsonObject.getAsJsonArray(FILE_TYPE_MAPPINGS_JSON_PROPERTY);
-        if (fileTypeMappings != null && !fileTypeMappings.isEmpty()) {
-            for (JsonElement ftm : fileTypeMappings) {
-                String languageId = ftm.getAsJsonObject().get(LANGUAGE_ID_JSON_PROPERTY) != null ? ftm.getAsJsonObject().get(LANGUAGE_ID_JSON_PROPERTY).getAsString() : null;
-                List<String> patterns = new ArrayList<>();
-                JsonObject fileType = ftm.getAsJsonObject().getAsJsonObject(FILE_TYPE_JSON_PROPERTY);
-                JsonArray patternArray = fileType.getAsJsonArray(PATTERNS_JSON_PROPERTY);
-                if (patternArray != null) {
-                    for (JsonElement pattern : patternArray) {
-                        patterns.add(pattern.getAsString());
-                    }
-                }
-                if (!patterns.isEmpty()) {
-                    serverTemplate.addFileTypeMapping(ServerMappingSettings.createFileNamePatternsMappingSettings(patterns, languageId));
-                }
-
-                JsonElement language = fileType.get(NAME_JSON_PROPERTY);
-                if (language != null) {
-                    serverTemplate.addFileTypeMapping(ServerMappingSettings.createFileTypeMappingSettings(language.getAsString(), languageId));
-                }
-            }
-        }
-        JsonArray languageMappings = jsonObject.getAsJsonArray(LANGUAGE_MAPPINGS_JSON_PROPERTY);
-        if (languageMappings != null && !languageMappings.isEmpty()) {
-            for (JsonElement language : languageMappings) {
-                String lang = language.getAsJsonObject().get(LANGUAGE_JSON_PROPERTY) != null ? language.getAsJsonObject().get(LANGUAGE_JSON_PROPERTY).getAsString() : null;
-                String languageId = language.getAsJsonObject().get(LANGUAGE_ID_JSON_PROPERTY) != null ? language.getAsJsonObject().get(LANGUAGE_ID_JSON_PROPERTY).getAsString() : null;
-                if (lang != null) {
-                    serverTemplate.addLanguageMapping(ServerMappingSettings.createLanguageMappingSettings(lang, languageId));
-                }
-            }
-        }
+        ServerMappingSettings.readTemplateMappings(jsonObject, serverTemplate::addLanguageMapping,
+                serverTemplate::addFileTypeMapping);
     }
 
     protected abstract void deserializeCustom(@NotNull T serverTemplate,

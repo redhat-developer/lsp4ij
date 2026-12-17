@@ -1,6 +1,7 @@
 {
   "id": "go-delve",
   "name": "Go - Delve",
+  "lastChanged": "0.31.0",
   "launch": {
     "default": "dlv dap"
   },

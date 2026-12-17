@@ -1,6 +1,7 @@
 {
   "id": "python-debugpy",
   "name": "Python - Debugpy",
+  "lastChanged": "0.31.0",
   "launch": {
     "windows": "python -m debugpy.adapter",
     "default": "python3 -m debugpy.adapter"

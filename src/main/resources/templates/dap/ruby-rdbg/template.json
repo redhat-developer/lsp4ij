@@ -1,6 +1,7 @@
 {
   "id": "ruby-rdbg",
   "name": "Ruby Debug",
+  "lastChanged": "0.31.0",
   "minLsp4ijVersion": "0.31.0",
   "launch": {
     "default": "rdbg --open --port ${port} --stop-at-load \"${file}\""
