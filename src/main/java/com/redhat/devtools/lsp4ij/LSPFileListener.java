@@ -387,7 +387,7 @@ class LSPFileListener extends AbstractLSPFileListener {
         }
         // Counted before the disconnection, so that a connection asked for before the close does not connect the file
         // after it. The setup participant counts it too, but the editor listeners are called in no defined order.
-        ConnectDocumentToLanguageServerSetupParticipant.countEditorClose(file);
+        ConnectDocumentToLanguageServerSetupParticipant.countEditorClose(file, languageServerWrapper.getProject());
         // Manage textDocument/didClose
         try {
             // Disconnect the given file from the current language servers

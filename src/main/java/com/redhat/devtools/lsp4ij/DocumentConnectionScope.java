@@ -42,7 +42,7 @@ public final class DocumentConnectionScope implements AutoCloseable {
      * closed the given number of times. A close since then disconnected the file, which this connection then leaves
      * disconnected, rather than connecting it again for a moment, until the scope is released (#2717).
      *
-     * @param editorCloses how many times the last editor of the file had closed, as
+     * @param editorCloses how many times the last editor of the file had closed in the project of the editor, as
      *                     {@link ConnectDocumentToLanguageServerSetupParticipant#getEditorCloses} gives it.
      * @return the scope.
      */

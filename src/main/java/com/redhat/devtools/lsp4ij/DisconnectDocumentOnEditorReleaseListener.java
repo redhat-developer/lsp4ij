@@ -59,7 +59,7 @@ public class DisconnectDocumentOnEditorReleaseListener implements EditorFactoryL
         }
         // Counted before the disconnection, so that a connection asked for before the release does not connect the
         // file after it
-        ConnectDocumentToLanguageServerSetupParticipant.countEditorClose(file);
+        ConnectDocumentToLanguageServerSetupParticipant.countEditorClose(file, project);
         for (var languageServer : LanguageServiceAccessor.getInstance(project).getStartedServers()) {
             var uri = languageServer.toUri(file);
             if (uri != null && languageServer.isConnectedTo(uri)) {

@@ -21,11 +21,13 @@ import com.intellij.openapi.util.Key;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiFile;
 import com.intellij.util.concurrency.AppExecutorUtil;
+import com.intellij.util.containers.ContainerUtil;
 import com.redhat.devtools.lsp4ij.client.indexing.ProjectIndexingManager;
 import com.redhat.devtools.lsp4ij.lifecycle.LanguageServerLifecycleManager;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -42,25 +44,32 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 public class ConnectDocumentToLanguageServerSetupParticipant implements FileEditorManagerListener {
 
-    private static final Key<AtomicInteger> EDITOR_CLOSES = Key.create("lsp4ij.editorCloses");
+    // Per project, which has language servers of its own: a close in one project disconnects the file from those of
+    // that project only. The projects are weak keys, so that a closed project isn't kept.
+    private static final Key<Map<Project, AtomicInteger>> EDITOR_CLOSES = Key.create("lsp4ij.editorCloses");
 
     // Coalesces the disposals of the LSP support of a file
     private static final Object DISPOSE_FILE_SUPPORT = new Object();
 
     /**
-     * Returns how many times the last editor of the file has closed. Each close disconnects the file, so a connection
-     * asked for before a close must not connect the file after it.
+     * Returns how many times the last editor of the file in the given project has closed. Each close disconnects the
+     * file from the language servers of the project, so a connection asked for before a close must not connect the file
+     * to one of them after it. A close in another project, which may still show the file, doesn't count.
      */
-    static int getEditorCloses(@NotNull VirtualFile file) {
+    static int getEditorCloses(@NotNull VirtualFile file, @NotNull Project project) {
         var closes = file.getUserData(EDITOR_CLOSES);
-        return closes != null ? closes.get() : 0;
+        var count = closes != null ? closes.get(project) : null;
+        return count != null ? count.get() : 0;
     }
 
     /**
-     * Counts a close of the last editor of the file, before the close disconnects the file.
+     * Counts a close of the last editor of the file in the given project, before the close disconnects the file from
+     * the language servers of the project.
      */
-    static void countEditorClose(@NotNull VirtualFile file) {
-        file.putUserDataIfAbsent(EDITOR_CLOSES, new AtomicInteger()).incrementAndGet();
+    static void countEditorClose(@NotNull VirtualFile file, @NotNull Project project) {
+        file.putUserDataIfAbsent(EDITOR_CLOSES, ContainerUtil.createConcurrentWeakMap())
+                .computeIfAbsent(project, ignored -> new AtomicInteger())
+                .incrementAndGet();
     }
 
     /**
@@ -127,7 +136,7 @@ public class ConnectDocumentToLanguageServerSetupParticipant implements FileEdit
                                 }
                                 // Before the check of its editor: a close after it is counted, and the connection then
                                 // leaves the file disconnected, rather than connecting it after the close (#2717)
-                                int editorCloses = getEditorCloses(file);
+                                int editorCloses = getEditorCloses(file, project);
                                 if (!FileEditorManager.getInstance(project).isFileOpen(file)) {
                                     // The tab was closed before this ran, and its file has no editor to connect for
                                     return null;
@@ -151,7 +160,7 @@ public class ConnectDocumentToLanguageServerSetupParticipant implements FileEdit
     public void fileClosed(@NotNull FileEditorManager source, @NotNull VirtualFile file) {
         if (!source.isFileOpen(file) && !isClosingToReopen(file)) {
             // Counted here, as a language server that is still starting has no file listener to count it
-            countEditorClose(file);
+            countEditorClose(file, source.getProject());
         }
         disposeFileSupport(file, source.getProject());
     }
