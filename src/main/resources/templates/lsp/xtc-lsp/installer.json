@@ -1,0 +1,50 @@
+{
+  "id": "xtc-lsp",
+  "name": "Ecstasy Language Server",
+  "minLsp4ijVersion": "0.31.1",
+  "executeOnStartServer": false,
+  "check": {
+    "fileExists": {
+      "name": "Check if Ecstasy Language Server is installed",
+      "file": "${serverDist}/extension/server/lsp-server.jar"
+    }
+  },
+  "run": {
+    "download": {
+      "name": "Download Ecstasy Language Server",
+      "github": {
+        "owner": "xtclang",
+        "repository": "xvm",
+        "prerelease": false,
+        "asset": "xtc-language-*.vsix"
+      },
+      "url": "https://github.com/xtclang/xvm/releases/download/v0.5.0/xtc-language-0.5.0.vsix",
+      "output": {
+        "dir": "${serverDist}",
+        "file": {
+          "name": "extension/server/lsp-server.jar"
+        }
+      },
+      "onSuccess": {
+        "configureServer": {
+          "name": "Configure Ecstasy Language Server command",
+          "command": "java --enable-native-access=ALL-UNNAMED -Djava.awt.headless=true -jar \"${output.dir}/${output.file.name}\"",
+          "update": true
+        }
+      }
+    }
+  },
+  "start": {
+    "checkRuntime": {
+      "name": "Check that Java runs where the Ecstasy Language Server starts",
+      "runtime": "Java",
+      "url": "https://adoptium.net/",
+      "program": "java",
+      "command": "\"${runtime.program}\" -version",
+      "versionManagers": {
+        "mise": "java",
+        "asdf": "java"
+      }
+    }
+  }
+}
