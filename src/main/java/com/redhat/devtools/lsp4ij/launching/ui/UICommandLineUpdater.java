@@ -72,14 +72,18 @@ public class UICommandLineUpdater implements CommandLineUpdater {
         synchronized (definition) {
             previousTransport = definition.getTransport();
             transport = previousTransport.forInstalledCommand(commandLine, getSupportedTransports());
-            if (Objects.equals(commandLine, getCommandLine()) && transport.equals(previousTransport)) {
+            var store = UserDefinedLanguageServerStore.of(definition);
+            // The same command again is stored if the store doesn't have it, as when the folder of a project was
+            // read-only
+            if (Objects.equals(commandLine, getCommandLine()) && transport.equals(previousTransport)
+                    && store.hasCommandLineOf(definition)) {
                 return;
             }
             definition.setCommandLine(commandLine);
             definition.setTransport(transport);
 
             // Update command line settings
-            UserDefinedLanguageServerStore.of(definition).setCommandLine(definition.getId(), commandLine, transport);
+            store.setCommandLine(definition, commandLine, transport);
         }
 
         sendNotifications();

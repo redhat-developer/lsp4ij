@@ -44,6 +44,8 @@ import com.redhat.devtools.lsp4ij.launching.UserDefinedLanguageServerStore;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateManager;
 import com.redhat.devtools.lsp4ij.launching.ui.UICommandLineUpdater;
+import com.redhat.devtools.lsp4ij.project.ProjectLanguageServers;
+import com.redhat.devtools.lsp4ij.project.ProjectUserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinitionListener;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerFileAssociation;
@@ -66,6 +68,7 @@ import org.jetbrains.annotations.VisibleForTesting;
 import javax.swing.*;
 import java.awt.FlowLayout;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -108,6 +111,8 @@ public class LanguageServerView implements Disposable {
     private @Nullable UserDefinedTransport syncedTransport;
     private @NotNull Map<String, String> syncedInputValues = Collections.emptyMap();
     private @Nullable Runnable beforeApplyServerDefinitionCommit;
+    // true while apply() saves the page, on the event dispatch thread
+    private boolean applying;
 
     public LanguageServerView(@NotNull LanguageServerDefinition languageServerDefinition,
                               @Nullable LanguageServerNameProvider languageServerNameProvider,
@@ -192,8 +197,8 @@ public class LanguageServerView implements Disposable {
         String languageServerId = languageServerDefinition.getId();
 
         // Check if the language server is switched on or off (user defined language server + extension point)
-        if (isEnabledInAllProjects() != LanguageServerEnablement.isEnabled(languageServerId, Scope.ALL_PROJECTS, project)
-                || isEnabledInThisProject() != LanguageServerEnablement.isEnabled(languageServerId, Scope.PROJECT, project)) {
+        if (isEnabledInAllProjects() != isEnabledInSettings(Scope.ALL_PROJECTS)
+                || isEnabledInThisProject() != isEnabledInSettings(Scope.PROJECT)) {
             return true;
         }
 
@@ -213,8 +218,10 @@ public class LanguageServerView implements Disposable {
                     && isEquals(this.getCommandLine(), settings.getCommandLine())
                     && isEquals(this.getWorkingDir(), settings.getWorkingDir())
                     && this.getTransport().equals(settings.getTransport())
-                    && Objects.equals(this.getUserEnvironmentVariables(), settings.getUserEnvironmentVariables())
-                    && this.isIncludeSystemEnvironmentVariables() == settings.isIncludeSystemEnvironmentVariables()
+                    // A project shares no environment variables, which the page doesn't show then
+                    && (isProjectServer()
+                    || Objects.equals(this.getUserEnvironmentVariables(), settings.getUserEnvironmentVariables())
+                    && this.isIncludeSystemEnvironmentVariables() == settings.isIncludeSystemEnvironmentVariables())
                     && this.getInputValues().equals(store.localValues().getInputValues(languageServerId))
                     && Objects.deepEquals(this.getMappings(), settings.getMappings())
                     && isEquals(this.getClientConfigurationContent(), settings.getClientConfigurationContent())
@@ -370,6 +377,44 @@ public class LanguageServerView implements Disposable {
         this.syncedTransport = this.getTransport();
         this.syncedInputValues = new LinkedHashMap<>(this.getInputValues());
         this.hasInstallerSyncBaseline = true;
+    }
+
+    /**
+     * The command, the transport and the values of the inputs which a language server stores, which an update of an
+     * installer is compared with.
+     */
+    private record StoredInstallerValues(@NotNull String commandLine,
+                                         @Nullable UserDefinedTransport transport,
+                                         @NotNull Map<String, String> inputValues) {
+    }
+
+    /**
+     * Returns the values which the given language server stores, which an update of an installer is compared with.
+     */
+    private @NotNull StoredInstallerValues storedInstallerValues(@NotNull UserDefinedLanguageServerDefinition userDef) {
+        synchronized (userDef) {
+            var userSettings = store.getItemSettings(userDef.getId());
+            return new StoredInstallerValues(
+                    normalizeNullable(userSettings != null ? userSettings.getCommandLine() : userDef.getCommandLine()),
+                    userSettings != null ? userSettings.getTransport() : userDef.getTransport(),
+                    new LinkedHashMap<>(userSettings != null
+                            ? store.localValues().getInputValues(userDef.getId())
+                            : userDef.getInputValues()));
+        }
+    }
+
+    /**
+     * Records the given values which a language server stored when the page applied as what an update of an installer
+     * is compared with, as after a write which failed, and takes the updates of an installer since: the page keeps its
+     * edits, which aren't stored, and takes the value of an installer for a field which it didn't edit, which the next
+     * Apply would otherwise save over it.
+     */
+    private void syncInstallerUpdatesSince(@NotNull StoredInstallerValues stored) {
+        this.syncedCommandLine = stored.commandLine();
+        this.syncedTransport = stored.transport();
+        this.syncedInputValues = new LinkedHashMap<>(stored.inputValues());
+        this.hasInstallerSyncBaseline = true;
+        syncInstallerUpdates();
     }
 
     @ApiStatus.Internal
@@ -595,9 +640,8 @@ public class LanguageServerView implements Disposable {
      */
     @ApiStatus.Internal
     public void resetEnablement() {
-        String languageServerId = languageServerDefinition.getId();
-        setEnabledInAllProjects(LanguageServerEnablement.isEnabled(languageServerId, Scope.ALL_PROJECTS, project));
-        setEnabledInThisProject(LanguageServerEnablement.isEnabled(languageServerId, Scope.PROJECT, project));
+        setEnabledInAllProjects(isEnabledInSettings(Scope.ALL_PROJECTS));
+        setEnabledInThisProject(isEnabledInSettings(Scope.PROJECT));
         boolean canDisable = LanguageServerEnablement.canUserDisable(languageServerDefinition, project);
         enabledInAllProjectsCheckBox.setEnabled(canDisable);
         enabledInThisProjectCheckBox.setEnabled(canDisable);
@@ -619,9 +663,42 @@ public class LanguageServerView implements Disposable {
      * @throws ConfigurationException if a JSON field is not valid JSON, the transport can't be used, or a required
      *                                input of the command is empty, in which case nothing is saved, also when an update
      *                                of an installer made them so. A warning, such as a stdio command which takes the
-     *                                port, doesn't keep the settings from being saved.
+     *                                port, doesn't keep the settings from being saved. Also if the folder of a
+     *                                language server which the project shares (#2588) can't be written, in which case
+     *                                what goes there isn't saved, but the settings of the project are, and the page
+     *                                keeps the edits. Also if that language server is no longer registered, in which
+     *                                case nothing is saved.
      */
     public void apply() throws ConfigurationException {
+        applying = true;
+        try {
+            applyFields();
+        } finally {
+            applying = false;
+        }
+    }
+
+    /**
+     * Returns whether {@link #apply()} is saving this page, whose events a page which listens to the settings, as the
+     * detail of the LSP Consoles, doesn't reload it for: the page has what it saves, and after a write of the folder of
+     * a language server which the project shares (#2588) which failed, the events of the settings which go back to
+     * those of the folder would lose the edits, which the page keeps for another Apply.
+     *
+     * @return true while the page is saved.
+     */
+    @ApiStatus.Internal
+    public boolean isApplying() {
+        return applying;
+    }
+
+    private void applyFields() throws ConfigurationException {
+        if (languageServerDefinition instanceof ProjectUserDefinedLanguageServerDefinition projectServer
+                && !isRegistered(projectServer)) {
+            // Removed or replaced since the page was opened: nothing is saved, as the settings which the page would save
+            // by its id and its enablement would go to a language server registered in its place, which the page isn't
+            throw new ConfigurationException(LanguageServerBundle.message(
+                    "language.server.project.unregistered.apply", projectServer.getDisplayName()));
+        }
         syncInstallerUpdates();
         throwIfInvalid();
         AppliedChanges changes;
@@ -634,14 +711,19 @@ public class LanguageServerView implements Disposable {
             // values which are checked are those which are saved, rather than the edits of this page with an update of
             // an installer, which may be invalid together, as a command which takes an input that the page left empty
             // (#2657). Nothing is saved when they are invalid, and the page shows the update.
+            StoredInstallerValues stored;
             synchronized (userDef) {
                 syncInstallerUpdates();
                 throwIfInvalid();
+                // What the store has as the page applies, which an update of an installer during the write of the
+                // folder of a project is compared with, if the write fails
+                stored = storedInstallerValues(userDef);
                 changes = saveSettings();
                 // What the page saved is what an update of an installer is compared with from now on, also if one of
                 // the events below fails, which would otherwise let the next Apply save the page over an update
                 recordSyncedInstallerBaseline();
             }
+            changes = writeProjectServer(changes, stored);
         } else {
             changes = saveSettings();
         }
@@ -655,7 +737,74 @@ public class LanguageServerView implements Disposable {
                                   boolean enabledInThisProject,
                                   @Nullable LanguageServerSettingsListener.LanguageServerSettingsChangedEvent projectSettingsChangedEvent,
                                   @Nullable LanguageServerSettingsListener.LanguageServerSettingsChangedEvent globalSettingsChangedEvent,
-                                  @Nullable LanguageServerDefinitionListener.LanguageServerChangedEvent serverChangedEvent) {
+                                  @Nullable LanguageServerDefinitionListener.LanguageServerChangedEvent serverChangedEvent,
+                                  @Nullable LanguageServersRegistry.UpdateServerDefinitionRequest projectServerUpdate,
+                                  @Nullable Map<String, String> projectServerInputValues,
+                                  boolean projectServerKeepsCommandLine) {
+    }
+
+    /**
+     * Updates the language server which the project shares in its folder (#2588) with what {@link #saveSettings()}
+     * took for it under the lock of the definition, once the lock is left: the update writes the folder, which can ask
+     * to check out a file of the VCS in a dialog, and takes the write lock, while the installer of the language server
+     * waits for the lock of the definition from its thread, maybe in a read action. The installer writes its command
+     * later, on the event dispatch thread, so that it doesn't land between the two.
+     *
+     * @param changes what {@link #saveSettings()} changed.
+     * @param stored  the values which the language server stored when the page applied, which the updates of an
+     *                installer during the write are compared with, if it fails.
+     * @throws ConfigurationException if the folder can't be written, once the events of the settings of the project,
+     *                                which are saved, fire: the Settings dialog stays open on OK, with the edits, for
+     *                                another Apply.
+     */
+    private @NotNull AppliedChanges writeProjectServer(@NotNull AppliedChanges changes,
+                                                       @NotNull StoredInstallerValues stored)
+            throws ConfigurationException {
+        var request = changes.projectServerUpdate();
+        if (request == null || !(request.serverDefinition() instanceof ProjectUserDefinedLanguageServerDefinition projectServer)) {
+            return changes;
+        }
+        var result = ProjectLanguageServers.getInstance(projectServer.getProject()).update(projectServer, request,
+                Objects.requireNonNull(changes.projectServerInputValues()), changes.projectServerKeepsCommandLine(),
+                false);
+        if (result.write() == ProjectLanguageServers.WriteResult.FAILED) {
+            // The page keeps the edits, which the folder doesn't have: an update of an installer is what differs from
+            // the values stored when the page applied, which the page takes where it has no edit
+            syncInstallerUpdatesSince(stored);
+            // The configurations went back to those of the folder, which the update told their listeners of
+            fireChanges(projectSettingsChanges(changes, projectServer));
+            throw new ConfigurationException(LanguageServerBundle.message("language.server.project.write.failed.apply",
+                    projectServer.getFolder(), projectServer.getDisplayName()));
+        }
+        if (result.write() == ProjectLanguageServers.WriteResult.UNREGISTERED) {
+            // Removed or replaced while a dialog asked to check out a file: the folder may be written, but the values
+            // of this machine, as those of the inputs, which the language server kept, are gone with it
+            fireChanges(projectSettingsChanges(changes, projectServer));
+            throw new ConfigurationException(LanguageServerBundle.message(
+                    "language.server.project.write.unregistered.apply", projectServer.getDisplayName()));
+        }
+        return new AppliedChanges(changes.enabledInAllProjects(), changes.enabledInThisProject(),
+                changes.projectSettingsChangedEvent(), changes.globalSettingsChangedEvent(), result.event(), null, null,
+                false);
+    }
+
+    /**
+     * Returns the changes of the settings of the project among the given ones, which are saved before the folder of the
+     * given language server is written, and stay when it isn't, with the enablement of the page while the language
+     * server is registered. Once it isn't, its enablement stays as its settings say: a language server registered in
+     * its place has its key ({@link LanguageServerEnablement#enablementKey}), and the page isn't its own.
+     */
+    private @NotNull AppliedChanges projectSettingsChanges(@NotNull AppliedChanges changes,
+                                                           @NotNull ProjectUserDefinedLanguageServerDefinition projectServer) {
+        boolean registered = isRegistered(projectServer);
+        return new AppliedChanges(registered ? changes.enabledInAllProjects() : isEnabledInSettings(Scope.ALL_PROJECTS),
+                registered ? changes.enabledInThisProject() : isEnabledInSettings(Scope.PROJECT),
+                changes.projectSettingsChangedEvent(), null, null, null, null, false);
+    }
+
+    private static boolean isRegistered(@NotNull ProjectUserDefinedLanguageServerDefinition projectServer) {
+        return ProjectLanguageServers.getInstance(projectServer.getProject())
+                .getServerDefinition(projectServer.getId()) == projectServer;
     }
 
     /**
@@ -726,6 +875,9 @@ public class LanguageServerView implements Disposable {
                 .updateSettings(languageServerId, globalSettings, false);
 
         LanguageServerDefinitionListener.LanguageServerChangedEvent serverChangedEvent = null;
+        LanguageServersRegistry.UpdateServerDefinitionRequest projectServerUpdate = null;
+        Map<String, String> projectServerInputValues = null;
+        boolean projectServerKeepsCommandLine = false;
         if (languageServerDefinition instanceof UserDefinedLanguageServerDefinition userDef) {
             String commandLineToSave = getCommandLine();
             UserDefinedTransport transportToSave = getTransport();
@@ -780,24 +932,31 @@ public class LanguageServerView implements Disposable {
                     }
                 }
 
-                // Update user-defined language server definition atomically with the persisted installer comparison
-                serverChangedEvent = LanguageServersRegistry.getInstance()
-                        .updateServerDefinition(
-                                new LanguageServersRegistry.UpdateServerDefinitionRequest(project,
-                                        languageServerDefinition,
-                                        getDisplayName(),
-                                        getServerUrl(),
-                                        commandLineToSave,
-                                        getWorkingDir(),
-                                        getEnvData() != null ? getEnvData().getEnvs() : null,
-                                        isIncludeSystemEnvironmentVariables(),
-                                        getMappings(),
-                                        getClientConfigurationContent(),
-                                        getInstallerConfigurationContent(),
-                                        getWorkspaceFolderStrategyConfiguration(),
-                                        transportToSave,
-                                        inputValuesToSave),
-                                false);
+                var request = new LanguageServersRegistry.UpdateServerDefinitionRequest(project,
+                        languageServerDefinition,
+                        getDisplayName(),
+                        getServerUrl(),
+                        commandLineToSave,
+                        getWorkingDir(),
+                        getEnvData() != null ? getEnvData().getEnvs() : null,
+                        isIncludeSystemEnvironmentVariables(),
+                        getMappings(),
+                        getClientConfigurationContent(),
+                        getInstallerConfigurationContent(),
+                        getWorkspaceFolderStrategyConfiguration(),
+                        transportToSave,
+                        inputValuesToSave);
+                if (userDef instanceof ProjectUserDefinedLanguageServerDefinition projectServer) {
+                    // Written by apply() once it leaves the lock of the definition, see writeProjectServer, which
+                    // keeps a value which an installer sets since, as the values which the page took are these, and
+                    // a command which it sets since, unless the page changes the one which it took
+                    projectServerUpdate = request;
+                    projectServerInputValues = userDef.getInputValues();
+                    projectServerKeepsCommandLine = ProjectLanguageServers.keepsCommandLine(projectServer, request);
+                } else {
+                    // Update user-defined language server definition atomically with the persisted installer comparison
+                    serverChangedEvent = LanguageServersRegistry.getInstance().updateServerDefinition(request, false);
+                }
             }
             if (updatedCommandOrTransportFromPersisted || updatedInputsFromPersisted) {
                 suppressValidation = true;
@@ -820,7 +979,8 @@ public class LanguageServerView implements Disposable {
         }
 
         return new AppliedChanges(enabledInAllProjects, enabledInThisProject, projectSettingsChangedEvent,
-                globalSettingsChangedEvent, serverChangedEvent);
+                globalSettingsChangedEvent, serverChangedEvent, projectServerUpdate, projectServerInputValues,
+                projectServerKeepsCommandLine);
     }
 
     /**
@@ -886,6 +1046,16 @@ public class LanguageServerView implements Disposable {
                 projectEvent.errorReportingKindChanged(),
                 projectEvent.serverTraceChanged(),
                 projectEvent.workspaceFolderStrategyConfigurationChanged());
+    }
+
+    /**
+     * Returns false if the language server is switched off in the given scope of its settings, and true otherwise, as
+     * for a scope which it hasn't, whose check box isn't shown: all projects for a language server which a project
+     * shares, see {@link LanguageServerEnablement#hasScope}.
+     */
+    private boolean isEnabledInSettings(@NotNull Scope scope) {
+        return !LanguageServerEnablement.hasScope(languageServerDefinition, scope)
+                || LanguageServerEnablement.isEnabled(languageServerDefinition, scope, project);
     }
 
     /**
@@ -979,17 +1149,16 @@ public class LanguageServerView implements Disposable {
         }
         // Stop and disable the language server when installation is started
         languageServerPanel.addPreInstallAction(() -> {
-            // Stop all servers from all opened project
-            Project[] openProjects = ProjectManager.getInstance().getOpenProjects();
-            for (Project project : openProjects) {
-                if (!project.isDisposed()) {
-                    LanguageServerManager.getInstance(project)
-                            .stop(languageServerDefinition.getId());
-                    languageServerDefinition.setEnabled(false, project);
-                }
+            // Where it runs, and not where another language server of its id, which a project shares, replaces it
+            for (Project project : getProjectsOfLanguageServer()) {
+                LanguageServerManager.getInstance(project)
+                        .stop(languageServerDefinition, LanguageServerManager.StopOptions.DEFAULT);
+                languageServerDefinition.setEnabled(false, project);
             }
         });
-        // Re-enable the language server when installation is terminated
+        // Re-enable the language server when installation is terminated, in the project of this page, where it runs:
+        // its own for a language server which a project shares. A user-defined language server is switched off and on
+        // for the IDE session, so that this switches it on again in the other projects too
         languageServerPanel.addPostInstallAction(() -> {
             languageServerDefinition.setEnabled(true, project);
         });
@@ -998,15 +1167,34 @@ public class LanguageServerView implements Disposable {
     }
 
     /**
+     * Returns the open projects where the language server of this page is the one of its id, where its installer stops
+     * it: its own project for a language server which a project shares (#2588), and else each open project but those
+     * which share a language server of its id, which replaces it there.
+     */
+    private @NotNull List<Project> getProjectsOfLanguageServer() {
+        var registry = LanguageServersRegistry.getInstance();
+        String languageServerId = languageServerDefinition.getId();
+        return Arrays.stream(ProjectManager.getInstance().getOpenProjects())
+                .filter(openProject -> !openProject.isDisposed())
+                .filter(openProject ->
+                        registry.getServerDefinition(openProject, languageServerId) == languageServerDefinition)
+                .toList();
+    }
+
+    /**
      * Creates the row of "Enabled in all projects" and "Enabled in this project", which switch the language server off
-     * or on in its settings, for a user-defined language server and for one of a plugin alike.
+     * or on in its settings, for a user-defined language server and for one of a plugin alike, and of "Enabled in this
+     * project" only for a language server which a project shares (#2588).
      */
     private @NotNull JComponent createEnablementPanel() {
         enabledInAllProjectsCheckBox.setToolTipText(LanguageServerBundle.message("language.server.enabled.in.all.projects.tooltip"));
         enabledInThisProjectCheckBox.setToolTipText(LanguageServerBundle.message("language.server.enabled.in.this.project.tooltip"));
         JPanel panel = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
-        panel.add(enabledInAllProjectsCheckBox);
-        panel.add(Box.createHorizontalStrut(JBUI.scale(20)));
+        // Not for a language server which a project shares, which is switched off in its project only
+        if (LanguageServerEnablement.hasScope(languageServerDefinition, Scope.ALL_PROJECTS)) {
+            panel.add(enabledInAllProjectsCheckBox);
+            panel.add(Box.createHorizontalStrut(JBUI.scale(20)));
+        }
         panel.add(enabledInThisProjectCheckBox);
         if (languageServerDefinition instanceof UserDefinedLanguageServerDefinition userDefined
                 && userDefined.getTemplateId() != null) {
@@ -1097,6 +1285,14 @@ public class LanguageServerView implements Disposable {
         }
     }
 
+    /**
+     * Returns true for a language server which a project shares in its folder (#2588), which stores no environment
+     * variables.
+     */
+    private boolean isProjectServer() {
+        return languageServerDefinition instanceof ProjectUserDefinedLanguageServerDefinition;
+    }
+
     private UIConfiguration createUIConfiguration() {
         boolean isUserDefined = languageServerDefinition instanceof UserDefinedLanguageServerDefinition;
         var settingsContributor = languageServerDefinition.getLanguageServerSettingsContributor();
@@ -1105,6 +1301,8 @@ public class LanguageServerView implements Disposable {
         // Server tab configuration
         configuration.setShowServerName(false);
         configuration.setShowCommandLine(isUserDefined);
+        // A project shares no environment variables (#2588, Q1), which Apply wouldn't save
+        configuration.setShowEnvironmentVariables(!isProjectServer());
 
         // Mappings tab configuration
         configuration.setServerMappingsEditable(isUserDefined);

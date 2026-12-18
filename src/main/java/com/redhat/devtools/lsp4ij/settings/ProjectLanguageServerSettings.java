@@ -35,6 +35,8 @@ import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.ServerMessageHandler;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
+import com.redhat.devtools.lsp4ij.project.ProjectLanguageServers;
+import com.redhat.devtools.lsp4ij.project.ProjectUserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinitionListener;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
@@ -58,6 +60,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -132,6 +136,27 @@ public class ProjectLanguageServerSettings extends LanguageServerSettings implem
         }
     };
 
+    // Tells the language servers of the project whose settings change once a language server which the project shares
+    // is added or removed (#2588): its id, which the settings may be stored with, may be the one of settings which
+    // applied to another language server until then, by its template or its name, or the one of a language server of
+    // the IDE which it replaces
+    private final LanguageServerDefinitionListener projectServersListener = new LanguageServerDefinitionListener() {
+        @Override
+        public void handleAdded(@NotNull LanguageServerAddedEvent event) {
+            tellLanguageServersOfProjectServers(event.serverDefinitions, true);
+        }
+
+        @Override
+        public void handleRemoved(@NotNull LanguageServerRemovedEvent event) {
+            tellLanguageServersOfProjectServers(event.serverDefinitions, false);
+        }
+
+        @Override
+        public void handleChanged(@NotNull LanguageServerChangedEvent event) {
+            userDefinedServersListener.handleChanged(event);
+        }
+    };
+
     /**
      * Creates the settings of the given project, as IntelliJ does for its service.
      *
@@ -198,12 +223,81 @@ public class ProjectLanguageServerSettings extends LanguageServerSettings implem
         if (!initialized) {
             initialized = true;
             LanguageServersRegistry.getInstance().addLanguageServerDefinitionListener(userDefinedServersListener);
+            if (!project.isDefault()) {
+                ProjectLanguageServers.getInstance(project).addLanguageServerDefinitionListener(projectServersListener);
+            }
         }
     }
 
     @Override
     public void dispose() {
         LanguageServersRegistry.getInstance().removeLanguageServerDefinitionListener(userDefinedServersListener);
+        var projectServers = ProjectLanguageServers.getInstanceIfCreated(project);
+        if (projectServers != null) {
+            projectServers.removeLanguageServerDefinitionListener(projectServersListener);
+        }
+    }
+
+    /**
+     * Tells the given language servers, which were added to the project or removed from it, and the language servers
+     * whose settings that changes, that their settings may have changed: each of the stored settings is resolved among
+     * the language servers of the project before and after the change, and the language servers which it applied to
+     * and applies to are told if they differ. The others aren't told, as a language server which is told gets its
+     * configuration again, or restarts (#2588). A language server of the project which replaces one of the IDE comes
+     * with two events, the removal of the one of the IDE and its addition, and so does its removal: the event of the
+     * language server of the project compares the language servers of the project before the two and after them, and
+     * the event of the language server of the IDE compares nothing, so that no settings resolve among the language
+     * servers between the two, which the project never has.
+     *
+     * @param servers the language servers which were added or removed.
+     * @param added   true if they were added, and false if they were removed.
+     */
+    private void tellLanguageServersOfProjectServers(@NotNull Collection<LanguageServerDefinition> servers,
+                                                     boolean added) {
+        if (project.isDisposed()) {
+            return;
+        }
+        var registry = LanguageServersRegistry.getInstance();
+        Map<String, LanguageServerDefinition> after = new HashMap<>();
+        registry.getServerDefinitions(project).forEach(server -> after.put(server.getId(), server));
+        Map<String, LanguageServerDefinition> before = new HashMap<>(after);
+        for (var server : servers) {
+            if (!(server instanceof ProjectUserDefinedLanguageServerDefinition)) {
+                // A language server of the IDE which a language server of the project replaces, or no longer replaces,
+                // which the event of that one compares
+                continue;
+            }
+            String id = server.getId();
+            if (added) {
+                // Instead of the language server of the IDE which it replaces, if any, whose removal came first
+                var shadowed = registry.getServerDefinition(id);
+                if (shadowed != null) {
+                    before.put(id, shadowed);
+                } else {
+                    before.remove(id, server);
+                }
+            } else {
+                // Instead of the language server of the IDE which comes back, if any, which is added next
+                before.put(id, server);
+            }
+        }
+        Set<String> languageServerIds = new HashSet<>();
+        servers.forEach(server -> languageServerIds.add(server.getId()));
+        for (String storedId : storedIds) {
+            var settings = super.getLanguageServerSettings(storedId);
+            if (settings == null) {
+                continue;
+            }
+            var appliedTo = resolve(storedId, settings, before).server();
+            var appliesTo = resolve(storedId, settings, after).server();
+            if (appliedTo != appliesTo) {
+                Stream.of(appliedTo, appliesTo)
+                        .filter(Objects::nonNull)
+                        .forEach(server -> languageServerIds.add(server.getId()));
+            }
+        }
+        ApplicationManager.getApplication().invokeLater(() -> languageServerIds.forEach(this::fireConfigurationChanged),
+                project.getDisposed());
     }
 
     /**
@@ -230,7 +324,7 @@ public class ProjectLanguageServerSettings extends LanguageServerSettings implem
         var choices = ServerReferenceChoices.getInstance(project);
         Set<String> languageServerIds = new HashSet<>();
         for (String storedId : storedIds) {
-            var settings = registry.getServerDefinition(storedId) == null
+            var settings = registry.getServerDefinition(project, storedId) == null
                     ? super.getLanguageServerSettings(storedId)
                     : null;
             if (settings == null) {
@@ -247,14 +341,14 @@ public class ProjectLanguageServerSettings extends LanguageServerSettings implem
                     .forEach(server -> languageServerIds.add(server.getId()));
             // And all those which they match by their template or by their name, whichever they applied to before: a
             // language server which they found by its name no longer gets them once one of their template is added
-            registry.getServerDefinitions().stream()
+            registry.getServerDefinitions(project).stream()
                     .filter(UserDefinedLanguageServerDefinition.class::isInstance)
                     .filter(server -> isMatchedBy(settings, referenceOf(server)))
                     .forEach(server -> languageServerIds.add(server.getId()));
             // Those which were added or renamed, which they may have applied to, but not those which were removed
             changed.stream()
                     .map(ServerReference::id)
-                    .filter(id -> registry.getServerDefinition(id) != null)
+                    .filter(id -> registry.getServerDefinition(project, id) != null)
                     .forEach(languageServerIds::add);
         }
         if (!languageServerIds.isEmpty()) {
@@ -308,7 +402,7 @@ public class ProjectLanguageServerSettings extends LanguageServerSettings implem
             boolean notify) {
         var event = super.updateSettings(languageServerId, newSettings, notify);
         var own = super.getLanguageServerSettings(languageServerId);
-        if (own != null && LanguageServersRegistry.getInstance().getServerDefinition(languageServerId)
+        if (own != null && LanguageServersRegistry.getInstance().getServerDefinition(project, languageServerId)
                 instanceof UserDefinedLanguageServerDefinition server) {
             rememberLanguageServer(own, server);
         }
@@ -326,11 +420,11 @@ public class ProjectLanguageServerSettings extends LanguageServerSettings implem
      * first. The settings stored with another id, as another IDE stored them, stay as they are, and so do those which
      * store a template or a name already, which a save of their settings in this IDE updates.
      */
-    private static void rememberLanguageServers(@NotNull MyState state) {
+    private void rememberLanguageServers(@NotNull MyState state) {
         var registry = LanguageServersRegistry.getInstance();
         state.myState.forEach((id, settings) -> {
             if (StringUtils.isBlank(settings.getServerTemplateId()) && StringUtils.isBlank(settings.getServerName())
-                    && registry.getServerDefinition(id) instanceof UserDefinedLanguageServerDefinition server) {
+                    && registry.getServerDefinition(project, id) instanceof UserDefinedLanguageServerDefinition server) {
                 rememberLanguageServer(settings, server);
             }
         });
@@ -354,13 +448,13 @@ public class ProjectLanguageServerSettings extends LanguageServerSettings implem
      */
     private @Nullable String findStoredIdOf(@NotNull String languageServerId) {
         var registry = LanguageServersRegistry.getInstance();
-        if (!(registry.getServerDefinition(languageServerId) instanceof UserDefinedLanguageServerDefinition)) {
+        if (!(registry.getServerDefinition(project, languageServerId) instanceof UserDefinedLanguageServerDefinition)) {
             // The id of the language server of a plugin is the same in every IDE
             return null;
         }
         List<String> found = new ArrayList<>();
         for (String storedId : storedIds) {
-            var settings = registry.getServerDefinition(storedId) == null
+            var settings = registry.getServerDefinition(project, storedId) == null
                     ? super.getLanguageServerSettings(storedId)
                     : null;
             if (settings == null) {
@@ -394,7 +488,7 @@ public class ProjectLanguageServerSettings extends LanguageServerSettings implem
      */
     private @NotNull String toLanguageServerId(@NotNull String storedId,
                                                @Nullable LanguageServerDefinitionSettings settings) {
-        if (settings == null || LanguageServersRegistry.getInstance().getServerDefinition(storedId) != null) {
+        if (settings == null || LanguageServersRegistry.getInstance().getServerDefinition(project, storedId) != null) {
             return storedId;
         }
         var server = resolve(storedId, settings).server();
@@ -409,11 +503,31 @@ public class ProjectLanguageServerSettings extends LanguageServerSettings implem
             @NotNull String storedId,
             @NotNull LanguageServerDefinitionSettings settings) {
         var registry = LanguageServersRegistry.getInstance();
+        return resolve(storedId, settings, id -> registry.getServerDefinition(project, id),
+                () -> registry.getServerDefinitions(project));
+    }
+
+    /**
+     * Resolves the language server which the given settings, stored with the given id, apply to among the given
+     * language servers, by their ids, as the project has them before or after a change.
+     */
+    private @NotNull ServerReference.Resolution<LanguageServerDefinition> resolve(
+            @NotNull String storedId,
+            @NotNull LanguageServerDefinitionSettings settings,
+            @NotNull Map<String, LanguageServerDefinition> servers) {
+        return resolve(storedId, settings, servers::get, servers::values);
+    }
+
+    private @NotNull ServerReference.Resolution<LanguageServerDefinition> resolve(
+            @NotNull String storedId,
+            @NotNull LanguageServerDefinitionSettings settings,
+            @NotNull Function<String, LanguageServerDefinition> findById,
+            @NotNull Supplier<Collection<LanguageServerDefinition>> servers) {
         var reference = new ServerReference(storedId, settings.getServerTemplateId(), settings.getServerName());
         return reference.resolve(new ServerReference.Servers<>() {
             @Override
             public @Nullable LanguageServerDefinition findById(@NotNull String id) {
-                return registry.getServerDefinition(id);
+                return findById.apply(id);
             }
 
             @Override
@@ -425,7 +539,7 @@ public class ProjectLanguageServerSettings extends LanguageServerSettings implem
 
             @Override
             public @NotNull Collection<LanguageServerDefinition> getUserDefined() {
-                return registry.getServerDefinitions().stream()
+                return servers.get().stream()
                         .filter(UserDefinedLanguageServerDefinition.class::isInstance)
                         .toList();
             }
@@ -584,7 +698,7 @@ public class ProjectLanguageServerSettings extends LanguageServerSettings implem
         if (project.isDisposed() || project.isDefault() || !notifiedLeftOut.add(languageServerId)) {
             return;
         }
-        var definition = LanguageServersRegistry.getInstance().getServerDefinition(languageServerId);
+        var definition = LanguageServersRegistry.getInstance().getServerDefinition(project, languageServerId);
         String name = definition != null ? definition.getDisplayName() : languageServerId;
         String message = cause != null
                 ? LanguageServerBundle.message("language.server.project.configuration.invalid.notification", name, reason)

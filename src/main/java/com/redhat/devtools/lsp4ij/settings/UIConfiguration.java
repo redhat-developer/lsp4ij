@@ -23,6 +23,8 @@ public class UIConfiguration {
     // Server tab configuration
     private boolean showServerName;
     private boolean showCommandLine;
+    // With the command line, but for a language server which a project shares, which stores none (#2588)
+    private boolean showEnvironmentVariables = true;
 
     // Mapping tab configuration
     private boolean serverMappingsEditable;
@@ -78,6 +80,25 @@ public class UIConfiguration {
      */
     public void setShowCommandLine(boolean showCommandLine) {
         this.showCommandLine = showCommandLine;
+    }
+
+    /**
+     * Returns whether the environment variables of the server are displayed with its command line, which they are by
+     * default.
+     *
+     * @return true if the environment variables are shown with the command line, false otherwise
+     */
+    public boolean isShowEnvironmentVariables() {
+        return showEnvironmentVariables;
+    }
+
+    /**
+     * Sets whether the environment variables of the server are displayed with its command line.
+     *
+     * @param showEnvironmentVariables true to show the environment variables with the command line, false to hide them
+     */
+    public void setShowEnvironmentVariables(boolean showEnvironmentVariables) {
+        this.showEnvironmentVariables = showEnvironmentVariables;
     }
 
     /**

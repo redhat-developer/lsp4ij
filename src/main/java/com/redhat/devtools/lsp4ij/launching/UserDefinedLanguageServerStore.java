@@ -15,7 +15,9 @@ package com.redhat.devtools.lsp4ij.launching;
 
 import com.redhat.devtools.lsp4ij.launching.UserDefinedLanguageServerSettings.UserDefinedLanguageServerItemSettings;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateBase;
+import com.redhat.devtools.lsp4ij.project.ProjectUserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
+import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
 import com.redhat.devtools.lsp4ij.settings.LanguageServerSettings;
 import org.jetbrains.annotations.ApiStatus;
@@ -39,10 +41,13 @@ public interface UserDefinedLanguageServerStore {
      * Returns the store of the given language server.
      *
      * @param definition a language server, user-defined or from a plugin.
-     * @return the store of the language server: the settings of the IDE, which store every language server until a
-     * language server can be shared with a project, and which keep the configuration of a language server of a plugin.
+     * @return the store of the language server: that of its project for a language server which a project shares, and
+     * else the settings of the IDE, which keep the configuration of a language server of a plugin too.
      */
     static @NotNull UserDefinedLanguageServerStore of(@NotNull LanguageServerDefinition definition) {
+        if (definition instanceof ProjectUserDefinedLanguageServerDefinition projectServer) {
+            return projectServer.getStore();
+        }
         return ide();
     }
 
@@ -83,6 +88,33 @@ public interface UserDefinedLanguageServerStore {
      * @param transport   how LSP4IJ talks to the language server with that command.
      */
     void setCommandLine(@NotNull String serverId, @Nullable String commandLine, @NotNull UserDefinedTransport transport);
+
+    /**
+     * Stores the command and the transport which an installer gave the given language server, as
+     * {@link #setCommandLine(String, String, UserDefinedTransport)} does, for that language server only: a store which
+     * stores them later stores nothing once another language server of the same id replaced it.
+     *
+     * @param definition  the language server.
+     * @param commandLine the command of the language server.
+     * @param transport   how LSP4IJ talks to the language server with that command.
+     */
+    default void setCommandLine(@NotNull UserDefinedLanguageServerDefinition definition,
+                                @Nullable String commandLine,
+                                @NotNull UserDefinedTransport transport) {
+        setCommandLine(definition.getId(), commandLine, transport);
+    }
+
+    /**
+     * Returns true if this store has the command and the transport which the given language server has: the settings of
+     * the IDE have them as soon as they are set, and a store which stores them later, or which couldn't, may not, so
+     * that an installer which sets them again stores them.
+     *
+     * @param definition the language server.
+     * @return true if this store has the command and the transport of the language server.
+     */
+    default boolean hasCommandLineOf(@NotNull UserDefinedLanguageServerDefinition definition) {
+        return true;
+    }
 
     /**
      * Stores the values of the template which the given language server was created from, after an update from it

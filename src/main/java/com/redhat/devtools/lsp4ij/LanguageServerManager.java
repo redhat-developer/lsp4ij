@@ -68,7 +68,7 @@ public class LanguageServerManager {
      */
     @Nullable
     public ServerStatus getServerStatus(@NotNull String languageServerId) {
-        var serverDefinition = LanguageServersRegistry.getInstance().getServerDefinition(languageServerId);
+        var serverDefinition = LanguageServersRegistry.getInstance().getServerDefinition(project, languageServerId);
         if (serverDefinition == null) {
             return null;
         }
@@ -106,7 +106,7 @@ public class LanguageServerManager {
     @Nullable
     public ServerStatus getServerStatus(@NotNull String languageServerId,
                                         @NotNull WorkspaceFolder instanceRoot) {
-        var serverDefinition = LanguageServersRegistry.getInstance().getServerDefinition(languageServerId);
+        var serverDefinition = LanguageServersRegistry.getInstance().getServerDefinition(project, languageServerId);
         if (serverDefinition == null) {
             return null;
         }
@@ -136,7 +136,7 @@ public class LanguageServerManager {
      */
     public void start(@NotNull String languageServerId,
                       @NotNull StartOptions options) {
-        var serverDefinition = LanguageServersRegistry.getInstance().getServerDefinition(languageServerId);
+        var serverDefinition = LanguageServersRegistry.getInstance().getServerDefinition(project, languageServerId);
         if (serverDefinition == null) {
             return;
         }
@@ -224,7 +224,7 @@ public class LanguageServerManager {
     public void start(@NotNull String languageServerId,
                       @NotNull WorkspaceFolder instanceRoot,
                       @NotNull StartOptions options) {
-        var serverDefinition = LanguageServersRegistry.getInstance().getServerDefinition(languageServerId);
+        var serverDefinition = LanguageServersRegistry.getInstance().getServerDefinition(project, languageServerId);
         if (serverDefinition == null) {
             return;
         }
@@ -267,7 +267,7 @@ public class LanguageServerManager {
      * before a restart or {@link StartOptions#isWillEnable()}, which would switch it on, or throw for it.
      */
     private boolean checkDisabledInSettings(@NotNull LanguageServerDefinition serverDefinition) {
-        var scope = LanguageServerEnablement.getDisabledScope(serverDefinition.getId(), project);
+        var scope = LanguageServerEnablement.getDisabledScope(serverDefinition, project);
         if (scope == null) {
             return false;
         }
@@ -296,7 +296,7 @@ public class LanguageServerManager {
      */
     public void stop(@NotNull String languageServerId,
                      @NotNull StopOptions options) {
-        var serverDefinition = LanguageServersRegistry.getInstance().getServerDefinition(languageServerId);
+        var serverDefinition = LanguageServersRegistry.getInstance().getServerDefinition(project, languageServerId);
         if (serverDefinition == null) {
             return;
         }
@@ -378,7 +378,7 @@ public class LanguageServerManager {
     public void stop(@NotNull String languageServerId,
                      @NotNull WorkspaceFolder instanceRoot,
                      @NotNull StopOptions options) {
-        var serverDefinition = LanguageServersRegistry.getInstance().getServerDefinition(languageServerId);
+        var serverDefinition = LanguageServersRegistry.getInstance().getServerDefinition(project, languageServerId);
         if (serverDefinition == null) {
             return;
         }
@@ -407,7 +407,7 @@ public class LanguageServerManager {
      */
     public void install(@NotNull String languageServerId,
                         @NotNull ServerInstallationContext context) {
-        var serverDefinition = LanguageServersRegistry.getInstance().getServerDefinition(languageServerId);
+        var serverDefinition = LanguageServersRegistry.getInstance().getServerDefinition(project, languageServerId);
         if (serverDefinition == null) {
             return;
         }
@@ -501,7 +501,7 @@ public class LanguageServerManager {
      * @return the initialized language server item from the given language server id and null otherwise.
      */
     public CompletableFuture<@Nullable LanguageServerItem> getLanguageServer(@NotNull String languageServerId) {
-        LanguageServerDefinition serverDefinition = LanguageServersRegistry.getInstance().getServerDefinition(languageServerId);
+        LanguageServerDefinition serverDefinition = LanguageServersRegistry.getInstance().getServerDefinition(project, languageServerId);
         if (serverDefinition == null) {
             return CompletableFuture.completedFuture(null);
         }
@@ -539,7 +539,7 @@ public class LanguageServerManager {
     @ApiStatus.Experimental
     public CompletableFuture<@Nullable LanguageServerItem> getLanguageServer(@NotNull String languageServerId,
                                                                             @NotNull VirtualFile file) {
-        var serverDefinition = LanguageServersRegistry.getInstance().getServerDefinition(languageServerId);
+        var serverDefinition = LanguageServersRegistry.getInstance().getServerDefinition(project, languageServerId);
         if (serverDefinition == null) {
             return CompletableFuture.completedFuture(null);
         }
@@ -574,7 +574,7 @@ public class LanguageServerManager {
      */
     @ApiStatus.Experimental
     public CompletableFuture<@NotNull List<LanguageServerItem>> getLanguageServers(@NotNull String languageServerId) {
-        var serverDefinition = LanguageServersRegistry.getInstance().getServerDefinition(languageServerId);
+        var serverDefinition = LanguageServersRegistry.getInstance().getServerDefinition(project, languageServerId);
         if (serverDefinition == null) {
             return CompletableFuture.completedFuture(List.of());
         }
@@ -633,7 +633,7 @@ public class LanguageServerManager {
      */
     @NotNull
     public List<LanguageServerItem> getStartedLanguageServers(@NotNull String languageServerId) {
-        var serverDefinition = LanguageServersRegistry.getInstance().getServerDefinition(languageServerId);
+        var serverDefinition = LanguageServersRegistry.getInstance().getServerDefinition(project, languageServerId);
         if (serverDefinition == null) {
             return List.of();
         }

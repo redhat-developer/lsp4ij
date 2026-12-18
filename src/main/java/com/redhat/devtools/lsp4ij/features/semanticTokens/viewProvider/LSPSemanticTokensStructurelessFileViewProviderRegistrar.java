@@ -33,6 +33,7 @@ import com.intellij.psi.PsiManager;
 import com.intellij.util.FileContentUtilCore;
 import com.intellij.util.containers.ContainerUtil;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
+import com.redhat.devtools.lsp4ij.project.ProjectLanguageServers;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinitionListener;
 import kotlin.Unit;
@@ -59,7 +60,8 @@ public class LSPSemanticTokensStructurelessFileViewProviderRegistrar {
         // Determine the file type associations and filename matchers for language servers
         Set<FileType> lspFileTypes = new HashSet<>();
         Set<FileNameMatcher> lspFilenameMatchers = new HashSet<>();
-        for (LanguageServerDefinition languageServerDefinition : LanguageServersRegistry.getInstance().getServerDefinitions()) {
+        // Of all open projects, as the file types are registered for all of them (#2588)
+        for (LanguageServerDefinition languageServerDefinition : LanguageServersRegistry.getInstance().getServerDefinitionsOfAllProjects()) {
             ContainerUtil.addAllNotNull(lspFileTypes, languageServerDefinition.getFileTypeMappings().keySet());
             for (Pair<List<FileNameMatcher>, String> filenameMatcherMapping : languageServerDefinition.getFilenameMatcherMappings()) {
                 ContainerUtil.addAllNotNull(lspFilenameMatchers, filenameMatcherMapping.getFirst());
@@ -198,6 +200,8 @@ public class LSPSemanticTokensStructurelessFileViewProviderRegistrar {
         public Object execute(@NotNull Project project, @NotNull Continuation<? super Unit> continuation) {
             // We can't register this listener in plugin.xml, so register it when the first project is opened
             LanguageServerDefinitionsChangedListener.registerOnce();
+            // And for the language servers which each project shares, which the registry doesn't tell (#2588)
+            ProjectLanguageServers.getInstance(project).addLanguageServerDefinitionListener(LanguageServerDefinitionsChangedListener.INSTANCE);
             registerFileTypes();
             return null;
         }
@@ -214,13 +218,14 @@ public class LSPSemanticTokensStructurelessFileViewProviderRegistrar {
 
     // Register structureless file types when language server definitions change
     private static class LanguageServerDefinitionsChangedListener implements LanguageServerDefinitionListener {
+        private static final LanguageServerDefinitionsChangedListener INSTANCE = new LanguageServerDefinitionsChangedListener();
         private static volatile boolean addedLanguageServerDefinitionListener = false;
 
         private static void registerOnce() {
             if (!addedLanguageServerDefinitionListener) {
                 synchronized (LSPSemanticTokensStructurelessFileViewProviderRegistrar.class) {
                     if (!addedLanguageServerDefinitionListener) {
-                        LanguageServersRegistry.getInstance().addLanguageServerDefinitionListener(new LanguageServerDefinitionsChangedListener());
+                        LanguageServersRegistry.getInstance().addLanguageServerDefinitionListener(INSTANCE);
                         addedLanguageServerDefinitionListener = true;
                     }
                 }

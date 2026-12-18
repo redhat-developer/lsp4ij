@@ -25,6 +25,7 @@ import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServerManager;
 import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
 import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures;
+import com.redhat.devtools.lsp4ij.project.ProjectUserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
@@ -56,6 +57,9 @@ public final class LanguageServerEnablement {
     // The general notifications of LSP4IJ, see plugin.xml
     private static final String NOTIFICATION_GROUP_ID = "LSP4IJ general notifications";
 
+    // The ids of user-defined language servers are UUIDs, which never start so
+    private static final String PROJECT_FOLDER_KEY_PREFIX = "project-folder:";
+
     /**
      * The scope in which a language server is switched off or on in its settings.
      */
@@ -75,8 +79,25 @@ public final class LanguageServerEnablement {
     }
 
     /**
-     * Returns the scope in which the given language server is switched off in its settings, all projects first, and
-     * null if neither switches it off. Two lookups in immutable sets, as each check of a language server reads it.
+     * Returns the key of the given language server in the settings which switch it off: its id, except for a language
+     * server which a project shares in its folder (#2588), whose key is its own, so that it is switched off or on apart
+     * from the language server of the IDE with its id, which it replaces in its project only, and which comes back
+     * there with its own switch once the project server is gone.
+     *
+     * @param definition the language server definition.
+     * @return the key of the language server in the settings which switch it off.
+     */
+    public static @NotNull String enablementKey(@NotNull LanguageServerDefinition definition) {
+        return definition instanceof ProjectUserDefinedLanguageServerDefinition
+                ? PROJECT_FOLDER_KEY_PREFIX + definition.getId()
+                : definition.getId();
+    }
+
+    /**
+     * Returns the scope in which the language server of the IDE or of a plugin with the given id is switched off in its
+     * settings, all projects first, and null if neither switches it off. Two lookups in immutable sets, as each check
+     * of a language server reads it. For a language server which a project shares, whose key isn't its id,
+     * {@link #getDisabledScope(LanguageServerDefinition, Project)} answers.
      *
      * @param languageServerId the language server id.
      * @param project          the project, or null for all projects only.
@@ -93,10 +114,62 @@ public final class LanguageServerEnablement {
     }
 
     /**
-     * Returns false if the given language server is switched off in the given scope of its settings, and true otherwise.
-     * This is the flag of that scope only, not whether the language server may run: the other scope, a stop or its
-     * plugin can keep it off all the same, see {@link #getDisabledScope(String, Project)} and
-     * {@link LanguageServerDefinition#isEnabled(Project)}.
+     * Returns the scope in which the given language server is switched off in its settings, as
+     * {@link #getDisabledScope(String, Project)} does, among the scopes which it has, see {@link #hasScope}, and by its
+     * key, see {@link #enablementKey}: the settings of all projects don't switch off a language server which a project
+     * shares, nor does the switch of the language server of the IDE with its id in the project.
+     *
+     * @param definition the language server definition.
+     * @param project    the project, or null for all projects only.
+     * @return the scope in which the language server is switched off, and null if it isn't.
+     */
+    public static @Nullable Scope getDisabledScope(@NotNull LanguageServerDefinition definition,
+                                                   @Nullable Project project) {
+        String key = enablementKey(definition);
+        if (hasScope(definition, Scope.ALL_PROJECTS)
+                && isDisabled(key, findStore(Scope.ALL_PROJECTS, project))) {
+            return Scope.ALL_PROJECTS;
+        }
+        if (isDisabled(key, findStore(Scope.PROJECT, project))) {
+            return Scope.PROJECT;
+        }
+        return null;
+    }
+
+    /**
+     * Returns true if the given scope of the settings switches the given language server off or on. A language server
+     * which a project shares in its folder (#2588) has the scope of its project only, the one project whose files it
+     * serves.
+     *
+     * @param definition the language server definition.
+     * @param scope      the scope.
+     * @return true if the scope switches the language server off or on.
+     */
+    public static boolean hasScope(@NotNull LanguageServerDefinition definition, @NotNull Scope scope) {
+        return scope == Scope.PROJECT || !(definition instanceof ProjectUserDefinedLanguageServerDefinition);
+    }
+
+    /**
+     * Returns false if the given language server is switched off in the given scope of its settings, and true otherwise,
+     * by its key, see {@link #enablementKey}. This is the flag of that scope only, not whether the language server may
+     * run: the other scope, a stop or its plugin can keep it off all the same, see
+     * {@link #getDisabledScope(LanguageServerDefinition, Project)} and {@link LanguageServerDefinition#isEnabled(Project)}.
+     *
+     * @param definition the language server definition.
+     * @param scope      the scope.
+     * @param project    the project, whose settings the project scope reads.
+     * @return false if the language server is switched off in the given scope, and true otherwise.
+     */
+    public static boolean isEnabled(@NotNull LanguageServerDefinition definition,
+                                    @NotNull Scope scope,
+                                    @NotNull Project project) {
+        return !isDisabled(enablementKey(definition), findStore(scope, project));
+    }
+
+    /**
+     * Returns false if the language server of the IDE or of a plugin with the given id is switched off in the given
+     * scope of its settings, and true otherwise, as {@link #isEnabled(LanguageServerDefinition, Scope, Project)} does
+     * for a language server whose key is its id.
      *
      * @param languageServerId the language server id.
      * @param scope            the scope.
@@ -117,7 +190,8 @@ public final class LanguageServerEnablement {
      * user does, it is switched on for the IDE session too, which undoes a stop, as Enable and Start does, and starts in
      * the projects of the scope for the open files that it serves, except where the other scope keeps it off. A failure
      * in one project doesn't keep it from stopping or starting in the others; it is logged and notified once. Nothing
-     * changes if the settings already say so.
+     * changes if the settings already say so, nor in a scope which the language server hasn't, see {@link #hasScope}.
+     * The settings keep it by its key, see {@link #enablementKey}, and the listeners are told its id.
      *
      * @param definition the language server definition.
      * @param scope      the scope.
@@ -128,8 +202,8 @@ public final class LanguageServerEnablement {
                                   @NotNull Scope scope,
                                   boolean enabled,
                                   @NotNull Project project) {
-        var store = findStore(scope, project);
-        if (store == null || !store.setDisabled(definition.getId(), !enabled)) {
+        var store = hasScope(definition, scope) ? findStore(scope, project) : null;
+        if (store == null || !store.setDisabled(enablementKey(definition), !enabled)) {
             return;
         }
         var projects = getProjects(scope, project);
@@ -142,10 +216,11 @@ public final class LanguageServerEnablement {
     }
 
     /**
-     * Switches the given language server on in both scopes of its settings, as Enable and Start does, which then
-     * switches it on for the IDE session and starts it in the given project. In the other open projects, a language
-     * server switched on in all projects is switched on for the IDE session too, and starts for the open files that it
-     * serves, except where its project scope keeps it off.
+     * Switches the given language server on in both scopes of its settings, those which it has, see {@link #hasScope},
+     * as Enable and Start does, which then switches it on for the IDE session and starts it in the given project. In
+     * the other open projects, a language server switched on in all projects is switched on for the IDE session too,
+     * and starts for the open files that it serves, except where its project scope keeps it off. The settings keep it
+     * by its key, see {@link #enablementKey}.
      *
      * @param definition the language server definition.
      * @param project    the project of the Enable and Start.
@@ -153,10 +228,11 @@ public final class LanguageServerEnablement {
     public static void enableInAllScopes(@NotNull LanguageServerDefinition definition,
                                          @NotNull Project project) {
         String languageServerId = definition.getId();
+        String key = enablementKey(definition);
         var projectStore = findStore(Scope.PROJECT, project);
-        boolean inThisProject = projectStore != null && projectStore.setDisabled(languageServerId, false);
-        var globalStore = findStore(Scope.ALL_PROJECTS, project);
-        boolean inAllProjects = globalStore != null && globalStore.setDisabled(languageServerId, false);
+        boolean inThisProject = projectStore != null && projectStore.setDisabled(key, false);
+        var globalStore = hasScope(definition, Scope.ALL_PROJECTS) ? findStore(Scope.ALL_PROJECTS, project) : null;
+        boolean inAllProjects = globalStore != null && globalStore.setDisabled(key, false);
         if (inAllProjects) {
             var otherProjects = getProjects(Scope.ALL_PROJECTS, project).stream()
                     .filter(p -> p != project)
@@ -214,8 +290,8 @@ public final class LanguageServerEnablement {
         }
     }
 
-    private static boolean isDisabled(@NotNull String languageServerId, @Nullable DisabledLanguageServers store) {
-        return store != null && store.isDisabled(languageServerId);
+    private static boolean isDisabled(@NotNull String key, @Nullable DisabledLanguageServers store) {
+        return store != null && store.isDisabled(key);
     }
 
     /**

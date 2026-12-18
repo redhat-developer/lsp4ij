@@ -20,6 +20,7 @@ import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.project.LanguageServerFolderWriter;
 import com.redhat.devtools.lsp4ij.project.ProjectLanguageServerModel;
+import com.redhat.devtools.lsp4ij.project.ProjectUserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.templates.ServerFolderNames;
@@ -237,7 +238,9 @@ public class LanguageServerTemplateManager extends ServerTemplateManager<Languag
                 }
                 // The files of the folder in which a project stores a language server, without its id, template id
                 // and link, which belong to the IDE which imports it (#2588)
-                var files = LanguageServerFolderWriter.export(ProjectLanguageServerModel.of(userDefined)).files();
+                var files = (userDefined instanceof ProjectUserDefinedLanguageServerDefinition projectServer
+                        ? LanguageServerFolderWriter.export(projectServer)
+                        : LanguageServerFolderWriter.export(ProjectLanguageServerModel.of(userDefined))).files();
                 String entryFolderName = ServerFolderNames.allocateUniqueFolderName(userDefined.getDisplayName(), usedFolderNames);
                 for (var file : files.entrySet()) {
                     writeToZip(entryFolderName, file.getKey(), file.getValue(), zos);
