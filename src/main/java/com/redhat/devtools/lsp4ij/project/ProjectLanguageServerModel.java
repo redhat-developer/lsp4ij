@@ -150,6 +150,20 @@ public record ProjectLanguageServerModel(@NotNull String id,
                 definition.getIgnoredTemplateVersion());
     }
 
+    /**
+     * Returns this model with the given id, as the folder whose id the folder of another language server has already,
+     * as its copy, loads under the id of its own name (G7 of #2588), until that id is written.
+     *
+     * @param id the id of the language server.
+     * @return the model with that id.
+     */
+    public @NotNull ProjectLanguageServerModel withId(@NotNull String id) {
+        return new ProjectLanguageServerModel(id, name, templateId, url, command, workingDir, transport,
+                supportedTransports, inputs, mappings, unresolvedMappings, expandConfiguration, configuration,
+                configurationSchema, initializationOptions, experimental, clientConfiguration, installerConfiguration,
+                workspaceFolderStrategyConfiguration, templateBase, ignoredTemplateVersion);
+    }
+
     public @NotNull Builder toBuilder() {
         return new Builder(this);
     }

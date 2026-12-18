@@ -1,0 +1,2427 @@
+/*******************************************************************************
+ * Copyright (c) 2026 Red Hat Inc. and others.
+ *
+ * This program and the accompanying materials are made available under the
+ * terms of the Eclipse Public License v. 2.0 which is available at
+ * http://www.eclipse.org/legal/epl-2.0, or the Apache License, Version 2.0
+ * which is available at https://www.apache.org/licenses/LICENSE-2.0.
+ *
+ * SPDX-License-Identifier: EPL-2.0 OR Apache-2.0
+ *
+ * Contributors:
+ *     Red Hat Inc. - initial API and implementation
+ *******************************************************************************/
+package com.redhat.devtools.lsp4ij.project;
+
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.intellij.execution.RunManager;
+import com.intellij.execution.configurations.ConfigurationTypeUtil;
+import com.intellij.execution.executors.DefaultDebugExecutor;
+import com.intellij.execution.runners.ExecutionEnvironmentBuilder;
+import com.intellij.ide.trustedProjects.TrustedProjects;
+import com.intellij.lang.Language;
+import com.intellij.notification.Notification;
+import com.intellij.notification.NotificationDisplayType;
+import com.intellij.notification.NotificationGroupManager;
+import com.intellij.notification.NotificationType;
+import com.intellij.notification.Notifications;
+import com.intellij.openapi.Disposable;
+import com.intellij.openapi.actionSystem.ActionManager;
+import com.intellij.openapi.actionSystem.AnAction;
+import com.intellij.openapi.actionSystem.AnActionEvent;
+import com.intellij.openapi.actionSystem.ex.AnActionListener;
+import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.application.PathManager;
+import com.intellij.openapi.application.impl.NonBlockingReadActionImpl;
+import com.intellij.openapi.diagnostic.ControlFlowException;
+import com.intellij.openapi.command.WriteCommandAction;
+import com.intellij.openapi.editor.Document;
+import com.intellij.openapi.fileEditor.FileDocumentManager;
+import com.intellij.openapi.fileEditor.FileEditorManager;
+import com.intellij.openapi.fileEditor.ex.FileEditorManagerEx;
+import com.intellij.openapi.project.Project;
+import com.intellij.openapi.project.ProjectManager;
+import com.intellij.openapi.project.ex.ProjectManagerEx;
+import com.intellij.openapi.ui.TestDialog;
+import com.intellij.openapi.ui.TestDialogManager;
+import com.intellij.openapi.util.Disposer;
+import com.intellij.openapi.util.io.FileUtil;
+import com.intellij.openapi.vfs.LocalFileSystem;
+import com.intellij.openapi.vfs.VfsUtil;
+import com.intellij.openapi.vfs.VirtualFile;
+import com.intellij.testFramework.IndexingTestUtil;
+import com.intellij.testFramework.OpenProjectTaskBuilder;
+import com.intellij.testFramework.PlatformTestUtil;
+import com.intellij.util.concurrency.AppExecutorUtil;
+import com.redhat.devtools.lsp4ij.LSPNotificationConstants;
+import com.redhat.devtools.lsp4ij.LanguageServerBundle;
+import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
+import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
+import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
+import com.redhat.devtools.lsp4ij.dap.DAPBundle;
+import com.redhat.devtools.lsp4ij.dap.LaunchConfiguration;
+import com.redhat.devtools.lsp4ij.dap.configurations.DAPCommandLineState;
+import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfiguration;
+import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfigurationMigration;
+import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptor;
+import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSettings;
+import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSettings.FilterItemSettings;
+import com.redhat.devtools.lsp4ij.fixtures.LSPCodeInsightFixtureTestCase;
+import com.redhat.devtools.lsp4ij.internal.MinLsp4ijVersion;
+import com.redhat.devtools.lsp4ij.mock.MockLanguageServer;
+import com.redhat.devtools.lsp4ij.project.ProjectServersLoader.LoadState;
+import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
+import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinitionListener;
+import kotlin.Unit;
+import kotlin.coroutines.Continuation;
+import kotlin.coroutines.CoroutineContext;
+import kotlin.coroutines.EmptyCoroutineContext;
+import org.eclipse.lsp4j.debug.ExceptionBreakpointsFilter;
+import org.eclipse.lsp4j.jsonrpc.Launcher;
+import org.eclipse.lsp4j.services.LanguageServer;
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
+
+import java.io.File;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+
+import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.recordLogs;
+
+/**
+ * The language servers and the debug adapters which a project shares in {@code .lsp4ij/} load once the project opens,
+ * if it is trusted (#2588): in projects which the tests open as the IDE opens them, with the post-startup activities, or
+ * without them, to listen to the notifications of the project first, where a test loads them as the activity does, off
+ * the event dispatch thread. The trust of the projects isn't the one of headless tests, where every project is trusted:
+ * each test trusts its project, or doesn't, as the user does.
+ */
+public class ProjectServersLoaderTest extends LSPCodeInsightFixtureTestCase {
+
+    private static final String PATTERN = "*.shared";
+    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
+    // Without it, or with true, a headless IDE trusts every project whose trust isn't stored
+    private static final String TRUST_HEADLESS_DISABLED = "idea.trust.headless.disabled";
+    private static final String TRUST_PROJECT_DIALOG_ACTION_ID = "ShowTrustProjectDialog";
+
+    // The projects which a test opens, closed before the fixture's tear down
+    private Disposable projectsLifetime;
+    // The notifications of LSP4IJ in the projects which a test opens with openListening
+    private final List<Notification> notifications = new CopyOnWriteArrayList<>();
+    private String userHome;
+    private @Nullable String trustHeadlessDisabled;
+
+    public ProjectServersLoaderTest() {
+        // The language server of the fixture serves none of the files of the tests
+        super("*.unused");
+    }
+
+    @Override
+    protected void setUp() throws Exception {
+        super.setUp();
+        userHome = System.getProperty("user.home");
+        trustHeadlessDisabled = System.getProperty(TRUST_HEADLESS_DISABLED);
+        System.setProperty(TRUST_HEADLESS_DISABLED, "false");
+        projectsLifetime = Disposer.newDisposable();
+    }
+
+    @Override
+    protected void tearDown() throws Exception {
+        try {
+            System.setProperty("user.home", userHome);
+            // While the projects are open: a read of .lsp4ij in the background which ends once its project is closed
+            // fails the test
+            NonBlockingReadActionImpl.waitForAsyncTaskCompletion();
+        } catch (Throwable e) {
+            addSuppressedException(e);
+        } finally {
+            try {
+                Disposer.dispose(projectsLifetime);
+            } finally {
+                if (trustHeadlessDisabled == null) {
+                    System.clearProperty(TRUST_HEADLESS_DISABLED);
+                } else {
+                    System.setProperty(TRUST_HEADLESS_DISABLED, trustHeadlessDisabled);
+                }
+                super.tearDown();
+            }
+        }
+    }
+
+    public void testAProjectWithoutTheFolderSharesNothing() throws IOException {
+        Project project = open(newProjectDir());
+
+        assertEquals(LoadState.NONE, waitLoaded(project));
+    }
+
+    public void testAnUntrustedProjectWithoutTheFolderSharesNothing() throws IOException {
+        Path dir = newProjectDir();
+        TrustedProjects.setProjectTrusted(dir, false);
+
+        Project project = openAndListen(dir);
+
+        assertEquals("only a project with .lsp4ij needs its trust", LoadState.NONE, waitLoaded(project));
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        assertEquals(List.of(), notifications);
+    }
+
+    public void testTheDefaultProjectSharesNothing() {
+        Project project = ProjectManager.getInstance().getDefaultProject();
+        assertNull(ProjectServersLoader.getFolder(project));
+        assertEquals("without a load, as its activities don't run", LoadState.NONE,
+                ProjectServersLoader.getInstance(project).whenLoaded().getNow(null));
+    }
+
+    public void testTheLanguageServerOfTheProjectStartsForItsOpenFile() throws IOException {
+        Path dir = newProjectDir();
+        String serverId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "mock", serverId, "Shared server", mockServerCommand());
+        Path source = Files.writeString(dir.resolve("open.shared"), "text");
+
+        Project project = open(dir);
+
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        var server = ProjectLanguageServers.getInstance(project).getServerDefinition(serverId);
+        assertNotNull("the language server of the folder must be registered", server);
+        assertEquals("Shared server", server.getDisplayName());
+        assertEquals(dir.resolve(".lsp4ij").resolve("lsp").resolve("mock"), server.getFolder());
+        LanguageServiceAccessor.getInstance(project);
+        VirtualFile file = findFile(source);
+        FileEditorManager.getInstance(project).openFile(file, true);
+        waitUntilConnected(project, file, server, "the language server of the project must open its file");
+    }
+
+    public void testAFolderWithoutATemplateIsNoServerAndOneWithFilesOfAServerIsTold() throws IOException {
+        Path dir = newProjectDir();
+        String serverId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "server", serverId, "Shared server", "server");
+        Path lsp = dir.resolve(".lsp4ij").resolve("lsp");
+        write(lsp.resolve("notes").resolve("README.md"), "Notes");
+        write(lsp.resolve("settings-only").resolve("Settings.json"), "{}");
+        // A file named as the template in another case, which isn't the template
+        Path upper = lsp.resolve("upper").resolve("Template.json");
+        write(upper, "{\"name\": \"Upper\"}");
+        write(dir.resolve(".lsp4ij").resolve("dap").resolve("empty").resolve("launch.json"), "{}");
+        write(dir.resolve(".lsp4ij").resolve("dap").resolve("notes").resolve("launch.txt"), "Notes");
+        List<LogRecord> logs = recordLogs(ProjectServersLoader.class, getTestRootDisposable());
+
+        Project project = openAndListen(dir);
+
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        assertEquals(List.of(serverId), ProjectLanguageServers.getInstance(project).getServerDefinitions().stream()
+                .map(LanguageServerDefinition::getId)
+                .toList());
+        assertEquals(List.of(), ProjectDebugAdapters.getInstance(project).getDebugAdapterServers().stream().toList());
+        waitForNotifications(3);
+        assertEquals("a folder without anything of a server is no server, which isn't told",
+                List.of(".lsp4ij/lsp/settings-only", ".lsp4ij/lsp/upper", ".lsp4ij/dap/empty"),
+                notifications.stream().map(Notification::getTitle).toList());
+        for (var notification : notifications) {
+            assertEquals("the folder may not be a server", NotificationType.WARNING, notification.getType());
+        }
+        var settingsOnly = notificationTitled(".lsp4ij/lsp/settings-only");
+        assertEquals(LanguageServerBundle.message("language.server.project.folder.template.missing",
+                ".lsp4ij/lsp/settings-only"), settingsOnly.getContent());
+        assertEquals(List.of(LanguageServerBundle.message("language.server.project.folder.read.failed.show")),
+                settingsOnly.getActions().stream().map(AnAction::getTemplateText).toList());
+        assertEquals(LanguageServerBundle.message("language.server.project.folder.template.missing",
+                ".lsp4ij/dap/empty"), notificationTitled(".lsp4ij/dap/empty").getContent());
+        var ofUpper = notificationTitled(".lsp4ij/lsp/upper");
+        assertEquals(LanguageServerBundle.message("language.server.project.folder.template.case", ".lsp4ij/lsp/upper",
+                "Template.json"), ofUpper.getContent());
+        assertEquals("the file in another case", List.of(LanguageServerBundle.message(
+                        "language.server.project.folder.read.failed.open")),
+                ofUpper.getActions().stream().map(AnAction::getTemplateText).toList());
+        assertEquals("logged once per folder", 3, logs.stream()
+                .filter(record -> record.getLevel() == Level.WARNING)
+                .count());
+
+        // Open File
+        fire(ofUpper, LanguageServerBundle.message("language.server.project.folder.read.failed.open"));
+        assertTrue(FileEditorManager.getInstance(project).isFileOpen(findFile(upper)));
+    }
+
+    public void testAnUntrustedProjectWhoseFoldersHaveNoTemplateTellsNothing() throws IOException {
+        Path dir = newProjectDir();
+        // A file named as the template in another case, which the scan wouldn't load, also where the file system
+        // ignores the case
+        write(dir.resolve(".lsp4ij").resolve("lsp").resolve("upper").resolve("Template.json"), "{\"name\": \"Upper\"}");
+        write(dir.resolve(".lsp4ij").resolve("dap").resolve("empty").resolve("launch.json"), "{}");
+        TrustedProjects.setProjectTrusted(dir, false);
+
+        Project project = openAndListen(dir);
+
+        assertEquals(LoadState.NOT_TRUSTED, waitLoaded(project));
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        assertEquals("no server waits for the trust", List.of(), notifications);
+    }
+
+    public void testAnUntrustedProjectCountsAFolderWhoseFilesCantBeListed() throws IOException {
+        Path dir = newProjectDir();
+        writeLanguageServer(dir, "a-server", UUID.randomUUID().toString(), "Shared server", "server");
+        Path locked = dir.resolve(".lsp4ij").resolve("lsp").resolve("locked");
+        write(locked.resolve("template.json"), "{\"name\": \"Locked\"}");
+        TrustedProjects.setProjectTrusted(dir, false);
+        if (!locked.toFile().setReadable(false) || Files.isReadable(locked)) {
+            // Neither on Windows, where a folder can't be made unreadable so, nor for a user who reads every file
+            return;
+        }
+        try {
+            Project project = openAndListen(dir);
+
+            assertEquals(LoadState.NOT_TRUSTED, waitLoaded(project));
+            var notification = waitForNotification("the servers which aren't loaded must be told");
+            assertEquals("the folder which can't be listed may be a server", LanguageServerBundle.message(
+                    "language.server.project.not.trusted.lsp", 2), notification.getContent());
+        } finally {
+            assertTrue(locked.toFile().setReadable(true));
+        }
+    }
+
+    public void testAnUntrustedProjectWhoseFolderOfAKindCantBeListedTellsItsServersWithoutACount() throws IOException {
+        Path dir = newProjectDir();
+        writeLanguageServer(dir, "a-server", UUID.randomUUID().toString(), "Shared server", "server");
+        Path lsp = dir.resolve(".lsp4ij").resolve("lsp");
+        TrustedProjects.setProjectTrusted(dir, false);
+        if (!lsp.toFile().setReadable(false) || Files.isReadable(lsp)) {
+            // Neither on Windows, where a folder can't be made unreadable so, nor for a user who reads every file
+            return;
+        }
+        try {
+            Project project = openAndListen(dir);
+
+            assertEquals(LoadState.NOT_TRUSTED, waitLoaded(project));
+            var notification = waitForNotification("the servers which may be there must be told, as its action is the "
+                    + "only one which would load them");
+            assertEquals(LanguageServerBundle.message("language.server.project.not.trusted.title.lsp"),
+                    notification.getTitle());
+            assertEquals(LanguageServerBundle.message("language.server.project.not.trusted.lsp.uncounted"),
+                    notification.getContent());
+            assertEquals(List.of(LanguageServerBundle.message("language.server.project.not.trusted.trust"),
+                            LanguageServerBundle.message("language.server.project.not.trusted.settings")),
+                    notification.getActions().stream().map(AnAction::getTemplateText).toList());
+        } finally {
+            assertTrue(lsp.toFile().setReadable(true));
+        }
+    }
+
+    public void testAnUntrustedProjectWithDebugAdaptersAndAFolderOfLanguageServersWhichCantBeListedTellsBoth()
+            throws IOException {
+        Path dir = newProjectDir();
+        writeLanguageServer(dir, "a-server", UUID.randomUUID().toString(), "Shared server", "server");
+        writeDebugAdapter(dir, "a-adapter", UUID.randomUUID().toString(), "Shared adapter");
+        Path lsp = dir.resolve(".lsp4ij").resolve("lsp");
+        TrustedProjects.setProjectTrusted(dir, false);
+        if (!lsp.toFile().setReadable(false) || Files.isReadable(lsp)) {
+            // Neither on Windows, where a folder can't be made unreadable so, nor for a user who reads every file
+            return;
+        }
+        try {
+            Project project = openAndListen(dir);
+
+            assertEquals(LoadState.NOT_TRUSTED, waitLoaded(project));
+            var notification = waitForNotification("the servers which aren't loaded must be told");
+            assertEquals(LanguageServerBundle.message("language.server.project.not.trusted.title.both"),
+                    notification.getTitle());
+            assertEquals(LanguageServerBundle.message("language.server.project.not.trusted.both.uncounted"),
+                    notification.getContent());
+        } finally {
+            assertTrue(lsp.toFile().setReadable(true));
+        }
+    }
+
+    public void testAFolderWhoseFilesCantBeListedIsToldAndTheOthersLoad() throws IOException {
+        Path dir = newProjectDir();
+        String serverId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "a-server", serverId, "Shared server", "server");
+        Path locked = dir.resolve(".lsp4ij").resolve("lsp").resolve("locked");
+        write(locked.resolve("template.json"), "{\"name\": \"Locked\"}");
+        if (!locked.toFile().setReadable(false) || Files.isReadable(locked)) {
+            // Neither on Windows, where a folder can't be made unreadable so, nor for a user who reads every file
+            return;
+        }
+        try {
+            Project project = openAndListen(dir);
+
+            assertEquals(LoadState.LOADED, waitLoaded(project));
+            assertEquals(List.of(serverId), ProjectLanguageServers.getInstance(project).getServerDefinitions().stream()
+                    .map(LanguageServerDefinition::getId)
+                    .toList());
+            var notification = waitForNotification("the folder which can't be read may be a server, which must be told");
+            assertEquals(".lsp4ij/lsp/locked", notification.getTitle());
+            assertEquals(NotificationType.ERROR, notification.getType());
+            // As the file system tells why
+            String reason = notification.getContent().substring(LanguageServerBundle.message(
+                    "language.server.project.folder.unloadable", ".lsp4ij/lsp/locked", "").length());
+            assertEquals(LanguageServerBundle.message("language.server.project.folder.unloadable", ".lsp4ij/lsp/locked",
+                    reason), notification.getContent());
+            assertTrue(reason, reason.startsWith("AccessDeniedException: ") && reason.endsWith("locked"));
+            assertEquals(List.of(LanguageServerBundle.message("language.server.project.folder.read.failed.show")),
+                    notification.getActions().stream().map(AnAction::getTemplateText).toList());
+        } finally {
+            assertTrue(locked.toFile().setReadable(true));
+        }
+    }
+
+    public void testAFolderOfServersNamedInAnotherCaseIsNoFolderOfServers() throws IOException {
+        Path dir = newProjectDir();
+        write(dir.resolve(".lsp4ij").resolve("LSP").resolve("upper").resolve("template.json"),
+                "{\"name\": \"Upper\"}");
+        TrustedProjects.setProjectTrusted(dir, false);
+
+        Project project = openAndListen(dir);
+
+        assertEquals(LoadState.NOT_TRUSTED, waitLoaded(project));
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        assertEquals("no server waits for the trust, also where the file system ignores the case", List.of(),
+                notifications);
+    }
+
+    public void testAFolderOfServersNamedInAnotherCaseIsTold() throws IOException {
+        Path dir = newProjectDir();
+        write(dir.resolve(".lsp4ij").resolve("LSP").resolve("upper").resolve("template.json"),
+                "{\"name\": \"Upper\"}");
+        write(dir.resolve(".lsp4ij").resolve("Dap").resolve("upper").resolve("template.json"),
+                "{\"name\": \"Upper\"}");
+        // A file, which is no folder of servers
+        write(dir.resolve(".lsp4ij").resolve("LSP.json"), "{}");
+        List<LogRecord> logs = recordLogs(ProjectServersLoader.class, getTestRootDisposable());
+
+        Project project = openAndListen(dir);
+
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        var servers = ProjectLanguageServers.getInstanceIfCreated(project);
+        assertTrue(servers == null || servers.getServerDefinitions().isEmpty());
+        waitForNotifications(2);
+        var lsp = notificationTitled(".lsp4ij/LSP");
+        assertEquals(NotificationType.WARNING, lsp.getType());
+        assertEquals(LanguageServerBundle.message("language.server.project.folder.kind.case", ".lsp4ij/LSP",
+                ".lsp4ij/lsp"), lsp.getContent());
+        assertEquals(List.of(LanguageServerBundle.message("language.server.project.folder.read.failed.show")),
+                lsp.getActions().stream().map(AnAction::getTemplateText).toList());
+        assertEquals(LanguageServerBundle.message("language.server.project.folder.kind.case", ".lsp4ij/Dap",
+                ".lsp4ij/dap"), notificationTitled(".lsp4ij/Dap").getContent());
+        assertEquals(List.of(".lsp4ij/LSP of the project '" + project.getName() + "': .lsp4ij/LSP isn't loaded: LSP4IJ "
+                        + "reads only the folder .lsp4ij/lsp, of that exact name. Rename it to load its servers.",
+                        ".lsp4ij/Dap of the project '" + project.getName() + "': .lsp4ij/Dap isn't loaded: LSP4IJ "
+                        + "reads only the folder .lsp4ij/dap, of that exact name. Rename it to load its servers."),
+                logs.stream()
+                        .filter(record -> record.getLevel() == Level.WARNING)
+                        .map(LogRecord::getMessage)
+                        .toList());
+    }
+
+    public void testAFolderWhichFailsToTellItLoadedWithTheIdOfItsNameLoads() throws IOException {
+        Path dir = newProjectDir();
+        String serverId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "b-server", serverId, "Original", "server");
+        writeLanguageServer(dir, "c-server", serverId, "Copy", "server");
+        Project project = openListening(dir);
+        var failure = new IllegalStateException("The notification failed");
+        ProjectServersLoader.getInstance(project).setTestHook(step -> {
+            if (("lsp/c-server" + ProjectServersLoader.DUPLICATE_STEP).equals(step)) {
+                throw failure;
+            }
+        });
+        List<Throwable> errors = recordErrors();
+
+        load(project);
+
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        assertNotNull(serverOf(project, LanguageServerFolderReader.folderId("c-server")));
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        assertEquals("the folder loaded: it isn't told as one which couldn't", List.of(), notifications);
+        assertEquals(List.of(failure), errors);
+    }
+
+    public void testAProjectWhoseBaseIsTheHomeOfTheUserSharesNothing() throws IOException {
+        Path dir = newProjectDir();
+        String serverId = UUID.randomUUID().toString();
+        // As the installers of LSP4IJ install a language server in the home of the user
+        writeLanguageServer(dir, "installed", serverId, "Installed server", "server");
+        Project project = openListening(dir);
+
+        // Around the load alone, as the IDE takes paths of its own from the home of the user, once
+        System.setProperty("user.home", dir.toString());
+        try {
+            ProjectServersLoader.getInstance(project).load();
+        } finally {
+            System.setProperty("user.home", userHome);
+        }
+
+        assertEquals(LoadState.NONE, waitLoaded(project));
+
+        var servers = ProjectLanguageServers.getInstanceIfCreated(project);
+        assertTrue("no language server of the home of the user must be registered",
+                servers == null || servers.getServerDefinitions().isEmpty());
+    }
+
+    public void testTheCopyOfAFolderLoadsWithTheIdOfItsNameWhichItsNotificationWrites() throws IOException {
+        Path dir = newProjectDir();
+        String serverId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "b-server", serverId, "Original", "server");
+        // A copy made by hand, whose name comes later
+        writeLanguageServer(dir, "c-server", serverId, "Copy", "server");
+
+        Project project = openAndListen(dir);
+
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        var servers = ProjectLanguageServers.getInstance(project);
+        var original = servers.getServerDefinition(serverId);
+        assertNotNull(original);
+        assertEquals("the first folder, by its name, keeps the id", "Original", original.getDisplayName());
+        String copyId = LanguageServerFolderReader.folderId("c-server");
+        var copy = servers.getServerDefinition(copyId);
+        assertNotNull("the copy must load with the id of its name", copy);
+        assertEquals("Copy", copy.getDisplayName());
+        assertEquals(dir.resolve(".lsp4ij").resolve("lsp").resolve("c-server"), copy.getFolder());
+        var notification = waitForNotification("the copy must be told");
+        assertEquals(NotificationType.WARNING, notification.getType());
+        assertEquals(LanguageServerBundle.message("language.server.project.duplicate.id", "c-server", "b-server", "Copy"),
+                notification.getContent());
+
+        // Write New Id
+        fire(notification, LanguageServerBundle.message("language.server.project.duplicate.id.write"));
+
+        Path template = dir.resolve(".lsp4ij").resolve("lsp").resolve("c-server").resolve("template.json");
+        assertEquals(copyId, JsonParser.parseString(Files.readString(template)).getAsJsonObject().get("id").getAsString());
+        assertTrue("the notification must expire once the id is written", notification.isExpired());
+        assertSame(copy, servers.getServerDefinition(copyId));
+        assertEquals(1, notifications.size());
+    }
+
+    public void testWriteNewIdOfACopyWritesItsIdOnly() throws IOException {
+        Path dir = newProjectDir();
+        String serverId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "b-server", serverId, "Original", "server");
+        Path folder = dir.resolve(".lsp4ij").resolve("lsp").resolve("c-server");
+        // A copy made by hand, with comments, the formatting of its author, and the id of a template, which the write
+        // of its id keeps as they are
+        String copy = """
+                // The copy of the original, for a teammate
+                {
+                  "templateId" : "team-template",   /* of the template of the team */
+                  "name" : "Copy",
+                  "id" : "%s",
+                  # the command
+                  "programArgs" : {"default": "server"},
+                  "fileTypeMappings" : [{"fileType": {"patterns": ["%s"]}}]
+                }
+                """.formatted(serverId, PATTERN);
+        write(folder.resolve("template.json"), copy);
+        // The settings of a base without its template.json, which the reader reads as no base, and which a write of the
+        // model would delete as those of a base which the language server no longer has
+        write(folder.resolve("base").resolve("settings.json"), "{\"trace\": true}");
+        var read = FolderRevision.readFromDisk(folder, FolderRevision.Format.LANGUAGE_SERVER);
+        Project project = openAndListen(dir);
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        String copyId = LanguageServerFolderReader.folderId("c-server");
+        var server = serverOf(project, copyId);
+        assertNotNull(server);
+        assertNull(server.getModel().templateBase());
+        var notification = waitForNotification("the copy must be told");
+
+        // Write New Id
+        fire(notification, LanguageServerBundle.message("language.server.project.duplicate.id.write"));
+
+        assertTrue("the notification must expire once the id is written", notification.isExpired());
+        var written = FolderRevision.readFromDisk(folder, FolderRevision.Format.LANGUAGE_SERVER);
+        assertEquals("only template.json changes", withoutTemplate(read), withoutTemplate(written));
+        assertEquals("and only the value of its id, in its text", copy.replace(serverId, copyId),
+                Files.readString(folder.resolve("template.json")));
+        assertEquals(written, server.getRevision());
+        assertEquals("team-template", server.getModel().templateId());
+    }
+
+    public void testWriteNewIdOfACopyOfADebugAdapterWritesItsIdOnly() throws IOException {
+        Path dir = newProjectDir();
+        String adapterId = UUID.randomUUID().toString();
+        writeDebugAdapter(dir, "a-adapter", adapterId, "Original");
+        writeDebugAdapter(dir, "b-adapter", adapterId, "Copy");
+        Path folder = dir.resolve(".lsp4ij").resolve("dap").resolve("b-adapter");
+        // A copy made by hand, with comments, without the id of a template, which the write of its id doesn't add
+        String copy = """
+                {
+                    // The copy of the original
+                    "name": "Copy", "id": "%s",
+                    "launch": {"default": "adapter"} /* its command */
+                }
+                """.formatted(adapterId);
+        write(folder.resolve("template.json"), copy);
+        // A debug configuration of a base without its template.json, which the reader reads as no base, and which a
+        // write of the model would delete as one of a base which the debug adapter no longer has
+        write(folder.resolve("base").resolve("launch.json"), "{\"name\": \"Base\", \"request\": \"launch\"}");
+        var read = FolderRevision.readFromDisk(folder, FolderRevision.Format.DEBUG_ADAPTER);
+        Project project = openAndListen(dir);
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        String copyId = DebugAdapterFolderReader.folderId("b-adapter");
+        var adapter = adapterOf(project, copyId);
+        assertNotNull(adapter);
+        assertNull(adapter.getModel().templateBase());
+        var notification = waitForNotification("the copy must be told");
+
+        // Write New Id
+        fire(notification, DAPBundle.message("dap.project.duplicate.id.write"));
+
+        assertTrue("the notification must expire once the id is written", notification.isExpired());
+        var written = FolderRevision.readFromDisk(folder, FolderRevision.Format.DEBUG_ADAPTER);
+        assertEquals("only template.json changes", withoutTemplate(read), withoutTemplate(written));
+        assertEquals("and only the value of its id, in its text", copy.replace(adapterId, copyId),
+                Files.readString(folder.resolve("template.json")));
+        assertEquals(written, adapter.getRevision());
+    }
+
+    public void testTheNotificationOfACopyWhoseIdCantBeWrittenTellsWhyAndStays() throws IOException {
+        Path dir = newProjectDir();
+        String serverId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "b-server", serverId, "Original", "server");
+        writeLanguageServer(dir, "c-server", serverId, "Copy", "server");
+        Project project = openAndListen(dir);
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        String copyId = LanguageServerFolderReader.folderId("c-server");
+        var copy = serverOf(project, copyId);
+        assertNotNull(copy);
+        var notification = waitForNotification("the copy must be told");
+        Path templatePath = dir.resolve(".lsp4ij").resolve("lsp").resolve("c-server").resolve("template.json");
+        VirtualFile template = findFile(templatePath);
+        var documents = FileDocumentManager.getInstance();
+        Document document = documents.getDocument(template);
+        assertNotNull(document);
+        try {
+            // A change which the user didn't save, which the write doesn't overwrite
+            WriteCommandAction.runWriteCommandAction(project, () -> document.setText(
+                    document.getText().replace("Copy", "Renamed in the editor")));
+
+            // Write New Id
+            fire(notification, LanguageServerBundle.message("language.server.project.duplicate.id.write"));
+
+            waitForNotifications(2);
+            var failure = notifications.get(1);
+            assertEquals("unsaved changes are no error", NotificationType.WARNING, failure.getType());
+            assertEquals(LanguageServerBundle.message("language.server.project.write.failed.unsaved",
+                    copy.getFolder(), template.getPresentableUrl()), failure.getContent());
+            assertFalse("the notification must stay, for another try", notification.isExpired());
+            assertEquals("the id isn't written", serverId, JsonParser.parseString(Files.readString(templatePath))
+                    .getAsJsonObject().get("id").getAsString());
+        } finally {
+            documents.reloadFromDisk(document);
+        }
+
+        // Write New Id again, once the change is discarded
+        fire(notification, LanguageServerBundle.message("language.server.project.duplicate.id.write"));
+
+        assertTrue(notification.isExpired());
+        // Written through the document of the file, which the IDE may save to disk in the background, as 2026.3 does
+        ProjectServerTestSupport.assertRevisionOnDisk(copy.getRevision(), templatePath.getParent(),
+                FolderRevision.Format.LANGUAGE_SERVER);
+        assertEquals(copyId, JsonParser.parseString(Files.readString(templatePath)).getAsJsonObject().get("id")
+                .getAsString());
+        assertEquals(2, notifications.size());
+    }
+
+    public void testTheServersOfTheProjectLoadWithTheRevisionsOfTheirFolders() throws IOException {
+        Path dir = newProjectDir();
+        String serverId = UUID.randomUUID().toString();
+        String adapterId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "b-server", serverId, "Original", "server");
+        writeLanguageServer(dir, "c-server", serverId, "Copy", "server");
+        Path server = dir.resolve(".lsp4ij").resolve("lsp").resolve("b-server");
+        // A file of base/, line separators of Windows, and a file which isn't one of the folder
+        write(server.resolve("base").resolve("template.json"), Files.readString(server.resolve("template.json")));
+        write(server.resolve("settings.json"), "{\r\n  \"trace\": true\r\n}\r\n");
+        write(server.resolve("README.md"), "Not read");
+        writeDebugAdapter(dir, "adapter", adapterId, "Adapter");
+        Path adapter = dir.resolve(".lsp4ij").resolve("dap").resolve("adapter");
+        write(adapter.resolve("launch.Remote.json"), "{\"name\": \"Remote\", \"request\": \"launch\"}");
+        write(adapter.resolve("README.md"), "Not read");
+
+        Project project = openAndListen(dir);
+
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        var serverRevision = FolderRevision.readFromDisk(server, FolderRevision.Format.LANGUAGE_SERVER);
+        assertEquals(Set.of("base/template.json", "settings.json", "template.json"), serverRevision.files().keySet());
+        assertEquals(serverRevision, Objects.requireNonNull(serverOf(project, serverId)).getRevision());
+        // Loaded with the id of its name: the revision of its folder, with the id which the folder has
+        var copy = Objects.requireNonNull(serverOf(project, LanguageServerFolderReader.folderId("c-server")));
+        assertEquals(FolderRevision.readFromDisk(copy.getFolder(), FolderRevision.Format.LANGUAGE_SERVER),
+                copy.getRevision());
+        var adapterRevision = FolderRevision.readFromDisk(adapter, FolderRevision.Format.DEBUG_ADAPTER);
+        assertEquals(Set.of("launch.Remote.json", "launch.json", "template.json"), adapterRevision.files().keySet());
+        assertEquals(adapterRevision, Objects.requireNonNull(adapterOf(project, adapterId)).getRevision());
+    }
+
+    public void testAFolderChangedOnDiskAsItLoadsKeepsTheRevisionWhichItsModelWasReadFrom() throws IOException {
+        Path dir = newProjectDir();
+        String serverId = UUID.randomUUID().toString();
+        String adapterId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "server", serverId, "Server", "server");
+        writeDebugAdapter(dir, "adapter", adapterId, "Adapter");
+        Path server = dir.resolve(".lsp4ij").resolve("lsp").resolve("server");
+        Path adapter = dir.resolve(".lsp4ij").resolve("dap").resolve("adapter");
+        var serverRead = FolderRevision.readFromDisk(server, FolderRevision.Format.LANGUAGE_SERVER);
+        var adapterRead = FolderRevision.readFromDisk(adapter, FolderRevision.Format.DEBUG_ADAPTER);
+        Project project = openListening(dir);
+        ProjectServersLoader.getInstance(project).setTestHook(step -> {
+            // Once the folders are read, before each is registered: a change on disk, as by a git pull
+            try {
+                switch (step) {
+                    case "lsp/server" -> writeLanguageServer(dir, "server", serverId, "Changed on disk", "server");
+                    case "dap/adapter" -> writeDebugAdapter(dir, "adapter", adapterId, "Changed on disk");
+                    default -> {
+                    }
+                }
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        });
+
+        load(project);
+
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        var definition = Objects.requireNonNull(serverOf(project, serverId));
+        assertEquals("the model is the one which was read", "Server", definition.getDisplayName());
+        assertEquals("and so is its revision", serverRead, definition.getRevision());
+        var debugAdapter = Objects.requireNonNull(adapterOf(project, adapterId));
+        assertEquals("Adapter", debugAdapter.getDisplayName());
+        assertEquals(adapterRead, debugAdapter.getRevision());
+
+        // The first write of each, as an Apply of its settings, doesn't write over the change
+        assertEquals(ProjectLanguageServers.WriteResult.FAILED,
+                ProjectLanguageServers.getInstance(project).write(definition, definition.getModel()));
+        assertEquals(ProjectDebugAdapters.WriteResult.FAILED,
+                ProjectDebugAdapters.getInstance(project).write(debugAdapter, debugAdapter.getModel()));
+
+        waitForNotifications(2);
+        assertEquals(List.of(LanguageServerBundle.message("language.server.project.write.failed.changed", server),
+                        LanguageServerBundle.message("language.server.project.write.failed.changed", adapter)),
+                notifications.stream().map(Notification::getContent).toList());
+        assertTrue(notifications.stream().allMatch(notification -> notification.getType() == NotificationType.ERROR));
+        assertEquals("Changed on disk", nameIn(server));
+        assertEquals("Changed on disk", nameIn(adapter));
+    }
+
+    public void testWriteNewIdOfACopyChangedOnDiskSinceItLoadedTellsItChangedAndStays() throws IOException {
+        Path dir = newProjectDir();
+        String serverId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "b-server", serverId, "Original", "server");
+        writeLanguageServer(dir, "c-server", serverId, "Copy", "server");
+        Project project = openAndListen(dir);
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        var copy = serverOf(project, LanguageServerFolderReader.folderId("c-server"));
+        assertNotNull(copy);
+        var notification = waitForNotification("the copy must be told");
+        // Since the folder loaded, as by a git pull, which the VFS has seen
+        writeLanguageServer(dir, "c-server", serverId, "Renamed on disk", "server");
+        VfsUtil.markDirtyAndRefresh(false, true, true, findFile(copy.getFolder()));
+
+        // Write New Id
+        fire(notification, LanguageServerBundle.message("language.server.project.duplicate.id.write"));
+
+        waitForNotifications(2);
+        var failure = notifications.get(1);
+        assertEquals(NotificationType.ERROR, failure.getType());
+        assertEquals(LanguageServerBundle.message("language.server.project.write.failed.changed", copy.getFolder()),
+                failure.getContent());
+        assertFalse("the notification must stay", notification.isExpired());
+        assertEquals("the id isn't written", serverId, idIn(copy.getFolder()));
+        assertEquals("nor is the change written over", "Renamed on disk", nameIn(copy.getFolder()));
+    }
+
+    public void testAFolderWithTheIdOfItsNameKeepsItFromACopyWhoseNameComesFirst() throws IOException {
+        Path dir = newProjectDir();
+        String ownId = LanguageServerFolderReader.folderId("foo2");
+        // A copy whose id was written: the id of its name
+        writeLanguageServer(dir, "foo2", ownId, "Written", "server");
+        // A copy of that one, whose name comes first
+        writeLanguageServer(dir, "foo1", ownId, "Copy of the written one", "server");
+
+        Project project = openAndListen(dir);
+
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        var servers = ProjectLanguageServers.getInstance(project);
+        var written = servers.getServerDefinition(ownId);
+        assertNotNull(written);
+        assertEquals("the folder whose id is the one of its name keeps it", "Written", written.getDisplayName());
+        var copy = servers.getServerDefinition(LanguageServerFolderReader.folderId("foo1"));
+        assertNotNull("the copy must load with the id of its own name", copy);
+        assertEquals("Copy of the written one", copy.getDisplayName());
+        var notification = waitForNotification("the copy must be told");
+        assertEquals(LanguageServerBundle.message("language.server.project.duplicate.id", "foo1", "foo2",
+                "Copy of the written one"), notification.getContent());
+    }
+
+    public void testAFolderOfADebugAdapterWithTheIdOfItsNameKeepsItFromACopyWhoseNameComesFirst() throws IOException {
+        Path dir = newProjectDir();
+        String ownId = DebugAdapterFolderReader.folderId("foo2");
+        writeDebugAdapter(dir, "foo2", ownId, "Written");
+        writeDebugAdapter(dir, "foo1", ownId, "Copy of the written one");
+
+        Project project = openAndListen(dir);
+
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        var written = adapterOf(project, ownId);
+        assertNotNull(written);
+        assertEquals("the folder whose id is the one of its name keeps it", "Written", written.getDisplayName());
+        var copy = adapterOf(project, DebugAdapterFolderReader.folderId("foo1"));
+        assertNotNull("the copy must load with the id of its own name", copy);
+        assertEquals("Copy of the written one", copy.getDisplayName());
+        var notification = waitForNotification("the copy must be told");
+        assertEquals(DAPBundle.message("dap.project.duplicate.id", "foo1", "foo2", "Copy of the written one"),
+                notification.getContent());
+    }
+
+    public void testAFolderWhichCanTakeNeitherItsIdNorTheIdOfItsNameIsTold() throws IOException {
+        Path dir = newProjectDir();
+        String serverId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "a", serverId, "A", "server");
+        // A folder with the id which the name of the third one gives, as one which was renamed after its id was written
+        writeLanguageServer(dir, "b", LanguageServerFolderReader.folderId("c"), "B", "server");
+        writeLanguageServer(dir, "c", serverId, "C", "server");
+
+        Project project = openAndListen(dir);
+
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        var servers = ProjectLanguageServers.getInstance(project);
+        assertEquals(List.of("A", "B"), servers.getServerDefinitions().stream()
+                .map(LanguageServerDefinition::getDisplayName)
+                .toList());
+        var notification = waitForNotification("the folder which isn't loaded must be told");
+        assertEquals(NotificationType.ERROR, notification.getType());
+        assertEquals(".lsp4ij/lsp/c", notification.getTitle());
+        assertEquals(LanguageServerBundle.message("language.server.project.folder.id.taken", ".lsp4ij/lsp/c",
+                ".lsp4ij/lsp/a", ".lsp4ij/lsp/b"), notification.getContent());
+
+        // Open File, where its id is
+        fire(notification, LanguageServerBundle.message("language.server.project.folder.read.failed.open"));
+        assertTrue(FileEditorManager.getInstance(project).isFileOpen(
+                findFile(dir.resolve(".lsp4ij").resolve("lsp").resolve("c").resolve("template.json"))));
+    }
+
+    public void testAFolderKeepsItsIdFromACopyWhoseNameGivesIt() throws IOException {
+        Path dir = newProjectDir();
+        String serverId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "a", serverId, "A", "server");
+        // A copy of a, whose name gives the id which c, after it, has
+        writeLanguageServer(dir, "b", serverId, "B", "server");
+        // As a folder which was renamed after its id was written
+        String bId = LanguageServerFolderReader.folderId("b");
+        writeLanguageServer(dir, "c", bId, "C", "server");
+
+        Project project = openAndListen(dir);
+
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        var servers = ProjectLanguageServers.getInstance(project);
+        assertEquals(List.of("A", "C"), servers.getServerDefinitions().stream()
+                .map(LanguageServerDefinition::getDisplayName)
+                .toList());
+        var c = servers.getServerDefinition(bId);
+        assertNotNull(c);
+        assertEquals("the folder which has the id keeps it", "C", c.getDisplayName());
+        var notification = waitForNotification("the copy which isn't loaded must be told");
+        assertEquals(".lsp4ij/lsp/b", notification.getTitle());
+        assertEquals(LanguageServerBundle.message("language.server.project.folder.id.taken", ".lsp4ij/lsp/b",
+                ".lsp4ij/lsp/a", ".lsp4ij/lsp/c"), notification.getContent());
+    }
+
+    public void testAFolderOfADebugAdapterKeepsItsIdFromACopyWhoseNameGivesIt() throws IOException {
+        Path dir = newProjectDir();
+        String adapterId = UUID.randomUUID().toString();
+        writeDebugAdapter(dir, "a", adapterId, "A");
+        writeDebugAdapter(dir, "b", adapterId, "B");
+        String bId = DebugAdapterFolderReader.folderId("b");
+        writeDebugAdapter(dir, "c", bId, "C");
+
+        Project project = openAndListen(dir);
+
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        assertEquals("A", Objects.requireNonNull(adapterOf(project, adapterId)).getDisplayName());
+        assertEquals("the folder which has the id keeps it", "C",
+                Objects.requireNonNull(adapterOf(project, bId)).getDisplayName());
+        assertEquals(2, ProjectDebugAdapters.getInstance(project).getDebugAdapterServers().size());
+        var notification = waitForNotification("the copy which isn't loaded must be told");
+        assertEquals(".lsp4ij/dap/b", notification.getTitle());
+        assertEquals(LanguageServerBundle.message("language.server.project.folder.id.taken", ".lsp4ij/dap/b",
+                ".lsp4ij/dap/a", ".lsp4ij/dap/c"), notification.getContent());
+    }
+
+    public void testAFolderWithAFileWhichIsNotJsonIsNotLoadedAndTold() throws IOException {
+        Path dir = newProjectDir();
+        String serverId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "merged", serverId, "Merged", "server");
+        Path settings = dir.resolve(".lsp4ij").resolve("lsp").resolve("merged").resolve("settings.json");
+        write(settings, conflict());
+        String otherId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "other", otherId, "Other", "server");
+
+        Project project = openAndListen(dir);
+
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        var servers = ProjectLanguageServers.getInstance(project);
+        assertNull("the folder which can't be read must not be registered", servers.getServerDefinition(serverId));
+        assertNotNull("the other folders must load", servers.getServerDefinition(otherId));
+        var notification = waitForNotification("the file which isn't JSON must be told");
+        assertEquals(NotificationType.ERROR, notification.getType());
+        assertTrue(notification.getContent(), notification.getContent().startsWith(unreadable(
+                ".lsp4ij/lsp/merged/settings.json")));
+
+        // Open File
+        fire(notification, LanguageServerBundle.message("language.server.project.folder.read.failed.open"));
+        assertTrue("the file must open", FileEditorManager.getInstance(project).isFileOpen(findFile(settings)));
+    }
+
+    public void testATemplateWhichIsNotJsonIsToldWithItsFile() throws IOException {
+        Path dir = newProjectDir();
+        Path lsp = dir.resolve(".lsp4ij").resolve("lsp");
+        writeLanguageServer(dir, "merged-template", UUID.randomUUID().toString(), "Merged template", "server");
+        Path template = lsp.resolve("merged-template").resolve("template.json");
+        write(template, conflict());
+        writeLanguageServer(dir, "merged-base", UUID.randomUUID().toString(), "Merged base", "server");
+        Path base = lsp.resolve("merged-base").resolve("base").resolve("template.json");
+        write(base, conflict());
+        String otherId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "other", otherId, "Other", "server");
+
+        Project project = openAndListen(dir);
+
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        assertEquals(List.of(otherId), ProjectLanguageServers.getInstance(project).getServerDefinitions().stream()
+                .map(LanguageServerDefinition::getId)
+                .toList());
+        waitForNotifications(2);
+        var ofTemplate = notificationTitled(".lsp4ij/lsp/merged-template");
+        assertTrue(ofTemplate.getContent(), ofTemplate.getContent().startsWith(unreadable(
+                ".lsp4ij/lsp/merged-template/template.json")));
+        var ofBase = notificationTitled(".lsp4ij/lsp/merged-base");
+        assertTrue(ofBase.getContent(), ofBase.getContent().startsWith(unreadable(
+                ".lsp4ij/lsp/merged-base/base/template.json")));
+
+        // Open File, of each
+        fire(ofTemplate, LanguageServerBundle.message("language.server.project.folder.read.failed.open"));
+        fire(ofBase, LanguageServerBundle.message("language.server.project.folder.read.failed.open"));
+        var editors = FileEditorManager.getInstance(project);
+        assertTrue(editors.isFileOpen(findFile(template)));
+        assertTrue(editors.isFileOpen(findFile(base)));
+    }
+
+    public void testADebugConfigurationWhichIsNotJsonIsToldWithItsFile() throws IOException {
+        Path dir = newProjectDir();
+        String brokenId = UUID.randomUUID().toString();
+        writeDebugAdapter(dir, "broken", brokenId, "Broken");
+        Path launch = dir.resolve(".lsp4ij").resolve("dap").resolve("broken").resolve("launch.json");
+        write(launch, conflict());
+        String adapterId = UUID.randomUUID().toString();
+        writeDebugAdapter(dir, "other", adapterId, "Other");
+
+        Project project = openAndListen(dir);
+
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        assertNull("the folder which can't be read must not be registered", adapterOf(project, brokenId));
+        assertNotNull("the debug adapter next to it must load", adapterOf(project, adapterId));
+        var notification = waitForNotification("the debug configuration which isn't JSON must be told");
+        assertEquals(".lsp4ij/dap/broken", notification.getTitle());
+        assertTrue(notification.getContent(), notification.getContent().startsWith(unreadable(
+                ".lsp4ij/dap/broken/launch.json")));
+        fire(notification, LanguageServerBundle.message("language.server.project.folder.read.failed.open"));
+        assertTrue(FileEditorManager.getInstance(project).isFileOpen(findFile(launch)));
+    }
+
+    public void testATemplateWhichIsJsonButNoTemplateIsToldWithItsFolder() throws IOException {
+        Path dir = newProjectDir();
+        Path lsp = dir.resolve(".lsp4ij").resolve("lsp");
+        write(lsp.resolve("number").resolve("template.json"), "{\"fileTypeMappings\": 5}");
+        write(lsp.resolve("empty").resolve("template.json"), "");
+        String otherId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "other", otherId, "Other", "server");
+        List<LogRecord> logs = recordLogs(ProjectServersLoader.class, getTestRootDisposable());
+
+        Project project = openAndListen(dir);
+
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        assertEquals(List.of(otherId), ProjectLanguageServers.getInstance(project).getServerDefinitions().stream()
+                .map(LanguageServerDefinition::getId)
+                .toList());
+        waitForNotifications(2);
+        // Which file has the value isn't known: the notification names the folder, and selects it
+        var number = notificationTitled(".lsp4ij/lsp/number");
+        assertTrue(number.getContent(), number.getContent().startsWith(LanguageServerBundle.message(
+                "language.server.project.folder.unloadable", ".lsp4ij/lsp/number", "template.json of number is invalid")));
+        assertEquals(List.of(LanguageServerBundle.message("language.server.project.folder.read.failed.show")),
+                number.getActions().stream().map(AnAction::getTemplateText).toList());
+        var empty = notificationTitled(".lsp4ij/lsp/empty");
+        assertEquals(LanguageServerBundle.message("language.server.project.folder.unloadable", ".lsp4ij/lsp/empty",
+                "template.json of empty is empty"), empty.getContent());
+        // The error of the deserializer, which the error of the template wraps, is logged with its stack
+        var logged = logs.stream()
+                .map(LogRecord::getThrown)
+                .filter(IOException.class::isInstance)
+                .toList();
+        assertEquals(logged.toString(), 1, logged.size());
+        assertTrue(logged.get(0).getMessage(), logged.get(0).getMessage().startsWith("template.json of number"));
+        assertNotNull(logged.get(0).getCause());
+    }
+
+    public void testAFolderWhichNeedsANewerLsp4ijIsToldSo() throws IOException {
+        Path dir = newProjectDir();
+        write(dir.resolve(".lsp4ij").resolve("lsp").resolve("newer").resolve("template.json"), """
+                {"name": "Newer", "minLsp4ijVersion": "999.0.0", "programArgs": {"default": "server"}}""");
+        String otherId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "other", otherId, "Other", "server");
+
+        Project project = openAndListen(dir);
+
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        assertNotNull(serverOf(project, otherId));
+        var notification = waitForNotification("the folder which needs a newer LSP4IJ must be told");
+        String refusal = MinLsp4ijVersion.check("999.0.0", "The language server of newer");
+        assertNotNull(refusal);
+        assertEquals(LanguageServerBundle.message("language.server.project.folder.newer.lsp4ij", ".lsp4ij/lsp/newer",
+                refusal), notification.getContent());
+        assertEquals(List.of(LanguageServerBundle.message("language.server.project.folder.read.failed.show")),
+                notification.getActions().stream().map(AnAction::getTemplateText).toList());
+    }
+
+    public void testAFolderWhoseRegistrationFailsIsToldAndTheOthersLoad() throws IOException {
+        Path dir = newProjectDir();
+        String firstId = UUID.randomUUID().toString();
+        String failingId = UUID.randomUUID().toString();
+        String lastId = UUID.randomUUID().toString();
+        String adapterId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "a-server", firstId, "First", "server");
+        writeLanguageServer(dir, "b-server", failingId, "Failing", "server");
+        writeLanguageServer(dir, "c-server", lastId, "Last", "server");
+        writeDebugAdapter(dir, "adapter", adapterId, "Adapter");
+        Project project = openListening(dir);
+        var failure = new IllegalStateException("The registration failed");
+        ProjectServersLoader.getInstance(project).setTestHook(step -> {
+            if ("lsp/b-server".equals(step)) {
+                throw failure;
+            }
+        });
+        List<Throwable> errors = recordErrors();
+
+        load(project);
+
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        assertNotNull(serverOf(project, firstId));
+        assertNull(serverOf(project, failingId));
+        assertNotNull("the folders after it must load", serverOf(project, lastId));
+        assertNotNull(adapterOf(project, adapterId));
+        var notification = waitForNotification("the folder which failed must be told");
+        assertEquals(NotificationType.ERROR, notification.getType());
+        assertEquals(".lsp4ij/lsp/b-server", notification.getTitle());
+        assertEquals(LanguageServerBundle.message("language.server.project.folder.unloadable", ".lsp4ij/lsp/b-server",
+                "The registration failed"), notification.getContent());
+        assertEquals("logged as a bug", List.of(failure), errors);
+    }
+
+    public void testAFolderWhoseReadFailsWithABugIsToldAsOneAndTheOthersLoad() throws IOException {
+        Path dir = newProjectDir();
+        String firstId = UUID.randomUUID().toString();
+        String failingId = UUID.randomUUID().toString();
+        String lastId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "a-server", firstId, "First", "server");
+        writeLanguageServer(dir, "b-server", failingId, "Failing", "server");
+        writeLanguageServer(dir, "c-server", lastId, "Last", "server");
+        Project project = openListening(dir);
+        // As a bug of the reader, whose template managers give what the files have wrong as an IOException
+        var failure = new IllegalStateException("The read failed");
+        ProjectServersLoader.getInstance(project).setTestHook(step -> {
+            if (("lsp/b-server" + ProjectServersLoader.READ_STEP).equals(step)) {
+                throw failure;
+            }
+        });
+        List<Throwable> errors = recordErrors();
+
+        load(project);
+
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        assertNotNull(serverOf(project, firstId));
+        assertNull(serverOf(project, failingId));
+        assertNotNull("the folders after it must load", serverOf(project, lastId));
+        var notification = waitForNotification("the folder which failed must be told");
+        assertEquals(NotificationType.ERROR, notification.getType());
+        assertEquals(".lsp4ij/lsp/b-server", notification.getTitle());
+        assertEquals("its files aren't blamed", LanguageServerBundle.message("language.server.project.folder.load.error",
+                ".lsp4ij/lsp/b-server", "The read failed"), notification.getContent());
+        assertEquals("logged as a bug", List.of(failure), errors);
+    }
+
+    public void testATemplateWhichLsp4ijReadsOtherwiseThanItIsWrittenLoadsAndIsTold() throws IOException {
+        Path dir = newProjectDir();
+        String serverId = UUID.randomUUID().toString();
+        Path template = dir.resolve(".lsp4ij").resolve("lsp").resolve("typo").resolve("template.json");
+        write(template, """
+                {"id": "%s", "name": "Typo", "programArgs": {"default": "server"}, "socket": {"mode": "typo"}}"""
+                .formatted(serverId));
+        String adapterId = UUID.randomUUID().toString();
+        writeDebugAdapter(dir, "adapter", adapterId, "Adapter");
+        Path adapterTemplate = dir.resolve(".lsp4ij").resolve("dap").resolve("adapter").resolve("template.json");
+        write(adapterTemplate, """
+                {"id": "%s", "name": "Adapter", "launch": {"default": "adapter"},
+                 "defaultLaunchConfiguration": "launch.gone.json"}""".formatted(adapterId));
+
+        Project project = openAndListen(dir);
+
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        assertNotNull("it loads, as LSP4IJ reads it", serverOf(project, serverId));
+        assertNotNull(adapterOf(project, adapterId));
+        waitForNotifications(2);
+        var typo = notificationTitled(".lsp4ij/lsp/typo");
+        assertEquals(NotificationType.WARNING, typo.getType());
+        assertEquals(LanguageServerBundle.message("language.server.project.folder.template.problems",
+                ".lsp4ij/lsp/typo/template.json",
+                LanguageServerBundle.messageHtmlBody("language.server.template.socket.mode", "typo")),
+                typo.getContent());
+        var adapter = notificationTitled(".lsp4ij/dap/adapter");
+        assertEquals(NotificationType.WARNING, adapter.getType());
+        assertEquals(LanguageServerBundle.message("language.server.project.folder.template.problems",
+                ".lsp4ij/dap/adapter/template.json",
+                DAPBundle.messageHtmlBody("dap.project.folder.default.configuration.missing",
+                        "defaultLaunchConfiguration", "launch.gone.json")), adapter.getContent());
+
+        // Open File, of each
+        fire(typo, LanguageServerBundle.message("language.server.project.folder.read.failed.open"));
+        fire(adapter, LanguageServerBundle.message("language.server.project.folder.read.failed.open"));
+        var editors = FileEditorManager.getInstance(project);
+        assertTrue(editors.isFileOpen(findFile(template)));
+        assertTrue(editors.isFileOpen(findFile(adapterTemplate)));
+    }
+
+    public void testTheLanguageServersOfTheFoldersAreInTheRegistryBeforeTheFirstIsTold() throws IOException {
+        Path dir = newProjectDir();
+        String firstId = UUID.randomUUID().toString();
+        String secondId = UUID.randomUUID().toString();
+        Path lsp = dir.resolve(".lsp4ij").resolve("lsp");
+        for (var server : List.of(List.of("first", firstId), List.of("second", secondId))) {
+            write(lsp.resolve(server.get(0)).resolve("template.json"), """
+                    {"id": "%s", "name": "%s", "programArgs": {"default": "server"},
+                     "fileTypeMappings": [{"fileType": {"patterns": ["*.%s"]}}]}"""
+                    .formatted(server.get(1), server.get(0), server.get(0)));
+        }
+        VirtualFile second = findFile(Files.writeString(dir.resolve("file.second"), "text"));
+        Project project = openListening(dir);
+        var registry = LanguageServersRegistry.getInstance();
+        List<String> told = new CopyOnWriteArrayList<>();
+        ProjectLanguageServers.getInstance(project).addLanguageServerDefinitionListener(
+                new LanguageServerDefinitionListener() {
+                    @Override
+                    public void handleAdded(@NotNull LanguageServerAddedEvent event) {
+                        for (var definition : event.serverDefinitions) {
+                            told.add(definition.getId() + (registry.isFileSupported(second, (Language) null)
+                                    ? " with the second" : " without the second"));
+                        }
+                    }
+
+                    @Override
+                    public void handleRemoved(@NotNull LanguageServerRemovedEvent event) {
+                    }
+
+                    @Override
+                    public void handleChanged(@NotNull LanguageServerChangedEvent event) {
+                    }
+                });
+
+        load(project);
+
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        assertEquals("in the order of their folders, once the registry has the file associations of all of them",
+                List.of(firstId + " with the second", secondId + " with the second"), told);
+    }
+
+    public void testOfFoldersWithTheSameIdTheFirstByItsNameInNfcKeepsIt() throws IOException {
+        Path dir = newProjectDir();
+        String serverId = UUID.randomUUID().toString();
+        // A decomposed name, as macOS may give, which sorts before the other one as it is, and after it in NFC
+        String decomposed = "e\u0301b-server";
+        String composed = "\u00e9a-server";
+        writeLanguageServer(dir, decomposed, serverId, "Decomposed", "server");
+        writeLanguageServer(dir, composed, serverId, "Composed", "server");
+
+        Project project = openAndListen(dir);
+
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        var keeper = serverOf(project, serverId);
+        assertNotNull(keeper);
+        assertEquals("the order of every clone of the project", "Composed", keeper.getDisplayName());
+        assertNotNull(serverOf(project, LanguageServerFolderReader.folderId(decomposed)));
+    }
+
+    public void testCopiesWhoseNamesGiveTheSameIdLoadOnce() throws IOException {
+        Path dir = newProjectDir();
+        String serverId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "a-server", serverId, "Original", "server");
+        // Three copies of one id, which each take the id of its own name
+        writeLanguageServer(dir, "b-copy", serverId, "First copy", "server");
+        writeLanguageServer(dir, "c-copy", serverId, "Second copy", "server");
+        // And one more, whose name differs from the last one's only in its Unicode form, and gives the same id
+        String composed = "\u00e9-copy";
+        String decomposed = "e\u0301-copy";
+        writeLanguageServer(dir, composed, serverId, "Composed copy", "server");
+        boolean twins;
+        try {
+            Files.createDirectory(dir.resolve(".lsp4ij").resolve("lsp").resolve(decomposed));
+            writeLanguageServer(dir, decomposed, serverId, "Decomposed copy", "server");
+            twins = true;
+        } catch (FileAlreadyExistsException e) {
+            // A file system which takes both names as one, as APFS on macOS does: a clone can't have both folders
+            twins = false;
+        }
+
+        Project project = openAndListen(dir);
+
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        assertEquals("Original", Objects.requireNonNull(serverOf(project, serverId)).getDisplayName());
+        assertEquals("First copy", Objects.requireNonNull(serverOf(project,
+                LanguageServerFolderReader.folderId("b-copy"))).getDisplayName());
+        assertEquals("Second copy", Objects.requireNonNull(serverOf(project,
+                LanguageServerFolderReader.folderId("c-copy"))).getDisplayName());
+        assertEquals(LanguageServerFolderReader.folderId(composed), LanguageServerFolderReader.folderId(decomposed));
+        assertNotNull(serverOf(project, LanguageServerFolderReader.folderId(composed)));
+        assertEquals("all folders but one of the twins", 4,
+                ProjectLanguageServers.getInstance(project).getServerDefinitions().size());
+        // The first of the twins takes the id, and the other one can't, which is told
+        var notLoaded = notifications.stream()
+                .filter(notification -> notification.getType() == NotificationType.ERROR)
+                .map(Notification::getContent)
+                .toList();
+        assertEquals(notLoaded.toString(), twins ? 1 : 0, notLoaded.size());
+    }
+
+    public void testALoadWhichFailsEndsWithItsErrorAndTellsWhyWithAnotherTry() throws IOException {
+        Path dir = newProjectDir();
+        String serverId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "server", serverId, "Shared server", "server");
+        Project project = openListening(dir);
+        var loader = ProjectServersLoader.getInstance(project);
+        var failure = new IllegalStateException("The load failed");
+        loader.setTestHook(step -> {
+            if (ProjectServersLoader.LOAD_STEP.equals(step)) {
+                throw failure;
+            }
+        });
+        List<Throwable> errors = recordErrors();
+
+        load(project);
+
+        var loaded = loader.whenLoaded();
+        PlatformTestUtil.waitWithEventsDispatching("the load must end", loaded::isDone, IN_MEMORY_TIMEOUT_SECONDS);
+        assertSame(failure, causeOf(loaded));
+        assertEquals(List.of(failure), errors);
+        // As the project opens too: nothing else would load them before it opens again
+        var notification = waitForNotification("the load which failed must be told");
+        assertLoadFailed("The load failed", notification);
+
+        // Try Again
+        loader.setTestHook(null);
+        fire(notification, LanguageServerBundle.message("language.server.project.load.failed.retry"));
+
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        assertNotNull(serverOf(project, serverId));
+        assertTrue(notification.isExpired());
+    }
+
+    public void testAnErrorAsTheFolderIsReadEndsTheLoadWithItAndTellsWhyWithAnotherTry() throws IOException {
+        Path dir = newProjectDir();
+        String serverId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "server", serverId, "Shared server", "server");
+        Project project = openListening(dir);
+        var loader = ProjectServersLoader.getInstance(project);
+        // In the read action, out of which the read fails with it
+        var failure = new IllegalStateException("The read failed");
+        loader.setTestHook(step -> {
+            if (ProjectServersLoader.SCAN_STEP.equals(step)) {
+                throw failure;
+            }
+        });
+        List<Throwable> errors = recordErrors();
+
+        load(project);
+
+        var loaded = loader.whenLoaded();
+        PlatformTestUtil.waitWithEventsDispatching("the load must end", loaded::isDone, IN_MEMORY_TIMEOUT_SECONDS);
+        assertSame(failure, causeOf(loaded));
+        assertEquals("logged once", List.of(failure), errors);
+        var notification = waitForNotification("the load which failed must be told");
+        assertLoadFailed("The read failed", notification);
+
+        // Try Again
+        loader.setTestHook(null);
+        fire(notification, LanguageServerBundle.message("language.server.project.load.failed.retry"));
+
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        assertNotNull(serverOf(project, serverId));
+    }
+
+    public void testAnErrorOfTheJvmAsTheFolderIsReadOnceTheUserTrustedTheProjectEndsTheLoadWithIt()
+            throws IOException {
+        Path dir = newProjectDir();
+        String serverId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "server", serverId, "Shared server", "server");
+        TrustedProjects.setProjectTrusted(dir, false);
+        Project project = openAndListen(dir);
+        assertEquals(LoadState.NOT_TRUSTED, waitLoaded(project));
+        var notification = waitForNotification("the servers which aren't loaded must be told");
+        var loader = ProjectServersLoader.getInstance(project);
+        // An error, as a class which is missing, in the read action
+        var failure = new NoClassDefFoundError("The read failed");
+        loader.setTestHook(step -> {
+            if (ProjectServersLoader.SCAN_STEP.equals(step)) {
+                throw failure;
+            }
+        });
+        List<Throwable> errors = recordErrors();
+
+        answerTheTrustDialog(notification, TestDialog.YES);
+
+        var failed = loader.whenLoaded();
+        PlatformTestUtil.waitWithEventsDispatching("the load must end", failed::isDone, IN_MEMORY_TIMEOUT_SECONDS);
+        assertSame(failure, causeOf(failed));
+        assertEquals("logged once", List.of(failure), errors);
+        waitForNotifications(2);
+        var again = notifications.get(1);
+        assertTrue(notification.isExpired());
+        assertLoadFailed("The read failed", again);
+
+        // Try Again
+        loader.setTestHook(null);
+        fire(again, LanguageServerBundle.message("language.server.project.load.failed.retry"));
+
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        assertNotNull(serverOf(project, serverId));
+    }
+
+    public void testTryAgainInAProjectNoLongerTrustedTellsSoWithTheTrustDialog() throws IOException {
+        Path dir = newProjectDir();
+        String serverId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "server", serverId, "Shared server", "server");
+        TrustedProjects.setProjectTrusted(dir, false);
+        Project project = openAndListen(dir);
+        assertEquals(LoadState.NOT_TRUSTED, waitLoaded(project));
+        var notTrusted = waitForNotification("the servers which aren't loaded must be told");
+        var loader = ProjectServersLoader.getInstance(project);
+        loader.setTestHook(step -> {
+            if (ProjectServersLoader.LOAD_STEP.equals(step)) {
+                throw new IllegalStateException("The load failed");
+            }
+        });
+        answerTheTrustDialog(notTrusted, TestDialog.YES);
+        waitForNotifications(2);
+        var failed = notifications.get(1);
+        assertLoadFailed("The load failed", failed);
+        // As in the trusted locations of the settings
+        TrustedProjects.setProjectTrusted(project, false);
+        loader.setTestHook(null);
+
+        // Try Again
+        fire(failed, LanguageServerBundle.message("language.server.project.load.failed.retry"));
+
+        assertEquals(LoadState.NOT_TRUSTED, waitLoaded(project));
+        assertNull(serverOf(project, serverId));
+        waitForNotifications(3);
+        var again = notifications.get(2);
+        assertTrue(failed.isExpired());
+        assertFalse("its action is the only one which loads them", again.isExpired());
+        assertEquals(LanguageServerBundle.message("language.server.project.not.trusted.lsp", 1), again.getContent());
+        assertEquals(List.of(LanguageServerBundle.message("language.server.project.not.trusted.trust"),
+                        LanguageServerBundle.message("language.server.project.not.trusted.settings")),
+                again.getActions().stream().map(AnAction::getTemplateText).toList());
+    }
+
+    public void testAProjectNoLongerTrustedAsTheServersWhichItsUserTrustedItForAreReadTellsSoAgain()
+            throws IOException {
+        Path dir = newProjectDir();
+        String serverId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "server", serverId, "Shared server", "server");
+        TrustedProjects.setProjectTrusted(dir, false);
+        Project project = openAndListen(dir);
+        assertEquals(LoadState.NOT_TRUSTED, waitLoaded(project));
+        var notification = waitForNotification("the servers which aren't loaded must be told");
+        var loader = ProjectServersLoader.getInstance(project);
+        // Once the load which the trust starts checked the trust, as its folders are read
+        loader.setTestHook(step -> {
+            if (ProjectServersLoader.SCAN_STEP.equals(step)) {
+                TrustedProjects.setProjectTrusted(project, false);
+            }
+        });
+
+        answerTheTrustDialog(notification, TestDialog.YES);
+
+        assertEquals(LoadState.NOT_TRUSTED, waitLoaded(project));
+        assertNull(serverOf(project, serverId));
+        assertTrue(notification.isExpired());
+        waitForNotifications(2);
+        var again = notifications.get(1);
+        assertFalse("its action is the only one which loads them", again.isExpired());
+        assertEquals(LanguageServerBundle.message("language.server.project.not.trusted.lsp", 1), again.getContent());
+
+        // Trust Project... again
+        loader.setTestHook(null);
+        answerTheTrustDialog(again, TestDialog.YES);
+
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        assertNotNull(serverOf(project, serverId));
+    }
+
+    public void testAProjectWhichClosesAsItsServersLoadEndsTheLoad() throws IOException {
+        Path dir = newProjectDir();
+        writeLanguageServer(dir, "server", UUID.randomUUID().toString(), "Shared server", "server");
+        Project project = openListening(dir);
+        var loader = ProjectServersLoader.getInstance(project);
+        List<Throwable> errors = recordErrors();
+        // On the event dispatch thread, where the servers which it reads would register, which the test doesn't let it
+        // reach before the project closes
+        loader.load();
+        var loaded = loader.whenLoaded();
+
+        close(project);
+
+        PlatformTestUtil.waitWithEventsDispatching("the load must end", loaded::isDone, IN_MEMORY_TIMEOUT_SECONDS);
+        assertInstanceOf(causeOf(loaded), CancellationException.class);
+        NonBlockingReadActionImpl.waitForAsyncTaskCompletion();
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        assertEquals(List.of(), errors);
+    }
+
+    public void testAProjectWhichClosesOnceItsUserTrustedItEndsTheLoad() throws IOException {
+        Path dir = newProjectDir();
+        writeLanguageServer(dir, "server", UUID.randomUUID().toString(), "Shared server", "server");
+        TrustedProjects.setProjectTrusted(dir, false);
+        Project project = openAndListen(dir);
+        assertEquals(LoadState.NOT_TRUSTED, waitLoaded(project));
+        var notification = waitForNotification("the servers which aren't loaded must be told");
+        var loader = ProjectServersLoader.getInstance(project);
+        List<Throwable> errors = recordErrors();
+        // The project closes as the load which the trust starts begins, off the event dispatch thread
+        loader.setTestHook(step -> {
+            if (ProjectServersLoader.LOAD_STEP.equals(step)) {
+                ApplicationManager.getApplication().invokeAndWait(() -> close(project));
+            }
+        });
+
+        answerTheTrustDialog(notification, TestDialog.YES);
+
+        var loaded = loader.whenLoaded();
+        PlatformTestUtil.waitWithEventsDispatching("the project must close", project::isDisposed,
+                IN_MEMORY_TIMEOUT_SECONDS);
+        PlatformTestUtil.waitWithEventsDispatching("the load must end", loaded::isDone, IN_MEMORY_TIMEOUT_SECONDS);
+        assertInstanceOf(causeOf(loaded), CancellationException.class);
+        NonBlockingReadActionImpl.waitForAsyncTaskCompletion();
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        assertEquals(List.of(), errors);
+    }
+
+    public void testAnUntrustedProjectLoadsNothingUntilItsUserTrustsItInTheDialogOfItsNotification()
+            throws IOException {
+        Path dir = newProjectDir();
+        String serverId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "mock", serverId, "Shared server", mockServerCommand());
+        String adapterId = UUID.randomUUID().toString();
+        writeDebugAdapter(dir, "adapter", adapterId, "Shared adapter");
+        Path source = Files.writeString(dir.resolve("open.shared"), "text");
+        TrustedProjects.setProjectTrusted(dir, false);
+
+        Project project = openAndListen(dir);
+
+        assertEquals(LoadState.NOT_TRUSTED, waitLoaded(project));
+        assertNull("nothing of an untrusted project must be registered", serverOf(project, serverId));
+        assertNull(adapterOf(project, adapterId));
+        var notification = waitForNotification("the servers which aren't loaded must be told");
+        assertEquals(LanguageServerBundle.message("language.server.project.not.trusted.title.both"),
+                notification.getTitle());
+        assertEquals(LanguageServerBundle.message("language.server.project.not.trusted.both", 1, 1),
+                notification.getContent());
+        assertEquals(List.of(LanguageServerBundle.message("language.server.project.not.trusted.trust"),
+                        LanguageServerBundle.message("language.server.project.not.trusted.settings")),
+                notification.getActions().stream().map(AnAction::getTemplateText).toList());
+        assertEquals("it stays until the user closes it, as its action is the only one which loads them",
+                NotificationDisplayType.STICKY_BALLOON, NotificationGroupManager.getInstance()
+                        .getNotificationGroup(notification.getGroupId()).getDisplayType());
+        LanguageServiceAccessor.getInstance(project);
+        VirtualFile file = findFile(source);
+        FileEditorManager.getInstance(project).openFile(file, true);
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        assertEquals("no language server of an untrusted project must start", List.of(),
+                LanguageServiceAccessor.getInstance(project).getStartedServers().stream().toList());
+        List<String> performed = listenToActions();
+
+        // Trust Project..., whose dialog of the IDE the user answers with Trust Project
+        answerTheTrustDialog(notification, TestDialog.YES);
+
+        assertEquals(List.of(TRUST_PROJECT_DIALOG_ACTION_ID), performed);
+        assertTrue("the project must be trusted, as the dialog of the IDE stores it", TrustedProjects.isProjectTrusted(project));
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        var server = serverOf(project, serverId);
+        assertNotNull("the language server must load once the project is trusted", server);
+        assertNotNull(adapterOf(project, adapterId));
+        assertTrue("the notification must expire once the project is trusted", notification.isExpired());
+        waitUntilConnected(project, file, server, "the language server must open the file which was open already");
+        assertEquals("told once per open", List.of(notification), notifications);
+    }
+
+    public void testAnUntrustedProjectWhichItsUserDoesNotTrustInTheDialogLoadsNothing() throws IOException {
+        Path dir = newProjectDir();
+        String serverId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "server", serverId, "Shared server", "server");
+        TrustedProjects.setProjectTrusted(dir, false);
+        Project project = openAndListen(dir);
+        assertEquals(LoadState.NOT_TRUSTED, waitLoaded(project));
+        var notification = waitForNotification("the servers which aren't loaded must be told");
+        assertEquals(LanguageServerBundle.message("language.server.project.not.trusted.title.lsp"),
+                notification.getTitle());
+        assertEquals(LanguageServerBundle.message("language.server.project.not.trusted.lsp", 1),
+                notification.getContent());
+
+        answerTheTrustDialog(notification, TestDialog.NO);
+
+        NonBlockingReadActionImpl.waitForAsyncTaskCompletion();
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        assertEquals(LoadState.NOT_TRUSTED, waitLoaded(project));
+        assertNull(serverOf(project, serverId));
+        assertFalse("the notification must stay, for another try", notification.isExpired());
+    }
+
+    public void testTrustProjectInAProjectTrustedAnotherWayLoadsItsServersWithoutTheDialog() throws IOException {
+        Path dir = newProjectDir();
+        String serverId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "server", serverId, "Shared server", "server");
+        TrustedProjects.setProjectTrusted(dir, false);
+        Project project = openAndListen(dir);
+        assertEquals(LoadState.NOT_TRUSTED, waitLoaded(project));
+        var notification = waitForNotification("the servers which aren't loaded must be told");
+        // As in the banner of its editors, whose trust LSP4IJ doesn't listen to
+        TrustedProjects.setProjectTrusted(project, true);
+        List<String> performed = listenToActions();
+
+        clickWithoutTheTrustDialog(notification);
+
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        assertNotNull(serverOf(project, serverId));
+        assertTrue(notification.isExpired());
+        assertEquals("the action of the IDE, which would tell the listeners of the trust again, doesn't run",
+                List.of(), performed);
+    }
+
+    public void testALoadWhichFailsOnceTheUserTrustedTheProjectTellsWhyWithAnotherTry() throws IOException {
+        Path dir = newProjectDir();
+        String adapterId = UUID.randomUUID().toString();
+        writeDebugAdapter(dir, "adapter", adapterId, "Shared adapter");
+        TrustedProjects.setProjectTrusted(dir, false);
+        Project project = openAndListen(dir);
+        assertEquals(LoadState.NOT_TRUSTED, waitLoaded(project));
+        var notification = waitForNotification("the debug adapter which isn't loaded must be told");
+        assertEquals(LanguageServerBundle.message("language.server.project.not.trusted.title.dap"),
+                notification.getTitle());
+        assertEquals(LanguageServerBundle.message("language.server.project.not.trusted.dap", 1),
+                notification.getContent());
+        var loader = ProjectServersLoader.getInstance(project);
+        var failure = new IllegalStateException("The load failed");
+        loader.setTestHook(step -> {
+            if (ProjectServersLoader.LOAD_STEP.equals(step)) {
+                throw failure;
+            }
+        });
+        List<Throwable> errors = recordErrors();
+
+        answerTheTrustDialog(notification, TestDialog.YES);
+
+        var failed = loader.whenLoaded();
+        PlatformTestUtil.waitWithEventsDispatching("the load must end", failed::isDone, IN_MEMORY_TIMEOUT_SECONDS);
+        assertSame(failure, causeOf(failed));
+        assertEquals(List.of(failure), errors);
+        assertNull(adapterOf(project, adapterId));
+        waitForNotifications(2);
+        var again = notifications.get(1);
+        assertTrue(notification.isExpired());
+        assertFalse(again.isExpired());
+        assertEquals(NotificationType.ERROR, again.getType());
+        assertEquals(LanguageServerBundle.message("language.server.project.load.failed", "The load failed"),
+                again.getContent());
+        assertEquals(List.of(LanguageServerBundle.message("language.server.project.load.failed.retry")),
+                again.getActions().stream().map(AnAction::getTemplateText).toList());
+        assertEquals("it stays, as the one which it replaces", LSPNotificationConstants.LSP4IJ_PROJECT_NOT_TRUSTED_NOTIFICATIONS_ID,
+                again.getGroupId());
+
+        // Try Again
+        loader.setTestHook(null);
+        fire(again, LanguageServerBundle.message("language.server.project.load.failed.retry"));
+
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        assertNotNull(adapterOf(project, adapterId));
+        assertTrue(again.isExpired());
+    }
+
+    public void testALoadWhichAnErrorEndsOnceTheUserTrustedTheProjectCanBeTriedAgain() throws IOException {
+        Path dir = newProjectDir();
+        String firstId = UUID.randomUUID().toString();
+        String failingId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "a-server", firstId, "First", "server");
+        writeLanguageServer(dir, "b-server", failingId, "Failing", "server");
+        TrustedProjects.setProjectTrusted(dir, false);
+        Project project = openAndListen(dir);
+        assertEquals(LoadState.NOT_TRUSTED, waitLoaded(project));
+        var notification = waitForNotification("the servers which aren't loaded must be told");
+        var loader = ProjectServersLoader.getInstance(project);
+        // An error, which no folder catches, as a class which is missing
+        var failure = new NoClassDefFoundError("The registration failed");
+        loader.setTestHook(step -> {
+            if ("lsp/b-server".equals(step)) {
+                throw failure;
+            }
+        });
+        List<Throwable> errors = recordErrors();
+
+        answerTheTrustDialog(notification, TestDialog.YES);
+
+        var failed = loader.whenLoaded();
+        PlatformTestUtil.waitWithEventsDispatching("the load must end", failed::isDone, IN_MEMORY_TIMEOUT_SECONDS);
+        assertSame(failure, causeOf(failed));
+        assertEquals(List.of(failure), errors);
+        waitForNotifications(2);
+        var again = notifications.get(1);
+        assertEquals(LanguageServerBundle.message("language.server.project.load.failed", "The registration failed"),
+                again.getContent());
+
+        // Try Again
+        loader.setTestHook(null);
+        fire(again, LanguageServerBundle.message("language.server.project.load.failed.retry"));
+
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        assertNotNull(serverOf(project, firstId));
+        assertNotNull(serverOf(project, failingId));
+    }
+
+    public void testACancelledLoadEndsAsCancelled() throws Exception {
+        Path dir = newProjectDir();
+        writeLanguageServer(dir, "server", UUID.randomUUID().toString(), "Shared server", "server");
+        Project project = openListening(dir);
+        var loader = ProjectServersLoader.getInstance(project);
+        var stop = new Stopped();
+        loader.setTestHook(step -> {
+            if (ProjectServersLoader.LOAD_STEP.equals(step)) {
+                throw stop;
+            }
+        });
+        List<LogRecord> logs = recordLogs(ProjectServersLoader.class, getTestRootDisposable());
+
+        // As the activity does, off the event dispatch thread, in a thread of the IDE which logs no error which its
+        // task throws
+        var started = CompletableFuture.runAsync(loader::load, AppExecutorUtil.getAppExecutorService());
+        PlatformTestUtil.waitWithEventsDispatching("the load must start", started::isDone, IN_MEMORY_TIMEOUT_SECONDS);
+
+        try {
+            started.join();
+            fail("the cancellation must be rethrown");
+        } catch (CompletionException e) {
+            assertSame(stop, e.getCause());
+        }
+        var loaded = loader.whenLoaded();
+        assertTrue(loaded.isDone());
+        var cancellation = assertInstanceOf(causeOf(loaded), CancellationException.class);
+        assertSame(stop, cancellation.getCause());
+        assertEquals("logged as information, as neither the project nor its loader is closed", List.of(Level.INFO),
+                logs.stream()
+                        .filter(record -> record.getMessage().contains("was cancelled: " + stop))
+                        .map(LogRecord::getLevel)
+                        .toList());
+    }
+
+    public void testAProjectNoLongerTrustedAsItsServersAreReadRegistersNone() throws IOException {
+        Path dir = newProjectDir();
+        String serverId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "server", serverId, "Shared server", "server");
+        String adapterId = UUID.randomUUID().toString();
+        writeDebugAdapter(dir, "adapter", adapterId, "Shared adapter");
+        Project project = openListening(dir);
+        // On the event dispatch thread, where what it reads registers once the test lets it
+        ProjectServersLoader.getInstance(project).load();
+
+        TrustedProjects.setProjectTrusted(project, false);
+
+        assertEquals(LoadState.NOT_TRUSTED, waitLoaded(project));
+        assertNull(serverOf(project, serverId));
+        assertNull(adapterOf(project, adapterId));
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        assertEquals("by design, nothing is told then: the project loads them the next time it opens", List.of(),
+                notifications);
+    }
+
+    // By design: LSP4IJ doesn't listen to the trust, whose listener is experimental in IntelliJ 2025.3
+    public void testAProjectTrustedAnotherWayLoadsItsServersTheNextTimeItOpens() throws IOException {
+        Path dir = newProjectDir();
+        String serverId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "server", serverId, "Shared server", "server");
+        TrustedProjects.setProjectTrusted(dir, false);
+        Project project = openAndListen(dir);
+        assertEquals(LoadState.NOT_TRUSTED, waitLoaded(project));
+
+        // As in the trusted locations of the settings, whose change LSP4IJ doesn't listen to
+        TrustedProjects.setProjectTrusted(project, true);
+        NonBlockingReadActionImpl.waitForAsyncTaskCompletion();
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        assertEquals("the trust takes effect the next time the project opens", LoadState.NOT_TRUSTED,
+                waitLoaded(project));
+        assertNull(serverOf(project, serverId));
+
+        close(project);
+        Project reopened = openAndListen(dir);
+
+        assertEquals(LoadState.LOADED, waitLoaded(reopened));
+        assertNotNull(serverOf(reopened, serverId));
+    }
+
+    public void testTheDebugAdapterOfTheProjectIsTheOneOfItsRunConfiguration() throws Exception {
+        Path dir = newProjectDir();
+        String adapterId = UUID.randomUUID().toString();
+        writeDebugAdapter(dir, "adapter", adapterId, "Shared adapter");
+
+        Project project = open(dir);
+
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        var adapter = adapterOf(project, adapterId);
+        assertNotNull("the debug adapter of the folder must be registered", adapter);
+        assertEquals("Shared adapter", adapter.getDisplayName());
+        assertEquals(List.of("launch.json"), adapter.getModel().launchConfigurations().stream()
+                .map(LaunchConfiguration::getId)
+                .toList());
+        var runManager = RunManager.getInstance(project);
+        var type = ConfigurationTypeUtil.findConfigurationType("DAPConfiguration");
+        assertNotNull(type);
+        var settings = runManager.createConfiguration("Run", type.getConfigurationFactories()[0]);
+        var configuration = (DAPRunConfiguration) settings.getConfiguration();
+        configuration.setServerId(adapterId);
+        runManager.addConfiguration(settings);
+
+        assertSame("the run configuration must start the debug adapter of the project", adapter,
+                descriptorOfTheRun(project, configuration).getServerDefinition());
+        runManager.removeConfiguration(settings);
+    }
+
+    public void testARunConfigurationWhichTheProjectStoresUsesItsDebugAdapterOnceItLoads() throws Exception {
+        Path dir = newProjectDir();
+        String adapterId = UUID.randomUUID().toString();
+        writeDebugAdapter(dir, "adapter", adapterId, "Shared adapter");
+        String name = "Debug " + UUID.randomUUID();
+        // Which the IDE reads as the project opens, before its debug adapter loads
+        write(dir.resolve(".run").resolve("Debug.run.xml"), """
+                <component name="ProjectRunConfigurationManager">
+                  <configuration default="false" name="%s" type="DAPConfiguration" factoryName="DAPConfiguration">
+                    <option name="referenceFormat" value="2" />
+                    <option name="serverId" value="%s" />
+                    <method v="2" />
+                  </configuration>
+                </component>
+                """.formatted(name, adapterId));
+        // The exception breakpoint filters which the settings of the IDE keep under the name of the run configuration,
+        // as an LSP4IJ before 0.31.0 kept those of one without a debug adapter, and under the id of the debug adapter,
+        // as those of a debug adapter of the IDE of that id
+        var filterSettings = UserDefinedDebugAdapterServerSettings.getInstance();
+        var underItsName = exceptionFilters("uncaught");
+        var underTheIdOfTheAdapter = exceptionFilters("caught");
+        filterSettings.setFilterSettings(name, underItsName);
+        filterSettings.setFilterSettings(adapterId, underTheIdOfTheAdapter);
+        Disposer.register(getTestRootDisposable(), () -> {
+            filterSettings.removeSettings(name);
+            filterSettings.removeSettings(adapterId);
+        });
+
+        // As the IDE opens a directory, whose .run it scans, before the post-startup activities
+        Project project = openListening(dir, true);
+        var runManager = RunManager.getInstance(project);
+        PlatformTestUtil.waitWithEventsDispatching("the run configuration of .run must be read",
+                () -> runManager.findConfigurationByName(name) != null, IN_MEMORY_TIMEOUT_SECONDS);
+
+        load(project);
+
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        var adapter = adapterOf(project, adapterId);
+        assertNotNull(adapter);
+        // The migration, as its post-startup activity starts it
+        new DAPRunConfigurationMigration.MigrationActivity().execute(project, new Continuation<Unit>() {
+            @Override
+            public @NotNull CoroutineContext getContext() {
+                return EmptyCoroutineContext.INSTANCE;
+            }
+
+            @Override
+            public void resumeWith(@NotNull Object result) {
+            }
+        });
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+
+        var settings = runManager.findConfigurationByName(name);
+        assertNotNull(settings);
+        assertTrue(settings.isShared());
+        var configuration = (DAPRunConfiguration) settings.getConfiguration();
+        assertEquals("the migration leaves a shared run configuration as it is", adapterId,
+                configuration.getServerId());
+        var descriptor = descriptorOfTheRun(project, configuration);
+        assertSame("the run configuration must start the debug adapter of the project", adapter,
+                descriptor.getServerDefinition());
+        // Read before its debug adapter loaded, without one, it took a copy of those of its name, which its sessions
+        // keep: the copy of those of the id of its debug adapter, once it has one of the project, is for one which has
+        // none
+        var filters = descriptor.getExceptionFilterSettings();
+        assertNotSame(underItsName, filters);
+        assertEquals(List.of("uncaught"), filters.getExceptionBreakpointsFilters().stream()
+                .map(ExceptionBreakpointsFilter::getFilter)
+                .toList());
+        assertSame("the settings of the IDE keep them", underItsName, filterSettings.getFilterSettings(name));
+        assertSame(underTheIdOfTheAdapter, filterSettings.getFilterSettings(adapterId));
+    }
+
+    public void testTheCopyOfTheFolderOfADebugAdapterLoadsWithTheIdOfItsNameWhichItsNotificationWrites()
+            throws IOException {
+        Path dir = newProjectDir();
+        String adapterId = UUID.randomUUID().toString();
+        writeDebugAdapter(dir, "a-adapter", adapterId, "Original");
+        writeDebugAdapter(dir, "b-adapter", adapterId, "Copy");
+
+        Project project = openAndListen(dir);
+
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        assertEquals("Original", Objects.requireNonNull(adapterOf(project, adapterId)).getDisplayName());
+        String copyId = DebugAdapterFolderReader.folderId("b-adapter");
+        var copy = adapterOf(project, copyId);
+        assertNotNull("the copy must load with the id of its name", copy);
+        assertEquals("Copy", copy.getDisplayName());
+        var notification = waitForNotification("the copy must be told");
+        assertEquals(DAPBundle.message("dap.project.duplicate.id", "b-adapter", "a-adapter", "Copy"),
+                notification.getContent());
+
+        // Write New Id
+        fire(notification, DAPBundle.message("dap.project.duplicate.id.write"));
+
+        Path template = dir.resolve(".lsp4ij").resolve("dap").resolve("b-adapter").resolve("template.json");
+        assertEquals(copyId, JsonParser.parseString(Files.readString(template)).getAsJsonObject().get("id").getAsString());
+        assertTrue("the notification must expire once the id is written", notification.isExpired());
+        assertSame(copy, adapterOf(project, copyId));
+    }
+
+    public void testTheDefaultDebugConfigurationOfAFolderStaysTheDefaultAsItLoadsAndAsItsIdIsWritten()
+            throws IOException {
+        Path dir = newProjectDir();
+        String adapterId = UUID.randomUUID().toString();
+        writeDebugAdapter(dir, "a-adapter", adapterId, "Original");
+        // A copy whose default debug configuration isn't the first one by name: launch.Alpha.json sorts before it
+        Path folder = dir.resolve(".lsp4ij").resolve("dap").resolve("b-adapter");
+        write(folder.resolve("template.json"), """
+                {"id": "%s", "name": "Copy", "launch": {"default": "adapter"}, "defaultLaunchConfiguration": "launch.json"}"""
+                .formatted(adapterId));
+        write(folder.resolve("launch.json"), "{\"name\": \"Debug file\", \"request\": \"launch\"}");
+        write(folder.resolve("launch.Alpha.json"), "{\"name\": \"Alpha\", \"request\": \"launch\"}");
+
+        Project project = openAndListen(dir);
+
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        String copyId = DebugAdapterFolderReader.folderId("b-adapter");
+        var copy = adapterOf(project, copyId);
+        assertNotNull(copy);
+        assertEquals("the debug configuration which a run configuration without one uses", "launch.json",
+                LaunchConfiguration.findLaunchConfiguration(copy.getModel().launchConfigurations()).getId());
+        var notification = waitForNotification("the copy must be told");
+
+        // Write New Id
+        fire(notification, DAPBundle.message("dap.project.duplicate.id.write"));
+
+        var template = JsonParser.parseString(Files.readString(folder.resolve("template.json"))).getAsJsonObject();
+        assertEquals(copyId, template.get("id").getAsString());
+        assertEquals("launch.json", template.get("defaultLaunchConfiguration").getAsString());
+        assertEquals("launch.json",
+                LaunchConfiguration.findLaunchConfiguration(copy.getModel().launchConfigurations()).getId());
+    }
+
+    public void testWriteNewIdOfACopyOfADebugAdapterChangedOnDiskSinceItLoadedTellsItChangedAndStays()
+            throws IOException {
+        Path dir = newProjectDir();
+        String adapterId = UUID.randomUUID().toString();
+        writeDebugAdapter(dir, "a-adapter", adapterId, "Original");
+        writeDebugAdapter(dir, "b-adapter", adapterId, "Copy");
+        Project project = openAndListen(dir);
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        var copy = adapterOf(project, DebugAdapterFolderReader.folderId("b-adapter"));
+        assertNotNull(copy);
+        var notification = waitForNotification("the copy must be told");
+        // Since the folder loaded, as by a git pull, which the VFS has seen
+        writeDebugAdapter(dir, "b-adapter", adapterId, "Renamed on disk");
+        VfsUtil.markDirtyAndRefresh(false, true, true, findFile(copy.getFolder()));
+
+        // Write New Id
+        fire(notification, DAPBundle.message("dap.project.duplicate.id.write"));
+
+        waitForNotifications(2);
+        var failure = notifications.get(1);
+        assertEquals(NotificationType.ERROR, failure.getType());
+        assertEquals(LanguageServerBundle.message("language.server.project.write.failed.changed", copy.getFolder()),
+                failure.getContent());
+        assertFalse("the notification must stay", notification.isExpired());
+        assertEquals("the id isn't written", adapterId, idIn(copy.getFolder()));
+        assertEquals("nor is the change written over", "Renamed on disk", nameIn(copy.getFolder()));
+    }
+
+    public void testWriteNewIdOfACopyNoLongerLoadedTellsSo() throws IOException {
+        Path dir = newProjectDir();
+        String serverId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "b-server", serverId, "Original", "server");
+        writeLanguageServer(dir, "c-server", serverId, "Copy", "server");
+        Project project = openAndListen(dir);
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        var copy = serverOf(project, LanguageServerFolderReader.folderId("c-server"));
+        assertNotNull(copy);
+        var notification = waitForNotification("the copy must be told");
+        // As once its folder is removed
+        ProjectLanguageServers.getInstance(project).unregister(copy);
+
+        // Write New Id
+        fire(notification, LanguageServerBundle.message("language.server.project.duplicate.id.write"));
+
+        waitForNotifications(2);
+        assertEquals(LanguageServerBundle.message("language.server.project.duplicate.id.unregistered", "Copy"),
+                notifications.get(1).getContent());
+        assertTrue(notification.isExpired());
+        Path template = dir.resolve(".lsp4ij").resolve("lsp").resolve("c-server").resolve("template.json");
+        assertEquals("nothing is written", serverId,
+                JsonParser.parseString(Files.readString(template)).getAsJsonObject().get("id").getAsString());
+    }
+
+    public void testWriteNewIdOfADebugAdapterNoLongerLoadedTellsSo() throws IOException {
+        Path dir = newProjectDir();
+        String adapterId = UUID.randomUUID().toString();
+        writeDebugAdapter(dir, "a-adapter", adapterId, "Original");
+        writeDebugAdapter(dir, "b-adapter", adapterId, "Copy");
+        Project project = openAndListen(dir);
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        var copy = adapterOf(project, DebugAdapterFolderReader.folderId("b-adapter"));
+        assertNotNull(copy);
+        var notification = waitForNotification("the copy must be told");
+        ProjectDebugAdapters.getInstance(project).unregister(copy);
+
+        fire(notification, DAPBundle.message("dap.project.duplicate.id.write"));
+
+        waitForNotifications(2);
+        assertEquals(DAPBundle.message("dap.project.duplicate.id.unregistered", "Copy"),
+                notifications.get(1).getContent());
+        assertTrue(notification.isExpired());
+    }
+
+    public void testTrustProjectWithoutTheTrustDialogOfTheIdeSaysWhereToTrustTheProject() throws IOException {
+        Path dir = newProjectDir();
+        writeLanguageServer(dir, "server", UUID.randomUUID().toString(), "Shared server", "server");
+        TrustedProjects.setProjectTrusted(dir, false);
+        Project project = openAndListen(dir);
+        assertEquals(LoadState.NOT_TRUSTED, waitLoaded(project));
+        var notification = waitForNotification("the servers which aren't loaded must be told");
+        var actions = ActionManager.getInstance();
+        var trustAction = actions.getAction(TRUST_PROJECT_DIALOG_ACTION_ID);
+        assertNotNull(trustAction);
+        actions.unregisterAction(TRUST_PROJECT_DIALOG_ACTION_ID);
+        try {
+            clickWithoutTheTrustDialog(notification);
+        } finally {
+            actions.registerAction(TRUST_PROJECT_DIALOG_ACTION_ID, trustAction);
+        }
+
+        waitForNotifications(2);
+        assertEquals(LanguageServerBundle.message("language.server.project.not.trusted.no.dialog"),
+                notifications.get(1).getContent());
+        assertFalse("the notification stays, for once the project is trusted", notification.isExpired());
+        assertEquals(LoadState.NOT_TRUSTED, waitLoaded(project));
+    }
+
+    public void testTheFileOfAProblemWhichIsGoneIsToldSo() throws IOException {
+        Path dir = newProjectDir();
+        writeLanguageServer(dir, "merged", UUID.randomUUID().toString(), "Merged", "server");
+        Path settings = dir.resolve(".lsp4ij").resolve("lsp").resolve("merged").resolve("settings.json");
+        write(settings, conflict());
+        Project project = openAndListen(dir);
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        var notification = waitForNotification("the file which isn't JSON must be told");
+        Files.delete(settings);
+
+        // Open File
+        fire(notification, LanguageServerBundle.message("language.server.project.folder.read.failed.open"));
+
+        waitForNotifications(2);
+        assertEquals(LanguageServerBundle.message("language.server.project.folder.gone", settings.toString()),
+                notifications.get(1).getContent());
+    }
+
+    /**
+     * Opens the project of the given directory, as the IDE does, with its post-startup activities, until the end of the
+     * test.
+     */
+    private @NotNull Project open(@NotNull Path dir) {
+        return open(dir, true, false);
+    }
+
+    /**
+     * Opens the project of the given directory until the end of the test.
+     *
+     * @param postStartupActivities true to run the post-startup activities, as the IDE does.
+     * @param runConfigurators      true to make the directory the content of a module, as the IDE does for a
+     *                              directory without a project, whose files the IDE then scans, as those of
+     *                              {@code .run}: the tests need none, but for the run configurations of the project.
+     */
+    private @NotNull Project open(@NotNull Path dir, boolean postStartupActivities, boolean runConfigurators) {
+        var task = new OpenProjectTaskBuilder()
+                .runPostStartUpActivities(postStartupActivities)
+                .runConfigurators(runConfigurators)
+                .build();
+        Project project = ProjectManagerEx.getInstanceEx().openProject(dir, task);
+        assertNotNull(project);
+        Disposer.register(projectsLifetime, () -> close(project));
+        IndexingTestUtil.waitUntilIndexesAreReady(project);
+        return project;
+    }
+
+    /**
+     * Opens the project of the given directory without its post-startup activities, and listens to the notifications
+     * of LSP4IJ in the project, which the bus of the project tells: those of a load in a post-startup activity could
+     * come before a test listens to them.
+     */
+    private @NotNull Project openListening(@NotNull Path dir) {
+        return openListening(dir, false);
+    }
+
+    private @NotNull Project openListening(@NotNull Path dir, boolean runConfigurators) {
+        Project project = open(dir, false, runConfigurators);
+        project.getMessageBus().connect().subscribe(Notifications.TOPIC, new Notifications() {
+            @Override
+            public void notify(@NotNull Notification notification) {
+                if (Set.of(LSPNotificationConstants.LSP4IJ_GENERAL_NOTIFICATIONS_ID,
+                                LSPNotificationConstants.LSP4IJ_PROJECT_NOT_TRUSTED_NOTIFICATIONS_ID)
+                        .contains(notification.getGroupId())) {
+                    notifications.add(notification);
+                }
+            }
+        });
+        return project;
+    }
+
+    /**
+     * Opens the project of the given directory as {@link #openListening} does, and loads its servers as the activity of
+     * LSP4IJ does.
+     */
+    private @NotNull Project openAndListen(@NotNull Path dir) {
+        Project project = openListening(dir);
+        load(project);
+        return project;
+    }
+
+    /**
+     * Loads the servers of the given project as {@link ProjectServersStartupActivity} does, off the event dispatch
+     * thread, and waits until the load has started.
+     */
+    private static void load(@NotNull Project project) {
+        var started = ApplicationManager.getApplication().executeOnPooledThread(
+                () -> ProjectServersLoader.getInstance(project).load());
+        PlatformTestUtil.waitWithEventsDispatching("the load must start", started::isDone, IN_MEMORY_TIMEOUT_SECONDS);
+        try {
+            started.get(0, TimeUnit.SECONDS);
+        } catch (ExecutionException | InterruptedException | TimeoutException e) {
+            throw new AssertionError("the load must start without an error", e);
+        }
+    }
+
+    /**
+     * Closes the given project, unless the test closed it: its editors first, which would hold the documents of their
+     * files.
+     */
+    private static void close(@NotNull Project project) {
+        if (project.isDisposed()) {
+            return;
+        }
+        FileEditorManagerEx.getInstanceEx(project).closeAllFiles();
+        PlatformTestUtil.forceCloseProjectWithoutSaving(project);
+    }
+
+    /**
+     * Returns a new directory for a project, which the user trusts, deleted after the test, once its project is
+     * closed.
+     */
+    private @NotNull Path newProjectDir() throws IOException {
+        // Its real path, which is the one of the project, whose trust the tests set by its path
+        Path dir = FileUtil.createTempDirectory("sharedServers", null, true).toPath().toRealPath();
+        Disposer.register(getTestRootDisposable(), () -> FileUtil.delete(dir.toFile()));
+        TrustedProjects.setProjectTrusted(dir, true);
+        return dir;
+    }
+
+    /**
+     * Waits until the current load of the servers of the given project is done.
+     */
+    private static @NotNull LoadState waitLoaded(@NotNull Project project) {
+        CompletableFuture<LoadState> loaded = ProjectServersLoader.getInstance(project).whenLoaded();
+        PlatformTestUtil.waitWithEventsDispatching("the servers of .lsp4ij must load", loaded::isDone,
+                SERVER_START_TIMEOUT_SECONDS);
+        return loaded.join();
+    }
+
+    /**
+     * Returns the cause of the error of the given load, which completed exceptionally.
+     */
+    private static @NotNull Throwable causeOf(@NotNull CompletableFuture<LoadState> loaded) {
+        assertTrue(loaded.isCompletedExceptionally());
+        try {
+            loaded.join();
+            throw new AssertionError("the load must fail");
+        } catch (CompletionException e) {
+            return Objects.requireNonNull(e.getCause());
+        }
+    }
+
+    private @NotNull Notification waitForNotification(@NotNull String message) {
+        PlatformTestUtil.waitWithEventsDispatching(message, () -> !notifications.isEmpty(), IN_MEMORY_TIMEOUT_SECONDS);
+        assertEquals(1, notifications.size());
+        return notifications.get(0);
+    }
+
+    private void waitForNotifications(int count) {
+        PlatformTestUtil.waitWithEventsDispatching(count + " notifications must be told",
+                () -> notifications.size() >= count, IN_MEMORY_TIMEOUT_SECONDS);
+        assertEquals(count, notifications.size());
+    }
+
+    private @NotNull Notification notificationTitled(@NotNull String title) {
+        return notifications.stream()
+                .filter(notification -> title.equals(notification.getTitle()))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("no notification " + title + " in " + notifications.stream()
+                        .map(Notification::getTitle)
+                        .toList()));
+    }
+
+    /**
+     * Asserts that the given notification tells that a load failed for the given reason, with the action which tries
+     * again, and stays until the user closes it.
+     */
+    private static void assertLoadFailed(@NotNull String reason, @NotNull Notification notification) {
+        assertEquals(NotificationType.ERROR, notification.getType());
+        assertFalse(notification.isExpired());
+        assertEquals(LanguageServerBundle.message("language.server.project.load.failed", reason),
+                notification.getContent());
+        assertEquals(List.of(LanguageServerBundle.message("language.server.project.load.failed.retry")),
+                notification.getActions().stream().map(AnAction::getTemplateText).toList());
+        assertEquals(LSPNotificationConstants.LSP4IJ_PROJECT_NOT_TRUSTED_NOTIFICATIONS_ID, notification.getGroupId());
+    }
+
+    /**
+     * Returns the start of the text which tells that the given file in {@code .lsp4ij} can't be read, without its
+     * reason, which Gson gives.
+     */
+    private static @NotNull String unreadable(@NotNull String file) {
+        return LanguageServerBundle.message("language.server.project.folder.read.failed", file, "");
+    }
+
+    /**
+     * Returns the errors which are logged until the end of the test, by LSP4IJ, whose logger logs to the logging of
+     * the JDK, and by the IDE, as for an error which a task of a thread of its pool throws.
+     */
+    private @NotNull List<Throwable> recordErrors() {
+        List<Throwable> errors = new CopyOnWriteArrayList<>();
+        var handler = new Handler() {
+            @Override
+            public void publish(LogRecord record) {
+                if (record.getLevel().intValue() >= Level.SEVERE.intValue()
+                        && !"#TestFramework".equals(record.getLoggerName())) {
+                    errors.add(record.getThrown() != null ? record.getThrown() : new Throwable(record.getMessage()));
+                }
+            }
+
+            @Override
+            public void flush() {
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        var root = Logger.getLogger("");
+        root.addHandler(handler);
+        Disposer.register(getTestRootDisposable(), () -> root.removeHandler(handler));
+        return errors;
+    }
+
+    /**
+     * A cancellation which isn't a {@link CancellationException}.
+     */
+    private static final class Stopped extends RuntimeException implements ControlFlowException {
+    }
+
+    /**
+     * Returns the ids of the actions of the IDE which run until the end of the test, as the trust dialog.
+     */
+    private @NotNull List<String> listenToActions() {
+        List<String> performed = new CopyOnWriteArrayList<>();
+        ApplicationManager.getApplication().getMessageBus().connect(getTestRootDisposable())
+                .subscribe(AnActionListener.TOPIC, new AnActionListener() {
+                    @Override
+                    public void beforeActionPerformed(@NotNull AnAction action, @NotNull AnActionEvent event) {
+                        String id = ActionManager.getInstance().getId(action);
+                        if (TRUST_PROJECT_DIALOG_ACTION_ID.equals(id)) {
+                            performed.add(id);
+                        }
+                    }
+                });
+        return performed;
+    }
+
+    /**
+     * Runs the action of the given text of the given notification, as a click on it does.
+     */
+    private static void fire(@NotNull Notification notification, @NotNull String text) {
+        var action = notification.getActions().stream()
+                .filter(candidate -> text.equals(candidate.getTemplateText()))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("no action " + text + " in " + notification.getActions()));
+        // The notification's own context, as a click on it gives: the actions use their own project
+        Notification.fire(notification, action, null);
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+    }
+
+    /**
+     * Runs the action Trust Project... of the given notification, whose trust dialog of the IDE, which is modal, the
+     * given answer closes.
+     */
+    private static void answerTheTrustDialog(@NotNull Notification notification, @NotNull TestDialog answer) {
+        assertEquals("the trust dialog of the IDE must show once", 1, clickTrustProject(notification, answer));
+    }
+
+    /**
+     * Runs the action Trust Project... of the given notification of a project which is trusted, which shows no dialog.
+     */
+    private static void clickWithoutTheTrustDialog(@NotNull Notification notification) {
+        assertEquals("no dialog must show", 0, clickTrustProject(notification, TestDialog.NO));
+    }
+
+    /**
+     * Runs the action Trust Project... of the given notification, whose dialogs the given answer closes, and returns
+     * how many showed.
+     */
+    private static int clickTrustProject(@NotNull Notification notification, @NotNull TestDialog answer) {
+        List<String> dialogs = new CopyOnWriteArrayList<>();
+        TestDialog previous = TestDialogManager.setTestDialog(message -> {
+            dialogs.add(message);
+            return answer.show(message);
+        });
+        try {
+            fire(notification, LanguageServerBundle.message("language.server.project.not.trusted.trust"));
+        } finally {
+            TestDialogManager.setTestDialog(previous);
+        }
+        return dialogs.size();
+    }
+
+    /**
+     * Returns the descriptor of the debug adapter which the run of the given run configuration starts.
+     */
+    private static @NotNull DebugAdapterDescriptor descriptorOfTheRun(@NotNull Project project,
+                                                                      @NotNull DAPRunConfiguration configuration)
+            throws Exception {
+        var executor = DefaultDebugExecutor.getDebugExecutorInstance();
+        var environment = ExecutionEnvironmentBuilder.create(project, executor, configuration).build();
+        var state = (DAPCommandLineState) configuration.getState(executor, environment);
+        assertNotNull(state);
+        return state.getServerDescriptor();
+    }
+
+    private static @Nullable ProjectUserDefinedLanguageServerDefinition serverOf(@NotNull Project project,
+                                                                                 @NotNull String serverId) {
+        var servers = ProjectLanguageServers.getInstanceIfCreated(project);
+        return servers != null ? servers.getServerDefinition(serverId) : null;
+    }
+
+    private static @Nullable ProjectUserDefinedDebugAdapterServerDefinition adapterOf(@NotNull Project project,
+                                                                                      @NotNull String adapterId) {
+        var adapters = ProjectDebugAdapters.getInstanceIfCreated(project);
+        return adapters != null ? adapters.getDebugAdapterServer(adapterId) : null;
+    }
+
+    /**
+     * Waits until a language server of the given definition in the given project has opened the given file.
+     */
+    private static void waitUntilConnected(@NotNull Project project,
+                                           @NotNull VirtualFile file,
+                                           @NotNull LanguageServerDefinition definition,
+                                           @NotNull String message) {
+        PlatformTestUtil.waitWithEventsDispatching(message, () -> getServers(project, definition).stream()
+                .anyMatch(server -> server.isConnectedTo(server.toUri(file))), SERVER_START_TIMEOUT_SECONDS);
+    }
+
+    private static @NotNull List<LanguageServerWrapper> getServers(@NotNull Project project,
+                                                                     @NotNull LanguageServerDefinition definition) {
+        return LanguageServiceAccessor.getInstance(project).getStartedServers().stream()
+                .filter(server -> server.getServerDefinition() == definition)
+                .toList();
+    }
+
+    private static @NotNull VirtualFile findFile(@NotNull Path path) {
+        VirtualFile file = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(path);
+        assertNotNull(path.toString(), file);
+        return file;
+    }
+
+    /**
+     * Returns the text of a JSON file which a merge left with its conflict markers.
+     */
+    private static @NotNull String conflict() {
+        return """
+                {
+                <<<<<<< HEAD
+                  "a": 1
+                =======
+                  "a": 2
+                >>>>>>> other
+                }
+                """;
+    }
+
+    /**
+     * Returns the exception breakpoint filters of a debug session, of which the one of the given id is on.
+     */
+    private static @NotNull FilterItemSettings exceptionFilters(@NotNull String enabled) {
+        var filter = new ExceptionBreakpointsFilter();
+        filter.setFilter(enabled);
+        filter.setLabel(enabled);
+        filter.setDefault_(true);
+        var settings = new FilterItemSettings();
+        settings.setExceptionBreakpointsFilters(new ArrayList<>(List.of(filter)));
+        return settings;
+    }
+
+    /**
+     * Writes the folder of a language server of the given id and name, which serves {@link #PATTERN}, in
+     * {@code .lsp4ij/lsp/} of the given project.
+     */
+    private static void writeLanguageServer(@NotNull Path project,
+                                            @NotNull String folderName,
+                                            @NotNull String serverId,
+                                            @NotNull String name,
+                                            @NotNull String command) throws IOException {
+        var template = new JsonObject();
+        template.addProperty("id", serverId);
+        template.addProperty("name", name);
+        var programArgs = new JsonObject();
+        programArgs.addProperty("default", command);
+        template.add("programArgs", programArgs);
+        var patterns = new JsonArray();
+        patterns.add(PATTERN);
+        var fileType = new JsonObject();
+        fileType.add("patterns", patterns);
+        var mapping = new JsonObject();
+        mapping.add("fileType", fileType);
+        var mappings = new JsonArray();
+        mappings.add(mapping);
+        template.add("fileTypeMappings", mappings);
+        write(project.resolve(".lsp4ij").resolve("lsp").resolve(folderName).resolve("template.json"),
+                GSON.toJson(template));
+    }
+
+    /**
+     * Writes the folder of a debug adapter of the given id and name, with a launch configuration, in
+     * {@code .lsp4ij/dap/} of the given project.
+     */
+    private static void writeDebugAdapter(@NotNull Path project,
+                                          @NotNull String folderName,
+                                          @NotNull String adapterId,
+                                          @NotNull String name) throws IOException {
+        var template = new JsonObject();
+        template.addProperty("id", adapterId);
+        template.addProperty("name", name);
+        var launch = new JsonObject();
+        launch.addProperty("default", "adapter");
+        template.add("launch", launch);
+        Path folder = project.resolve(".lsp4ij").resolve("dap").resolve(folderName);
+        write(folder.resolve("template.json"), GSON.toJson(template));
+        write(folder.resolve("launch.json"), "{\"name\": \"Debug file\", \"request\": \"launch\"}");
+    }
+
+    private static @NotNull String idIn(@NotNull Path folder) throws IOException {
+        return templateIn(folder).get("id").getAsString();
+    }
+
+    private static @NotNull String nameIn(@NotNull Path folder) throws IOException {
+        return templateIn(folder).get("name").getAsString();
+    }
+
+    private static @NotNull JsonObject templateIn(@NotNull Path folder) throws IOException {
+        return JsonParser.parseString(Files.readString(folder.resolve("template.json"))).getAsJsonObject();
+    }
+
+    /**
+     * Returns the files of the given revision of a folder but its {@code template.json}, by their paths.
+     */
+    private static @NotNull Map<String, String> withoutTemplate(@NotNull FolderRevision revision) {
+        Map<String, String> files = new HashMap<>(revision.files());
+        files.remove("template.json");
+        return files;
+    }
+
+    private static void write(@NotNull Path file, @NotNull String text) throws IOException {
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, text, StandardCharsets.UTF_8);
+    }
+
+    /**
+     * Returns the command which starts {@link MockLanguageServer} in another JVM, which talks LSP on its standard input
+     * and output, with the classes which it needs: its own, those of LSP4J, and Gson.
+     */
+    private static @NotNull String mockServerCommand() {
+        String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+        String classpath = Arrays.stream(new String[]{
+                        PathManager.getJarPathForClass(MockLanguageServer.class),
+                        jarOfTheTests("org.eclipse.lsp4j", LanguageServer.class),
+                        jarOfTheTests("org.eclipse.lsp4j.jsonrpc", Launcher.class),
+                        jarOfTheTests("gson", Gson.class),
+                        PathManager.getJarPathForClass(NotNull.class)})
+                .filter(Objects::nonNull)
+                .distinct()
+                .collect(Collectors.joining(File.pathSeparator));
+        return "\"" + java + "\" -cp \"" + classpath + "\" " + MockLanguageServer.class.getName();
+    }
+
+    /**
+     * Returns the jar of the given library which the tests are built with, on their class path, rather than the one
+     * where the tests load its classes from, which may be another version which the IDE bundles, as IntelliJ IDEA (IU)
+     * bundles LSP4J, so that the language server doesn't depend on the IDE which runs the tests: the jar of the given
+     * class only if the class path has no jar of the library.
+     *
+     * @param library the name of the jar of the library, without its version, as {@code gson}.
+     * @param inJar   a class of the library.
+     */
+    private static @Nullable String jarOfTheTests(@NotNull String library, @NotNull Class<?> inJar) {
+        var jar = Pattern.compile(Pattern.quote(library) + "-\\d[^/\\\\]*\\.jar");
+        return Arrays.stream(System.getProperty("java.class.path", "").split(Pattern.quote(File.pathSeparator)))
+                .filter(entry -> !entry.isEmpty())
+                .filter(entry -> jar.matcher(Path.of(entry).getFileName().toString()).matches())
+                .findFirst()
+                .orElseGet(() -> PathManager.getJarPathForClass(inJar));
+    }
+}

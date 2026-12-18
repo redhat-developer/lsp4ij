@@ -188,9 +188,9 @@ public final class ProjectDebugAdapters implements Disposable {
          */
         FAILED,
         /**
-         * The debug adapter was unregistered meanwhile, or replaced by another one of its id, as while a dialog
-         * asked to check out a file of the VCS, or the project closed: nothing was written, and the debug adapter,
-         * which is gone, doesn't change.
+         * The debug adapter was unregistered or replaced by another one of its id, before the write, as when its folder
+         * was removed while its settings were open, or meanwhile, as while a dialog asked to check out a file of the
+         * VCS, or the project closed: nothing was written, and the debug adapter, which is gone, doesn't change.
          */
         UNREGISTERED,
         /**
@@ -594,6 +594,24 @@ public final class ProjectDebugAdapters implements Disposable {
         return notifyIfFailed(definition, write(definition, model, CommandLine.OF_MODEL, null), false).write();
     }
 
+    /**
+     * Writes the id of the given debug adapter to its folder, as a copy of the folder of another debug adapter which
+     * loaded with the id of its name (G7 of #2588), and nothing else: only the id and the template id of its
+     * {@code template.json} change ({@link DebugAdapterFolderWriter#writeId}), not the other files which a write of its
+     * model would change, as the files of a base without {@code base/template.json}, which that write deletes. As
+     * {@link #write(ProjectUserDefinedDebugAdapterServerDefinition, ProjectDebugAdapterModel)}, nothing is written if
+     * the debug adapter is no longer registered, or if its folder no longer has the revision which its model was made
+     * from, and a notification tells why the folder couldn't be written. The debug adapter keeps its command and its
+     * transport.
+     *
+     * @param definition the debug adapter.
+     * @return what the write did.
+     */
+    public @NotNull WriteResult writeId(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition) {
+        return notifyIfFailed(definition, write(definition, definition.getModel(), CommandLine.KEPT, null, null, true),
+                false).write();
+    }
+
     private @NotNull UpdateResult write(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition,
                                        @NotNull ProjectDebugAdapterModel model,
                                        @NotNull CommandLine commandLine,
@@ -602,7 +620,7 @@ public final class ProjectDebugAdapters implements Disposable {
         // only if it uses them still once the folder is written, as an installer which sets others in between, as while
         // a dialog asks to check out a file, writes them next
         return write(definition, model, commandLine,
-                commandLine == CommandLine.KEPT ? null : definition.getCommandLineAndTransport(), baseline);
+                commandLine == CommandLine.KEPT ? null : definition.getCommandLineAndTransport(), baseline, false);
     }
 
     /**
@@ -617,6 +635,8 @@ public final class ProjectDebugAdapters implements Disposable {
      *                 still uses them as the write runs.
      * @param baseline the revision of the folder which the model was made against, which the page of the settings
      *                 gives, or null for the one which the model of the debug adapter was made from.
+     * @param idOnly   true to write the id of the model only ({@link #writeId}), and the other files of the folder as
+     *                 they are.
      * @return what the write did, with the change which the debug adapter took and the revision which it wrote, or why
      * the folder couldn't be written, which the caller tells the user.
      */
@@ -624,7 +644,8 @@ public final class ProjectDebugAdapters implements Disposable {
                                        @NotNull ProjectDebugAdapterModel model,
                                        @NotNull CommandLine commandLine,
                                        @Nullable CommandLineAndTransport replaced,
-                                       @Nullable FolderRevision baseline) {
+                                       @Nullable FolderRevision baseline,
+                                       boolean idOnly) {
         ThreadingAssertions.assertEventDispatchThread();
         if (isDisposed()) {
             LOGGER.debug("The project '{}' is closed: the folder of '{}' isn't written", project.getName(),
@@ -632,8 +653,11 @@ public final class ProjectDebugAdapters implements Disposable {
             return closed();
         }
         if (getDebugAdapterServer(definition.getId()) != definition) {
-            throw new IllegalStateException("The debug adapter '" + definition.getId()
-                    + "' isn't registered in the project '" + project.getName() + "'");
+            // Unregistered or replaced before the write, as when its folder was removed while its settings were open:
+            // nothing is written, as the folder is no longer its own
+            LOGGER.debug("The debug adapter '{}' isn't registered in the project '{}': its folder isn't written",
+                    definition.getId(), project.getName());
+            return new UpdateResult(WriteResult.UNREGISTERED, null);
         }
         // Before the folder changes, which the debug adapter could otherwise not take (setModel)
         if (!model.id().equals(definition.getId())) {
@@ -659,7 +683,8 @@ public final class ProjectDebugAdapters implements Disposable {
         DebugAdapterFolderWriter.Result result;
         try {
             result = writeFolder(definition.getFolder(), model, definition.getDisplayName(),
-                    commandLine == CommandLine.OF_THIS_OS ? writer.withCommandOfThisOs() : writer, current, against);
+                    commandLine == CommandLine.OF_THIS_OS ? writer.withCommandOfThisOs() : writer, idOnly, current,
+                    against);
         } catch (IOException | RuntimeException e) {
             // The write put back what it changed: a runtime error, as of a document which a plugin made read-only,
             // fails it as an error of the file system does, which the user is told, rather than the caller's Apply or
@@ -820,7 +845,7 @@ public final class ProjectDebugAdapters implements Disposable {
             ProjectDebugAdapterStore.notifyTransportKept(definition);
             return;
         }
-        var result = write(definition, model, CommandLine.OF_THIS_OS, installed, null);
+        var result = write(definition, model, CommandLine.OF_THIS_OS, installed, null, false);
         if (mayRetry && isRefreshing(result)) {
             writeOnceRefreshed(definition, () -> writeInstalledNow(definition, change, installed, false));
             return;
@@ -895,7 +920,7 @@ public final class ProjectDebugAdapters implements Disposable {
     }
 
     /**
-     * Writes the folder of the given model, unless the write is no longer current as its command runs.
+     * Writes the folder of the given model, or its id only, unless the write is no longer current as its command runs.
      *
      * @return what was written, or null if nothing was, as the write was no longer current.
      */
@@ -903,6 +928,7 @@ public final class ProjectDebugAdapters implements Disposable {
                                                                   @NotNull ProjectDebugAdapterModel model,
                                                                   @NotNull String name,
                                                                   @NotNull DebugAdapterFolderWriter writer,
+                                                                  boolean idOnly,
                                                                   @NotNull BooleanSupplier current,
                                                                   @NotNull FolderRevision baseline)
             throws IOException {
@@ -914,7 +940,7 @@ public final class ProjectDebugAdapters implements Disposable {
         var onDisk = new DebugAdapterFolderContent(baseline.files());
         DebugAdapterFolderWriter.Result result;
         try {
-            result = writer.write(model, onDisk);
+            result = idOnly ? writer.writeId(model, onDisk) : writer.write(model, onDisk);
         } catch (DebugAdapterFolderWriter.NotAJsonObjectException e) {
             // A debug configuration which isn't a JSON object, which a folder can't keep, as the reader would refuse it:
             // the page refuses it first (DebugAdapterServerView#checkFields)

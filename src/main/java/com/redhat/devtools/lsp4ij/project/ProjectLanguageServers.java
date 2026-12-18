@@ -240,9 +240,9 @@ public final class ProjectLanguageServers implements Disposable {
          */
         FAILED,
         /**
-         * The language server was unregistered meanwhile, or replaced by another one of its id, as while a dialog asked
-         * to check out a file of the VCS, or the project closed: nothing was written, and the language server, which is
-         * gone, doesn't change.
+         * The language server was unregistered or replaced by another one of its id, before the write, as when its
+         * folder was removed while its settings were open, or meanwhile, as while a dialog asked to check out a file of
+         * the VCS, or the project closed: nothing was written, and the language server, which is gone, doesn't change.
          */
         UNREGISTERED,
         /**
@@ -319,6 +319,9 @@ public final class ProjectLanguageServers implements Disposable {
     private volatile @NotNull Snapshot snapshot = Snapshot.EMPTY;
     // Set once the project closes, under the lock: a later change does nothing
     private boolean disposed;
+    // The registrations of registerTogether, whose listeners it tells once the languages of all of them are updated;
+    // null outside of it. On the event dispatch thread, as the registrations
+    private @Nullable List<Registered> registeredTogether;
 
     public ProjectLanguageServers(@NotNull Project project) {
         this.project = project;
@@ -518,17 +521,116 @@ public final class ProjectLanguageServers implements Disposable {
                         project.getName(), serverId, definition.getDisplayName());
                 return false;
             }
+            // Before anything is stored: a mapping which fails registers nothing, rather than a language server without
+            // its events
+            var associations = associationsOf(definition);
             definition.setRevision(revision);
             definition.setInputValues(store.localValues().getInputValues(serverId));
             configurations.put(definition.getModel());
-            snapshot = snapshot.with(definition, associationsOf(definition));
+            snapshot = snapshot.with(definition, associations);
         }
-        registry.projectServersChanged();
-        if (shadowed != null) {
-            fire(listener -> listener.handleRemoved(new LanguageServerRemovedEvent(project, List.of(shadowed))));
+        // Not once it is unregistered, as by a listener of an event told before, whose removal told the listeners
+        // already: they would show a language server which isn't registered
+        Runnable tellListeners = () -> {
+            if (!isRegistered(definition)) {
+                return;
+            }
+            if (shadowed != null) {
+                fire(listener -> listener.handleRemoved(new LanguageServerRemovedEvent(project, List.of(shadowed))));
+                if (!isRegistered(definition)) {
+                    return;
+                }
+            }
+            fire(listener -> listener.handleAdded(new LanguageServerAddedEvent(project, List.of(definition))));
+        };
+        var together = registeredTogether;
+        if (together != null) {
+            // Once registerTogether has updated the languages of all of its registrations
+            together.add(new Registered(serverId, tellListeners));
+            return true;
         }
-        fire(listener -> listener.handleAdded(new LanguageServerAddedEvent(project, List.of(definition))));
+        try {
+            updateLanguages(List.of(serverId));
+        } finally {
+            // Also once the update is cancelled: the language server is registered
+            tellListeners.run();
+        }
         return true;
+    }
+
+    /**
+     * Returns true if the given language server is the one of its id of this project.
+     */
+    private boolean isRegistered(@NotNull ProjectUserDefinedLanguageServerDefinition definition) {
+        return snapshot.getServerDefinition(definition.getId()) == definition;
+    }
+
+    /**
+     * Runs the given registrations, of {@link #register}, as one, as the load of the folders of the project does: the
+     * languages of the language servers of the open projects are updated once, after the last one, rather than once for
+     * each, which goes through the file associations of all of them, and the listeners are then told of each, in the
+     * order of the registrations, as they are when they register one by one. A registration which fails or is refused
+     * changes nothing, as outside of it, and those before it are told all the same, also if an error ends the given
+     * registrations, or if the update of the languages is cancelled, whose cancellation goes on up once they are told.
+     * A language server which a listener unregisters before it is told, as one told of another language server may,
+     * isn't told. On the event dispatch thread, as {@link #register}.
+     *
+     * @param registrations the registrations.
+     */
+    public void registerTogether(@NotNull Runnable registrations) {
+        ThreadingAssertions.assertEventDispatchThread();
+        if (registeredTogether != null) {
+            registrations.run();
+            return;
+        }
+        List<Registered> registered = new ArrayList<>();
+        registeredTogether = registered;
+        try {
+            registrations.run();
+        } finally {
+            registeredTogether = null;
+            if (!registered.isEmpty()) {
+                try {
+                    updateLanguages(registered.stream().map(Registered::serverId).toList());
+                } finally {
+                    // Also once the update is cancelled: they are registered
+                    registered.forEach(registration -> registration.tellListeners().run());
+                }
+            }
+        }
+    }
+
+    /**
+     * A registration of {@link #registerTogether}, whose listeners aren't told yet.
+     *
+     * @param serverId      the id of the language server.
+     * @param tellListeners tells the listeners of this project that it was registered.
+     */
+    private record Registered(@NotNull String serverId, @NotNull Runnable tellListeners) {
+    }
+
+    /**
+     * Updates the file associations and the languages of the language servers of the open projects in the registry, as
+     * the given language servers of this project were just registered.
+     */
+    private void updateLanguages(@NotNull List<String> serverIds) {
+        try {
+            LanguageServersRegistry.getInstance().projectServersChanged();
+        } catch (RuntimeException e) {
+            if (ProjectServersLoader.isCancellation(e)) {
+                throw e;
+            }
+            // A bug of LSP4IJ, logged as one, which leaves the language servers registered, and their listeners are told
+            // all the same: the snapshot of this project has them, which is what the registry takes its file
+            // associations from at each update, so the next update, as of the next language server which registers or
+            // unregisters in any open project, gives them what this one failed to give. Taking them back would need the
+            // same update, which just failed, and would stop language servers whose folders are fine. Until then, this
+            // project matches their files, but a reader which doesn't know the project, as the factory of the view
+            // provider of a file, may not, and LSP4IJ may give no inlay hints or usages to a language which no other
+            // language server has
+            LOGGER.error("Couldn't update the languages of the language servers of the project '{}' for {}",
+                    project.getName(), serverIds, e);
+        }
     }
 
     /**
@@ -551,7 +653,7 @@ public final class ProjectLanguageServers implements Disposable {
             }
             snapshot = snapshot.without(definition);
             configurations.remove(serverId);
-            store.forgetLocalValues(serverId);
+            store.forgetLocalValues(definition);
         }
         definition.removeAssociations();
         var registry = LanguageServersRegistry.getInstance();
@@ -764,6 +866,24 @@ public final class ProjectLanguageServers implements Disposable {
         return notifyIfFailed(definition, write(definition, model, CommandLine.OF_MODEL, null), false).write();
     }
 
+    /**
+     * Writes the id of the given language server to its folder, as a copy of the folder of another language server
+     * which loaded with the id of its name (G7 of #2588), and nothing else: only the id and the template id of its
+     * {@code template.json} change ({@link LanguageServerFolderWriter#writeId}), not the other files which a write of
+     * its model would change, as the files of a base without {@code base/template.json}, which that write deletes. As
+     * {@link #write(ProjectUserDefinedLanguageServerDefinition, ProjectLanguageServerModel)}, nothing is written if the
+     * language server is no longer registered, or if its folder no longer has the revision which its model was made
+     * from, and a notification tells why the folder couldn't be written. The language server keeps its command and its
+     * transport.
+     *
+     * @param definition the language server.
+     * @return what the write did.
+     */
+    public @NotNull WriteResult writeId(@NotNull ProjectUserDefinedLanguageServerDefinition definition) {
+        return notifyIfFailed(definition, write(definition, definition.getModel(), CommandLine.KEPT, null, null, true),
+                false).write();
+    }
+
     private @NotNull UpdateResult write(@NotNull ProjectUserDefinedLanguageServerDefinition definition,
                                        @NotNull ProjectLanguageServerModel model,
                                        @NotNull CommandLine commandLine,
@@ -772,7 +892,7 @@ public final class ProjectLanguageServers implements Disposable {
         // only if it uses them still once the folder is written, as an installer which sets others in between, as while
         // a dialog asks to check out a file, writes them next
         return write(definition, model, commandLine,
-                commandLine == CommandLine.KEPT ? null : definition.getCommandLineAndTransport(), baseline);
+                commandLine == CommandLine.KEPT ? null : definition.getCommandLineAndTransport(), baseline, false);
     }
 
     /**
@@ -787,6 +907,8 @@ public final class ProjectLanguageServers implements Disposable {
      *                 server still uses them as the write runs.
      * @param baseline the revision of the folder which the model was made against, which the page of the settings
      *                 gives, or null for the one which the model of the language server was made from.
+     * @param idOnly   true to write the id of the model only ({@link #writeId}), and the other files of the folder as
+     *                 they are.
      * @return what the write did, with the change which the language server took and the revision which it wrote, or
      * why the folder couldn't be written, which the caller tells the user.
      */
@@ -794,7 +916,8 @@ public final class ProjectLanguageServers implements Disposable {
                                        @NotNull ProjectLanguageServerModel model,
                                        @NotNull CommandLine commandLine,
                                        @Nullable CommandLineAndTransport replaced,
-                                       @Nullable FolderRevision baseline) {
+                                       @Nullable FolderRevision baseline,
+                                       boolean idOnly) {
         ThreadingAssertions.assertEventDispatchThread();
         if (isDisposed()) {
             LOGGER.debug("The project '{}' is closed: the folder of '{}' isn't written", project.getName(),
@@ -802,8 +925,11 @@ public final class ProjectLanguageServers implements Disposable {
             return closed();
         }
         if (getServerDefinition(definition.getId()) != definition) {
-            throw new IllegalStateException("The language server '" + definition.getId()
-                    + "' isn't registered in the project '" + project.getName() + "'");
+            // Unregistered or replaced before the write, as when its folder was removed while its settings were open:
+            // nothing is written, as the folder is no longer its own
+            LOGGER.debug("The language server '{}' isn't registered in the project '{}': its folder isn't written",
+                    definition.getId(), project.getName());
+            return new UpdateResult(WriteResult.UNREGISTERED, null);
         }
         // Before the folder changes, which the language server could otherwise not take (setModel)
         if (!model.id().equals(definition.getId())) {
@@ -829,7 +955,8 @@ public final class ProjectLanguageServers implements Disposable {
         FolderRevision written;
         try {
             written = writeFolder(definition.getFolder(), model, definition.getDisplayName(),
-                    commandLine == CommandLine.OF_THIS_OS ? writer.withCommandOfThisOs() : writer, current, against);
+                    commandLine == CommandLine.OF_THIS_OS ? writer.withCommandOfThisOs() : writer, idOnly, current,
+                    against);
         } catch (IOException | RuntimeException e) {
             // The write put back what it changed: a runtime error, as of a document which a plugin made read-only,
             // fails it as an error of the file system does, which the user is told, rather than the caller's Apply or
@@ -991,7 +1118,7 @@ public final class ProjectLanguageServers implements Disposable {
             ProjectLanguageServerStore.notifyTransportKept(definition);
             return;
         }
-        var result = write(definition, model, CommandLine.OF_THIS_OS, installed, null);
+        var result = write(definition, model, CommandLine.OF_THIS_OS, installed, null, false);
         if (mayRetry && isRefreshing(result)) {
             writeOnceRefreshed(definition, () -> writeInstalledNow(definition, change, installed, false));
             return;
@@ -1066,7 +1193,7 @@ public final class ProjectLanguageServers implements Disposable {
     }
 
     /**
-     * Writes the folder of the given model, unless the write is no longer current as its command runs.
+     * Writes the folder of the given model, or its id only, unless the write is no longer current as its command runs.
      *
      * @return the revision which was written, as the write wrote it, rather than read again, as a change made since,
      * which the model doesn't have, would be taken for one which it has; or null if nothing was written, as the write
@@ -1076,6 +1203,7 @@ public final class ProjectLanguageServers implements Disposable {
                                                  @NotNull ProjectLanguageServerModel model,
                                                  @NotNull String name,
                                                  @NotNull LanguageServerFolderWriter writer,
+                                                 boolean idOnly,
                                                  @NotNull BooleanSupplier current,
                                                  @NotNull FolderRevision baseline) throws IOException {
         VirtualFile folder = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(folderPath);
@@ -1083,7 +1211,8 @@ public final class ProjectLanguageServers implements Disposable {
         // than write over a change which the model doesn't have.
         // From the files, not from what the user typed in an editor and didn't save: a file which would change while it
         // has unsaved changes isn't written (FolderWriteFailure.Kind.UNSAVED)
-        var content = writer.write(model, new LanguageServerFolderContent(baseline.files()));
+        var existing = new LanguageServerFolderContent(baseline.files());
+        var content = idOnly ? writer.writeId(model, existing) : writer.write(model, existing);
         boolean written = ProjectServerFolders.write(project, folderPath, folder, baseline,
                 FolderRevision.Format.LANGUAGE_SERVER, content, current,
                 () -> LanguageServerFolderContent.read(folder).files(),

@@ -170,6 +170,20 @@ final class ProjectServerTestSupport {
     }
 
     /**
+     * Waits until the load of {@code .lsp4ij} of the given project is done, which the post-startup activity of LSP4IJ
+     * starts in each project which opens, as it would otherwise register the language servers and the debug adapters
+     * which a test writes there, maybe before the test does, on a busy machine. If the activity didn't start it yet,
+     * it starts it as the activity does: a project without {@code .lsp4ij} loads none at once.
+     */
+    static void waitForTheLoadOfItsFolder(@NotNull Project project) {
+        var loader = ProjectServersLoader.getInstance(project);
+        loader.load();
+        var loaded = loader.whenLoaded();
+        PlatformTestUtil.waitWithEventsDispatching("the load of .lsp4ij of " + project.getName() + " must end",
+                loaded::isDone, 30);
+    }
+
+    /**
      * Records what the logger of the given class logs, at every level, until the given lifetime ends: LSP4IJ logs
      * through SLF4J, which the platform binds to the logging of the JDK.
      */

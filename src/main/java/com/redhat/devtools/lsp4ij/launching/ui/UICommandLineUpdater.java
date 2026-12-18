@@ -115,7 +115,9 @@ public class UICommandLineUpdater implements CommandLineUpdater {
                 return true;
             }
 
-            UserDefinedLanguageServerStore.of(definition).localValues().setInputValues(definition.getId(), values);
+            // For this language server only: not for another one of its id, which replaced it while its installer ran
+            UserDefinedLanguageServerStore.of(definition).localValuesOf(definition)
+                    .setInputValues(definition.getId(), values);
         }
         // As for a new command, so that the settings show the value
         sendNotifications();

@@ -112,6 +112,8 @@ public class ProjectLanguageServerSettings extends LanguageServerSettings implem
     private volatile @NotNull List<String> storedIds = List.of();
     // The ids of the settings which several language servers match, which were told once
     private final Set<String> notifiedAmbiguous = ConcurrentHashMap.newKeySet();
+    // The notifications which tell them, by those ids, which expire once a language server of the project has the id
+    private final Map<String, Notification> ambiguousNotifications = new ConcurrentHashMap<>();
     // The language servers which several stored settings apply to, which were logged once
     private final Set<String> loggedSeveralSettings = ConcurrentHashMap.newKeySet();
     // Tells the language servers which settings that another IDE stored apply to, or applied to, once a user-defined
@@ -257,6 +259,9 @@ public class ProjectLanguageServerSettings extends LanguageServerSettings implem
         if (project.isDisposed()) {
             return;
         }
+        if (added) {
+            resolveStoredIdsOf(servers);
+        }
         var registry = LanguageServersRegistry.getInstance();
         Map<String, LanguageServerDefinition> after = new HashMap<>();
         registry.getServerDefinitions(project).forEach(server -> after.put(server.getId(), server));
@@ -298,6 +303,31 @@ public class ProjectLanguageServerSettings extends LanguageServerSettings implem
         }
         ApplicationManager.getApplication().invokeLater(() -> languageServerIds.forEach(this::fireConfigurationChanged),
                 project.getDisposed());
+    }
+
+    /**
+     * Resolves again the settings stored with the id of each of the given language servers of the project, which were
+     * just added, as the language servers of a project load once the project has opened, after its settings (#2588):
+     * until then, they were settings which another IDE stored, and now they are those of a language server of this
+     * project, which they apply to by their id. The notification which told that they match several language servers,
+     * if any, expires. They stay as they are stored, without the template and the name of the language server, which
+     * {@link #rememberLanguageServer} gives the settings of a language server of the IDE: the id of a language server of
+     * the project is the same in every clone which loads it, and the shared file would otherwise change, and resolve to
+     * a language server of the IDE of that template or name in a clone which doesn't load it.
+     */
+    private void resolveStoredIdsOf(@NotNull Collection<LanguageServerDefinition> servers) {
+        for (var server : servers) {
+            if (!(server instanceof ProjectUserDefinedLanguageServerDefinition projectServer)) {
+                continue;
+            }
+            String id = projectServer.getId();
+            var ambiguous = ambiguousNotifications.remove(id);
+            if (ambiguous != null) {
+                ambiguous.expire();
+            }
+            // Told again if they match several language servers once this one is removed
+            notifiedAmbiguous.remove(id);
+        }
     }
 
     /**
@@ -393,7 +423,8 @@ public class ProjectLanguageServerSettings extends LanguageServerSettings implem
      * Updates the settings of the given language server, as {@link LanguageServerSettings} does: those which another
      * IDE stored for it, if it has none of its own ({@link #getLanguageServerSettings(String)}), keep the id which they
      * are stored with. The settings stored with the id of a user-defined language server of this IDE store the id of
-     * its template and its name too, which find it in another IDE.
+     * its template and its name too, which find it in another IDE, and those of a language server of the project don't,
+     * as its id is the same in every clone which loads it (#2588).
      */
     @Override
     public @Nullable LanguageServerSettingsListener.LanguageServerSettingsChangedEvent updateSettings(
@@ -402,8 +433,8 @@ public class ProjectLanguageServerSettings extends LanguageServerSettings implem
             boolean notify) {
         var event = super.updateSettings(languageServerId, newSettings, notify);
         var own = super.getLanguageServerSettings(languageServerId);
-        if (own != null && LanguageServersRegistry.getInstance().getServerDefinition(project, languageServerId)
-                instanceof UserDefinedLanguageServerDefinition server) {
+        if (own != null && unlessOfTheProject(LanguageServersRegistry.getInstance().getServerDefinition(project,
+                languageServerId)) instanceof UserDefinedLanguageServerDefinition server) {
             rememberLanguageServer(own, server);
         }
         var state = getState();
@@ -424,10 +455,19 @@ public class ProjectLanguageServerSettings extends LanguageServerSettings implem
         var registry = LanguageServersRegistry.getInstance();
         state.myState.forEach((id, settings) -> {
             if (StringUtils.isBlank(settings.getServerTemplateId()) && StringUtils.isBlank(settings.getServerName())
-                    && registry.getServerDefinition(project, id) instanceof UserDefinedLanguageServerDefinition server) {
+                    && unlessOfTheProject(registry.getServerDefinition(project, id))
+                    instanceof UserDefinedLanguageServerDefinition server) {
                 rememberLanguageServer(settings, server);
             }
         });
+    }
+
+    /**
+     * Returns the given language server, unless it is one of the project, which the stored settings find by its id in
+     * every clone which loads it, without its template and its name (#2588).
+     */
+    private static @Nullable LanguageServerDefinition unlessOfTheProject(@Nullable LanguageServerDefinition server) {
+        return server instanceof ProjectUserDefinedLanguageServerDefinition ? null : server;
     }
 
     /**
@@ -586,6 +626,8 @@ public class ProjectLanguageServerSettings extends LanguageServerSettings implem
                             candidate.getDisplayName()),
                     () -> choose(storedId, candidate)));
         }
+        ambiguousNotifications.put(storedId, notification);
+        notification.whenExpired(() -> ambiguousNotifications.remove(storedId, notification));
         Notifications.Bus.notify(notification, project);
     }
 

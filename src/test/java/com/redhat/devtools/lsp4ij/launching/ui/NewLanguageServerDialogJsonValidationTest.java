@@ -75,6 +75,54 @@ public class NewLanguageServerDialogJsonValidationTest extends BasePlatformTestC
         }));
     }
 
+    public void testAFieldWithTextAfterItsValueIsReported() {
+        // As the folder of a language server which a project shares refuses it once exported to it (#2588): Gson's
+        // parser accepts a null followed by anything, and the parsers which read the fields then refuse a comment after
+        // any other value, as Gson's parser did when it checked the fields
+        String conflict = "null\n<<<<<<< HEAD\n{\"a\": 1}\n=======\n{\"a\": 2}\n>>>>>>> other\n";
+        var errors = validate(template -> {
+            template.setConfiguration("{\"a\": 1} // note");
+            template.setInitializationOptions(conflict);
+            template.setExperimental("[1]\n/* The end */");
+            template.setClientConfiguration("null // none yet\n=======\n");
+            template.setInstallerConfiguration("null {\"name\": \"installer\"}");
+        });
+        assertEquals(5, errors.size());
+        assertEquals(LanguageServerBundle.message("language.server.validation.json.invalid",
+                LanguageServerBundle.message("language.server.validation.json.configuration"),
+                trailingText(1, 10)), errors.get(0).message);
+        assertEquals(LanguageServerBundle.message("language.server.validation.json.invalid",
+                LanguageServerBundle.message("language.server.validation.json.initializationOptions"),
+                trailingText(2, 1)), errors.get(1).message);
+        assertEquals(LanguageServerBundle.message("language.server.validation.json.invalid",
+                LanguageServerBundle.message("language.server.validation.json.experimental"),
+                trailingText(2, 1)), errors.get(2).message);
+        assertEquals(LanguageServerBundle.message("language.server.validation.json.invalid",
+                LanguageServerBundle.message("language.server.validation.json.clientConfiguration"),
+                trailingText(2, 1)), errors.get(3).message);
+        assertEquals(LanguageServerBundle.message("language.server.validation.json.invalid",
+                LanguageServerBundle.message("language.server.validation.json.installer"),
+                trailingText(1, 6)), errors.get(4).message);
+    }
+
+    public void testCommentsBeforeAndInTheValueAreAccepted() {
+        assertEmpty(validate(template -> {
+            template.setConfiguration("// The settings\n/* of the team */ {\"a\": 1 /* one */, // two\n \"b\": 2}");
+            template.setInitializationOptions("# none yet\nnull");
+        }));
+    }
+
+    public void testCommentsAfterANullAndWhiteSpaceAfterAnyValueAreAccepted() {
+        // As Gson's parser accepted them when it checked the fields, and LSP4IJ reads them
+        assertEmpty(validate(template -> {
+            template.setConfiguration("null // none yet");
+            template.setInitializationOptions("null /* none yet */\n# really\n");
+            template.setExperimental("[1, 2]\n  \t\n");
+            template.setClientConfiguration("{\"format\": {\"enabled\": true}}\r\n\r\n");
+            template.setInstallerConfiguration("{\"name\": \"installer\"} ");
+        }));
+    }
+
     public void testEmptyFieldsAreAccepted() {
         assertEmpty(validate(template -> {
             template.setConfiguration("");
@@ -83,6 +131,14 @@ public class NewLanguageServerDialogJsonValidationTest extends BasePlatformTestC
             template.setClientConfiguration("");
             template.setInstallerConfiguration("");
         }));
+    }
+
+    /**
+     * Returns why a text with something after its value, which starts at the given line and column, isn't valid.
+     */
+    private static @NotNull String trailingText(int line, int column) {
+        return LanguageServerBundle.message("language.server.project.json.trailing.text.at", String.valueOf(line),
+                String.valueOf(column));
     }
 
     private @NotNull List<ValidationInfo> validate(@NotNull Consumer<LanguageServerTemplate> fields) {

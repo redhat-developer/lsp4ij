@@ -40,6 +40,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
+import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.waitForTheLoadOfItsFolder;
+
 /**
  * Two open projects, this one, A, and another one, B, for the debug adapters which a project shares in
  * {@code .lsp4ij/dap/} (#2588), with the debug adapters of the projects and of the IDE, and the run configurations,
@@ -75,6 +77,8 @@ abstract class ProjectDebugAdaptersTestCase extends LSPCodeInsightFixtureTestCas
         otherProjectLifetime = Disposer.newDisposable();
         otherProject = PlatformTestUtil.loadAndOpenProject(
                 FileUtil.createTempDirectory("otherProject", null, true).toPath(), otherProjectLifetime);
+        waitForTheLoadOfItsFolder(getProject());
+        waitForTheLoadOfItsFolder(otherProject);
     }
 
     @Override

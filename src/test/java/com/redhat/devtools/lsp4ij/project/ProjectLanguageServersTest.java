@@ -18,13 +18,17 @@ import com.intellij.ide.plugins.PluginManagerCore;
 import com.intellij.notification.Notification;
 import com.intellij.notification.Notifications;
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.application.WriteAction;
 import com.intellij.openapi.application.impl.NonBlockingReadActionImpl;
 import com.intellij.openapi.extensions.PluginId;
 import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.fileTypes.ExtensionFileNameMatcher;
+import com.intellij.openapi.fileTypes.FileNameMatcher;
 import com.intellij.openapi.fileTypes.FileType;
 import com.intellij.openapi.fileTypes.FileTypeManager;
 import com.intellij.openapi.fileTypes.LanguageFileType;
+import com.intellij.openapi.fileTypes.PlainTextFileType;
+import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiManager;
@@ -40,6 +44,8 @@ import com.redhat.devtools.lsp4ij.launching.UserDefinedLanguageServerSettings;
 import com.redhat.devtools.lsp4ij.launching.UserDefinedLanguageServerStore;
 import com.redhat.devtools.lsp4ij.launching.ui.UICommandLineUpdater;
 import com.redhat.devtools.lsp4ij.project.ProjectLanguageServers.WriteResult;
+import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
+import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinitionListener;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinitionListener.LanguageServerChangedEvent;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinitionListener.LanguageServerDefinitionEvent.UpdatedBy;
 import com.redhat.devtools.lsp4ij.server.definition.extension.ExtensionLanguageServerDefinition;
@@ -68,6 +74,7 @@ import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.dispatchTheEventsQueuedSoFar;
 
@@ -526,6 +533,137 @@ public class ProjectLanguageServersTest extends ProjectLanguageServersTestCase {
         assertEquals("the project replaces the IDE server by the project server, and back",
                 List.of("removed IDE", "added project", "removed project", "added IDE"), projectEvents);
         assertSame(ideServer, LanguageServersRegistry.getInstance().getServerDefinition(getProject(), serverId));
+    }
+
+    public void testALanguageServerWhichAListenerUnregistersBeforeItIsToldIsntToldAsAdded() {
+        String shadowedId = UUID.randomUUID().toString();
+        var ideServer = addIdeServer(shadowedId, "IDE server");
+        var servers = ProjectLanguageServers.getInstance(getProject());
+        var first = newProjectServer(getProject(), model(UUID.randomUUID().toString(), PATTERN),
+                folder(getProject(), "first"), newMockServer());
+        var second = newProjectServer(getProject(), model(shadowedId, PATTERN), folder(getProject(), "second"),
+                newMockServer());
+        projectServers.addAll(List.of(first, second));
+        Map<LanguageServerDefinition, String> names = Map.of(first, "first", second, "second", ideServer, "IDE");
+        List<String> events = new CopyOnWriteArrayList<>();
+        // As the explorer would show the second one, which isn't registered, after its removal
+        listen(servers, new RecordingListener() {
+            @Override
+            public void handleAdded(@NotNull LanguageServerAddedEvent event) {
+                event.serverDefinitions.forEach(server -> events.add("added " + names.get(server)));
+                if (event.serverDefinitions.contains(first)) {
+                    servers.unregister(second);
+                }
+            }
+
+            @Override
+            public void handleRemoved(@NotNull LanguageServerRemovedEvent event) {
+                event.serverDefinitions.forEach(server -> events.add("removed " + names.get(server)));
+            }
+        });
+
+        // Of the language servers registered together, as the load of the folders of the project does
+        servers.registerTogether(() -> {
+            assertTrue(servers.register(first));
+            assertTrue(servers.register(second));
+        });
+
+        assertEquals(List.of("added first", "removed second", "added IDE"), events);
+        assertSame(first, servers.getServerDefinition(first.getId()));
+        assertNull(servers.getServerDefinition(shadowedId));
+        assertSame(ideServer, LanguageServersRegistry.getInstance().getServerDefinition(getProject(), shadowedId));
+    }
+
+    public void testALanguageServerWhichAListenerOfTheRemovalOfTheOneItShadowsUnregistersIsntToldAsAdded() {
+        String shadowedId = UUID.randomUUID().toString();
+        var ideServer = addIdeServer(shadowedId, "IDE server");
+        var servers = ProjectLanguageServers.getInstance(getProject());
+        var projectServer = newProjectServer(getProject(), model(shadowedId, PATTERN), folder(getProject(), "project"),
+                newMockServer());
+        projectServers.add(projectServer);
+        Map<LanguageServerDefinition, String> names = Map.of(projectServer, "project", ideServer, "IDE");
+        List<String> events = new CopyOnWriteArrayList<>();
+        listen(servers, new RecordingListener() {
+            @Override
+            public void handleAdded(@NotNull LanguageServerAddedEvent event) {
+                event.serverDefinitions.forEach(server -> events.add("added " + names.get(server)));
+            }
+
+            @Override
+            public void handleRemoved(@NotNull LanguageServerRemovedEvent event) {
+                event.serverDefinitions.forEach(server -> events.add("removed " + names.get(server)));
+                if (event.serverDefinitions.contains(ideServer)) {
+                    servers.unregister(projectServer);
+                }
+            }
+        });
+
+        assertTrue(servers.register(projectServer));
+
+        assertEquals(List.of("removed IDE", "removed project", "added IDE"), events);
+        assertNull(servers.getServerDefinition(shadowedId));
+        assertSame(ideServer, LanguageServersRegistry.getInstance().getServerDefinition(getProject(), shadowedId));
+    }
+
+    public void testTheListenersAreToldOfTheLanguageServersRegisteredAlsoIfTheUpdateOfTheLanguagesIsCancelled() {
+        var servers = ProjectLanguageServers.getInstance(getProject());
+        var first = newProjectServer(getProject(), model(UUID.randomUUID().toString(), PATTERN),
+                folder(getProject(), "first"), newMockServer());
+        var second = newProjectServer(getProject(), model(UUID.randomUUID().toString(), PATTERN),
+                folder(getProject(), "second"), newMockServer());
+        var alone = newProjectServer(getProject(), model(UUID.randomUUID().toString(), PATTERN),
+                folder(getProject(), "alone"), newMockServer());
+        projectServers.addAll(List.of(first, second, alone));
+        Map<LanguageServerDefinition, String> names = Map.of(first, "first", second, "second", alone, "alone");
+        List<String> events = new CopyOnWriteArrayList<>();
+        listen(servers, new RecordingListener() {
+            @Override
+            public void handleAdded(@NotNull LanguageServerAddedEvent event) {
+                event.serverDefinitions.forEach(server -> events.add("added " + names.get(server)));
+            }
+        });
+        // The update of the languages matches the pattern of the language servers with those of the file types, once
+        // each of them is registered: the first match of the pattern itself cancels it
+        var cancelling = new AtomicBoolean();
+        FileNameMatcher cancellingMatcher = new FileNameMatcher() {
+            @Override
+            public boolean acceptsCharSequence(@NotNull CharSequence fileName) {
+                if (PATTERN.contentEquals(fileName) && cancelling.compareAndSet(true, false)) {
+                    throw new ProcessCanceledException();
+                }
+                return false;
+            }
+
+            @Override
+            public @NotNull String getPresentableString() {
+                return "cancels the update of the languages";
+            }
+        };
+        var fileTypes = FileTypeManager.getInstance();
+        WriteAction.run(() -> fileTypes.associate(PlainTextFileType.INSTANCE, cancellingMatcher));
+        Disposer.register(getTestRootDisposable(),
+                () -> WriteAction.run(() -> fileTypes.removeAssociation(PlainTextFileType.INSTANCE, cancellingMatcher)));
+
+        cancelling.set(true);
+        assertThrows(ProcessCanceledException.class, () -> servers.registerTogether(() -> {
+            assertTrue(servers.register(first));
+            assertTrue(servers.register(second));
+        }));
+        assertFalse("the update of the languages must have been cancelled", cancelling.get());
+        cancelling.set(true);
+        assertThrows(ProcessCanceledException.class, () -> servers.register(alone));
+        assertFalse("the update of the languages must have been cancelled", cancelling.get());
+
+        assertEquals("they are registered", List.of("added first", "added second", "added alone"), events);
+        assertSame(alone, servers.getServerDefinition(alone.getId()));
+    }
+
+    /**
+     * Adds the given listener of the given language servers of a project until the end of the test.
+     */
+    private void listen(@NotNull ProjectLanguageServers servers, @NotNull LanguageServerDefinitionListener listener) {
+        servers.addLanguageServerDefinitionListener(listener);
+        Disposer.register(getTestRootDisposable(), () -> servers.removeLanguageServerDefinitionListener(listener));
     }
 
     /**
