@@ -11,21 +11,32 @@
 package com.redhat.devtools.lsp4ij;
 
 import com.intellij.codeInsight.codeVision.settings.CodeVisionSettings;
+import com.intellij.codeInsight.daemon.DaemonCodeAnalyzer;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.actionSystem.ActionManager;
 import com.intellij.openapi.actionSystem.CommonDataKeys;
 import com.intellij.openapi.actionSystem.impl.SimpleDataContext;
 import com.intellij.openapi.application.ReadAction;
+import com.intellij.openapi.application.ex.ApplicationManagerEx;
 import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.fileEditor.FileEditorManagerKeys;
 import com.intellij.openapi.fileEditor.impl.EditorWindow;
 import com.intellij.openapi.fileEditor.impl.FileEditorManagerImpl;
+import com.intellij.openapi.fileTypes.PlainTextFileType;
+import com.intellij.openapi.progress.EmptyProgressIndicator;
+import com.intellij.openapi.progress.ProgressIndicator;
+import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.vfs.VirtualFile;
+import com.intellij.psi.PsiFile;
+import com.intellij.psi.PsiFileFactory;
+import com.intellij.psi.PsiManager;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.testFramework.TestActionEvent;
+import com.intellij.util.concurrency.AppExecutorUtil;
 import com.intellij.util.containers.ContainerUtil;
+import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures;
 import com.redhat.devtools.lsp4ij.fixtures.LSPCodeInsightFixtureTestCase;
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServer;
 import kotlinx.coroutines.CoroutineScope;
@@ -33,16 +44,23 @@ import kotlinx.coroutines.CoroutineScopeKt;
 import kotlinx.coroutines.SupervisorKt;
 import org.eclipse.lsp4j.DidSaveTextDocumentParams;
 import org.eclipse.lsp4j.TextDocumentIdentifier;
+import org.jetbrains.annotations.Nullable;
 
 import javax.swing.SwingConstants;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.locks.LockSupport;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 /**
  * A file open in an editor of any window or tab group stays connected to its language servers, which receive its
  * didOpen once and its didClose only when its last editor closes: also while the editor of a new tab group is still
  * being created, and when the platform closes an editor to open the file again in another window or tab group, as for
- * a tab dragged into a detached window.
+ * a tab dragged into a detached window. A request for the servers of the file that is under way as its last editor
+ * closes, as for the folding of the file, doesn't connect it again after the close.
  * <p>
  * The test editor manager has no windows, so the platform's own editor manager, with its tab groups, replaces it. A
  * detached window is a frame, which a headless test can't create. Its tab group, into which a drop opens the file, is
@@ -98,6 +116,74 @@ public class EditorWindowConnectionTest extends LSPCodeInsightFixtureTestCase {
         assertTrue("the file must stay open in the second tab group", second.isFileOpen(file));
         assertTheServerHasTheFileOpen(file);
         assertClosingTheLastEditorSendsOneDidClose(file, second);
+    }
+
+    /**
+     * The IDE asks for the servers of a file in the background, as for the folding of the editor of a tab group that it
+     * creates (IntelliJ 2025.3) or in a highlighting pass (2026.3). The last editor of the file closes while such a
+     * request matches the servers, and the request goes on only after the close, without looking at its cancellation,
+     * as a request that a busy machine has descheduled: it must not connect the file again, which its language server
+     * would then keep open.
+     */
+    public void testARequestUnderWayAsTheLastEditorClosesLeavesTheFileDisconnected() throws Exception {
+        var file = openConnected("asked-for-as-it-closes.ts");
+        stopHighlighting();
+        var psiFile = psiFileOf(file);
+        var hold = new RequestHold();
+        var request = askInTheBackground(() -> LanguageServiceAccessor.getInstance(myFixture.getProject())
+                .getLanguageServers(psiFile, hold.asFilter(), null), new EmptyProgressIndicator());
+        try {
+            hold.awaitHeld();
+            assertClosingTheLastEditorSendsOneDidClose(file, editors.getCurrentWindow());
+        } finally {
+            hold.release();
+        }
+        PlatformTestUtil.waitWithEventsDispatching("the request must end once released", request::isDone, 10);
+        assertNull("inconclusive: " + hold.endedEarly, hold.endedEarly);
+        assertNoDidOpenAfterTheClose(file);
+    }
+
+    /**
+     * The IDE cancels what it computes in the background for an editor as it disposes the editor, before it tells that
+     * the file closed. A request of the closed editor that asks for the servers only after the close, as a request that
+     * a busy machine has descheduled before it reached LanguageServiceAccessor, must not connect the file again.
+     */
+    public void testARequestCancelledAsTheLastEditorClosesLeavesTheFileDisconnected() throws Exception {
+        var file = openConnected("cancelled-as-it-closes.ts");
+        stopHighlighting();
+        var psiFile = psiFileOf(file);
+        var hold = new RequestHold();
+        var indicator = new EmptyProgressIndicator();
+        var request = askInTheBackground(() -> {
+            hold.hold();
+            return LanguageServiceAccessor.getInstance(myFixture.getProject()).getLanguageServers(psiFile, null, null);
+        }, indicator);
+        try {
+            // Once the request runs, as its start would undo an earlier cancellation
+            hold.awaitHeld();
+            indicator.cancel();
+            assertClosingTheLastEditorSendsOneDidClose(file, editors.getCurrentWindow());
+        } finally {
+            hold.release();
+        }
+        PlatformTestUtil.waitWithEventsDispatching("the request must end once released", request::isDone, 10);
+        assertNull("inconclusive: " + hold.endedEarly, hold.endedEarly);
+        assertNoDidOpenAfterTheClose(file);
+    }
+
+    /**
+     * A file made from text has no virtual file, so no editor's closes to count: its request has no language servers,
+     * as before the count was read ahead of the match.
+     */
+    public void testAFileWithoutAVirtualFileHasNoLanguageServers() throws Exception {
+        var psiFile = PsiFileFactory.getInstance(myFixture.getProject())
+                .createFileFromText("from-text.ts", PlainTextFileType.INSTANCE, "const value=1;");
+        assertNull("a file made from text must have no virtual file", psiFile.getVirtualFile());
+
+        var servers = ReadAction.compute(() -> LanguageServiceAccessor.getInstance(myFixture.getProject())
+                .getLanguageServers(psiFile, null, null));
+
+        assertEquals(List.of(), servers.get(10, TimeUnit.SECONDS));
     }
 
     public void testAFileWhoseEditorMovesToTheOppositeTabGroupStaysConnected() throws Exception {
@@ -214,6 +300,100 @@ public class EditorWindowConnectionTest extends LSPCodeInsightFixtureTestCase {
         PlatformTestUtil.waitWithEventsDispatching(() -> "closing the last editor must send the didClose; the server read "
                 + openCloseNotificationsOf(file), () -> openCloseNotificationsOf(file).contains("didClose"), 10);
         assertEquals(List.of("didOpen", "didClose"), openCloseNotificationsOf(file));
+    }
+
+    /**
+     * Stops the highlighting of the project, which asks for the servers of the file too, and whose requests the close
+     * of the last editor doesn't cancel in IntelliJ 2026.3. One that comes late, as one that waits for a held request,
+     * which holds the lock on the project's language servers while it matches them, would connect the file as any
+     * request for a file without an editor does. Stopping the highlighting cancels them, so that the request of the test
+     * is the only one under way.
+     */
+    private void stopHighlighting() {
+        DaemonCodeAnalyzer.getInstance(myFixture.getProject()).disableUpdateByTimer(getTestRootDisposable());
+    }
+
+    /**
+     * Asks for the servers of a file on a background thread, in a read action under the given progress indicator, as
+     * the IDE computes the features of an editor.
+     */
+    private static CompletableFuture<List<LanguageServerItem>> askInTheBackground(
+            Supplier<CompletableFuture<List<LanguageServerItem>>> request, ProgressIndicator indicator) {
+        return CompletableFuture.supplyAsync(() -> ProgressManager.getInstance().runProcess(
+                        () -> ReadAction.compute(request::get), indicator), AppExecutorUtil.getAppExecutorService())
+                .thenCompose(servers -> servers);
+    }
+
+    private PsiFile psiFileOf(VirtualFile file) {
+        return ReadAction.compute(() -> PsiManager.getInstance(myFixture.getProject()).findFile(file));
+    }
+
+    /**
+     * Asserts that the server read no didOpen of the file after its didClose. A connection of the file that a request
+     * started sends its didOpen before a connection of another file that starts after the request.
+     */
+    private void assertNoDidOpenAfterTheClose(VirtualFile file) {
+        var later = myFixture.addFileToProject("connected-later.ts", "const later=1;");
+        var connection = new DocumentConnectionScope();
+        LanguageServiceAccessor.getInstance(myFixture.getProject())
+                .getLanguageServersForScope(later, null, null, connection)
+                .whenComplete((servers, error) -> connection.close());
+        PlatformTestUtil.waitWithEventsDispatching("a later connection must send its didOpen",
+                () -> openCloseNotificationsOf(later.getVirtualFile()).contains("didOpen"), 10);
+        assertEquals("the server must read no didOpen of the closed file after its didClose",
+                List.of("didOpen", "didClose"), openCloseNotificationsOf(file));
+    }
+
+    /**
+     * Holds the first request that comes to it, in its read action, as long as the test asks: as a filter of the servers,
+     * where LanguageServiceAccessor matches the servers of the file. The hold doesn't look at the cancellation of the
+     * request, as a request that a busy machine has descheduled doesn't see it either. A write action that waits for
+     * the held read action ends the hold, as does a hold of 30 s: the test is then inconclusive.
+     */
+    private static final class RequestHold {
+
+        private final CompletableFuture<Void> held = new CompletableFuture<>();
+        private volatile boolean released;
+        // Why the hold ended before its release, or null
+        private volatile @Nullable String endedEarly;
+
+        Predicate<LSPClientFeatures> asFilter() {
+            return features -> {
+                hold();
+                return true;
+            };
+        }
+
+        void hold() {
+            if (!held.complete(null)) {
+                return;
+            }
+            var application = ApplicationManagerEx.getApplicationEx();
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+            while (!released) {
+                if (application.isWriteActionPending()) {
+                    endedEarly = "a write action waited for the held request";
+                    return;
+                }
+                if (System.nanoTime() - deadline > 0) {
+                    endedEarly = "the request was held for 30 s";
+                    return;
+                }
+                LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1));
+            }
+        }
+
+        void awaitHeld() throws Exception {
+            try {
+                held.get(10, TimeUnit.SECONDS);
+            } catch (TimeoutException e) {
+                throw new AssertionError("the request must come to the hold", e);
+            }
+        }
+
+        void release() {
+            released = true;
+        }
     }
 
     /** The didOpen and didClose notifications of the file that the server read, in the order it read them. */

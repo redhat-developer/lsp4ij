@@ -22,6 +22,7 @@ import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.fileTypes.FileType;
 import com.intellij.openapi.progress.ProcessCanceledException;
+import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.roots.ProjectRootManager;
 import com.intellij.openapi.util.Disposer;
@@ -738,7 +739,20 @@ public class LanguageServiceAccessor implements Disposable {
         // can start for a while, and if the file moves meanwhile, its new place may no longer match the language
         // server, or belong to another instance, so the language server of its earlier place must not get the file
         var file = psiFile.getVirtualFile();
-        var url = file != null ? file.getUrl() : null;
+        if (file == null) {
+            // A file made from text, with no virtual file, has no language servers, and no editor whose closes count
+            return CompletableFuture.completedFuture(Collections.emptyList());
+        }
+        var url = file.getUrl();
+        // A close of the file's last editor after this, as when a feature of the editor asks just as it closes,
+        // disconnects the file, which the connection made later must not connect again. It is read before the language
+        // servers are matched, which can wait for other threads, so that a close meanwhile counts as one after it
+        int editorCloses = ConnectDocumentToLanguageServerSetupParticipant.getEditorCloses(file, project);
+        // A close that the count includes has already cancelled the request if the closed editor made it: the IDE
+        // disposes an editor, which cancels what it computes for the editor in the background, such as the folding of
+        // an editor that it is still creating, before it tells that the file closed. Such a request ends here, rather
+        // than connect the file after the close, which its language servers would then keep open
+        ProgressManager.checkCanceled();
         // Collect started (or not) language servers which matches the given file.
         CompletableFuture<Collection<LanguageServerWrapper>> matchedServers = getMatchedLanguageServersWrappers(psiFile, matchServerDefinition, beforeStartingServerFilter);
         var matchedServersNow = matchedServers.getNow(Collections.emptyList());
@@ -754,9 +768,6 @@ public class LanguageServiceAccessor implements Disposable {
         boolean writeAccessAllowed = ApplicationManager.getApplication().isWriteAccessAllowed();
         boolean readAccessAllowed = ApplicationManager.getApplication().isReadAccessAllowed();
         Document document = readAccessAllowed || (!writeAccessAllowed) ? LSPIJUtils.getDocument(psiFile) : null;
-        // A close of the file's last editor after this, as when a feature of the editor asks just as it closes,
-        // disconnects the file, which the connection made later must not connect again
-        int editorCloses = ConnectDocumentToLanguageServerSetupParticipant.getEditorCloses(file, project);
 
         // Try to get document, languageId information (used by didOpen) for each matched language server wrapper
         // since here we should be in Read Action allowed
