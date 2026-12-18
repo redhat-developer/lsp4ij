@@ -162,6 +162,18 @@ public class LanguageServerSuggestionEditorNotificationProviderTest extends Base
     }
 
     /**
+     * The banner of a notebook which the IDE opens as a notebook says that the language server checks it in addition to
+     * the IDE's own checks, as PyCharm checks the Python of its cells itself; the banner of another file is unchanged
+     * (#2715).
+     */
+    public void testTheBannerOfANotebookSaysTheLanguageServerChecksItInAdditionToTheIde() {
+        assertEquals("*.ipynb files can also be checked by language servers (LSP4IJ), in addition to the IDE's own checks",
+                LanguageServerSuggestionEditorNotificationProvider.getTitle("*.ipynb", true));
+        assertEquals("*.py files are supported by language servers (LSP4IJ)",
+                LanguageServerSuggestionEditorNotificationProvider.getTitle("*.py", false));
+    }
+
+    /**
      * In an IDE without notebook support, a notebook which has a file type of the IDE gets no banner, as any other file
      * which the IDE supports: LSP4IJ can't synchronize its cells.
      */
