@@ -21,6 +21,8 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
 import com.intellij.application.options.CodeStyle;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.vfs.LocalFileSystem;
+import com.intellij.openapi.vfs.VirtualFile;
 import com.redhat.devtools.lsp4ij.JSONUtils;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate;
@@ -87,11 +89,19 @@ public final class LanguageServerFolderWriter {
 
     // As the export of LSP4IJ 0.31.0, whose zip stays the same: HTML escaped, and without nulls
     private static final Gson EXPORT_GSON = new GsonBuilder().setPrettyPrinting().create();
-    private static final LanguageServerFolderWriter EXPORT = new LanguageServerFolderWriter(null, UnaryOperator.identity(), "\n", true);
+    private static final LanguageServerFolderWriter EXPORT = new LanguageServerFolderWriter(null, UnaryOperator.identity(), "\n", true, false);
+    /**
+     * The export of the commands by OS of the folder of a language server of a project, of which the command of its
+     * model is the one of this OS.
+     */
+    private static final LanguageServerFolderWriter EXPORT_OF_THIS_OS =
+            new LanguageServerFolderWriter(ServerTemplate.OS_KEY, UnaryOperator.identity(), "\n", true, false);
     private final @Nullable String osKey;
     private final @NotNull UnaryOperator<String> collapsePathMacros;
     private final @NotNull String lineSeparator;
     private final boolean export;
+    // The command of an installer, which is the one of this machine, goes under the key of this OS (G11 of #2588)
+    private final boolean commandOfThisOs;
     private final @NotNull TemplateJsonEntries entries;
 
     /**
@@ -104,18 +114,31 @@ public final class LanguageServerFolderWriter {
     public LanguageServerFolderWriter(@Nullable String osKey,
                                       @NotNull UnaryOperator<String> collapsePathMacros,
                                       @NotNull String lineSeparator) {
-        this(osKey, collapsePathMacros, lineSeparator, false);
+        this(osKey, collapsePathMacros, lineSeparator, false, false);
     }
 
     private LanguageServerFolderWriter(@Nullable String osKey,
                                        @NotNull UnaryOperator<String> collapsePathMacros,
                                        @NotNull String lineSeparator,
-                                       boolean export) {
+                                       boolean export,
+                                       boolean commandOfThisOs) {
         this.osKey = osKey;
         this.collapsePathMacros = collapsePathMacros;
         this.lineSeparator = lineSeparator;
         this.export = export;
+        this.commandOfThisOs = commandOfThisOs;
         this.entries = new TemplateJsonEntries(export);
+    }
+
+    /**
+     * Returns this writer for the command which an installer sets, which is the one of this machine: a command which
+     * differs from the one of the folder goes under the key of this OS, also if the folder has the command under
+     * {@code default} only, which stays for the other OSes, as for the teammates on Windows (G11 of #2588).
+     *
+     * @return the writer of the command of an installer.
+     */
+    public @NotNull LanguageServerFolderWriter withCommandOfThisOs() {
+        return new LanguageServerFolderWriter(osKey, collapsePathMacros, lineSeparator, export, true);
     }
 
     /**
@@ -139,8 +162,39 @@ public final class LanguageServerFolderWriter {
      * @return the files of the export.
      */
     public static @NotNull LanguageServerFolderContent export(@NotNull ProjectLanguageServerModel model) {
+        return export(model, null);
+    }
+
+    /**
+     * Returns the files of the given language server of a project in a zip export, as
+     * {@link #export(ProjectLanguageServerModel)} does, with its command and its transport as its folder has them,
+     * which the team shares, and the commands of the other OSes which {@code template.json} has, rather than only the
+     * one of this OS.
+     *
+     * @param projectServer the language server of a project.
+     * @return the files of the export.
+     * @throws IOException if the files of its folder can't be read.
+     */
+    public static @NotNull LanguageServerFolderContent export(
+            @NotNull ProjectUserDefinedLanguageServerDefinition projectServer) throws IOException {
+        VirtualFile folder = LocalFileSystem.getInstance().findFileByNioFile(projectServer.getFolder());
+        JsonElement template = folder != null && folder.isDirectory()
+                ? JsonFileTexts.parse(LanguageServerFolderContent.read(folder).get(TEMPLATE_FILE_NAME))
+                : null;
+        return export(ProjectLanguageServerModel.of(projectServer),
+                template != null && template.isJsonObject() ? template.getAsJsonObject() : null);
+    }
+
+    private static @NotNull LanguageServerFolderContent export(@NotNull ProjectLanguageServerModel model,
+                                                               @Nullable JsonObject template) {
+        var values = EXPORT.templateValues(model, null);
+        if (template != null) {
+            // The command of the model is the one of this OS among them, as the folder was read or written
+            values.put(PROGRAM_ARGS_JSON_PROPERTY,
+                    EXPORT_OF_THIS_OS.commands(PROGRAM_ARGS_JSON_PROPERTY, model.command(), template));
+        }
         Map<String, String> files = new LinkedHashMap<>();
-        files.put(TEMPLATE_FILE_NAME, EXPORT_GSON.toJson(JsonFileTexts.merge(null, EXPORT.templateValues(model, null))));
+        files.put(TEMPLATE_FILE_NAME, EXPORT_GSON.toJson(JsonFileTexts.merge(null, values)));
         files.put(INITIALIZATION_OPTIONS_FILE_NAME, exportText(model.initializationOptions()));
         files.put(EXPERIMENTAL_FILE_NAME, exportText(model.experimental()));
         files.put(SETTINGS_FILE_NAME, exportText(model.configuration()));
@@ -359,7 +413,9 @@ public final class LanguageServerFolderWriter {
             return existing.get(commandsKey);
         }
         JsonObject commands = current != null ? current.deepCopy() : new JsonObject();
-        String key = osKey != null && commands.has(osKey) && !commands.get(osKey).isJsonNull() ? osKey : ServerTemplate.DEFAULT_KEY;
+        String key = osKey != null && (commandOfThisOs || commands.has(osKey) && !commands.get(osKey).isJsonNull())
+                ? osKey
+                : ServerTemplate.DEFAULT_KEY;
         if (StringUtils.isBlank(command)) {
             if (key.equals(ServerTemplate.DEFAULT_KEY)) {
                 commands.remove(key);

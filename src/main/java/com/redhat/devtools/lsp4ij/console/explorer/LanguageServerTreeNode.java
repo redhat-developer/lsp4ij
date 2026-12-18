@@ -248,7 +248,7 @@ public class LanguageServerTreeNode extends DefaultMutableTreeNode {
      * Returns the scope in which the user switched this language server off in its settings, and null if they didn't.
      */
     private @Nullable LanguageServerEnablement.Scope getDisabledScope(@Nullable Project project) {
-        return LanguageServerEnablement.getDisabledScope(serverDefinition.getId(), project != null ? project : getProject());
+        return LanguageServerEnablement.getDisabledScope(serverDefinition, project != null ? project : getProject());
     }
 
     /**

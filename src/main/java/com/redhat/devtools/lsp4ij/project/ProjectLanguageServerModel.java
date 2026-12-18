@@ -97,34 +97,57 @@ public record ProjectLanguageServerModel(@NotNull String id,
 
     /**
      * Returns the model of the given language server of the IDE, with its default configurations and the transports of
-     * its template, as the export of LSP4IJ 0.31.0 wrote them, and its mappings in the order of the definition.
+     * its template, as the export of LSP4IJ 0.31.0 wrote them, and its mappings in the order of the definition. A
+     * language server of a project has the command, the transport, the configurations and the mappings of its folder
+     * instead, with the mappings which this IDE can't resolve: not the command and the transport which an installer may
+     * have set on this machine only, which the folder can't take.
      *
      * @param definition a user-defined language server.
      * @return the model of the language server.
      */
     public static @NotNull ProjectLanguageServerModel of(@NotNull UserDefinedLanguageServerDefinition definition) {
+        // The configurations of a language server of a project are those of its folder now, which its writes changed
+        // since the defaults of the definition took those which it had when it was registered, and so are its
+        // mappings, with those of a language or a file type which this IDE doesn't have, as of a plugin which isn't
+        // installed, which the definition doesn't have. Its command and its transport are those which the team shares,
+        // which the model has together, rather than those of an installer on this machine
+        var current = definition instanceof ProjectUserDefinedLanguageServerDefinition projectServer
+                ? projectServer.getModel()
+                : null;
         List<ServerMappingSettings> mappings = new ArrayList<>();
-        for (var language : definition.getLanguageMappings().entrySet()) {
-            mappings.add(ServerMappingSettings.createLanguageMappingSettings(language.getKey().getID(), language.getValue()));
-        }
-        for (var fileType : definition.getFileTypeMappings().entrySet()) {
-            mappings.add(ServerMappingSettings.createFileTypeMappingSettings(fileType.getKey().getName(), fileType.getValue()));
-        }
-        for (var patterns : definition.getFilenameMatcherMappings()) {
-            mappings.add(ServerMappingSettings.createFileNamePatternsMappingSettings(
-                    patterns.getFirst().stream().map(FileNameMatcher::getPresentableString).toList(), patterns.getSecond()));
+        if (current != null) {
+            mappings.addAll(current.mappings());
+        } else {
+            for (var language : definition.getLanguageMappings().entrySet()) {
+                mappings.add(ServerMappingSettings.createLanguageMappingSettings(language.getKey().getID(),
+                        language.getValue()));
+            }
+            for (var fileType : definition.getFileTypeMappings().entrySet()) {
+                mappings.add(ServerMappingSettings.createFileTypeMappingSettings(fileType.getKey().getName(),
+                        fileType.getValue()));
+            }
+            for (var patterns : definition.getFilenameMatcherMappings()) {
+                mappings.add(ServerMappingSettings.createFileNamePatternsMappingSettings(
+                        patterns.getFirst().stream().map(FileNameMatcher::getPresentableString).toList(),
+                        patterns.getSecond()));
+            }
         }
         // A language server keeps only its own transport: the others are those of its template, as its settings show
         String templateId = definition.getTemplateId();
         var template = templateId != null ? LanguageServerTemplateManager.getInstance().findTemplateById(templateId) : null;
         return new ProjectLanguageServerModel(definition.getId(), definition.getDisplayName(), templateId,
-                definition.getUrl(), definition.getCommandLine(), definition.getWorkingDir(), definition.getTransport(),
+                definition.getUrl(), current != null ? current.command() : definition.getCommandLine(),
+                definition.getWorkingDir(), current != null ? current.transport() : definition.getTransport(),
                 template != null ? template.getSupportedTransports() : List.of(), definition.getInputs(), mappings,
-                List.of(), definition.isDefaultExpandConfiguration(), definition.getDefaultConfigurationContent(),
-                definition.getDefaultConfigurationSchemaContent(), definition.getDefaultInitializationOptionsContent(),
-                definition.getDefaultExperimentalContent(), definition.getClientConfigurationContent(),
-                definition.getInstallerConfigurationContent(), definition.getWorkspaceFolderStrategyConfiguration(),
-                definition.getTemplateBase(), definition.getIgnoredTemplateVersion());
+                current != null ? current.unresolvedMappings() : List.of(),
+                current != null ? current.expandConfiguration() : definition.isDefaultExpandConfiguration(),
+                current != null ? current.configuration() : definition.getDefaultConfigurationContent(),
+                current != null ? current.configurationSchema() : definition.getDefaultConfigurationSchemaContent(),
+                current != null ? current.initializationOptions() : definition.getDefaultInitializationOptionsContent(),
+                current != null ? current.experimental() : definition.getDefaultExperimentalContent(),
+                definition.getClientConfigurationContent(), definition.getInstallerConfigurationContent(),
+                definition.getWorkspaceFolderStrategyConfiguration(), definition.getTemplateBase(),
+                definition.getIgnoredTemplateVersion());
     }
 
     public @NotNull Builder toBuilder() {
@@ -147,16 +170,16 @@ public record ProjectLanguageServerModel(@NotNull String id,
         private List<UserDefinedInput> inputs;
         private List<ServerMappingSettings> mappings;
         private final List<ServerMappingSettings> unresolvedMappings;
-        private final boolean expandConfiguration;
+        private boolean expandConfiguration;
         private String configuration;
-        private final String configurationSchema;
+        private String configurationSchema;
         private String initializationOptions;
         private String experimental;
-        private final String clientConfiguration;
-        private final String installerConfiguration;
-        private final String workspaceFolderStrategyConfiguration;
+        private String clientConfiguration;
+        private String installerConfiguration;
+        private String workspaceFolderStrategyConfiguration;
         private LanguageServerTemplateBase templateBase;
-        private final String ignoredTemplateVersion;
+        private String ignoredTemplateVersion;
 
         private Builder(@NotNull ProjectLanguageServerModel model) {
             id = model.id;
@@ -227,6 +250,16 @@ public record ProjectLanguageServerModel(@NotNull String id,
             return this;
         }
 
+        public @NotNull Builder expandConfiguration(boolean expandConfiguration) {
+            this.expandConfiguration = expandConfiguration;
+            return this;
+        }
+
+        public @NotNull Builder configurationSchema(@Nullable String configurationSchema) {
+            this.configurationSchema = configurationSchema;
+            return this;
+        }
+
         public @NotNull Builder initializationOptions(@Nullable String initializationOptions) {
             this.initializationOptions = initializationOptions;
             return this;
@@ -237,8 +270,28 @@ public record ProjectLanguageServerModel(@NotNull String id,
             return this;
         }
 
+        public @NotNull Builder clientConfiguration(@Nullable String clientConfiguration) {
+            this.clientConfiguration = clientConfiguration;
+            return this;
+        }
+
+        public @NotNull Builder installerConfiguration(@Nullable String installerConfiguration) {
+            this.installerConfiguration = installerConfiguration;
+            return this;
+        }
+
+        public @NotNull Builder workspaceFolderStrategyConfiguration(@Nullable String workspaceFolderStrategyConfiguration) {
+            this.workspaceFolderStrategyConfiguration = workspaceFolderStrategyConfiguration;
+            return this;
+        }
+
         public @NotNull Builder templateBase(@Nullable LanguageServerTemplateBase templateBase) {
             this.templateBase = templateBase;
+            return this;
+        }
+
+        public @NotNull Builder ignoredTemplateVersion(@Nullable String ignoredTemplateVersion) {
+            this.ignoredTemplateVersion = ignoredTemplateVersion;
             return this;
         }
 

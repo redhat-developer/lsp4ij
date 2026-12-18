@@ -41,6 +41,7 @@ import com.redhat.devtools.lsp4ij.internal.PsiFileCancelChecker;
 import com.redhat.devtools.lsp4ij.internal.VirtualFileCancelChecker;
 import com.redhat.devtools.lsp4ij.internal.editor.EditorFeatureManager;
 import com.redhat.devtools.lsp4ij.internal.editor.EditorFeatureType;
+import com.redhat.devtools.lsp4ij.project.ProjectLanguageServers;
 import com.redhat.devtools.lsp4ij.server.LanguageServerException;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinitionListener;
@@ -182,6 +183,10 @@ public class LanguageServiceAccessor implements Disposable {
     private LanguageServiceAccessor(@NotNull Project project) {
         this.project = project;
         LanguageServersRegistry.getInstance().addLanguageServerDefinitionListener(serverDefinitionListener);
+        if (!project.isDefault()) {
+            // And of the language servers which the project shares, which the registry doesn't tell (#2588)
+            ProjectLanguageServers.getInstance(project).addLanguageServerDefinitionListener(serverDefinitionListener);
+        }
     }
 
     public static LanguageServiceAccessor getInstance(@NotNull Project project) {
@@ -437,7 +442,12 @@ public class LanguageServiceAccessor implements Disposable {
         if (definitions.isEmpty() || project.isDisposed() || project.isDefault()) {
             return;
         }
+        var projectServers = ProjectLanguageServers.getSnapshot(project);
         for (LanguageServerDefinition definition : definitions) {
+            if (projectServers.isShadowed(definition)) {
+                // A language server of the IDE which one of this project replaces, as when it is changed (#2588)
+                continue;
+            }
             try {
                 findAndStartLanguageServerIfNeeded(definition, false, project);
             } catch (Exception e) {
@@ -653,7 +663,7 @@ public class LanguageServiceAccessor implements Disposable {
     @NotNull
     public CompletableFuture<@NotNull List<LanguageServerItem>> getLanguageServers(@Nullable Predicate<LSPClientFeatures> beforeStartingServerFilter,
                                                                                    @Nullable Predicate<LSPClientFeatures> afterStartingServerFilter) {
-        Set<LanguageServerDefinition> serverDefinitions = new HashSet<>(LanguageServersRegistry.getInstance().getServerDefinitions());
+        Set<LanguageServerDefinition> serverDefinitions = new HashSet<>(LanguageServersRegistry.getInstance().getServerDefinitions(project));
         return getLanguageServers(serverDefinitions, beforeStartingServerFilter, afterStartingServerFilter);
     }
 
@@ -1392,8 +1402,9 @@ public class LanguageServiceAccessor implements Disposable {
         Language language = LSPIJUtils.getFileLanguage(psiFile);
         FileType fileType = psiFile.getFileType();
         var registry = LanguageServersRegistry.getInstance();
-        for (var mappings : List.of(registry.findLanguageServerDefinitionFor(language, null, psiFile.getName()),
-                registry.findLanguageServerDefinitionFor(null, fileType, psiFile.getName()))) {
+        // Those of this project, with the language servers which it shares rather than those which they replace (#2588)
+        for (var mappings : List.of(registry.findLanguageServerDefinitionFor(project, language, null, psiFile.getName()),
+                registry.findLanguageServerDefinitionFor(project, null, fileType, psiFile.getName()))) {
             for (LanguageServerFileAssociation mapping : mappings) {
                 if (mapping == null || !mapping.isEnabled(project)
                         || (onlyDefinition != null && !onlyDefinition.equals(mapping.getServerDefinition()))
@@ -1470,6 +1481,11 @@ public class LanguageServiceAccessor implements Disposable {
         var registry = LanguageServersRegistry.getInstance();
         if (registry != null) {
             registry.removeLanguageServerDefinitionListener(serverDefinitionListener);
+        }
+        // Its listeners go with the project anyway
+        var projectServers = ProjectLanguageServers.getInstanceIfCreated(project);
+        if (projectServers != null) {
+            projectServers.removeLanguageServerDefinitionListener(serverDefinitionListener);
         }
         disposeAllServers();
     }

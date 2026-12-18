@@ -35,6 +35,9 @@ import com.redhat.devtools.lsp4ij.internal.SimpleLanguageUtils;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.launching.UserDefinedInputSettings;
 import com.redhat.devtools.lsp4ij.launching.UserDefinedLanguageServerSettings;
+import com.redhat.devtools.lsp4ij.launching.UserDefinedLanguageServerSettings.UserDefinedLanguageServerItemSettings;
+import com.redhat.devtools.lsp4ij.project.ProjectLanguageServers;
+import com.redhat.devtools.lsp4ij.project.ProjectUserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.*;
 import com.redhat.devtools.lsp4ij.server.definition.extension.*;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
@@ -56,6 +59,7 @@ import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import static com.redhat.devtools.lsp4ij.templates.ServerMappingSettings.toServerMappingSettings;
 import static com.redhat.devtools.lsp4ij.templates.ServerMappingSettings.toServerMappings;
@@ -76,6 +80,9 @@ public class LanguageServersRegistry implements Disposable {
     private final Map<String, LanguageServerDefinition> serverDefinitions = new ConcurrentHashMap<>();
 
     private final List<LanguageServerFileAssociation> fileAssociations = new CopyOnWriteArrayList<>();
+    // The file associations of the language servers of all open projects (#2588), which projectServersChanged() takes
+    // again after each change, rather than each check of a file of a view provider
+    private volatile @NotNull List<LanguageServerFileAssociation> fileAssociationsOfProjects = List.of();
 
     private final Map<String /* languageId (ex : typescript) */,
             List<String> /* file extensions (ex : ts) */> languageIdFileExtensionsCache = new ConcurrentHashMap<>();
@@ -381,7 +388,7 @@ public class LanguageServersRegistry implements Disposable {
     private @NotNull Set<Language> computeSupportedLanguages() {
         List<Pair<Language, List<FileNameMatcher>>> languageMatchers = null;
         Set<Language> distinctLanguages = new HashSet<>();
-        for (var association : fileAssociations) {
+        for (var association : getFileAssociationsOfAllProjects()) {
             var language = association.getLanguage();
             if (language != null) {
                 // case1: Language mapping
@@ -538,6 +545,19 @@ public class LanguageServersRegistry implements Disposable {
                 .collect(Collectors.toList());
     }
 
+    /**
+     * As {@link #findLanguageServerDefinitionFor(Language, FileType, String)}, with the file associations of the given
+     * project: the language servers of the project, and not those of the IDE which they replace (#2588).
+     */
+    List<LanguageServerFileAssociation> findLanguageServerDefinitionFor(@NotNull Project project,
+                                                                        final @Nullable Language language,
+                                                                        @Nullable FileType fileType,
+                                                                        @NotNull String fileName) {
+        return getFileAssociations(project).stream()
+                .filter(mapping -> mapping.match(language, fileType, fileName))
+                .collect(Collectors.toList());
+    }
+
     public List<LanguageServerFileAssociation> findLanguageServerDefinitionFor(final @NotNull String serverId) {
         return fileAssociations.stream()
                 .filter(mapping -> serverId.equals(mapping.getServerDefinition().getId()))
@@ -545,43 +565,69 @@ public class LanguageServersRegistry implements Disposable {
     }
 
     public void registerAssociation(@NotNull LanguageServerDefinition serverDefinition, @NotNull ServerMapping mapping) {
+        var association = createFileAssociation(serverDefinition, mapping);
+        if (association != null) {
+            fileAssociations.add(association);
+        }
+        @Nullable String languageId = mapping.getLanguageId();
+        if (mapping instanceof ServerFileNamePatternMapping fileNamePatternMapping
+                && !StringUtils.isEmpty(languageId)) {
+            // Update the mapping languageId -> file extensions, here rather than in createFileAssociation: it belongs to
+            // the application, and has the extensions of the IDE and of the plugins only, never those of a project
+            var fileExtensions = languageIdFileExtensionsCache.computeIfAbsent(languageId, k -> new ArrayList<>());
+            fileExtensions.addAll(fileNamePatternMapping
+                    .getFileNamePatterns()
+                    .stream()
+                    .map(fileExtension -> {
+                        int index = fileExtension.indexOf('.');
+                        return index != -1 ? fileExtension.substring(index + 1) : fileExtension;
+                    })
+                    .toList());
+        }
+    }
+
+    /**
+     * Returns the file association of the given mapping of the given language server, and gives the language server the
+     * language id of the mapping, as {@link #registerAssociation} does, without adding the file association to those of
+     * the registry, nor the file extensions of its patterns to those of its language id, which are those of the IDE and
+     * of the plugins: the language servers of a project keep their own (#2588).
+     *
+     * @param serverDefinition the language server.
+     * @param mapping          a mapping of the language server.
+     * @return the file association, or null for a mapping of another kind.
+     */
+    @ApiStatus.Internal
+    public @Nullable LanguageServerFileAssociation createFileAssociation(@NotNull LanguageServerDefinition serverDefinition,
+                                                                         @NotNull ServerMapping mapping) {
         if (mapping instanceof ServerLanguageMapping languageMapping) {
             @NotNull Language language = languageMapping.getLanguage();
             @Nullable String languageId = mapping.getLanguageId();
             if (!StringUtils.isEmpty(languageId)) {
                 serverDefinition.registerAssociation(language, languageId);
             }
-            fileAssociations.add(new LanguageServerFileAssociation(language, serverDefinition, mapping.getDocumentMatcher(), languageId));
+            return new LanguageServerFileAssociation(language, serverDefinition, mapping.getDocumentMatcher(), languageId);
         } else if (mapping instanceof ServerFileTypeMapping fileTypeMapping) {
             @NotNull FileType fileType = fileTypeMapping.getFileType();
             @Nullable String languageId = mapping.getLanguageId();
             if (!StringUtils.isEmpty(languageId)) {
                 serverDefinition.registerAssociation(fileType, languageId);
             }
-            fileAssociations.add(new LanguageServerFileAssociation(fileType, serverDefinition, mapping.getDocumentMatcher(), languageId));
+            return new LanguageServerFileAssociation(fileType, serverDefinition, mapping.getDocumentMatcher(), languageId);
         } else if (mapping instanceof ServerFileNamePatternMapping fileNamePatternMapping) {
             List<FileNameMatcher> matchers = fileNamePatternMapping.getFileNameMatchers();
             @Nullable String languageId = mapping.getLanguageId();
             if (!StringUtils.isEmpty(languageId)) {
                 serverDefinition.registerAssociation(matchers, languageId);
-                // Update the mapping languageId -> file extensions
-                var fileExtensions = languageIdFileExtensionsCache.computeIfAbsent(languageId, k -> new ArrayList<>());
-                fileExtensions.addAll(fileNamePatternMapping
-                        .getFileNamePatterns()
-                        .stream()
-                        .map(fileExtension -> {
-                            int index = fileExtension.indexOf('.');
-                            return index != -1 ? fileExtension.substring(index + 1) : fileExtension;
-                        })
-                        .toList());
-
             }
-            fileAssociations.add(new LanguageServerFileAssociation(matchers, serverDefinition, mapping.getDocumentMatcher(), languageId));
+            return new LanguageServerFileAssociation(matchers, serverDefinition, mapping.getDocumentMatcher(), languageId);
         }
+        return null;
     }
 
     /**
-     * Returns the language server definition for the given language server id and null otherwise.
+     * Returns the language server definition for the given language server id and null otherwise: a language server of
+     * the IDE or of a plugin, and never one which a project shares (#2588), which
+     * {@link #getServerDefinition(Project, String)} returns.
      *
      * @param languageServerId the language server id.
      * @return the language server definition for the given language server id and null otherwise.
@@ -591,12 +637,114 @@ public class LanguageServersRegistry implements Disposable {
     }
 
     /**
-     * Returns the registered server definitions.
+     * Returns the registered server definitions: those of the IDE and of the plugins, and none which a project shares
+     * (#2588), which {@link #getServerDefinitions(Project)} returns.
      *
      * @return the registered server definitions.
      */
     public Collection<LanguageServerDefinition> getServerDefinitions() {
         return serverDefinitions.values();
+    }
+
+    /**
+     * Returns the language server definition of the given id in the given project: the language server which the
+     * project shares in its {@code .lsp4ij/lsp/} folder (#2588), and else the one of the IDE or of a plugin, which
+     * {@link #getServerDefinition(String)} returns.
+     *
+     * @param project          the project.
+     * @param languageServerId the language server id.
+     * @return the language server definition, or null if the project has none of that id.
+     */
+    public @Nullable LanguageServerDefinition getServerDefinition(@NotNull Project project,
+                                                                  @NotNull String languageServerId) {
+        var projectServer = ProjectLanguageServers.getSnapshot(project).getServerDefinition(languageServerId);
+        return projectServer != null ? projectServer : getServerDefinition(languageServerId);
+    }
+
+    /**
+     * Returns the language server definitions of the given project: those of the IDE and of the plugins, which
+     * {@link #getServerDefinitions()} returns, but those which a language server of the project replaces, and then the
+     * language servers which the project shares in its {@code .lsp4ij/lsp/} folder (#2588).
+     *
+     * @param project the project.
+     * @return the language server definitions of the project, as they are now.
+     */
+    public @NotNull Collection<LanguageServerDefinition> getServerDefinitions(@NotNull Project project) {
+        // One snapshot, so that a language server of the IDE and the one of the project which replaces it are never
+        // both there
+        var projectServers = ProjectLanguageServers.getSnapshot(project);
+        return projectServers.isEmpty()
+                ? List.copyOf(serverDefinitions.values())
+                : projectServers.withServersOf(serverDefinitions.values());
+    }
+
+    /**
+     * Returns the language server definitions of the IDE, of the plugins and of each open project, for what the IDE
+     * registers for all projects, as the file types whose semantic tokens LSP4IJ colors (#2588).
+     *
+     * @return the language server definitions of all open projects.
+     */
+    @ApiStatus.Internal
+    public @NotNull Collection<LanguageServerDefinition> getServerDefinitionsOfAllProjects() {
+        List<LanguageServerDefinition> definitions = new ArrayList<>(serverDefinitions.values());
+        for (var project : ProjectManager.getInstance().getOpenProjects()) {
+            definitions.addAll(ProjectLanguageServers.getSnapshot(project).getServerDefinitions());
+        }
+        return definitions;
+    }
+
+    /**
+     * Returns the file associations of the given project: those of the IDE and of the plugins, but those of a language
+     * server which a language server of the project replaces, and then those of the language servers of the project.
+     */
+    private @NotNull List<LanguageServerFileAssociation> getFileAssociations(@NotNull Project project) {
+        var projectServers = ProjectLanguageServers.getSnapshot(project);
+        return projectServers.isEmpty() ? fileAssociations : projectServers.withFileAssociationsOf(fileAssociations);
+    }
+
+    /**
+     * Returns the file associations of the IDE, of the plugins and of each open project, for what the IDE registers for
+     * all projects, as the languages of the inlay hints providers: more than a project has, as those of the language
+     * servers which are disabled, whose providers do nothing.
+     */
+    private @NotNull List<LanguageServerFileAssociation> getFileAssociationsOfAllProjects() {
+        var ofProjects = fileAssociationsOfProjects;
+        if (ofProjects.isEmpty()) {
+            return fileAssociations;
+        }
+        List<LanguageServerFileAssociation> associations = new ArrayList<>(fileAssociations);
+        associations.addAll(ofProjects);
+        return associations;
+    }
+
+    /**
+     * Returns the file associations of the given language server, of the IDE, of a plugin or of a project.
+     *
+     * @param definition the language server.
+     * @return its file associations.
+     */
+    @ApiStatus.Internal
+    public @NotNull List<LanguageServerFileAssociation> getFileAssociations(@NotNull LanguageServerDefinition definition) {
+        List<LanguageServerFileAssociation> associations = definition instanceof ProjectUserDefinedLanguageServerDefinition projectServer
+                ? ProjectLanguageServers.getSnapshot(projectServer.getProject()).getFileAssociations()
+                : fileAssociations;
+        return associations.stream()
+                .filter(association -> association.getServerDefinition() == definition)
+                .toList();
+    }
+
+    /**
+     * Updates what the IDE registers for the languages of the language servers, as their inlay hints providers, once
+     * the language servers of a project changed, or once it closed (#2588).
+     */
+    @ApiStatus.Internal
+    public void projectServersChanged() {
+        List<LanguageServerFileAssociation> ofProjects = new ArrayList<>();
+        for (var project : ProjectManager.getInstance().getOpenProjects()) {
+            ofProjects.addAll(ProjectLanguageServers.getSnapshot(project).getFileAssociations());
+        }
+        fileAssociationsOfProjects = List.copyOf(ofProjects);
+        updateLanguages();
     }
 
     /**
@@ -611,6 +759,11 @@ public class LanguageServersRegistry implements Disposable {
      */
     @ApiStatus.Internal
     public int getMappingOrder(@NotNull LanguageServerDefinition serverDefinition) {
+        if (serverDefinition instanceof ProjectUserDefinedLanguageServerDefinition projectServer) {
+            // After those of the IDE, as the file associations of its project are
+            int order = ProjectLanguageServers.getSnapshot(projectServer.getProject()).getMappingOrder(projectServer);
+            return order >= 0 ? fileAssociations.size() + order : Integer.MAX_VALUE;
+        }
         int order = 0;
         for (var association : fileAssociations) {
             if (association.getServerDefinition().equals(serverDefinition)) {
@@ -624,6 +777,11 @@ public class LanguageServersRegistry implements Disposable {
     public void addServerDefinition(@NotNull Project project,
                                     @NotNull LanguageServerDefinition serverDefinition,
                                     @Nullable List<ServerMappingSettings> mappings) {
+        if (serverDefinition instanceof ProjectUserDefinedLanguageServerDefinition projectServer) {
+            // The language server of a project, with the mappings of its model, which its project keeps and tells
+            ProjectLanguageServers.getInstance(projectServer.getProject()).register(projectServer);
+            return;
+        }
         String languageServerId = serverDefinition.getId();
         addServerDefinitionWithoutNotification(serverDefinition, toServerMappings(languageServerId, mappings), true);
         updateLanguages();
@@ -711,6 +869,14 @@ public class LanguageServersRegistry implements Disposable {
     }
 
     public void removeServerDefinition(@NotNull Project project, @NotNull LanguageServerDefinition serverDefinition) {
+        if (serverDefinition instanceof ProjectUserDefinedLanguageServerDefinition projectServer) {
+            // The language server of a project, which its project keeps and tells; its folder stays
+            var projectServers = ProjectLanguageServers.getInstanceIfCreated(projectServer.getProject());
+            if (projectServers != null) {
+                projectServers.unregister(projectServer);
+            }
+            return;
+        }
         String languageServerId = serverDefinition.getId();
         // remove server
         serverDefinitions.remove(languageServerId);
@@ -771,6 +937,15 @@ public class LanguageServersRegistry implements Disposable {
         addServerDefinitionWithoutNotification(serverDefinition, mappings, false);
         updateLanguages();
         notifyServerAdded(Collections.singleton(serverDefinition));
+        // A project can't replace the language server of a plugin, as its registration refuses one of the same id: the
+        // one which a project registered before the plugin was installed goes now, and the language server of the
+        // plugin comes in that project (#2588)
+        for (var project : ProjectManager.getInstance().getOpenProjects()) {
+            var projectServers = ProjectLanguageServers.getInstanceIfCreated(project);
+            if (projectServers != null) {
+                projectServers.unregisterReplacing(serverDefinition);
+            }
+        }
     }
 
     private void handleServerExtensionRemoved(@NotNull ServerExtensionPointBean ext) {
@@ -1053,9 +1228,13 @@ public class LanguageServersRegistry implements Disposable {
 
     public LanguageServerDefinitionListener.@Nullable LanguageServerChangedEvent updateServerDefinition(@NotNull UpdateServerDefinitionRequest request,
                                                                                                         boolean notify) {
+        if (request.serverDefinition() instanceof ProjectUserDefinedLanguageServerDefinition projectServer) {
+            // The language server of a project, whose folder is written, and whose project is told
+            return ProjectLanguageServers.getInstance(projectServer.getProject()).update(projectServer, request, notify).event();
+        }
         String languageServerId = request.serverDefinition().getId();
         var serverDefinition = request.serverDefinition();
-        UserDefinedLanguageServerSettings.UserDefinedLanguageServerItemSettings settings = UserDefinedLanguageServerSettings.getInstance().getUserDefinedLanguageServerSettings(languageServerId);
+        UserDefinedLanguageServerItemSettings settings = UserDefinedLanguageServerSettings.getInstance().getUserDefinedLanguageServerSettings(languageServerId);
         // A request without the values of the inputs keeps them
         Map<String, String> inputValues = request.inputValues() != null ? request.inputValues() : settings.getInputValues();
 
@@ -1079,23 +1258,10 @@ public class LanguageServersRegistry implements Disposable {
 
         }
 
-        boolean nameChanged = !Objects.equals(settings.getServerName(), request.name());
-        // A language server reached another way, or whose command takes other values for its inputs, is started
-        // again, as one with another command is
-        boolean commandChanged = !Objects.equals(settings.getCommandLine(), request.commandLine())
-                || !settings.getTransport().equals(request.transport())
-                || !settings.getInputValues().equals(inputValues);
-        boolean workingDirChanged = !Objects.equals(settings.getWorkingDir(), request.workingDir());
-        boolean userEnvironmentVariablesChanged = !Objects.equals(settings.getUserEnvironmentVariables(), request.userEnvironmentVariables());
-        boolean includeSystemEnvironmentVariablesChanged = settings.isIncludeSystemEnvironmentVariables() != request.includeSystemEnvironmentVariables();
-        boolean mappingsChanged = !Objects.deepEquals(settings.getMappings(), request.mappings());
-        if (mappingsChanged) {
+        var event = computeChangedEvent(settings, settings.getInputValues(), request, inputValues);
+        if (event != null && event.mappingsChanged) {
             updateLanguages();
         }
-
-        boolean clientConfigurationContentChanged = !Objects.equals(settings.getClientConfigurationContent(), request.clientConfigurationContent());
-        boolean installerConfigurationContentChanged = !Objects.equals(settings.getInstallerConfigurationContent(), request.installerConfigurationContent());
-        boolean workspaceFolderStrategyConfigurationChanged = !Objects.equals(settings.getWorkspaceFolderStrategyConfiguration(), request.workspaceFolderStrategyConfiguration());
 
         settings.setServerName(request.name());
         settings.setServerUrl(request.url());
@@ -1112,12 +1278,49 @@ public class LanguageServersRegistry implements Disposable {
         // The strategy reads its configuration from the settings
         serverDefinition.resetWorkspaceFolderStrategy();
 
+        if (event != null && notify) {
+            // Notifications
+            handleChangeEvent(event);
+        }
+        return event;
+    }
+
+    /**
+     * Returns the change of a user-defined language server from the given settings to those of the given request, which
+     * tells which of its language servers start again: the same for a change of the settings of the IDE and for a change
+     * of the folder of a language server of a project (#2588).
+     *
+     * @param before            the settings of the language server before the change.
+     * @param inputValuesBefore the values of the inputs of its command before the change.
+     * @param request           the settings of the language server after the change.
+     * @param inputValues       the values of the inputs of its command after the change.
+     * @return the change, or null if nothing changed.
+     */
+    @ApiStatus.Internal
+    public static LanguageServerDefinitionListener.@Nullable LanguageServerChangedEvent computeChangedEvent(
+            @NotNull UserDefinedLanguageServerItemSettings before,
+            @NotNull Map<String, String> inputValuesBefore,
+            @NotNull UpdateServerDefinitionRequest request,
+            @NotNull Map<String, String> inputValues) {
+        boolean nameChanged = !Objects.equals(before.getServerName(), request.name());
+        // A language server reached another way, or whose command takes other values for its inputs, is started
+        // again, as one with another command is
+        boolean commandChanged = !Objects.equals(before.getCommandLine(), request.commandLine())
+                || !before.getTransport().equals(request.transport())
+                || !inputValuesBefore.equals(inputValues);
+        boolean workingDirChanged = !Objects.equals(before.getWorkingDir(), request.workingDir());
+        boolean userEnvironmentVariablesChanged = !Objects.equals(before.getUserEnvironmentVariables(), request.userEnvironmentVariables());
+        boolean includeSystemEnvironmentVariablesChanged = before.isIncludeSystemEnvironmentVariables() != request.includeSystemEnvironmentVariables();
+        boolean mappingsChanged = !Objects.deepEquals(before.getMappings(), request.mappings());
+        boolean clientConfigurationContentChanged = !Objects.equals(before.getClientConfigurationContent(), request.clientConfigurationContent());
+        boolean installerConfigurationContentChanged = !Objects.equals(before.getInstallerConfigurationContent(), request.installerConfigurationContent());
+        boolean workspaceFolderStrategyConfigurationChanged = !Objects.equals(before.getWorkspaceFolderStrategyConfiguration(), request.workspaceFolderStrategyConfiguration());
+
         if (nameChanged || commandChanged || workingDirChanged || userEnvironmentVariablesChanged ||
                 includeSystemEnvironmentVariablesChanged ||
                 mappingsChanged || clientConfigurationContentChanged || installerConfigurationContentChanged ||
                 workspaceFolderStrategyConfigurationChanged) {
-            // Notifications
-            LanguageServerDefinitionListener.LanguageServerChangedEvent event = new LanguageServerDefinitionListener.LanguageServerChangedEvent(
+            return new LanguageServerDefinitionListener.LanguageServerChangedEvent(
                     LanguageServerDefinitionListener.LanguageServerDefinitionEvent.UpdatedBy.USER,
                     request.project(),
                     request.serverDefinition(),
@@ -1130,15 +1333,27 @@ public class LanguageServersRegistry implements Disposable {
                     clientConfigurationContentChanged,
                     installerConfigurationContentChanged,
                     workspaceFolderStrategyConfigurationChanged);
-            if (notify) {
-                handleChangeEvent(event);
-            }
-            return event;
         }
         return null;
     }
 
+    /**
+     * Tells the listeners of the given change of a language server. The change of a language server of a project tells
+     * the listeners of that project only, as {@link ProjectLanguageServers} does (#2588), and only once: a change which
+     * is told to each open project, as by an installer, is told to its own.
+     *
+     * @param event the change.
+     */
     public void handleChangeEvent(@NotNull LanguageServerDefinitionListener.LanguageServerChangedEvent event) {
+        if (event.serverDefinition instanceof ProjectUserDefinedLanguageServerDefinition projectServer) {
+            var projectServers = event.getProject() == projectServer.getProject()
+                    ? ProjectLanguageServers.getInstanceIfCreated(projectServer.getProject())
+                    : null;
+            if (projectServers != null) {
+                projectServers.fireChanged(event);
+            }
+            return;
+        }
         for (LanguageServerDefinitionListener listener : this.listeners) {
             try {
                 listener.handleChanged(event);
@@ -1148,6 +1363,12 @@ public class LanguageServersRegistry implements Disposable {
         }
     }
 
+    /**
+     * Adds a listener of the language servers of the IDE and of the plugins. It hears of none which a project shares
+     * (#2588): {@link ProjectLanguageServers} of the project tells its own listeners of those.
+     *
+     * @param listener the listener.
+     */
     public void addLanguageServerDefinitionListener(LanguageServerDefinitionListener listener) {
         this.listeners.add(listener);
     }
@@ -1193,7 +1414,7 @@ public class LanguageServersRegistry implements Disposable {
                                     @Nullable VirtualFile file,
                                     @Nullable PsiFile psiFile,
                                     @NotNull Project project) {
-        if (fileAssociations
+        if (getFileAssociations(project)
                 .stream()
                 .anyMatch(mapping -> mapping.match(language, fileType, filename))) {
             @Nullable VirtualFile f = file != null ? file : psiFile.getVirtualFile();
@@ -1215,7 +1436,8 @@ public class LanguageServersRegistry implements Disposable {
     }
 
     /**
-     * Returns true if the virtual file and optional language are supported by a language server and false otherwise.
+     * Returns true if the virtual file and optional language are supported by a language server and false otherwise:
+     * one of the IDE, of a plugin, or of any open project, as the file's project isn't known (#2588).
      * This signature should be used only when it is not yet possible yet to check the PSI file because it is in the
      * process of being created via a file view provider factory. If a PSI file is available, one of the other
      * signatures of {@link #isFileSupported} should be used instead.
@@ -1232,8 +1454,8 @@ public class LanguageServersRegistry implements Disposable {
 
         FileType fileType = virtualFile.getFileType();
         String fileName = virtualFile.getName();
-        if (fileAssociations
-                .stream()
+        // Of all open projects, as the factory of the view provider doesn't know the project of the file (#2588)
+        if (Stream.concat(fileAssociations.stream(), fileAssociationsOfProjects.stream())
                 .anyMatch(mapping -> mapping.match(language, fileType, fileName))) {
             return virtualFile.isInLocalFileSystem() || !(virtualFile instanceof LightVirtualFile)
                     || virtualFile instanceof DocumentContentFile;

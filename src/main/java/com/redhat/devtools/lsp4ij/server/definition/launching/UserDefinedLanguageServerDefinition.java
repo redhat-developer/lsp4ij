@@ -36,6 +36,7 @@ import com.redhat.devtools.lsp4ij.settings.contributors.ServerConfigurationContr
 import com.redhat.devtools.lsp4ij.settings.contributors.ServerExperimentalContributor;
 import com.redhat.devtools.lsp4ij.settings.contributors.ServerInitializationOptionsContributor;
 import org.eclipse.lsp4j.WorkspaceFolder;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
@@ -172,7 +173,7 @@ public class UserDefinedLanguageServerDefinition extends LanguageServerDefinitio
     @Override
     public @NotNull StreamConnectionProvider createConnectionProvider(@NotNull Project project) {
         // The one language server of the project has the project's directory as root
-        return createConnectionProvider(project, project.getBasePath(), transport);
+        return createConnectionProvider(project, project.getBasePath(), getCommandLineAndTransport());
     }
 
     @Override
@@ -181,7 +182,19 @@ public class UserDefinedLanguageServerDefinition extends LanguageServerDefinitio
         var root = LSPIJUtils.findResourceFor(instanceRoot.getUri());
         String directory = root != null && root.isInLocalFileSystem() ? root.getPath() : null;
         // A root in an archive is no directory to run in or to name: the project's directory stands for it
-        return createConnectionProvider(project, directory != null ? directory : project.getBasePath(), transport);
+        return createConnectionProvider(project, directory != null ? directory : project.getBasePath(),
+                getCommandLineAndTransport());
+    }
+
+    /**
+     * Returns the command and the transport with which this language server starts, read once for its start, which
+     * takes both from the same moment: those of the settings, as they are.
+     *
+     * @return the command and the transport of this language server.
+     */
+    @ApiStatus.Internal
+    protected @NotNull CommandLineAndTransport getCommandLineAndTransport() {
+        return new CommandLineAndTransport(commandLine, transport);
     }
 
     /**
@@ -190,15 +203,17 @@ public class UserDefinedLanguageServerDefinition extends LanguageServerDefinitio
      * or direnv: the root of its instance, or the project's directory. A root which is no directory on disk gives none,
      * as before, so that the language server still starts.
      *
-     * @param project   the project.
-     * @param root      the root of the language server, as {@link #INSTANCE_ROOT_MACRO}, or null if it has none, as
-     *                  the default project.
-     * @param transport how LSP4IJ talks to the language server.
+     * @param project the project.
+     * @param root    the root of the language server, as {@link #INSTANCE_ROOT_MACRO}, or null if it has none, as the
+     *                default project.
+     * @param launch  the command of the language server, and how LSP4IJ talks to it, read together.
      * @return the connection provider.
      */
     private @NotNull StreamConnectionProvider createConnectionProvider(@NotNull Project project,
                                                                        @Nullable String root,
-                                                                       @NotNull UserDefinedTransport transport) {
+                                                                       @NotNull CommandLineAndTransport launch) {
+        String commandLine = launch.commandLine();
+        UserDefinedTransport transport = launch.transport();
         String resolvedWorkingDir = workingDir != null && !workingDir.isBlank()
                 ? resolve(workingDir, project, root)
                 : existingDirectory(root);
@@ -402,9 +417,9 @@ public class UserDefinedLanguageServerDefinition extends LanguageServerDefinitio
     public @NotNull ServerStarter getServerStarter() {
         return new ServerStarter(getId(), ServerStarter.Protocol.LSP, project -> {
             // Read once, so that the check and the connection have the same transport, also while the settings change it
-            var transport = this.transport;
-            return transport.startsLanguageServer()
-                    ? createConnectionProvider(project, project.getBasePath(), transport)
+            var launch = getCommandLineAndTransport();
+            return launch.transport().startsLanguageServer()
+                    ? createConnectionProvider(project, project.getBasePath(), launch)
                     : null;
         });
     }
@@ -609,5 +624,16 @@ public class UserDefinedLanguageServerDefinition extends LanguageServerDefinitio
     @Override
     public @Nullable LanguageServerSettingsContributor createLanguageServerSettingsContributor() {
         return new UserDefinedLanguageServerSettingsContributor(this);
+    }
+
+    /**
+     * The command and the transport of a language server, which an installer sets together, and which its start takes
+     * together.
+     *
+     * @param commandLine the command of the language server.
+     * @param transport   how LSP4IJ talks to the language server with that command.
+     */
+    @ApiStatus.Internal
+    public record CommandLineAndTransport(@Nullable String commandLine, @NotNull UserDefinedTransport transport) {
     }
 }

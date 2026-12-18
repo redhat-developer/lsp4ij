@@ -322,11 +322,13 @@ public class LanguageServerPanel implements Disposable {
         if (uiConfiguration.isShowCommandLine()) {
             // Standard input and output, or a socket, first: it decides which of the other fields are used
             createTransportFields(serverTab);
-            environmentVariables = new EnvironmentVariablesComponent();
-            environmentVariables.getComponent().getTextField().getDocument().addDocumentListener(createValidationDocumentListener());
-            environmentVariables.addChangeListener(e -> notifyValidationListeners());
-            serverTab.addComponent(environmentVariables);
-            startedServerFields.add(environmentVariables);
+            if (uiConfiguration.isShowEnvironmentVariables()) {
+                environmentVariables = new EnvironmentVariablesComponent();
+                environmentVariables.getComponent().getTextField().getDocument().addDocumentListener(createValidationDocumentListener());
+                environmentVariables.addChangeListener(e -> notifyValidationListeners());
+                serverTab.addComponent(environmentVariables);
+                startedServerFields.add(environmentVariables);
+            }
             // Command line
             createCommandLineField(serverTab);
             // The inputs of the command

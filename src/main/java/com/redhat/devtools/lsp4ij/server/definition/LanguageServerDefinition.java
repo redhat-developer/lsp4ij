@@ -328,7 +328,7 @@ public abstract class LanguageServerDefinition implements LanguageServerFactory,
      */
     @ApiStatus.Internal
     public final boolean isDisabledInSettings(@NotNull Project project) {
-        return LanguageServerEnablement.getDisabledScope(id, project) != null;
+        return LanguageServerEnablement.getDisabledScope(this, project) != null;
     }
 
     /**

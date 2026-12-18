@@ -176,7 +176,7 @@ public class LanguageServerSuggestionEditorNotificationProvider implements Edito
         var dismissed = getDismissedTemplateIds();
         for (var template : LanguageServerTemplateManager.getInstance().getTemplates()) {
             String filePattern = template.getMatchedMapping(virtualFile, project);
-            if (filePattern != null && template.isPromotable() && !isServerExists(template.getId())
+            if (filePattern != null && template.isPromotable() && !isServerExists(template.getId(), project)
                     && !dismissed.contains(template.getId())) {
                 matchedTemplates.add(template);
                 patterns.add(filePattern);
@@ -191,11 +191,12 @@ public class LanguageServerSuggestionEditorNotificationProvider implements Edito
      * Returns true if a language server was created from the template of the given id. Its template isn't suggested
      * again, also for a file that it doesn't map, as when the user removed a mapping of the template from it.
      */
-    private boolean isServerExists(@Nullable String templateId) {
+    private boolean isServerExists(@Nullable String templateId, @NotNull Project project) {
         if (templateId == null) {
             return false;
         }
-        for(var serverDefinition : LanguageServersRegistry.getInstance().getServerDefinitions()) {
+        // Of the IDE, or of this project (#2588)
+        for(var serverDefinition : LanguageServersRegistry.getInstance().getServerDefinitions(project)) {
             if (serverDefinition instanceof UserDefinedLanguageServerDefinition userDefinedLanguageServerDefinition) {
                 if (templateId.equals(userDefinedLanguageServerDefinition.getTemplateId())) {
                     return true;

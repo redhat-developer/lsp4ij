@@ -58,8 +58,11 @@ public abstract class DisableServerAction extends TreeAction implements DumbAwar
     @Override
     public void update(@NotNull AnActionEvent e) {
         var target = findTarget(getTree(e), e);
-        e.getPresentation().setEnabled(target != null
-                && LanguageServerEnablement.isEnabled(target.definition().getId(), scope, target.project()));
+        // A language server which a project shares is switched off in its project only
+        boolean hasScope = target == null || LanguageServerEnablement.hasScope(target.definition(), scope);
+        e.getPresentation().setVisible(hasScope);
+        e.getPresentation().setEnabled(target != null && hasScope
+                && LanguageServerEnablement.isEnabled(target.definition(), scope, target.project()));
     }
 
     @Override

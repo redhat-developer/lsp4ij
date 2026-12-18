@@ -144,8 +144,9 @@ public class LSPSemanticTokensFeature extends AbstractLSPDocumentFeature impleme
      * @return whether the semantic tokens of the language server augment the syntax highlighting of its files, or null.
      */
     public @Nullable Boolean getAugmentsSyntaxTokens() {
+        // Those of the definition, of the IDE or of its project, rather than of its id, which both may have (#2588)
         var associations = LanguageServersRegistry.getInstance()
-                .findLanguageServerDefinitionFor(getClientFeatures().getServerDefinition().getId());
+                .getFileAssociations(getClientFeatures().getServerDefinition());
         return !associations.isEmpty() && associations.stream().allMatch(LSPSemanticTokensFeature::hasSyntaxHighlighting)
                 ? Boolean.TRUE : null;
     }

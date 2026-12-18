@@ -58,13 +58,15 @@ import com.redhat.devtools.lsp4ij.console.explorer.LanguageServerExplorer;
 import com.redhat.devtools.lsp4ij.console.explorer.LanguageServerProcessTreeNode;
 import com.redhat.devtools.lsp4ij.console.explorer.LanguageServerTreeNode;
 import com.redhat.devtools.lsp4ij.installation.ConsoleProvider;
+import com.redhat.devtools.lsp4ij.launching.UserDefinedLanguageServerStore;
+import com.redhat.devtools.lsp4ij.project.ProjectLanguageServers;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinitionListener;
-import com.redhat.devtools.lsp4ij.settings.GlobalLanguageServerSettings;
 import com.redhat.devtools.lsp4ij.settings.LanguageServerListConfigurable;
 import com.redhat.devtools.lsp4ij.settings.ProjectLanguageServerSettings;
 import com.redhat.devtools.lsp4ij.settings.ServerTrace;
 import com.redhat.devtools.lsp4ij.settings.LanguageServerView;
+import com.redhat.devtools.lsp4ij.settings.LanguageServerSettings;
 import com.redhat.devtools.lsp4ij.settings.LanguageServerSettingsListener;
 import com.redhat.devtools.lsp4ij.settings.LanguageServerEnablementListener;
 import org.eclipse.lsp4j.MessageParams;
@@ -642,7 +644,9 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
             if (isDisposed()) {
                 return;
             }
-            if (event.languageServerId().equals(serverDefinition.getId())) {
+            // Not while the detail saves itself: it has what it saves, and the events of a write of the folder of a
+            // language server which the project shares which failed would lose the edits, which it keeps (#2588)
+            if (event.languageServerId().equals(serverDefinition.getId()) && !languageServerView.isApplying()) {
                 loadDetailPanel(languageServerView);
             }
         };
@@ -890,6 +894,10 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
         private static final String NAME_TRACES_OFF = "tracesOff";
         private final Set<LanguageServerSettingsListener> settingsChangeListeners = new HashSet<LanguageServerSettingsListener>();
         private final Set<LanguageServerDefinitionListener> serverDefinitionListeners = new HashSet<>();
+        // The configurations of the language server of the detail, which the store of the language server keeps: those
+        // of the IDE, or those of a language server which the project shares (#2588), which the settings listeners
+        // listen to too
+        private @Nullable LanguageServerSettings storeConfigurations;
         private @Nullable MessageBusConnection enablementConnection;
         private JBTabbedPane tabbedPane;
         private LanguageServerView detailView;
@@ -991,12 +999,18 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
             // - 1. track changes of language server definition (command, mappings, etc) + associated settings (trace, error reporting kind)
             var serverDefinitionListener = createServerDefinitionListener(serverDefinition, languageServerView);
             LanguageServersRegistry.getInstance().addLanguageServerDefinitionListener(serverDefinitionListener);
+            // And of a language server which the project shares, which the registry doesn't tell (#2588)
+            ProjectLanguageServers.getInstance(project).addLanguageServerDefinitionListener(serverDefinitionListener);
             serverDefinitionListeners.add(serverDefinitionListener);
 
-            // - 2. track changes of associated settings (trace, error reporting kind)
+            // - 2. track changes of associated settings (trace, error reporting kind), and of the configurations, which
+            // the store of the language server keeps: those of the IDE, or those of a language server which the project
+            // shares (#2588), which a change of the language server of the IDE that it hides, of the same id, leaves
+            // as they are, and must not reload the detail, which would lose its edits
             LanguageServerSettingsListener settingsChangeListener = createSettingsChangeListener(serverDefinition, languageServerView);
             ProjectLanguageServerSettings.getInstance(getProject()).addSettingsListener(settingsChangeListener);
-            GlobalLanguageServerSettings.getInstance().addSettingsListener(settingsChangeListener);
+            storeConfigurations = UserDefinedLanguageServerStore.of(serverDefinition).getConfigurations();
+            storeConfigurations.addSettingsListener(settingsChangeListener);
             settingsChangeListeners.add(settingsChangeListener);
 
             // - 3. track whether the user switched it off or on, which shows in two check boxes only: Disable from the
@@ -1153,16 +1167,22 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
                         projectSettings.removeSettingsListener(settingsChangeListener);
                     }
                 }
-                var globalSettings = GlobalLanguageServerSettings.getInstance();
-                if (globalSettings != null) {
-                    globalSettings.removeSettingsListener(settingsChangeListener);
+                if (storeConfigurations != null) {
+                    storeConfigurations.removeSettingsListener(settingsChangeListener);
                 }
             }
             settingsChangeListeners.clear();
+            storeConfigurations = null;
             var registry = LanguageServersRegistry.getInstance();
             if (registry != null) {
                 for (var serverDefinitionListener : serverDefinitionListeners) {
                     registry.removeLanguageServerDefinitionListener(serverDefinitionListener);
+                }
+            }
+            var projectServers = ProjectLanguageServers.getInstanceIfCreated(project);
+            if (projectServers != null) {
+                for (var serverDefinitionListener : serverDefinitionListeners) {
+                    projectServers.removeLanguageServerDefinitionListener(serverDefinitionListener);
                 }
             }
             serverDefinitionListeners.clear();

@@ -34,6 +34,7 @@ import com.redhat.devtools.lsp4ij.console.LSPConsoleToolWindowPanel;
 import com.redhat.devtools.lsp4ij.console.explorer.actions.*;
 import com.redhat.devtools.lsp4ij.internal.IntelliJPlatformUtils;
 import com.redhat.devtools.lsp4ij.lifecycle.LanguageServerLifecycleManager;
+import com.redhat.devtools.lsp4ij.project.ProjectLanguageServers;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinitionListener;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
@@ -78,8 +79,10 @@ public class LanguageServerExplorer extends SimpleToolWindowPanel implements Dis
             DefaultTreeModel treeModel = (DefaultTreeModel) tree.getModel();
             DefaultMutableTreeNode root = (DefaultMutableTreeNode) treeModel.getRoot();
             LanguageServerTreeNode added = null;
+            var projectServers = ProjectLanguageServers.getSnapshot(getProject());
             for (var serverDefinition : event.serverDefinitions) {
-                if (findNodeForServer(serverDefinition) == null) {
+                // Not a language server of the IDE which one of this project replaces (#2588)
+                if (findNodeForServer(serverDefinition) == null && !projectServers.isShadowed(serverDefinition)) {
                     added = new LanguageServerTreeNode(serverDefinition, getProject());
                     root.add(added);
                 }
@@ -174,6 +177,8 @@ public class LanguageServerExplorer extends SimpleToolWindowPanel implements Dis
         LanguageServerLifecycleManager.getInstance(panel.getProject())
                 .addLanguageServerLifecycleListener(listener);
         LanguageServersRegistry.getInstance().addLanguageServerDefinitionListener(definitionListener);
+        // And of the language servers which the project shares, which the registry doesn't tell (#2588)
+        ProjectLanguageServers.getInstance(panel.getProject()).addLanguageServerDefinitionListener(definitionListener);
         // A language server switched off or on in its settings shows so, also when it has no instance to refresh it
         ApplicationManager.getApplication().getMessageBus().connect(this)
                 .subscribe(LanguageServerEnablementListener.TOPIC, (languageServerId, project, enabled) -> {
@@ -395,6 +400,10 @@ public class LanguageServerExplorer extends SimpleToolWindowPanel implements Dis
         LanguageServerLifecycleManager.getInstance(panel.getProject())
                 .removeLanguageServerLifecycleListener(listener);
         LanguageServersRegistry.getInstance().removeLanguageServerDefinitionListener(definitionListener);
+        var projectServers = ProjectLanguageServers.getInstanceIfCreated(panel.getProject());
+        if (projectServers != null) {
+            projectServers.removeLanguageServerDefinitionListener(definitionListener);
+        }
     }
 
     public boolean isDisposed() {
@@ -472,7 +481,7 @@ public class LanguageServerExplorer extends SimpleToolWindowPanel implements Dis
         ReadAction.nonBlocking(() -> {
             // Load all language server definitions (may need read access)
             return LanguageServersRegistry.getInstance()
-                    .getServerDefinitions()
+                    .getServerDefinitions(getProject())
                     .stream()
                     .sorted(java.util.Comparator.comparing(LanguageServerDefinition::getDisplayName))
                     .map(serverDefinition -> new LanguageServerTreeNode(serverDefinition, getProject()))
