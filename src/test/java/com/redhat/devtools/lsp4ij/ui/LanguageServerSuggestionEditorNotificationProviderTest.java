@@ -150,7 +150,8 @@ public class LanguageServerSuggestionEditorNotificationProviderTest extends Base
      * which JSON stands in for here, and the IDE synchronizes its cells.
      */
     public void testTheBannerOfANotebookWhichTheIdeOpensAsANotebookSuggestsBasedpyright() {
-        NotebookSupport.setCellsProviderForTests((project, document) -> null);
+        // The IDE reads the cells of the notebook, which has none
+        NotebookSupport.setCellsProviderForTests((project, document) -> List.of());
         VirtualFile notebook = notebookOfTheIde();
 
         var suggestion = new LanguageServerSuggestionEditorNotificationProvider().suggest(getProject(), notebook);
@@ -171,6 +172,16 @@ public class LanguageServerSuggestionEditorNotificationProviderTest extends Base
                 LanguageServerSuggestionEditorNotificationProvider.getTitle("*.ipynb", true));
         assertEquals("*.py files are supported by language servers (LSP4IJ)",
                 LanguageServerSuggestionEditorNotificationProvider.getTitle("*.py", false));
+    }
+
+    /**
+     * A notebook whose cells the IDE can't read, although it has notebook support, as when no plugin reads the cells of
+     * its file, gets no banner: a language server created for it would get the JSON of the notebook as a text document.
+     */
+    public void testNoTemplateIsSuggestedForANotebookWhoseCellsTheIdeCantRead() {
+        NotebookSupport.setCellsProviderForTests((project, document) -> null);
+
+        assertNull(new LanguageServerSuggestionEditorNotificationProvider().suggest(getProject(), notebookOfTheIde()));
     }
 
     /**

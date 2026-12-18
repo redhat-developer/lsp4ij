@@ -14,8 +14,10 @@ import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.diagnostic.ControlFlowException;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.editor.Document;
+import com.intellij.openapi.fileEditor.FileDocumentManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vfs.VirtualFile;
+import com.redhat.devtools.lsp4ij.LSPIJUtils;
 import com.redhat.devtools.lsp4ij.features.files.PathPatternMatcher;
 import org.eclipse.lsp4j.NotebookDocumentFilter;
 import org.eclipse.lsp4j.NotebookSelector;
@@ -111,6 +113,24 @@ public final class NotebookSupport {
             }
             return null;
         }
+    }
+
+    /**
+     * Returns true if the IDE reads the given Jupyter notebook as cells, which LSP4IJ synchronizes with a language server,
+     * and false if a language server would get it as a text document: when the IDE has no notebook support, opens the
+     * notebook as text, or has no plugin which reads the cells of the notebook's file. The caller has read access.
+     *
+     * @param project the project.
+     * @param file    the notebook.
+     * @return true if the IDE reads the cells of the notebook.
+     */
+    public static boolean canReadCells(@NotNull Project project, @NotNull VirtualFile file) {
+        var provider = getCellsProvider();
+        if (provider == null || !isNotebookFile(file)) {
+            return false;
+        }
+        Document document = FileDocumentManager.getInstance().getDocument(file);
+        return document != null && getCells(provider, project, document, LSPIJUtils.toUriAsString(file)) != null;
     }
 
     private static synchronized void turnOff(@NotNull Throwable error) {
