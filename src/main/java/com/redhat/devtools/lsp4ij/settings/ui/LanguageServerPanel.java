@@ -10,8 +10,6 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.settings.ui;
 
-import com.google.gson.JsonParseException;
-import com.google.gson.JsonParser;
 import com.intellij.execution.configuration.EnvironmentVariablesComponent;
 import com.intellij.execution.configuration.EnvironmentVariablesData;
 import com.intellij.ide.BrowserUtil;
@@ -49,6 +47,7 @@ import com.redhat.devtools.lsp4ij.features.workspaceFolder.WorkspaceFolderStrate
 import com.redhat.devtools.lsp4ij.installation.CommandLineUpdater;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
+import com.redhat.devtools.lsp4ij.project.LanguageServerFolderReader;
 import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
 import com.redhat.devtools.lsp4ij.server.definition.launching.TransportSupport;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedInput;
@@ -73,7 +72,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -1044,7 +1042,10 @@ public class LanguageServerPanel implements Disposable {
      * Returns an error for each JSON field whose content is not valid JSON, in tab order.
      *
      * <p>The content is parsed with the lenient Gson parser which reads it when the language server uses it,
-     * so what that parser accepts (comments for instance) stays valid, and so does an empty field.</p>
+     * so what that parser accepts (comments before or in the value for instance) stays valid, and so does an empty
+     * field. Nothing may follow the value, not even a comment, which that parser refuses there, but after a
+     * {@code null}, which it doesn't check: comments may follow a null, and nothing else, as the conflict markers of a
+     * merge, which the folder of a language server which a project shares would be refused for.</p>
      *
      * @return an error for each JSON field whose content is not valid JSON.
      */
@@ -1273,18 +1274,12 @@ public class LanguageServerPanel implements Disposable {
     }
 
     /**
-     * Returns why the content is not valid JSON, or null if it is.
+     * Returns why the content is not valid JSON, or null if it is: as the folder of a language server which a project
+     * shares checks its files (#2588), so that a field accepts what the folder can keep, and nothing which it would be
+     * refused for once exported to it, as a {@code null} with conflict markers after it, which Gson's parser accepts.
      */
     private static @Nullable String jsonError(@NotNull String content) {
-        try {
-            JsonParser.parseString(content);
-            return null;
-        } catch (JsonParseException e) {
-            // The reader error, wrapped by Gson, tells where the content breaks; newer Gson
-            // versions add a troubleshooting link on a second line
-            Throwable cause = e.getCause() != null ? e.getCause() : e;
-            return Objects.toString(cause.getMessage(), "").lines().findFirst().orElse("");
-        }
+        return LanguageServerFolderReader.jsonError(content);
     }
 
     public JBCheckBox getDebugSuspendCheckBox() {

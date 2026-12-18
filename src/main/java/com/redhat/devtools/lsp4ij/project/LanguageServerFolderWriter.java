@@ -222,10 +222,7 @@ public final class LanguageServerFolderWriter {
      */
     public @NotNull LanguageServerFolderContent write(@NotNull ProjectLanguageServerModel model,
                                                       @NotNull LanguageServerFolderContent existing) throws IOException {
-        if (!LanguageServerFolderReader.isServerId(model.id())) {
-            // The reader would take it as the id of a template, and give the language server another id
-            throw new IllegalArgumentException("The id of a language server in a folder must be a UUID, not \"" + model.id() + "\"");
-        }
+        requireServerId(model.id());
         Map<String, String> files = new LinkedHashMap<>();
         JsonObject template = jsonObject(existing, TEMPLATE_FILE_NAME);
         putJson(files, existing, TEMPLATE_FILE_NAME,
@@ -259,6 +256,99 @@ public final class LanguageServerFolderWriter {
         putText(files, existing, prefix + CLIENT_SETTINGS_FILE_NAME, base.getClientConfiguration(), false);
         putText(files, existing, prefix + INSTALLER_FILE_NAME, base.getInstallerConfiguration(), false);
         return new LanguageServerFolderContent(files);
+    }
+
+    /**
+     * Returns the given files of the folder of the given language server with its id and its template id in
+     * {@code template.json}, and no other change ({@link #putIdentity}): the other files stay as they are, also those
+     * which {@link #write} would change, as the files of a base without {@code base/template.json}, which the reader
+     * reads as no base, and which {@link #write} deletes. A copy of the folder of another language server, which loaded
+     * with the id of its name (G7 of #2588), takes that id so, with nothing else changed.
+     *
+     * @param model    the language server.
+     * @param existing the files of the folder now.
+     * @return the files of the folder, which {@link LanguageServerFolderContent#writeTo} writes.
+     * @throws IOException              if {@code template.json} isn't a JSON object, which merging would lose.
+     * @throws IllegalArgumentException if the id of the language server isn't a UUID.
+     */
+    public @NotNull LanguageServerFolderContent writeId(@NotNull ProjectLanguageServerModel model,
+                                                        @NotNull LanguageServerFolderContent existing) throws IOException {
+        requireServerId(model.id());
+        Map<String, String> files = new LinkedHashMap<>(existing.files());
+        putIdentity(files, existing, model.id(), model.templateId());
+        return new LanguageServerFolderContent(files);
+    }
+
+    /**
+     * Puts the text of {@code template.json} of the given files with the given id and template id, which only the
+     * values of its members {@code id} and {@code templateId} change, in the text as it is: its comments, which a
+     * folder may have, its formatting and its other members stay as they are, so that a diff shows the id only. A
+     * member which the file hasn't is added after its opening brace, but a template id of null, which the reader gives
+     * a server whose file has no {@code templateId} which is a string, adds none, and leaves the file's as it is. A text
+     * which can't be changed so, as one with a name without quotes, which Gson reads leniently, is written whole with
+     * the same changes, which drops its comments, and so is one which wouldn't read back with the given id and template
+     * id, and its other values as they are.
+     *
+     * @throws IOException if {@code template.json} isn't a JSON object, which merging would lose.
+     */
+    void putIdentity(@NotNull Map<String, String> files,
+                     @NotNull LanguageServerFolderContent existing,
+                     @NotNull String id,
+                     @Nullable String templateId) throws IOException {
+        String current = existing.get(TEMPLATE_FILE_NAME);
+        Map<String, String> values = new LinkedHashMap<>();
+        values.put(ID_JSON_PROPERTY, id);
+        if (templateId != null) {
+            values.put(TEMPLATE_ID_JSON_PROPERTY, templateId);
+        }
+        String edited = current != null ? JsonTopLevelMembers.withStrings(current, values) : null;
+        if (edited != null && readsBackWith(edited, current, id, templateId)) {
+            files.put(TEMPLATE_FILE_NAME, edited);
+            return;
+        }
+        // The id and the template id only, as the edit of the text would change them
+        JsonObject template = Objects.requireNonNullElseGet(jsonObject(existing, TEMPLATE_FILE_NAME), JsonObject::new);
+        putJson(files, existing, TEMPLATE_FILE_NAME, withIdentity(template, id,
+                templateId != null ? new JsonPrimitive(templateId) : template.get(TEMPLATE_ID_JSON_PROPERTY)));
+    }
+
+    /**
+     * Returns true if the given text of {@code template.json}, which an edit of the given one gave, reads back with the
+     * given id and template id, a template id of null with the one of the given text, and with the other values of the
+     * given one.
+     */
+    private static boolean readsBackWith(@NotNull String edited,
+                                         @NotNull String current,
+                                         @NotNull String id,
+                                         @Nullable String templateId) {
+        JsonElement editedJson = JsonFileTexts.parse(edited);
+        JsonElement currentJson = JsonFileTexts.parse(current);
+        if (editedJson == null || !editedJson.isJsonObject() || currentJson == null || !currentJson.isJsonObject()) {
+            return false;
+        }
+        JsonObject editedTemplate = editedJson.getAsJsonObject().deepCopy();
+        JsonObject currentTemplate = currentJson.getAsJsonObject().deepCopy();
+        if (!id.equals(JSONUtils.getString(editedTemplate, ID_JSON_PROPERTY))
+                || templateId != null && !templateId.equals(JSONUtils.getString(editedTemplate, TEMPLATE_ID_JSON_PROPERTY))) {
+            return false;
+        }
+        for (var template : List.of(editedTemplate, currentTemplate)) {
+            template.remove(ID_JSON_PROPERTY);
+            if (templateId != null) {
+                template.remove(TEMPLATE_ID_JSON_PROPERTY);
+            }
+        }
+        return JsonFileTexts.sameJson(editedTemplate, currentTemplate);
+    }
+
+    /**
+     * Refuses an id of a server which isn't a UUID, which the reader would take as the id of a template, and give the
+     * server another id.
+     */
+    private static void requireServerId(@NotNull String id) {
+        if (!LanguageServerFolderReader.isServerId(id)) {
+            throw new IllegalArgumentException("The id of a language server in a folder must be a UUID, not \"" + id + "\"");
+        }
     }
 
     /**
@@ -333,7 +423,10 @@ public final class LanguageServerFolderWriter {
         if (template == null || identityChanged(id, templateId, template) || !JsonFileTexts.sameJson(merged, template)) {
             // The id which the reader makes from the name of a folder without one is the same on every machine: it is
             // written only with another change, so that loading and saving a folder written by hand changes nothing
-            merged = withIdentity(merged, id, templateId);
+            JsonElement current = merged.get(TEMPLATE_ID_JSON_PROPERTY);
+            merged = withIdentity(merged, id, templateId != null
+                    ? new JsonPrimitive(templateId)
+                    : current != null && isDefault(current) ? current : null);
         }
         return merged;
     }
@@ -354,13 +447,10 @@ public final class LanguageServerFolderWriter {
     }
 
     /**
-     * Returns the given {@code template.json} with the given id and template id: an id first in a file without one, and
-     * a template id after the name.
+     * Returns the given {@code template.json} with the given id and template id, null for none: an id first in a file
+     * without one, and a template id after the name.
      */
-    private static @NotNull JsonObject withIdentity(@NotNull JsonObject json, @NotNull String id, @Nullable String serverTemplateId) {
-        JsonElement templateId = serverTemplateId != null
-                ? new JsonPrimitive(serverTemplateId)
-                : json.has(TEMPLATE_ID_JSON_PROPERTY) && isDefault(json.get(TEMPLATE_ID_JSON_PROPERTY)) ? json.get(TEMPLATE_ID_JSON_PROPERTY) : null;
+    private static @NotNull JsonObject withIdentity(@NotNull JsonObject json, @NotNull String id, @Nullable JsonElement templateId) {
         JsonObject identified = new JsonObject();
         if (!json.has(ID_JSON_PROPERTY)) {
             identified.addProperty(ID_JSON_PROPERTY, id);

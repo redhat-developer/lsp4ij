@@ -624,6 +624,9 @@
         <!-- Tells once per IDE start which user-defined servers have a template that a later LSP4IJ improved (#2589) -->
         <postStartupActivity
                 implementation="com.redhat.devtools.lsp4ij.templates.TemplateUpdateActivity"/>
+        <!-- Loads the language servers and debug adapters that a trusted project shares in .lsp4ij/ (#2588) -->
+        <postStartupActivity
+                implementation="com.redhat.devtools.lsp4ij.project.ProjectServersStartupActivity"/>
         <!-- Marks the files whose document changes, for the check of a workspace edit's targets; also a VFS listener below -->
         <editorFactoryDocumentListener
                 implementation="com.redhat.devtools.lsp4ij.WorkspaceEditSnapshot$TextChanges"/>
@@ -1137,6 +1140,12 @@
         <notificationGroup
                 id="LSP4IJ general notifications"
                 displayType="BALLOON"/>
+
+        <!-- Sticky: its action is the only one which loads the servers of a project which wasn't trusted as it opened,
+             before it opens again, as the one which tries again a load which failed once the user trusted it -->
+        <notificationGroup
+                id="LSP4IJ servers of untrusted projects"
+                displayType="STICKY_BALLOON"/>
     </extensions>
 
     <!-- Actions to execute LSP features Find Implementation, etc -->

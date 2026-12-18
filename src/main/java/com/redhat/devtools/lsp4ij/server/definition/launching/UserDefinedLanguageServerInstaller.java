@@ -276,22 +276,23 @@ public class UserDefinedLanguageServerInstaller extends DeclarativeLanguageServe
 
     /**
      * Returns true if the installer of the current user-defined language server has run, as the values which its store
-     * keeps on this machine say, and false otherwise.
+     * keeps on this machine for it say, and false otherwise.
      */
     private boolean isInstallAlreadyDone() {
         var serverDefinition = getUserDefinedLanguageServerDefinition();
-        return serverDefinition != null && UserDefinedLanguageServerStore.of(serverDefinition).localValues()
+        return serverDefinition != null && UserDefinedLanguageServerStore.of(serverDefinition)
+                .localValuesOf(serverDefinition)
                 .isInstallAlreadyDone(serverDefinition.getId());
     }
 
     /**
      * Sets whether the installer of the current user-defined language server has run, in the values which its store
-     * keeps on this machine.
+     * keeps on this machine for it: not for another one of its id, which replaced it while it ran (#2588).
      */
     private void setInstallAlreadyDone(boolean installAlreadyDone) {
         var serverDefinition = getUserDefinedLanguageServerDefinition();
         if (serverDefinition != null) {
-            UserDefinedLanguageServerStore.of(serverDefinition).localValues()
+            UserDefinedLanguageServerStore.of(serverDefinition).localValuesOf(serverDefinition)
                     .setInstallAlreadyDone(serverDefinition.getId(), installAlreadyDone);
         }
     }

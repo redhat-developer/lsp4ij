@@ -481,6 +481,26 @@ public class ProjectLanguageServerFolderWriteTest extends ProjectLanguageServers
         projectServers.remove(projectServer);
     }
 
+    public void testAnUpdateOfALanguageServerUnregisteredBeforeItWritesNothing() {
+        var servers = ProjectLanguageServers.getInstance(getProject());
+        String serverId = UUID.randomUUID().toString();
+        var projectServer = registerProjectServer(newProjectServer(getProject(), model(serverId, PATTERN),
+                folder(getProject(), "unregistered"), newMockServer()));
+        // As when its folder was removed while its settings were open (#2588)
+        servers.unregister(projectServer);
+        projectServers.remove(projectServer);
+
+        var result = servers.update(projectServer, new UpdateServerDefinitionRequest(getProject(), projectServer,
+                "Renamed", null, "project-server --renamed", null, Map.of(), true, mappings(PATTERN), "{}", null, null,
+                UserDefinedTransport.STDIO, Map.of()), true);
+
+        assertEquals(WriteResult.UNREGISTERED, result.write());
+        assertNull(result.event());
+        assertEquals(WriteResult.UNREGISTERED, servers.write(projectServer, projectServer.getModel()));
+        assertFalse("the folder, which is no longer its own, must not be written", Files.exists(projectServer.getFolder()));
+        assertEquals("Project server", projectServer.getDisplayName());
+    }
+
     public void testAFailedUpdateOfALanguageServerReplacedDuringItsWriteKeepsTheConfigurationsOfTheOtherOne() {
         var servers = ProjectLanguageServers.getInstance(getProject());
         String serverId = UUID.randomUUID().toString();

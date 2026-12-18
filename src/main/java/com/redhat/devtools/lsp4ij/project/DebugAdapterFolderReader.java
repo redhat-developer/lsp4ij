@@ -17,6 +17,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.redhat.devtools.lsp4ij.JSONUtils;
+import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.dap.DebugMode;
 import com.redhat.devtools.lsp4ij.dap.LaunchConfiguration;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
@@ -27,6 +28,7 @@ import com.redhat.devtools.lsp4ij.templates.JsonFileTexts;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import com.redhat.devtools.lsp4ij.templates.ServerTemplate;
 import org.jetbrains.annotations.ApiStatus;
+import org.jetbrains.annotations.Nls;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
@@ -36,6 +38,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 import static com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplate.LAUNCH_PROPERTY;
@@ -111,23 +114,70 @@ public final class DebugAdapterFolderReader {
      * @return the debug adapter of the folder.
      * @throws LanguageServerFolderReader.NewerLsp4ijNeededException if the folder needs a later LSP4IJ, which would
      *                                                                misread it.
+     * @throws LanguageServerFolderReader.InvalidJsonFileException    if a file of the folder isn't JSON, as one with
+     *                                                                conflict markers, or a debug configuration isn't a
+     *                                                                JSON object.
      * @throws IOException                                            if a file can't be read, or template.json is
-     *                                                                missing or invalid, or a debug configuration
-     *                                                                isn't a JSON object.
+     *                                                                missing or invalid.
      */
     public @NotNull ProjectDebugAdapterModel read(@NotNull VirtualFile folder) throws IOException {
-        var content = DebugAdapterFolderContent.read(folder);
+        return read(folder, DebugAdapterFolderContent.read(folder));
+    }
+
+    /**
+     * Reads the debug adapter of the given folder from the given files of the folder, which {@link FolderRevision#of}
+     * makes the revision of, so that the model and its revision are those of one reading of the folder.
+     *
+     * @param folder  the folder, with a {@code template.json}.
+     * @param content the files of the folder, as {@link DebugAdapterFolderContent#read} reads them.
+     * @return the debug adapter of the folder.
+     * @throws LanguageServerFolderReader.NewerLsp4ijNeededException if the folder needs a later LSP4IJ, which would
+     *                                                                misread it.
+     * @throws LanguageServerFolderReader.InvalidJsonFileException    if a file of the folder isn't JSON, as one with
+     *                                                                conflict markers, or a debug configuration isn't a
+     *                                                                JSON object.
+     * @throws IOException                                            if template.json is missing or invalid.
+     */
+    public @NotNull ProjectDebugAdapterModel read(@NotNull VirtualFile folder,
+                                                  @NotNull DebugAdapterFolderContent content) throws IOException {
+        return read(folder, content, problem -> {
+        });
+    }
+
+    /**
+     * Reads the debug adapter of the given folder from the given files of the folder, as
+     * {@link #read(VirtualFile, DebugAdapterFolderContent)} does, and gives the given consumer each value of its
+     * {@code template.json} which LSP4IJ reads otherwise than it is written, as a socket mode which it doesn't know, or a
+     * default debug configuration which the folder hasn't: the debug adapter loads all the same, and the user is told.
+     *
+     * @param folder   the folder, with a {@code template.json}.
+     * @param content  the files of the folder, as {@link DebugAdapterFolderContent#read} reads them.
+     * @param problems takes each such value, as a text in HTML.
+     * @return the debug adapter of the folder.
+     * @throws LanguageServerFolderReader.NewerLsp4ijNeededException if the folder needs a later LSP4IJ, which would
+     *                                                                misread it.
+     * @throws LanguageServerFolderReader.InvalidJsonFileException    if a file of the folder isn't JSON, as one with
+     *                                                                conflict markers, or a debug configuration isn't a
+     *                                                                JSON object.
+     * @throws IOException                                            if template.json is missing or invalid.
+     */
+    public @NotNull ProjectDebugAdapterModel read(@NotNull VirtualFile folder,
+                                                  @NotNull DebugAdapterFolderContent content,
+                                                  @NotNull Consumer<@Nls String> problems) throws IOException {
         JsonElement parsed = JsonFileTexts.parse(content.get(TEMPLATE_FILE_NAME));
         JsonObject json = parsed != null && parsed.isJsonObject() ? parsed.getAsJsonObject() : new JsonObject();
         // Before the template is parsed: a later format may fail to parse, and the user should be told to update
         LanguageServerFolderReader.checkMinLsp4ijVersion(json, content.get(INSTALLER_FILE_NAME), "debug adapter",
                 folder.getName());
+        LanguageServerFolderReader.checkJson(content.files());
+        checkConfigurations(content);
 
         var manager = DAPTemplateManager.getInstance();
         DAPTemplate template = manager.createDapTemplate(folder.getName(), content.filesOf(""));
         if (!template.getProblems().isEmpty()) {
             // As a socket mode which this LSP4IJ doesn't know, which it then reads as the standard input and output
             LOGGER.warn("{} of {}: {}", TEMPLATE_FILE_NAME, folder.getPath(), String.join(" ", template.getProblems()));
+            template.getProblems().forEach(problems);
         }
 
         var identity = LanguageServerFolderReader.Identity.of(template.getId(), json, folderId(folder.getName()));
@@ -148,7 +198,7 @@ public final class DebugAdapterFolderReader {
         String url = JSONUtils.getString(json, URL_JSON_PROPERTY);
         return new ProjectDebugAdapterModel(identity.id(), template.getName(), identity.templateId(), url, command,
                 transport, template.getConnectTimeout(), template.getDebugServerReadyPattern(), resolvable.get(true),
-                resolvable.get(false), withDefaultsFirst(template.getLaunchConfigurations(), json),
+                resolvable.get(false), withDefaultsFirst(template.getLaunchConfigurations(), json, folder, problems),
                 template.getAttachAddress(),
                 template.getAttachPort(), template.isAttachStartServer(), template.getInstallerConfiguration(), base,
                 JSONUtils.getString(json, IGNORED_TEMPLATE_VERSION_JSON_PROPERTY));
@@ -168,17 +218,55 @@ public final class DebugAdapterFolderReader {
     }
 
     /**
+     * Refuses the folder if one of its debug configurations isn't a JSON object, as an empty file, or one with
+     * {@code []} or {@code null}: the template manager would fail on it with an error which names no file. Those of its
+     * base are checked too if it has one, which the template manager reads as well. The files are JSON, which
+     * {@link LanguageServerFolderReader#checkJson} checked first.
+     */
+    private static void checkConfigurations(@NotNull DebugAdapterFolderContent content)
+            throws LanguageServerFolderReader.InvalidJsonFileException {
+        checkConfigurations(content.filesOf(""), "");
+        Map<String, String> baseFiles = content.filesOf(BASE_FOLDER);
+        if (baseFiles.containsKey(TEMPLATE_FILE_NAME)) {
+            checkConfigurations(baseFiles, BASE_FOLDER + "/");
+        }
+    }
+
+    private static void checkConfigurations(@NotNull Map<String, String> files, @NotNull String prefix)
+            throws LanguageServerFolderReader.InvalidJsonFileException {
+        for (var file : files.entrySet()) {
+            if (DebugAdapterFolderContent.configurationMode(file.getKey()) == null) {
+                continue;
+            }
+            JsonElement configuration = JsonFileTexts.parse(file.getValue());
+            if (configuration == null || !configuration.isJsonObject()) {
+                throw new LanguageServerFolderReader.InvalidJsonFileException(prefix + file.getKey(),
+                        DAPBundle.message("dap.project.folder.configuration.not.object"));
+            }
+        }
+    }
+
+    /**
      * Returns the given debug configurations, in the order of the names of their files, as those of a template, with
      * the default one of each debug mode which the given {@code template.json} names first of its mode: the first one
-     * by name otherwise. A name which no debug configuration of that mode has is ignored.
+     * by name otherwise. A value which names no debug configuration of that mode is given to the given consumer of the
+     * problems of the folder, which loads with the first one by name as its default.
      */
     private static @NotNull List<LaunchConfiguration> withDefaultsFirst(
             @NotNull List<LaunchConfiguration> configurations,
-            @NotNull JsonObject json) {
+            @NotNull JsonObject json,
+            @NotNull VirtualFile folder,
+            @NotNull Consumer<@Nls String> problems) {
         List<LaunchConfiguration> ordered = new ArrayList<>(configurations);
         for (DebugMode mode : DebugMode.values()) {
-            String name = JSONUtils.getString(json, defaultConfigurationKey(mode));
+            String key = defaultConfigurationKey(mode);
+            JsonElement value = json.get(key);
+            if (value == null || value.isJsonNull()) {
+                continue;
+            }
+            String name = JSONUtils.getString(json, key);
             int first = -1;
+            boolean found = false;
             for (int i = 0; i < ordered.size(); i++) {
                 var configuration = ordered.get(i);
                 if (configuration.getType() != mode) {
@@ -189,8 +277,16 @@ public final class DebugAdapterFolderReader {
                 }
                 if (configuration.getId().equals(name)) {
                     ordered.add(first, ordered.remove(i));
+                    found = true;
                     break;
                 }
+            }
+            if (!found) {
+                String named = name != null ? name : value.toString();
+                LOGGER.warn("{} of {}: the {} '{}' is no {} configuration of the folder", TEMPLATE_FILE_NAME,
+                        folder.getPath(), key, named, mode);
+                problems.accept(DAPBundle.messageHtmlBody("dap.project.folder.default.configuration.missing", key,
+                        named));
             }
         }
         return ordered;

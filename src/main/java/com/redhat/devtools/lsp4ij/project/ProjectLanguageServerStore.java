@@ -154,12 +154,24 @@ public final class ProjectLanguageServerStore implements UserDefinedLanguageServ
     }
 
     /**
+     * Returns the values of the given language server which belong to this machine, which its installer reads and sets
+     * by its id: none once it is no longer registered, and those of its registration only, which another language
+     * server of its id, registered since, doesn't share, as when its folder was reloaded while its installer ran.
+     */
+    @Override
+    public @NotNull ServerLocalValues localValuesOf(@NotNull UserDefinedLanguageServerDefinition definition) {
+        return definition instanceof ProjectUserDefinedLanguageServerDefinition projectServer
+                ? localValues.of(projectServer)
+                : localValues;
+    }
+
+    /**
      * Forgets the values of the given language server which belong to this machine, as it was unregistered.
      *
-     * @param serverId the id of the language server.
+     * @param definition the language server.
      */
-    void forgetLocalValues(@NotNull String serverId) {
-        localValues.forget(serverId);
+    void forgetLocalValues(@NotNull ProjectUserDefinedLanguageServerDefinition definition) {
+        localValues.forget(definition);
     }
 
     /**
@@ -213,47 +225,124 @@ public final class ProjectLanguageServerStore implements UserDefinedLanguageServ
     /**
      * The values of the language servers of the project which belong to this machine, in memory for the session of the
      * IDE (#2588, Q2), which never reach the folders of the project nor the settings of the IDE. A language server which
-     * the project doesn't have gets none, as from the store of the IDE.
+     * the project doesn't have gets none, as from the store of the IDE. They are kept by the registration of the
+     * language server, not by its id: one registered with the id of another which was unregistered has none of the
+     * values of that one, also those which a task of that one, as its installer, set after it was unregistered.
      */
     private final class InMemoryLocalValues implements ServerLocalValues {
 
-        private final Map<String, Map<String, String>> inputValues = new ConcurrentHashMap<>();
-        private final Set<String> installsDone = ConcurrentHashMap.newKeySet();
+        // By the language server, which has the equality of its identity
+        private final Map<ProjectUserDefinedLanguageServerDefinition, Map<String, String>> inputValues = new ConcurrentHashMap<>();
+        private final Set<ProjectUserDefinedLanguageServerDefinition> installsDone = ConcurrentHashMap.newKeySet();
 
         @Override
         public @NotNull Map<String, String> getInputValues(@NotNull String serverId) {
-            return inputValues.getOrDefault(serverId, Map.of());
+            var definition = servers.getServerDefinition(serverId);
+            return definition != null ? getInputValues(definition) : Map.of();
         }
 
         @Override
         public void setInputValues(@NotNull String serverId, @NotNull Map<String, String> values) {
-            if (values.isEmpty() || servers.getServerDefinition(serverId) == null) {
-                inputValues.remove(serverId);
-            } else {
-                inputValues.put(serverId, Map.copyOf(values));
+            var definition = servers.getServerDefinition(serverId);
+            if (definition != null) {
+                setInputValues(definition, values);
             }
+        }
+
+        @Override
+        public boolean isInstallAlreadyDone(@NotNull String serverId) {
+            var definition = servers.getServerDefinition(serverId);
+            return definition != null && isInstallAlreadyDone(definition);
+        }
+
+        @Override
+        public void setInstallAlreadyDone(@NotNull String serverId, boolean installAlreadyDone) {
+            var definition = servers.getServerDefinition(serverId);
+            if (definition != null) {
+                setInstallAlreadyDone(definition, installAlreadyDone);
+            }
+        }
+
+        private @NotNull Map<String, String> getInputValues(@NotNull ProjectUserDefinedLanguageServerDefinition definition) {
+            return inputValues.getOrDefault(definition, Map.of());
+        }
+
+        private void setInputValues(@NotNull ProjectUserDefinedLanguageServerDefinition definition,
+                                    @NotNull Map<String, String> values) {
+            if (values.isEmpty()) {
+                inputValues.remove(definition);
+                return;
+            }
+            inputValues.put(definition, Map.copyOf(values));
+            if (!isRegistered(definition)) {
+                // Unregistered meanwhile, which forgot its values before this one came
+                inputValues.remove(definition);
+            }
+        }
+
+        private boolean isInstallAlreadyDone(@NotNull ProjectUserDefinedLanguageServerDefinition definition) {
+            return installsDone.contains(definition);
+        }
+
+        private void setInstallAlreadyDone(@NotNull ProjectUserDefinedLanguageServerDefinition definition,
+                                           boolean installAlreadyDone) {
+            if (!installAlreadyDone) {
+                installsDone.remove(definition);
+                return;
+            }
+            installsDone.add(definition);
+            if (!isRegistered(definition)) {
+                // Unregistered meanwhile, which forgot its values before this one came
+                installsDone.remove(definition);
+            }
+        }
+
+        private boolean isRegistered(@NotNull ProjectUserDefinedLanguageServerDefinition definition) {
+            return servers.getServerDefinition(definition.getId()) == definition;
         }
 
         /**
          * Forgets the values of the given language server, which was unregistered.
          */
-        void forget(@NotNull String serverId) {
-            inputValues.remove(serverId);
-            installsDone.remove(serverId);
+        void forget(@NotNull ProjectUserDefinedLanguageServerDefinition definition) {
+            inputValues.remove(definition);
+            installsDone.remove(definition);
         }
 
-        @Override
-        public boolean isInstallAlreadyDone(@NotNull String serverId) {
-            return installsDone.contains(serverId);
-        }
+        /**
+         * Returns the values of the given language server only, which a task of it reads and sets by its id: none once
+         * it is no longer registered.
+         */
+        @NotNull ServerLocalValues of(@NotNull ProjectUserDefinedLanguageServerDefinition definition) {
+            return new ServerLocalValues() {
+                @Override
+                public @NotNull Map<String, String> getInputValues(@NotNull String serverId) {
+                    return isOf(serverId) ? InMemoryLocalValues.this.getInputValues(definition) : Map.of();
+                }
 
-        @Override
-        public void setInstallAlreadyDone(@NotNull String serverId, boolean installAlreadyDone) {
-            if (installAlreadyDone && servers.getServerDefinition(serverId) != null) {
-                installsDone.add(serverId);
-            } else {
-                installsDone.remove(serverId);
-            }
+                @Override
+                public void setInputValues(@NotNull String serverId, @NotNull Map<String, String> values) {
+                    if (isOf(serverId)) {
+                        InMemoryLocalValues.this.setInputValues(definition, values);
+                    }
+                }
+
+                @Override
+                public boolean isInstallAlreadyDone(@NotNull String serverId) {
+                    return isOf(serverId) && InMemoryLocalValues.this.isInstallAlreadyDone(definition);
+                }
+
+                @Override
+                public void setInstallAlreadyDone(@NotNull String serverId, boolean installAlreadyDone) {
+                    if (isOf(serverId)) {
+                        InMemoryLocalValues.this.setInstallAlreadyDone(definition, installAlreadyDone);
+                    }
+                }
+
+                private boolean isOf(@NotNull String serverId) {
+                    return serverId.equals(definition.getId()) && isRegistered(definition);
+                }
+            };
         }
     }
 }

@@ -16,12 +16,18 @@ import com.intellij.openapi.application.PathMacros;
 import com.intellij.openapi.components.PathMacroManager;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.JDOMUtil;
+import com.intellij.openapi.util.io.FileUtil;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.intellij.util.xmlb.XmlSerializer;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
+import com.redhat.devtools.lsp4ij.project.FolderRevision;
+import com.redhat.devtools.lsp4ij.project.ProjectLanguageServerModel;
+import com.redhat.devtools.lsp4ij.project.ProjectLanguageServers;
+import com.redhat.devtools.lsp4ij.project.ProjectUserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
+import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -405,6 +411,89 @@ public class ProjectLanguageServerSettingsTest extends BasePlatformTestCase {
                 .toList());
     }
 
+    public void testTheSettingsStoredWithTheIdOfALanguageServerOfTheProjectApplyToItAsTheyAreStored() {
+        // A language server of the IDE of the template of the language server of the project
+        var ideServer = addUserDefined("My Luau", "luau-lsp");
+        String serverId = UUID.randomUUID().toString();
+        var settings = new ProjectLanguageServerSettings(getProject());
+        // By the id alone, as the shared file stores those of a language server of the project in every clone, which
+        // load before the language servers which the project shares in .lsp4ij, once the project has opened (#2588)
+        settings.loadState(state(Map.of(serverId, "{\"a\": 1}")));
+        initialize(settings);
+        assertNull("they apply to no language server of the IDE", settings.getLanguageServerSettings(ideServer.getId()));
+        List<LanguageServerSettingsListener.LanguageServerSettingsChangedEvent> events = listen(settings);
+
+        registerProjectServer(serverId, "Luau Language Server", "luau-lsp");
+
+        PlatformTestUtil.waitWithEventsDispatching("the language server of the project must be told",
+                () -> !events.isEmpty(), 10);
+        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+        assertEquals("the language server of the IDE of its template isn't told", Set.of(serverId),
+                languageServerIds(events));
+        assertEquals("{\"a\": 1}", settings.getLanguageServerSettings(serverId).getConfigurationContent());
+        assertNull(settings.getLanguageServerSettings(ideServer.getId()));
+        var stored = settings.getState().myState.get(serverId);
+        assertNull("the shared file doesn't change", stored.getServerTemplateId());
+        assertNull(stored.getServerName());
+
+        // Nor once the user applies them, or once they load again, as after a pull
+        settings.updateSettings(serverId, trace(ServerTrace.verbose), false);
+        var applied = settings.getState().myState.get(serverId);
+        assertNull(applied.getServerTemplateId());
+        assertNull(applied.getServerName());
+        settings.loadState(state(Map.of(serverId, "{\"a\": 2}")));
+        var reloaded = settings.getState().myState.get(serverId);
+        assertNull(reloaded.getServerTemplateId());
+        assertNull(reloaded.getServerName());
+    }
+
+    public void testTheSettingsWhichSeveralLanguageServersMatchApplyToTheLanguageServerOfTheProjectOfTheirIdOnceItLoads() {
+        var first = addUserDefined("Luau Language Server", "luau-lsp");
+        addUserDefined("Luau Language Server (nightly)", "luau-lsp");
+        var settings = loadedFromAnotherIde("luau-lsp", "Luau Language Server");
+        initialize(settings);
+        List<Notification> notifications = listenToNotifications();
+        assertNull(settings.getLanguageServerSettings(first.getId()));
+        PlatformTestUtil.waitWithEventsDispatching("the settings which several language servers match must be told",
+                () -> !notifications.isEmpty(), 10);
+        var notification = notifications.get(0);
+
+        // The language server which the project shares with their id loads, as once the project has opened (#2588)
+        registerProjectServer(OTHER_IDE_ID, "Luau Language Server", "luau-lsp");
+
+        assertTrue("the notification must expire, as they apply to the language server of their id",
+                notification.isExpired());
+        assertEquals("{\"a\": 1}", settings.getLanguageServerSettings(OTHER_IDE_ID).getConfigurationContent());
+        assertNull(settings.getLanguageServerSettings(first.getId()));
+        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+        assertSize(1, notifications);
+    }
+
+    public void testTheSettingsWhichSeveralLanguageServersMatchAreToldAgainOnceTheLanguageServerOfTheProjectOfTheirIdIsRemoved() {
+        var first = addUserDefined("Luau Language Server", "luau-lsp");
+        addUserDefined("Luau Language Server (nightly)", "luau-lsp");
+        var settings = loadedFromAnotherIde("luau-lsp", "Luau Language Server");
+        initialize(settings);
+        List<Notification> notifications = listenToNotifications();
+        assertNull(settings.getLanguageServerSettings(first.getId()));
+        PlatformTestUtil.waitWithEventsDispatching("the settings which several language servers match must be told",
+                () -> !notifications.isEmpty(), 10);
+        var notification = notifications.get(0);
+        var server = registerProjectServer(OTHER_IDE_ID, "Luau Language Server", "luau-lsp");
+        assertTrue(notification.isExpired());
+
+        // As once its folder is deleted, by a pull
+        ProjectLanguageServers.getInstance(getProject()).unregister(server);
+
+        assertNull("they match several language servers again", settings.getLanguageServerSettings(first.getId()));
+        PlatformTestUtil.waitWithEventsDispatching("they must be told again", () -> notifications.size() > 1, 10);
+        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+        assertSize(2, notifications);
+        var again = notifications.get(1);
+        assertFalse(again.isExpired());
+        assertEquals(notification.getContent(), again.getContent());
+    }
+
     public void testALaterLoadTellsTheLanguageServerWhichTheChangedSettingsApplyTo() {
         var server = addUserDefined("My Luau", "luau-lsp");
         var settings = loadedFromAnotherIde("luau-lsp", "Luau Language Server");
@@ -548,6 +637,25 @@ public class ProjectLanguageServerSettingsTest extends BasePlatformTestCase {
         registry.addServerDefinition(getProject(), definition, List.of());
         Disposer.register(getTestRootDisposable(), () -> registry.removeServerDefinition(getProject(), definition));
         return definition;
+    }
+
+    /**
+     * Registers a language server which the project shares in {@code .lsp4ij}, of the given id, name and template, until
+     * the test ends.
+     */
+    private @NotNull ProjectUserDefinedLanguageServerDefinition registerProjectServer(@NotNull String serverId,
+                                                                                     @NotNull String name,
+                                                                                     @NotNull String templateId) {
+        var servers = ProjectLanguageServers.getInstance(getProject());
+        var model = new ProjectLanguageServerModel(serverId, name, templateId, null, "luau-lsp lsp", null,
+                UserDefinedTransport.STDIO, List.of(), List.of(), List.of(), List.of(), true, null, null, null, null,
+                "{}", null, null, null, null);
+        // Read from no folder, which the test doesn't write
+        var server = servers.register(model, Path.of(FileUtil.getTempDirectory(), ".lsp4ij", "lsp", "luau"),
+                FolderRevision.MISSING);
+        assertNotNull(server);
+        Disposer.register(getTestRootDisposable(), () -> servers.unregister(server));
+        return server;
     }
 
     /**

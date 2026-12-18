@@ -15,6 +15,7 @@ package com.redhat.devtools.lsp4ij.project;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
 import com.intellij.openapi.application.PathManager;
 import com.intellij.openapi.application.WriteAction;
 import com.intellij.openapi.util.Disposer;
@@ -53,6 +54,7 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.UnaryOperator;
@@ -72,6 +74,8 @@ public class LanguageServerFolderTest extends BasePlatformTestCase {
     private static final LanguageServerFolderWriter WRITER = new LanguageServerFolderWriter(OS, UnaryOperator.identity(), "\n");
     // The id of a language server, as LSP4IJ gives each
     private static final String ID = "0b6f3d36-8f0e-4c55-9a4b-6a3e1f2d7c91";
+    // The id of its copy, which Write New Id writes
+    private static final String NEW_ID = "5d1e9a2c-7b3f-4e8a-9c6d-2f4b8a1e3c57";
 
     private Path root;
 
@@ -423,6 +427,219 @@ public class LanguageServerFolderTest extends BasePlatformTestCase {
                 assertTrue(e.getMessage(), e.getMessage().contains("needs LSP4IJ 999.0.0 or later"));
             }
         }
+    }
+
+    public void testWriteIdChangesOnlyTheValuesOfTheIdAndTheTemplateIdInTheText() throws IOException {
+        var withTemplateId = read(folder("with-template-id", Map.of("template.json", """
+                {"id": "%s", "templateId": "clangd", "name": "Ids"}""".formatted(ID)))).withId(NEW_ID);
+        // Comments of both styles, which a folder may have, strings which look like members, and members of the same
+        // names in a value, which aren't those of the template
+        String commented = """
+                // The server of the team
+                {
+                    "name": "Team server", # its name
+                    "id" :  "%s",   /* the id of the original, "id": "x" */
+                    "description": "a \\"quoted\\" { \\"id\\": 1 } // not a comment",
+                    'templateId': 'clangd',
+                    "nested": {"id": "inner", "templateId": ["clangd"]},
+                    "programArgs": {"default": "server --id=1"}
+                }
+                """.formatted(ID);
+
+        assertEquals("only the value of the id changes", commented.replace(ID, NEW_ID),
+                writeId(withTemplateId, commented));
+        // A name with an escape is the one which Gson reads
+        assertEquals("{\"i\\u0064\": \"%s\", \"templateId\": \"clangd\"}".formatted(NEW_ID),
+                writeId(withTemplateId, "{\"i\\u0064\": \"%s\", \"templateId\": \"clangd\"}".formatted(ID)));
+    }
+
+    public void testWriteIdAddsTheMembersWhichTheTemplateHasntAfterItsOpeningBrace() throws IOException {
+        var withTemplateId = read(folder("with-template-id", Map.of("template.json", """
+                {"id": "%s", "templateId": "clangd", "name": "Ids"}""".formatted(ID)))).withId(NEW_ID);
+        var withoutTemplateId = read(folder("without-template-id", Map.of("template.json", """
+                {"id": "%s", "name": "Ids"}""".formatted(ID)))).withId(NEW_ID);
+
+        // On lines of their own, in the indent and with the line separators of the file
+        assertEquals("""
+                {\r
+                    "id": "%s",\r
+                    "templateId": "clangd",\r
+                    // The name\r
+                    "name": "No id"\r
+                }\r
+                """.formatted(NEW_ID), writeId(withTemplateId, """
+                {\r
+                    // The name\r
+                    "name": "No id"\r
+                }\r
+                """));
+        // On the line of the brace, as the members are, with their separator
+        assertEquals("{\"templateId\":\"clangd\", \"id\":\"%s\", \"name\":\"One line\"}".formatted(NEW_ID),
+                writeId(withTemplateId, "{\"id\":\"%s\", \"name\":\"One line\"}".formatted(ID)));
+        assertEquals("{\"id\": \"%s\", \"name\": \"One line\"}".formatted(NEW_ID),
+                writeId(withoutTemplateId, "{\"name\": \"One line\"}"));
+        // In an object without members
+        assertEquals("{\"id\": \"%s\"}".formatted(NEW_ID), writeId(withoutTemplateId, "{}"));
+        assertEquals("{\n  \"id\": \"%s\"\n}\n".formatted(NEW_ID), writeId(withoutTemplateId, "{\n}\n"));
+    }
+
+    public void testWriteIdWritesTheWholeTemplateOnlyIfItsTextCantBeScanned() throws IOException {
+        var model = read(folder("without-template-id", Map.of("template.json", """
+                {"id": "%s", "name": "Ids"}""".formatted(ID)))).withId(NEW_ID);
+        // A name without quotes, which Gson reads leniently, and the scan doesn't
+        String unquoted = "// The server\n{name: \"Unquoted\", \"id\": \"%s\"}".formatted(ID);
+
+        String written = writeId(model, unquoted);
+
+        var json = JsonParser.parseString(written).getAsJsonObject();
+        assertEquals(NEW_ID, json.get("id").getAsString());
+        assertEquals("Unquoted", json.get("name").getAsString());
+        assertFalse("written whole, without its comments", written.contains("// The server"));
+    }
+
+    public void testWriteIdTakesAQuoteInAValueWithoutQuotesAsPartOfItAsGsonDoes() throws IOException {
+        var model = read(folder("without-template-id", Map.of("template.json", """
+                {"id": "%s", "name": "Ids"}""".formatted(ID)))).withId(NEW_ID);
+        // Gson reads a'b and c'd as values, and the rest of the line after # as a comment: its "id" is no member
+        String nested = """
+                {"id": "%s", "n": {"k": a'b # '}, "id": "%s"
+                , "q": {"r": c'd}} # '}
+                }""".formatted(ID, ID);
+        assertEquals("only the id of the template changes, and the comment stays", nested.replaceFirst(ID, NEW_ID),
+                writeId(model, nested));
+
+        // A value without quotes of the template itself
+        String topLevel = "{\"id\": \"%s\", \"n\": a'b # ', \"id\": \"%s\"\n}".formatted(ID, ID);
+        assertEquals(topLevel.replaceFirst(ID, NEW_ID), writeId(model, topLevel));
+
+        // A name without quotes of the template itself, which the scan doesn't read: written whole
+        String unquotedName = "{\"id\": \"%s\", n'm: 1 # ', \"id\": \"%s\"\n}".formatted(ID, ID);
+        String written = writeId(model, unquotedName);
+        assertFalse(written, written.contains("#"));
+        var json = JsonParser.parseString(written).getAsJsonObject();
+        assertEquals(NEW_ID, json.get("id").getAsString());
+        assertEquals(1, json.get("n'm").getAsInt());
+    }
+
+    public void testWriteIdWithoutATemplateIdLeavesTheOneOfTheFileAsItIs() throws IOException {
+        // The reader gives no template id for one which isn't a string, and LanguageServerFolderWriter.putIdentity may
+        // be given none for one which is
+        String commented = """
+                // The server of the team
+                {"id": "%s", "templateId": "clangd", "name": "Ids"}
+                """.formatted(ID);
+        Map<String, String> files = new LinkedHashMap<>();
+
+        WRITER.putIdentity(files, new LanguageServerFolderContent(Map.of("template.json", commented)), NEW_ID, null);
+
+        assertEquals("only the value of the id changes", commented.replace(ID, NEW_ID), files.get("template.json"));
+    }
+
+    public void testWriteIdWrittenWholeKeepsATemplateIdWhichIsntAString() throws IOException {
+        // A copy which loads with the id of its name, whose template id isn't a string: the reader gives none
+        var model = read(folder("numeric-template-id", Map.of("template.json", """
+                {"id": "%s", "templateId": 7, "name": "Ids"}""".formatted(ID)))).withId(NEW_ID);
+        assertNull(model.templateId());
+        // A name without quotes, which the scan doesn't read
+        String unquoted = "// The server\n{name: \"Unquoted\", \"id\": \"%s\", \"templateId\": 7}".formatted(ID);
+
+        String written = writeId(model, unquoted);
+
+        assertFalse("written whole, without its comments", written.contains("// The server"));
+        var json = JsonParser.parseString(written).getAsJsonObject();
+        assertEquals(NEW_ID, json.get("id").getAsString());
+        assertEquals("the template id which the model hasn't stays as it is", new JsonPrimitive(7), json.get("templateId"));
+        assertEquals("Unquoted", json.get("name").getAsString());
+    }
+
+    public void testAFileWithoutAValueOrWithCommentsIsJsonAndOneWithConflictMarkersIsNot() throws IOException {
+        // As LSP4IJ reads them, leniently: an empty settings.json is no configuration, and comments are kept
+        LanguageServerFolderReader.checkJson(Map.of("settings.json", "",
+                "initializationOptions.json", "// The options\n{\"a\": 1 /* one */}"));
+
+        // Conflict markers in the value, which Gson can't read: in its words, without its link
+        assertInvalidJson("Expected ':' at line 2 column 10 path $.<<<<<<<", "base/template.json",
+                Map.of("template.json", "{\"name\": \"Server\"}",
+                        "base/template.json", "{\n<<<<<<< HEAD\n  \"a\": 1\n=======\n  \"a\": 2\n>>>>>>> other\n}"));
+        // The whole file in conflict: Gson reads the first marker leniently, as a string without quotes, and refuses
+        // what follows it, in words which would tell the user to make its reader lenient
+        assertInvalidJson(trailingText(1, 9), "settings.json",
+                Map.of("settings.json", "<<<<<<< HEAD\n{\"a\": 1}\n=======\n{\"a\": 2}\n>>>>>>> other\n"));
+    }
+
+    public void testANullWithConflictMarkersAfterItIsNotJson() throws IOException {
+        // A null is JSON, and so is a file with comments only, which has no value
+        LanguageServerFolderReader.checkJson(Map.of("settings.json", "null\n",
+                "initializationOptions.json", "// No options yet\n"));
+
+        // Gson checks what follows any other value, but not a null
+        assertInvalidJson(trailingText(2, 1), "settings.json",
+                Map.of("settings.json", "null\n<<<<<<< HEAD\n{\"a\": 1}\n=======\n{\"a\": 2}\n>>>>>>> other\n"));
+        // Each marker, also after a comment, which may follow a null, at its own place
+        for (String marker : List.of("<<<<<<< HEAD", "=======", ">>>>>>> other")) {
+            assertInvalidJson(trailingText(2, 1), "settings.json", Map.of("settings.json", "null\n" + marker + "\n"));
+            assertInvalidJson(trailingText(2, 1), "settings.json",
+                    Map.of("settings.json", "null // ours\n" + marker + "\n"));
+            assertInvalidJson(trailingText(1, 17), "settings.json",
+                    Map.of("settings.json", "null /* ours */ " + marker));
+            assertInvalidJson(trailingText(3, 11), "settings.json",
+                    Map.of("settings.json", "null # ours\r\n/* and\n theirs */" + marker));
+        }
+        // Alone, as Gson reads the first marker as a string without quotes, and can't read the second
+        assertInvalidJson(trailingText(1, 9), "settings.json", Map.of("settings.json", "<<<<<<< HEAD\n"));
+        assertInvalidJson("Expected value at line 1 column 1 path $", "settings.json", Map.of("settings.json", "=======\n"));
+        assertInvalidJson(trailingText(1, 9), "settings.json", Map.of("settings.json", ">>>>>>> other\n"));
+    }
+
+    public void testANullMayHaveCommentsAfterItAndAnyValueWhiteSpace() throws IOException {
+        // As the parsers which read the files read a null whatever follows it, and any value with white space after it
+        LanguageServerFolderReader.checkJson(Map.of("settings.json", "null // None",
+                "initializationOptions.json", "null /* None */\n",
+                "experimental.json", "null\n# None\n",
+                "clientSettings.json", "// None\nnull // one\n/* two\n */ # three\r\n",
+                "installer.json", "{\"a\": 1}  \n\t\n",
+                "settings.schema.json", "[1]\r\n",
+                "base/settings.json", "\"one\" \n"));
+    }
+
+    public void testACommentAfterAnyOtherValueIsNotJson() {
+        // As the parsers which read the files then refuse it, which would lose the values of the file
+        assertInvalidJson(trailingText(2, 1), "settings.json", Map.of("settings.json", "{\"a\": 1}\n// The end\n"));
+        assertInvalidJson(trailingText(2, 3), "settings.json", Map.of("settings.json", "{\"a\": 1}\n  /* The end */"));
+        assertInvalidJson(trailingText(1, 5), "settings.json", Map.of("settings.json", "[1] # The end"));
+        assertInvalidJson(trailingText(1, 7), "settings.json", Map.of("settings.json", "\"one\" // The end"));
+    }
+
+    public void testTwoValuesInAFileAreNotJson() {
+        assertInvalidJson(trailingText(1, 9), "settings.json", Map.of("settings.json", "{\"a\": 1}{\"b\": 2}"));
+        assertInvalidJson(trailingText(2, 1), "settings.json", Map.of("settings.json", "\"one\"\n\"two\""));
+        // Nor is a null with anything but comments after it
+        assertInvalidJson(trailingText(1, 6), "settings.json", Map.of("settings.json", "null null"));
+        assertInvalidJson(trailingText(3, 1), "settings.json", Map.of("settings.json", "null\n// The next\n{\"a\": 1}"));
+        assertInvalidJson(trailingText(1, 6), "settings.json", Map.of("settings.json", "null none"));
+        assertInvalidJson(trailingText(1, 6), "settings.json", Map.of("settings.json", "null /* not closed"));
+    }
+
+    /**
+     * Asserts that the given files aren't JSON, as the given file of them, for the given reason, all of it.
+     */
+    private static void assertInvalidJson(@NotNull String reason, @NotNull String file, @NotNull Map<String, String> files) {
+        try {
+            LanguageServerFolderReader.checkJson(files);
+            fail(file + " isn't JSON");
+        } catch (LanguageServerFolderReader.InvalidJsonFileException e) {
+            assertEquals(file, e.getFile());
+            assertEquals(reason, e.getReason());
+            assertEquals(file + " is invalid: " + reason, e.getMessage());
+        }
+    }
+
+    /**
+     * Returns why a text with something after its value, which starts at the given line and column, isn't JSON.
+     */
+    private static @NotNull String trailingText(int line, int column) {
+        return "unexpected text after the JSON value at line " + line + " column " + column
+                + " (a merge conflict marker, or a comment, which isn't supported there)";
     }
 
     public void testSavingAnUnchangedHandWrittenFolderWritesNothing() throws IOException {
@@ -848,6 +1065,16 @@ public class LanguageServerFolderTest extends BasePlatformTestCase {
         assertNotNull(virtualFile);
         VfsUtil.markDirtyAndRefresh(false, true, true, virtualFile);
         return virtualFile;
+    }
+
+    /**
+     * Returns the given text of {@code template.json} as {@link LanguageServerFolderWriter#writeId} writes the id and
+     * the template id of the given model to it.
+     */
+    private static @NotNull String writeId(@NotNull ProjectLanguageServerModel model, @NotNull String template)
+            throws IOException {
+        var written = WRITER.writeId(model, new LanguageServerFolderContent(Map.of("template.json", template)));
+        return Objects.requireNonNull(written.get("template.json"));
     }
 
     private static @NotNull ProjectLanguageServerModel read(@NotNull VirtualFile folder) throws IOException {

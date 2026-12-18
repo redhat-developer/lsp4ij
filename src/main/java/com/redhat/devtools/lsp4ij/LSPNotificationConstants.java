@@ -30,6 +30,10 @@ public class LSPNotificationConstants {
 
     public static final String LANGUAGE_SERVER_START_ERRORS_ID = "LSP4IJ language server start errors";
 
+    // Sticky: its action is the only one which loads the servers of a project which wasn't trusted as it opened, before
+    // it opens again, as the one which tries again a load which failed once the user trusted it (#2588)
+    public static final String LSP4IJ_PROJECT_NOT_TRUSTED_NOTIFICATIONS_ID = "LSP4IJ servers of untrusted projects";
+
     private LSPNotificationConstants() {
 
     }

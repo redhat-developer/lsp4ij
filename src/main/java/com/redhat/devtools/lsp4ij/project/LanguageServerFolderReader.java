@@ -15,10 +15,17 @@ package com.redhat.devtools.lsp4ij.project;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParseException;
+import com.google.gson.JsonParser;
+import com.google.gson.Strictness;
+import com.google.gson.stream.JsonReader;
+import com.google.gson.stream.JsonToken;
+import com.google.gson.stream.MalformedJsonException;
 import com.intellij.lang.Language;
 import com.intellij.openapi.fileTypes.FileTypeManager;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.redhat.devtools.lsp4ij.JSONUtils;
+import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.internal.MinLsp4ijVersion;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate;
@@ -28,18 +35,25 @@ import com.redhat.devtools.lsp4ij.templates.JsonFileTexts;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import com.redhat.devtools.lsp4ij.templates.ServerTemplate;
 import org.jetbrains.annotations.ApiStatus;
+import org.jetbrains.annotations.Nls;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.EOFException;
 import java.io.IOException;
+import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.text.Normalizer;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
+import java.util.function.Consumer;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import static com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate.INSTALLER_FILE_NAME;
@@ -73,6 +87,9 @@ public final class LanguageServerFolderReader {
      */
     public static final String TEMPLATE_ID_JSON_PROPERTY = "templateId";
     public static final String IGNORED_TEMPLATE_VERSION_JSON_PROPERTY = "ignoredTemplateVersion";
+
+    // Where Gson tells that it refused a text, at the end of the first line of its message
+    private static final Pattern GSON_LOCATION = Pattern.compile(" at line (\\d+) column (\\d+)");
 
     private final @Nullable String osKey;
 
@@ -134,20 +151,59 @@ public final class LanguageServerFolderReader {
      * @param folder the folder, with a {@code template.json}.
      * @return the language server of the folder.
      * @throws NewerLsp4ijNeededException if the folder needs a later LSP4IJ, which would misread it.
+     * @throws InvalidJsonFileException   if a file of the folder isn't JSON, as one with conflict markers.
      * @throws IOException                if a file can't be read, or template.json is missing or invalid.
      */
     public @NotNull ProjectLanguageServerModel read(@NotNull VirtualFile folder) throws IOException {
-        var content = LanguageServerFolderContent.read(folder);
+        return read(folder, LanguageServerFolderContent.read(folder));
+    }
+
+    /**
+     * Reads the language server of the given folder from the given files of the folder, which {@link FolderRevision#of}
+     * makes the revision of, so that the model and its revision are those of one reading of the folder.
+     *
+     * @param folder  the folder, with a {@code template.json}.
+     * @param content the files of the folder, as {@link LanguageServerFolderContent#read} reads them.
+     * @return the language server of the folder.
+     * @throws NewerLsp4ijNeededException if the folder needs a later LSP4IJ, which would misread it.
+     * @throws InvalidJsonFileException   if a file of the folder isn't JSON, as one with conflict markers.
+     * @throws IOException                if template.json is missing or invalid.
+     */
+    public @NotNull ProjectLanguageServerModel read(@NotNull VirtualFile folder,
+                                                    @NotNull LanguageServerFolderContent content) throws IOException {
+        return read(folder, content, problem -> {
+        });
+    }
+
+    /**
+     * Reads the language server of the given folder from the given files of the folder, as
+     * {@link #read(VirtualFile, LanguageServerFolderContent)} does, and gives the given consumer each value of its
+     * {@code template.json} which LSP4IJ reads otherwise than it is written, as a socket mode which it doesn't know,
+     * which it reads as the standard input and output: the language server loads all the same, and the user is told.
+     *
+     * @param folder   the folder, with a {@code template.json}.
+     * @param content  the files of the folder, as {@link LanguageServerFolderContent#read} reads them.
+     * @param problems takes each such value, as a text in HTML, as the template tells it.
+     * @return the language server of the folder.
+     * @throws NewerLsp4ijNeededException if the folder needs a later LSP4IJ, which would misread it.
+     * @throws InvalidJsonFileException   if a file of the folder isn't JSON, as one with conflict markers.
+     * @throws IOException                if template.json is missing or invalid.
+     */
+    public @NotNull ProjectLanguageServerModel read(@NotNull VirtualFile folder,
+                                                    @NotNull LanguageServerFolderContent content,
+                                                    @NotNull Consumer<@Nls String> problems) throws IOException {
         JsonElement parsed = JsonFileTexts.parse(content.get(TEMPLATE_FILE_NAME));
         JsonObject json = parsed != null && parsed.isJsonObject() ? parsed.getAsJsonObject() : new JsonObject();
         // Before the template is parsed: a later format may fail to parse, and the user should be told to update
         checkMinLsp4ijVersion(json, content.get(INSTALLER_FILE_NAME), "language server", folder.getName());
+        checkJson(content.files());
 
         var manager = LanguageServerTemplateManager.getInstance();
         LanguageServerTemplate template = manager.createLsTemplate(folder.getName(), content.filesOf(""));
         if (!template.getProblems().isEmpty()) {
             // As a socket mode which this LSP4IJ doesn't know, which it then reads as the standard input and output
             LOGGER.warn("{} of {}: {}", TEMPLATE_FILE_NAME, folder.getPath(), String.join(" ", template.getProblems()));
+            template.getProblems().forEach(problems);
         }
 
         var identity = Identity.of(template.getId(), json, folderId(folder.getName()));
@@ -211,6 +267,151 @@ public final class LanguageServerFolderReader {
     }
 
     /**
+     * Checks that each of the given files of a folder is JSON, which one that a merge left with its conflict markers
+     * isn't: the folder is then refused, rather than read without the values of that file (G17 of #2588). A file
+     * without a value, as an empty one or one with comments only, is JSON, and so is one with comments before or in its
+     * value, which LSP4IJ reads leniently. A comment after the value isn't supported: the parsers which read the files
+     * then, as {@link JsonParser#parseString} and {@code Gson.fromJson}, refuse it, so the folder is refused here too,
+     * rather than loaded without the values of that file. A {@code null} may have comments after it, as those parsers
+     * check nothing after a null, but nothing else, as the conflict markers of a merge. What follows the value is told
+     * in LSP4IJ's words, with its place, rather than in those of Gson, which tell how to make its reader lenient
+     * ({@link #jsonError}).
+     *
+     * @param files the texts of the files of the folder, by their paths in it.
+     * @throws InvalidJsonFileException for the first file which isn't JSON.
+     */
+    static void checkJson(@NotNull Map<String, String> files) throws InvalidJsonFileException {
+        for (var file : files.entrySet()) {
+            String reason = jsonError(file.getValue());
+            if (reason != null) {
+                throw new InvalidJsonFileException(file.getKey(), reason);
+            }
+        }
+    }
+
+    /**
+     * Returns why the given text isn't JSON as the files of a folder must be ({@link #checkJson}), or null if it is:
+     * the settings of a language server check the texts which the user types with it too, so that they accept what a
+     * folder can keep, and nothing which the folder would then be refused for.
+     *
+     * @param text the text of a JSON file or field.
+     * @return why the text isn't JSON, as Gson tells it, or as LSP4IJ tells that something follows the value, or null.
+     */
+    public static @Nullable String jsonError(@NotNull String text) {
+        // Without a byte order mark, which Gson skips and counts no column for, as the places of what follows the value
+        // are offsets in the text which Gson reads
+        String json = text.startsWith("\uFEFF") ? text.substring(1) : text;
+        try (var reader = new JsonReader(new StringReader(json))) {
+            // The value leniently, as JsonParser.parseString reads it
+            reader.setStrictness(Strictness.LENIENT);
+            try {
+                reader.peek();
+            } catch (EOFException e) {
+                // No value, which LSP4IJ reads as none
+                return null;
+            }
+            boolean isNull = JsonParser.parseReader(reader).isJsonNull();
+            // What follows the value as strictly as JsonParser.parseString checks it: a strict reader refuses anything
+            // but the end there, with a message which tells how to make it lenient. After a null, which it doesn't
+            // check, and reads as null whatever follows it, comments may follow too, but nothing else: a null with the
+            // conflict markers of a merge after it would be JSON otherwise
+            reader.setStrictness(Strictness.LEGACY_STRICT);
+            try {
+                return reader.peek() == JsonToken.END_DOCUMENT ? null : textAfterTheValue(json, -1);
+            } catch (MalformedJsonException e) {
+                int start = startOfTheTextAfterTheValue(json, e);
+                if (isNull && start >= 0) {
+                    start = afterBlanksAndComments(json, start);
+                    if (start == json.length()) {
+                        return null;
+                    }
+                }
+                return textAfterTheValue(json, start);
+            }
+        } catch (JsonParseException | IOException e) {
+            return reasonOf(e);
+        }
+    }
+
+    /**
+     * Returns the offset in the given text of what follows its value, at the place which the given refusal of a strict
+     * reader tells, or -1 if it tells none: Gson reads the character which it refuses before it refuses it, and tells
+     * the column after it, in lines which only {@code \n} ends.
+     */
+    private static int startOfTheTextAfterTheValue(@NotNull String text, @NotNull MalformedJsonException refusal) {
+        Matcher location = refusal.getMessage() != null ? GSON_LOCATION.matcher(refusal.getMessage()) : null;
+        if (location == null || !location.find()) {
+            return -1;
+        }
+        int lineStart = 0;
+        for (int line = Integer.parseInt(location.group(1)); line > 1; line--) {
+            lineStart = text.indexOf('\n', lineStart) + 1;
+            if (lineStart == 0) {
+                return -1;
+            }
+        }
+        int offset = lineStart + Math.max(1, Integer.parseInt(location.group(2)) - 1) - 1;
+        return offset < text.length() ? offset : -1;
+    }
+
+    /**
+     * Returns the offset of the first character at or after the given one which is neither white space nor in a
+     * comment, as Gson's lenient reader skips them: {@code //} and {@code #} to the end of their line, {@code /*} to its
+     * end. The offset of a comment which isn't closed is that of its start, and the length of the text if nothing else
+     * follows.
+     */
+    private static int afterBlanksAndComments(@NotNull String text, int offset) {
+        int position = offset;
+        while (position < text.length()) {
+            char c = text.charAt(position);
+            if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
+                position++;
+            } else if (c == '#' || text.startsWith("//", position)) {
+                while (position < text.length() && text.charAt(position) != '\n' && text.charAt(position) != '\r') {
+                    position++;
+                }
+            } else if (text.startsWith("/*", position)) {
+                int end = text.indexOf("*/", position + 2);
+                if (end < 0) {
+                    return position;
+                }
+                position = end + 2;
+            } else {
+                return position;
+            }
+        }
+        return position;
+    }
+
+    /**
+     * Returns why a text which has something after its value isn't JSON, at the given offset of what follows it, in
+     * lines which only {@code \n} ends, as Gson counts them, or without a place if the offset is -1.
+     */
+    private static @NotNull String textAfterTheValue(@NotNull String text, int start) {
+        if (start < 0) {
+            return LanguageServerBundle.message("language.server.project.json.trailing.text");
+        }
+        int lineStart = text.lastIndexOf('\n', start - 1) + 1;
+        long line = 1 + text.chars().limit(lineStart).filter(c -> c == '\n').count();
+        // As text, which MessageFormat formats without the separator of thousands
+        return LanguageServerBundle.message("language.server.project.json.trailing.text.at", String.valueOf(line),
+                String.valueOf(start - lineStart + 1));
+    }
+
+    /**
+     * Returns why Gson couldn't parse a text, as {@code Expected ':' at line 2 column 3 path $.a}: the first line of the
+     * message of the deepest cause, without the class of the exception and the link to the troubleshooting of Gson.
+     */
+    static @NotNull String reasonOf(@NotNull Exception error) {
+        Throwable cause = error;
+        while (cause.getCause() != null && cause.getCause() != cause) {
+            cause = cause.getCause();
+        }
+        String message = Objects.requireNonNullElse(cause.getMessage(), cause.toString());
+        return message.lines().findFirst().orElse(message);
+    }
+
+    /**
      * Returns the command of the OS of this reader in the {@code programArgs} of the given {@code template.json}, and
      * that of {@code default} if it has none, as {@link ServerTemplate#getOSProgramArgs()} takes it: an empty command
      * of the OS, which clears the command on that OS, is the command.
@@ -255,6 +456,41 @@ public final class LanguageServerFolderReader {
     public static final class NewerLsp4ijNeededException extends IOException {
         public NewerLsp4ijNeededException(@NotNull String message) {
             super(message);
+        }
+    }
+
+    /**
+     * A file of the folder of a language server, or of a debug adapter, isn't JSON, as one which a merge left with its
+     * conflict markers (G17 of #2588), or isn't the JSON which it must be, as a debug configuration which isn't a JSON
+     * object.
+     */
+    public static final class InvalidJsonFileException extends IOException {
+
+        private final @NotNull String file;
+        private final @NotNull String reason;
+
+        public InvalidJsonFileException(@NotNull String file, @NotNull String reason) {
+            super(file + " is invalid: " + reason);
+            this.file = file;
+            this.reason = reason;
+        }
+
+        /**
+         * Returns the path of the file in its folder, as {@code settings.json} or {@code base/template.json}.
+         *
+         * @return the path of the file in its folder.
+         */
+        public @NotNull String getFile() {
+            return file;
+        }
+
+        /**
+         * Returns why the file is invalid, as Gson tells it, or as LSP4IJ does.
+         *
+         * @return why the file is invalid.
+         */
+        public @NotNull String getReason() {
+            return reason;
         }
     }
 }

@@ -190,10 +190,7 @@ public final class DebugAdapterFolderWriter {
      */
     public @NotNull Result write(@NotNull ProjectDebugAdapterModel model,
                                  @NotNull DebugAdapterFolderContent existing) throws IOException {
-        if (!LanguageServerFolderReader.isServerId(model.id())) {
-            // The reader would take it as the id of a template, and give the debug adapter another id
-            throw new IllegalArgumentException("The id of a debug adapter in a folder must be a UUID, not \"" + model.id() + "\"");
-        }
+        requireServerId(model.id());
         var base = model.templateBase();
         model.launchConfigurations().forEach(DebugAdapterFolderWriter::requireJsonObject);
         if (base != null) {
@@ -235,6 +232,47 @@ public final class DebugAdapterFolderWriter {
         }
         return new Result(new DebugAdapterFolderContent(files, deletions), Collections.unmodifiableMap(configurationIds),
                 names);
+    }
+
+    /**
+     * Returns the given files of the folder of the given debug adapter with its id and its template id in
+     * {@code template.json}, which only their values change in its text, as for a language server
+     * ({@link LanguageServerFolderWriter#writeId}), and no other change: the other files stay as they are, also
+     * those which {@link #write} would change, as the files of a base without {@code base/template.json}, which the
+     * reader reads as no base, and which {@link #write} deletes, or a debug configuration whose file it would rename.
+     * A copy of the folder of another debug adapter, which loaded with the id of its name (G7 of #2588), takes that id
+     * so, with nothing else changed.
+     *
+     * @param model    the debug adapter, whose debug configurations have the names of their files of the given files as
+     *                 their ids, as the reader and {@link #write} give them.
+     * @param existing the files of the folder now.
+     * @return the files of the folder, and the ids which the debug configurations read back with: their own.
+     * @throws IOException              if {@code template.json} isn't a JSON object, which merging would lose.
+     * @throws IllegalArgumentException if the id of the debug adapter isn't a UUID.
+     */
+    public @NotNull Result writeId(@NotNull ProjectDebugAdapterModel model,
+                                   @NotNull DebugAdapterFolderContent existing) throws IOException {
+        requireServerId(model.id());
+        var current = new LanguageServerFolderContent(existing.files());
+        Map<String, String> files = new LinkedHashMap<>(existing.files());
+        writer.putIdentity(files, current, model.id(), model.templateId());
+        Map<DebugMode, Map<String, String>> configurationIds = new EnumMap<>(DebugMode.class);
+        model.launchConfigurations().forEach(configuration -> configurationIds
+                .computeIfAbsent(configuration.getType(), mode -> new LinkedHashMap<>())
+                .putIfAbsent(configuration.getId(), configuration.getId()));
+        configurationIds.replaceAll((mode, ids) -> Collections.unmodifiableMap(ids));
+        return new Result(new DebugAdapterFolderContent(files), Collections.unmodifiableMap(configurationIds),
+                model.launchConfigurations().stream().map(LaunchConfiguration::getId).toList());
+    }
+
+    /**
+     * Refuses an id of a debug adapter which isn't a UUID, which is a bug of the caller: the reader would take it as
+     * the id of a template, and give the debug adapter another id.
+     */
+    private static void requireServerId(@NotNull String id) {
+        if (!LanguageServerFolderReader.isServerId(id)) {
+            throw new IllegalArgumentException("The id of a debug adapter in a folder must be a UUID, not \"" + id + "\"");
+        }
     }
 
     /**

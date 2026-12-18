@@ -39,6 +39,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 
+import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.waitForTheLoadOfItsFolder;
+
 /**
  * Two open projects, this one, A, and another one, B, for the language servers which a project shares in
  * {@code .lsp4ij/lsp/} (#2588), with the language servers of the projects and of the IDE which a test registers, which
@@ -67,6 +69,8 @@ public abstract class ProjectLanguageServersTestCase extends LSPCodeInsightFixtu
                 FileUtil.createTempDirectory("otherProject", null, true).toPath(), otherProjectLifetime);
         LanguageServiceAccessor.getInstance(getProject());
         LanguageServiceAccessor.getInstance(otherProject);
+        waitForTheLoadOfItsFolder(getProject());
+        waitForTheLoadOfItsFolder(otherProject);
     }
 
     @Override

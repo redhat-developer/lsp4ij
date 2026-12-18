@@ -515,6 +515,25 @@ public class ProjectDebugAdapterFolderWriteTest extends ProjectDebugAdaptersTest
         projectAdapters.remove(projectAdapter);
     }
 
+    public void testAnUpdateOfADebugAdapterUnregisteredBeforeItWritesNothing() {
+        var adapters = ProjectDebugAdapters.getInstance(getProject());
+        var projectAdapter = registerProjectAdapter(new ProjectUserDefinedDebugAdapterServerDefinition(getProject(),
+                model(UUID.randomUUID().toString()), folder(getProject(), "unregistered")));
+        // As when its folder was removed while its settings were open (#2588)
+        adapters.unregister(projectAdapter);
+        projectAdapters.remove(projectAdapter);
+
+        var result = adapters.update(projectAdapter, new UpdateDebugAdapterServerRequest(projectAdapter, "Renamed",
+                null, Map.of(), true, "project-adapter --renamed", 0, null, List.of(), mappings(PATTERN), null, null,
+                null, false, null, UserDefinedTransport.STDIO), true);
+
+        assertEquals(WriteResult.UNREGISTERED, result.write());
+        assertNull(result.event());
+        assertEquals(WriteResult.UNREGISTERED, adapters.write(projectAdapter, projectAdapter.getModel()));
+        assertFalse("the folder, which is no longer its own, must not be written", Files.exists(projectAdapter.getFolder()));
+        assertEquals("Project adapter", projectAdapter.getDisplayName());
+    }
+
     public void testTheCommandOfAnInstallerIsWrittenForItsDebugAdapterOnly() {
         var adapters = ProjectDebugAdapters.getInstance(getProject());
         String serverId = UUID.randomUUID().toString();

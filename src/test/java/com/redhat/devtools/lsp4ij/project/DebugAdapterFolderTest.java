@@ -15,6 +15,7 @@ package com.redhat.devtools.lsp4ij.project;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
 import com.intellij.openapi.application.PathManager;
 import com.intellij.openapi.application.WriteAction;
 import com.intellij.openapi.util.Disposer;
@@ -30,6 +31,8 @@ import com.intellij.openapi.vfs.newvfs.events.VFileDeleteEvent;
 import com.intellij.openapi.vfs.newvfs.events.VFileEvent;
 import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
+import com.redhat.devtools.lsp4ij.LanguageServerBundle;
+import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.dap.DebugMode;
 import com.redhat.devtools.lsp4ij.dap.LaunchConfiguration;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
@@ -95,6 +98,26 @@ public class DebugAdapterFolderTest extends BasePlatformTestCase {
         assertEquals("0.31.0", json(folder, "base/template.json").get("lastChanged").getAsString());
         assertEquals("Base launch", json(folder, "base/launch.json").get("name").getAsString());
         assertEquals("written again, the folder doesn't change", List.of(), write(read, folder));
+    }
+
+    public void testWriteIdWrittenWholeKeepsATemplateIdWhichIsntAString() throws IOException {
+        // A copy which loads with the id of its name, whose template id isn't a string: the reader gives none
+        String newId = "9c8b7a6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d";
+        var model = read(folder("numeric-template-id", Map.of("template.json", """
+                {"id": "%s", "templateId": 7, "name": "Ids"}""".formatted(ID)))).withId(newId);
+        assertNull(model.templateId());
+        // A name without quotes, which the scan doesn't read
+        String unquoted = "// The adapter\n{name: \"Unquoted\", \"id\": \"%s\", \"templateId\": 7}".formatted(ID);
+
+        String written = WRITER.writeId(model, new DebugAdapterFolderContent(Map.of("template.json", unquoted)))
+                .content().get("template.json");
+
+        assertNotNull(written);
+        assertFalse("written whole, without its comments", written.contains("// The adapter"));
+        var json = JsonParser.parseString(written).getAsJsonObject();
+        assertEquals(newId, json.get("id").getAsString());
+        assertEquals("the template id which the model hasn't stays as it is", new JsonPrimitive(7), json.get("templateId"));
+        assertEquals("Unquoted", json.get("name").getAsString());
     }
 
     public void testTheSocketIsWrittenOnlyIfTheCommandAndTheReadyPatternDontGiveTheTransport() throws IOException {
@@ -262,6 +285,67 @@ public class DebugAdapterFolderTest extends BasePlatformTestCase {
 
         assertEquals("nothing is written", template, text("not-an-object/template.json"));
         assertFalse(Files.exists(root.resolve("not-an-object/launch.json")));
+    }
+
+    public void testADebugConfigurationWhichIsNoJsonObjectIsRefusedWithItsFile() throws IOException {
+        String template = "{\"id\": \"%s\", \"name\": \"Not an object\"}".formatted(ID);
+        String reason = "a debug configuration must be a JSON object, which this file isn't";
+        // JSON, which the template manager would cast to an object, with an error which names no file
+        int i = 0;
+        for (String text : List.of("", "[]", "null", "// Nothing yet\n", "\"launch\"")) {
+            for (String file : List.of("launch.json", "attach.pid.json")) {
+                var folder = folder("not-an-object-" + i++, Map.of("template.json", template, file, text));
+                try {
+                    read(folder);
+                    fail(file + " with " + text + " must be refused");
+                } catch (LanguageServerFolderReader.InvalidJsonFileException e) {
+                    assertEquals(file, e.getFile());
+                    assertEquals(reason, e.getReason());
+                }
+            }
+        }
+        // Those of a base, which the template manager reads too if the base has a template.json
+        var base = folder("not-an-object-base", Map.of("template.json", template,
+                "base/template.json", template, "base/launch.json", "[]"));
+        try {
+            read(base);
+            fail("the debug configuration of the base must be refused");
+        } catch (LanguageServerFolderReader.InvalidJsonFileException e) {
+            assertEquals("base/launch.json", e.getFile());
+            assertEquals(reason, e.getReason());
+        }
+        // And only then: without one, the base isn't read
+        var noBase = folder("not-an-object-no-base", Map.of("template.json", template, "base/launch.json", "[]"));
+        assertNull(read(noBase).templateBase());
+    }
+
+    public void testWhatTheTemplateSaysOtherwiseThanLsp4ijReadsItIsGivenToTheCaller() throws IOException {
+        var folder = folder("problems", Map.of("template.json", """
+                {"id": "%s", "name": "Problems", "socket": {"mode": "typo"},
+                 "defaultLaunchConfiguration": "launch.missing.json", "defaultAttachConfiguration": 42}"""
+                        .formatted(ID),
+                "launch.json", "{\"name\": \"Launch\"}",
+                "attach.json", "{\"name\": \"Attach\"}"));
+        List<String> problems = new ArrayList<>();
+
+        var model = new DebugAdapterFolderReader(OS).read(folder, DebugAdapterFolderContent.read(folder), problems::add);
+
+        assertEquals(List.of(LanguageServerBundle.messageHtmlBody("language.server.template.socket.mode", "typo"),
+                DAPBundle.messageHtmlBody("dap.project.folder.default.configuration.missing",
+                        "defaultLaunchConfiguration", "launch.missing.json"),
+                DAPBundle.messageHtmlBody("dap.project.folder.default.configuration.missing",
+                        "defaultAttachConfiguration", "42")), problems);
+        assertEquals("the folder loads, with the first ones by name as the defaults", "Launch",
+                LaunchConfiguration.findLaunchConfiguration(model.launchConfigurations()).getName());
+        assertEquals("Attach", LaunchConfiguration.findAttachConfiguration(model.launchConfigurations()).getName());
+        // A default which the folder has, or none, is no problem
+        var fine = folder("fine", Map.of("template.json", """
+                {"id": "%s", "name": "Fine", "defaultLaunchConfiguration": "launch.json",
+                 "defaultAttachConfiguration": null}""".formatted(ID),
+                "launch.json", "{\"name\": \"Launch\"}"));
+        List<String> none = new ArrayList<>();
+        new DebugAdapterFolderReader(OS).read(fine, DebugAdapterFolderContent.read(fine), none::add);
+        assertEquals(List.of(), none);
     }
 
     public void testDebugConfigurationsAreAddedRenamedMovedAndRemoved() throws IOException {

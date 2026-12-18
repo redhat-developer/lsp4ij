@@ -140,4 +140,17 @@ public interface UserDefinedLanguageServerStore {
      */
     @NotNull
     ServerLocalValues localValues();
+
+    /**
+     * Returns the values of the given language server which belong to this machine, as {@link #localValues()} has them,
+     * for that language server only, which a task of it, as its installer, reads and sets by its id: a store which keeps
+     * them for the registration of a language server gives none to one which is no longer registered, and keeps none of
+     * it, also once another one of the same id replaced it (#2588).
+     *
+     * @param definition the language server.
+     * @return the values of the language server which belong to this machine.
+     */
+    default @NotNull ServerLocalValues localValuesOf(@NotNull UserDefinedLanguageServerDefinition definition) {
+        return localValues();
+    }
 }
