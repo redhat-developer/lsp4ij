@@ -168,10 +168,10 @@ public class LanguageServerSuggestionEditorNotificationProvider implements Edito
                 || LSPIJEditorUtils.isTextMateFile(file);
         boolean notebook = NotebookSupport.isNotebookFile(virtualFile);
         if (notebook) {
-            // A Jupyter notebook which the IDE opens as text has no notebook support: a language server created for it
-            // would get the JSON of the notebook as a text document, as basedpyright would as Python (#2707). One which
-            // the IDE opens with its notebook support, whose cells LSP4IJ synchronizes, can have one (#2715)
-            if (text || NotebookSupport.getCellsProvider() == null) {
+            // A Jupyter notebook which the IDE opens as text, or whose cells it can't read, has no notebook support: a
+            // language server created for it would get the JSON of the notebook as a text document, as basedpyright would
+            // as Python (#2707). One whose cells the IDE reads, which LSP4IJ synchronizes, can have one (#2715)
+            if (text || !NotebookSupport.canReadCells(project, virtualFile)) {
                 return null;
             }
         } else if (!text) {
