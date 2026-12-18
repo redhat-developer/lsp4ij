@@ -11,6 +11,7 @@
 package com.redhat.devtools.lsp4ij.dap.settings.ui;
 
 import com.google.gson.JsonParseException;
+import com.intellij.diff.requests.SimpleDiffRequest;
 import com.intellij.openapi.editor.event.DocumentListener;
 import com.intellij.openapi.fileChooser.FileChooserDescriptor;
 import com.intellij.openapi.fileChooser.FileChooserDescriptorFactory;
@@ -19,10 +20,12 @@ import com.intellij.openapi.ui.ComboBox;
 import com.intellij.ui.DocumentAdapter;
 import com.intellij.ui.HyperlinkLabel;
 import com.intellij.ui.SimpleListCellRenderer;
+import com.intellij.ui.components.ActionLink;
 import com.intellij.ui.components.JBCheckBox;
 import com.intellij.ui.components.JBLabel;
 import com.intellij.ui.components.JBTextField;
 import com.intellij.ui.components.fields.ExtendableTextField;
+import com.intellij.ui.components.panels.VerticalLayout;
 import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.JBUI;
 import com.intellij.util.ui.UIUtil;
@@ -37,7 +40,9 @@ import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAd
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.settings.ui.DescriptionPanel;
 import com.redhat.devtools.lsp4ij.settings.ui.SchemaBackedJsonTextField;
+import com.redhat.devtools.lsp4ij.templates.TemplateComparison;
 import org.jetbrains.annotations.ApiStatus;
+import org.jetbrains.annotations.Nls;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -50,6 +55,7 @@ import javax.swing.JList;
 import javax.swing.JPanel;
 import javax.swing.JRadioButton;
 import javax.swing.ScrollPaneConstants;
+import javax.swing.SwingConstants;
 import javax.swing.border.Border;
 import javax.swing.event.DocumentEvent;
 import javax.swing.plaf.basic.BasicRadioButtonUI;
@@ -213,6 +219,9 @@ public final class DebugSessionPanel {
     private final @Nullable JComponent referred;
     // REFER: says that they are the run configuration's own ones, with the link which removes them
     private final @Nullable JComponent ownCopy;
+    // REFER: above the link which removes them, compares them with those of the debug configuration which they were
+    // copied from (#2736)
+    private final @Nullable ActionLink compareLink;
     // The debug mode which the form shows
     private @NotNull DebugMode debugMode = DebugMode.LAUNCH;
     // EDIT: the debug configurations of the debug adapter which is edited, as they were given
@@ -406,8 +415,15 @@ public final class DebugSessionPanel {
             parametersForm.addComponent(parameters, 0);
             referred = createParametersSource("dap.settings.editor.configuration.parameters.referred",
                     "dap.settings.editor.configuration.parameters.edit", this::editParameters);
+            compareLink = TemplateComparison.createLink(
+                    DAPBundle.message("dap.settings.editor.configuration.parameters.compare"),
+                    this::compareWithDebugConfiguration);
+            // Shown disabled, rather than hidden as a disabled link hides itself, so that its tooltip says why there is
+            // nothing to compare with
+            compareLink.setAutoHideOnDisable(false);
+            // First, as what to look at before resetting them
             ownCopy = createParametersSource("dap.settings.editor.configuration.parameters.own",
-                    "dap.settings.editor.configuration.parameters.reset", this::resetParameters);
+                    "dap.settings.editor.configuration.parameters.reset", this::resetParameters, compareLink);
             parametersForm.addComponent(referred);
             parametersForm.addComponent(ownCopy);
             // The watcher of the run configuration editor doesn't see the edits of the JSON of an own copy
@@ -425,6 +441,7 @@ public final class DebugSessionPanel {
             parametersForm.addComponentFillVertically(parameters, 0);
             referred = null;
             ownCopy = null;
+            compareLink = null;
         }
         parameters.addDocumentListener(new DocumentListener() {
             @Override
@@ -1000,14 +1017,20 @@ public final class DebugSessionPanel {
     }
 
     /**
-     * Creates the line under the DAP parameters which says where they come from, with the link which changes it.
+     * Creates the line under the DAP parameters which says where they come from, with the link which changes it, below
+     * the given links. The links are one below the other, as those of the hint of the own values: on one row, a dialog
+     * narrower than the page would wrap the second one to a row which the panel, as high as one row, cuts off (#2618).
      */
     private static @NotNull JComponent createParametersSource(@NotNull String commentKey,
                                                               @NotNull String linkKey,
-                                                              @NotNull Runnable action) {
+                                                              @NotNull Runnable action,
+                                                              @NotNull JComponent... linksBefore) {
         var link = new HyperlinkLabel(DAPBundle.message(linkKey));
         link.addHyperlinkListener(e -> action.run());
-        var linkPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        var linkPanel = new JPanel(new VerticalLayout(0, SwingConstants.LEFT));
+        for (var linkBefore : linksBefore) {
+            linkPanel.add(linkBefore);
+        }
         linkPanel.add(link);
         var source = new BorderLayoutPanel();
         source.addToTop(DescriptionPanel.create(DAPBundle.messageHtmlBody(commentKey)));
@@ -1062,7 +1085,7 @@ public final class DebugSessionPanel {
      * of the debug configuration which it refers to, read only, with their variables filled in as the run fills them.
      */
     private void showParameters() {
-        if (mode != Mode.REFER || referred == null || ownCopy == null) {
+        if (mode != Mode.REFER || referred == null || ownCopy == null || compareLink == null) {
             return;
         }
         // An own copy doesn't use the debug configuration, which "Reset to the debug configuration" brings back
@@ -1070,6 +1093,9 @@ public final class DebugSessionPanel {
         parameters.setViewer(!own);
         referred.setVisible(!own);
         ownCopy.setVisible(own);
+        TemplateComparison.setAvailable(compareLink,
+                DAPBundle.message("dap.settings.editor.configuration.parameters.compare.tooltip"),
+                getNothingToCompareWith());
         if (!own) {
             setParameters(fillVariables(getReferredParameters()));
         }
@@ -1080,9 +1106,68 @@ public final class DebugSessionPanel {
      * written, as the run takes them (see {@link DAPRunConfigurationOptions#findDebugConfiguration}).
      */
     private @NotNull String getReferredParameters() {
-        var configuration =
-                DAPRunConfigurationOptions.findDebugConfiguration(debugAdapter, debugMode, configurationId);
+        var configuration = findReferredConfiguration();
         return configuration != null ? Objects.requireNonNullElse(configuration.getContent(), "") : "";
+    }
+
+    /**
+     * Returns the debug configuration which the run configuration refers to, as the run finds it: without a debug
+     * adapter, the default one of the debug mode.
+     */
+    private @Nullable LaunchConfiguration findReferredConfiguration() {
+        return DAPRunConfigurationOptions.findDebugConfiguration(debugAdapter, debugMode, configurationId);
+    }
+
+    /**
+     * Returns why the own DAP parameters have no debug configuration to compare with (#2736): the run configuration
+     * has no debug adapter, or one which isn't found, or its debug adapter doesn't have the debug configuration which
+     * it refers to any more. A default debug configuration, which stands in for a debug adapter which has none of the
+     * debug mode, is the one which Edit DAP parameters copied, which they are compared with.
+     *
+     * @return why there is nothing to compare with, or null if there is a debug configuration.
+     */
+    private @Nullable @Nls String getNothingToCompareWith() {
+        if (debugAdapter == null) {
+            return DAPBundle.message("dap.settings.editor.configuration.parameters.compare.noDebugAdapter");
+        }
+        if (findReferredConfiguration() == null) {
+            return DAPBundle.message("dap.settings.editor.configuration.parameters.compare.notFound", configurationId,
+                    debugAdapter.getDisplayName());
+        }
+        return null;
+    }
+
+    /**
+     * Compare with debug configuration (#2736): shows the run configuration's own DAP parameters, as they are edited,
+     * against those of the debug configuration which it refers to, which Edit DAP parameters copied them from, in the
+     * diff viewer of the IDE, as Compare with template shows a server against its template. The debug configuration is
+     * on the left, read only, as it is written, and the own DAP parameters on the right, which the diff viewer edits
+     * through the document of their field: what the user takes over changes the field, which Apply of the editor
+     * saves, and Cancel drops. Nothing changes by itself, as a run configuration may be shared. Own DAP parameters
+     * which are those of the debug configuration are said to be so.
+     */
+    private void compareWithDebugConfiguration() {
+        var configuration = findReferredConfiguration();
+        if (!own || debugAdapter == null || configuration == null || compareLink == null) {
+            // The link is hidden or disabled then
+            return;
+        }
+        String name = configuration.getName();
+        var part = TemplateComparison.Part.edited(project,
+                DAPBundle.message("dap.settings.editor.configuration.parameters.field"),
+                Objects.requireNonNullElse(configuration.getContent(), ""),
+                parameters);
+        String title = DAPBundle.message("dap.settings.editor.configuration.parameters.compare.title", name);
+        String debugConfigurationTitle = DAPBundle.message(
+                "dap.settings.editor.configuration.parameters.compare.debugConfiguration", name,
+                debugAdapter.getDisplayName());
+        String ownTitle = DAPBundle.message("dap.settings.editor.configuration.parameters.compare.own");
+        List<SimpleDiffRequest> requests = part.isSame()
+                ? List.of()
+                : List.of(TemplateComparison.createRequest(project, title, part, debugConfigurationTitle, ownTitle));
+        TemplateComparison.show(project, compareLink, requests,
+                DAPBundle.message("dap.settings.editor.configuration.parameters.compare.same", name),
+                DAPBundle.message("dap.settings.editor.configuration.parameters.compare.same.title"));
     }
 
     /**

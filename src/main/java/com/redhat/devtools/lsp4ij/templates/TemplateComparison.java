@@ -32,11 +32,13 @@ import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.ui.components.ActionLink;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.settings.ui.JsonTextField;
+import org.jetbrains.annotations.Nls;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import javax.swing.JComponent;
 import java.awt.event.ActionListener;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Consumer;
@@ -171,13 +173,34 @@ public final class TemplateComparison {
         String templateTitle = LanguageServerBundle.message("template.compare.content.template", template.getName());
         return parts.stream()
                 .filter(part -> !part.isSame())
-                .map(part -> new SimpleDiffRequest(
+                .map(part -> createRequest(project,
                         LanguageServerBundle.message("template.compare.request.title", serverName, part.title()),
-                        readOnly(project, part.template()),
-                        part.serverContent().get(),
+                        part,
                         templateTitle,
                         serverTitle))
                 .toList();
+    }
+
+    /**
+     * Returns the diff request which shows the given part against the value which it was made from: that value on the
+     * left, read only, and the part on the right, which the diff viewer edits if the part is edited. Compare with
+     * template shows a part of a server against its template so, and Compare with debug configuration the own DAP
+     * parameters of a run configuration against those of its debug configuration (#2736).
+     *
+     * @param project       the project.
+     * @param title         the title of the diff viewer.
+     * @param part          the part, whose template is the value which it was made from.
+     * @param templateTitle the title of that value, above it.
+     * @param serverTitle   the title of the part, above it.
+     * @return the diff request.
+     */
+    public static @NotNull SimpleDiffRequest createRequest(@NotNull Project project,
+                                                           @NotNull @Nls String title,
+                                                           @NotNull Part part,
+                                                           @NotNull @Nls String templateTitle,
+                                                           @NotNull @Nls String serverTitle) {
+        return new SimpleDiffRequest(title, readOnly(project, part.template()), part.serverContent().get(),
+                templateTitle, serverTitle);
     }
 
     /**
@@ -195,14 +218,33 @@ public final class TemplateComparison {
                             @NotNull ServerTemplate template,
                             @NotNull String serverName,
                             @NotNull List<SimpleDiffRequest> requests) {
+        show(project, parent, requests,
+                LanguageServerBundle.message("template.compare.same", serverName, template.getName()),
+                LanguageServerBundle.message("template.compare.title"));
+    }
+
+    /**
+     * Shows the given diff requests in the diff viewer, which can go from one to the next, or the given message if
+     * there are none, as nothing differs.
+     *
+     * @param project  the project.
+     * @param parent   the component which the diff viewer, or the message, opens over.
+     * @param requests the diff requests of the parts which differ.
+     * @param same     the message which says that nothing differs.
+     * @param title    the title of that message.
+     */
+    public static void show(@NotNull Project project,
+                            @NotNull JComponent parent,
+                            @NotNull List<SimpleDiffRequest> requests,
+                            @NotNull @Nls String same,
+                            @NotNull @Nls String title) {
         if (requests.isEmpty()) {
-            Messages.showInfoMessage(parent,
-                    LanguageServerBundle.message("template.compare.same", serverName, template.getName()),
-                    LanguageServerBundle.message("template.compare.title"));
+            Messages.showInfoMessage(parent, same, title);
             return;
         }
-        // Modal over a modal dialog, as the settings, and a window of its own otherwise, as from the LSP console
-        DiffManager.getInstance().showDiff(project, new SimpleDiffRequestChain(requests),
+        // Modal over a modal dialog, as the settings, and a window of its own otherwise, as from the LSP console. A
+        // copy, as the chain looks for null in the list, which a list of List.of() doesn't let it do
+        DiffManager.getInstance().showDiff(project, new SimpleDiffRequestChain(new ArrayList<>(requests)),
                 new DiffDialogHints(null, parent));
     }
 
@@ -221,13 +263,38 @@ public final class TemplateComparison {
                                                  @Nullable ServerTemplate template,
                                                  @NotNull String tooltip,
                                                  @NotNull Runnable compare) {
-        ActionListener listener = e -> compare.run();
-        var link = new ActionLink(LanguageServerBundle.message("template.compare.action"), listener);
-        link.setEnabled(template != null);
-        link.setToolTipText(template != null
-                ? tooltip
+        var link = createLink(LanguageServerBundle.message("template.compare.action"), compare);
+        setAvailable(link, tooltip, template != null
+                ? null
                 : LanguageServerBundle.message("template.compare.action.notFound", templateId));
         return link;
+    }
+
+    /**
+     * Creates the link of a comparison, which {@link #setAvailable} enables or disables.
+     *
+     * @param text    the text of the link.
+     * @param compare shows the comparison.
+     * @return the link.
+     */
+    public static @NotNull ActionLink createLink(@NotNull @Nls String text, @NotNull Runnable compare) {
+        ActionListener listener = e -> compare.run();
+        return new ActionLink(text, listener);
+    }
+
+    /**
+     * Enables the given link of a comparison, with a tooltip which says what it shows, or disables it, with a tooltip
+     * which says why there is nothing to compare with.
+     *
+     * @param link        the link.
+     * @param tooltip     the tooltip of the link, while it is enabled.
+     * @param unavailable why there is nothing to compare with, or null if there is.
+     */
+    public static void setAvailable(@NotNull ActionLink link,
+                                    @NotNull String tooltip,
+                                    @Nullable @Nls String unavailable) {
+        link.setEnabled(unavailable == null);
+        link.setToolTipText(unavailable == null ? tooltip : unavailable);
     }
 
     /**

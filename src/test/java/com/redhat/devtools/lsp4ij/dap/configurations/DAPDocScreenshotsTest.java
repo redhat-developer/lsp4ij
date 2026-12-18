@@ -263,7 +263,9 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
                               "args": ["--verbose"]
                             }""");
                 })
-                .callout(ui -> ui.link("Reset to the debug configuration")));
+                // Compare with debug configuration, an action link, above Reset to the debug configuration (#2736)
+                .callout(ui -> ui.union(ui.button("Compare with debug configuration"),
+                        ui.link("Reset to the debug configuration"))));
         Consumer<DAPRunConfiguration> copiedBy030 = c -> {
             // As LSP4IJ 0.30 copied its debug adapter, whose command changed since
             var debugAdapter = (UserDefinedDebugAdapterServerDefinition) c.getOptions().getDebugAdapterServer();

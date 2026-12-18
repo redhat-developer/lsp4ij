@@ -429,6 +429,12 @@ attach. The run configuration then sends its own copy, and `Debug configuration:
 `Reset to the debug configuration` removes the copy: the run configuration uses the debug configuration again. The copy
 belongs to the debug mode: the run configuration stores the one of its debug mode only (see [Debug Mode](#debug-mode)).
 
+`Compare with debug configuration`, above it, shows the copy as the editor has it, edits not applied yet included,
+against the DAP parameters of the debug configuration which it was copied from, read only on the left, in the diff
+viewer of the IDE. A change which you take over changes the copy in the editor, which `Apply` saves. The link is
+disabled, with a tooltip which says why, without a debug adapter, or when the debug adapter no longer has that debug
+configuration.
+
 ![Own DAP parameters](./images/DAP_run_configuration_own_parameters.png)
 
 #### Attach
