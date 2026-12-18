@@ -35,20 +35,23 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.logging.Handler;
 import java.util.logging.Level;
 import java.util.logging.LogRecord;
 import java.util.logging.Logger;
 
-import static org.junit.Assert.assertEquals;
-
 /**
  * What the tests of the language servers and of the debug adapters which a project shares (#2588) do alike.
  */
 final class ProjectServerTestSupport {
+
+    // How long a test waits for the disk to have what a write gave the VFS
+    private static final int DISK_WRITE_TIMEOUT_SECONDS = 10;
 
     private ProjectServerTestSupport() {
     }
@@ -105,14 +108,24 @@ final class ProjectServerTestSupport {
 
     /**
      * Asserts that the given revision, which a server of a project took from a write of its folder, is the one which
-     * the folder has on disk: the next write, which is made against it, would fail otherwise.
+     * the folder has on disk: the next write, which is made against it, would fail otherwise. Since 2026.3, the IDE
+     * writes the file of a document which it saves in the background, after the save: the VFS has the new text at
+     * once, and the disk shortly after, which this waits for.
      */
     static void assertRevisionOnDisk(@Nullable FolderRevision revision,
                                      @NotNull Path folder,
                                      @NotNull FolderRevision.Format format) {
+        var onDisk = new AtomicReference<FolderRevision>();
+        PlatformTestUtil.waitWithEventsDispatching(
+                () -> "the revision which the server took is its folder as the write wrote it: on disk "
+                        + onDisk.get() + ", taken " + revision,
+                () -> Objects.equals(onDisk.updateAndGet(previous -> readFromDisk(folder, format)), revision),
+                DISK_WRITE_TIMEOUT_SECONDS);
+    }
+
+    private static @NotNull FolderRevision readFromDisk(@NotNull Path folder, @NotNull FolderRevision.Format format) {
         try {
-            assertEquals("the revision which the server took is its folder as the write wrote it",
-                    FolderRevision.readFromDisk(folder, format), revision);
+            return FolderRevision.readFromDisk(folder, format);
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
