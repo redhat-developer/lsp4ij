@@ -14,14 +14,16 @@ import com.google.common.reflect.TypeToken;
 import com.google.gson.*;
 import com.intellij.execution.configuration.EnvironmentVariablesData;
 import com.redhat.devtools.lsp4ij.JSONUtils;
-import com.redhat.devtools.lsp4ij.dap.configurations.options.EnvironmentVariablesDataConfigurable;
+import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.internal.MinLsp4ijVersion;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
+import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.lang.reflect.Type;
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 
 import static com.redhat.devtools.lsp4ij.templates.ServerTemplate.*;
@@ -119,6 +121,43 @@ public abstract class ServerTemplateJsonDeserializer<T extends ServerTemplate>  
             return EnvironmentVariablesData.create(envs , includeSystemEnvironmentVariables);
         }
         return null;
+    }
+
+    /**
+     * Returns the transport of the "socket" object of the template, and the standard input and output without one.
+     * A mode which isn't known, or none, is the standard input and output, and a port which isn't a number from 0 to
+     * 65535 lets LSP4IJ choose a free one; each is added to the given problems. A debug adapter says how LSP4IJ talks
+     * to it as a language server does (#2588).
+     */
+    protected static @NotNull UserDefinedTransport deserializeSocket(@NotNull JsonObject jsonObject,
+                                                                     @NotNull List<String> problems) {
+        JsonObject socket = JSONUtils.getJsonObject(jsonObject, SOCKET_JSON_PROPERTY);
+        if (socket == null) {
+            return UserDefinedTransport.STDIO;
+        }
+        String modeId = JSONUtils.getString(socket, SOCKET_MODE_JSON_PROPERTY);
+        var mode = UserDefinedTransport.Mode.fromId(modeId);
+        if (modeId == null) {
+            problems.add(LanguageServerBundle.messageHtmlBody("language.server.template.socket.mode.missing"));
+        } else if (!mode.getId().equals(modeId)) {
+            problems.add(LanguageServerBundle.messageHtmlBody("language.server.template.socket.mode", modeId));
+        }
+        return UserDefinedTransport.of(mode, JSONUtils.getString(socket, SOCKET_HOST_JSON_PROPERTY), port(socket, problems));
+    }
+
+    /**
+     * Returns the port of the "socket" object, and 0, which lets LSP4IJ choose a free one, without a port.
+     */
+    private static int port(@NotNull JsonObject socket, @NotNull List<String> problems) {
+        if (!socket.has(SOCKET_PORT_JSON_PROPERTY)) {
+            return 0;
+        }
+        Integer port = JSONUtils.getInteger(socket, SOCKET_PORT_JSON_PROPERTY);
+        if (port == null || port < 0 || port > 65_535) {
+            problems.add(LanguageServerBundle.messageHtmlBody("language.server.template.socket.port", socket.get(SOCKET_PORT_JSON_PROPERTY)));
+            return 0;
+        }
+        return port;
     }
 
     protected abstract T createServerTemplateInstance();

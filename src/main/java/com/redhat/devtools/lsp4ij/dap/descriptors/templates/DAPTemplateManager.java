@@ -18,11 +18,12 @@ import static com.redhat.devtools.lsp4ij.templates.ServerTemplate.TEMPLATE_FILE_
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
@@ -101,40 +102,48 @@ public class DAPTemplateManager extends ServerTemplateManager<DAPTemplate> {
     @Nullable
     public DAPTemplate createDapTemplate(@NotNull VirtualFile templateFolder) throws IOException {
         try {
-            String templateJson = null;
-            String installerJson = null;
-            List<LaunchConfiguration> launchConfigurations = new ArrayList<>();
-
-            // In the order of their names, whatever the order of the children: the New Debug Adapter Server dialog
-            // fills the first launch configuration and the first attach configuration of the template
-            List<VirtualFile> files = Arrays.stream(templateFolder.getChildren())
-                    .sorted(Comparator.comparing(VirtualFile::getName))
-                    .toList();
-            for (VirtualFile file : files) {
-                if (file.isDirectory()) {
-                    continue;
-                }
-                String fileName = file.getName();
-                if (TEMPLATE_FILE_NAME.equals(fileName)) {
-                    templateJson = VfsUtilCore.loadText(file);
-                } else if (INSTALLER_FILE_NAME.equals(fileName)) {
-                    installerJson = VfsUtilCore.loadText(file);
-                } else {
-                    DebugMode type = getDebugMode(fileName);
-                    if (type != null) {
-                        String launchJson = VfsUtilCore.loadText(file);
-                        JsonObject launch = (JsonObject) JsonParser.parseString(launchJson);
-                        JsonElement jsonName = launch.get("name");
-                        String name = jsonName != null ? jsonName.getAsString() : "undefined";
-                        LaunchConfiguration launchConfiguration = new LaunchConfiguration(fileName, name, launchJson, type);
-                        launchConfigurations.add(launchConfiguration);
-                    }
+            Map<String, String> files = new HashMap<>();
+            for (VirtualFile file : templateFolder.getChildren()) {
+                if (!file.isDirectory() && isTemplateFile(file.getName())) {
+                    files.put(file.getName(), VfsUtilCore.loadText(file));
                 }
             }
+            return createDapTemplate(templateFolder.getName(), files);
+        } catch (Exception e) {
+            LOGGER.warn("Error while loading DAP template", e);
+            return null;
+        }
+    }
 
-            if (templateJson == null) {
-                // Don't continue, if no template.json is found
-                throw new FileNotFoundException("template.json is required");
+    /**
+     * Parses the given texts of the files of a template, as {@link #createDapTemplate(VirtualFile)} parses those of a
+     * folder: the folder of a debug adapter which a project shares reads its files as UTF-8 itself (#2588).
+     *
+     * @param folderName the name of the folder of the template, for the messages.
+     * @param files      the texts of the files of the template by their names, as {@code template.json}.
+     * @return the template.
+     * @throws IOException if template.json is missing, empty or invalid, or a debug configuration isn't a JSON object.
+     */
+    @ApiStatus.Internal
+    public @NotNull DAPTemplate createDapTemplate(@NotNull String folderName,
+                                                 @NotNull Map<String, String> files) throws IOException {
+        String templateJson = files.get(TEMPLATE_FILE_NAME);
+        if (templateJson == null) {
+            // Don't continue, if no template.json is found
+            throw new FileNotFoundException("template.json is required");
+        }
+        try {
+            // In the order of their names, whatever the order of the children: the New Debug Adapter Server dialog
+            // fills the first launch configuration and the first attach configuration of the template
+            List<LaunchConfiguration> launchConfigurations = new ArrayList<>();
+            for (String fileName : files.keySet().stream().sorted().toList()) {
+                DebugMode type = getDebugMode(fileName);
+                if (type != null) {
+                    String launchJson = files.get(fileName);
+                    JsonObject launch = (JsonObject) JsonParser.parseString(launchJson);
+                    launchConfigurations.add(new LaunchConfiguration(fileName, getLaunchConfigurationName(launch),
+                            launchJson, type));
+                }
             }
 
             GsonBuilder builder = new GsonBuilder();
@@ -142,13 +151,43 @@ public class DAPTemplateManager extends ServerTemplateManager<DAPTemplate> {
             Gson gson = builder.create();
 
             DAPTemplate template = gson.fromJson(templateJson, DAPTemplate.class);
+            if (template == null) {
+                // Gson reads an empty text as no value
+                throw new IOException("template.json of " + folderName + " is empty");
+            }
             template.setLaunchConfigurations(launchConfigurations);
-            template.setInstallerConfiguration(installerJson);
+            template.setInstallerConfiguration(files.get(INSTALLER_FILE_NAME));
             return template;
-        } catch (Exception e) {
-            LOGGER.warn("Error while loading DAP template", e);
-            return null;
+        } catch (RuntimeException e) {
+            // Gson's accessors throw an unchecked exception for a value of another type than a template has there
+            throw new IOException("The template of " + folderName + " is invalid: "
+                    + Objects.requireNonNullElse(e.getMessage(), e.toString()), e);
         }
+    }
+
+    /**
+     * Returns the name of a debug configuration, which its JSON has as {@code name}, as a template gives it.
+     *
+     * @param launch the JSON of the debug configuration.
+     * @return the name of the debug configuration, or {@code undefined} if its JSON has none.
+     */
+    @ApiStatus.Internal
+    public static @NotNull String getLaunchConfigurationName(@NotNull JsonObject launch) {
+        JsonElement jsonName = launch.get("name");
+        return jsonName != null ? jsonName.getAsString() : "undefined";
+    }
+
+    /**
+     * Returns true if a file of the given name is one of a template: its {@code template.json}, its
+     * {@code installer.json}, or a debug configuration ({@link #getDebugMode(String)}).
+     *
+     * @param fileName the name of a file of the folder of a template.
+     * @return true if the file is one of the template.
+     */
+    @ApiStatus.Internal
+    public static boolean isTemplateFile(@NotNull String fileName) {
+        return TEMPLATE_FILE_NAME.equals(fileName) || INSTALLER_FILE_NAME.equals(fileName)
+                || getDebugMode(fileName) != null;
     }
 
     /**
@@ -186,8 +225,15 @@ public class DAPTemplateManager extends ServerTemplateManager<DAPTemplate> {
         return null;
     }
 
-    @Nullable
-    private DebugMode getDebugMode(String fileName) {
+    /**
+     * Returns the debug mode of the debug configuration of a template in the file of the given name: a launch for
+     * {@code launch.*}, an attach for {@code attach.*}.
+     *
+     * @param fileName the name of a file of the folder of a template.
+     * @return the debug mode, or null if the file is no debug configuration.
+     */
+    @ApiStatus.Internal
+    public static @Nullable DebugMode getDebugMode(@NotNull String fileName) {
         if (fileName.startsWith(LAUNCH_FILE_START_NAME)) {
             return DebugMode.LAUNCH;
         }

@@ -115,14 +115,19 @@ final class TemplateJsonEntries {
         JsonObject socket = merged ? current.getAsJsonObject().deepCopy() : new JsonObject();
         LanguageServerTemplate read = merged ? readBack(SOCKET_JSON_PROPERTY, current) : null;
         UserDefinedTransport was = read != null ? read.getTransport() : null;
-        if (was == null || was.mode() != transport.mode()) {
+        // For a new mode, the host and the port are compared with those which the file stores, not with those which
+        // they read back as: a socket of the standard input and output reads back without its host and port
+        boolean sameMode = was != null && was.mode() == transport.mode();
+        if (!sameMode) {
             socket.addProperty(SOCKET_MODE_JSON_PROPERTY, transport.mode().getId());
         }
-        if (was == null || !Objects.equals(was.host(), transport.host())) {
-            put(socket, SOCKET_HOST_JSON_PROPERTY, transport.host() != null ? new JsonPrimitive(transport.host()) : null);
+        JsonElement host = transport.host() != null ? new JsonPrimitive(transport.host()) : null;
+        if (sameMode ? !Objects.equals(was.host(), transport.host()) : !Objects.equals(socket.get(SOCKET_HOST_JSON_PROPERTY), host)) {
+            put(socket, SOCKET_HOST_JSON_PROPERTY, host);
         }
-        if (was == null || was.port() != transport.port()) {
-            put(socket, SOCKET_PORT_JSON_PROPERTY, export || transport.port() != 0 ? new JsonPrimitive(transport.port()) : null);
+        JsonElement port = export || transport.port() != 0 ? new JsonPrimitive(transport.port()) : null;
+        if (sameMode ? was.port() != transport.port() : !Objects.equals(socket.get(SOCKET_PORT_JSON_PROPERTY), port)) {
+            put(socket, SOCKET_PORT_JSON_PROPERTY, port);
         }
         return socket;
     }

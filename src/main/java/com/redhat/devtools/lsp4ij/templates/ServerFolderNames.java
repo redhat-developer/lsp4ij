@@ -73,12 +73,30 @@ public final class ServerFolderNames {
      */
     public static @NotNull String allocateUniqueFolderName(@Nullable String displayName,
                                                            @NotNull Set<String> usedFolderNames) {
+        return allocateUniqueFolderName(displayName, usedFolderNames, 0);
+    }
+
+    /**
+     * Returns the part of a new name, for the server or the file of the given name, which isn't one of the given used
+     * names, and adds it to them, as {@link #allocateUniqueFolderName(String, Set)} does, but at most as long as the
+     * 200 bytes leave beside the given number of bytes of the rest of the name, such as the start and the extension of
+     * a file name.
+     *
+     * @param displayName     the name of the server or the file, or null for one without.
+     * @param usedFolderNames the keys of the parts which are used already, to which the key of the new part is added.
+     * @param reservedBytes   the number of bytes in UTF-8 of the rest of the name.
+     * @return the part of the name.
+     */
+    public static @NotNull String allocateUniqueFolderName(@Nullable String displayName,
+                                                           @NotNull Set<String> usedFolderNames,
+                                                           int reservedBytes) {
+        int maxBytes = Math.max(1, MAX_FOLDER_NAME_BYTES - reservedBytes);
         String baseName = sanitizeZipFolderName(displayName);
-        String candidate = normalizeTruncatedFolderName(truncateUtf8(baseName, MAX_FOLDER_NAME_BYTES), MAX_FOLDER_NAME_BYTES);
+        String candidate = normalizeTruncatedFolderName(truncateUtf8(baseName, maxBytes), maxBytes);
         int suffix = 2;
         while (!usedFolderNames.add(folderNameKey(candidate))) {
             String suffixText = " (" + suffix + ")";
-            int maxBaseBytes = Math.max(1, MAX_FOLDER_NAME_BYTES - utf8ByteLength(suffixText));
+            int maxBaseBytes = Math.max(1, maxBytes - utf8ByteLength(suffixText));
             String truncatedBase = normalizeTruncatedFolderName(truncateUtf8(baseName, maxBaseBytes), maxBaseBytes);
             candidate = truncatedBase + suffixText;
             suffix++;
@@ -89,9 +107,12 @@ public final class ServerFolderNames {
     /**
      * Returns the key of a folder name, which is the same for the names that a file system may take for the same folder:
      * names that differ only in their case, as on Windows and macOS, or in the normalization of their Unicode characters,
-     * as on APFS.
+     * as on APFS. The names of the files of a folder have the same keys.
+     *
+     * @param folderName the name of a folder or of a file.
+     * @return the key of the name, which {@link #allocateUniqueFolderName} takes in its used names.
      */
-    private static @NotNull String folderNameKey(@NotNull String folderName) {
+    public static @NotNull String folderNameKey(@NotNull String folderName) {
         return Normalizer.normalize(folderName.toLowerCase(Locale.ROOT), Normalizer.Form.NFC);
     }
 

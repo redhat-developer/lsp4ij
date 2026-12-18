@@ -128,8 +128,8 @@ public record LanguageServerFolderContent(@NotNull Map<String, String> files, @N
         return new LanguageServerFolderContent(files);
     }
 
-    private static void readFiles(@NotNull VirtualFile folder, @NotNull String prefix, @NotNull List<String> names,
-                                  @NotNull Map<String, String> files) throws IOException {
+    static void readFiles(@NotNull VirtualFile folder, @NotNull String prefix, @NotNull List<String> names,
+                          @NotNull Map<String, String> files) throws IOException {
         for (String name : names) {
             VirtualFile file = child(folder, name);
             if (file != null && !file.isDirectory()) {

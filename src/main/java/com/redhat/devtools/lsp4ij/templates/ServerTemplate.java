@@ -74,6 +74,12 @@ public abstract class ServerTemplate {
     // Working directory
     public static final String WORKING_DIR_JSON_PROPERTY = "workingDir";
 
+    // How LSP4IJ talks to the server, which a language server and a debug adapter say the same way (#2588)
+    public static final String SOCKET_JSON_PROPERTY = "socket";
+    public static final String SOCKET_MODE_JSON_PROPERTY = "mode";
+    public static final String SOCKET_HOST_JSON_PROPERTY = "host";
+    public static final String SOCKET_PORT_JSON_PROPERTY = "port";
+
     private String id;
     private String name;
     private @Nullable String url;
@@ -89,6 +95,7 @@ public abstract class ServerTemplate {
     private @Nullable String lastChanged;
     private List<ServerMapping> serverMappings;
     private boolean dev;
+    private @NotNull List<String> problems = List.of();
 
     // ---------- Commons for id, name, command
 
@@ -157,6 +164,20 @@ public abstract class ServerTemplate {
 
     public void setEnvData(@Nullable EnvironmentVariablesData envData) {
         this.envData = envData;
+    }
+
+    /**
+     * Returns what LSP4IJ couldn't use in the template, such as a socket mode it doesn't know, each as a message which
+     * says what it does instead.
+     *
+     * @return the problems of the template as escaped HTML fragments for validation, empty if it has none.
+     */
+    public @NotNull List<String> getProblems() {
+        return problems;
+    }
+
+    public void setProblems(@NotNull List<String> problems) {
+        this.problems = List.copyOf(problems);
     }
 
     // ---------- Commons Methods for file mappings
