@@ -20,8 +20,10 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.nio.file.Path;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * A user-defined language server which a project shares in its folder {@code .lsp4ij/lsp/<name>/} (#2588): it serves
@@ -41,6 +43,15 @@ public class ProjectUserDefinedLanguageServerDefinition extends UserDefinedLangu
     private final @NotNull ProjectLanguageServerStore store;
     // Replaced as a whole, by the event dispatch thread, and read from any thread
     private volatile @NotNull ProjectLanguageServerModel model;
+    // The revision of the folder which the model was made from, which the registration of the language server takes,
+    // and which changes with the model, under the lock of the language server, on the event dispatch thread; null until
+    // it is registered
+    private volatile @Nullable FolderRevision revision;
+    // The revisions which the writes of the command of installers were made against, and replaced, since the last
+    // other write, and the revision which the last of them wrote, under the lock of the language server: a page of the
+    // settings loaded before them, or between them, takes the folder as they wrote it
+    private final @NotNull Set<FolderRevision> replacedByInstallers = new HashSet<>();
+    private @Nullable FolderRevision writtenByInstallers;
 
     /**
      * Creates the language server of the given model, which the given folder of the given project stores.
@@ -116,6 +127,51 @@ public class ProjectUserDefinedLanguageServerDefinition extends UserDefinedLangu
     }
 
     /**
+     * Returns the revision of the folder which the model of this language server was made from, which a write of its
+     * folder is made against, unless the page of its settings gives the one which it writes against: the write changes
+     * nothing if the folder no longer has it. The page of its settings, whose form shows the model, writes against it
+     * too, as the model and the revision change together, on the event dispatch thread, which the page runs on.
+     *
+     * @return the revision, or null if the language server wasn't registered.
+     */
+    public @Nullable FolderRevision getRevision() {
+        return revision;
+    }
+
+    /**
+     * Takes the revision of the folder which the model of this language server was made from, as it is registered.
+     *
+     * @param revision the revision.
+     */
+    void setRevision(@NotNull FolderRevision revision) {
+        synchronized (this) {
+            this.revision = revision;
+            // Not one which the installers wrote
+            replacedByInstallers.clear();
+            writtenByInstallers = null;
+        }
+    }
+
+    /**
+     * Returns the revision of the folder which the writes of the command of installers wrote, if one of them was made
+     * against the given one or replaced it, and no other write came after them. A page of the settings which writes
+     * against the given one, as it was loaded before or between the installers which ran from its Installer tab,
+     * writes against the folder as the last of them wrote it, rather than fail as if another process had changed it.
+     *
+     * @param revision the revision which the page writes against.
+     * @return the revision which the installers wrote over it, or null.
+     */
+    public @Nullable FolderRevision getRevisionWrittenByInstallersOver(@NotNull FolderRevision revision) {
+        synchronized (this) {
+            // The revision which the last of them wrote, which another write would have replaced
+            var written = this.revision;
+            return written != null && written == writtenByInstallers && replacedByInstallers.contains(revision)
+                    ? written
+                    : null;
+        }
+    }
+
+    /**
      * Returns true if the folder of this language server has its command and its transport: not while an installer's
      * write of those which it set is pending, nor once that write failed, until another write succeeds.
      *
@@ -143,14 +199,20 @@ public class ProjectUserDefinedLanguageServerDefinition extends UserDefinedLangu
      * which {@link ProjectServerConfigurations} keeps once the language server is registered, and the mappings, which
      * {@link ProjectLanguageServers} registers, aside.
      *
-     * @param model    the new model of this language server, of its id.
-     * @param replaced the command and the transport which this language server used when the write of the model
-     *                 began, which it replaces by those of the model if it uses them still: an installer which set
-     *                 others during the write writes them next. Null to keep those which it uses, which an installer
-     *                 may have set on this machine only, rather than take those of the model, which are the ones of the
-     *                 folder.
+     * @param model       the new model of this language server, of its id.
+     * @param replaced    the command and the transport which this language server used when the write of the model
+     *                    began, which it replaces by those of the model if it uses them still: an installer which set
+     *                    others during the write writes them next. Null to keep those which it uses, which an installer
+     *                    may have set on this machine only, rather than take those of the model, which are the ones of
+     *                    the folder.
+     * @param revision    the revision of the folder which the model was made from, as it was written.
+     * @param installedOver for a write of the command of an installer, the revision which it was made against; null
+     *                      for any other write.
      */
-    void setModel(@NotNull ProjectLanguageServerModel model, @Nullable CommandLineAndTransport replaced) {
+    void setModel(@NotNull ProjectLanguageServerModel model,
+                  @Nullable CommandLineAndTransport replaced,
+                  @NotNull FolderRevision revision,
+                  @Nullable FolderRevision installedOver) {
         if (!model.id().equals(getId())) {
             throw new IllegalArgumentException("The model of '" + model.id() + "' isn't one of '" + getId() + "'");
         }
@@ -158,6 +220,18 @@ public class ProjectUserDefinedLanguageServerDefinition extends UserDefinedLangu
         // Its write of the folder comes later, outside of this lock (UICommandLineUpdater)
         synchronized (this) {
             this.model = model;
+            // Each revision of the writes of installers in a row, which a page loaded before or between them has
+            if (installedOver == null) {
+                replacedByInstallers.clear();
+                writtenByInstallers = null;
+            } else {
+                replacedByInstallers.add(installedOver);
+                if (this.revision != null) {
+                    replacedByInstallers.add(this.revision);
+                }
+                writtenByInstallers = revision;
+            }
+            this.revision = revision;
             setName(nameOf(model, folder));
             setUrl(model.url());
             if (replaced != null && replaced.equals(getCommandLineAndTransport())) {

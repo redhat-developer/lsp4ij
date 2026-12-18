@@ -44,6 +44,8 @@ import com.redhat.devtools.lsp4ij.launching.UserDefinedLanguageServerStore;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateManager;
 import com.redhat.devtools.lsp4ij.launching.ui.UICommandLineUpdater;
+import com.redhat.devtools.lsp4ij.project.FolderRevision;
+import com.redhat.devtools.lsp4ij.project.FolderWriteFailure;
 import com.redhat.devtools.lsp4ij.project.ProjectLanguageServers;
 import com.redhat.devtools.lsp4ij.project.ProjectUserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
@@ -64,9 +66,12 @@ import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.PropertyKey;
 import org.jetbrains.annotations.TestOnly;
 import org.jetbrains.annotations.VisibleForTesting;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import javax.swing.*;
 import java.awt.FlowLayout;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -91,6 +96,8 @@ import java.util.stream.Collectors;
  */
 public class LanguageServerView implements Disposable {
 
+    private static final Logger LOGGER = LoggerFactory.getLogger(LanguageServerView.class);
+
     private final LanguageServerNameProvider languageServerNameProvider;
     private final boolean canExecuteInstaller;
     private final JPanel myMainPanel;
@@ -113,6 +120,12 @@ public class LanguageServerView implements Disposable {
     private @Nullable Runnable beforeApplyServerDefinitionCommit;
     // true while apply() saves the page, on the event dispatch thread
     private boolean applying;
+    // The revision of the folder of a language server which a project shares (#2588) which the form shows, which its
+    // Apply writes against, so that it doesn't write over a change of the folder which it doesn't show: the one which
+    // the model was made from when the page was loaded, then the one which the page wrote, or the one which an Apply
+    // found instead and told the user of, which the next one writes over, and only that one; null for another
+    // language server
+    private @Nullable FolderRevision folderBaseline;
 
     public LanguageServerView(@NotNull LanguageServerDefinition languageServerDefinition,
                               @Nullable LanguageServerNameProvider languageServerNameProvider,
@@ -336,6 +349,11 @@ public class LanguageServerView implements Disposable {
         try {
             resetFields();
             recordSyncedInstallerBaseline();
+            if (languageServerDefinition instanceof ProjectUserDefinedLanguageServerDefinition projectServer) {
+                // The one of the model which the fields show, not the folder as it is now, which may have changed
+                // since
+                folderBaseline = projectServer.getRevision();
+            }
         } finally {
             suppressValidation = false;
         }
@@ -753,9 +771,10 @@ public class LanguageServerView implements Disposable {
      * @param changes what {@link #saveSettings()} changed.
      * @param stored  the values which the language server stored when the page applied, which the updates of an
      *                installer during the write are compared with, if it fails.
-     * @throws ConfigurationException if the folder can't be written, once the events of the settings of the project,
-     *                                which are saved, fire: the Settings dialog stays open on OK, with the edits, for
-     *                                another Apply.
+     * @throws ConfigurationException if the folder can't be written, which says why, as the only message of the
+     *                                failure, once the events of the settings of the project, which are saved, fire:
+     *                                the Settings dialog stays open on OK, with the edits, for another Apply, which
+     *                                writes them over a change of the folder which this one failed for.
      */
     private @NotNull AppliedChanges writeProjectServer(@NotNull AppliedChanges changes,
                                                        @NotNull StoredInstallerValues stored)
@@ -764,28 +783,91 @@ public class LanguageServerView implements Disposable {
         if (request == null || !(request.serverDefinition() instanceof ProjectUserDefinedLanguageServerDefinition projectServer)) {
             return changes;
         }
-        var result = ProjectLanguageServers.getInstance(projectServer.getProject()).update(projectServer, request,
-                Objects.requireNonNull(changes.projectServerInputValues()), changes.projectServerKeepsCommandLine(),
-                false);
-        if (result.write() == ProjectLanguageServers.WriteResult.FAILED) {
-            // The page keeps the edits, which the folder doesn't have: an update of an installer is what differs from
-            // the values stored when the page applied, which the page takes where it has no edit
-            syncInstallerUpdatesSince(stored);
-            // The configurations went back to those of the folder, which the update told their listeners of
-            fireChanges(projectSettingsChanges(changes, projectServer));
-            throw new ConfigurationException(LanguageServerBundle.message("language.server.project.write.failed.apply",
-                    projectServer.getFolder(), projectServer.getDisplayName()));
+        var servers = ProjectLanguageServers.getInstance(projectServer.getProject());
+        // Against the revision of the folder which the form shows, as the command of an installer was written to it
+        // since, as by an installer which ran from the Installer tab, if the form took it (syncInstallerUpdates): a
+        // write of LSP4IJ, rather than a change of the folder which the page doesn't show, which the Apply would
+        // otherwise fail for. A form which keeps its own command over it fails as changed, so that the next Apply
+        // writes it over that of the installer as the user's choice, as the page of a debug adapter does
+        var installed = folderBaseline != null
+                ? projectServer.getRevisionWrittenByInstallersOver(folderBaseline)
+                : null;
+        if (installed != null && changes.projectServerKeepsCommandLine()) {
+            folderBaseline = installed;
         }
-        if (result.write() == ProjectLanguageServers.WriteResult.UNREGISTERED) {
-            // Removed or replaced while a dialog asked to check out a file: the folder may be written, but the values
-            // of this machine, as those of the inputs, which the language server kept, are gone with it
-            fireChanges(projectSettingsChanges(changes, projectServer));
-            throw new ConfigurationException(LanguageServerBundle.message(
+        var result = servers.updateFromPage(projectServer, request,
+                Objects.requireNonNull(changes.projectServerInputValues()), changes.projectServerKeepsCommandLine(),
+                folderBaseline);
+        if (result.write() == ProjectLanguageServers.WriteResult.WRITTEN) {
+            // The folder as the page wrote it, which the next Apply writes against: not read again, as a change made
+            // since would be taken for one which the page shows
+            folderBaseline = result.revision();
+        } else if (result.failure() != null && result.failure().found() != null) {
+            // The user, who is told of the change, applies the page over it next: over that change, and no other, as
+            // one made after it fails the next Apply too
+            folderBaseline = result.failure().found();
+        }
+        // Each result which isn't WRITTEN fails the Apply, a new one too, which the switch makes this page tell
+        var failure = switch (result.write()) {
+            case WRITTEN -> null;
+            case FAILED -> new ConfigurationException(failureMessage(projectServer,
+                    Objects.requireNonNull(result.failure())));
+            // Removed or replaced while a dialog asked to check out a file: the folder isn't written, and the values of
+            // this machine, as those of the inputs, which the language server kept, are gone with it
+            case UNREGISTERED -> new ConfigurationException(LanguageServerBundle.message(
                     "language.server.project.write.unregistered.apply", projectServer.getDisplayName()));
+            // Removed or replaced once the folder was written, as by a listener of the write: the values of this
+            // machine, which the language server kept, are gone with it
+            case UNREGISTERED_AFTER_WRITE -> new ConfigurationException(LanguageServerBundle.message(
+                    "language.server.project.write.unregistered.written.apply", projectServer.getDisplayName()));
+        };
+        if (failure != null) {
+            try {
+                if (result.write() == ProjectLanguageServers.WriteResult.FAILED) {
+                    // The page keeps the edits, which the folder doesn't have: an update of an installer is what
+                    // differs from the values stored when the page applied, which the page takes where it has no edit
+                    syncInstallerUpdatesSince(stored);
+                }
+                // The configurations went back to those of the folder, which the update told their listeners of
+                fireChanges(projectSettingsChanges(changes, projectServer));
+            } catch (RuntimeException e) {
+                // The failure of the folder is what the dialog tells, which an error of the page or of a listener
+                // mustn't hide
+                FolderWriteFailure.rethrowIfCancellation(e);
+                LOGGER.error("Couldn't tell the changes of the settings of '{}'", projectServer.getId(), e);
+            }
+            throw failure;
         }
         return new AppliedChanges(changes.enabledInAllProjects(), changes.enabledInThisProject(),
                 changes.projectSettingsChangedEvent(), changes.globalSettingsChangedEvent(), result.event(), null, null,
                 false);
+    }
+
+    /**
+     * Returns why the folder of the given language server couldn't be written, as the user reads it, with what to do,
+     * and the files which the write couldn't put back, which the user checks.
+     */
+    private static @NotNull String failureMessage(@NotNull ProjectUserDefinedLanguageServerDefinition projectServer,
+                                                  @NotNull FolderWriteFailure failure) {
+        Path folder = projectServer.getFolder();
+        String message = switch (failure.kind()) {
+            // With what the VCS said, or which directory can't be created
+            case READ_ONLY -> LanguageServerBundle.message("language.server.project.write.failed.apply", folder,
+                    projectServer.getDisplayName(), failure.detail());
+            case CHANGED -> LanguageServerBundle.message("language.server.project.write.changed.apply", folder);
+            case DELETED -> LanguageServerBundle.message("language.server.project.write.deleted.apply", folder);
+            // Which the VFS reads, and the next Apply, in a moment, writes
+            case REFRESHING -> LanguageServerBundle.message("language.server.project.write.refreshing.apply", folder,
+                    failure.detail());
+            case UNSAVED -> LanguageServerBundle.message("language.server.project.write.unsaved.apply",
+                    failure.detail());
+            case OTHER -> LanguageServerBundle.message("language.server.project.write.error.apply", folder,
+                    failure.detail());
+        };
+        return failure.notPutBack().isEmpty()
+                ? message
+                : FolderWriteFailure.asSentence(message) + " " + LanguageServerBundle.message(
+                "language.server.project.write.notPutBack", String.join(", ", failure.notPutBack()), folder);
     }
 
     /**

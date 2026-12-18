@@ -34,6 +34,7 @@ import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSettings.FilterItemSettings;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
+import com.redhat.devtools.lsp4ij.project.ProjectUserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
@@ -356,18 +357,27 @@ public class DefaultDebugAdapterDescriptor extends DebugAdapterDescriptor {
 
     /**
      * Returns the exception breakpoint filters of the debug sessions of this descriptor: those of the run configuration
-     * when it has no debug adapter, as the id of this descriptor is then its name (#2603), and otherwise those which
-     * the settings of the IDE keep under the id of its debug adapter, for all its run configurations.
+     * when it has no debug adapter, as the id of this descriptor is then its name (#2603), or one of its project, whose
+     * folder doesn't keep them (#2588), and otherwise those which the settings of the IDE keep under the id of its
+     * debug adapter, for all its run configurations.
      *
      * @return the exception breakpoint filters of the debug sessions of this descriptor.
      */
     @Override
     @ApiStatus.Internal
     public @NotNull FilterItemSettings getExceptionFilterSettings() {
-        if (getServerDefinition() == null && options instanceof DAPRunConfigurationOptions dapOptions) {
-            // Shared, copied, renamed and deleted with the run configuration, and not shared with a run configuration
-            // of the same name in another project
-            return dapOptions.getOrCreateExceptionFilters();
+        if (options instanceof DAPRunConfigurationOptions dapOptions) {
+            var serverDefinition = getServerDefinition();
+            if (serverDefinition == null) {
+                // Shared, copied, renamed and deleted with the run configuration, and not shared with a run
+                // configuration of the same name in another project
+                return dapOptions.getOrCreateExceptionFilters();
+            }
+            if (serverDefinition instanceof ProjectUserDefinedDebugAdapterServerDefinition) {
+                // Those which a debug adapter of the IDE of its id had, once, which the settings keep for the others
+                dapOptions.takeExceptionFiltersOf(serverDefinition.getId());
+                return dapOptions.getOrCreateExceptionFilters();
+            }
         }
         return super.getExceptionFilterSettings();
     }

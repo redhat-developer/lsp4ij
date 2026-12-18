@@ -94,17 +94,30 @@ public record ProjectDebugAdapterModel(@NotNull String id,
 
     /**
      * Returns the model of the given debug adapter of the IDE, without its environment variables, which the folder of
-     * a project doesn't store.
+     * a project doesn't store. A debug adapter of a project has the command, the transport and the mappings of its
+     * folder instead, with the mappings which this IDE can't resolve: not the command and the transport which an
+     * installer may have set on this machine only, which the folder can't take.
      *
      * @param definition a user-defined debug adapter.
      * @return the model of the debug adapter.
      */
     public static @NotNull ProjectDebugAdapterModel of(@NotNull UserDefinedDebugAdapterServerDefinition definition) {
-        var mappings = Stream.concat(definition.getLanguageMappings().stream(), definition.getFileTypeMappings().stream())
+        // The mappings of a debug adapter of a project are those of its folder, in their order there, with those of a
+        // language or a file type which this IDE doesn't have, as of a plugin which isn't installed, which the
+        // definition doesn't have. Its command and its transport are those which the team shares, which the model has
+        // together, rather than those of an installer on this machine
+        var current = definition instanceof ProjectUserDefinedDebugAdapterServerDefinition projectAdapter
+                ? projectAdapter.getModel()
+                : null;
+        var mappings = current != null
+                ? current.mappings()
+                : Stream.concat(definition.getLanguageMappings().stream(), definition.getFileTypeMappings().stream())
                 .toList();
         return new ProjectDebugAdapterModel(definition.getId(), definition.getDisplayName(), definition.getTemplateId(),
-                definition.getUrl(), definition.getCommandLine(), definition.getTransport(),
-                definition.getConnectTimeout(), definition.getDebugServerReadyPattern(), mappings, List.of(),
+                definition.getUrl(), current != null ? current.command() : definition.getCommandLine(),
+                current != null ? current.transport() : definition.getTransport(),
+                definition.getConnectTimeout(), definition.getDebugServerReadyPattern(), mappings,
+                current != null ? current.unresolvedMappings() : List.of(),
                 Objects.requireNonNullElse(definition.getLaunchConfigurations(), List.of()),
                 definition.getAttachAddress(), definition.getAttachPort(), definition.isAttachStartServer(),
                 definition.getInstallerConfiguration(), definition.getTemplateBase(),
@@ -131,20 +144,20 @@ public record ProjectDebugAdapterModel(@NotNull String id,
         private final String id;
         private String name;
         private final String templateId;
-        private final String url;
+        private String url;
         private String command;
         private UserDefinedTransport transport;
-        private final int connectTimeout;
-        private final String debugServerReadyPattern;
+        private int connectTimeout;
+        private String debugServerReadyPattern;
         private List<ServerMappingSettings> mappings;
         private final List<ServerMappingSettings> unresolvedMappings;
         private List<LaunchConfiguration> launchConfigurations;
-        private final String attachAddress;
+        private String attachAddress;
         private String attachPort;
-        private final boolean attachStartServer;
-        private final String installerConfiguration;
+        private boolean attachStartServer;
+        private String installerConfiguration;
         private DAPTemplateBase templateBase;
-        private final String ignoredTemplateVersion;
+        private String ignoredTemplateVersion;
 
         private Builder(@NotNull ProjectDebugAdapterModel model) {
             id = model.id;
@@ -171,6 +184,11 @@ public record ProjectDebugAdapterModel(@NotNull String id,
             return this;
         }
 
+        public @NotNull Builder url(@Nullable String url) {
+            this.url = url;
+            return this;
+        }
+
         public @NotNull Builder command(@Nullable String command) {
             this.command = command;
             return this;
@@ -181,8 +199,33 @@ public record ProjectDebugAdapterModel(@NotNull String id,
             return this;
         }
 
+        public @NotNull Builder connectTimeout(int connectTimeout) {
+            this.connectTimeout = connectTimeout;
+            return this;
+        }
+
+        public @NotNull Builder debugServerReadyPattern(@Nullable String debugServerReadyPattern) {
+            this.debugServerReadyPattern = debugServerReadyPattern;
+            return this;
+        }
+
+        public @NotNull Builder attachAddress(@Nullable String attachAddress) {
+            this.attachAddress = attachAddress;
+            return this;
+        }
+
         public @NotNull Builder attachPort(@Nullable String attachPort) {
             this.attachPort = attachPort;
+            return this;
+        }
+
+        public @NotNull Builder attachStartServer(boolean attachStartServer) {
+            this.attachStartServer = attachStartServer;
+            return this;
+        }
+
+        public @NotNull Builder installerConfiguration(@Nullable String installerConfiguration) {
+            this.installerConfiguration = installerConfiguration;
             return this;
         }
 
@@ -198,6 +241,11 @@ public record ProjectDebugAdapterModel(@NotNull String id,
 
         public @NotNull Builder templateBase(@Nullable DAPTemplateBase templateBase) {
             this.templateBase = templateBase;
+            return this;
+        }
+
+        public @NotNull Builder ignoredTemplateVersion(@Nullable String ignoredTemplateVersion) {
+            this.ignoredTemplateVersion = ignoredTemplateVersion;
             return this;
         }
 

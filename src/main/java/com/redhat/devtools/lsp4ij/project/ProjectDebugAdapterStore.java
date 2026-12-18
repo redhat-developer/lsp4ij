@@ -1,0 +1,224 @@
+/*******************************************************************************
+ * Copyright (c) 2026 Red Hat Inc. and others.
+ *
+ * This program and the accompanying materials are made available under the
+ * terms of the Eclipse Public License v. 2.0 which is available at
+ * http://www.eclipse.org/legal/epl-2.0, or the Apache License, Version 2.0
+ * which is available at https://www.apache.org/licenses/LICENSE-2.0.
+ *
+ * SPDX-License-Identifier: EPL-2.0 OR Apache-2.0
+ *
+ * Contributors:
+ *     Red Hat Inc. - initial API and implementation
+ *******************************************************************************/
+package com.redhat.devtools.lsp4ij.project;
+
+import com.intellij.notification.Notification;
+import com.intellij.notification.NotificationType;
+import com.intellij.notification.Notifications;
+import com.intellij.openapi.util.text.StringUtil;
+import com.redhat.devtools.lsp4ij.LSPNotificationConstants;
+import com.redhat.devtools.lsp4ij.dap.DAPBundle;
+import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
+import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition.CommandLineAndTransport;
+import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplateBase;
+import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSettings.FilterItemSettings;
+import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSettings.ItemSettings;
+import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterStore;
+import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
+import org.jetbrains.annotations.ApiStatus;
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
+
+import java.io.IOException;
+import java.util.Map;
+
+/**
+ * The store of the debug adapters which a project shares in {@code .lsp4ij/dap/} (#2588): their folders keep their
+ * settings, which {@link ProjectDebugAdapters} writes. A debug adapter has no value which belongs to this machine: its
+ * installer checks the installation once in each session of the IDE, whatever the store, and the run configurations
+ * which use it keep the exception breakpoint filters of their debug sessions (G24 of #2588).
+ */
+@ApiStatus.Internal
+public final class ProjectDebugAdapterStore implements UserDefinedDebugAdapterStore {
+
+    private final @NotNull ProjectDebugAdapters adapters;
+
+    ProjectDebugAdapterStore(@NotNull ProjectDebugAdapters adapters) {
+        this.adapters = adapters;
+    }
+
+    /**
+     * Returns the settings of the given debug adapter, as {@link #toItemSettings(ProjectUserDefinedDebugAdapterServerDefinition)}
+     * gives them. They are a copy: a change of their fields changes nothing, as the folder of a debug adapter changes
+     * only when {@link ProjectDebugAdapters} writes it.
+     */
+    @Override
+    public @Nullable ItemSettings getItemSettings(@NotNull String serverId) {
+        var definition = adapters.getDebugAdapterServer(serverId);
+        return definition != null ? toItemSettings(definition) : null;
+    }
+
+    @Override
+    public void setCommandLine(@NotNull String serverId,
+                               @Nullable String commandLine,
+                               @NotNull UserDefinedTransport transport) {
+        // For the debug adapter of the id now, rather than whichever has it once the write runs
+        var definition = adapters.getDebugAdapterServer(serverId);
+        if (definition != null) {
+            setCommandLine(definition, commandLine, transport);
+        }
+    }
+
+    @Override
+    public void setCommandLine(@NotNull UserDefinedDebugAdapterServerDefinition definition,
+                               @Nullable String commandLine,
+                               @NotNull UserDefinedTransport transport) {
+        if (!(definition instanceof ProjectUserDefinedDebugAdapterServerDefinition projectAdapter)) {
+            return;
+        }
+        if (!transport.equals(projectAdapter.getModel().transport())) {
+            // The folder has one transport, which all OSes share, and which the command of another OS may need: the
+            // debug adapter keeps the command and the transport of the installer on this machine, as it has them
+            notifyTransportKept(projectAdapter);
+            return;
+        }
+        // Checked again as the write runs, with the model and the folder of then (ProjectDebugAdapters#writeLater)
+        // The command of this machine, which goes under the key of its OS, and leaves the default of the others, and
+        // the transport of the folder, which the write never changes. Unless the debug adapter no longer has them once
+        // the write runs, as when the user applied another command before it, which the write would replace
+        adapters.writeLater(projectAdapter, model -> model.toBuilder().command(commandLine).build(),
+                new CommandLineAndTransport(commandLine, transport));
+    }
+
+    /**
+     * Returns true if the folder of the given debug adapter has its command and its transport, or if this machine keeps
+     * them as their transport isn't the one of the folder, which the folder can't take, nor a command which would need
+     * another socket in the folder; and false while an installer's write of them is pending, or after it failed, as for
+     * a read-only file.
+     */
+    @Override
+    public boolean hasCommandLineOf(@NotNull UserDefinedDebugAdapterServerDefinition definition) {
+        if (!(definition instanceof ProjectUserDefinedDebugAdapterServerDefinition projectAdapter)) {
+            return false;
+        }
+        // Under the lock which the installer takes to set them, so that the model and the transport go together
+        synchronized (projectAdapter) {
+            return projectAdapter.hasStoredCommandLine()
+                    || !projectAdapter.getTransport().equals(projectAdapter.getModel().transport())
+                    || !folderKeepsSocket(projectAdapter, projectAdapter.getModel().toBuilder()
+                    .command(projectAdapter.getCommandLine()).build());
+        }
+    }
+
+    /**
+     * Returns true if the folder of the given debug adapter can take the given model, of the command of an installer,
+     * without a change of its socket, which all OSes share ({@link DebugAdapterFolderWriter#keepsSocket}), as the
+     * folder was when the model of the debug adapter was read from it.
+     *
+     * @param definition the debug adapter.
+     * @param model      its model, with the command of the installer.
+     * @return true if the folder can take the command, with the socket which it has.
+     */
+    static boolean folderKeepsSocket(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition,
+                                     @NotNull ProjectDebugAdapterModel model) {
+        var revision = definition.getRevision();
+        try {
+            return revision != null && DebugAdapterFolderWriter.keepsSocket(model, revision.files());
+        } catch (IOException e) {
+            // A template.json which isn't a JSON object, which the write would refuse as well
+            return true;
+        }
+    }
+
+    /**
+     * Tells that the installer of the given debug adapter set a command which needs another transport than the one of
+     * its folder, which all OSes share, so that the debug adapter uses them on this machine only.
+     */
+    static void notifyTransportKept(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition) {
+        Notifications.Bus.notify(new Notification(LSPNotificationConstants.LSP4IJ_GENERAL_NOTIFICATIONS_ID,
+                definition.getDisplayName(),
+                DAPBundle.message("dap.project.installer.transport.kept",
+                        StringUtil.escapeXmlEntities(definition.getDisplayName()),
+                        StringUtil.escapeXmlEntities(String.valueOf(definition.getFolder().getFileName()))),
+                NotificationType.WARNING), definition.getProject());
+    }
+
+    @Override
+    public void setTemplateBase(@NotNull String serverId, @Nullable DAPTemplateBase templateBase) {
+        var definition = adapters.getDebugAdapterServer(serverId);
+        if (definition != null) {
+            adapters.writeLater(definition, model -> model.toBuilder().templateBase(templateBase).build(),
+                    ProjectDebugAdapters.CommandLine.KEPT);
+        }
+    }
+
+    @Override
+    public void setIgnoredTemplateVersion(@NotNull String serverId, @Nullable String version) {
+        var definition = adapters.getDebugAdapterServer(serverId);
+        if (definition != null) {
+            adapters.writeLater(definition, model -> model.toBuilder().ignoredTemplateVersion(version).build(),
+                    ProjectDebugAdapters.CommandLine.KEPT);
+        }
+    }
+
+    /**
+     * Returns null: the run configurations which use a debug adapter of a project keep the exception breakpoint filters
+     * of their debug sessions, which they share with it (G24 of #2588).
+     */
+    @Override
+    public @Nullable FilterItemSettings getFilterSettings(@NotNull String id) {
+        return null;
+    }
+
+    /**
+     * Returns the settings of the given debug adapter: those of its model, with the command and the transport which it
+     * uses, which an installer may have set without its folder, as when the folder couldn't be written, or needed
+     * another transport than the one of the folder. The settings page shows those, and an Apply which leaves them as
+     * they are keeps them, rather than taking the command of the folder for a change. So is the name which it shows,
+     * the name of its folder for a template.json without one, which an Apply which leaves it as it is doesn't write.
+     *
+     * @param definition the debug adapter.
+     * @return the settings of the debug adapter.
+     */
+    static @NotNull ItemSettings toItemSettings(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition) {
+        // Under the lock which the installer takes to set them, so that the command and the transport go together
+        synchronized (definition) {
+            var settings = toItemSettings(definition.getModel());
+            settings.setServerName(definition.getDisplayName());
+            settings.setCommandLine(definition.getCommandLine());
+            settings.setTransport(definition.getTransport());
+            return settings;
+        }
+    }
+
+    /**
+     * Returns the settings of the given model, as the settings of the IDE would store the debug adapter, without
+     * environment variables, which a project doesn't share until #2588 part D.
+     *
+     * @param model the debug adapter, as its folder stores it.
+     * @return the settings of the debug adapter.
+     */
+    static @NotNull ItemSettings toItemSettings(@NotNull ProjectDebugAdapterModel model) {
+        var settings = new ItemSettings();
+        settings.setServerId(model.id());
+        settings.setServerName(model.name());
+        settings.setServerUrl(model.url());
+        settings.setTemplateId(model.templateId());
+        settings.setTemplateBase(model.templateBase());
+        settings.setIgnoredTemplateVersion(model.ignoredTemplateVersion());
+        settings.setUserEnvironmentVariables(Map.of());
+        settings.setIncludeSystemEnvironmentVariables(true);
+        settings.setCommandLine(model.command());
+        settings.setTransport(model.transport());
+        settings.setConnectTimeout(model.connectTimeout());
+        settings.setDebugServerReadyPattern(model.debugServerReadyPattern());
+        settings.setMappings(ProjectUserDefinedDebugAdapterServerDefinition.mappingsOf(model));
+        settings.setLaunchConfigurations(model.launchConfigurations());
+        settings.setAttachAddress(model.attachAddress());
+        settings.setAttachPort(model.attachPort());
+        settings.setAttachStartServer(model.attachStartServer());
+        settings.setInstallerConfiguration(model.installerConfiguration());
+        return settings;
+    }
+}

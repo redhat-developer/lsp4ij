@@ -69,6 +69,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 
+import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.dispatchTheEventsQueuedSoFar;
+
 /**
  * The language servers which a project shares in {@code .lsp4ij/lsp/} (#2588) serve the files of that project only,
  * with two open projects: this one, A, which shares them, and another one, B. The methods of the registry without a
@@ -205,7 +207,7 @@ public class ProjectLanguageServersTest extends ProjectLanguageServersTestCase {
 
         // The language servers are told later, on the event dispatch thread, and through the notifications of their
         // wrapper, which keep their order: a marker sent once they are told arrives after what they are told
-        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        dispatchTheEventsQueuedSoFar();
         var marker = sendMarker(wrapper, changes, "after");
         var received = List.copyOf(changes);
         assertEquals("the unrelated language server must get no configuration", List.of(marker),
@@ -238,7 +240,7 @@ public class ProjectLanguageServersTest extends ProjectLanguageServersTestCase {
         ProjectLanguageServers.getInstance(getProject()).unregister(projectServer);
         projectServers.remove(projectServer);
 
-        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        dispatchTheEventsQueuedSoFar();
         var marker = sendMarker(wrapper, changes, "after");
         var received = List.copyOf(changes);
         assertEquals("the settings of the other language server never changed", List.of(marker),
@@ -398,7 +400,7 @@ public class ProjectLanguageServersTest extends ProjectLanguageServersTestCase {
         // An installer without a project tells each open project, as UICommandLineUpdater does
         new UICommandLineUpdater(projectServer, null).setCommandLine("installed-server --stdio");
         // Its write of the folder comes later
-        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        dispatchTheEventsQueuedSoFar();
 
         assertEquals(1, eventsOfA.size());
         assertSame(UpdatedBy.INSTALLER, eventsOfA.get(0).getUpdatedBy());

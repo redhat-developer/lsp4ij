@@ -14,9 +14,11 @@
 package com.redhat.devtools.lsp4ij.dap.settings;
 
 import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
+import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplateBase;
 import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSettings.FilterItemSettings;
 import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSettings.ItemSettings;
+import com.redhat.devtools.lsp4ij.project.ProjectUserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
@@ -34,10 +36,13 @@ public interface UserDefinedDebugAdapterStore {
      * Returns the store of the given debug adapter.
      *
      * @param definition a debug adapter, user-defined or from a plugin.
-     * @return the store of the debug adapter: the settings of the IDE, which store every debug adapter until a debug
-     * adapter can be shared with a project.
+     * @return the store of the debug adapter: that of its project for one which a project shares, and otherwise the
+     * settings of the IDE.
      */
     static @NotNull UserDefinedDebugAdapterStore of(@NotNull DebugAdapterServerDefinition definition) {
+        if (definition instanceof ProjectUserDefinedDebugAdapterServerDefinition projectServer) {
+            return projectServer.getStore();
+        }
         return ide();
     }
 
@@ -68,6 +73,34 @@ public interface UserDefinedDebugAdapterStore {
      * @param transport   how LSP4IJ talks to the debug adapter with that command.
      */
     void setCommandLine(@NotNull String serverId, @Nullable String commandLine, @NotNull UserDefinedTransport transport);
+
+    /**
+     * Stores the command and the transport which an installer gave the given debug adapter, as
+     * {@link #setCommandLine(String, String, UserDefinedTransport)} does, for that debug adapter only: a store which
+     * stores them later stores nothing once another debug adapter of the same id replaced it.
+     *
+     * @param definition  the debug adapter.
+     * @param commandLine the command of the debug adapter.
+     * @param transport   how LSP4IJ talks to the debug adapter with that command.
+     */
+    default void setCommandLine(@NotNull UserDefinedDebugAdapterServerDefinition definition,
+                                @Nullable String commandLine,
+                                @NotNull UserDefinedTransport transport) {
+        setCommandLine(definition.getId(), commandLine, transport);
+    }
+
+    /**
+     * Returns true if this store has the command and the transport which the given debug adapter has, so that an
+     * installer which sets them again changes nothing. The settings of the IDE answer false: an installer which sets
+     * them again stores them, and tells the listeners of the debug adapter, as it always did. A store which stores them
+     * later, or which couldn't, answers false until it has them.
+     *
+     * @param definition the debug adapter.
+     * @return true if this store has the command and the transport of the debug adapter.
+     */
+    default boolean hasCommandLineOf(@NotNull UserDefinedDebugAdapterServerDefinition definition) {
+        return false;
+    }
 
     /**
      * Stores the values of the template which the given debug adapter was created from, after an update from it

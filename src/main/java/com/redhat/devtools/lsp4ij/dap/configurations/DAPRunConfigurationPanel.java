@@ -42,6 +42,7 @@ import com.redhat.devtools.lsp4ij.dap.settings.ui.NewDebugAdapterServerDialog;
 import com.redhat.devtools.lsp4ij.dap.settings.ui.PreferredHeightGridBagLayout;
 import com.redhat.devtools.lsp4ij.installation.CommandLineUpdater;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
+import com.redhat.devtools.lsp4ij.project.ProjectDebugAdapters;
 import com.redhat.devtools.lsp4ij.settings.ServerReference;
 import com.redhat.devtools.lsp4ij.settings.ServerReferenceChoices;
 import com.redhat.devtools.lsp4ij.settings.ServerTrace;
@@ -412,6 +413,10 @@ public final class DAPRunConfigurationPanel implements Disposable {
 
         refreshDebugAdapters();
         DebugAdapterManager.getInstance().addDebugAdapterServerListener(listener);
+        if (!project.isDefault()) {
+            // The debug adapters which the project shares, and those of the IDE which they replace (#2588)
+            ProjectDebugAdapters.getInstance(project).addDebugAdapterServerListener(listener);
+        }
         // A debug adapter which the user chose in this IDE, as with the fix of the check of the run configuration:
         // later, as the choice may come from the drop-down itself, which isn't changed while it tells its own choice
         ServerReferenceChoices.getInstance(project).addChangeListener(() -> ApplicationManager.getApplication()
@@ -716,7 +721,7 @@ public final class DAPRunConfigurationPanel implements Disposable {
         Comparator<DebugAdapterServerDefinition> byName =
                 Comparator.comparing(DebugAdapterServerDefinition::getDisplayName, String.CASE_INSENSITIVE_ORDER);
         // With the one which a conversion created, which the settings get once the run configuration is applied
-        var debugAdapters = Stream.concat(DebugAdapterManager.getInstance().getDebugAdapterServers().stream(),
+        var debugAdapters = Stream.concat(DebugAdapterManager.getInstance().getDebugAdapterServers(project).stream(),
                 Stream.ofNullable(getPendingDebugAdapter()));
         var choices = Stream.concat(missing, debugAdapters
                         .sorted(byName)
@@ -804,7 +809,7 @@ public final class DAPRunConfigurationPanel implements Disposable {
         }
         return serverId.equals(storedServerId) && storedReference != null
                 ? resolveStoredReference().server()
-                : DebugAdapterManager.getInstance().getDebugAdapterServerById(serverId);
+                : DebugAdapterManager.getInstance().getDebugAdapterServerById(project, serverId);
     }
 
     /**
@@ -836,7 +841,7 @@ public final class DAPRunConfigurationPanel implements Disposable {
      */
     private boolean standsInForStoredDebugAdapter(@NotNull DebugAdapterServerDefinition debugAdapter) {
         return DAPRunConfigurationOptions.isDebugAdapterId(storedServerId)
-                && DebugAdapterManager.getInstance().getDebugAdapterServerById(storedServerId) == null
+                && DebugAdapterManager.getInstance().getDebugAdapterServerById(project, storedServerId) == null
                 && resolveStoredReference().candidates().contains(debugAdapter);
     }
 
@@ -1309,6 +1314,10 @@ public final class DAPRunConfigurationPanel implements Disposable {
         disposed = true;
         clearConversion();
         DebugAdapterManager.getInstance().removeDebugAdapterServerListener(listener);
+        var projectAdapters = ProjectDebugAdapters.getInstanceIfCreated(project);
+        if (projectAdapters != null) {
+            projectAdapters.removeDebugAdapterServerListener(listener);
+        }
     }
 
     /**

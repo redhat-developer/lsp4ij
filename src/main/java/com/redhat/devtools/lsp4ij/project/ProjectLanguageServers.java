@@ -18,20 +18,17 @@ import com.intellij.notification.NotificationType;
 import com.intellij.notification.Notifications;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.application.ApplicationManager;
-import com.intellij.openapi.command.WriteCommandAction;
 import com.intellij.openapi.components.Service;
-import com.intellij.openapi.fileEditor.FileDocumentManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.openapi.vfs.LocalFileSystem;
-import com.intellij.openapi.vfs.ReadonlyStatusHandler;
 import com.intellij.openapi.vfs.VirtualFile;
-import com.intellij.util.ThrowableRunnable;
 import com.intellij.util.concurrency.ThreadingAssertions;
 import com.redhat.devtools.lsp4ij.LSPNotificationConstants;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry.UpdateServerDefinitionRequest;
+import com.redhat.devtools.lsp4ij.launching.UserDefinedLanguageServerSettings.UserDefinedLanguageServerItemSettings;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinitionListener;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinitionListener.LanguageServerAddedEvent;
@@ -49,7 +46,6 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -59,6 +55,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.UnaryOperator;
 
@@ -243,10 +240,17 @@ public final class ProjectLanguageServers implements Disposable {
          */
         FAILED,
         /**
-         * The folder was written, but the language server was unregistered meanwhile, as while a dialog asked to check
-         * out a file of the VCS, or the project closed: the language server, which is gone, doesn't change.
+         * The language server was unregistered meanwhile, or replaced by another one of its id, as while a dialog asked
+         * to check out a file of the VCS, or the project closed: nothing was written, and the language server, which is
+         * gone, doesn't change.
          */
-        UNREGISTERED
+        UNREGISTERED,
+        /**
+         * The folder was written, but the language server was unregistered once it was, as by a listener of the
+         * command of the write or of the configurations, or the project closed: the language server, which is gone,
+         * doesn't take the new model, nor the values of the inputs of this machine.
+         */
+        UNREGISTERED_AFTER_WRITE
     }
 
     /**
@@ -255,8 +259,55 @@ public final class ProjectLanguageServers implements Disposable {
      * @param write the write of its folder.
      * @param event the change, which the listeners of the project are told of, or null if nothing changed, or if the
      *              language server didn't change, as {@link #write()} says.
+     * @param failure why the folder wasn't written, for a {@link WriteResult#FAILED} write, and null otherwise.
+     * @param revision the revision of the folder which the write wrote, which the language server has now, for a
+     *                 {@link WriteResult#WRITTEN} write, and null otherwise: the page of its settings writes against it
+     *                 next.
      */
-    public record UpdateResult(@NotNull WriteResult write, @Nullable LanguageServerChangedEvent event) {
+    public record UpdateResult(@NotNull WriteResult write,
+                               @Nullable LanguageServerChangedEvent event,
+                               @Nullable FolderWriteFailure failure,
+                               @Nullable FolderRevision revision) {
+
+        public UpdateResult {
+            // A caller which tells the user why a write failed has a failure for each one which did
+            if ((failure != null) != (write == WriteResult.FAILED)) {
+                throw new IllegalArgumentException(write == WriteResult.FAILED
+                        ? "A failed write has a failure"
+                        : "Only a failed write has a failure, not a " + write + " one");
+            }
+            // The page of the settings writes against the revision which its Apply wrote next
+            if ((revision != null) != (write == WriteResult.WRITTEN)) {
+                throw new IllegalArgumentException(write == WriteResult.WRITTEN
+                        ? "A write which wrote the folder has the revision which it wrote"
+                        : "Only a write which wrote the folder has a revision, not a " + write + " one");
+            }
+        }
+
+        /**
+         * Creates the result of an update which wrote no revision of the folder.
+         *
+         * @param write   the write of its folder.
+         * @param event   the change, or null.
+         * @param failure why the folder wasn't written, for a {@link WriteResult#FAILED} write, and null otherwise.
+         */
+        public UpdateResult(@NotNull WriteResult write,
+                            @Nullable LanguageServerChangedEvent event,
+                            @Nullable FolderWriteFailure failure) {
+            this(write, event, failure, null);
+        }
+
+        /**
+         * Creates the result of an update whose write neither failed nor wrote the folder.
+         *
+         * @param write the write of its folder.
+         * @param event the change, or null.
+         * @throws IllegalArgumentException for a {@link WriteResult#FAILED} write, which has a failure, and for a
+         *                                  {@link WriteResult#WRITTEN} one, which has the revision which it wrote.
+         */
+        public UpdateResult(@NotNull WriteResult write, @Nullable LanguageServerChangedEvent event) {
+            this(write, event, null);
+        }
     }
 
     private final @NotNull Project project;
@@ -380,6 +431,58 @@ public final class ProjectLanguageServers implements Disposable {
     }
 
     /**
+     * Registers the language server of the given model, which was read from the given revision of the given folder, as
+     * {@link #register(ProjectUserDefinedLanguageServerDefinition, FolderRevision)} does.
+     *
+     * @param model    the language server, as its folder stores it.
+     * @param folder   the folder of the language server.
+     * @param revision the revision of the folder which the model was read from.
+     * @return the language server, or null if it is refused.
+     */
+    public @Nullable ProjectUserDefinedLanguageServerDefinition register(@NotNull ProjectLanguageServerModel model,
+                                                                         @NotNull Path folder,
+                                                                         @NotNull FolderRevision revision) {
+        var definition = new ProjectUserDefinedLanguageServerDefinition(project, model, folder);
+        return register(definition, revision) ? definition : null;
+    }
+
+    /**
+     * Registers the given language server of this project, as
+     * {@link #register(ProjectUserDefinedLanguageServerDefinition, FolderRevision)} does, with the revision of its
+     * folder as it is now on disk, which its model is taken to be made from. Only for a language server whose folder
+     * the caller just wrote, which has the files of its model then, or whose folder is missing, as one which the user
+     * creates: a model which the caller read from the folder before would be paired with what the folder has now, and a
+     * change made in between would be written over. A caller which read the model from the folder gives the revision
+     * which it read it from ({@link FolderRevision#of}) to
+     * {@link #register(ProjectUserDefinedLanguageServerDefinition, FolderRevision)}. A folder which can't be read
+     * refuses the language server, which the log tells, rather than pair its model with a revision which the folder may
+     * not have, against which each write would fail.
+     *
+     * @param definition the language server.
+     * @return true if it is registered, and false if it is refused, if its folder can't be read, if the project has a
+     * language server of its id, or if the project is closed.
+     */
+    public boolean register(@NotNull ProjectUserDefinedLanguageServerDefinition definition) {
+        FolderRevision revision;
+        try {
+            revision = FolderRevision.readFromDisk(definition.getFolder(), FolderRevision.Format.LANGUAGE_SERVER);
+        } catch (IOException e) {
+            LOGGER.warn("The language server '{}' isn't registered: its folder '{}' can't be read", definition.getId(),
+                    definition.getFolder(), e);
+            // As the callers of the IDE, which don't know of the folders of a project, don't tell
+            Notifications.Bus.notify(new Notification(LSPNotificationConstants.LSP4IJ_GENERAL_NOTIFICATIONS_ID,
+                    definition.getDisplayName(),
+                    LanguageServerBundle.message("language.server.project.folder.unreadable",
+                            StringUtil.escapeXmlEntities(definition.getDisplayName()),
+                            StringUtil.escapeXmlEntities(String.valueOf(definition.getFolder().getFileName())),
+                            StringUtil.escapeXmlEntities(FolderWriteFailure.describe(e))),
+                    NotificationType.WARNING), project);
+            return false;
+        }
+        return register(definition, revision);
+    }
+
+    /**
      * Registers the given language server of this project, without writing its folder: it starts for the open files of
      * this project which it serves, as when a plugin is installed without a restart. A language server of the IDE with
      * its id is removed from this project first, and one of a plugin refuses it, which a notification tells. Once the
@@ -387,10 +490,12 @@ public final class ProjectLanguageServers implements Disposable {
      * language servers.
      *
      * @param definition the language server.
+     * @param revision   the revision of its folder which its model was read from, which its writes are made against.
      * @return true if it is registered, and false if it is refused, if the project has a language server of its id, or if
      * the project is closed.
      */
-    public boolean register(@NotNull ProjectUserDefinedLanguageServerDefinition definition) {
+    public boolean register(@NotNull ProjectUserDefinedLanguageServerDefinition definition,
+                            @NotNull FolderRevision revision) {
         ThreadingAssertions.assertEventDispatchThread();
         if (definition.getProject() != project) {
             throw new IllegalArgumentException("The language server '" + definition.getId() + "' is one of the project '"
@@ -413,6 +518,7 @@ public final class ProjectLanguageServers implements Disposable {
                         project.getName(), serverId, definition.getDisplayName());
                 return false;
             }
+            definition.setRevision(revision);
             definition.setInputValues(store.localValues().getInputValues(serverId));
             configurations.put(definition.getModel());
             snapshot = snapshot.with(definition, associationsOf(definition));
@@ -482,9 +588,11 @@ public final class ProjectLanguageServers implements Disposable {
      * The values of the inputs of the command stay on this machine. The configurations of the language server are
      * written as {@link #getConfigurations()} has them, which the settings of the language server store there first, as
      * {@code LanguageServerView} does; if the folder can't be written, they go back to those of the folder. Once the
-     * project is closed, nothing changes. On the event dispatch thread, as {@link #write}, and without the lock of the
+     * project is closed, nothing changes. The folder is written against the revision which the model of the language
+     * server was made from ({@link ProjectUserDefinedLanguageServerDefinition#getRevision}): nothing is written if the
+     * folder no longer has it. On the event dispatch thread, as {@link #write}, and without the lock of the
      * language server, which its installer takes from its own thread: the write can ask to check out a file of the VCS
-     * in a dialog, and takes the write lock.
+     * in a dialog, and takes the write lock. A notification tells why the folder couldn't be written.
      *
      * @param definition the language server.
      * @param request    the new settings of the language server.
@@ -494,47 +602,62 @@ public final class ProjectLanguageServers implements Disposable {
     public @NotNull UpdateResult update(@NotNull ProjectUserDefinedLanguageServerDefinition definition,
                                         @NotNull UpdateServerDefinitionRequest request,
                                         boolean notify) {
-        return update(definition, request, definition.getInputValues(), keepsCommandLine(definition, request), notify);
+        return notifyIfFailed(definition, applyRequest(definition, request, definition.getInputValues(),
+                keepsCommandLine(definition, request), null, notify), false);
     }
 
     /**
      * Updates the given language server as {@link #update(ProjectUserDefinedLanguageServerDefinition, UpdateServerDefinitionRequest, boolean)}
-     * does, with the values of the inputs which the language server had when the request took its own: a value which an
-     * installer set since wins over the one of the request, as the settings page of a language server of the IDE merges
-     * it under the lock of the language server, which this update can't hold during its write. The same goes for the
-     * command and the transport: those of an installer set since stay, unless the request changed them.
+     * does, for the page of its settings, with the values of the inputs which the language server had when the request
+     * took its own: a value which an installer set since wins over the one of the request, as the settings page of a
+     * language server of the IDE merges it under the lock of the language server, which this update can't hold during
+     * its write. The same goes for the command and the transport: those of an installer set since stay, unless the
+     * request changed them. The page tells the user why the folder couldn't be written in its dialog: no notification
+     * tells it too. The listeners of this project aren't told of the change, which the page tells. The folder is
+     * written against the given revision, the one which the form of the page shows: if the folder no longer has it, as
+     * when a file of the folder was changed since, nothing is written, and the write fails as
+     * {@link FolderWriteFailure.Kind#CHANGED} or {@link FolderWriteFailure.Kind#DELETED}, with the revision which it
+     * found instead, rather than write the settings of the page over a change which the page doesn't show.
      *
      * @param definition          the language server.
      * @param request             the new settings of the language server.
      * @param inputValuesBaseline the values of the inputs of the language server when the request took its own.
      * @param keepsCommandLine    true if the request left the command and the transport as the language server used
      *                            them when the request took its own ({@link #keepsCommandLine}).
-     * @param notify              true to tell the listeners of this project of the change.
-     * @return what the update did, with the change, if any.
+     * @param folderBaseline      the revision of the folder which the page writes against: the one which the model of
+     *                            the language server was made from when the page was loaded, the one which the page
+     *                            wrote last ({@link UpdateResult#revision()}), or the one which the last write found
+     *                            instead ({@link FolderWriteFailure#found()}), which the user was told of; or null for
+     *                            the one of the model of the language server.
+     * @return what the update did, with the change, if any, or why the folder couldn't be written.
      */
-    public @NotNull UpdateResult update(@NotNull ProjectUserDefinedLanguageServerDefinition definition,
-                                        @NotNull UpdateServerDefinitionRequest request,
-                                        @NotNull Map<String, String> inputValuesBaseline,
-                                        boolean keepsCommandLine,
-                                        boolean notify) {
+    public @NotNull UpdateResult updateFromPage(@NotNull ProjectUserDefinedLanguageServerDefinition definition,
+                                                @NotNull UpdateServerDefinitionRequest request,
+                                                @NotNull Map<String, String> inputValuesBaseline,
+                                                boolean keepsCommandLine,
+                                                @Nullable FolderRevision folderBaseline) {
+        return applyRequest(definition, request, inputValuesBaseline, keepsCommandLine, folderBaseline, false);
+    }
+
+    private @NotNull UpdateResult applyRequest(@NotNull ProjectUserDefinedLanguageServerDefinition definition,
+                                               @NotNull UpdateServerDefinitionRequest request,
+                                               @NotNull Map<String, String> inputValuesBaseline,
+                                               boolean keepsCommandLine,
+                                               @Nullable FolderRevision folderBaseline,
+                                               boolean notify) {
         ThreadingAssertions.assertEventDispatchThread();
         if (isDisposed()) {
             LOGGER.debug("The project '{}' is closed: '{}' isn't updated", project.getName(), definition.getId());
-            return new UpdateResult(WriteResult.FAILED, null);
+            return closed();
         }
         String serverId = definition.getId();
         var model = definition.getModel();
+        Map<String, String> inputValues = request.inputValues() != null
+                ? request.inputValues()
+                : store.localValues().getInputValues(serverId);
         // A request which left the command and the transport as they were keeps those which the language server uses
         // now, which an installer may have set since, on this machine only, and the folder keeps its own. Otherwise it
         // changes them, which restarts the language server
-        var before = ProjectLanguageServerStore.toItemSettings(definition);
-        Map<String, String> inputValuesBefore = store.localValues().getInputValues(serverId);
-        Map<String, String> inputValues = request.inputValues() != null ? request.inputValues() : inputValuesBefore;
-        var shared = new UpdateServerDefinitionRequest(project, definition, request.name(), request.url(),
-                keepsCommandLine ? before.getCommandLine() : request.commandLine(), request.workingDir(), Map.of(),
-                true, request.mappings(), request.clientConfigurationContent(), request.installerConfigurationContent(),
-                request.workspaceFolderStrategyConfiguration(),
-                keepsCommandLine ? before.getTransport() : request.transport(), inputValues);
         var newModel = model.toBuilder()
                 .name(request.name())
                 .url(request.url())
@@ -555,21 +678,23 @@ public final class ProjectLanguageServers implements Disposable {
                     .initializationOptions(stored.getInitializationOptionsContent())
                     .experimental(stored.getExperimentalContent());
         }
-        var written = write(definition, newModel.build(), keepsCommandLine ? CommandLine.KEPT : CommandLine.OF_MODEL);
-        if (written == WriteResult.FAILED && getServerDefinition(serverId) == definition) {
+        var written = write(definition, newModel.build(), keepsCommandLine ? CommandLine.KEPT : CommandLine.OF_MODEL,
+                folderBaseline);
+        if (written.write() == WriteResult.FAILED && getServerDefinition(serverId) == definition) {
             // Nothing changes: the configurations go back to those of the folder, which their listeners are told of,
             // unless another language server replaced this one during the write, whose configurations they are now
             configurations.update(definition.getModel());
         }
-        if (written != WriteResult.WRITTEN) {
-            return new UpdateResult(written, null);
+        if (written.write() != WriteResult.WRITTEN) {
+            return written;
         }
         if (getServerDefinition(serverId) != definition) {
             // Replaced by a listener of the write, as of the configurations: the values of this machine, which go by
             // the id, are those of the language server which replaced it now
-            return new UpdateResult(WriteResult.UNREGISTERED, null);
+            return new UpdateResult(WriteResult.UNREGISTERED_AFTER_WRITE, null);
         }
         Map<String, String> storedInputValues = new LinkedHashMap<>(inputValues);
+        boolean inputValuesChanged;
         // Under the lock which the installer takes to set a value, which is then the one of the language server
         synchronized (definition) {
             var liveInputValues = definition.getInputValues();
@@ -586,14 +711,18 @@ public final class ProjectLanguageServers implements Disposable {
             }
             store.localValues().setInputValues(serverId, storedInputValues);
             definition.setInputValues(storedInputValues);
+            // Against the values which the language server had then: one which an installer set during the write,
+            // which the language server keeps, isn't a change of the update
+            inputValuesChanged = !liveInputValues.equals(definition.getInputValues());
         }
         // The strategy reads its configuration from the settings
         definition.resetWorkspaceFolderStrategy();
-        var event = LanguageServersRegistry.computeChangedEvent(before, inputValuesBefore, shared, storedInputValues);
+        // The change which the language server took, rather than the one which the request asked
+        var event = inputValuesChanged ? withCommandChanged(definition, written.event()) : written.event();
         if (event != null && notify) {
             fireChanged(event);
         }
-        return new UpdateResult(WriteResult.WRITTEN, event);
+        return new UpdateResult(WriteResult.WRITTEN, event, null, written.revision());
     }
 
     /**
@@ -620,7 +749,9 @@ public final class ProjectLanguageServers implements Disposable {
      * and its local history keep, through their document when an editor has one. A file which the VCS locks is checked
      * out first; if it can't be, or if a file or a directory which would change is read-only, nothing changes, the
      * documents included, and a notification tells why. A write which fails part way, as on a full disk, puts back what
-     * it changed before. The configurations of the model which changed are told to the listeners of
+     * it changed before, and the notification names the files which it couldn't. The folder is written against the
+     * revision which the model of the language server was made from: nothing is written if the folder no longer has
+     * it, which the notification tells too. The configurations of the model which changed are told to the listeners of
      * {@link #getConfigurations()}, as the language client of the language server. The listeners of this project aren't
      * told of the other changes. Once the project is closed, nothing is written.
      *
@@ -630,17 +761,18 @@ public final class ProjectLanguageServers implements Disposable {
      */
     public @NotNull WriteResult write(@NotNull ProjectUserDefinedLanguageServerDefinition definition,
                                       @NotNull ProjectLanguageServerModel model) {
-        return write(definition, model, CommandLine.OF_MODEL);
+        return notifyIfFailed(definition, write(definition, model, CommandLine.OF_MODEL, null), false).write();
     }
 
-    private @NotNull WriteResult write(@NotNull ProjectUserDefinedLanguageServerDefinition definition,
+    private @NotNull UpdateResult write(@NotNull ProjectUserDefinedLanguageServerDefinition definition,
                                        @NotNull ProjectLanguageServerModel model,
-                                       @NotNull CommandLine commandLine) {
+                                       @NotNull CommandLine commandLine,
+                                       @Nullable FolderRevision baseline) {
         // The command and the transport which the language server uses as the write begins: it takes those of the model
         // only if it uses them still once the folder is written, as an installer which sets others in between, as while
         // a dialog asks to check out a file, writes them next
         return write(definition, model, commandLine,
-                commandLine == CommandLine.KEPT ? null : definition.getCommandLineAndTransport());
+                commandLine == CommandLine.KEPT ? null : definition.getCommandLineAndTransport(), baseline);
     }
 
     /**
@@ -650,17 +782,24 @@ public final class ProjectLanguageServers implements Disposable {
      * written.
      *
      * @param replaced the command and the transport which the model replaces, or null to keep those which the language
-     *                 server uses ({@link CommandLine#KEPT}).
+     *                 server uses ({@link CommandLine#KEPT}); for the command of an installer
+     *                 ({@link CommandLine#OF_THIS_OS}), those which it set, which are written only if the language
+     *                 server still uses them as the write runs.
+     * @param baseline the revision of the folder which the model was made against, which the page of the settings
+     *                 gives, or null for the one which the model of the language server was made from.
+     * @return what the write did, with the change which the language server took and the revision which it wrote, or
+     * why the folder couldn't be written, which the caller tells the user.
      */
-    private @NotNull WriteResult write(@NotNull ProjectUserDefinedLanguageServerDefinition definition,
+    private @NotNull UpdateResult write(@NotNull ProjectUserDefinedLanguageServerDefinition definition,
                                        @NotNull ProjectLanguageServerModel model,
                                        @NotNull CommandLine commandLine,
-                                       @Nullable CommandLineAndTransport replaced) {
+                                       @Nullable CommandLineAndTransport replaced,
+                                       @Nullable FolderRevision baseline) {
         ThreadingAssertions.assertEventDispatchThread();
         if (isDisposed()) {
             LOGGER.debug("The project '{}' is closed: the folder of '{}' isn't written", project.getName(),
                     definition.getId());
-            return WriteResult.FAILED;
+            return closed();
         }
         if (getServerDefinition(definition.getId()) != definition) {
             throw new IllegalStateException("The language server '" + definition.getId()
@@ -671,23 +810,59 @@ public final class ProjectLanguageServers implements Disposable {
             throw new IllegalArgumentException("The model of '" + model.id() + "' isn't one of '"
                     + definition.getId() + "'");
         }
+        // Not the folder as it is now: a change which another process made to it since, which the model doesn't have,
+        // would be written over
+        var against = baseline != null ? baseline : definition.getRevision();
+        if (against == null) {
+            // A registered language server has the revision of its folder (register)
+            throw new IllegalStateException("The language server '" + definition.getId()
+                    + "' has no revision of its folder '" + definition.getFolder() + "'");
+        }
         var writer = LanguageServerFolderWriter.forProject(project);
+        // Asked again in the command of the write, once a dialog which asks to check out a file has let other events
+        // run: the folder of a language server which replaced this one isn't this write's. Nor is the command of an
+        // installer which set another one since, which the language server uses on this machine, as one which needs
+        // another transport than that of the folder: that command stays, and the folder as it is
+        BooleanSupplier current = () -> getServerDefinition(definition.getId()) == definition
+                && (commandLine != CommandLine.OF_THIS_OS
+                || Objects.equals(replaced, definition.getCommandLineAndTransport()));
+        FolderRevision written;
         try {
-            writeFolder(definition.getFolder(), model, definition.getDisplayName(),
-                    commandLine == CommandLine.OF_THIS_OS ? writer.withCommandOfThisOs() : writer);
-        } catch (IOException e) {
-            LOGGER.warn("Couldn't write the folder '{}' of the language server '{}'", definition.getFolder(),
-                    definition.getId(), e);
-            notifyWriteFailed(definition, e);
-            return WriteResult.FAILED;
+            written = writeFolder(definition.getFolder(), model, definition.getDisplayName(),
+                    commandLine == CommandLine.OF_THIS_OS ? writer.withCommandOfThisOs() : writer, current, against);
+        } catch (IOException | RuntimeException e) {
+            // The write put back what it changed: a runtime error, as of a document which a plugin made read-only,
+            // fails it as an error of the file system does, which the user is told, rather than the caller's Apply or
+            // task
+            FolderWriteFailure.rethrowIfCancellation(e);
+            if (isDisposed()) {
+                LOGGER.debug("The project '{}' closed: the folder of '{}' isn't written", project.getName(),
+                        definition.getId());
+                return closed();
+            }
+            return new UpdateResult(WriteResult.FAILED, null, ProjectServerFolders.failureOf(e, LOGGER,
+                    "the language server '" + definition.getId() + "'", definition.getFolder()));
+        }
+        if (written == null) {
+            // Nothing was written, as the language server was replaced by then, or, for the command of an installer,
+            // uses another one, which it keeps, and whose own write, if the folder can take it, comes next
+            return new UpdateResult(WriteResult.UNREGISTERED, null);
         }
         boolean mappingsChanged = !definition.getModel().mappings().equals(model.mappings());
+        LanguageServerChangedEvent event;
         synchronized (lock) {
             if (disposed || snapshot.getServerDefinition(definition.getId()) != definition) {
-                // Closed or unregistered while a dialog asked to check out a file: only the folder changes
-                return WriteResult.UNREGISTERED;
+                // Closed or unregistered once the folder was written, as by a listener of its command: only the folder
+                // changes
+                return new UpdateResult(WriteResult.UNREGISTERED_AFTER_WRITE, null);
             }
-            definition.setModel(model, replaced);
+            // Under the lock which an installer takes to set the command, so that the change is the one of the model
+            // alone: the command which an installer set during the write, which the language server keeps, isn't
+            synchronized (definition) {
+                var before = ProjectLanguageServerStore.toItemSettings(definition);
+                definition.setModel(model, replaced, written, commandLine == CommandLine.OF_THIS_OS ? against : null);
+                event = changeOf(definition, before, ProjectLanguageServerStore.toItemSettings(definition));
+            }
             if (mappingsChanged) {
                 definition.removeAssociations();
                 snapshot = snapshot.with(definition, associationsOf(definition));
@@ -697,7 +872,43 @@ public final class ProjectLanguageServers implements Disposable {
             LanguageServersRegistry.getInstance().projectServersChanged();
         }
         configurations.update(model);
-        return WriteResult.WRITTEN;
+        return new UpdateResult(WriteResult.WRITTEN, event, null, written);
+    }
+
+    /**
+     * Returns the change of the given language server from the given settings to the others, as the listeners are told
+     * of it, or null if nothing changed that they are told of. The values of the inputs of its command don't change.
+     */
+    private @Nullable LanguageServerChangedEvent changeOf(
+            @NotNull ProjectUserDefinedLanguageServerDefinition definition,
+            @NotNull UserDefinedLanguageServerItemSettings before,
+            @NotNull UserDefinedLanguageServerItemSettings after) {
+        var inputValues = definition.getInputValues();
+        var request = new UpdateServerDefinitionRequest(project, definition, after.getServerName(),
+                after.getServerUrl(), after.getCommandLine(), after.getWorkingDir(),
+                after.getUserEnvironmentVariables(), after.isIncludeSystemEnvironmentVariables(), after.getMappings(),
+                after.getClientConfigurationContent(), after.getInstallerConfigurationContent(),
+                after.getWorkspaceFolderStrategyConfiguration(), after.getTransport(), inputValues);
+        return LanguageServersRegistry.computeChangedEvent(before, inputValues, request, inputValues);
+    }
+
+    /**
+     * Returns the given change of the given language server, or none, with a change of its command, as the values of
+     * the inputs of its command changed: one whose command takes other values is started again, as one with another
+     * command is.
+     */
+    private @NotNull LanguageServerChangedEvent withCommandChanged(
+            @NotNull ProjectUserDefinedLanguageServerDefinition definition,
+            @Nullable LanguageServerChangedEvent event) {
+        return new LanguageServerChangedEvent(
+                LanguageServerDefinitionListener.LanguageServerDefinitionEvent.UpdatedBy.USER, project, definition,
+                event != null && event.nameChanged, true, event != null && event.workingDirChanged,
+                event != null && event.userEnvironmentVariablesChanged,
+                event != null && event.includeSystemEnvironmentVariablesChanged,
+                event != null && event.mappingsChanged,
+                event != null && event.clientConfigurationContentChanged,
+                event != null && event.installerConfigurationContentChanged,
+                event != null && event.workspaceFolderStrategyConfigurationChanged);
     }
 
     /**
@@ -714,20 +925,38 @@ public final class ProjectLanguageServers implements Disposable {
     void writeLater(@NotNull ProjectUserDefinedLanguageServerDefinition definition,
                     @NotNull UnaryOperator<ProjectLanguageServerModel> change,
                     @NotNull CommandLine commandLine) {
-        ApplicationManager.getApplication().invokeLater(() -> {
-            if (getServerDefinition(definition.getId()) == definition) {
-                write(definition, change.apply(definition.getModel()), commandLine);
-            }
-        }, project.getDisposed());
+        ApplicationManager.getApplication().invokeLater(() -> writeNow(definition, change, commandLine, true),
+                project.getDisposed());
+    }
+
+    /**
+     * Writes the model which the given change makes of the current one of the given language server, if it is still
+     * registered. A folder which has the revision of the model on disk, which the VFS hasn't read yet, as after a
+     * change made outside of the IDE and undone, is written again once the VFS has read it, once.
+     */
+    private void writeNow(@NotNull ProjectUserDefinedLanguageServerDefinition definition,
+                          @NotNull UnaryOperator<ProjectLanguageServerModel> change,
+                          @NotNull CommandLine commandLine,
+                          boolean mayRetry) {
+        if (getServerDefinition(definition.getId()) != definition) {
+            return;
+        }
+        var result = write(definition, change.apply(definition.getModel()), commandLine, null);
+        if (mayRetry && isRefreshing(result)) {
+            writeOnceRefreshed(definition, () -> writeNow(definition, change, commandLine, false));
+            return;
+        }
+        notifyIfFailed(definition, result, false);
     }
 
     /**
      * Writes the model which the given change makes of the current one of the given language server later, as
      * {@link #writeLater(ProjectUserDefinedLanguageServerDefinition, UnaryOperator, CommandLine)} does, under the key
-     * of this OS, if the language server still uses the given command and transport then, which an installer set: not
-     * once the user applied others, or the installer set others, whose write comes next. Nor if the folder has another
-     * transport by then, which the command doesn't take: the language server keeps them on this machine, and the user
-     * is told, as when the folder had another transport already ({@link ProjectLanguageServerStore}).
+     * of this OS, if the language server still uses the given command and transport then, which an installer set, and
+     * as the write runs: not once the user applied others, or the installer set others, whose write comes next, or
+     * which the language server keeps on this machine as their transport isn't that of the folder. Nor if the folder
+     * has another transport by then, which the command doesn't take: the language server keeps them on this machine,
+     * and the user is told, as when the folder had another transport already ({@link ProjectLanguageServerStore}).
      *
      * @param definition the language server.
      * @param change     the change of its model.
@@ -736,22 +965,52 @@ public final class ProjectLanguageServers implements Disposable {
     void writeLater(@NotNull ProjectUserDefinedLanguageServerDefinition definition,
                     @NotNull UnaryOperator<ProjectLanguageServerModel> change,
                     @NotNull CommandLineAndTransport installed) {
-        ApplicationManager.getApplication().invokeLater(() -> {
-            // One sample, under the lock which the installer takes to set them, which the write then replaces: another
-            // command which the installer sets in between isn't taken for this one
-            if (getServerDefinition(definition.getId()) != definition
-                    || !installed.equals(definition.getCommandLineAndTransport())) {
-                return;
-            }
-            var model = change.apply(definition.getModel());
-            // The transport of the folder, which all OSes share, may have changed since the installer set its command,
-            // as by an Apply which wrote another one while the installer ran
-            if (!installed.transport().equals(model.transport())) {
-                ProjectLanguageServerStore.notifyTransportKept(definition);
-                return;
-            }
-            write(definition, model, CommandLine.OF_THIS_OS, installed);
-        }, project.getDisposed());
+        ApplicationManager.getApplication().invokeLater(() -> writeInstalledNow(definition, change, installed, true),
+                project.getDisposed());
+    }
+
+    /**
+     * Writes the command of an installer as
+     * {@link #writeLater(ProjectUserDefinedLanguageServerDefinition, UnaryOperator, CommandLineAndTransport)} does,
+     * now, and once more once the VFS has read the folder, if it hadn't read the revision of the model on disk.
+     */
+    private void writeInstalledNow(@NotNull ProjectUserDefinedLanguageServerDefinition definition,
+                                   @NotNull UnaryOperator<ProjectLanguageServerModel> change,
+                                   @NotNull CommandLineAndTransport installed,
+                                   boolean mayRetry) {
+        // One sample, under the lock which the installer takes to set them, which the write then replaces: another
+        // command which the installer sets in between isn't taken for this one
+        if (getServerDefinition(definition.getId()) != definition
+                || !installed.equals(definition.getCommandLineAndTransport())) {
+            return;
+        }
+        var model = change.apply(definition.getModel());
+        // The transport of the folder, which all OSes share, may have changed since the installer set its command, as
+        // by an Apply which wrote another one while the installer ran
+        if (!installed.transport().equals(model.transport())) {
+            ProjectLanguageServerStore.notifyTransportKept(definition);
+            return;
+        }
+        var result = write(definition, model, CommandLine.OF_THIS_OS, installed, null);
+        if (mayRetry && isRefreshing(result)) {
+            writeOnceRefreshed(definition, () -> writeInstalledNow(definition, change, installed, false));
+            return;
+        }
+        notifyIfFailed(definition, result, true);
+    }
+
+    private static boolean isRefreshing(@NotNull UpdateResult result) {
+        return result.failure() != null && result.failure().kind() == FolderWriteFailure.Kind.REFRESHING;
+    }
+
+    /**
+     * Runs the given write of the folder of the given language server again once the VFS has read the folder, which
+     * has the revision of the model on disk: the VFS then has it too, and the write writes.
+     */
+    private void writeOnceRefreshed(@NotNull ProjectUserDefinedLanguageServerDefinition definition,
+                                    @NotNull Runnable write) {
+        ProjectServerFolders.refreshThen(definition.getFolder(),
+                () -> ApplicationManager.getApplication().invokeLater(write, project.getDisposed()));
     }
 
     /**
@@ -781,169 +1040,55 @@ public final class ProjectLanguageServers implements Disposable {
         }
     }
 
-    private void writeFolder(@NotNull Path folderPath,
-                             @NotNull ProjectLanguageServerModel model,
-                             @NotNull String name,
-                             @NotNull LanguageServerFolderWriter writer) throws IOException {
-        VirtualFile folder = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(folderPath);
-        var onDisk = folder != null && folder.isDirectory()
-                ? LanguageServerFolderContent.read(folder)
-                : new LanguageServerFolderContent(Map.of());
-        // Merged with what the user typed in an editor and didn't save, which the write keeps and saves, rather than
-        // with the file, which would lose it
-        var existing = folder != null ? onDisk.withUnsavedDocuments(folder) : onDisk;
-        var content = writer.write(model, existing);
-        Map<VirtualFile, String> changed = new LinkedHashMap<>();
-        List<VirtualFile> deleted = new ArrayList<>();
-        if (folder != null) {
-            content.files().forEach((path, text) -> {
-                VirtualFile file = folder.findFileByRelativePath(path);
-                // Against the file, as the write of the folder compares: a document which has the new text, unsaved, is
-                // saved, rather than its file written beside it
-                if (file != null && !text.equals(onDisk.get(path))) {
-                    changed.put(file, text);
-                }
-            });
-            content.deletions().stream()
-                    .filter(path -> !content.files().containsKey(path))
-                    .map(folder::findFileByRelativePath)
-                    .filter(Objects::nonNull)
-                    .forEach(deleted::add);
-        }
-        // A file which the write deletes, as of a base which the language server no longer has, whose document has
-        // changes which the user typed and didn't save, would lose them: nothing is written, and the write fails
-        var documentManager = FileDocumentManager.getInstance();
-        for (VirtualFile file : deleted) {
-            var document = documentManager.getCachedDocument(file);
-            if (document != null && documentManager.isDocumentUnsaved(document)) {
-                throw new IOException("Couldn't delete " + file.getPresentableUrl() + ", which has unsaved changes");
-            }
-        }
-        List<VirtualFile> touched = new ArrayList<>(changed.keySet());
-        touched.addAll(deleted);
-        // A file which the VCS locks, as with Perforce, is checked out, or the user is told why it can't be
-        var status = ReadonlyStatusHandler.getInstance(project).ensureFilesWritable(touched);
-        if (status.hasReadonlyFiles()) {
-            throw new IOException(status.getReadonlyFilesMessage());
-        }
-        // Then each change of the folder is checked, before a document changes: a new file needs a directory which can
-        // be written, or created, and so does a deletion, which the VCS doesn't check out
-        var folderWrite = folder != null ? content.check(folder) : null;
-        if (folder == null) {
-            checkCanCreate(folderPath);
-        }
-        WriteCommandAction.writeCommandAction(project)
-                .withName(LanguageServerBundle.message("language.server.project.write.command", name))
-                .run(() -> {
-                    // The files which the write is made of may have changed since, as a dialog which asks to check out
-                    // a file lets other events run, and so do the listeners of the command: a change saved since would
-                    // be lost, so nothing is written, and the write fails. So does a folder which was missing, and
-                    // which exists now
-                    boolean changedSince;
-                    if (folder != null) {
-                        var now = LanguageServerFolderContent.read(folder);
-                        changedSince = !now.equals(onDisk) || !now.withUnsavedDocuments(folder).equals(existing);
-                    } else {
-                        changedSince = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(folderPath) != null;
-                    }
-                    if (changedSince) {
-                        throw new IOException("The folder " + folderPath + " changed during the write");
-                    }
-                    // If a write fails, what changed before it is undone, the last change first, as the write of the
-                    // folder undoes its own: nothing changes, the documents included
-                    List<ThrowableRunnable<IOException>> undos = new ArrayList<>();
-                    try {
-                        var documents = FileDocumentManager.getInstance();
-                        for (var change : changed.entrySet()) {
-                            // An open file takes the text through its document, which would otherwise differ from it
-                            VirtualFile file = change.getKey();
-                            var document = documents.getCachedDocument(file);
-                            if (document != null) {
-                                byte[] previousContent = file.contentsToByteArray();
-                                String previousText = document.getText();
-                                undos.add(() -> {
-                                    // The document, which is saved, takes the content of the file back, and then the
-                                    // text which it had, which may not have been saved. A file which still has its
-                                    // content, as when a plugin vetoed the save of its document, isn't written: a
-                                    // write under an unsaved document is a conflict, which keeps the document from
-                                    // being saved and asks the user whether to reload it
-                                    if (!Arrays.equals(previousContent, file.contentsToByteArray())) {
-                                        file.setBinaryContent(previousContent, -1, -1, store);
-                                    }
-                                    if (!previousText.contentEquals(document.getImmutableCharSequence())) {
-                                        document.setText(previousText);
-                                    }
-                                });
-                                document.setText(StringUtil.convertLineSeparators(change.getValue()));
-                                documents.saveDocument(document);
-                                if (documents.isDocumentUnsaved(document)) {
-                                    // A plugin can keep a document from being saved (FileDocumentSynchronizationVetoer),
-                                    // and the write of the folder would then write the file beside it
-                                    throw new IOException("Couldn't save " + file.getPresentableUrl());
-                                }
-                            }
-                        }
-                        if (folderWrite != null) {
-                            folderWrite.apply(store);
-                        } else {
-                            content.writeTo(createFolder(folderPath, undos), store);
-                        }
-                    } catch (IOException e) {
-                        LanguageServerFolderContent.undo(undos, e);
-                        throw e;
-                    }
-                });
-    }
-
     /**
-     * Checks that the given folder, which doesn't exist, can be created: the deepest directory above it which exists
-     * must be writable.
+     * Returns the result of a write once the project is closed, which writes nothing.
      */
-    private static void checkCanCreate(@NotNull Path folderPath) throws IOException {
-        Path existingPath = folderPath.getParent();
-        VirtualFile existing = null;
-        while (existingPath != null && (existing = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(existingPath)) == null) {
-            existingPath = existingPath.getParent();
-        }
-        if (existing == null || !existing.isWritable()) {
-            throw new IOException("Can't create " + folderPath);
-        }
+    private @NotNull UpdateResult closed() {
+        return new UpdateResult(WriteResult.FAILED, null,
+                FolderWriteFailure.of(FolderWriteException.projectClosed(project)));
     }
 
     /**
-     * Creates the given folder, and the directories above it which don't exist, with the store as the requestor of the
-     * events, as for the files of the folder.
+     * Tells the user why the folder of the given language server couldn't be written, for a write which no dialog
+     * tells of, unless the project is closed.
      *
-     * @param folderPath the path of the folder.
-     * @param undos      what undoes each change of the write, which the deletion of the first directory created is
-     *                   added to.
-     * @return the folder.
+     * @param ofInstaller true for the write of the command which an installer set.
+     * @return the given result.
      */
-    private @NotNull VirtualFile createFolder(@NotNull Path folderPath,
-                                              @NotNull List<ThrowableRunnable<IOException>> undos) throws IOException {
-        Path existingPath = folderPath;
-        VirtualFile existing = null;
-        List<String> names = new ArrayList<>();
-        while (existingPath != null && (existing = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(existingPath)) == null) {
-            Path name = existingPath.getFileName();
-            if (name != null) {
-                names.add(0, name.toString());
-            }
-            existingPath = existingPath.getParent();
+    private @NotNull UpdateResult notifyIfFailed(@NotNull ProjectUserDefinedLanguageServerDefinition definition,
+                                                 @NotNull UpdateResult result,
+                                                 boolean ofInstaller) {
+        if (result.failure() != null && !isDisposed()) {
+            ProjectServerFolders.notifyWriteFailed(project, definition.getDisplayName(), definition.getFolder(),
+                    result.failure(), ofInstaller);
         }
-        if (existing == null) {
-            throw new IOException("Can't create " + folderPath);
-        }
-        VirtualFile folder = existing;
-        for (int i = 0; i < names.size(); i++) {
-            folder = folder.createChildDirectory(store, names.get(i));
-            if (i == 0) {
-                // The directories and files created below it go with it
-                VirtualFile created = folder;
-                undos.add(() -> created.delete(store));
-            }
-        }
-        return folder;
+        return result;
+    }
+
+    /**
+     * Writes the folder of the given model, unless the write is no longer current as its command runs.
+     *
+     * @return the revision which was written, as the write wrote it, rather than read again, as a change made since,
+     * which the model doesn't have, would be taken for one which it has; or null if nothing was written, as the write
+     * was no longer current.
+     */
+    private @Nullable FolderRevision writeFolder(@NotNull Path folderPath,
+                                                 @NotNull ProjectLanguageServerModel model,
+                                                 @NotNull String name,
+                                                 @NotNull LanguageServerFolderWriter writer,
+                                                 @NotNull BooleanSupplier current,
+                                                 @NotNull FolderRevision baseline) throws IOException {
+        VirtualFile folder = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(folderPath);
+        // Against the revision which the model was made from: the write fails if the folder no longer has it, rather
+        // than write over a change which the model doesn't have.
+        // From the files, not from what the user typed in an editor and didn't save: a file which would change while it
+        // has unsaved changes isn't written (FolderWriteFailure.Kind.UNSAVED)
+        var content = writer.write(model, new LanguageServerFolderContent(baseline.files()));
+        boolean written = ProjectServerFolders.write(project, folderPath, folder, baseline,
+                FolderRevision.Format.LANGUAGE_SERVER, content, current,
+                () -> LanguageServerFolderContent.read(folder).files(),
+                LanguageServerBundle.message("language.server.project.write.command", name), store);
+        return written ? baseline.written(content.files(), content.deletions()) : null;
     }
 
     /**
@@ -1033,15 +1178,5 @@ public final class ProjectLanguageServers implements Disposable {
                         StringUtil.escapeXmlEntities(String.valueOf(definition.getFolder().getFileName())),
                         StringUtil.escapeXmlEntities(pluginServer.getDisplayName())),
                 NotificationType.WARNING), project);
-    }
-
-    private void notifyWriteFailed(@NotNull ProjectUserDefinedLanguageServerDefinition definition,
-                                   @NotNull IOException error) {
-        Notifications.Bus.notify(new Notification(LSPNotificationConstants.LSP4IJ_GENERAL_NOTIFICATIONS_ID,
-                definition.getDisplayName(),
-                LanguageServerBundle.message("language.server.project.write.failed",
-                        StringUtil.escapeXmlEntities(definition.getFolder().toString()),
-                        StringUtil.escapeXmlEntities(Objects.requireNonNullElse(error.getMessage(), error.toString()))),
-                NotificationType.ERROR), project);
     }
 }

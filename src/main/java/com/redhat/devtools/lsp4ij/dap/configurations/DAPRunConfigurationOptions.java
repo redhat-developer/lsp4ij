@@ -34,6 +34,7 @@ import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSett
 import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterStore;
 import com.redhat.devtools.lsp4ij.installation.CommandLineUpdater;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
+import com.redhat.devtools.lsp4ij.project.ProjectDebugAdapters;
 import com.redhat.devtools.lsp4ij.settings.ServerReference;
 import com.redhat.devtools.lsp4ij.settings.ServerReferenceChoices;
 import com.redhat.devtools.lsp4ij.settings.ServerReferenceChoices.Kind;
@@ -51,6 +52,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.stream.Stream;
 
@@ -453,6 +455,24 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
 
     private @NotNull String getStoredDebugConfigurationId(@NotNull DebugMode debugMode) {
         return Objects.requireNonNullElse(getDebugConfigurationIdProperty(debugMode).getValue(this), "");
+    }
+
+    /**
+     * Makes the run configuration refer to the new ids of the debug configurations of its debug adapter, in each debug
+     * mode, which the folder of a debug adapter of a project gives them as it writes them (#2588). An empty id, for
+     * the first debug configuration of the debug mode, stays. The id of each debug mode is that of a debug
+     * configuration of that mode, which a debug configuration of the other mode may share.
+     *
+     * @param configurationIds the new id of each debug configuration, by its debug mode and its old id.
+     */
+    void renameDebugConfigurationIds(@NotNull Map<DebugMode, Map<String, String>> configurationIds) {
+        for (var debugMode : DebugMode.values()) {
+            String id = getStoredDebugConfigurationId(debugMode);
+            String renamed = id.isEmpty() ? null : configurationIds.getOrDefault(debugMode, Map.of()).get(id);
+            if (renamed != null && !renamed.equals(id)) {
+                getDebugConfigurationIdProperty(debugMode).setValue(this, renamed);
+            }
+        }
     }
 
     /**
@@ -1095,7 +1115,10 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
         }
         // Through the getter, which the options of a plugin may override to give a command of their own
         String runCommand = getRunCommand();
-        return runCommand.equals(Objects.requireNonNullElse(server.getCommandLine(), "")) ? server.getTransport() : null;
+        // The command and the transport of one read, which an installer sets together: the run of a command which an
+        // installer replaced since takes no transport of the new one
+        var launch = server.getCommandLineAndTransport();
+        return runCommand.equals(Objects.requireNonNullElse(launch.commandLine(), "")) ? launch.transport() : null;
     }
 
     /**
@@ -1413,9 +1436,11 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
 
     /**
      * Returns the exception breakpoint filters which the debug sessions of the run configuration chose while it had no
-     * debug adapter, with their conditions, as they are stored, for the serializer. Without a debug adapter, its debug
-     * sessions keep them in the run configuration, with which they are shared, copied, renamed and deleted (#2603);
-     * with one, the settings of the IDE keep them under the id of the debug adapter, for all its run configurations.
+     * debug adapter, or one of its project, with their conditions, as they are stored, for the serializer. Without a
+     * debug adapter, its debug sessions keep them in the run configuration, with which they are shared, copied, renamed
+     * and deleted (#2603), and so do they with a debug adapter of its project, whose folder doesn't keep them (#2588);
+     * with a debug adapter of the IDE or of a plugin, the settings of the IDE keep them under its id, for all its run
+     * configurations.
      *
      * @return the exception breakpoint filters, or null if the run configuration has none.
      */
@@ -1455,8 +1480,9 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
     /**
      * Gives the run configuration, when it has none, a copy of the exception breakpoint filters which the settings of
      * the IDE keep under the given id: its name, under which an LSP4IJ before 0.31.0 kept those of its debug sessions
-     * without a debug adapter. The settings keep them: a run configuration of the same name in another project may use
-     * them too.
+     * without a debug adapter, or the id of its debug adapter of the project, under which a debug adapter of the IDE
+     * of that id kept them (#2588). The settings keep them: a run configuration of the same name in another project,
+     * or another run configuration which uses that debug adapter, may use them too.
      *
      * @param descriptorId the id under which the settings keep the filters.
      */
@@ -1767,11 +1793,13 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
     }
 
     /**
-     * Resolves the given reference to a debug adapter, as {@link #resolveDebugAdapter()} does.
+     * Resolves the given reference to a debug adapter, as {@link #resolveDebugAdapter()} does, among the debug adapters
+     * of the given project too, which replace those of the IDE of their ids (#2588).
      *
      * @param reference the reference to a debug adapter.
-     * @param project   the project, whose workspace keeps the debug adapter which the user chose in this IDE, or null
-     *                  if it isn't known: no choice is then read.
+     * @param project   the project, whose workspace keeps the debug adapter which the user chose in this IDE, and which
+     *                  may share debug adapters, or null if it isn't known: no choice is then read, and only the debug
+     *                  adapters of the IDE and of the plugins are found.
      * @return what the reference resolves to.
      */
     @ApiStatus.Internal
@@ -1779,10 +1807,12 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
             @NotNull ServerReference reference,
             @Nullable Project project) {
         var manager = DebugAdapterManager.getInstance();
+        // One state of the debug adapters of the project, so that the id and the other ways find the same ones
+        var projectAdapters = ProjectDebugAdapters.getSnapshot(project);
         return reference.resolve(new ServerReference.Servers<>() {
             @Override
             public @Nullable DebugAdapterServerDefinition findById(@NotNull String id) {
-                return manager.getDebugAdapterServerById(id);
+                return manager.getDebugAdapterServerById(projectAdapters, id);
             }
 
             @Override
@@ -1794,7 +1824,7 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
 
             @Override
             public @NotNull Collection<DebugAdapterServerDefinition> getUserDefined() {
-                return manager.getDebugAdapterServers().stream()
+                return manager.getDebugAdapterServers(projectAdapters).stream()
                         .filter(UserDefinedDebugAdapterServerDefinition.class::isInstance)
                         .toList();
             }

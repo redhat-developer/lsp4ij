@@ -43,13 +43,17 @@ import org.jetbrains.annotations.NotNull;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AccessDeniedException;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
+import java.nio.file.NotDirectoryException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.UnaryOperator;
 
@@ -671,6 +675,102 @@ public class LanguageServerFolderTest extends BasePlatformTestCase {
         }
         assertTrue("an empty base is removed", Files.notExists(root.resolve("cleared-base-only/base")));
         assertNull(read(withoutReadme).templateBase());
+    }
+
+    public void testAFileWhereTheFolderWouldBeIsntTakenAsAMissingFolder() throws IOException {
+        Path file = root.resolve("file");
+        Files.writeString(file, "not a folder");
+
+        // A write would otherwise create the folder, which it can't
+        assertThrows(NotDirectoryException.class,
+                () -> FolderRevision.readFromDisk(file, FolderRevision.Format.LANGUAGE_SERVER));
+    }
+
+    public void testAFolderWhichCantBeLookedAtIsntTakenAsAMissingOne() throws IOException {
+        // An assumption fails a JUnit 3 test rather than skipping it: Windows has no POSIX permissions
+        if (!root.getFileSystem().supportedFileAttributeViews().contains("posix")) {
+            return;
+        }
+        Path locked = root.resolve("locked");
+        Path folder = Files.createDirectories(locked.resolve("server"));
+        Files.writeString(folder.resolve(ServerTemplate.TEMPLATE_FILE_NAME), "{}");
+        var permissions = Files.getPosixFilePermissions(locked);
+        Files.setPosixFilePermissions(locked, Set.of());
+        try {
+            if (Files.isDirectory(folder)) {
+                // As the superuser, whom the permissions don't stop
+                return;
+            }
+            assertThrows(AccessDeniedException.class,
+                    () -> FolderRevision.readFromDisk(folder, FolderRevision.Format.LANGUAGE_SERVER));
+        } finally {
+            Files.setPosixFilePermissions(locked, permissions);
+        }
+    }
+
+    public void testASymbolicLinkWhoseTargetIsMissingIsntTakenAsAMissingFolderOrFile() throws IOException {
+        Path folder = root.resolve("linked");
+        Path file = Files.createDirectories(root.resolve("server")).resolve(ServerTemplate.TEMPLATE_FILE_NAME);
+        try {
+            Files.createSymbolicLink(folder, root.resolve("missing"));
+            Files.createSymbolicLink(file, root.resolve("missing.json"));
+        } catch (UnsupportedOperationException | IOException e) {
+            // As on Windows without the privilege to create one; an assumption fails a JUnit 3 test rather than
+            // skipping it
+            return;
+        }
+
+        // A write would otherwise create a folder, or a file, in its place
+        assertThrows(FileSystemException.class,
+                () -> FolderRevision.readFromDisk(folder, FolderRevision.Format.LANGUAGE_SERVER));
+        assertThrows(FileSystemException.class,
+                () -> FolderRevision.readFromDisk(file.getParent(), FolderRevision.Format.LANGUAGE_SERVER));
+    }
+
+    public void testTheRevisionWhichAWriteWritesIsTheOneWhichItsFolderHasOnDisk() throws IOException {
+        // A text which UTF-8 can't encode as it is, with a lone surrogate, as a configuration which a user pasted
+        Map<String, String> texts = Map.of(LanguageServerTemplate.SETTINGS_FILE_NAME, "{\"pasted\": \"\uD800\"}",
+                "base/template.json", "{}");
+        Path folder = root.resolve("written");
+        Files.createDirectories(folder.resolve(LanguageServerFolderContent.BASE_FOLDER));
+        // As the write writes them
+        for (var text : texts.entrySet()) {
+            Files.write(folder.resolve(text.getKey()), text.getValue().getBytes(StandardCharsets.UTF_8));
+        }
+
+        assertEquals(FolderRevision.readFromDisk(folder, FolderRevision.Format.LANGUAGE_SERVER),
+                FolderRevision.MISSING.written(texts, Set.of()));
+    }
+
+    public void testTheRevisionOnDiskHasTheFilesOfTheFolderOfTheirExactNames() throws IOException {
+        folder("on-disk", Map.of("Template.json", "{\"a\": 1}", "settings.json", "{\"b\": 2}",
+                "README.md", "the user's"));
+        Files.createDirectories(root.resolve("on-disk/base"));
+        Files.writeString(root.resolve("on-disk/base/template.json"), "{\"c\": 3}", StandardCharsets.UTF_8);
+        // Of the folder, not of its base
+        Files.writeString(root.resolve("on-disk/base/workspaceFolderSettings.json"), "{}", StandardCharsets.UTF_8);
+        Files.writeString(root.resolve("on-disk/base/README.md"), "the user's", StandardCharsets.UTF_8);
+
+        var revision = FolderRevision.readFromDisk(root.resolve("on-disk"), FolderRevision.Format.LANGUAGE_SERVER);
+
+        // Not template.json, which the VFS doesn't find as Template.json, also where the file system ignores the case
+        assertEquals(new FolderRevision(true,
+                Map.of("settings.json", "{\"b\": 2}", "base/template.json", "{\"c\": 3}")), revision);
+        assertEquals(FolderRevision.MISSING,
+                FolderRevision.readFromDisk(root.resolve("missing"), FolderRevision.Format.LANGUAGE_SERVER));
+    }
+
+    public void testAClearedBaseKeepsAFileWhichTheVfsHasntSeen() throws IOException {
+        var folder = folder("cleared-base-unseen", Map.of());
+        write(WRITER, fullModel(), folder);
+        // As another process writes it, which the VFS hasn't refreshed: base/ looks empty to it, once its files go
+        Files.writeString(root.resolve("cleared-base-unseen/base/README.md"), "Notes of the team");
+
+        write(WRITER, read(folder).toBuilder().templateBase(null).build(), folder);
+
+        assertNull(read(folder).templateBase());
+        assertEquals("a file which LSP4IJ doesn't write stays", "Notes of the team",
+                text("cleared-base-unseen/base/README.md"));
     }
 
     /**

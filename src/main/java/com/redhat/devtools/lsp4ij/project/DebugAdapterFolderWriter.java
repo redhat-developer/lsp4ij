@@ -39,6 +39,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.text.Normalizer;
 import java.util.Collections;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -124,8 +125,23 @@ public final class DebugAdapterFolderWriter {
     public DebugAdapterFolderWriter(@Nullable String osKey,
                                     @NotNull UnaryOperator<String> collapsePathMacros,
                                     @NotNull String lineSeparator) {
-        this.writer = new LanguageServerFolderWriter(osKey, collapsePathMacros, lineSeparator);
+        this(new LanguageServerFolderWriter(osKey, collapsePathMacros, lineSeparator), lineSeparator);
+    }
+
+    private DebugAdapterFolderWriter(@NotNull LanguageServerFolderWriter writer, @NotNull String lineSeparator) {
+        this.writer = writer;
         this.lineSeparator = lineSeparator;
+    }
+
+    /**
+     * Returns this writer for the command which an installer sets, which is the one of this machine: it goes under the
+     * key of this OS in {@code launch}, and the {@code default} of the other OSes stays, as for a language server
+     * ({@link LanguageServerFolderWriter#withCommandOfThisOs()}).
+     *
+     * @return the writer of the command of an installer.
+     */
+    public @NotNull DebugAdapterFolderWriter withCommandOfThisOs() {
+        return new DebugAdapterFolderWriter(writer.withCommandOfThisOs(), lineSeparator);
     }
 
     /**
@@ -143,14 +159,21 @@ public final class DebugAdapterFolderWriter {
     /**
      * The files of the folder of a debug adapter, and the ids which its debug configurations read back with.
      *
-     * @param content          the files of the folder, which {@link DebugAdapterFolderContent#writeTo} writes.
-     * @param configurationIds the id which each debug configuration of the debug adapter reads back with, the name of
-     *                         its file, by its id, as {@code launch.json} for the id {@code launch} which the migration
-     *                         of the DAP run configurations gives: the definition and the run configurations which name
-     *                         a debug configuration by its id need the new one. Of two debug configurations of the same
-     *                         id, that of the first, which the id finds.
+     * @param content                the files of the folder, which {@link DebugAdapterFolderContent#writeTo} writes.
+     * @param configurationIds       the id which each debug configuration of the debug adapter reads back with, the
+     *                               name of its file, by its debug mode and its id, as {@code launch.json} for the id
+     *                               {@code launch} which the migration of the DAP run configurations gives: the run
+     *                               configurations which name a debug configuration by its id need the new one. A
+     *                               Launch and an Attach debug configuration may have the same id, which a run
+     *                               configuration of each debug mode names; of two of the same debug mode, that of the
+     *                               first, which the id finds.
+     * @param configurationFileNames the names of the files of the debug configurations, in their order: the id which
+     *                               each one reads back with, also one of two of the same id, which the definition of
+     *                               the debug adapter needs, so that its next write keeps the same files.
      */
-    public record Result(@NotNull DebugAdapterFolderContent content, @NotNull Map<String, String> configurationIds) {
+    public record Result(@NotNull DebugAdapterFolderContent content,
+                         @NotNull Map<DebugMode, Map<String, String>> configurationIds,
+                         @NotNull List<String> configurationFileNames) {
     }
 
     /**
@@ -162,8 +185,8 @@ public final class DebugAdapterFolderWriter {
      * @param existing the files of the folder now, empty for a new folder.
      * @return the files of the folder, and the ids which the debug configurations read back with.
      * @throws IOException              if {@code template.json} isn't a JSON object, which merging would lose.
-     * @throws IllegalArgumentException if the id of the debug adapter isn't a UUID, or a debug configuration isn't a JSON
-     *                                  object.
+     * @throws IllegalArgumentException if the id of the debug adapter isn't a UUID, which is a bug of the caller.
+     * @throws NotAJsonObjectException  if a debug configuration isn't a JSON object, which the user can have typed.
      */
     public @NotNull Result write(@NotNull ProjectDebugAdapterModel model,
                                  @NotNull DebugAdapterFolderContent existing) throws IOException {
@@ -180,14 +203,18 @@ public final class DebugAdapterFolderWriter {
         Set<String> deletions = new LinkedHashSet<>();
         var current = new LanguageServerFolderContent(existing.files());
         JsonObject template = jsonObject(current, TEMPLATE_FILE_NAME);
+        List<String> names = fileNames(model.launchConfigurations(), configurationFileNames(existing, ""));
         writer.putJson(files, current, TEMPLATE_FILE_NAME,
-                mergeTemplate(template, templateValues(model, template), model.id(), model.templateId()));
+                mergeTemplate(template, templateValues(model, template, names), model.id(), model.templateId()));
         writer.putText(files, current, INSTALLER_FILE_NAME, model.installerConfiguration(), true);
-        List<String> names = putLaunchConfigurations(files, deletions, existing, "", model.launchConfigurations());
-        Map<String, String> configurationIds = new LinkedHashMap<>();
+        putLaunchConfigurations(files, deletions, existing, "", model.launchConfigurations(), names);
+        Map<DebugMode, Map<String, String>> configurationIds = new EnumMap<>(DebugMode.class);
         for (int i = 0; i < names.size(); i++) {
-            configurationIds.putIfAbsent(model.launchConfigurations().get(i).getId(), names.get(i));
+            var configuration = model.launchConfigurations().get(i);
+            configurationIds.computeIfAbsent(configuration.getType(), mode -> new LinkedHashMap<>())
+                    .putIfAbsent(configuration.getId(), names.get(i));
         }
+        configurationIds.replaceAll((mode, ids) -> Collections.unmodifiableMap(ids));
 
         // The base, as a template whose version is its lastChanged, which DAPTemplateBase.of reads back. The ids of its
         // debug configurations are the names of their files in the template already
@@ -202,9 +229,12 @@ public final class DebugAdapterFolderWriter {
             TemplateJsonEntries.putMappings(values, baseTemplate, base.getMappings(), List.of());
             writer.putJson(files, current, prefix + TEMPLATE_FILE_NAME, JsonFileTexts.merge(baseTemplate, values));
             writer.putText(files, current, prefix + INSTALLER_FILE_NAME, base.getInstallerConfiguration(), false);
-            putLaunchConfigurations(files, deletions, existing, BASE_FOLDER, base.getLaunchConfigurations());
+            var baseConfigurations = base.getLaunchConfigurations();
+            putLaunchConfigurations(files, deletions, existing, BASE_FOLDER, baseConfigurations,
+                    fileNames(baseConfigurations, configurationFileNames(existing, BASE_FOLDER)));
         }
-        return new Result(new DebugAdapterFolderContent(files, deletions), Collections.unmodifiableMap(configurationIds));
+        return new Result(new DebugAdapterFolderContent(files, deletions), Collections.unmodifiableMap(configurationIds),
+                names);
     }
 
     /**
@@ -212,23 +242,59 @@ public final class DebugAdapterFolderWriter {
      * empty one is written as {@code {}}.
      */
     private static void requireJsonObject(@NotNull LaunchConfiguration configuration) {
-        if (StringUtils.isBlank(configuration.getContent())) {
-            return;
-        }
-        JsonElement json = JsonFileTexts.parse(configuration.getContent());
-        if (json == null || !json.isJsonObject()) {
-            throw new IllegalArgumentException("The debug configuration \"" + configuration.getName() + "\" ("
+        if (!isJsonObject(configuration)) {
+            throw new NotAJsonObjectException("The debug configuration \"" + configuration.getName() + "\" ("
                     + configuration.getId() + ") of a folder must be a JSON object");
         }
+    }
+
+    /**
+     * Tells that a debug configuration isn't a JSON object, which a folder can't keep: the user can have typed it,
+     * unlike an id which isn't a UUID, which is a bug.
+     */
+    static final class NotAJsonObjectException extends IllegalArgumentException {
+
+        NotAJsonObjectException(@NotNull String message) {
+            super(message);
+        }
+    }
+
+    /**
+     * Returns the first of the given debug configurations whose content isn't a JSON object, which a folder can't keep,
+     * as the settings page of a debug adapter of a project checks before it writes the folder.
+     *
+     * @param configurations the debug configurations.
+     * @return the first one which isn't a JSON object, or null if there is none.
+     */
+    public static @Nullable LaunchConfiguration findNotJsonObject(@NotNull List<LaunchConfiguration> configurations) {
+        return configurations.stream()
+                .filter(configuration -> !isJsonObject(configuration))
+                .findFirst()
+                .orElse(null);
+    }
+
+    /**
+     * Returns true if the content of the given debug configuration is a JSON object, or empty, which is written as
+     * {@code {}}.
+     */
+    private static boolean isJsonObject(@NotNull LaunchConfiguration configuration) {
+        if (StringUtils.isBlank(configuration.getContent())) {
+            return true;
+        }
+        JsonElement json = JsonFileTexts.parse(configuration.getContent());
+        return json != null && json.isJsonObject();
     }
 
     /**
      * Returns the values of {@code template.json} but the id and the template id, in the order of a new file, null for
      * a key to leave out. A value which the file has, and which reads back as the value of the model, stays as it is,
      * as an attach with a key which this LSP4IJ doesn't know.
+     *
+     * @param names the names of the files of the debug configurations of the model, in their order.
      */
     private @NotNull Map<String, JsonElement> templateValues(@NotNull ProjectDebugAdapterModel model,
-                                                             @Nullable JsonObject existing) {
+                                                             @Nullable JsonObject existing,
+                                                             @NotNull List<String> names) {
         Map<String, JsonElement> values = new LinkedHashMap<>();
         values.put(NAME_JSON_PROPERTY, string(model.name()));
         values.put(URL_JSON_PROPERTY, url(model.url(), existing));
@@ -246,7 +312,43 @@ public final class DebugAdapterFolderWriter {
         TemplateJsonEntries.putMappings(values, existing, model.mappings(), model.unresolvedMappings());
         values.put(IGNORED_TEMPLATE_VERSION_JSON_PROPERTY, optional(existing, IGNORED_TEMPLATE_VERSION_JSON_PROPERTY,
                 string(model.ignoredTemplateVersion())));
+        for (DebugMode mode : DebugMode.values()) {
+            values.put(DebugAdapterFolderReader.defaultConfigurationKey(mode),
+                    string(defaultFileName(model.launchConfigurations(), names, mode)));
+        }
         return values;
+    }
+
+    /**
+     * Returns the name of the file of the first debug configuration of the given debug mode, the default one, which a
+     * run configuration without one uses, if the reader, which takes them in the order of the names of their files, as
+     * those of a template, wouldn't find it first: a folder read again then has the same default. Null if it would, as
+     * for the folder of a template, or if the debug adapter has none of that mode.
+     *
+     * @param configurations the debug configurations.
+     * @param names          the names of their files, in their order.
+     * @param mode           the debug mode.
+     * @return the name of the file of the default debug configuration, or null.
+     */
+    private static @Nullable String defaultFileName(@NotNull List<LaunchConfiguration> configurations,
+                                                    @NotNull List<String> names,
+                                                    @NotNull DebugMode mode) {
+        String first = null;
+        String firstByName = null;
+        for (int i = 0; i < configurations.size(); i++) {
+            if (configurations.get(i).getType() != mode) {
+                continue;
+            }
+            String name = names.get(i);
+            if (first == null) {
+                first = name;
+            }
+            // In the order in which the reader sorts them
+            if (firstByName == null || name.compareTo(firstByName) < 0) {
+                firstByName = name;
+            }
+        }
+        return first != null && !first.equals(firstByName) ? first : null;
     }
 
     /**
@@ -272,6 +374,25 @@ public final class DebugAdapterFolderWriter {
             UserDefinedTransport transport = template.getTransport();
             return transport != null ? transport : inferred;
         }, socket);
+    }
+
+    /**
+     * Returns true if the folder of the given debug adapter, whose {@code template.json} has the given files, keeps its
+     * socket as it is once its model is written: the command of an installer, which goes under the key of this OS,
+     * can't change the socket, which all OSes share, and which the default command of the others may not need, as one
+     * over the standard input and output, which a socket would then override. False for a command of this OS which
+     * doesn't give the transport of the model without a socket which the folder doesn't have.
+     *
+     * @param model the debug adapter, with the command of the installer.
+     * @param files the files of the folder, as the model was read from them.
+     * @return true if the socket of the folder stays as it is.
+     * @throws IOException if {@code template.json} isn't a JSON object.
+     */
+    static boolean keepsSocket(@NotNull ProjectDebugAdapterModel model, @NotNull Map<String, String> files)
+            throws IOException {
+        JsonObject template = LanguageServerFolderWriter.jsonObject(new LanguageServerFolderContent(files),
+                TEMPLATE_FILE_NAME);
+        return Objects.equals(socket(model, template), template != null ? template.get(SOCKET_JSON_PROPERTY) : null);
     }
 
     /**
@@ -308,29 +429,37 @@ public final class DebugAdapterFolderWriter {
     }
 
     /**
-     * Puts the files of the given debug configurations in the given subfolder, each in the file whose name is its id
+     * Puts the files of the given debug configurations in the given subfolder, each in the file of the given name
      * ({@link #fileNames}), with its name in its JSON, and the files of the others of the folder into the deletions: a
      * debug configuration which the debug adapter no longer has, or whose id changed. A file which a debug
      * configuration keeps keeps its line separators and its final newline.
      *
-     * @return the names of the files of the debug configurations, in their order.
+     * @param names the names of the files of the debug configurations, in their order.
      */
-    private @NotNull List<String> putLaunchConfigurations(@NotNull Map<String, String> files,
+    private void putLaunchConfigurations(@NotNull Map<String, String> files,
                                          @NotNull Set<String> deletions,
                                          @NotNull DebugAdapterFolderContent existing,
                                          @NotNull String subfolder,
-                                         @NotNull List<LaunchConfiguration> configurations) {
+                                         @NotNull List<LaunchConfiguration> configurations,
+                                         @NotNull List<String> names) {
         String prefix = subfolder.isEmpty() ? "" : subfolder + "/";
-        Set<String> existingNames = existing.filesOf(subfolder).keySet().stream()
-                .filter(name -> DebugAdapterFolderContent.configurationMode(name) != null)
-                .collect(Collectors.toCollection(LinkedHashSet::new));
-        List<String> names = fileNames(configurations, existingNames);
         for (int i = 0; i < configurations.size(); i++) {
             String path = prefix + names.get(i);
             files.put(path, JsonFileTexts.withStyleOf(existing.get(path), text(configurations.get(i)), lineSeparator));
         }
-        existingNames.stream().filter(name -> !names.contains(name)).forEach(name -> deletions.add(prefix + name));
-        return names;
+        configurationFileNames(existing, subfolder).stream()
+                .filter(name -> !names.contains(name))
+                .forEach(name -> deletions.add(prefix + name));
+    }
+
+    /**
+     * Returns the names of the files of the debug configurations of the given subfolder of the given files.
+     */
+    private static @NotNull Set<String> configurationFileNames(@NotNull DebugAdapterFolderContent existing,
+                                                              @NotNull String subfolder) {
+        return existing.filesOf(subfolder).keySet().stream()
+                .filter(name -> DebugAdapterFolderContent.configurationMode(name) != null)
+                .collect(Collectors.toCollection(LinkedHashSet::new));
     }
 
     /**

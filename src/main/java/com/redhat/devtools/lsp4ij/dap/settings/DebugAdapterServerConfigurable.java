@@ -115,6 +115,7 @@ public class DebugAdapterServerConfigurable extends NamedConfigurable<DebugAdapt
                         command));
             }
             myView.setCommandLine(userDefinedServer.getCommandLine());
+            myView.takeCommandLine();
         }
     }
 

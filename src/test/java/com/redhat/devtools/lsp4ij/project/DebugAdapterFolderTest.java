@@ -240,10 +240,10 @@ public class DebugAdapterFolderTest extends BasePlatformTestCase {
             return written;
         });
 
-        assertEquals(Map.of("launch", "launch.json", "attach", "attach.json", "launch.tests.json", "launch.tests.json"),
-                result.configurationIds());
+        assertEquals(Map.of(DebugMode.LAUNCH, Map.of("launch", "launch.json", "launch.tests.json", "launch.tests.json"),
+                DebugMode.ATTACH, Map.of("attach", "attach.json")), result.configurationIds());
         assertSameElements(read(folder).launchConfigurations().stream().map(LaunchConfiguration::getId).toList(),
-                result.configurationIds().values());
+                result.configurationIds().values().stream().flatMap(ids -> ids.values().stream()).toList());
     }
 
     public void testADebugConfigurationWhichIsNoJsonObjectIsNotWritten() throws IOException {
@@ -284,8 +284,10 @@ public class DebugAdapterFolderTest extends BasePlatformTestCase {
 
         var written = write(read(folder).toBuilder().launchConfigurations(configurations).build(), folder);
 
-        assertSameElements(written, "launch.json", "launch.unit.json", "launch.New_ one.json", "attach.Attach.json",
-                "launch.old.json", "launch.tests.json");
+        // template.json names the default debug configurations, launch.json and attach.json, which the new ones sort
+        // before
+        assertSameElements(written, "template.json", "launch.json", "launch.unit.json", "launch.New_ one.json",
+                "attach.Attach.json", "launch.old.json", "launch.tests.json");
         assertEquals("unchanged, untouched", attach, text("changes/attach.json"));
         assertEquals("Renamed", json(folder, "launch.json").get("name").getAsString());
         assertFalse(Files.exists(root.resolve("changes/launch.old.json")));
@@ -294,9 +296,51 @@ public class DebugAdapterFolderTest extends BasePlatformTestCase {
                 text("changes/launch.unit.json"));
         assertEquals("New: one", json(folder, "launch.New_ one.json").get("name").getAsString());
         var read = read(folder);
-        assertEquals(List.of("attach.Attach.json", "attach.json", "launch.New_ one.json", "launch.json", "launch.unit.json"),
-                read.launchConfigurations().stream().map(LaunchConfiguration::getId).toList());
+        // The default ones first, which template.json names
+        assertEquals(List.of("attach.json", "attach.Attach.json", "launch.json", "launch.New_ one.json",
+                "launch.unit.json"), read.launchConfigurations().stream().map(LaunchConfiguration::getId).toList());
         assertEquals(List.of(), write(read, folder));
+    }
+
+    public void testTheDefaultDebugConfigurationsStayTheFirstOnesOnceTheFolderIsReadAgain() throws IOException {
+        var folder = folder("defaults", Map.of("template.json", """
+                {"id": "%s", "name": "Defaults"}""".formatted(ID)));
+        // As the migration of the DAP run configurations creates them: launch.json and attach.json, then
+        // launch.Second.json and attach.Second.json, which sort before them
+        var model = read(folder).toBuilder().launchConfigurations(List.of(
+                new LaunchConfiguration("launch", "First", "{\"request\": \"launch\"}", DebugMode.LAUNCH),
+                new LaunchConfiguration("launch", "Second", "{\"request\": \"launch\"}", DebugMode.LAUNCH),
+                new LaunchConfiguration("attach", "First attach", "{\"request\": \"attach\"}", DebugMode.ATTACH),
+                new LaunchConfiguration("attach", "Second", "{\"request\": \"attach\"}", DebugMode.ATTACH)))
+                .build();
+
+        write(model, folder);
+
+        var configurations = read(folder).launchConfigurations();
+        assertEquals("the debug configuration which a run configuration without one uses", "First",
+                LaunchConfiguration.findLaunchConfiguration(configurations).getName());
+        assertEquals("First attach", LaunchConfiguration.findAttachConfiguration(configurations).getName());
+        assertEquals(List.of(), write(read(folder), folder));
+        // A folder whose first ones by name are the default ones, as one of a template, keeps template.json without
+        var byName = read(folder).toBuilder().launchConfigurations(configurations.stream()
+                .filter(configuration -> !configuration.getName().equals("Second"))
+                .toList()).build();
+        write(byName, folder);
+        assertFalse(json(folder, "template.json").has("defaultLaunchConfiguration"));
+        assertFalse(json(folder, "template.json").has("defaultAttachConfiguration"));
+    }
+
+    public void testTheRevisionOnDiskHasTheDebugConfigurationsOfTheirOwnNames() throws IOException {
+        var folder = folder("revision", Map.of("template.json", "{}", "launch.Remote.json", "{\"name\": \"Remote\"}",
+                "attach.json", "{\"name\": \"Attach\"}", "launch.sh", "echo", "Launch.json", "{}",
+                "base/launch.json", "{\"name\": \"Base\"}", "base/README.md", "the user's"));
+
+        var revision = FolderRevision.readFromDisk(root.resolve("revision"), FolderRevision.Format.DEBUG_ADAPTER);
+
+        // As DebugAdapterFolderContent reads them, by their exact names: not Launch.json, nor the files of the user's
+        assertEquals(FolderRevision.of(DebugAdapterFolderContent.read(folder)), revision);
+        assertSameElements(revision.files().keySet(), "template.json", "launch.Remote.json", "attach.json",
+                "base/launch.json");
     }
 
     public void testANewFileNameIsNeverThatOfAFileOfTheFolderInAnyCase() {
@@ -328,7 +372,8 @@ public class DebugAdapterFolderTest extends BasePlatformTestCase {
 
         var written = write(read(folder).toBuilder().launchConfigurations(configurations).build(), folder);
 
-        assertEquals(4, written.size());
+        // The new files, and template.json, which names attach.json, the default, which the new ones sort before
+        assertEquals(5, written.size());
         for (String fileName : written) {
             assertTrue(fileName, fileName.getBytes(StandardCharsets.UTF_8).length <= 200);
         }
