@@ -203,6 +203,21 @@ public class LanguageServerSuggestionEditorNotificationProvider implements Edito
     }
 
     /**
+     * Returns the text of the banner. The banner of a Jupyter notebook which the IDE opens with its notebook support says
+     * that the language servers check it next to the IDE, which checks the Python of its cells itself, as PyCharm does
+     * (#2715).
+     *
+     * @param filePattern textual description of the matched patterns.
+     * @param notebook    true if the banner is for a Jupyter notebook which the IDE opens with its notebook support.
+     * @return the text of the banner.
+     */
+    @VisibleForTesting
+    static @NotNull String getTitle(@NotNull String filePattern, boolean notebook) {
+        return LanguageServerBundle.message(notebook ? "language.server.suggest.install.title.notebook"
+                : "language.server.suggest.install.title", filePattern);
+    }
+
+    /**
      * Returns the mappings which a language server created from the banner of the given Jupyter notebook gets: those of
      * the given mappings, a template's, which map the notebook, with only the file name patterns which match it. The IDE
      * supports the other files of the template itself, as the Python files in an IDE which opens a notebook with its
@@ -282,7 +297,7 @@ public class LanguageServerSuggestionEditorNotificationProvider implements Edito
                                                @NotNull Project project) {
 
         var panel = new EditorNotificationPanel(UIUtil.getEditorPaneBackground(), EditorNotificationPanel.Status.Promo);
-        panel.setText(LanguageServerBundle.message("language.server.suggest.install.title", filePattern));
+        panel.setText(getTitle(filePattern, notebook != null));
 
         // Add one install button per matched template
         matchedTemplates.forEach(template -> {
