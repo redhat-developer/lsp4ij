@@ -179,7 +179,8 @@ public abstract class LanguageServerSettings implements PersistentStateComponent
                 existingSettings.setWorkspaceFolderStrategyConfiguration(newSettings.getWorkspaceFolderStrategyConfiguration());
             }
 
-            if (configurationContentChanged || expandConfigurationChanged || configurationSchemaContentChanged || experimentalContentChanged ||
+            if (configurationContentChanged || expandConfigurationChanged || configurationSchemaContentChanged ||
+                    initializationOptionsContentChanged || experimentalContentChanged ||
                     debugPortChanged || debugSuspendChanged || errorReportingKindChanged || serverTraceChanged ||
                     workspaceFolderStrategyConfigurationChanged){
                 // There are some changes, fire the changed event.
@@ -206,7 +207,8 @@ public abstract class LanguageServerSettings implements PersistentStateComponent
             boolean errorReportingKindChanged = newSettings.getErrorReportingKind() != null && !(isEquals(ErrorReportingKind.getDefaultValue(), newSettings.getErrorReportingKind()));
             boolean serverTraceChanged = newSettings.getServerTrace() != null && !(isEquals(ServerTrace.getDefaultValue(), newSettings.getServerTrace()));
             boolean workspaceFolderStrategyConfigurationChanged = !StringUtils.isBlank(newSettings.getWorkspaceFolderStrategyConfiguration());
-            if  (configurationContentChanged || expandConfigurationChanged || configurationSchemaContentChanged || experimentalContentChanged ||
+            if  (configurationContentChanged || expandConfigurationChanged || configurationSchemaContentChanged ||
+                    initializationOptionsContentChanged || experimentalContentChanged ||
                     debugPortChanged || debugSuspendChanged || errorReportingKindChanged || serverTraceChanged ||
                     workspaceFolderStrategyConfigurationChanged) {
                 return handleChanged(languageServerId, newSettings, notify,
