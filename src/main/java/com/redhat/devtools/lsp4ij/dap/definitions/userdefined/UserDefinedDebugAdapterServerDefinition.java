@@ -240,12 +240,29 @@ public class UserDefinedDebugAdapterServerDefinition extends DebugAdapterServerD
     public @NotNull ServerStarter getServerStarter() {
         return new ServerStarter(getId(), ServerStarter.Protocol.DAP, project -> {
             var waitForTrace = getDebugServerWaitStrategy() == DebugServerWaitStrategy.TRACE;
+            // Read once, so that the command and the transport are those of one moment, also while an installer sets
+            // others
+            var launch = getCommandLineAndTransport();
+            String commandLine = launch.commandLine();
             return new DebugAdapterStreamConnectionProvider(resolveCommandLine(commandLine != null ? commandLine : "", project),
                     getUserEnvironmentVariables(),
                     includeSystemEnvironmentVariables,
                     waitForTrace ? new NetworkAddressExtractor(debugServerReadyPattern) : null,
-                    getTransport());
+                    launch.transport());
         });
+    }
+
+    /**
+     * Returns the command and the transport with which this debug adapter starts, read once for its start, or for the
+     * run which compares the command which it starts with the one of this debug adapter, which takes both from the
+     * same moment: those of the settings, as they are.
+     *
+     * @return the command and the transport of this debug adapter.
+     */
+    @ApiStatus.Internal
+    public @NotNull CommandLineAndTransport getCommandLineAndTransport() {
+        // Through the getters, which a subclass may override, as the run took them before
+        return new CommandLineAndTransport(getCommandLine(), getTransport());
     }
 
     /**
@@ -607,4 +624,14 @@ public class UserDefinedDebugAdapterServerDefinition extends DebugAdapterServerD
         this.createdFromRunConfigurationWithoutDebugAdapter = createdFromRunConfigurationWithoutDebugAdapter;
     }
 
+    /**
+     * The command and the transport of a debug adapter, which an installer sets together, and which its start takes
+     * together.
+     *
+     * @param commandLine the command of the debug adapter.
+     * @param transport   how LSP4IJ talks to the debug adapter with that command.
+     */
+    @ApiStatus.Internal
+    public record CommandLineAndTransport(@Nullable String commandLine, @NotNull UserDefinedTransport transport) {
+    }
 }

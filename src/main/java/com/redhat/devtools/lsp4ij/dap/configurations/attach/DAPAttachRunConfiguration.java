@@ -43,7 +43,7 @@ public class DAPAttachRunConfiguration<T extends DAPAttachRunConfigurationOption
 
     @Override
     protected @Nullable DebugAdapterServerDefinition getDebugAdapterServer() {
-        return DebugAdapterManager.getInstance().getDebugAdapterServerById(serverId);
+        return DebugAdapterManager.getInstance().getDebugAdapterServerById(getProject(), serverId);
     }
 
     @Override

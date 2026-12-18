@@ -14,6 +14,7 @@ import com.intellij.diff.contents.DocumentContent;
 import com.intellij.diff.requests.SimpleDiffRequest;
 import com.intellij.openapi.application.PathManager;
 import com.intellij.openapi.command.WriteCommandAction;
+import com.intellij.openapi.options.ConfigurationException;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
@@ -151,7 +152,7 @@ public class DebugAdapterServerViewCompareWithTemplateTest extends BasePlatformT
         assertCompared(requests.get(4), INSTALLER, "{\"id\": \"own\"}", true);
     }
 
-    public void testWhatTheUserTakesOverIntoTheInstallerChangesThePageWhichApplySaves() {
+    public void testWhatTheUserTakesOverIntoTheInstallerChangesThePageWhichApplySaves() throws ConfigurationException {
         // A debug adapter with an installer of its own
         var server = server(TEMPLATE_ID);
         server.setInstallerConfiguration("{\"id\": \"own\"}");

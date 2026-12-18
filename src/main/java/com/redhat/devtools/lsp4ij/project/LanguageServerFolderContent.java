@@ -14,17 +14,22 @@
 package com.redhat.devtools.lsp4ij.project;
 
 import com.intellij.openapi.application.ApplicationManager;
-import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.fileEditor.FileDocumentManager;
 import com.intellij.openapi.vfs.CharsetToolkit;
+import com.intellij.openapi.vfs.VfsUtil;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.util.ThrowableRunnable;
+import com.redhat.devtools.lsp4ij.templates.ServerFolderNames;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.DirectoryNotEmptyException;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -56,6 +61,8 @@ import static com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTempl
  */
 @ApiStatus.Internal
 public record LanguageServerFolderContent(@NotNull Map<String, String> files, @NotNull Set<String> deletions) {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(LanguageServerFolderContent.class);
 
     /**
      * The folder of the base of the language server (#2589), in the format of a template (G14 of #2588).
@@ -131,33 +138,22 @@ public record LanguageServerFolderContent(@NotNull Map<String, String> files, @N
         return new LanguageServerFolderContent(files);
     }
 
-    /**
-     * Returns these files of the given folder, but the text of its document for each one whose document has changes
-     * which aren't saved, as the user typed them in an editor: a write which merges with them keeps them.
-     *
-     * @param folder the folder of these files.
-     * @return the files, with the unsaved texts of their documents.
-     */
-    @NotNull LanguageServerFolderContent withUnsavedDocuments(@NotNull VirtualFile folder) {
-        var documents = FileDocumentManager.getInstance();
-        Map<String, String> texts = new LinkedHashMap<>(files);
-        texts.replaceAll((path, text) -> {
-            VirtualFile file = find(folder, path);
-            Document document = file != null ? documents.getCachedDocument(file) : null;
-            return document != null && documents.isDocumentUnsaved(document) ? document.getText() : text;
-        });
-        return new LanguageServerFolderContent(texts, deletions);
-    }
-
     static void readFiles(@NotNull VirtualFile folder, @NotNull String prefix, @NotNull List<String> names,
                           @NotNull Map<String, String> files) throws IOException {
         for (String name : names) {
             VirtualFile file = child(folder, name);
             if (file != null && !file.isDirectory()) {
-                // Not with the encoding which the IDE has for the file, which may be another one
-                files.put(prefix + name, new String(withoutBom(file.contentsToByteArray()), StandardCharsets.UTF_8));
+                files.put(prefix + name, text(file.contentsToByteArray()));
             }
         }
+    }
+
+    /**
+     * Returns the text of a file of the given content, in UTF-8, not with the encoding which the IDE has for the file,
+     * which may be another one.
+     */
+    static @NotNull String text(byte @NotNull [] content) {
+        return new String(withoutBom(content), StandardCharsets.UTF_8);
     }
 
     /**
@@ -180,32 +176,54 @@ public record LanguageServerFolderContent(@NotNull Map<String, String> files, @N
      * and the watcher of the folder sees none. A file which would be written must be writable, and the directory of a
      * new one or of a deletion too; nothing is written or deleted otherwise, as a file which the VCS locks, so that the
      * folder isn't left half written. A caller which changes other files with it, as the documents of the files which an
-     * editor has open, checks first, and changes nothing if the check fails.
+     * editor has open, checks first, and changes nothing if the check fails. Nor is a file or a directory created
+     * beside one whose name differs only by case, as {@code Settings.json}, which LSP4IJ doesn't read, on every OS:
+     * where the file system ignores the case, the write would go over that file.
      *
      * @param folder the folder of the language server.
      * @return the changes, which apply in a write action.
-     * @throws IOException if a file can't be read, or if a file or a directory which would change is read-only.
+     * @throws IOException if a file can't be read, if a file or a directory which would change is read-only, or if a
+     *                     new one has the name of another in another case.
      */
     public @NotNull Write check(@NotNull VirtualFile folder) throws IOException {
         Map<String, byte[]> changed = new LinkedHashMap<>();
+        // The content of each file which the write changes or deletes, as the write found it
+        Map<String, byte[]> preimages = new LinkedHashMap<>();
         List<String> readOnly = new ArrayList<>();
+        // Once for a directory of several files
+        Set<String> otherCase = new LinkedHashSet<>();
         for (var file : files.entrySet()) {
             byte[] content = file.getValue().getBytes(StandardCharsets.UTF_8);
             VirtualFile existing = find(folder, file.getKey());
+            byte[] preimage = existing != null ? existing.contentsToByteArray() : null;
             // A file which differs only by a BOM, which an editor of Windows may add, stays as it is
-            if (existing != null && Arrays.equals(content, withoutBom(existing.contentsToByteArray()))) {
+            if (preimage != null && Arrays.equals(content, withoutBom(preimage))) {
                 continue;
+            }
+            if (preimage != null) {
+                preimages.put(file.getKey(), preimage);
             }
             // A new file is created in the deepest directory which exists already
             VirtualFile target = existing != null ? existing : folder;
-            if (existing == null && file.getKey().contains("/")) {
-                VirtualFile directory = child(folder, file.getKey().substring(0, file.getKey().lastIndexOf('/')));
+            if (existing == null) {
+                String path = file.getKey();
+                int slash = path.lastIndexOf('/');
+                VirtualFile directory = slash >= 0 ? child(folder, path.substring(0, slash)) : folder;
                 target = directory != null ? directory : folder;
+                String name = directory != null ? path.substring(slash + 1) : path.substring(0, slash);
+                VirtualFile parent = directory != null ? directory : folder;
+                String clash = otherCaseOf(parent, name);
+                if (clash != null) {
+                    otherCase.add(caseClash(parent, clash, name, directory == null));
+                }
             }
             if (!target.isWritable()) {
                 readOnly.add(file.getKey());
             }
             changed.put(file.getKey(), content);
+        }
+        if (!otherCase.isEmpty()) {
+            throw FolderWriteException.of(FolderWriteFailure.Kind.OTHER, String.join(" ", otherCase));
         }
         Map<String, VirtualFile> deleted = new LinkedHashMap<>();
         for (String path : deletions) {
@@ -219,11 +237,13 @@ public record LanguageServerFolderContent(@NotNull Map<String, String> files, @N
                 readOnly.add(path);
             }
             deleted.put(path, file);
+            preimages.put(path, file.contentsToByteArray());
         }
         if (!readOnly.isEmpty()) {
-            throw new IOException("Can't write " + String.join(", ", readOnly) + " in " + folder.getPath());
+            throw FolderWriteException.of(FolderWriteFailure.Kind.READ_ONLY,
+                    "Can't write " + String.join(", ", readOnly) + " in " + folder.getPath());
         }
-        return new Write(folder, changed, deleted);
+        return new Write(folder, changed, deleted, preimages);
     }
 
     /**
@@ -235,13 +255,16 @@ public record LanguageServerFolderContent(@NotNull Map<String, String> files, @N
         private final @NotNull VirtualFile folder;
         private final @NotNull Map<String, byte[]> changed;
         private final @NotNull Map<String, VirtualFile> deleted;
+        private final @NotNull Map<String, byte[]> preimages;
 
         private Write(@NotNull VirtualFile folder,
                       @NotNull Map<String, byte[]> changed,
-                      @NotNull Map<String, VirtualFile> deleted) {
+                      @NotNull Map<String, VirtualFile> deleted,
+                      @NotNull Map<String, byte[]> preimages) {
             this.folder = folder;
             this.changed = changed;
             this.deleted = deleted;
+            this.preimages = preimages;
         }
 
         /**
@@ -250,16 +273,38 @@ public record LanguageServerFolderContent(@NotNull Map<String, String> files, @N
          * check: it would be written twice, and the document, which the second write reloads, would lose its undo. A
          * subfolder which a deletion leaves empty is deleted too; one with another file, as a README.md of the user's,
          * stays. If a change fails, as when the disk is full or another process locks a file, which the check can't
-         * tell, the changes before it are undone, the last one first, so that the folder isn't left half written.
+         * tell, the changes before it are undone, the last one first, so that the folder isn't left half written. So
+         * are they if a file changed since the check, before the write changes or deletes it, as by a listener of a
+         * change which the write made before, or got changes which the user typed in its editor and didn't save: that
+         * change stays.
          *
          * @param requestor the requestor of the VFS events, of the directories created and deleted too, which tells the
          *                  writes of LSP4IJ from those of others.
          * @return the paths of the files which were written, then of those which were deleted.
-         * @throws IOException if a file can't be written or deleted.
+         * @throws IOException if a file can't be written or deleted, as a {@link ChangedDuringTheWriteException} for a
+         *                     file which changed since the check, and as a {@link FolderWriteException} of
+         *                     {@link FolderWriteFailure.Kind#UNSAVED} for one which got unsaved changes.
          */
         public @NotNull List<String> apply(@NotNull Object requestor) throws IOException {
+            return apply(requestor, Map.of());
+        }
+
+        /**
+         * Applies the changes as {@link #apply(Object)} does, but for the given files, which the caller changed since
+         * the check, in the same write, as through their documents, which a save may have changed further, as by
+         * removing trailing spaces: they take the content which the write has for them, rather than fail the write,
+         * if they still have the content which the caller gave: a listener of a later save may have changed them since,
+         * which the write would lose.
+         *
+         * @param requestor the requestor of the VFS events.
+         * @param ours      the content of the files which the caller changed since the check, as the caller left it, by
+         *                  their paths.
+         * @return the paths of the files which were written, then of those which were deleted.
+         * @throws IOException as {@link #apply(Object)} does.
+         */
+        @NotNull List<String> apply(@NotNull Object requestor, @NotNull Map<String, byte[]> ours) throws IOException {
             ApplicationManager.getApplication().assertWriteAccessAllowed();
-            List<ThrowableRunnable<IOException>> undos = new ArrayList<>();
+            List<Undo> undos = new ArrayList<>();
             try {
                 List<String> paths = new ArrayList<>();
                 for (var file : changed.entrySet()) {
@@ -268,6 +313,7 @@ public record LanguageServerFolderContent(@NotNull Map<String, String> files, @N
                     if (target != null && Arrays.equals(file.getValue(), withoutBom(target.contentsToByteArray()))) {
                         continue;
                     }
+                    checkAsFound(path, target, ours.containsKey(path) ? ours.get(path) : preimages.get(path));
                     if (target == null) {
                         VirtualFile directory = folder;
                         int slash = path.lastIndexOf('/');
@@ -277,17 +323,33 @@ public record LanguageServerFolderContent(@NotNull Map<String, String> files, @N
                             if (existing != null) {
                                 directory = existing;
                             } else {
+                                // One of its name in another case, which a listener may have created since the check,
+                                // which the VFS wouldn't give for it where the file system minds the case
+                                checkNoOtherCase(folder, name, true);
                                 directory = folder.createChildDirectory(requestor, name);
-                                undos.add(deletionOf(directory, requestor));
+                                // As for a file below
+                                if (!directory.getName().equals(name)) {
+                                    throw new IOException(caseClash(folder, directory.getName(), name, true));
+                                }
+                                undos.add(Undo.deletionOfDirectory(directory));
                             }
                         }
-                        target = directory.createChildData(requestor, path.substring(slash + 1));
-                        undos.add(deletionOf(target, requestor));
+                        String name = path.substring(slash + 1);
+                        checkNoOtherCase(directory, name, false);
+                        target = directory.createChildData(requestor, name);
+                        // Where the file system ignores the case, the VFS gives a file of the name in another case,
+                        // which another process or a listener created since the check, rather than a new one: it isn't
+                        // written, nor deleted when the write is undone
+                        if (!target.getName().equals(name)) {
+                            throw new IOException(caseClash(directory, target.getName(), name, false));
+                        }
+                        undos.add(Undo.deletionOf(target, requestor));
                     } else {
                         // The content as it is, with its BOM
                         byte[] previous = target.contentsToByteArray();
                         VirtualFile written = target;
-                        undos.add(() -> written.setBinaryContent(previous, -1, -1, requestor));
+                        undos.add(new Undo(written.getPresentableUrl(),
+                                () -> written.setBinaryContent(previous, -1, -1, requestor)));
                     }
                     target.setBinaryContent(file.getValue(), -1, -1, requestor);
                     paths.add(path);
@@ -295,24 +357,79 @@ public record LanguageServerFolderContent(@NotNull Map<String, String> files, @N
                 for (var deletion : deleted.entrySet()) {
                     String path = deletion.getKey();
                     VirtualFile file = deletion.getValue();
+                    // Still the file of its path: a listener may have moved it out of the folder, where its deletion
+                    // would delete it, as the same file with the same content
+                    if (!file.equals(find(folder, path))) {
+                        throw new ChangedDuringTheWriteException(path, folder);
+                    }
+                    checkAsFound(path, file, preimages.get(path));
                     VirtualFile directory = file.getParent();
                     String fileName = file.getName();
                     byte[] previous = file.contentsToByteArray();
+                    String deletedPath = file.getPresentableUrl();
                     file.delete(requestor);
                     // Its directory is found again: one which the deletion left empty is created again first
-                    undos.add(() -> directoryOf(path).createChildData(requestor, fileName)
-                            .setBinaryContent(previous, -1, -1, requestor));
+                    undos.add(new Undo(deletedPath, () -> directoryOf(path).createChildData(requestor, fileName)
+                            .setBinaryContent(previous, -1, -1, requestor)));
                     if (!directory.equals(folder) && directory.getChildren().length == 0) {
                         String directoryName = directory.getName();
-                        directory.delete(requestor);
-                        undos.add(() -> folder.createChildDirectory(requestor, directoryName));
+                        String directoryPath = directory.getPresentableUrl();
+                        try {
+                            // Not with a file which the VFS hasn't seen, as one which another process added
+                            deleteEmptyDirectory(directory);
+                            undos.add(new Undo(directoryPath,
+                                    () -> folder.createChildDirectory(requestor, directoryName)));
+                        } catch (DirectoryNotEmptyException e) {
+                            // The subfolder keeps it, as one with a README.md of the user's
+                        }
                     }
                 }
                 paths.addAll(deleted.keySet());
                 return paths;
-            } catch (IOException e) {
+            } catch (IOException | RuntimeException e) {
+                // A runtime failure, as of a file which became invalid, leaves the folder half written just as well
                 undo(undos, e);
                 throw e;
+            }
+        }
+
+        /**
+         * Checks that the file of the given path, which the write changes or deletes, has the given content, as the
+         * check found it, or as the caller left it, as a file which didn't exist then doesn't, and that it has no
+         * changes which the user typed in its editor and didn't save, before the write changes it: a listener of a
+         * change which the write made before may have changed it, which the write would lose.
+         *
+         * @param path     the path of the file.
+         * @param file     the file, or null if it doesn't exist.
+         * @param preimage the content which the file has, or null if it didn't exist.
+         * @throws IOException if the file changed, or has unsaved changes.
+         */
+        private void checkAsFound(@NotNull String path, @Nullable VirtualFile file, byte @Nullable [] preimage)
+                throws IOException {
+            boolean asFound = file == null
+                    ? preimage == null
+                    : preimage != null && Arrays.equals(preimage, file.contentsToByteArray());
+            if (!asFound) {
+                throw new ChangedDuringTheWriteException(path, folder);
+            }
+            if (file != null) {
+                var documents = FileDocumentManager.getInstance();
+                var document = documents.getCachedDocument(file);
+                if (document != null && documents.isDocumentUnsaved(document)) {
+                    throw FolderWriteException.unsaved(file.getPresentableUrl());
+                }
+            }
+        }
+
+        /**
+         * Checks that the given directory has no child of the given name in another case, before the write creates a
+         * file or a directory of that name in it, which would be the same one where the file system ignores the case.
+         */
+        private static void checkNoOtherCase(@NotNull VirtualFile directory, @NotNull String name, boolean isDirectory)
+                throws IOException {
+            String clash = otherCaseOf(directory, name);
+            if (clash != null) {
+                throw new IOException(caseClash(directory, clash, name, isDirectory));
             }
         }
 
@@ -330,30 +447,137 @@ public record LanguageServerFolderContent(@NotNull Map<String, String> files, @N
             }
             return directory;
         }
+    }
+
+    /**
+     * Tells that a file of a folder changed during its write, before the write changed or deleted it, as by a listener
+     * of a change which the write made before: the write puts back what it changed, and the change stays.
+     */
+    static final class ChangedDuringTheWriteException extends IOException {
+
+        ChangedDuringTheWriteException(@NotNull String path, @NotNull VirtualFile folder) {
+            super(path + " of " + folder.getPath() + " changed during the write");
+        }
+    }
+
+    /**
+     * What undoes one change of a write, of the given file or directory, as its path shows.
+     *
+     * @param path the file or the directory which the change changed, as its path shows.
+     * @param step what undoes the change.
+     */
+    record Undo(@NotNull String path, @NotNull ThrowableRunnable<IOException> step) {
 
         /**
-         * Returns what deletes the given file or directory, which a write created.
+         * Returns what deletes the given file, which a write created.
          */
-        private static @NotNull ThrowableRunnable<IOException> deletionOf(@NotNull VirtualFile file,
-                                                                          @NotNull Object requestor) {
-            return () -> file.delete(requestor);
+        static @NotNull Undo deletionOf(@NotNull VirtualFile file, @NotNull Object requestor) {
+            return new Undo(file.getPresentableUrl(), () -> file.delete(requestor));
+        }
+
+        /**
+         * Returns what deletes the given directory, which a write created, once the files which the write created in
+         * it are deleted, as their own undos do first: only if it is empty on disk then. One which has a file which
+         * another process or a listener added meanwhile, which the VFS may not have seen, keeps it, and isn't put back.
+         */
+        static @NotNull Undo deletionOfDirectory(@NotNull VirtualFile directory) {
+            return new Undo(directory.getPresentableUrl(), () -> deleteEmptyDirectory(directory));
+        }
+
+        /**
+         * Returns what deletes the given directory above a folder, which a write created, if it is empty on disk then:
+         * one which got another folder meanwhile, as from another process, which the VFS may not have seen, or which
+         * has the folder, which wasn't empty, keeps it, as other folders share it.
+         */
+        static @NotNull Undo deletionIfEmptyOf(@NotNull VirtualFile directory) {
+            return new Undo(directory.getPresentableUrl(), () -> {
+                try {
+                    deleteEmptyDirectory(directory);
+                } catch (DirectoryNotEmptyException e) {
+                    LOGGER.debug("{} isn't empty: it stays", directory.getPresentableUrl());
+                }
+            });
+        }
+    }
+
+    /**
+     * Deletes the given directory if it is empty on disk, and tells the VFS. Unlike {@link VirtualFile#delete}, which
+     * deletes what the directory has, also a file which the VFS hasn't seen, the deletion fails if the directory isn't
+     * empty, in one operation of the file system, rather than once its files were listed, as another process may add
+     * one in between.
+     *
+     * @param directory the directory.
+     * @throws DirectoryNotEmptyException if the directory isn't empty, which stays as it is.
+     * @throws IOException                if the directory can't be deleted.
+     */
+    static void deleteEmptyDirectory(@NotNull VirtualFile directory) throws IOException {
+        Files.delete(directory.toNioPath());
+        VirtualFile parent = directory.getParent();
+        if (parent != null) {
+            VfsUtil.markDirtyAndRefresh(false, false, false, parent);
+        }
+    }
+
+    /**
+     * Tells that a change of a write which failed couldn't be undone, which the failure keeps as suppressed: the user is
+     * told to check its file, which isn't as it was.
+     */
+    static final class NotPutBackException extends IOException {
+
+        private final @NotNull String path;
+
+        NotPutBackException(@NotNull String path, @NotNull Exception cause) {
+            super("Couldn't put back " + path, cause);
+            this.path = path;
+        }
+
+        /**
+         * Returns the file or the directory which couldn't be put back, as its path shows.
+         *
+         * @return the path.
+         */
+        @NotNull String getPath() {
+            return path;
         }
     }
 
     /**
      * Undoes the given changes, the last one first, after the given failure. A change which can't be undone is added to
-     * the failure, as suppressed, and the others are undone still.
+     * the failure, as suppressed, with its path ({@link NotPutBackException}), and the others are undone still. A
+     * cancellation of an undo goes on up, as the platform wants, rather than being told as a file not put back, once
+     * the other changes are undone: the folder isn't left half written for it. The log names the change whose undo was
+     * cancelled then, and those which couldn't be put back.
      *
      * @param undos   what undoes each change, in the order of the changes.
      * @param failure the failure, which the caller throws then.
      */
-    static void undo(@NotNull List<ThrowableRunnable<IOException>> undos, @NotNull IOException failure) {
+    static void undo(@NotNull List<Undo> undos, @NotNull Exception failure) {
+        RuntimeException cancellation = null;
+        // The changes whose undo was cancelled, which may not be put back
+        List<String> interrupted = new ArrayList<>();
         for (int i = undos.size() - 1; i >= 0; i--) {
+            var undo = undos.get(i);
             try {
-                undos.get(i).run();
-            } catch (IOException e) {
-                failure.addSuppressed(e);
+                undo.step().run();
+            } catch (IOException | RuntimeException e) {
+                try {
+                    FolderWriteFailure.rethrowIfCancellation(e);
+                } catch (RuntimeException cancelled) {
+                    if (cancellation == null) {
+                        cancellation = cancelled;
+                    }
+                    interrupted.add(undo.path());
+                    continue;
+                }
+                failure.addSuppressed(new NotPutBackException(undo.path(), e));
             }
+        }
+        if (cancellation != null) {
+            // The cancellation takes the place of the failure, which no one tells the user of then: the log names what
+            // may not be put back, the files whose undo was cancelled, and those which the failure has as suppressed
+            LOGGER.warn("The write of a folder was cancelled while what it changed was put back: {} may not be put "
+                    + "back", String.join(", ", interrupted), failure);
+            throw cancellation;
         }
     }
 
@@ -371,7 +595,7 @@ public record LanguageServerFolderContent(@NotNull Map<String, String> files, @N
      * Returns the file of the given path in the given folder, of at most one subfolder, as {@code base/template.json},
      * found by exact names, or null.
      */
-    private static @Nullable VirtualFile find(@NotNull VirtualFile folder, @NotNull String path) {
+    static @Nullable VirtualFile find(@NotNull VirtualFile folder, @NotNull String path) {
         int slash = path.indexOf('/');
         if (slash < 0) {
             return child(folder, path);
@@ -391,5 +615,40 @@ public record LanguageServerFolderContent(@NotNull Map<String, String> files, @N
             }
         }
         return null;
+    }
+
+    /**
+     * Returns the name of the child of the given folder whose name is the given one in another case, as
+     * {@code Settings.json} for {@code settings.json}, or in another Unicode normalization, as the file systems which
+     * ignore them compare names ({@link ServerFolderNames#folderNameKey}), or null.
+     */
+    private static @Nullable String otherCaseOf(@NotNull VirtualFile folder, @NotNull String name) {
+        String key = ServerFolderNames.folderNameKey(name);
+        for (VirtualFile child : folder.getChildren()) {
+            if (!name.equals(child.getName()) && key.equals(ServerFolderNames.folderNameKey(child.getName()))) {
+                return child.getName();
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Returns what the user does about the given child of the given directory, whose name differs from that of the
+     * given one of LSP4IJ only by case.
+     *
+     * @param directory   the directory.
+     * @param clash       the name of the child.
+     * @param name        the name of the file or the directory of LSP4IJ.
+     * @param isDirectory true for a directory, as {@code base}.
+     * @return the text, as the user reads it.
+     */
+    private static @NotNull String caseClash(@NotNull VirtualFile directory,
+                                             @NotNull String clash,
+                                             @NotNull String name,
+                                             boolean isDirectory) {
+        // The path as the system writes it, as the rest of the message has it
+        return "Rename or delete " + clash + " in " + directory.getPresentableUrl()
+                + ": where the file system ignores case (macOS, Windows), it is the same "
+                + (isDirectory ? "directory" : "file") + " as " + name + ", which LSP4IJ writes.";
     }
 }

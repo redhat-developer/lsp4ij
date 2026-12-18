@@ -1,0 +1,1029 @@
+/*******************************************************************************
+ * Copyright (c) 2026 Red Hat Inc. and others.
+ *
+ * This program and the accompanying materials are made available under the
+ * terms of the Eclipse Public License v. 2.0 which is available at
+ * http://www.eclipse.org/legal/epl-2.0, or the Apache License, Version 2.0
+ * which is available at https://www.apache.org/licenses/LICENSE-2.0.
+ *
+ * SPDX-License-Identifier: EPL-2.0 OR Apache-2.0
+ *
+ * Contributors:
+ *     Red Hat Inc. - initial API and implementation
+ *******************************************************************************/
+package com.redhat.devtools.lsp4ij.project;
+
+import com.intellij.execution.RunManager;
+import com.intellij.notification.Notification;
+import com.intellij.notification.NotificationType;
+import com.intellij.notification.Notifications;
+import com.intellij.openapi.Disposable;
+import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.components.Service;
+import com.intellij.openapi.project.Project;
+import com.intellij.openapi.util.text.StringUtil;
+import com.intellij.openapi.vfs.LocalFileSystem;
+import com.intellij.openapi.vfs.VirtualFile;
+import com.intellij.util.concurrency.ThreadingAssertions;
+import com.redhat.devtools.lsp4ij.LSPNotificationConstants;
+import com.redhat.devtools.lsp4ij.dap.DAPBundle;
+import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager;
+import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager.UpdateDebugAdapterServerRequest;
+import com.redhat.devtools.lsp4ij.dap.DebugMode;
+import com.redhat.devtools.lsp4ij.dap.LaunchConfiguration;
+import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfiguration;
+import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
+import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
+import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition.CommandLineAndTransport;
+import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterServerListener;
+import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterServerListener.AddedEvent;
+import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterServerListener.ChangedEvent;
+import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterServerListener.RemovedEvent;
+import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSettings;
+import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
+import org.jetbrains.annotations.ApiStatus;
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import java.util.function.UnaryOperator;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
+
+/**
+ * The user-defined debug adapters which a project shares in its folders {@code .lsp4ij/dap/<name>/} (#2588), which
+ * debug the files and the run configurations of that project only. {@link DebugAdapterManager} gives them with the
+ * debug adapters of the IDE and of the plugins to the methods which take a project, as
+ * {@link DebugAdapterManager#getDebugAdapterServers(Project)}, and the methods without a project give none of them.
+ * <p>
+ * A debug adapter of the project with the id of a debug adapter of the IDE replaces it in this project only: the debug
+ * adapter of the IDE is shadowed, and the other projects keep it. One with the id of a debug adapter of a plugin is
+ * refused, as the factory of that one is code, which a folder can't give.
+ * <p>
+ * The changes tell the listeners of this project only, with the events of {@link DebugAdapterServerListener}, which
+ * the listeners of {@link DebugAdapterManager} don't get: a debug adapter which is shadowed is removed in this project,
+ * and added again once the debug adapter of the project goes.
+ */
+@Service(Service.Level.PROJECT)
+@ApiStatus.Internal
+public final class ProjectDebugAdapters implements Disposable {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(ProjectDebugAdapters.class);
+
+    /**
+     * The debug adapters of a project, by their id in the order of their registration, which a change replaces as a
+     * whole, so that a reader of any thread sees all of one state. A reader which asks several questions of one
+     * operation asks them of one snapshot, so that it never sees a debug adapter of the IDE and the debug adapter of the
+     * project which replaces it together.
+     */
+    @ApiStatus.Internal
+    public static final class Snapshot {
+
+        // A map which takes a null key, as those of the other snapshots: a debug adapter of the IDE whose settings have
+        // no id, as in a file edited by hand, has a null id, which every check of the debug adapters for a file asks
+        // the snapshot about (isShadowed)
+        private static final Snapshot EMPTY = new Snapshot(Collections.emptyMap());
+
+        private final @NotNull Map<String, ProjectUserDefinedDebugAdapterServerDefinition> byId;
+
+        private Snapshot(@NotNull Map<String, ProjectUserDefinedDebugAdapterServerDefinition> byId) {
+            this.byId = Collections.unmodifiableMap(byId);
+        }
+
+        private @NotNull Snapshot with(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition) {
+            Map<String, ProjectUserDefinedDebugAdapterServerDefinition> definitions = new LinkedHashMap<>(byId);
+            definitions.put(definition.getId(), definition);
+            return new Snapshot(definitions);
+        }
+
+        private @NotNull Snapshot without(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition) {
+            Map<String, ProjectUserDefinedDebugAdapterServerDefinition> definitions = new LinkedHashMap<>(byId);
+            definitions.remove(definition.getId());
+            return new Snapshot(definitions);
+        }
+
+        /**
+         * Returns true if the project has no debug adapter.
+         *
+         * @return true if the project has no debug adapter.
+         */
+        public boolean isEmpty() {
+            return byId.isEmpty();
+        }
+
+        /**
+         * Returns the debug adapter of the project with the given id.
+         *
+         * @param serverId the id of the debug adapter.
+         * @return the debug adapter, or null if the project has none of that id.
+         */
+        public @Nullable ProjectUserDefinedDebugAdapterServerDefinition getDebugAdapterServer(@NotNull String serverId) {
+            return byId.get(serverId);
+        }
+
+        /**
+         * Returns the debug adapters of the project, in the order of their registration.
+         *
+         * @return the debug adapters of the project.
+         */
+        public @NotNull Collection<ProjectUserDefinedDebugAdapterServerDefinition> getDebugAdapterServers() {
+            return byId.values();
+        }
+
+        /**
+         * Returns true if the given debug adapter is shadowed in the project: it isn't one of the project, and the
+         * project has one of its id.
+         *
+         * @param definition a debug adapter.
+         * @return true if the debug adapter is shadowed, and false otherwise.
+         */
+        public boolean isShadowed(@NotNull DebugAdapterServerDefinition definition) {
+            return !(definition instanceof ProjectUserDefinedDebugAdapterServerDefinition)
+                    && byId.containsKey(definition.getId());
+        }
+
+        /**
+         * Returns the given debug adapters of the IDE and of the plugins but those which a debug adapter of the project
+         * replaces, and then the debug adapters of the project.
+         *
+         * @param servers the debug adapters of the IDE and of the plugins.
+         * @return the debug adapters of the project.
+         */
+        public @NotNull List<DebugAdapterServerDefinition> withServersOf(
+                @NotNull Collection<DebugAdapterServerDefinition> servers) {
+            List<DebugAdapterServerDefinition> definitions = new ArrayList<>(servers.size() + byId.size());
+            for (var definition : servers) {
+                if (!isShadowed(definition)) {
+                    definitions.add(definition);
+                }
+            }
+            definitions.addAll(byId.values());
+            return Collections.unmodifiableList(definitions);
+        }
+    }
+
+    /**
+     * What a write of the folder of a debug adapter of the project did.
+     */
+    public enum WriteResult {
+        /**
+         * The folder was written, and the debug adapter has the new model.
+         */
+        WRITTEN,
+        /**
+         * Nothing was written, as a file or a directory of the folder can't be, or as the project is closed.
+         */
+        FAILED,
+        /**
+         * The debug adapter was unregistered meanwhile, or replaced by another one of its id, as while a dialog
+         * asked to check out a file of the VCS, or the project closed: nothing was written, and the debug adapter,
+         * which is gone, doesn't change.
+         */
+        UNREGISTERED,
+        /**
+         * The folder was written, but the debug adapter was unregistered once it was, as by a listener of the command
+         * of the write, or the project closed: the debug adapter, which is gone, doesn't take the new model.
+         */
+        UNREGISTERED_AFTER_WRITE
+    }
+
+    /**
+     * What an update of a debug adapter of the project did.
+     *
+     * @param write the write of its folder.
+     * @param event the change, which the listeners of the project are told of, or null if nothing changed, or if the
+     *              debug adapter didn't change, as {@link #write()} says.
+     * @param failure why the folder wasn't written, for a {@link WriteResult#FAILED} write, and null otherwise.
+     * @param revision the revision of the folder which the write wrote, which the debug adapter has now, for a
+     *                 {@link WriteResult#WRITTEN} write, and null otherwise: the page of its settings writes against it
+     *                 next.
+     */
+    public record UpdateResult(@NotNull WriteResult write,
+                               @Nullable ChangedEvent event,
+                               @Nullable FolderWriteFailure failure,
+                               @Nullable FolderRevision revision) {
+
+        public UpdateResult {
+            // A caller which tells the user why a write failed has a failure for each one which did
+            if ((failure != null) != (write == WriteResult.FAILED)) {
+                throw new IllegalArgumentException(write == WriteResult.FAILED
+                        ? "A failed write has a failure"
+                        : "Only a failed write has a failure, not a " + write + " one");
+            }
+            // The page of the settings writes against the revision which its Apply wrote next
+            if ((revision != null) != (write == WriteResult.WRITTEN)) {
+                throw new IllegalArgumentException(write == WriteResult.WRITTEN
+                        ? "A write which wrote the folder has the revision which it wrote"
+                        : "Only a write which wrote the folder has a revision, not a " + write + " one");
+            }
+        }
+
+        /**
+         * Creates the result of an update which wrote no revision of the folder.
+         *
+         * @param write   the write of its folder.
+         * @param event   the change, or null.
+         * @param failure why the folder wasn't written, for a {@link WriteResult#FAILED} write, and null otherwise.
+         */
+        public UpdateResult(@NotNull WriteResult write,
+                            @Nullable ChangedEvent event,
+                            @Nullable FolderWriteFailure failure) {
+            this(write, event, failure, null);
+        }
+
+        /**
+         * Creates the result of an update whose write neither failed nor wrote the folder.
+         *
+         * @param write the write of its folder.
+         * @param event the change, or null.
+         * @throws IllegalArgumentException for a {@link WriteResult#FAILED} write, which has a failure, and for a
+         *                                  {@link WriteResult#WRITTEN} one, which has the revision which it wrote.
+         */
+        public UpdateResult(@NotNull WriteResult write, @Nullable ChangedEvent event) {
+            this(write, event, null);
+        }
+    }
+
+    private final @NotNull Project project;
+    private final @NotNull ProjectDebugAdapterStore store;
+    private final List<DebugAdapterServerListener> listeners = new CopyOnWriteArrayList<>();
+    // The changes take the lock, and tell the listeners once they leave it; the readers take none
+    private final Object lock = new Object();
+    private volatile @NotNull Snapshot snapshot = Snapshot.EMPTY;
+    // Set once the project closes, under the lock: a later change does nothing
+    private boolean disposed;
+
+    public ProjectDebugAdapters(@NotNull Project project) {
+        this.project = project;
+        this.store = new ProjectDebugAdapterStore(this);
+    }
+
+    public static @NotNull ProjectDebugAdapters getInstance(@NotNull Project project) {
+        return project.getService(ProjectDebugAdapters.class);
+    }
+
+    /**
+     * Returns the debug adapters of the given project, if it has any yet: a project whose debug adapters were never
+     * asked for has none, and the default project or a disposed one never has any.
+     *
+     * @param project the project.
+     * @return the debug adapters of the project, or null if it has none.
+     */
+    public static @Nullable ProjectDebugAdapters getInstanceIfCreated(@NotNull Project project) {
+        if (project.isDefault() || project.isDisposed()) {
+            return null;
+        }
+        return project.getServiceIfCreated(ProjectDebugAdapters.class);
+    }
+
+    /**
+     * Returns the debug adapters of the given project as they are now, which several questions of one operation ask:
+     * none for a project whose debug adapters were never asked for, for the default project and for a disposed one.
+     *
+     * @param project the project, or null for none.
+     * @return the debug adapters of the project.
+     */
+    public static @NotNull Snapshot getSnapshot(@Nullable Project project) {
+        var adapters = project != null ? getInstanceIfCreated(project) : null;
+        return adapters != null ? adapters.getSnapshot() : Snapshot.EMPTY;
+    }
+
+    public @NotNull Project getProject() {
+        return project;
+    }
+
+    public @NotNull ProjectDebugAdapterStore getStore() {
+        return store;
+    }
+
+    /**
+     * Returns the debug adapter of the project with the given id.
+     *
+     * @param serverId the id of the debug adapter.
+     * @return the debug adapter, or null if the project has none of that id.
+     */
+    public @Nullable ProjectUserDefinedDebugAdapterServerDefinition getDebugAdapterServer(@NotNull String serverId) {
+        return snapshot.getDebugAdapterServer(serverId);
+    }
+
+    /**
+     * Returns the debug adapters of the project as they are now, which several questions of one operation ask.
+     *
+     * @return the debug adapters of the project.
+     */
+    public @NotNull Snapshot getSnapshot() {
+        return snapshot;
+    }
+
+    /**
+     * Returns the debug adapters of the project, in the order of their registration.
+     *
+     * @return the debug adapters of the project.
+     */
+    public @NotNull Collection<ProjectUserDefinedDebugAdapterServerDefinition> getDebugAdapterServers() {
+        return snapshot.getDebugAdapterServers();
+    }
+
+    /**
+     * Registers the debug adapter of the given model, which the given folder stores, as
+     * {@link #register(ProjectUserDefinedDebugAdapterServerDefinition)} does.
+     *
+     * @param model  the debug adapter, as its folder stores it.
+     * @param folder the folder of the debug adapter.
+     * @return the debug adapter, or null if it is refused.
+     */
+    public @Nullable ProjectUserDefinedDebugAdapterServerDefinition register(@NotNull ProjectDebugAdapterModel model,
+                                                                             @NotNull Path folder) {
+        var definition = new ProjectUserDefinedDebugAdapterServerDefinition(project, model, folder);
+        return register(definition) ? definition : null;
+    }
+
+    /**
+     * Registers the debug adapter of the given model, which was read from the given revision of the given folder, as
+     * {@link #register(ProjectUserDefinedDebugAdapterServerDefinition, FolderRevision)} does.
+     *
+     * @param model    the debug adapter, as its folder stores it.
+     * @param folder   the folder of the debug adapter.
+     * @param revision the revision of the folder which the model was read from.
+     * @return the debug adapter, or null if it is refused.
+     */
+    public @Nullable ProjectUserDefinedDebugAdapterServerDefinition register(@NotNull ProjectDebugAdapterModel model,
+                                                                             @NotNull Path folder,
+                                                                             @NotNull FolderRevision revision) {
+        var definition = new ProjectUserDefinedDebugAdapterServerDefinition(project, model, folder);
+        return register(definition, revision) ? definition : null;
+    }
+
+    /**
+     * Registers the given debug adapter of this project, as
+     * {@link #register(ProjectUserDefinedDebugAdapterServerDefinition, FolderRevision)} does, with the revision of its
+     * folder as it is now on disk, which its model is taken to be made from. Only for a debug adapter whose folder the
+     * caller just wrote, which has the files of its model then, or whose folder is missing, as one which the user
+     * creates: a model which the caller read from the folder before would be paired with what the folder has now, and a
+     * change made in between would be written over. A caller which read the model from the folder gives the revision
+     * which it read it from ({@link FolderRevision#of}) to
+     * {@link #register(ProjectUserDefinedDebugAdapterServerDefinition, FolderRevision)}. A folder which can't be read
+     * refuses the debug adapter, which the log tells, rather than pair its model with a revision which the folder may
+     * not have, against which each write would fail.
+     *
+     * @param definition the debug adapter.
+     * @return true if it is registered, and false if it is refused, if its folder can't be read, if the project has a
+     * debug adapter of its id, or if the project is closed.
+     */
+    public boolean register(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition) {
+        FolderRevision revision;
+        try {
+            revision = FolderRevision.readFromDisk(definition.getFolder(), FolderRevision.Format.DEBUG_ADAPTER);
+        } catch (IOException e) {
+            LOGGER.warn("The debug adapter '{}' isn't registered: its folder '{}' can't be read", definition.getId(),
+                    definition.getFolder(), e);
+            // As the callers of the IDE, which don't know of the folders of a project, don't tell
+            Notifications.Bus.notify(new Notification(LSPNotificationConstants.LSP4IJ_GENERAL_NOTIFICATIONS_ID,
+                    definition.getDisplayName(),
+                    DAPBundle.message("dap.project.folder.unreadable",
+                            StringUtil.escapeXmlEntities(definition.getDisplayName()),
+                            StringUtil.escapeXmlEntities(String.valueOf(definition.getFolder().getFileName())),
+                            StringUtil.escapeXmlEntities(FolderWriteFailure.describe(e))),
+                    NotificationType.WARNING), project);
+            return false;
+        }
+        return register(definition, revision);
+    }
+
+    /**
+     * Registers the given debug adapter of this project, without writing its folder: the run configurations of this
+     * project which refer to its id use it, and Debug from a file of this project uses it before the debug adapters of
+     * the IDE. A debug adapter of the IDE with its id is removed from this project first, and one of a plugin refuses
+     * it, which a notification tells. Once the project is closed, nothing is registered. On the event dispatch thread,
+     * as the listeners change the views of the debug adapters.
+     *
+     * @param definition the debug adapter.
+     * @param revision   the revision of its folder which its model was read from, which its writes are made against.
+     * @return true if it is registered, and false if it is refused, if the project has a debug adapter of its id, or if
+     * the project is closed.
+     */
+    public boolean register(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition,
+                            @NotNull FolderRevision revision) {
+        ThreadingAssertions.assertEventDispatchThread();
+        if (definition.getProject() != project) {
+            throw new IllegalArgumentException("The debug adapter '" + definition.getId() + "' is one of the project '"
+                    + definition.getProject().getName() + "', not of '" + project.getName() + "'");
+        }
+        String serverId = definition.getId();
+        var shadowed = DebugAdapterManager.getInstance().getDebugAdapterServerById(serverId);
+        if (shadowed != null && !(shadowed instanceof UserDefinedDebugAdapterServerDefinition)) {
+            notifyRefused(definition, shadowed);
+            return false;
+        }
+        synchronized (lock) {
+            if (disposed) {
+                LOGGER.debug("The project '{}' is closed: '{}' isn't registered", project.getName(), serverId);
+                return false;
+            }
+            if (snapshot.getDebugAdapterServer(serverId) != null) {
+                LOGGER.warn("The project '{}' has a debug adapter of the id '{}' already: '{}' isn't registered",
+                        project.getName(), serverId, definition.getDisplayName());
+                return false;
+            }
+            definition.setRevision(revision);
+            snapshot = snapshot.with(definition);
+        }
+        if (shadowed != null) {
+            fire(listener -> listener.handleRemoved(new RemovedEvent(List.of(shadowed))));
+        }
+        fire(listener -> listener.handleAdded(new AddedEvent(List.of(definition))));
+        return true;
+    }
+
+    /**
+     * Unregisters the given debug adapter of this project, without deleting its folder: the debug adapter of the IDE
+     * which it shadowed comes back in this project. Once the project is closed, its debug adapters are gone already. On
+     * the event dispatch thread, as {@link #register}.
+     *
+     * @param definition the debug adapter.
+     */
+    public void unregister(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition) {
+        ThreadingAssertions.assertEventDispatchThread();
+        String serverId = definition.getId();
+        synchronized (lock) {
+            if (disposed) {
+                LOGGER.debug("The project '{}' is closed: '{}' is unregistered already", project.getName(), serverId);
+                return;
+            }
+            if (snapshot.getDebugAdapterServer(serverId) != definition) {
+                return;
+            }
+            snapshot = snapshot.without(definition);
+        }
+        fire(listener -> listener.handleRemoved(new RemovedEvent(List.of(definition))));
+        var unshadowed = DebugAdapterManager.getInstance().getDebugAdapterServerById(serverId);
+        if (unshadowed != null) {
+            fire(listener -> listener.handleAdded(new AddedEvent(List.of(unshadowed))));
+        }
+    }
+
+    /**
+     * Updates the given debug adapter with the settings of the given request, as the settings of a debug adapter of the
+     * IDE update it ({@link DebugAdapterManager#updateServerDefinition}): its folder is written first, and nothing
+     * changes if it can't be. A project shares no environment variables, so those of the request are left out, and a
+     * request without debug configurations keeps those of the debug adapter. The folder is written against the revision
+     * which the model of the debug adapter was made from
+     * ({@link ProjectUserDefinedDebugAdapterServerDefinition#getRevision}): nothing is written if the folder no longer
+     * has it. Once the project is closed, nothing changes. On the event dispatch thread, as {@link #write}, and without
+     * the lock of the debug adapter, which its installer takes from its own thread: the write can ask to check out a
+     * file of the VCS in a dialog, and takes the write lock.
+     *
+     * A notification tells why the folder couldn't be written.
+     *
+     * @param definition the debug adapter.
+     * @param request    the new settings of the debug adapter.
+     * @param notify     true to tell the listeners of this project of the change.
+     * @return what the update did, with the change, if any.
+     */
+    public @NotNull UpdateResult update(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition,
+                                        @NotNull UpdateDebugAdapterServerRequest request,
+                                        boolean notify) {
+        return notifyIfFailed(definition, applyRequest(definition, request, null, notify), false);
+    }
+
+    /**
+     * Updates the given debug adapter with the settings of the given request, as
+     * {@link #update(ProjectUserDefinedDebugAdapterServerDefinition, UpdateDebugAdapterServerRequest, boolean)} does,
+     * for the page of its settings, which tells the user why its folder couldn't be written in its dialog: no
+     * notification tells it too. The listeners of this project aren't told of the change, which the page tells. The
+     * folder is written against the given revision, the one which the form of the page shows: if the folder no longer
+     * has it, as when a debug configuration was added to it since, nothing is written, and the write fails as
+     * {@link FolderWriteFailure.Kind#CHANGED} or {@link FolderWriteFailure.Kind#DELETED}, with the revision which it
+     * found instead, rather than write the settings of the page over a change which the page doesn't show.
+     *
+     * @param definition the debug adapter.
+     * @param request    the new settings of the debug adapter.
+     * @param baseline   the revision of the folder which the page writes against: the one which the model of the debug
+     *                   adapter was made from when the page was loaded, the one which the page wrote last
+     *                   ({@link UpdateResult#revision()}), or the one which the last write found instead
+     *                   ({@link FolderWriteFailure#found()}), which the user was told of; or null for the one of the
+     *                   model of the debug adapter.
+     * @return what the update did, with the change, if any, or why the folder couldn't be written.
+     */
+    public @NotNull UpdateResult updateFromPage(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition,
+                                                @NotNull UpdateDebugAdapterServerRequest request,
+                                                @Nullable FolderRevision baseline) {
+        return applyRequest(definition, request, baseline, false);
+    }
+
+    private @NotNull UpdateResult applyRequest(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition,
+                                               @NotNull UpdateDebugAdapterServerRequest request,
+                                               @Nullable FolderRevision baseline,
+                                               boolean notify) {
+        ThreadingAssertions.assertEventDispatchThread();
+        if (isDisposed()) {
+            LOGGER.debug("The project '{}' is closed: '{}' isn't updated", project.getName(), definition.getId());
+            return closed();
+        }
+        var model = definition.getModel();
+        // With the command and the transport which the debug adapter uses, which the page shows: a request which leaves
+        // them as they are keeps them, and the folder its own, as an installer may have set them on this machine only
+        var shown = ProjectDebugAdapterStore.toItemSettings(definition);
+        // As the settings of the IDE take it: one which the new command and ready pattern give, without one
+        UserDefinedTransport transport = request.transport() != null
+                ? request.transport()
+                : UserDefinedDebugAdapterServerDefinition.forInstalledCommand(definition.getTransport(),
+                request.commandLine());
+        boolean keepsCommandLine = Objects.equals(request.commandLine(), shown.getCommandLine())
+                && transport.equals(shown.getTransport());
+        List<LaunchConfiguration> launchConfigurations = request.launchConfigurations() != null
+                ? request.launchConfigurations()
+                : model.launchConfigurations();
+        var newModel = model.toBuilder()
+                // A name which the page shows as the debug adapter has it, which is the name of its folder if its
+                // template.json has none, stays out of the folder then
+                .name(Objects.equals(request.name(), shown.getServerName()) ? model.name() : request.name())
+                .url(request.url())
+                .command(keepsCommandLine ? model.command() : request.commandLine())
+                .transport(keepsCommandLine ? model.transport() : transport)
+                .connectTimeout(request.connectTimeout())
+                .debugServerReadyPattern(request.debugServerReadyPattern())
+                .mappings(Stream.concat(request.languageMappings().stream(), request.fileTypeMappings().stream()).toList())
+                .launchConfigurations(launchConfigurations)
+                .attachAddress(request.attachAddress())
+                .attachPort(request.attachPort())
+                .attachStartServer(request.attachStartServer())
+                .installerConfiguration(request.installerConfiguration())
+                .build();
+        var written = write(definition, newModel, keepsCommandLine ? CommandLine.KEPT : CommandLine.OF_MODEL,
+                baseline);
+        // The change which the debug adapter took, rather than the one which the request asked: a command which an
+        // installer set during the write, which the debug adapter keeps, isn't one of the update
+        if (written.event() != null && notify) {
+            fireChanged(written.event());
+        }
+        return written;
+    }
+
+    /**
+     * Writes the given model of the given debug adapter of this project to its folder, and makes it the model of the
+     * debug adapter, on the event dispatch thread. The files are written in one command, which the undo of the IDE and
+     * its local history keep, through their document when an editor has one. A file which the VCS locks is checked out
+     * first; if it can't be, or if a file or a directory which would change is read-only, nothing changes, the
+     * documents included, and a notification tells why. A write which fails part way, as on a full disk, puts back what
+     * it changed before, and the notification names the files which it couldn't. The folder is written against the
+     * revision which the model of the debug adapter was made from: nothing is written if the folder no longer has it,
+     * which the notification tells too. A debug configuration takes the name of its file as its id:
+     * the run configurations of this project which use the debug adapter and refer to the old id refer to the new one.
+     * The listeners of this project aren't told of the change. Once the project is closed, nothing is written.
+     *
+     * @param definition the debug adapter.
+     * @param model      the new model of the debug adapter.
+     * @return what the write did.
+     */
+    public @NotNull WriteResult write(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition,
+                                      @NotNull ProjectDebugAdapterModel model) {
+        return notifyIfFailed(definition, write(definition, model, CommandLine.OF_MODEL, null), false).write();
+    }
+
+    private @NotNull UpdateResult write(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition,
+                                       @NotNull ProjectDebugAdapterModel model,
+                                       @NotNull CommandLine commandLine,
+                                       @Nullable FolderRevision baseline) {
+        // The command and the transport which the debug adapter uses as the write begins: it takes those of the model
+        // only if it uses them still once the folder is written, as an installer which sets others in between, as while
+        // a dialog asks to check out a file, writes them next
+        return write(definition, model, commandLine,
+                commandLine == CommandLine.KEPT ? null : definition.getCommandLineAndTransport(), baseline);
+    }
+
+    /**
+     * Writes the given model of the given debug adapter as
+     * {@link #write(ProjectUserDefinedDebugAdapterServerDefinition, ProjectDebugAdapterModel)} does, where the debug
+     * adapter takes the command and the transport of the model only if it still uses the given ones once the folder is
+     * written.
+     *
+     * @param replaced the command and the transport which the model replaces, or null to keep those which the debug
+     *                 adapter uses ({@link CommandLine#KEPT}); for the command of an installer
+     *                 ({@link CommandLine#OF_THIS_OS}), those which it set, which are written only if the debug adapter
+     *                 still uses them as the write runs.
+     * @param baseline the revision of the folder which the model was made against, which the page of the settings
+     *                 gives, or null for the one which the model of the debug adapter was made from.
+     * @return what the write did, with the change which the debug adapter took and the revision which it wrote, or why
+     * the folder couldn't be written, which the caller tells the user.
+     */
+    private @NotNull UpdateResult write(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition,
+                                       @NotNull ProjectDebugAdapterModel model,
+                                       @NotNull CommandLine commandLine,
+                                       @Nullable CommandLineAndTransport replaced,
+                                       @Nullable FolderRevision baseline) {
+        ThreadingAssertions.assertEventDispatchThread();
+        if (isDisposed()) {
+            LOGGER.debug("The project '{}' is closed: the folder of '{}' isn't written", project.getName(),
+                    definition.getId());
+            return closed();
+        }
+        if (getDebugAdapterServer(definition.getId()) != definition) {
+            throw new IllegalStateException("The debug adapter '" + definition.getId()
+                    + "' isn't registered in the project '" + project.getName() + "'");
+        }
+        // Before the folder changes, which the debug adapter could otherwise not take (setModel)
+        if (!model.id().equals(definition.getId())) {
+            throw new IllegalArgumentException("The model of '" + model.id() + "' isn't one of '"
+                    + definition.getId() + "'");
+        }
+        // Not the folder as it is now: a debug configuration which another process added to it since, which the model
+        // doesn't have, would be deleted
+        var against = baseline != null ? baseline : definition.getRevision();
+        if (against == null) {
+            // A registered debug adapter has the revision of its folder (register)
+            throw new IllegalStateException("The debug adapter '" + definition.getId()
+                    + "' has no revision of its folder '" + definition.getFolder() + "'");
+        }
+        var writer = DebugAdapterFolderWriter.forProject(project);
+        // Asked again in the command of the write, once a dialog which asks to check out a file has let other events
+        // run: the folder of a debug adapter which replaced this one isn't this write's. Nor is the command of an
+        // installer which set another one since, which the debug adapter uses on this machine, as one which needs
+        // another transport than that of the folder: that command stays, and the folder as it is
+        BooleanSupplier current = () -> getDebugAdapterServer(definition.getId()) == definition
+                && (commandLine != CommandLine.OF_THIS_OS
+                || Objects.equals(replaced, definition.getCommandLineAndTransport()));
+        DebugAdapterFolderWriter.Result result;
+        try {
+            result = writeFolder(definition.getFolder(), model, definition.getDisplayName(),
+                    commandLine == CommandLine.OF_THIS_OS ? writer.withCommandOfThisOs() : writer, current, against);
+        } catch (IOException | RuntimeException e) {
+            // The write put back what it changed: a runtime error, as of a document which a plugin made read-only,
+            // fails it as an error of the file system does, which the user is told, rather than the caller's Apply or
+            // task
+            FolderWriteFailure.rethrowIfCancellation(e);
+            if (isDisposed()) {
+                LOGGER.debug("The project '{}' closed: the folder of '{}' isn't written", project.getName(),
+                        definition.getId());
+                return closed();
+            }
+            return new UpdateResult(WriteResult.FAILED, null, ProjectServerFolders.failureOf(e, LOGGER,
+                    "the debug adapter '" + definition.getId() + "'", definition.getFolder()));
+        }
+        if (result == null) {
+            // Nothing was written, as the debug adapter was replaced by then, or, for the command of an installer,
+            // uses another one, which it keeps, and whose own write, if the folder can take it, comes next
+            return new UpdateResult(WriteResult.UNREGISTERED, null);
+        }
+        // As the write wrote it, rather than read again, as a change made since, which the model doesn't have, would be
+        // taken for one which it has
+        var written = against.written(result.content().files(), result.content().deletions());
+        ChangedEvent event;
+        synchronized (lock) {
+            if (disposed || snapshot.getDebugAdapterServer(definition.getId()) != definition) {
+                // Closed or unregistered once the folder was written, as by a listener of its command: only the folder
+                // changes
+                return new UpdateResult(WriteResult.UNREGISTERED_AFTER_WRITE, null);
+            }
+            // Under the lock which an installer takes to set the command, so that the change is the one of the model
+            // alone: the command which an installer set during the write, which the debug adapter keeps, isn't
+            synchronized (definition) {
+                var before = ProjectDebugAdapterStore.toItemSettings(definition);
+                definition.setModel(withConfigurationIds(model, result.configurationFileNames()), replaced, written,
+                        commandLine == CommandLine.OF_THIS_OS ? against : null);
+                event = changeOf(definition, before, ProjectDebugAdapterStore.toItemSettings(definition));
+            }
+        }
+        renameDebugConfigurationIds(definition, result.configurationIds());
+        return new UpdateResult(WriteResult.WRITTEN, event, null, written);
+    }
+
+    /**
+     * Returns the change of the given debug adapter from the given settings to the others, as the listeners are told of
+     * it, or null if nothing changed that they are told of.
+     */
+    private static @Nullable ChangedEvent changeOf(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition,
+                                                   @NotNull UserDefinedDebugAdapterServerSettings.ItemSettings before,
+                                                   @NotNull UserDefinedDebugAdapterServerSettings.ItemSettings after) {
+        // The model copies its debug configurations, which are the same if their values are
+        var configurations = sameConfigurations(before.getLaunchConfigurations(), after.getLaunchConfigurations())
+                ? before.getLaunchConfigurations()
+                : after.getLaunchConfigurations();
+        // The mappings of the settings, which the request would have split into those of languages and of file types,
+        // in the same order
+        var request = new UpdateDebugAdapterServerRequest(definition, after.getServerName(), after.getServerUrl(),
+                after.getUserEnvironmentVariables(), after.isIncludeSystemEnvironmentVariables(),
+                after.getCommandLine(), after.getConnectTimeout(), after.getDebugServerReadyPattern(),
+                after.getMappings(), List.of(), configurations, after.getAttachAddress(), after.getAttachPort(),
+                after.isAttachStartServer(), after.getInstallerConfiguration(), after.getTransport());
+        return DebugAdapterManager.computeChangedEvent(before, request, after.getTransport());
+    }
+
+    private static boolean sameConfigurations(@Nullable List<LaunchConfiguration> configurations,
+                                              @Nullable List<LaunchConfiguration> others) {
+        if (configurations == null || others == null || configurations.size() != others.size()) {
+            return configurations == others;
+        }
+        return IntStream.range(0, configurations.size()).allMatch(i -> {
+            var configuration = configurations.get(i);
+            var other = others.get(i);
+            return Objects.equals(configuration.getId(), other.getId())
+                    && Objects.equals(configuration.getName(), other.getName())
+                    && Objects.equals(configuration.getContent(), other.getContent())
+                    && configuration.getType() == other.getType();
+        });
+    }
+
+    /**
+     * Writes the model which the given change makes of the current one of the given debug adapter, later, on the event
+     * dispatch thread, outside of the caller's locks: an installer sets the command of the debug adapter from the
+     * thread of its task, under the lock of the debug adapter. Nothing is written if the debug adapter is no longer
+     * registered by then, also not into the folder of another one which replaced it with the same id.
+     *
+     * @param definition  the debug adapter.
+     * @param change      the change of its model.
+     * @param commandLine where the command of the model goes: {@link CommandLine#KEPT} for a change which leaves the
+     *                    command as it is; the command of an installer goes through the other {@code writeLater}.
+     */
+    void writeLater(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition,
+                    @NotNull UnaryOperator<ProjectDebugAdapterModel> change,
+                    @NotNull CommandLine commandLine) {
+        ApplicationManager.getApplication().invokeLater(() -> writeNow(definition, change, commandLine, true),
+                project.getDisposed());
+    }
+
+    /**
+     * Writes the model which the given change makes of the current one of the given debug adapter, if it is still
+     * registered. A folder which has the revision of the model on disk, which the VFS hasn't read yet, as after a
+     * change made outside of the IDE and undone, is written again once the VFS has read it, once.
+     */
+    private void writeNow(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition,
+                          @NotNull UnaryOperator<ProjectDebugAdapterModel> change,
+                          @NotNull CommandLine commandLine,
+                          boolean mayRetry) {
+        if (getDebugAdapterServer(definition.getId()) != definition) {
+            return;
+        }
+        var result = write(definition, change.apply(definition.getModel()), commandLine, null);
+        if (mayRetry && isRefreshing(result)) {
+            writeOnceRefreshed(definition, () -> writeNow(definition, change, commandLine, false));
+            return;
+        }
+        notifyIfFailed(definition, result, false);
+    }
+
+    /**
+     * Writes the model which the given change makes of the current one of the given debug adapter later, as
+     * {@link #writeLater(ProjectUserDefinedDebugAdapterServerDefinition, UnaryOperator, CommandLine)} does, under the key
+     * of this OS, if the debug adapter still uses the given command and transport then, which an installer set, and
+     * as the write runs: not once the user applied others, or the installer set others, whose write comes next, or
+     * which the debug adapter keeps on this machine as their transport isn't that of the folder. Nor if the folder has
+     * another transport by then, which the command doesn't take: the debug adapter keeps them on this machine, and the
+     * user is told, as when the folder had another transport already ({@link ProjectDebugAdapterStore}).
+     *
+     * @param definition the debug adapter.
+     * @param change     the change of its model.
+     * @param installed  the command and the transport which the installer set.
+     */
+    void writeLater(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition,
+                    @NotNull UnaryOperator<ProjectDebugAdapterModel> change,
+                    @NotNull CommandLineAndTransport installed) {
+        ApplicationManager.getApplication().invokeLater(() -> writeInstalledNow(definition, change, installed, true),
+                project.getDisposed());
+    }
+
+    /**
+     * Writes the command of an installer as
+     * {@link #writeLater(ProjectUserDefinedDebugAdapterServerDefinition, UnaryOperator, CommandLineAndTransport)} does,
+     * now, and once more once the VFS has read the folder, if it hadn't read the revision of the model on disk.
+     */
+    private void writeInstalledNow(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition,
+                                   @NotNull UnaryOperator<ProjectDebugAdapterModel> change,
+                                   @NotNull CommandLineAndTransport installed,
+                                   boolean mayRetry) {
+        // One sample, under the lock which the installer takes to set them, which the write then replaces: another
+        // command which the installer sets in between isn't taken for this one
+        if (getDebugAdapterServer(definition.getId()) != definition
+                || !installed.equals(definition.getCommandLineAndTransport())) {
+            return;
+        }
+        var model = change.apply(definition.getModel());
+        // The transport of the folder, which all OSes share, may have changed since the installer set its command, as
+        // by an Apply which wrote another one while the installer ran. Nor can the folder take a command which doesn't
+        // give the transport of the folder without a socket which it doesn't have, which the default command of the
+        // other OSes would take
+        if (!installed.transport().equals(model.transport())
+                || !ProjectDebugAdapterStore.folderKeepsSocket(definition, model)) {
+            ProjectDebugAdapterStore.notifyTransportKept(definition);
+            return;
+        }
+        var result = write(definition, model, CommandLine.OF_THIS_OS, installed, null);
+        if (mayRetry && isRefreshing(result)) {
+            writeOnceRefreshed(definition, () -> writeInstalledNow(definition, change, installed, false));
+            return;
+        }
+        notifyIfFailed(definition, result, true);
+    }
+
+    private static boolean isRefreshing(@NotNull UpdateResult result) {
+        return result.failure() != null && result.failure().kind() == FolderWriteFailure.Kind.REFRESHING;
+    }
+
+    /**
+     * Runs the given write of the folder of the given debug adapter again once the VFS has read the folder, which has
+     * the revision of the model on disk: the VFS then has it too, and the write writes.
+     */
+    private void writeOnceRefreshed(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition,
+                                    @NotNull Runnable write) {
+        ProjectServerFolders.refreshThen(definition.getFolder(),
+                () -> ApplicationManager.getApplication().invokeLater(write, project.getDisposed()));
+    }
+
+    /**
+     * Where the command of a model which is written goes, and whether the debug adapter takes it with its transport.
+     */
+    @ApiStatus.Internal
+    enum CommandLine {
+        /**
+         * Written where the folder has it, as under the key of this OS if it has one, and taken by the debug adapter.
+         */
+        OF_MODEL,
+        /**
+         * The command of an installer, which is the one of this machine: written under the key of this OS, and taken
+         * by the debug adapter.
+         */
+        OF_THIS_OS,
+        /**
+         * The command and the transport of the folder, which the model has, and which the folder keeps; the debug
+         * adapter keeps those which it uses, which an installer may have set on this machine only.
+         */
+        KEPT
+    }
+
+    private boolean isDisposed() {
+        synchronized (lock) {
+            return disposed;
+        }
+    }
+
+    /**
+     * Returns the result of a write once the project is closed, which writes nothing.
+     */
+    private @NotNull UpdateResult closed() {
+        return new UpdateResult(WriteResult.FAILED, null,
+                FolderWriteFailure.of(FolderWriteException.projectClosed(project)));
+    }
+
+    /**
+     * Tells the user why the folder of the given debug adapter couldn't be written, for a write which no dialog tells
+     * of, unless the project is closed.
+     *
+     * @param ofInstaller true for the write of the command which an installer set.
+     * @return the given result.
+     */
+    private @NotNull UpdateResult notifyIfFailed(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition,
+                                                 @NotNull UpdateResult result,
+                                                 boolean ofInstaller) {
+        if (result.failure() != null && !isDisposed()) {
+            ProjectServerFolders.notifyWriteFailed(project, definition.getDisplayName(), definition.getFolder(),
+                    result.failure(), ofInstaller);
+        }
+        return result;
+    }
+
+    /**
+     * Writes the folder of the given model, unless the write is no longer current as its command runs.
+     *
+     * @return what was written, or null if nothing was, as the write was no longer current.
+     */
+    private @Nullable DebugAdapterFolderWriter.Result writeFolder(@NotNull Path folderPath,
+                                                                  @NotNull ProjectDebugAdapterModel model,
+                                                                  @NotNull String name,
+                                                                  @NotNull DebugAdapterFolderWriter writer,
+                                                                  @NotNull BooleanSupplier current,
+                                                                  @NotNull FolderRevision baseline)
+            throws IOException {
+        VirtualFile folder = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(folderPath);
+        // Against the revision which the model was made from: the write fails if the folder no longer has it, rather
+        // than write over a change which the model doesn't have, or delete a debug configuration which it doesn't have.
+        // From the files, not from what the user typed in an editor and didn't save: a file which would change while it
+        // has unsaved changes isn't written (FolderWriteFailure.Kind.UNSAVED)
+        var onDisk = new DebugAdapterFolderContent(baseline.files());
+        DebugAdapterFolderWriter.Result result;
+        try {
+            result = writer.write(model, onDisk);
+        } catch (DebugAdapterFolderWriter.NotAJsonObjectException e) {
+            // A debug configuration which isn't a JSON object, which a folder can't keep, as the reader would refuse it:
+            // the page refuses it first (DebugAdapterServerView#checkFields)
+            var invalid = FolderWriteException.of(FolderWriteFailure.Kind.OTHER, FolderWriteFailure.describe(e));
+            invalid.initCause(e);
+            throw invalid;
+        }
+        var content = result.content();
+        boolean written = ProjectServerFolders.write(project, folderPath, folder, baseline,
+                FolderRevision.Format.DEBUG_ADAPTER,
+                new LanguageServerFolderContent(content.files(), content.deletions()), current,
+                () -> DebugAdapterFolderContent.read(folder).files(),
+                DAPBundle.message("dap.project.write.command", name), store);
+        return written ? result : null;
+    }
+
+    /**
+     * Returns the given model with the given names of the files of its debug configurations as their ids, which they
+     * read back with: the next write then keeps their files.
+     */
+    private static @NotNull ProjectDebugAdapterModel withConfigurationIds(@NotNull ProjectDebugAdapterModel model,
+                                                                          @NotNull List<String> fileNames) {
+        var configurations = model.launchConfigurations();
+        if (IntStream.range(0, configurations.size()).allMatch(i -> fileNames.get(i).equals(configurations.get(i).getId()))) {
+            return model;
+        }
+        return model.toBuilder()
+                .launchConfigurations(IntStream.range(0, configurations.size())
+                        .mapToObj(i -> {
+                            var configuration = configurations.get(i);
+                            return new LaunchConfiguration(fileNames.get(i), configuration.getName(),
+                                    configuration.getContent(), configuration.getType());
+                        })
+                        .toList())
+                .build();
+    }
+
+    /**
+     * Makes the run configurations of this project which use the given debug adapter refer to the new ids of its debug
+     * configurations, which they refer to by their old ids.
+     */
+    private void renameDebugConfigurationIds(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition,
+                                             @NotNull Map<DebugMode, Map<String, String>> configurationIds) {
+        if (configurationIds.values().stream()
+                .flatMap(ids -> ids.entrySet().stream())
+                .allMatch(entry -> entry.getKey().equals(entry.getValue()))) {
+            return;
+        }
+        for (var configuration : RunManager.getInstance(project).getAllConfigurationsList()) {
+            if (configuration instanceof DAPRunConfiguration dapConfiguration) {
+                dapConfiguration.renameDebugConfigurationIds(definition, configurationIds);
+            }
+        }
+    }
+
+    /**
+     * Tells the listeners of this project of the given change of one of its debug adapters, which a caller of
+     * {@link #update} without notification tells later.
+     *
+     * @param event the change.
+     */
+    public void fireChanged(@NotNull ChangedEvent event) {
+        fire(listener -> listener.handleChanged(event));
+    }
+
+    /**
+     * Adds a listener of the debug adapters of this project, which hears of the debug adapters of the IDE that a debug
+     * adapter of the project shadows, or no longer shadows, too. It is removed when the project closes.
+     *
+     * @param listener the listener.
+     */
+    public void addDebugAdapterServerListener(@NotNull DebugAdapterServerListener listener) {
+        listeners.add(listener);
+    }
+
+    public void removeDebugAdapterServerListener(@NotNull DebugAdapterServerListener listener) {
+        listeners.remove(listener);
+    }
+
+    @Override
+    public void dispose() {
+        synchronized (lock) {
+            disposed = true;
+            snapshot = Snapshot.EMPTY;
+        }
+        listeners.clear();
+    }
+
+    private void fire(@NotNull Consumer<DebugAdapterServerListener> event) {
+        for (var listener : listeners) {
+            try {
+                event.accept(listener);
+            } catch (Exception e) {
+                LOGGER.error("Error while telling a listener of the debug adapters of the project '{}'", project.getName(), e);
+            }
+        }
+    }
+
+    private void notifyRefused(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition,
+                               @NotNull DebugAdapterServerDefinition pluginServer) {
+        LOGGER.warn("The debug adapter '{}' of the project '{}' isn't registered: its id '{}' is the one of the debug "
+                        + "adapter '{}' of a plugin", definition.getDisplayName(), project.getName(), definition.getId(),
+                pluginServer.getDisplayName());
+        Notifications.Bus.notify(new Notification(LSPNotificationConstants.LSP4IJ_GENERAL_NOTIFICATIONS_ID,
+                definition.getDisplayName(),
+                DAPBundle.message("dap.project.plugin.id.refused",
+                        StringUtil.escapeXmlEntities(definition.getDisplayName()),
+                        StringUtil.escapeXmlEntities(String.valueOf(definition.getFolder().getFileName())),
+                        StringUtil.escapeXmlEntities(pluginServer.getDisplayName())),
+                NotificationType.WARNING), project);
+    }
+}

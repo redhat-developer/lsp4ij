@@ -27,17 +27,25 @@ import com.redhat.devtools.lsp4ij.settings.ui.DescriptionPanel;
 import com.redhat.devtools.lsp4ij.settings.ui.ServerMappingsPanel;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager;
+import com.redhat.devtools.lsp4ij.dap.DebugMode;
 import com.redhat.devtools.lsp4ij.dap.LaunchConfiguration;
 import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
+import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterServerListener;
 import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplate;
 import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplateManager;
 import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSettings;
 import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterStore;
+import com.redhat.devtools.lsp4ij.project.DebugAdapterFolderWriter;
+import com.redhat.devtools.lsp4ij.project.FolderRevision;
+import com.redhat.devtools.lsp4ij.project.FolderWriteFailure;
+import com.redhat.devtools.lsp4ij.project.ProjectDebugAdapters;
+import com.redhat.devtools.lsp4ij.project.ProjectUserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import com.redhat.devtools.lsp4ij.templates.TemplateComparison;
 import com.redhat.devtools.lsp4ij.settings.ServerTrace;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.VisibleForTesting;
@@ -45,7 +53,9 @@ import org.jetbrains.annotations.VisibleForTesting;
 import javax.swing.*;
 import javax.swing.border.TitledBorder;
 import java.awt.FlowLayout;
+import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -79,6 +89,22 @@ public class DebugAdapterServerView implements Disposable {
     // The field which shows the problem of the transport, or null (#2563)
     private @Nullable JComponent transportProblemComponent;
 
+    // The revision of the folder of a debug adapter which a project shares (#2588) which the form shows, which its
+    // Apply writes against, so that it doesn't write over a change of the folder which it doesn't show: the one which
+    // the model was made from when the page was loaded, then the one which the page wrote, or the one which an Apply
+    // found instead and told the user of, which the next one writes over, and only that one; null for another debug
+    // adapter
+    private @Nullable FolderRevision folderBaseline;
+
+    // The command and the transport of a debug adapter which a project shares (#2588) as the form took them: as the
+    // page was loaded, or as the fields took those of an installer, then as the page wrote them; null for another
+    // debug adapter
+    private @Nullable UserDefinedDebugAdapterServerDefinition.CommandLineAndTransport takenCommandLine;
+
+    // The debug configurations of a debug adapter which a project shares (#2588) as the form took them, with their ids
+    // then, which the first write of the folder, as by an installer, makes the names of their files
+    private @NotNull List<LaunchConfiguration> takenConfigurations = List.of();
+
     public DebugAdapterServerView(@NotNull DebugAdapterServerDefinition debugAdapterServer,
                                   @Nullable DebugAdapterServerView.DebugAdapterServerNameProvider dapDescriptorFactoryNameProvider,
                                   @NotNull Project project) {
@@ -111,6 +137,8 @@ public class DebugAdapterServerView implements Disposable {
             }
             return !(isEquals(getDisplayName(), settings.getServerName())
                     && isEquals(this.getCommandLine(), settings.getCommandLine())
+                    // A project shares no environment variables: its page, which hides them, gives the default ones,
+                    // which its settings have
                     && Objects.equals(this.getEnvData().getEnvs(), settings.getUserEnvironmentVariables())
                     && this.getEnvData().isPassParentEnvs() == settings.isIncludeSystemEnvironmentVariables()
                     && this.getConnectTimeout() == settings.getConnectTimeout()
@@ -144,6 +172,10 @@ public class DebugAdapterServerView implements Disposable {
             if (settings != null) {
                 this.setTransport(settings.getTransport());
                 this.setCommandLine(settings.getCommandLine());
+                if (debugAdapterServer instanceof ProjectUserDefinedDebugAdapterServerDefinition) {
+                    takenCommandLine = new UserDefinedDebugAdapterServerDefinition.CommandLineAndTransport(
+                            settings.getCommandLine(), settings.getTransport());
+                }
                 this.setServerUrl(settings.getServerUrl());
                 this.setEnvData(EnvironmentVariablesData.create(
                         settings.getUserEnvironmentVariables(),
@@ -162,13 +194,23 @@ public class DebugAdapterServerView implements Disposable {
             // A debug adapter that a plugin brings: its mappings from the extension points, which the tab shows read only
             mappingPanel.setMappings(debugAdapterServer.getMappingSettings());
         }
-        debugAdapterServerPanel.setServerId(debugAdapterServerId);
+        if (debugAdapterServer instanceof ProjectUserDefinedDebugAdapterServerDefinition projectServer) {
+            // Which the settings of the IDE don't have, or have another debug adapter of its id, which it shadows
+            debugAdapterServerPanel.setServer(debugAdapterServer);
+            takenConfigurations = copiesOf(projectServer.getLaunchConfigurations());
+            // The one of the model which the fields show, not the folder as it is now, which may have changed since
+            folderBaseline = projectServer.getRevision();
+        } else {
+            debugAdapterServerPanel.setServerId(debugAdapterServerId);
+        }
     }
 
     /**
      * Checks the fields which {@link #apply()} saves, as the settings page does before it applies them.
      *
-     * @throws ConfigurationException if the transport can't be used (#2563): the settings page then saves nothing.
+     * @throws ConfigurationException if the transport can't be used (#2563), or if a debug configuration of a debug
+     *                                adapter which a project shares (#2588) isn't a JSON object, which its folder
+     *                                can't keep: the settings page then saves nothing.
      */
     public void checkFields() throws ConfigurationException {
         var transportProblem = debugAdapterServerPanel.validateTransport();
@@ -176,39 +218,259 @@ public class DebugAdapterServerView implements Disposable {
             // The message of a ValidationInfo is HTML, as ComponentValidator shows it
             throw new ConfigurationException(transportProblem.message).withHtmlMessage();
         }
+        if (isProjectAdapter()) {
+            // Before the folder is written, which would refuse it: the settings of the IDE keep any text
+            var configurations = getLaunchConfigurations();
+            var notJsonObject = configurations != null ? DebugAdapterFolderWriter.findNotJsonObject(configurations) : null;
+            if (notJsonObject != null) {
+                throw new ConfigurationException(DAPBundle.message("dap.project.debug.configuration.not.object",
+                        notJsonObject.getName()));
+            }
+        }
     }
 
     /**
      * Update the proper debug adapter server from the UI fields.
+     *
+     * @throws ConfigurationException if the folder of a debug adapter which the project shares (#2588) can't be
+     *                                written, in which case nothing is saved, and the page keeps the edits: the
+     *                                Settings dialog stays open on OK, for another Apply. Also if the debug adapter
+     *                                was removed or replaced since the page was opened, in which case nothing is
+     *                                saved, or while its folder was written, or once it was.
      */
-    public void apply() {
+    public void apply() throws ConfigurationException {
+        if (debugAdapterServer instanceof ProjectUserDefinedDebugAdapterServerDefinition projectServer
+                && !isRegistered(projectServer)) {
+            // Removed or replaced since the page was opened: nothing is saved, as the folder which the page would write
+            // may be the one of a debug adapter registered in its place, which the page isn't
+            throw new ConfigurationException(DAPBundle.message("dap.project.unregistered.apply",
+                    projectServer.getDisplayName()));
+        }
+        if (debugAdapterServer instanceof ProjectUserDefinedDebugAdapterServerDefinition projectServer) {
+            takeCommandLineOfInstallers(projectServer);
+        }
         if (debugAdapterServer instanceof UserDefinedDebugAdapterServerDefinition userDefinedServer) {
+            var request = new DebugAdapterManager.UpdateDebugAdapterServerRequest(
+                    userDefinedServer,
+                    getDisplayName(),
+                    getServerUrl(),
+                    getEnvData().getEnvs(),
+                    getEnvData().isPassParentEnvs(),
+                    getCommandLine(),
+                    getConnectTimeout(),
+                    getDebugServerReadyPattern(),
+                    getLanguageMappings(),
+                    getFileTypeMappings(),
+                    getLaunchConfigurations(),
+                    getAttachAddress(),
+                    getAttachPort(),
+                    isAttachStartServer(),
+                    getInstallerConfiguration(),
+                    getTransport());
             // Update the server definition, and its settings, without firing events
-            var serverChangedEvent = DebugAdapterManager.getInstance()
-                    .updateServerDefinition(
-                            new DebugAdapterManager.UpdateDebugAdapterServerRequest(
-                                    userDefinedServer,
-                                    getDisplayName(),
-                                    getServerUrl(),
-                                    getEnvData().getEnvs(),
-                                    getEnvData().isPassParentEnvs(),
-                                    getCommandLine(),
-                                    getConnectTimeout(),
-                                    getDebugServerReadyPattern(),
-                                    getLanguageMappings(),
-                                    getFileTypeMappings(),
-                                    getLaunchConfigurations(),
-                                    getAttachAddress(),
-                                    getAttachPort(),
-                                    isAttachStartServer(),
-                                    getInstallerConfiguration(),
-                                    getTransport()),
-                            false);
+            var serverChangedEvent = userDefinedServer instanceof ProjectUserDefinedDebugAdapterServerDefinition projectServer
+                    ? writeProjectServer(projectServer, request)
+                    : DebugAdapterManager.getInstance().updateServerDefinition(request, false);
             if (serverChangedEvent != null) {
                 // Server definition has changed, fire the event
                 DebugAdapterManager.getInstance().handleChangeEvent(serverChangedEvent);
             }
+            if (userDefinedServer instanceof ProjectUserDefinedDebugAdapterServerDefinition) {
+                // The debug configurations as its folder has them now, of the ids which the write gave them, which the
+                // next apply sends again
+                debugAdapterServerPanel.setServer(userDefinedServer);
+                takenConfigurations = copiesOf(userDefinedServer.getLaunchConfigurations());
+            }
         }
+    }
+
+    /**
+     * Takes the folder as the command of an installer was written to it since the page took its revision, as by an
+     * installer which ran from the Installer tab, once the Command field shows that command
+     * ({@code DebugAdapterServerConfigurable#resetCommandLine}): a write of LSP4IJ, rather than a change of the folder
+     * which the page doesn't show, which the next Apply would otherwise fail for. A page which doesn't show it would
+     * write its own command over it without a word: its Apply fails as the folder changed, which tells the user.
+     *
+     * @return true if the page took the folder as the installers wrote it.
+     */
+    private boolean adoptWritesOfInstallers(@NotNull ProjectUserDefinedDebugAdapterServerDefinition projectServer) {
+        var installed = folderBaseline != null
+                ? projectServer.getRevisionWrittenByInstallersOver(folderBaseline)
+                : null;
+        if (installed != null && Objects.equals(getCommandLine(), projectServer.getCommandLine())) {
+            folderBaseline = installed;
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * Shows the command and the transport which an installer set since the form took them, if the fields show those
+     * which it took still, as before {@code DebugAdapterServerConfigurable#resetCommandLine} shows them: the Apply
+     * keeps them, rather than take those of the fields for the user's, and replace the installer's by them, whose
+     * write, which comes next, would then write nothing, without a word. A command which the user typed is the user's
+     * choice, which the Apply writes.
+     */
+    private void takeCommandLineOfInstallers(@NotNull ProjectUserDefinedDebugAdapterServerDefinition projectServer) {
+        var current = projectServer.getCommandLineAndTransport();
+        if (takenCommandLine != null && !current.equals(takenCommandLine)
+                && isEquals(getCommandLine(), takenCommandLine.commandLine())
+                && getTransport().equals(takenCommandLine.transport())) {
+            setTransport(current.transport());
+            setCommandLine(current.commandLine());
+            takenCommandLine = current;
+        }
+    }
+
+    /**
+     * Takes the command and the transport of the debug adapter as those which the fields show, as
+     * {@code DebugAdapterServerConfigurable#resetCommandLine} shows those which an installer set: those which another
+     * installer sets next replace them at the Apply, unless the user edited them since.
+     */
+    @ApiStatus.Internal
+    public void takeCommandLine() {
+        if (debugAdapterServer instanceof ProjectUserDefinedDebugAdapterServerDefinition projectServer) {
+            takenCommandLine = projectServer.getCommandLineAndTransport();
+        }
+    }
+
+    /**
+     * Returns the given request with the ids which the writes of installers which the page takes gave the debug
+     * configurations which the form took, by their order: the first write of a folder makes the names of their files
+     * their ids, as in the run configurations which select them, which the ids which the form took would no longer
+     * select, and whose files the Apply would delete. A write of an installer changes nothing else of them.
+     */
+    private @NotNull DebugAdapterManager.UpdateDebugAdapterServerRequest withIdsOfInstallers(
+            @NotNull ProjectUserDefinedDebugAdapterServerDefinition projectServer,
+            @NotNull DebugAdapterManager.UpdateDebugAdapterServerRequest request) {
+        var configurations = request.launchConfigurations();
+        var current = projectServer.getLaunchConfigurations();
+        if (configurations == null || current == null || current.size() != takenConfigurations.size()) {
+            return request;
+        }
+        Map<DebugMode, Map<String, String>> ids = new EnumMap<>(DebugMode.class);
+        for (int i = 0; i < current.size(); i++) {
+            var taken = takenConfigurations.get(i);
+            var installed = current.get(i);
+            if (taken.getType() != installed.getType() || !Objects.equals(taken.getName(), installed.getName())) {
+                return request;
+            }
+            if (taken.getId() != null && installed.getId() != null) {
+                ids.computeIfAbsent(taken.getType(), mode -> new LinkedHashMap<>())
+                        .putIfAbsent(taken.getId(), installed.getId());
+            }
+        }
+        var withIds = configurations.stream()
+                .map(configuration -> {
+                    String id = configuration.getId() != null
+                            ? ids.getOrDefault(configuration.getType(), Map.of()).get(configuration.getId())
+                            : null;
+                    return id == null || id.equals(configuration.getId())
+                            ? configuration
+                            : new LaunchConfiguration(id, configuration.getName(), configuration.getContent(),
+                            configuration.getType());
+                })
+                .toList();
+        return new DebugAdapterManager.UpdateDebugAdapterServerRequest(request.serverDefinition(), request.name(),
+                request.url(), request.userEnvironmentVariables(), request.includeSystemEnvironmentVariables(),
+                request.commandLine(), request.connectTimeout(), request.debugServerReadyPattern(),
+                request.languageMappings(), request.fileTypeMappings(), withIds, request.attachAddress(),
+                request.attachPort(), request.attachStartServer(), request.installerConfiguration(),
+                request.transport());
+    }
+
+    private static @NotNull List<LaunchConfiguration> copiesOf(@Nullable List<LaunchConfiguration> configurations) {
+        // Not the debug configurations which the form edits, whose names and texts it may change
+        return configurations == null
+                ? List.of()
+                : configurations.stream()
+                .map(configuration -> new LaunchConfiguration(configuration.getId(), configuration.getName(),
+                        configuration.getContent(), configuration.getType()))
+                .toList();
+    }
+
+    /**
+     * Writes the given debug adapter, which the project shares (#2588), to its folder, on the event dispatch thread,
+     * against the revision of the folder which the form shows.
+     *
+     * @return the change of the debug adapter, which isn't told yet, or null if nothing changed.
+     * @throws ConfigurationException if the folder can't be written, which says why, as the only message of the failure:
+     *                                the page keeps the edits, which the folder doesn't have, for another Apply, which
+     *                                writes them over a change of the folder which this one failed for; or if the debug
+     *                                adapter was removed or replaced meanwhile.
+     */
+    private @Nullable DebugAdapterServerListener.ChangedEvent writeProjectServer(
+            @NotNull ProjectUserDefinedDebugAdapterServerDefinition projectServer,
+            @NotNull DebugAdapterManager.UpdateDebugAdapterServerRequest request) throws ConfigurationException {
+        var adapters = ProjectDebugAdapters.getInstance(projectServer.getProject());
+        var result = adapters.updateFromPage(projectServer, adoptWritesOfInstallers(projectServer)
+                ? withIdsOfInstallers(projectServer, request)
+                : request, folderBaseline);
+        var failure = result.failure();
+        if (result.write() == ProjectDebugAdapters.WriteResult.WRITTEN) {
+            // The folder as the page wrote it, which the next Apply writes against: not read again, as a change made
+            // since would be taken for one which the page shows
+            folderBaseline = result.revision();
+            // As the page asked the debug adapter to take them: those which an installer set during the write, which
+            // it keeps, the fields take at the next Apply, if they show these still
+            takenCommandLine = new UserDefinedDebugAdapterServerDefinition.CommandLineAndTransport(getCommandLine(),
+                    getTransport());
+        } else if (failure != null && failure.found() != null) {
+            // The user, who is told of the change, applies the page over it next: over that change, and no other, as
+            // one made after it fails the next Apply too
+            folderBaseline = failure.found();
+        }
+        // Each result which isn't WRITTEN fails the Apply, a new one too, which the switch makes this page tell
+        return switch (result.write()) {
+            case WRITTEN -> result.event();
+            case FAILED -> throw new ConfigurationException(failureMessage(projectServer,
+                    Objects.requireNonNull(failure)));
+            // Removed or replaced while a dialog asked to check out a file: the folder isn't written, as it may be the
+            // one of the debug adapter which replaced the one of this page
+            case UNREGISTERED -> throw new ConfigurationException(DAPBundle.message(
+                    "dap.project.write.unregistered.apply", projectServer.getDisplayName()));
+            // Removed or replaced once the folder was written, as by a listener of the write: the debug adapter of this
+            // page, which is gone, didn't take it
+            case UNREGISTERED_AFTER_WRITE -> throw new ConfigurationException(DAPBundle.message(
+                    "dap.project.write.unregistered.written.apply", projectServer.getDisplayName()));
+        };
+    }
+
+    /**
+     * Returns why the folder of the given debug adapter couldn't be written, as the user reads it, with what to do, and
+     * the files which the write couldn't put back, which the user checks.
+     */
+    private static @NotNull String failureMessage(@NotNull ProjectUserDefinedDebugAdapterServerDefinition projectServer,
+                                                  @NotNull FolderWriteFailure failure) {
+        Path folder = projectServer.getFolder();
+        String message = switch (failure.kind()) {
+            // With what the VCS said, or which directory can't be created
+            case READ_ONLY -> DAPBundle.message("dap.project.write.failed.apply", folder,
+                    projectServer.getDisplayName(), failure.detail());
+            case CHANGED -> DAPBundle.message("dap.project.write.changed.apply", folder);
+            case DELETED -> DAPBundle.message("dap.project.write.deleted.apply", folder);
+            // Which the VFS reads, and the next Apply, in a moment, writes
+            case REFRESHING -> DAPBundle.message("dap.project.write.refreshing.apply", folder, failure.detail());
+            case UNSAVED -> DAPBundle.message("dap.project.write.unsaved.apply", failure.detail());
+            case OTHER -> DAPBundle.message("dap.project.write.error.apply", folder, failure.detail());
+        };
+        return failure.notPutBack().isEmpty()
+                ? message
+                : FolderWriteFailure.asSentence(message) + " " + DAPBundle.message("dap.project.write.notPutBack",
+                String.join(", ", failure.notPutBack()), folder);
+    }
+
+    /**
+     * Returns true if the given debug adapter, which a project shares in its folder (#2588), is still the one which the
+     * project has registered for its id: not once it was removed, or replaced by another one of its id.
+     */
+    private static boolean isRegistered(@NotNull ProjectUserDefinedDebugAdapterServerDefinition projectServer) {
+        return ProjectDebugAdapters.getInstance(projectServer.getProject())
+                .getDebugAdapterServer(projectServer.getId()) == projectServer;
+    }
+
+    private boolean isProjectAdapter() {
+        return debugAdapterServer instanceof ProjectUserDefinedDebugAdapterServerDefinition;
     }
 
     private String getDisplayName() {
@@ -233,6 +495,10 @@ public class DebugAdapterServerView implements Disposable {
                 launchingServerDefinition ? DebugAdapterServerPanel.EditionMode.EDIT_USER_DEFINED :
                         DebugAdapterServerPanel.EditionMode.EDIT_EXTENSION, project);
         this.mappingPanel = debugAdapterServerPanel.getMappingsPanel();
+        if (isProjectAdapter()) {
+            // A project shares no environment variables (#2588), which Apply wouldn't save
+            debugAdapterServerPanel.hideEnvironmentVariables();
+        }
         if (debugAdapterServer instanceof UserDefinedDebugAdapterServerDefinition def) {
             debugAdapterServerPanel.setCommandLineUpdater(new UICommandLineUpdater(def));
             debugAdapterServerPanel.addTransportValidationListener(this::updateTransportValidation);

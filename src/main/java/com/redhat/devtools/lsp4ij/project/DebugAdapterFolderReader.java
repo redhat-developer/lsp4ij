@@ -17,6 +17,8 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.redhat.devtools.lsp4ij.JSONUtils;
+import com.redhat.devtools.lsp4ij.dap.DebugMode;
+import com.redhat.devtools.lsp4ij.dap.LaunchConfiguration;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplate;
 import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplateBase;
@@ -31,6 +33,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -56,13 +59,21 @@ import static com.redhat.devtools.lsp4ij.templates.ServerTemplate.URL_JSON_PROPE
  *     <li>{@code env} is ignored, as a project shares no environment variables until #2588 part D;</li>
  *     <li>{@code socket} says how LSP4IJ talks to the debug adapter, as for a language server; without it, the command
  *     and the ready pattern say it, as for a template;</li>
- *     <li>{@code base/} is the base of the debug adapter (#2589).</li>
+ *     <li>{@code base/} is the base of the debug adapter (#2589);</li>
+ *     <li>{@code defaultLaunchConfiguration} and {@code defaultAttachConfiguration} name the files of the default debug
+ *     configurations, which a run configuration without one uses: otherwise the first ones by name, as for a
+ *     template.</li>
  * </ul>
  */
 @ApiStatus.Internal
 public final class DebugAdapterFolderReader {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(DebugAdapterFolderReader.class);
+
+    // The names of the files of the default debug configurations, which template.json has only if they aren't the
+    // first ones by name (DebugAdapterFolderWriter)
+    private static final String DEFAULT_LAUNCH_CONFIGURATION_JSON_PROPERTY = "defaultLaunchConfiguration";
+    private static final String DEFAULT_ATTACH_CONFIGURATION_JSON_PROPERTY = "defaultAttachConfiguration";
 
     private final @Nullable String osKey;
 
@@ -137,8 +148,51 @@ public final class DebugAdapterFolderReader {
         String url = JSONUtils.getString(json, URL_JSON_PROPERTY);
         return new ProjectDebugAdapterModel(identity.id(), template.getName(), identity.templateId(), url, command,
                 transport, template.getConnectTimeout(), template.getDebugServerReadyPattern(), resolvable.get(true),
-                resolvable.get(false), template.getLaunchConfigurations(), template.getAttachAddress(),
+                resolvable.get(false), withDefaultsFirst(template.getLaunchConfigurations(), json),
+                template.getAttachAddress(),
                 template.getAttachPort(), template.isAttachStartServer(), template.getInstallerConfiguration(), base,
                 JSONUtils.getString(json, IGNORED_TEMPLATE_VERSION_JSON_PROPERTY));
+    }
+
+    /**
+     * Returns the key of {@code template.json} which names the file of the default debug configuration of the given
+     * debug mode, the first one, which a run configuration without one uses.
+     *
+     * @param mode the debug mode.
+     * @return the key.
+     */
+    static @NotNull String defaultConfigurationKey(@NotNull DebugMode mode) {
+        return mode == DebugMode.ATTACH
+                ? DEFAULT_ATTACH_CONFIGURATION_JSON_PROPERTY
+                : DEFAULT_LAUNCH_CONFIGURATION_JSON_PROPERTY;
+    }
+
+    /**
+     * Returns the given debug configurations, in the order of the names of their files, as those of a template, with
+     * the default one of each debug mode which the given {@code template.json} names first of its mode: the first one
+     * by name otherwise. A name which no debug configuration of that mode has is ignored.
+     */
+    private static @NotNull List<LaunchConfiguration> withDefaultsFirst(
+            @NotNull List<LaunchConfiguration> configurations,
+            @NotNull JsonObject json) {
+        List<LaunchConfiguration> ordered = new ArrayList<>(configurations);
+        for (DebugMode mode : DebugMode.values()) {
+            String name = JSONUtils.getString(json, defaultConfigurationKey(mode));
+            int first = -1;
+            for (int i = 0; i < ordered.size(); i++) {
+                var configuration = ordered.get(i);
+                if (configuration.getType() != mode) {
+                    continue;
+                }
+                if (first < 0) {
+                    first = i;
+                }
+                if (configuration.getId().equals(name)) {
+                    ordered.add(first, ordered.remove(i));
+                    break;
+                }
+            }
+        }
+        return ordered;
     }
 }

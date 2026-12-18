@@ -192,6 +192,17 @@ public abstract class ProjectLanguageServersTestCase extends LSPCodeInsightFixtu
         return List.of(ServerMappingSettings.createFileNamePatternsMappingSettings(List.of(pattern), null));
     }
 
+    /**
+     * Asserts that the given write wrote the folder of the given language server, which then has the revision of its
+     * folder which is on disk.
+     */
+    protected static void assertWritten(@NotNull ProjectUserDefinedLanguageServerDefinition definition,
+                                        @NotNull ProjectLanguageServers.WriteResult write) {
+        assertEquals(ProjectLanguageServers.WriteResult.WRITTEN, write);
+        ProjectServerTestSupport.assertRevisionOnDisk(definition.getRevision(), definition.getFolder(),
+                FolderRevision.Format.LANGUAGE_SERVER);
+    }
+
     protected static @NotNull String kindOf(@NotNull LanguageServerDefinition server) {
         return server instanceof ProjectUserDefinedLanguageServerDefinition ? "project" : "IDE";
     }

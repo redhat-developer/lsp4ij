@@ -352,9 +352,18 @@ public class DebugAdapterServerPanel implements Disposable {
      * @param serverId the id of the debug adapter, or a blank one.
      */
     public void setServerId(@Nullable String serverId) {
-        DebugAdapterServerDefinition serverDefinition = StringUtils.isNotBlank(serverId)
+        setServer(StringUtils.isNotBlank(serverId)
                 ? DebugAdapterManager.getInstance().getDebugAdapterServerById(serverId)
-                : null;
+                : null);
+    }
+
+    /**
+     * Shows the debug configurations of the given debug adapter, as {@link #setServerId(String)} does for the one of
+     * its id: a debug adapter of a project, which the settings of the IDE don't have, is given itself (#2588).
+     *
+     * @param serverDefinition the debug adapter, or null for none.
+     */
+    public void setServer(@Nullable DebugAdapterServerDefinition serverDefinition) {
         if (serverDefinition != null) {
             currentServer = serverDefinition;
             if (serverDefinition instanceof UserDefinedDebugAdapterServerDefinition userDefinedServer) {
@@ -490,6 +499,18 @@ public class DebugAdapterServerPanel implements Disposable {
             }
         });
         debugServerWaitStrategyPanel.addChangeListener(listener);
+    }
+
+    /**
+     * Hides the environment variables, for a debug adapter which a project shares (#2588), which stores none: the page
+     * then gives those of {@link EnvironmentVariablesData#DEFAULT}.
+     */
+    @ApiStatus.Internal
+    public void hideEnvironmentVariables() {
+        if (environmentVariables != null) {
+            environmentVariables.setVisible(false);
+            environmentVariables = null;
+        }
     }
 
     public void setEnvData(@Nullable EnvironmentVariablesData envData) {

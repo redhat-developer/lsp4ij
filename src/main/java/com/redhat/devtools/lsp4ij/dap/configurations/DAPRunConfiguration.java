@@ -438,6 +438,22 @@ public class DAPRunConfiguration extends DAPRunConfigurationBase<DAPRunConfigura
     }
 
     /**
+     * Makes the run configuration, if it uses the given debug adapter, refer to the new ids of its debug
+     * configurations, which the folder of a debug adapter of a project gives them as it writes them (#2588).
+     *
+     * @param debugAdapter     the debug adapter.
+     * @param configurationIds the new id of each debug configuration, by its debug mode and its old id.
+     */
+    @ApiStatus.Internal
+    public void renameDebugConfigurationIds(@NotNull DebugAdapterServerDefinition debugAdapter,
+                                            @NotNull Map<DebugMode, Map<String, String>> configurationIds) {
+        var options = getOptions();
+        if (options.getDebugAdapterServer() == debugAdapter) {
+            options.renameDebugConfigurationIds(configurationIds);
+        }
+    }
+
+    /**
      * Returns the DAP parameters (JSON) which the run sends, of the debug mode, see
      * {@link DAPRunConfigurationOptions#getDapParameters()}.
      *

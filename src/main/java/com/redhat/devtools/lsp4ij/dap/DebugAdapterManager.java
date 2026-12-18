@@ -30,6 +30,8 @@ import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterServerListener;
 import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplateManager;
 import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSettings;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
+import com.redhat.devtools.lsp4ij.project.ProjectDebugAdapters;
+import com.redhat.devtools.lsp4ij.project.ProjectUserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import com.redhat.devtools.lsp4ij.server.definition.ServerFileNamePatternMapping;
 import com.redhat.devtools.lsp4ij.server.definition.ServerFileTypeMapping;
@@ -39,6 +41,7 @@ import com.redhat.devtools.lsp4ij.server.definition.extension.FileNamePatternMap
 import com.redhat.devtools.lsp4ij.server.definition.extension.FileTypeMappingExtensionPointBean;
 import com.redhat.devtools.lsp4ij.server.definition.extension.LanguageMappingExtensionPointBean;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
@@ -102,6 +105,11 @@ public class DebugAdapterManager implements DebuggableFile {
      * @param serverDefinition the server definition to add
      */
     public void addDebugAdapterServer(@NotNull DebugAdapterServerDefinition serverDefinition) {
+        if (serverDefinition instanceof ProjectUserDefinedDebugAdapterServerDefinition projectServer) {
+            // Its project tells its own listeners
+            ProjectDebugAdapters.getInstance(projectServer.getProject()).register(projectServer);
+            return;
+        }
         addDebugAdapterServerWithoutNotification(serverDefinition);
         // Notifications
         var event = new DebugAdapterServerListener.AddedEvent(Collections.singleton(serverDefinition));
@@ -162,6 +170,14 @@ public class DebugAdapterManager implements DebuggableFile {
      * @param serverDefinition the server definition to remove
      */
     public void removeDebugAdapterServer(@NotNull DebugAdapterServerDefinition serverDefinition) {
+        if (serverDefinition instanceof ProjectUserDefinedDebugAdapterServerDefinition projectServer) {
+            // Its project forgets it, and its folder stays
+            var projectAdapters = ProjectDebugAdapters.getInstanceIfCreated(projectServer.getProject());
+            if (projectAdapters != null) {
+                projectAdapters.unregister(projectServer);
+            }
+            return;
+        }
         String serverId = serverDefinition.getId();
         serverDefinitions.remove(serverId);
         // Update settings
@@ -189,7 +205,36 @@ public class DebugAdapterManager implements DebuggableFile {
     }
 
     /**
-     * Retrieves all the registered Debug Adapter Servers, in the order in which they were added.
+     * Returns the debug adapter of the given id for the given project: one which the project shares (#2588), which
+     * replaces the one of the IDE of its id in the project, else the one of the IDE or of a plugin.
+     *
+     * @param project  the project.
+     * @param serverId the id of the debug adapter.
+     * @return the debug adapter, or null if there is none of that id.
+     */
+    public @Nullable DebugAdapterServerDefinition getDebugAdapterServerById(@NotNull Project project,
+                                                                            @NotNull String serverId) {
+        return getDebugAdapterServerById(ProjectDebugAdapters.getSnapshot(project), serverId);
+    }
+
+    /**
+     * Returns the debug adapter of the given id among the given debug adapters of a project, which one operation asks
+     * several questions of, and those of the IDE and of the plugins.
+     *
+     * @param projectAdapters the debug adapters of a project.
+     * @param serverId        the id of the debug adapter.
+     * @return the debug adapter, or null if there is none of that id.
+     */
+    @ApiStatus.Internal
+    public @Nullable DebugAdapterServerDefinition getDebugAdapterServerById(@NotNull ProjectDebugAdapters.Snapshot projectAdapters,
+                                                                            @NotNull String serverId) {
+        var projectServer = projectAdapters.getDebugAdapterServer(serverId);
+        return projectServer != null ? projectServer : getDebugAdapterServerById(serverId);
+    }
+
+    /**
+     * Retrieves all the registered Debug Adapter Servers, in the order in which they were added: those of the IDE and
+     * of the plugins, without those which projects share (#2588), which {@link #getDebugAdapterServers(Project)} gives.
      *
      * @return a collection of all registered Debug Adapter Servers
      */
@@ -198,6 +243,30 @@ public class DebugAdapterManager implements DebuggableFile {
         synchronized (serverDefinitions) {
             return List.copyOf(serverDefinitions.values());
         }
+    }
+
+    /**
+     * Returns the debug adapters of the given project: those of the IDE and of the plugins, but those which a debug
+     * adapter that the project shares replaces (#2588), and then those of the project.
+     *
+     * @param project the project.
+     * @return the debug adapters of the project.
+     */
+    public @NotNull Collection<DebugAdapterServerDefinition> getDebugAdapterServers(@NotNull Project project) {
+        return getDebugAdapterServers(ProjectDebugAdapters.getSnapshot(project));
+    }
+
+    /**
+     * Returns the debug adapters of the IDE and of the plugins, but those which one of the given debug adapters of a
+     * project replaces, and then those of the project.
+     *
+     * @param projectAdapters the debug adapters of a project.
+     * @return the debug adapters of the project.
+     */
+    @ApiStatus.Internal
+    public @NotNull Collection<DebugAdapterServerDefinition> getDebugAdapterServers(@NotNull ProjectDebugAdapters.Snapshot projectAdapters) {
+        var servers = getDebugAdapterServers();
+        return projectAdapters.isEmpty() ? servers : projectAdapters.withServersOf(servers);
     }
 
     /**
@@ -271,15 +340,27 @@ public class DebugAdapterManager implements DebuggableFile {
 
     /**
      * Updates the server definition with new parameters.
+     * <p>
+     * A debug adapter which a project shares (#2588) is updated by
+     * {@link ProjectDebugAdapters#update(ProjectUserDefinedDebugAdapterServerDefinition, UpdateDebugAdapterServerRequest, boolean)},
+     * which writes its folder first, and changes nothing if it can't be written: null then also means that nothing was
+     * written, as when the folder is read-only, or the debug adapter was removed meanwhile; or that the folder was
+     * written, but the debug adapter, which was removed once it was, didn't take the change
+     * ({@link ProjectDebugAdapters.WriteResult#UNREGISTERED_AFTER_WRITE}). That update returns what the write did.
      *
      * @param request the request containing the new parameters for the server definition
      * @param notify whether or not to notify listeners of the update
-     * @return the update event, or {@code null} if no significant changes were made
+     * @return the update event, or {@code null} if no significant changes were made, or, for a debug adapter which a
+     * project shares, if its folder wasn't written, or if the debug adapter didn't take what was written
      */
     @Nullable
     public DebugAdapterServerListener.ChangedEvent updateServerDefinition(@NotNull DebugAdapterManager.UpdateDebugAdapterServerRequest request,
                                                                           boolean notify) {
         var serverDefinition = request.serverDefinition();
+        if (serverDefinition instanceof ProjectUserDefinedDebugAdapterServerDefinition projectServer) {
+            // Its folder is written first, and nothing changes if it can't be
+            return ProjectDebugAdapters.getInstance(projectServer.getProject()).update(projectServer, request, notify).event();
+        }
         String serverId = request.serverDefinition().getId();
         serverDefinition.setName(request.name() != null ? request.name() : "");
         serverDefinition.setUrl(request.url() != null ? request.url() : "");
@@ -308,21 +389,8 @@ public class DebugAdapterManager implements DebuggableFile {
 
         List<ServerMappingSettings> mappings = Stream.concat(request.languageMappings().stream(), request.fileTypeMappings().stream()).toList();
         UserDefinedDebugAdapterServerSettings.ItemSettings settings = UserDefinedDebugAdapterServerSettings.getInstance().getSettings(serverId);
-        boolean nameChanged = !Objects.equals(settings.getServerName(), request.name());
-        boolean userEnvironmentVariablesChanged = !Objects.equals(settings.getUserEnvironmentVariables(), request.userEnvironmentVariables());
-        boolean includeSystemEnvironmentVariablesChanged = settings.isIncludeSystemEnvironmentVariables() != request.includeSystemEnvironmentVariables();
-        boolean commandChanged = !Objects.equals(settings.getCommandLine(), request.commandLine());
-        boolean connectTimeoutChanged = !Objects.equals(settings.getConnectTimeout(), request.connectTimeout());
-        boolean debugServerReadyPatternChanged = !Objects.equals(settings.getDebugServerReadyPattern(), request.debugServerReadyPattern());
-        boolean mappingsChanged = !Objects.deepEquals(settings.getMappings(), mappings);
-        boolean launchConfigurationChanged = !Objects.equals(settings.getLaunchConfigurations(), request.launchConfigurations());
-        boolean attachAddressChanged = !Objects.equals(settings.getAttachAddress(), request.attachAddress());
-        boolean attachPortChanged = !Objects.equals(settings.getAttachPort(), request.attachPort());
-        boolean attachStartServerChanged = settings.isAttachStartServer() != request.attachStartServer();
-        boolean installerConfigurationChanged = !Objects.equals(settings.getInstallerConfiguration(), request.installerConfiguration());
-        boolean transportChanged = !Objects.equals(settings.getTransport(), transport);
-
         // Not checking whether client config changed because that shouldn't result in a LanguageServerChangedEvent
+        var event = computeChangedEvent(settings, request, transport);
 
         settings.setServerName(request.name());
         settings.setServerUrl(request.url());
@@ -339,14 +407,48 @@ public class DebugAdapterManager implements DebuggableFile {
         settings.setInstallerConfiguration(request.installerConfiguration());
         settings.setTransport(transport);
 
+        if (event != null && notify) {
+            handleChangeEvent(event);
+        }
+        return event;
+    }
+
+    /**
+     * Returns the change which the given request makes of a debug adapter of the given settings, as the listeners are
+     * told of it, or null if it changes nothing that they are told of.
+     *
+     * @param before    the settings of the debug adapter before the change.
+     * @param request   the new settings of the debug adapter.
+     * @param transport the transport of the debug adapter after the change.
+     * @return the change, or null if nothing changed.
+     */
+    @ApiStatus.Internal
+    public static @Nullable DebugAdapterServerListener.ChangedEvent computeChangedEvent(
+            @NotNull UserDefinedDebugAdapterServerSettings.ItemSettings before,
+            @NotNull UpdateDebugAdapterServerRequest request,
+            @NotNull UserDefinedTransport transport) {
+        List<ServerMappingSettings> mappings = Stream.concat(request.languageMappings().stream(), request.fileTypeMappings().stream()).toList();
+        boolean nameChanged = !Objects.equals(before.getServerName(), request.name());
+        boolean userEnvironmentVariablesChanged = !Objects.equals(before.getUserEnvironmentVariables(), request.userEnvironmentVariables());
+        boolean includeSystemEnvironmentVariablesChanged = before.isIncludeSystemEnvironmentVariables() != request.includeSystemEnvironmentVariables();
+        boolean commandChanged = !Objects.equals(before.getCommandLine(), request.commandLine());
+        boolean connectTimeoutChanged = !Objects.equals(before.getConnectTimeout(), request.connectTimeout());
+        boolean debugServerReadyPatternChanged = !Objects.equals(before.getDebugServerReadyPattern(), request.debugServerReadyPattern());
+        boolean mappingsChanged = !Objects.deepEquals(before.getMappings(), mappings);
+        boolean launchConfigurationChanged = !Objects.equals(before.getLaunchConfigurations(), request.launchConfigurations());
+        boolean attachAddressChanged = !Objects.equals(before.getAttachAddress(), request.attachAddress());
+        boolean attachPortChanged = !Objects.equals(before.getAttachPort(), request.attachPort());
+        boolean attachStartServerChanged = before.isAttachStartServer() != request.attachStartServer();
+        boolean installerConfigurationChanged = !Objects.equals(before.getInstallerConfiguration(), request.installerConfiguration());
+        boolean transportChanged = !Objects.equals(before.getTransport(), transport);
+
         if (nameChanged || userEnvironmentVariablesChanged || includeSystemEnvironmentVariablesChanged ||
                 commandChanged || connectTimeoutChanged || debugServerReadyPatternChanged ||
                 mappingsChanged || launchConfigurationChanged ||
         attachAddressChanged || attachPortChanged || attachStartServerChanged || installerConfigurationChanged
                 || transportChanged) {
-            // Notifications
-            DebugAdapterServerListener.ChangedEvent event = new DebugAdapterServerListener.ChangedEvent(
-                    serverDefinition,
+            return new DebugAdapterServerListener.ChangedEvent(
+                    request.serverDefinition(),
                     nameChanged,
                     commandChanged,
                     userEnvironmentVariablesChanged,
@@ -360,15 +462,19 @@ public class DebugAdapterManager implements DebuggableFile {
                     attachStartServerChanged,
                     installerConfigurationChanged,
                     transportChanged);
-            if (notify) {
-                handleChangeEvent(event);
-            }
-            return event;
         }
         return null;
     }
 
     public void handleChangeEvent(DebugAdapterServerListener.ChangedEvent event) {
+        if (event.serverDefinition instanceof ProjectUserDefinedDebugAdapterServerDefinition projectServer) {
+            // Only its project hears of it
+            var projectAdapters = ProjectDebugAdapters.getInstanceIfCreated(projectServer.getProject());
+            if (projectAdapters != null && projectAdapters.getDebugAdapterServer(projectServer.getId()) == projectServer) {
+                projectAdapters.fireChanged(event);
+            }
+            return;
+        }
         for (DebugAdapterServerListener listener : this.listeners) {
             try {
                 listener.handleChanged(event);
@@ -420,7 +526,18 @@ public class DebugAdapterManager implements DebuggableFile {
         // debug adapter debugged the files of its mappings before: it debugs only the run configurations which refer to
         // it (#2731)
         DebugAdapterServerDefinition createdByMigration = null;
+        // Those which the project shares come first, which the migration never created (#2588)
+        var projectAdapters = ProjectDebugAdapters.getSnapshot(project);
+        for (var serverDefinition : projectAdapters.getDebugAdapterServers()) {
+            var factory = serverDefinition.getFactory();
+            if (factory.isDebuggableFile(file, project) && (breakpointType == null || factory.supportsBreakpointType(breakpointType))) {
+                return serverDefinition;
+            }
+        }
         for (var serverDefinition : getDebugAdapterServers()) {
+            if (projectAdapters.isShadowed(serverDefinition)) {
+                continue;
+            }
             if (serverDefinition instanceof UserDefinedDebugAdapterServerDefinition userDefined
                     && userDefined.isCreatedFromRunConfigurationWithoutDebugAdapter()) {
                 continue;

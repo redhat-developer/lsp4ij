@@ -25,11 +25,13 @@ import com.intellij.openapi.command.WriteCommandAction;
 import com.intellij.openapi.command.undo.UndoManager;
 import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.fileEditor.FileDocumentManager;
+import com.intellij.openapi.fileEditor.FileDocumentManagerListener;
 import com.intellij.openapi.fileEditor.FileDocumentSynchronizationVetoer;
 import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.options.ConfigurationException;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.vfs.LocalFileSystem;
+import com.intellij.openapi.vfs.ReadonlyStatusHandler;
 import com.intellij.openapi.vfs.VfsUtil;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.openapi.vfs.VirtualFileManager;
@@ -38,6 +40,7 @@ import com.intellij.openapi.vfs.newvfs.events.VFileContentChangeEvent;
 import com.intellij.openapi.vfs.newvfs.events.VFileCreateEvent;
 import com.intellij.openapi.vfs.newvfs.events.VFileEvent;
 import com.intellij.testFramework.PlatformTestUtil;
+import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.util.ui.UIUtil;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
@@ -70,11 +73,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.zip.ZipInputStream;
 
 import static com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate.CLIENT_SETTINGS_FILE_NAME;
@@ -82,6 +87,10 @@ import static com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTempl
 import static com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate.SETTINGS_FILE_NAME;
 import static com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate.TEMPLATE_FILE_NAME;
 import static com.redhat.devtools.lsp4ij.project.LanguageServerFolderContent.BASE_FOLDER;
+import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.changedSinceRead;
+import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.dispatchTheEventsQueuedSoFar;
+import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.messageOfFailed;
+import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.recordFailureNotifications;
 
 /**
  * The folder of a language server which a project shares in {@code .lsp4ij/lsp/} (#2588) is written by an update of
@@ -172,7 +181,7 @@ public class ProjectLanguageServerFolderWriteTest extends ProjectLanguageServers
         var written = ProjectLanguageServers.getInstance(getProject()).write(projectServer,
                 projectServer.getModel().toBuilder().configuration("{\"written\": 2}").build());
 
-        assertEquals(WriteResult.WRITTEN, written);
+        assertWritten(projectServer, written);
         var expected = JsonParser.parseString("{\"written\": 2}");
         PlatformTestUtil.waitWithEventsDispatching("the configuration of the folder must be sent",
                 () -> server.getWorkspaceService().getConfigurationChanges().stream()
@@ -183,7 +192,7 @@ public class ProjectLanguageServerFolderWriteTest extends ProjectLanguageServers
         var servers = ProjectLanguageServers.getInstance(getProject());
         var projectServer = registerProjectServer(UUID.randomUUID().toString());
         var withConfiguration = projectServer.getModel().toBuilder().configuration("{\"before\": 1}").build();
-        assertEquals(WriteResult.WRITTEN, servers.write(projectServer, withConfiguration));
+        assertWritten(projectServer, servers.write(projectServer, withConfiguration));
         VirtualFile folder = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(projectServer.getFolder());
         assertNotNull(folder);
         VirtualFile settings = folder.findChild(SETTINGS_FILE_NAME);
@@ -218,7 +227,7 @@ public class ProjectLanguageServerFolderWriteTest extends ProjectLanguageServers
         var servers = ProjectLanguageServers.getInstance(getProject());
         var projectServer = registerProjectServer(UUID.randomUUID().toString());
         var model = projectServer.getModel().toBuilder().clientConfiguration("{\"before\": true}").build();
-        assertEquals(WriteResult.WRITTEN, servers.write(projectServer, model));
+        assertWritten(projectServer, servers.write(projectServer, model));
         VirtualFile folder = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(projectServer.getFolder());
         assertNotNull(folder);
         VirtualFile template = folder.findChild(TEMPLATE_FILE_NAME);
@@ -369,7 +378,7 @@ public class ProjectLanguageServerFolderWriteTest extends ProjectLanguageServers
     public void testAnApplyWhichCantWriteTheFolderKeepsTheEditsOfThePage() throws Exception {
         var servers = ProjectLanguageServers.getInstance(getProject());
         var projectServer = registerProjectServer(UUID.randomUUID().toString());
-        assertEquals(WriteResult.WRITTEN, servers.write(projectServer, projectServer.getModel()));
+        assertWritten(projectServer, servers.write(projectServer, projectServer.getModel()));
         VirtualFile folder = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(projectServer.getFolder());
         assertNotNull(folder);
         var view = newView(projectServer);
@@ -377,10 +386,14 @@ public class ProjectLanguageServerFolderWriteTest extends ProjectLanguageServers
         // A new settings.json, which the folder can't take while it is read-only
         view.setConfigurationContent("{\"new\": true}");
 
+        var failures = recordFailureNotifications(getProject(), getTestRootDisposable());
+
         WriteAction.run(() -> folder.setWritable(false));
         try {
-            // The Settings dialog stays open on OK, with the edits
-            assertThrows(ConfigurationException.class, projectServer.getFolder().toString(), view::apply);
+            // The Settings dialog stays open on OK, with the edits, and says what to do
+            assertEquals(LanguageServerBundle.message("language.server.project.write.failed.apply",
+                    projectServer.getFolder(), projectServer.getDisplayName(),
+                    "Can't write " + SETTINGS_FILE_NAME + " in " + folder.getPath()), messageOfFailed(view::apply));
         } finally {
             WriteAction.run(() -> folder.setWritable(true));
         }
@@ -388,6 +401,8 @@ public class ProjectLanguageServerFolderWriteTest extends ProjectLanguageServers
         assertEquals("nothing is written", "project-server", projectServer.getCommandLine());
         assertNull(folder.findChild(SETTINGS_FILE_NAME));
         assertEquals("project-server --edited", view.getCommandLine());
+        dispatchTheEventsQueuedSoFar();
+        assertEquals("the dialog tells it, not a notification behind it", List.of(), failures);
 
         // The next Apply saves the edits which the page kept, rather than taking the command of the folder, which
         // differs from them, for one which an installer set
@@ -402,7 +417,7 @@ public class ProjectLanguageServerFolderWriteTest extends ProjectLanguageServers
         var servers = ProjectLanguageServers.getInstance(getProject());
         var projectServer = registerProjectServer(UUID.randomUUID().toString());
         var withConfiguration = projectServer.getModel().toBuilder().configuration("{\"before\": 1}").build();
-        assertEquals(WriteResult.WRITTEN, servers.write(projectServer, withConfiguration));
+        assertWritten(projectServer, servers.write(projectServer, withConfiguration));
         VirtualFile folder = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(projectServer.getFolder());
         assertNotNull(folder);
         VirtualFile settings = folder.findChild(SETTINGS_FILE_NAME);
@@ -466,37 +481,15 @@ public class ProjectLanguageServerFolderWriteTest extends ProjectLanguageServers
         projectServers.remove(projectServer);
     }
 
-    public void testAFailedUpdateOfALanguageServerReplacedDuringItsWriteKeepsTheConfigurationsOfTheOtherOne()
-            throws Exception {
+    public void testAFailedUpdateOfALanguageServerReplacedDuringItsWriteKeepsTheConfigurationsOfTheOtherOne() {
         var servers = ProjectLanguageServers.getInstance(getProject());
         String serverId = UUID.randomUUID().toString();
-        var source = new LanguageServerTemplate();
-        source.setId("template");
-        source.setName("Template");
-        // A file where the directory of the base would go, which the check of the folder doesn't look into: the write
-        // fails once its command started
-        Path folderPath = folder(getProject(), "replaced");
-        Files.createDirectories(folderPath);
-        Files.writeString(folderPath.resolve(BASE_FOLDER), "not a directory");
-        var projectServer = registerProjectServer(newProjectServer(getProject(),
-                model(serverId, PATTERN).toBuilder().templateBase(LanguageServerTemplateBase.of(source)).build(),
-                folderPath, newMockServer()));
+        var projectServer = registerProjectServer(serverId);
+        assertWritten(projectServer, servers.write(projectServer, projectServer.getModel()));
         var replacement = newProjectServer(getProject(),
                 model(serverId, PATTERN).toBuilder().configuration("{\"replacement\": true}").build(),
                 folder(getProject(), "replacement"), newMockServer());
-        String commandName = LanguageServerBundle.message("language.server.project.write.command",
-                projectServer.getDisplayName());
-        // As while a dialog asks to check out a file of the folder
-        ApplicationManager.getApplication().getMessageBus().connect(getTestRootDisposable())
-                .subscribe(CommandListener.TOPIC, new CommandListener() {
-                    @Override
-                    public void commandStarted(@NotNull CommandEvent event) {
-                        if (commandName.equals(event.getCommandName())) {
-                            servers.unregister(projectServer);
-                            registerProjectServer(replacement);
-                        }
-                    }
-                });
+        replaceWhileItsCheckoutFails(projectServer, replacement);
 
         var result = servers.update(projectServer, new UpdateServerDefinitionRequest(getProject(), projectServer,
                 "Renamed", null, "project-server --renamed", null, Map.of(), true, mappings(PATTERN), "{}", null, null,
@@ -548,7 +541,8 @@ public class ProjectLanguageServerFolderWriteTest extends ProjectLanguageServers
             assertSame(replacement, servers.getServerDefinition(serverId));
             assertEquals("the values of this machine must not go to the language server which replaced it", Map.of(),
                     UserDefinedLanguageServerStore.of(replacement).localValues().getInputValues(serverId));
-            assertEquals(WriteResult.UNREGISTERED, result.write());
+            // Replaced once the folder was written
+            assertEquals(WriteResult.UNREGISTERED_AFTER_WRITE, result.write());
             assertNull(result.event());
         } finally {
             configurations.removeSettingsListener(replacing);
@@ -582,16 +576,19 @@ public class ProjectLanguageServerFolderWriteTest extends ProjectLanguageServers
                     }
                 });
 
+        var failures = recordFailureNotifications(getProject(), getTestRootDisposable());
+
         var result = servers.write(projectServer, projectServer.getModel());
 
         assertEquals("the folder created during the write must stay as it was created", created, readString(template));
         assertEquals(WriteResult.FAILED, result);
+        assertEquals(List.of(changedSinceRead(folderPath)), failures);
     }
 
     public void testTheExportOfALanguageServerOfTheProjectHasTheConfigurationsOfItsLastWrite() throws Exception {
         var servers = ProjectLanguageServers.getInstance(getProject());
         var projectServer = registerProjectServer(UUID.randomUUID().toString());
-        assertEquals(WriteResult.WRITTEN, servers.write(projectServer, projectServer.getModel().toBuilder()
+        assertWritten(projectServer, servers.write(projectServer, projectServer.getModel().toBuilder()
                 .configuration("{\"changed\": true}")
                 .initializationOptions("{\"changedOption\": true}")
                 .build()));
@@ -668,7 +665,7 @@ public class ProjectLanguageServerFolderWriteTest extends ProjectLanguageServers
         // A command of an installer without the port, which runs over the standard input and output, which the folder
         // can't take: the language server uses it on this machine only
         new UICommandLineUpdater(projectServer, getProject()).setCommandLine("installed-server --stdio");
-        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+        dispatchTheEventsQueuedSoFar();
         assertEquals("installed-server --stdio", projectServer.getCommandLine());
         assertSame(UserDefinedTransport.STDIO, projectServer.getTransport());
         VirtualFile zip = myFixture.getTempDirFixture().createFile("export.zip");
@@ -699,7 +696,7 @@ public class ProjectLanguageServerFolderWriteTest extends ProjectLanguageServers
         servers.unregister(projectServer);
         projectServers.remove(projectServer);
         registerProjectServer(replacement);
-        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+        dispatchTheEventsQueuedSoFar();
 
         assertFalse("the folder of the language server which replaced it must not be written",
                 Files.exists(replacement.getFolder()));
@@ -733,7 +730,7 @@ public class ProjectLanguageServerFolderWriteTest extends ProjectLanguageServers
         WriteAction.run(() -> templateFile.setWritable(false));
         try {
             updater.setCommandLine("installed-server --stdio");
-            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+            dispatchTheEventsQueuedSoFar();
 
             assertEquals("the read-only template.json must not change", before, readString(template));
             assertEquals("installed-server --stdio", projectServer.getCommandLine());
@@ -744,7 +741,7 @@ public class ProjectLanguageServerFolderWriteTest extends ProjectLanguageServers
 
         // The installer runs again, with the same command, once the folder can be written
         updater.setCommandLine("installed-server --stdio");
-        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+        dispatchTheEventsQueuedSoFar();
 
         String text = readString(template);
         var programArgs = JsonParser.parseString(text).getAsJsonObject().getAsJsonObject("programArgs");
@@ -755,36 +752,147 @@ public class ProjectLanguageServerFolderWriteTest extends ProjectLanguageServers
         assertEquals("installed-server --stdio", projectServer.getModel().command());
     }
 
-    public void testAWriteKeepsWhatTheUserTypedInAnEditorAndDidNotSave() throws Exception {
+    public void testAWriteOfAFileWhichTheUserChangedInAnEditorAndDidNotSaveChangesNothing() throws Exception {
         var servers = ProjectLanguageServers.getInstance(getProject());
         var projectServer = registerProjectServer(UUID.randomUUID().toString());
-        assertEquals(WriteResult.WRITTEN, servers.write(projectServer, projectServer.getModel()));
+        assertWritten(projectServer, servers.write(projectServer, projectServer.getModel()));
+        var model = projectServer.getModel();
         VirtualFile folder = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(projectServer.getFolder());
         assertNotNull(folder);
         VirtualFile template = folder.findChild(TEMPLATE_FILE_NAME);
         assertNotNull(template);
+        String onDisk = readString(template.toNioPath());
         FileEditorManager.getInstance(getProject()).openFile(template, true);
+        var documents = FileDocumentManager.getInstance();
+        var document = documents.getDocument(template);
+        assertNotNull(document);
         try {
-            var documents = FileDocumentManager.getInstance();
-            var document = documents.getDocument(template);
-            assertNotNull(document);
             WriteCommandAction.runWriteCommandAction(getProject(), () -> document.setText(
                     document.getText().replaceFirst("\\{", "{\n  \"typed\": \"by the user\",")));
+            String typed = document.getText();
             assertTrue(documents.isDocumentUnsaved(document));
 
-            assertEquals(WriteResult.WRITTEN, servers.write(projectServer,
-                    projectServer.getModel().toBuilder().command("project-server --changed").build()));
+            var result = servers.write(projectServer, model.toBuilder().command("project-server --changed").build());
 
-            assertFalse("the document must be saved", documents.isDocumentUnsaved(document));
-            for (String text : List.of(document.getText(), readString(template.toNioPath()))) {
-                var json = JsonParser.parseString(text).getAsJsonObject();
-                assertTrue("what the user typed must stay: " + text, json.has("typed"));
-                assertEquals("by the user", json.get("typed").getAsString());
-                assertTrue(text, text.contains("project-server --changed"));
-            }
+            assertEquals(WriteResult.FAILED, result);
+            assertEquals("what the user typed must stay, unsaved", typed, document.getText());
+            assertTrue(documents.isDocumentUnsaved(document));
+            assertEquals("the file must not change", onDisk, readString(template.toNioPath()));
+            assertSame(model, projectServer.getModel());
+            assertEquals("project-server", projectServer.getCommandLine());
+        } finally {
+            FileEditorManager.getInstance(getProject()).closeFile(template);
+            documents.reloadFromDisk(document);
+        }
+    }
+
+    public void testAnApplyOverAFileWhichTheUserChangedInAnEditorAndDidNotSaveSaysSo() throws Exception {
+        var servers = ProjectLanguageServers.getInstance(getProject());
+        var projectServer = registerProjectServer(UUID.randomUUID().toString());
+        assertWritten(projectServer, servers.write(projectServer, projectServer.getModel()));
+        var model = projectServer.getModel();
+        VirtualFile template = findFolder(projectServer.getFolder().resolve(TEMPLATE_FILE_NAME))
+                .findChild(TEMPLATE_FILE_NAME);
+        assertNotNull(template);
+        String onDisk = readString(template.toNioPath());
+        var view = newView(projectServer);
+        FileEditorManager.getInstance(getProject()).openFile(template, true);
+        var documents = FileDocumentManager.getInstance();
+        var document = documents.getDocument(template);
+        assertNotNull(document);
+        try {
+            // The user renames the language server in its template.json, which isn't saved, and edits its command in
+            // its settings
+            WriteCommandAction.runWriteCommandAction(getProject(), () -> document.setText(
+                    document.getText().replace(projectServer.getDisplayName(), "Renamed in the editor")));
+            String typed = document.getText();
+            assertTrue(typed, typed.contains("Renamed in the editor"));
+            view.setCommandLine("project-server --edited");
+            var failures = recordFailureNotifications(getProject(), getTestRootDisposable());
+
+            // The Settings dialog stays open on OK, with its edits, and says why
+            assertEquals(LanguageServerBundle.message("language.server.project.write.unsaved.apply",
+                    template.getPresentableUrl()), messageOfFailed(view::apply));
+            dispatchTheEventsQueuedSoFar();
+            assertEquals("the dialog tells it, not a notification behind it", List.of(), failures);
+
+            assertEquals("the name which the user typed must stay, unsaved", typed, document.getText());
+            assertTrue(documents.isDocumentUnsaved(document));
+            assertEquals("the file must not change", onDisk, readString(template.toNioPath()));
+            assertSame(model, projectServer.getModel());
+            assertEquals("project-server --edited", view.getCommandLine());
+        } finally {
+            FileEditorManager.getInstance(getProject()).closeFile(template);
+            documents.reloadFromDisk(document);
+        }
+    }
+
+    public void testAWriteOverAFileChangedOnDiskWhichTheVfsHasNotSeenChangesNothing() throws Exception {
+        var servers = ProjectLanguageServers.getInstance(getProject());
+        var projectServer = registerProjectServer(UUID.randomUUID().toString());
+        assertWritten(projectServer, servers.write(projectServer, projectServer.getModel()));
+        var model = projectServer.getModel();
+        Path template = projectServer.getFolder().resolve(TEMPLATE_FILE_NAME);
+        // As a pull of the VCS outside of the IDE, which the VFS hasn't refreshed
+        var external = JsonParser.parseString(readString(template)).getAsJsonObject();
+        external.addProperty("changedOutsideOfTheIde", true);
+        Files.writeString(template, external.toString());
+        var failures = recordFailureNotifications(getProject(), getTestRootDisposable());
+
+        var result = servers.write(projectServer, model.toBuilder().command("project-server --changed").build());
+
+        assertEquals(WriteResult.FAILED, result);
+        assertEquals(List.of(changedSinceRead(projectServer.getFolder())), failures);
+        assertEquals("the file must keep what changed outside of the IDE", external.toString(), readString(template));
+        assertSame(model, projectServer.getModel());
+    }
+
+    public void testAWriteThroughTheDocumentOfAFileOfWindowsLineSeparatorsTakesTheRevisionOfTheDisk() throws Exception {
+        var servers = ProjectLanguageServers.getInstance(getProject());
+        var model = model(UUID.randomUUID().toString(), PATTERN);
+        // The folder as a teammate on Windows wrote it, before the language server is registered
+        Path folderPath = folder(getProject(), "project-server");
+        var written = LanguageServerFolderWriter.forProject(getProject())
+                .write(model, new LanguageServerFolderContent(Map.of()));
+        for (var file : written.files().entrySet()) {
+            Path path = folderPath.resolve(file.getKey());
+            Files.createDirectories(path.getParent());
+            Files.writeString(path, file.getValue().replace("\r\n", "\n").replace("\n", "\r\n"));
+        }
+        VirtualFile folder = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(folderPath);
+        assertNotNull(folder);
+        var projectServer = registerProjectServer(newProjectServer(getProject(), model, folderPath, newMockServer()));
+        VirtualFile template = folder.findChild(TEMPLATE_FILE_NAME);
+        assertNotNull(template);
+        FileEditorManager.getInstance(getProject()).openFile(template, true);
+        try {
+            assertNotNull(FileDocumentManager.getInstance().getDocument(template));
+
+            // Through the document, whose text has no line separators of Windows
+            assertWritten(projectServer, servers.write(projectServer,
+                    model.toBuilder().command("project-server --changed").build()));
+
+            assertTrue("the file keeps the line separators of Windows",
+                    readString(template.toNioPath()).contains("\r\n"));
         } finally {
             FileEditorManager.getInstance(getProject()).closeFile(template);
         }
+    }
+
+    public void testAWriteWhichClearsTheBaseTakesTheRevisionOfTheDisk() throws Exception {
+        var servers = ProjectLanguageServers.getInstance(getProject());
+        var projectServer = registerProjectServer(UUID.randomUUID().toString());
+        var source = new LanguageServerTemplate();
+        source.setId("template");
+        source.setName("Template");
+        assertWritten(projectServer, servers.write(projectServer,
+                projectServer.getModel().toBuilder().templateBase(LanguageServerTemplateBase.of(source)).build()));
+        assertTrue(Files.isDirectory(projectServer.getFolder().resolve(BASE_FOLDER)));
+
+        assertWritten(projectServer, servers.write(projectServer,
+                projectServer.getModel().toBuilder().templateBase(null).build()));
+
+        assertFalse(Files.exists(projectServer.getFolder().resolve(BASE_FOLDER)));
     }
 
     public void testAWriteWhichWouldDeleteAFileOfTheBaseWithUnsavedChangesChangesNothing() throws Exception {
@@ -793,7 +901,7 @@ public class ProjectLanguageServerFolderWriteTest extends ProjectLanguageServers
         var source = new LanguageServerTemplate();
         source.setId("template");
         source.setName("Template");
-        assertEquals(WriteResult.WRITTEN, servers.write(projectServer,
+        assertWritten(projectServer, servers.write(projectServer,
                 projectServer.getModel().toBuilder().templateBase(LanguageServerTemplateBase.of(source)).build()));
         var model = projectServer.getModel();
         VirtualFile baseTemplate = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(
@@ -830,7 +938,7 @@ public class ProjectLanguageServerFolderWriteTest extends ProjectLanguageServers
     public void testAWriteWhoseSaveIsVetoedChangesNothing() throws Exception {
         var servers = ProjectLanguageServers.getInstance(getProject());
         var projectServer = registerProjectServer(UUID.randomUUID().toString());
-        assertEquals(WriteResult.WRITTEN, servers.write(projectServer, projectServer.getModel()));
+        assertWritten(projectServer, servers.write(projectServer, projectServer.getModel()));
         VirtualFile folder = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(projectServer.getFolder());
         assertNotNull(folder);
         VirtualFile template = folder.findChild(TEMPLATE_FILE_NAME);
@@ -874,10 +982,90 @@ public class ProjectLanguageServerFolderWriteTest extends ProjectLanguageServers
         }
     }
 
+    public void testAWriteOnceTheVetoOfASaveIsLiftedWritesWithoutTheDocumentBeingSavedFirst() throws Exception {
+        var servers = ProjectLanguageServers.getInstance(getProject());
+        var projectServer = registerProjectServer(UUID.randomUUID().toString());
+        assertWritten(projectServer, servers.write(projectServer, projectServer.getModel()));
+        VirtualFile folder = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(projectServer.getFolder());
+        assertNotNull(folder);
+        VirtualFile template = folder.findChild(TEMPLATE_FILE_NAME);
+        assertNotNull(template);
+        FileEditorManager.getInstance(getProject()).openFile(template, true);
+        var documents = FileDocumentManager.getInstance();
+        var document = documents.getDocument(template);
+        assertNotNull(document);
+        var veto = Disposer.newDisposable("veto of " + TEMPLATE_FILE_NAME);
+        try {
+            var vetoer = new FileDocumentSynchronizationVetoer() {
+                @Override
+                public boolean maySaveDocument(@NotNull Document saved, boolean isSaveExplicit) {
+                    return saved != document;
+                }
+            };
+            FileDocumentSynchronizationVetoer.EP_NAME.getPoint().registerExtension(vetoer, veto);
+            var changed = projectServer.getModel().toBuilder().command("project-server --changed").build();
+            assertEquals(WriteResult.FAILED, servers.write(projectServer, changed));
+
+            // The document has the text of its file again, which the user didn't change: not unsaved changes, which
+            // the next write would refuse
+            assertFalse(documents.isDocumentUnsaved(document));
+            Disposer.dispose(veto);
+            assertWritten(projectServer, servers.write(projectServer, changed));
+            assertEquals("project-server --changed", projectServer.getCommandLine());
+        } finally {
+            Disposer.dispose(veto);
+            documents.saveDocument(document);
+            FileEditorManager.getInstance(getProject()).closeFile(template);
+        }
+    }
+
+    public void testAWriteThroughADocumentWhichItsSaveChangesFurtherTakesTheRevisionOfTheDisk() throws Exception {
+        var servers = ProjectLanguageServers.getInstance(getProject());
+        var model = model(UUID.randomUUID().toString(), PATTERN);
+        // template.json without a final newline, as a hand-written one, which the write keeps
+        Path folderPath = folder(getProject(), "project-server");
+        var written = LanguageServerFolderWriter.forProject(getProject())
+                .write(model, new LanguageServerFolderContent(Map.of()));
+        for (var file : written.files().entrySet()) {
+            Path path = folderPath.resolve(file.getKey());
+            Files.createDirectories(path.getParent());
+            Files.writeString(path, file.getValue().stripTrailing());
+        }
+        VirtualFile folder = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(folderPath);
+        assertNotNull(folder);
+        var projectServer = registerProjectServer(newProjectServer(getProject(), model, folderPath, newMockServer()));
+        VirtualFile template = folder.findChild(TEMPLATE_FILE_NAME);
+        assertNotNull(template);
+        FileEditorManager.getInstance(getProject()).openFile(template, true);
+        var documents = FileDocumentManager.getInstance();
+        Document document = documents.getDocument(template);
+        assertNotNull(document);
+        var changedOnSave = new AtomicBoolean();
+        // As the insert_final_newline of an .editorconfig, or the setting of the editor, which a save applies
+        ApplicationManager.getApplication().getMessageBus().connect(getTestRootDisposable())
+                .subscribe(FileDocumentManagerListener.TOPIC, new FileDocumentManagerListener() {
+                    @Override
+                    public void beforeDocumentSaving(@NotNull Document saved) {
+                        if (saved == document && !saved.getText().endsWith("\n")) {
+                            saved.insertString(saved.getTextLength(), "\n");
+                            changedOnSave.set(true);
+                        }
+                    }
+                });
+        try {
+            assertWritten(projectServer, servers.write(projectServer,
+                    model.toBuilder().command("project-server --changed").build()));
+
+            assertTrue("the save must have changed the text which the write saved", changedOnSave.get());
+        } finally {
+            FileEditorManager.getInstance(getProject()).closeFile(template);
+        }
+    }
+
     public void testAModelOfAnotherLanguageServerChangesNoFile() throws Exception {
         var servers = ProjectLanguageServers.getInstance(getProject());
         var projectServer = registerProjectServer(UUID.randomUUID().toString());
-        assertEquals(WriteResult.WRITTEN, servers.write(projectServer, projectServer.getModel()));
+        assertWritten(projectServer, servers.write(projectServer, projectServer.getModel()));
         Path template = projectServer.getFolder().resolve(TEMPLATE_FILE_NAME);
         String before = readString(template);
         var ofAnotherId = model(UUID.randomUUID().toString(), PATTERN).toBuilder()
@@ -939,7 +1127,7 @@ public class ProjectLanguageServerFolderWriteTest extends ProjectLanguageServers
         WriteAction.run(() -> templateFile.setWritable(false));
         try {
             new UICommandLineUpdater(projectServer, getProject()).setCommandLine("installed-server --stdio");
-            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+            dispatchTheEventsQueuedSoFar();
         } finally {
             WriteAction.run(() -> templateFile.setWritable(true));
         }
@@ -996,9 +1184,9 @@ public class ProjectLanguageServerFolderWriteTest extends ProjectLanguageServers
         // A command without the port, which runs over the standard input and output, twice, as when the installer runs
         // again
         updater.setCommandLine("installed-server --stdio");
-        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+        dispatchTheEventsQueuedSoFar();
         updater.setCommandLine("installed-server --stdio");
-        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+        dispatchTheEventsQueuedSoFar();
 
         assertEquals("the folder, whose transport all OSes share, must not change", before, readString(template));
         assertEquals(transport, projectServer.getModel().transport());
@@ -1008,13 +1196,15 @@ public class ProjectLanguageServerFolderWriteTest extends ProjectLanguageServers
         assertSame(UserDefinedTransport.STDIO, projectServer.getTransport());
         PlatformTestUtil.waitWithEventsDispatching("the user must be told", () -> !notifications.isEmpty(),
                 IN_MEMORY_TIMEOUT_SECONDS);
+        // Not a second time once the events queued since have run
+        dispatchTheEventsQueuedSoFar();
         assertEquals("the user must be told once", 1, notifications.size());
     }
 
     public void testTheCommandOfAnInstallerWhoseFolderTookAnotherTransportSinceStaysOnThisMachine() throws Exception {
         var servers = ProjectLanguageServers.getInstance(getProject());
         var projectServer = registerProjectServer(UUID.randomUUID().toString());
-        assertEquals(WriteResult.WRITTEN, servers.write(projectServer, projectServer.getModel()));
+        assertWritten(projectServer, servers.write(projectServer, projectServer.getModel()));
         Path template = projectServer.getFolder().resolve(TEMPLATE_FILE_NAME);
         String kept = LanguageServerBundle.message("language.server.project.installer.transport.kept",
                 projectServer.getDisplayName(), projectServer.getFolder().getFileName().toString());
@@ -1048,8 +1238,16 @@ public class ProjectLanguageServerFolderWriteTest extends ProjectLanguageServers
         var result = servers.update(projectServer, new UpdateServerDefinitionRequest(getProject(), projectServer,
                 "Project server", null, "project-server --port ${port}", null, Map.of(), true, mappings(PATTERN), "{}",
                 null, null, socket, Map.of()), true);
-        assertEquals(WriteResult.WRITTEN, result.write());
-        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+        assertWritten(projectServer, result.write());
+        // The language server kept the command and the transport which the installer set during the write: the update
+        // changed neither, which the listeners aren't told of
+        var event = result.event();
+        assertFalse("the command which the installer set during the write isn't a change of the update",
+                event != null && event.commandChanged);
+        // Once the queued write of the command has run, which tells the user that it keeps it on this machine
+        PlatformTestUtil.waitWithEventsDispatching("the user must be told", () -> !notifications.isEmpty(),
+                IN_MEMORY_TIMEOUT_SECONDS);
+        dispatchTheEventsQueuedSoFar();
 
         assertFalse("the folder must not take a command which needs another transport than its own",
                 readString(template).contains("installed-server"));
@@ -1058,8 +1256,6 @@ public class ProjectLanguageServerFolderWriteTest extends ProjectLanguageServers
         assertEquals("the language server must use the command of the installer on this machine",
                 "installed-server --stdio", projectServer.getCommandLine());
         assertSame(UserDefinedTransport.STDIO, projectServer.getTransport());
-        PlatformTestUtil.waitWithEventsDispatching("the user must be told", () -> !notifications.isEmpty(),
-                IN_MEMORY_TIMEOUT_SECONDS);
         assertEquals("the user must be told once", 1, notifications.size());
     }
 
@@ -1072,7 +1268,7 @@ public class ProjectLanguageServerFolderWriteTest extends ProjectLanguageServers
 
         // A command which takes the port, which keeps the socket
         new UICommandLineUpdater(projectServer, getProject()).setCommandLine("installed-server --port ${port}");
-        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+        dispatchTheEventsQueuedSoFar();
 
         String text = readString(template);
         var json = JsonParser.parseString(text).getAsJsonObject();
@@ -1090,7 +1286,7 @@ public class ProjectLanguageServerFolderWriteTest extends ProjectLanguageServers
     public void testAnApplyBeforeTheWriteOfTheCommandOfAnInstallerKeepsTheCommandOfTheApply() throws Exception {
         var servers = ProjectLanguageServers.getInstance(getProject());
         var projectServer = registerProjectServer(UUID.randomUUID().toString());
-        assertEquals(WriteResult.WRITTEN, servers.write(projectServer, projectServer.getModel()));
+        assertWritten(projectServer, servers.write(projectServer, projectServer.getModel()));
         var view = newView(projectServer);
 
         // The installer's command, whose write waits for the event dispatch thread, where the user applies another
@@ -1099,7 +1295,7 @@ public class ProjectLanguageServerFolderWriteTest extends ProjectLanguageServers
         assertEquals("installed-server", projectServer.getCommandLine());
         view.setCommandLine("project-server --applied");
         view.apply();
-        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+        dispatchTheEventsQueuedSoFar();
 
         assertEquals("the command of the apply must stay", "project-server --applied", projectServer.getCommandLine());
         assertEquals("project-server --applied", projectServer.getModel().command());
@@ -1112,7 +1308,7 @@ public class ProjectLanguageServerFolderWriteTest extends ProjectLanguageServers
     public void testAnUpdateWhichLeftTheCommandAsItWasKeepsTheCommandWhichAnInstallerSetSince() throws Exception {
         var servers = ProjectLanguageServers.getInstance(getProject());
         var projectServer = registerProjectServer(UUID.randomUUID().toString());
-        assertEquals(WriteResult.WRITTEN, servers.write(projectServer, projectServer.getModel()));
+        assertWritten(projectServer, servers.write(projectServer, projectServer.getModel()));
         // The page of a user who renames the language server takes its values under its lock, with its command
         var request = new UpdateServerDefinitionRequest(getProject(), projectServer, "Renamed", null, "project-server",
                 null, Map.of(), true, mappings(PATTERN), "{}", null, null, UserDefinedTransport.STDIO, Map.of());
@@ -1122,13 +1318,14 @@ public class ProjectLanguageServerFolderWriteTest extends ProjectLanguageServers
             inputValues = projectServer.getInputValues();
             keepsCommandLine = ProjectLanguageServers.keepsCommandLine(projectServer, request);
         }
+        var folderBaseline = projectServer.getRevision();
         // The installer sets its command once the page left the lock, before the update writes the folder
         new UICommandLineUpdater(projectServer, getProject()).setCommandLine("installed-server");
 
-        var result = servers.update(projectServer, request, inputValues, keepsCommandLine, false);
-        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+        var result = servers.updateFromPage(projectServer, request, inputValues, keepsCommandLine, folderBaseline);
+        dispatchTheEventsQueuedSoFar();
 
-        assertEquals(WriteResult.WRITTEN, result.write());
+        assertWritten(projectServer, result.write());
         assertEquals("Renamed", projectServer.getDisplayName());
         assertEquals("the command of the installer must stay", "installed-server", projectServer.getCommandLine());
         assertEquals("installed-server", projectServer.getModel().command());
@@ -1139,7 +1336,7 @@ public class ProjectLanguageServerFolderWriteTest extends ProjectLanguageServers
             throws Exception {
         var servers = ProjectLanguageServers.getInstance(getProject());
         var projectServer = registerProjectServer(UUID.randomUUID().toString());
-        assertEquals(WriteResult.WRITTEN, servers.write(projectServer, projectServer.getModel()));
+        assertWritten(projectServer, servers.write(projectServer, projectServer.getModel()));
         var installer = new UICommandLineUpdater(projectServer, getProject());
         String commandName = LanguageServerBundle.message("language.server.project.write.command",
                 projectServer.getDisplayName());
@@ -1157,7 +1354,7 @@ public class ProjectLanguageServerFolderWriteTest extends ProjectLanguageServers
                 });
 
         installer.setCommandLine("installed-server --first");
-        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+        dispatchTheEventsQueuedSoFar();
 
         assertEquals("the last command of the installer must stay", "installed-server --second",
                 projectServer.getCommandLine());
@@ -1171,7 +1368,7 @@ public class ProjectLanguageServerFolderWriteTest extends ProjectLanguageServers
         var projectServer = registerProjectServer(UUID.randomUUID().toString());
         var installer = new UICommandLineUpdater(projectServer, getProject());
         installer.setCommandLine("installed-server --first");
-        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+        dispatchTheEventsQueuedSoFar();
         assertEquals("installed-server --first", projectServer.getModel().command());
 
         // The write of the command of the installer, as the installer queues it. Its change runs once the write found
@@ -1181,7 +1378,7 @@ public class ProjectLanguageServerFolderWriteTest extends ProjectLanguageServers
             installer.setCommandLine("installed-server --second");
             return model.toBuilder().command("installed-server --first").build();
         }, new CommandLineAndTransport("installed-server --first", UserDefinedTransport.STDIO));
-        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+        dispatchTheEventsQueuedSoFar();
 
         assertEquals("the last command of the installer must stay", "installed-server --second",
                 projectServer.getCommandLine());
@@ -1190,10 +1387,47 @@ public class ProjectLanguageServerFolderWriteTest extends ProjectLanguageServers
                 .contains("installed-server --second"));
     }
 
+    public void testAnInstallerWhichSetsACommandOfAnotherTransportAsTheWriteOfItsCommandRunsKeepsItOnThisMachine()
+            throws Exception {
+        String serverId = UUID.randomUUID().toString();
+        Path template = writeSocketServerFolder(serverId);
+        VirtualFile folder = findFolder(template);
+        var projectServer = registerProjectServer(newProjectServer(getProject(),
+                new LanguageServerFolderReader().read(folder), template.getParent(), newMockServer()));
+        var transport = projectServer.getTransport();
+        var before = LanguageServerFolderContent.read(folder);
+        var installer = new UICommandLineUpdater(projectServer, getProject());
+        String commandName = LanguageServerBundle.message("language.server.project.write.command",
+                projectServer.getDisplayName());
+        // As while a dialog asks to check out a file of the folder, which lets the installer, which runs again, set a
+        // command without the port, over the standard input and output, which the folder, over a socket, can't take
+        ApplicationManager.getApplication().getMessageBus().connect(getTestRootDisposable())
+                .subscribe(CommandListener.TOPIC, new CommandListener() {
+                    @Override
+                    public void commandStarted(@NotNull CommandEvent event) {
+                        if (commandName.equals(event.getCommandName())
+                                && "installed-server --port ${port}".equals(projectServer.getCommandLine())) {
+                            installer.setCommandLine("installed-server --stdio");
+                        }
+                    }
+                });
+
+        installer.setCommandLine("installed-server --port ${port}");
+        dispatchTheEventsQueuedSoFar();
+
+        assertEquals("the folder must not take a command which the language server no longer uses", before,
+                LanguageServerFolderContent.read(folder));
+        assertEquals("server --port ${port}", projectServer.getModel().command());
+        assertEquals(transport, projectServer.getModel().transport());
+        assertEquals("the language server must use the last command of the installer on this machine",
+                "installed-server --stdio", projectServer.getCommandLine());
+        assertSame(UserDefinedTransport.STDIO, projectServer.getTransport());
+    }
+
     public void testAFileSavedDuringTheWriteOfItsFolderKeepsItsChange() throws Exception {
         var servers = ProjectLanguageServers.getInstance(getProject());
         var projectServer = registerProjectServer(UUID.randomUUID().toString());
-        assertEquals(WriteResult.WRITTEN, servers.write(projectServer, projectServer.getModel()));
+        assertWritten(projectServer, servers.write(projectServer, projectServer.getModel()));
         VirtualFile template = findFolder(projectServer.getFolder().resolve(TEMPLATE_FILE_NAME))
                 .findChild(TEMPLATE_FILE_NAME);
         assertNotNull(template);
@@ -1217,12 +1451,15 @@ public class ProjectLanguageServerFolderWriteTest extends ProjectLanguageServers
                     }
                 });
 
+        var failures = recordFailureNotifications(getProject(), getTestRootDisposable());
+
         var result = servers.write(projectServer,
                 projectServer.getModel().toBuilder().command("project-server --changed").build());
 
         assertTrue("the change saved during the write must stay",
                 readString(template.toNioPath()).contains("savedDuringTheWrite"));
         assertEquals(WriteResult.FAILED, result);
+        assertEquals(List.of(changedSinceRead(projectServer.getFolder())), failures);
         assertEquals("project-server", projectServer.getModel().command());
         assertEquals("project-server", projectServer.getCommandLine());
     }
@@ -1268,29 +1505,46 @@ public class ProjectLanguageServerFolderWriteTest extends ProjectLanguageServers
         projectServers.remove(projectServer);
     }
 
-    public void testAFailedApplyOfALanguageServerReplacedDuringItsWriteLeavesTheNewOneSwitchedOn() throws Exception {
+    public void testAnApplyOfALanguageServerReplacedDuringItsWriteLeavesTheFolderOfTheOneWhichReplacedIt()
+            throws Exception {
         var servers = ProjectLanguageServers.getInstance(getProject());
         String serverId = UUID.randomUUID().toString();
-        var source = new LanguageServerTemplate();
-        source.setId("template");
-        source.setName("Template");
-        // A file where the directory of the base would go, which the check of the folder doesn't look into: the write
-        // fails once its command started
-        Path folderPath = folder(getProject(), "replaced");
-        Files.createDirectories(folderPath);
-        Files.writeString(folderPath.resolve(BASE_FOLDER), "not a directory");
-        var projectServer = registerProjectServer(newProjectServer(getProject(),
-                model(serverId, PATTERN).toBuilder().templateBase(LanguageServerTemplateBase.of(source)).build(),
-                folderPath, newMockServer()));
-        var replacement = newProjectServer(getProject(), model(serverId, PATTERN), folder(getProject(), "replacement"),
+        var projectServer = registerProjectServer(serverId);
+        assertWritten(projectServer, servers.write(projectServer, projectServer.getModel()));
+        VirtualFile folder = findFolder(projectServer.getFolder().resolve(TEMPLATE_FILE_NAME));
+        var before = LanguageServerFolderContent.read(folder);
+        // Of the same folder, as when the folder is read again
+        var replacement = newProjectServer(getProject(), projectServer.getModel(), projectServer.getFolder(),
                 newMockServer());
         replaceDuringItsWrite(projectServer, replacement);
+        var view = newView(projectServer);
+        view.setCommandLine("project-server --edited");
+
+        assertThrows(ConfigurationException.class, LanguageServerBundle.message(
+                "language.server.project.write.unregistered.apply", projectServer.getDisplayName()), view::apply);
+
+        assertSame(replacement, servers.getServerDefinition(serverId));
+        assertEquals("the folder of the language server which replaced it must not change", before,
+                LanguageServerFolderContent.read(folder));
+        assertEquals("project-server", replacement.getModel().command());
+        projectServers.remove(projectServer);
+    }
+
+    public void testAFailedApplyOfALanguageServerReplacedDuringItsWriteLeavesTheNewOneSwitchedOn() {
+        var servers = ProjectLanguageServers.getInstance(getProject());
+        String serverId = UUID.randomUUID().toString();
+        var projectServer = registerProjectServer(serverId);
+        assertWritten(projectServer, servers.write(projectServer, projectServer.getModel()));
+        var replacement = newProjectServer(getProject(), model(serverId, PATTERN), folder(getProject(), "replacement"),
+                newMockServer());
+        replaceWhileItsCheckoutFails(projectServer, replacement);
         var view = newView(projectServer);
         view.setCommandLine("project-server --edited");
         view.setEnabledInThisProject(false);
 
         assertThrows(ConfigurationException.class, LanguageServerBundle.message(
-                "language.server.project.write.failed.apply", folderPath, projectServer.getDisplayName()), view::apply);
+                "language.server.project.write.failed.apply", projectServer.getFolder(),
+                projectServer.getDisplayName(), "Not checked out"), view::apply);
 
         assertSame(replacement, servers.getServerDefinition(serverId));
         assertNull("the page must not switch off the language server which replaced its own",
@@ -1333,6 +1587,41 @@ public class ProjectLanguageServerFolderWriteTest extends ProjectLanguageServers
         assertEquals(expected, UserDefinedLanguageServerStore.of(projectServer).localValues().getInputValues(serverId));
     }
 
+    public void testAnInputWhichAnInstallerSetsDuringAnUpdateIsntAChangeOfTheUpdate() throws Exception {
+        String serverId = UUID.randomUUID().toString();
+        var projectServer = registerProjectServer(newProjectServer(getProject(), model(serverId, PATTERN).toBuilder()
+                .inputs(List.of(new UserDefinedInput("tool", "Tool", false, false)))
+                .build(), folder(getProject(), "inputs-event"), newMockServer()));
+        var installer = new UICommandLineUpdater(projectServer, getProject());
+        installer.setInput("tool", "/stored/tool");
+        String commandName = LanguageServerBundle.message("language.server.project.write.command",
+                projectServer.getDisplayName());
+        // The installer sets the tool while a dialog asks to check out a file of the folder, during an update which
+        // leaves it as it was
+        ApplicationManager.getApplication().getMessageBus().connect(getTestRootDisposable())
+                .subscribe(CommandListener.TOPIC, new CommandListener() {
+                    @Override
+                    public void commandStarted(@NotNull CommandEvent event) {
+                        if (commandName.equals(event.getCommandName())) {
+                            installer.setInput("tool", "/installed/tool");
+                        }
+                    }
+                });
+
+        var result = ProjectLanguageServers.getInstance(getProject()).update(projectServer,
+                new UpdateServerDefinitionRequest(getProject(), projectServer, "Renamed", null,
+                        projectServer.getCommandLine(), null, Map.of(), true, mappings(PATTERN), "{}", null, null,
+                        projectServer.getTransport(), Map.of("tool", "/stored/tool")), true);
+
+        assertWritten(projectServer, result.write());
+        assertEquals(Map.of("tool", "/installed/tool"), projectServer.getInputValues());
+        var event = result.event();
+        assertNotNull(event);
+        assertTrue(event.nameChanged);
+        assertFalse("the value which the installer set during the write isn't a change of the update",
+                event.commandChanged);
+    }
+
     public void testAnInputWhichAnInstallerSetsDuringAFailedApplyKeepsTheValueOfTheInstallerOnTheNextApply()
             throws Exception {
         String serverId = UUID.randomUUID().toString();
@@ -1372,8 +1661,9 @@ public class ProjectLanguageServerFolderWriteTest extends ProjectLanguageServers
                     }
                 });
 
+        // Not a file which can't be written, but a write which fails: the dialog says its cause
         assertThrows(ConfigurationException.class, LanguageServerBundle.message(
-                "language.server.project.write.failed.apply", folderPath, projectServer.getDisplayName()), view::apply);
+                "language.server.project.write.error.apply", folderPath, ""), view::apply);
 
         assertEquals("the page must take the value of the installer for the input which it didn't edit",
                 Map.of("tool", "/installed/tool", "extra", "page-extra"), view.getInputValues());
@@ -1409,6 +1699,42 @@ public class ProjectLanguageServerFolderWriteTest extends ProjectLanguageServers
                         }
                     }
                 });
+    }
+
+    /**
+     * Replaces the given language server with the other given one while a dialog asks to check out a file of its
+     * folder, whose check out then fails, as when the user cancels it: the write fails, rather than finding the language
+     * server replaced as its command runs.
+     */
+    private void replaceWhileItsCheckoutFails(@NotNull ProjectUserDefinedLanguageServerDefinition projectServer,
+                                              @NotNull ProjectUserDefinedLanguageServerDefinition replacement) {
+        ServiceContainerUtil.replaceService(getProject(), ReadonlyStatusHandler.class, new ReadonlyStatusHandler() {
+            @Override
+            public @NotNull OperationStatus ensureFilesWritable(@NotNull Collection<? extends VirtualFile> files) {
+                var servers = ProjectLanguageServers.getInstance(getProject());
+                if (servers.getServerDefinition(projectServer.getId()) == projectServer) {
+                    servers.unregister(projectServer);
+                    registerProjectServer(replacement);
+                }
+                VirtualFile[] notCheckedOut = files.toArray(VirtualFile.EMPTY_ARRAY);
+                return new OperationStatus() {
+                    @Override
+                    public VirtualFile @NotNull [] getReadonlyFiles() {
+                        return notCheckedOut;
+                    }
+
+                    @Override
+                    public boolean hasReadonlyFiles() {
+                        return true;
+                    }
+
+                    @Override
+                    public @NotNull String getReadonlyFilesMessage() {
+                        return "Not checked out";
+                    }
+                };
+            }
+        }, getTestRootDisposable());
     }
 
     /**

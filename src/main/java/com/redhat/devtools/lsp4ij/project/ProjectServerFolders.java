@@ -1,0 +1,548 @@
+/*******************************************************************************
+ * Copyright (c) 2026 Red Hat Inc. and others.
+ *
+ * This program and the accompanying materials are made available under the
+ * terms of the Eclipse Public License v. 2.0 which is available at
+ * http://www.eclipse.org/legal/epl-2.0, or the Apache License, Version 2.0
+ * which is available at https://www.apache.org/licenses/LICENSE-2.0.
+ *
+ * SPDX-License-Identifier: EPL-2.0 OR Apache-2.0
+ *
+ * Contributors:
+ *     Red Hat Inc. - initial API and implementation
+ *******************************************************************************/
+package com.redhat.devtools.lsp4ij.project;
+
+import com.intellij.notification.Notification;
+import com.intellij.notification.NotificationType;
+import com.intellij.notification.Notifications;
+import com.intellij.openapi.command.WriteCommandAction;
+import com.intellij.openapi.editor.ReadOnlyModificationException;
+import com.intellij.openapi.fileEditor.FileDocumentManager;
+import com.intellij.openapi.project.Project;
+import com.intellij.openapi.util.ThrowableComputable;
+import com.intellij.openapi.util.text.StringUtil;
+import com.intellij.openapi.vfs.LocalFileSystem;
+import com.intellij.openapi.vfs.ReadonlyStatusHandler;
+import com.intellij.openapi.vfs.VirtualFile;
+import com.redhat.devtools.lsp4ij.LSPNotificationConstants;
+import com.redhat.devtools.lsp4ij.LanguageServerBundle;
+import org.jetbrains.annotations.ApiStatus;
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
+import org.slf4j.Logger;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
+
+/**
+ * Writes the folder of a language server or of a debug adapter which a project shares in {@code .lsp4ij/} (#2588), as
+ * {@link ProjectLanguageServers} and {@link ProjectDebugAdapters} do it.
+ */
+@ApiStatus.Internal
+final class ProjectServerFolders {
+
+    private ProjectServerFolders() {
+    }
+
+    /**
+     * Makes the given folder have the given files, in one command, which the undo of the IDE and its local history
+     * keep, through their document when an editor has one. A file which the VCS locks is checked out first; nothing
+     * changes, the documents included, if it can't be, or if a file or a directory which would change is read-only. A
+     * write which fails part way, as on a full disk, puts back what it changed before, the documents included, and
+     * deletes the folder if it created it, and the directories above it which it created, unless another file is in
+     * them by then. Nothing is written either if the folder no longer has the revision which the write was made
+     * against, in the VFS and on disk, where a change made outside of the IDE may not have reached the VFS yet: a file
+     * of the format which changed, or which was added or deleted, also one which the write leaves as it is, or the
+     * folder, which was created or deleted since; the failure has the revision which the write found instead. Nor if a
+     * file which would change, or be deleted, has a document with changes which the user typed and didn't save, which
+     * the write would otherwise lose or save; also once the write began, as by a listener of a change which the write
+     * made before, which changed the file, or typed in its document: what the write changed is put back, and that
+     * change stays. Nor if the folder was moved, as by a listener, or a file which would change, or be deleted, was
+     * moved out of it, also with a copy put in its place, which the write would otherwise not go to. Nor if the write
+     * is no longer current by the time its command runs, as when its server was replaced while a dialog asked to check
+     * out a file: it then writes nothing, without failing. Nor if the project was closed then.
+     *
+     * @param project     the project of the folder.
+     * @param folderPath  the folder, which may not exist yet.
+     * @param folder      the folder, or null if it doesn't exist.
+     * @param baseline    the revision of the folder which {@code content} was made against: the one which the model
+     *                    of the server was made from, or the one which the page of its settings writes against.
+     * @param format      which files of the folder LSP4IJ reads and writes.
+     * @param content     the files of the folder.
+     * @param current     tells whether the write is still the one to make, in its command, before anything changes.
+     * @param readInIde   reads the files of the folder again through the VFS, which exists, as the format has them.
+     * @param commandName the name of the command, as the undo of the IDE shows it.
+     * @param requestor   the requestor of the VFS events, which tells the writes of LSP4IJ from those of others.
+     * @return true if the folder was written, false if nothing was, as the write was no longer current.
+     * @throws IOException if nothing could be written, as a {@link FolderWriteException} for a cause which the user is
+     *                     told in its own words ({@link FolderWriteFailure}); the files which a write that failed part
+     *                     way couldn't put back are suppressed {@link LanguageServerFolderContent.NotPutBackException}s.
+     */
+    static boolean write(@NotNull Project project,
+                         @NotNull Path folderPath,
+                         @Nullable VirtualFile folder,
+                         @NotNull FolderRevision baseline,
+                         @NotNull FolderRevision.Format format,
+                         @NotNull LanguageServerFolderContent content,
+                         @NotNull BooleanSupplier current,
+                         @NotNull ThrowableComputable<Map<String, String>, IOException> readInIde,
+                         @NotNull String commandName,
+                         @NotNull Object requestor) throws IOException {
+        if (folder == null && baseline.exists()) {
+            // Deleted since the revision was read, unless the VFS hasn't seen it yet, which then has none of its files
+            throw changedDuringTheWrite(folderPath, format, baseline, Map.of());
+        }
+        // The files which would change, and those which would be deleted, by their paths in the folder
+        Map<String, VirtualFile> changed = new LinkedHashMap<>();
+        Map<String, VirtualFile> deleted = new LinkedHashMap<>();
+        if (folder != null) {
+            content.files().forEach((path, text) -> {
+                // By its exact name, as the write finds it, not a file of the name in another case, which the VFS gives
+                // where the file system ignores the case
+                VirtualFile file = LanguageServerFolderContent.find(folder, path);
+                // Against the file, as the write of the folder compares: a document which has the new text, unsaved, is
+                // saved, rather than its file written beside it
+                if (file != null && !text.equals(baseline.files().get(path))) {
+                    changed.put(path, file);
+                }
+            });
+            for (String path : content.deletions()) {
+                VirtualFile file = content.files().containsKey(path)
+                        ? null
+                        : LanguageServerFolderContent.find(folder, path);
+                if (file != null) {
+                    deleted.put(path, file);
+                }
+            }
+        }
+        Map<String, VirtualFile> touched = new LinkedHashMap<>(changed);
+        touched.putAll(deleted);
+        List<VirtualFile> touchedFiles = List.copyOf(touched.values());
+        // Before a file is checked out
+        checkNoUnsavedChanges(touchedFiles);
+        // A file which the VCS locks, as with Perforce, is checked out, or the user is told why it can't be
+        var status = ReadonlyStatusHandler.getInstance(project).ensureFilesWritable(touchedFiles);
+        if (status.hasReadonlyFiles()) {
+            throw FolderWriteException.of(FolderWriteFailure.Kind.READ_ONLY, status.getReadonlyFilesMessage());
+        }
+        // The dialog which asks to check out a file lets other events run, which may have changed the folder: as a pull
+        // which added a file of the format whose name differs from that of a new file of the write only by case, which
+        // is a change of the folder, rather than a file which the check would ask the user to rename
+        if (folder != null) {
+            checkUnchanged(folderPath, folder, format, baseline, touched, readInIde);
+        }
+        // Then each change of the folder is checked, before a document changes: a new file needs a directory which can
+        // be written, or created, and so does a deletion, which the VCS doesn't check out
+        var folderWrite = folder != null ? content.check(folder) : null;
+        if (folder == null) {
+            checkCanCreate(folderPath);
+        }
+        // The dialog which asks to check out a file lets other events run, which may have closed the project: the
+        // command wouldn't run, and the platform would report it as an error
+        if (project.isDisposed()) {
+            throw FolderWriteException.projectClosed(project);
+        }
+        Boolean written = WriteCommandAction.writeCommandAction(project)
+                .withName(commandName)
+                .compute(() -> {
+                    // A dialog which asks to check out a file lets other events run, and so do the listeners of the
+                    // command: the server may have been replaced by then, whose folder this write isn't, or an
+                    // installer may have set another command than the one which the write has
+                    if (!current.getAsBoolean()) {
+                        return false;
+                    }
+                    // The folder may no longer have the revision which the write was made against, as the listeners of
+                    // the command run before it: a change saved since would be lost, so nothing is written, and the
+                    // write fails. So does a change on disk which the VFS hasn't seen, as one made outside of the IDE,
+                    // whose file the VFS would give as it had it, a file of the format which was added, which the write
+                    // wouldn't see, and a folder which was missing, and which exists now
+                    if (folder != null) {
+                        checkUnchanged(folderPath, folder, format, baseline, touched, readInIde);
+                    } else if (LocalFileSystem.getInstance().refreshAndFindFileByNioFile(folderPath) != null) {
+                        throw changedDuringTheWrite(folderPath, format, baseline, null);
+                    }
+                    // Nor has the user typed in an editor since, while a dialog asked to check out a file
+                    checkNoUnsavedChanges(touchedFiles);
+                    // If a write fails, what changed before it is undone, the last change first, as the write of the
+                    // folder undoes its own: nothing changes, the documents included
+                    List<LanguageServerFolderContent.Undo> undos = new ArrayList<>();
+                    // The content of the files which their documents saved, as the saves left it
+                    Map<String, byte[]> savedThroughDocuments = new HashMap<>();
+                    try {
+                        var documents = FileDocumentManager.getInstance();
+                        for (var change : changed.entrySet()) {
+                            // An open file takes the text through its document, which would otherwise differ from it
+                            String path = change.getKey();
+                            VirtualFile file = change.getValue();
+                            var document = documents.getCachedDocument(file);
+                            if (document != null) {
+                                // As the write found it, in its file and in its document: a listener of a change which
+                                // the write made before may have changed either since, which the write would lose
+                                if (!Objects.equals(baseline.files().get(path),
+                                        LanguageServerFolderContent.text(file.contentsToByteArray()))) {
+                                    throw new LanguageServerFolderContent.ChangedDuringTheWriteException(path, folder);
+                                }
+                                if (documents.isDocumentUnsaved(document)) {
+                                    throw FolderWriteException.unsaved(file.getPresentableUrl());
+                                }
+                                byte[] previousContent = file.contentsToByteArray();
+                                String previousText = document.getText();
+                                String text = StringUtil.convertLineSeparators(content.files().get(path));
+                                // The text and the content which this write gave the document and its file, once its
+                                // save, if any, changed them further, as by removing trailing spaces
+                                var ours = new AtomicReference<>(new Written(text, previousContent));
+                                undos.add(new LanguageServerFolderContent.Undo(file.getPresentableUrl(), () -> {
+                                    // Not a change which a listener made since, as while another document was saved,
+                                    // which stays: the write can't put back its own then
+                                    if (!ours.get().text().contentEquals(document.getImmutableCharSequence())
+                                            || !Arrays.equals(ours.get().content(), file.contentsToByteArray())) {
+                                        throw new IOException("Changed since the write changed it");
+                                    }
+                                    // The document, which is saved, takes the content of the file back, and then the
+                                    // text which it had. A file which still has its content, as when a plugin vetoed
+                                    // the save of its document, isn't written: a write under an unsaved document is a
+                                    // conflict, which keeps the document from being saved and asks the user whether
+                                    // to reload it
+                                    if (!Arrays.equals(previousContent, file.contentsToByteArray())) {
+                                        file.setBinaryContent(previousContent, -1, -1, requestor);
+                                    }
+                                    if (!previousText.contentEquals(document.getImmutableCharSequence())) {
+                                        document.setText(previousText);
+                                    }
+                                    // Which was saved, as its file has its text: not a change of the user's, which the
+                                    // next write would refuse, as when a plugin vetoed the save of the new text
+                                    if (documents.isDocumentUnsaved(document)) {
+                                        documents.reloadFromDisk(document);
+                                    }
+                                }));
+                                document.setText(text);
+                                documents.saveDocument(document);
+                                if (documents.isDocumentUnsaved(document)) {
+                                    // A plugin can keep a document from being saved (FileDocumentSynchronizationVetoer),
+                                    // and the write of the folder would then write the file beside it
+                                    throw new IOException("Couldn't save " + file.getPresentableUrl());
+                                }
+                                byte[] saved = file.contentsToByteArray();
+                                ours.set(new Written(document.getText(), saved));
+                                savedThroughDocuments.put(path, saved);
+                            }
+                        }
+                        if (folderWrite != null) {
+                            // A save may have changed the files of the documents further, as by removing trailing
+                            // spaces: they take the content of the write, if they still have the one of their save
+                            folderWrite.apply(requestor, savedThroughDocuments);
+                        } else {
+                            content.writeTo(createFolder(folderPath, format, baseline, requestor, undos), requestor);
+                        }
+                    } catch (IOException | RuntimeException e) {
+                        // A runtime failure, as of a document which a plugin made read-only, leaves the folder half
+                        // written just as well
+                        LanguageServerFolderContent.undo(undos, e);
+                        if (e instanceof LanguageServerFolderContent.ChangedDuringTheWriteException) {
+                            // With the revision which the folder has once the write is undone, which keeps the change
+                            var changedDuring = changedDuringTheWrite(folderPath, format, baseline, null);
+                            // The files which the undo couldn't put back, which the failure tells, as it reads them
+                            // from its own suppressed errors
+                            for (Throwable notPutBack : e.getSuppressed()) {
+                                if (notPutBack instanceof LanguageServerFolderContent.NotPutBackException) {
+                                    changedDuring.addSuppressed(notPutBack);
+                                }
+                            }
+                            changedDuring.addSuppressed(e);
+                            throw changedDuring;
+                        }
+                        throw e;
+                    }
+                    return true;
+                });
+        if (written == null) {
+            // The command didn't run, which it doesn't once the project is closed
+            throw FolderWriteException.projectClosed(project);
+        }
+        return written;
+    }
+
+    /**
+     * Checks that the given folder still has the given revision, which the write was made against, in the VFS and on
+     * disk, and that it is still the folder of its path, with the files which the write changes or deletes, by their
+     * paths: a folder which a listener renamed, and whose copy it put in its place, isn't the one which the write
+     * would go to, nor is a file which it moved out of the folder one of the folder.
+     *
+     * @param touched the files which the write changes or deletes, by their paths in the folder, as the write found
+     *                them.
+     * @throws FolderWriteException if the folder changed, or can't be read again.
+     */
+    private static void checkUnchanged(@NotNull Path folderPath,
+                                       @NotNull VirtualFile folder,
+                                       @NotNull FolderRevision.Format format,
+                                       @NotNull FolderRevision baseline,
+                                       @NotNull Map<String, VirtualFile> touched,
+                                       @NotNull ThrowableComputable<Map<String, String>, IOException> readInIde)
+            throws IOException {
+        // A file which would change, or be deleted, and which was replaced since, as by a listener, is another one: its
+        // document isn't the one which was checked for unsaved changes
+        boolean replaced = !folder.isValid()
+                || !folder.equals(LocalFileSystem.getInstance().findFileByNioFile(folderPath))
+                || touched.entrySet().stream().anyMatch(file -> !file.getValue().isValid()
+                || !file.getValue().equals(LanguageServerFolderContent.find(folder, file.getKey())));
+        Map<String, String> inIde = replaced ? null : readInIde.compute();
+        if (inIde == null || !inIde.equals(baseline.files())
+                || !baseline.equals(FolderRevision.readFromDisk(folderPath, format))) {
+            throw changedDuringTheWrite(folderPath, format, baseline, inIde);
+        }
+    }
+
+    /**
+     * Returns why the write of the given folder failed, which the given error, which isn't a cancellation, tells, once
+     * it is logged: unsaved changes, which the user saves or discards, without a stack trace; a document which a plugin
+     * made read-only, as a file which can't be written, as a warning; any other runtime error as an error, as it is a
+     * bug. The write put back what it changed, but the files which its suppressed errors name.
+     *
+     * @param error  the error of the write.
+     * @param logger the logger of the caller.
+     * @param server the server of the folder, as the log names it.
+     * @param folder the folder.
+     * @return why the folder wasn't written, which the user is told.
+     */
+    static @NotNull FolderWriteFailure failureOf(@NotNull Exception error,
+                                                 @NotNull Logger logger,
+                                                 @NotNull String server,
+                                                 @NotNull Path folder) {
+        var failure = FolderWriteFailure.of(error);
+        if (failure.kind() == FolderWriteFailure.Kind.UNSAVED) {
+            // As common as a file which the user is editing
+            logger.info("The folder '{}' of {} isn't written: {}", folder, server, error.getMessage());
+        } else if (error instanceof RuntimeException && !(error instanceof ReadOnlyModificationException)) {
+            logger.error("Couldn't write the folder '{}' of {}", folder, server, error);
+        } else {
+            logger.warn("Couldn't write the folder '{}' of {}", folder, server, error);
+        }
+        return failure;
+    }
+
+    /**
+     * Tells the user that the given folder couldn't be written, and why, with what to do, for a write which no dialog
+     * tells of, as one in the background. The command of an installer which isn't written is used on this machine
+     * still, and written the next time the installer runs, which the user is told. Unsaved changes, which are the
+     * user's own to save or discard, are a warning; anything else is an error.
+     *
+     * @param project     the project of the folder.
+     * @param title       the name of the server of the folder.
+     * @param folder      the folder.
+     * @param failure     why it couldn't be written.
+     * @param ofInstaller true for the write of the command which an installer set.
+     */
+    static void notifyWriteFailed(@NotNull Project project,
+                                  @NotNull String title,
+                                  @NotNull Path folder,
+                                  @NotNull FolderWriteFailure failure,
+                                  boolean ofInstaller) {
+        String name = StringUtil.escapeXmlEntities(title);
+        String folderText = StringUtil.escapeXmlEntities(folder.toString());
+        String detail = StringUtil.escapeXmlEntities(failure.detail());
+        String message;
+        if (ofInstaller) {
+            message = switch (failure.kind()) {
+                case READ_ONLY -> LanguageServerBundle.message("language.server.project.installer.write.readOnly",
+                        name, folderText, detail);
+                case CHANGED -> LanguageServerBundle.message("language.server.project.installer.write.changed",
+                        name, folderText);
+                case DELETED -> LanguageServerBundle.message("language.server.project.installer.write.deleted",
+                        name, folderText);
+                case REFRESHING -> LanguageServerBundle.message(
+                        "language.server.project.installer.write.refreshing", name, folderText, detail);
+                case UNSAVED -> LanguageServerBundle.message("language.server.project.installer.write.unsaved",
+                        name, folderText, detail);
+                case OTHER -> LanguageServerBundle.message("language.server.project.installer.write.failed",
+                        name, folderText, detail);
+            };
+        } else {
+            message = switch (failure.kind()) {
+                case READ_ONLY -> LanguageServerBundle.message("language.server.project.write.failed.readOnly",
+                        folderText, detail);
+                case CHANGED -> LanguageServerBundle.message("language.server.project.write.failed.changed",
+                        folderText);
+                case DELETED -> LanguageServerBundle.message("language.server.project.write.failed.deleted",
+                        folderText);
+                case REFRESHING -> LanguageServerBundle.message("language.server.project.write.failed.refreshing",
+                        folderText, detail);
+                case UNSAVED -> LanguageServerBundle.message("language.server.project.write.failed.unsaved",
+                        folderText, detail);
+                case OTHER -> LanguageServerBundle.message("language.server.project.write.failed", folderText,
+                        detail);
+            };
+        }
+        message = FolderWriteFailure.asSentence(message);
+        if (!failure.notPutBack().isEmpty()) {
+            message += " " + LanguageServerBundle.message("language.server.project.write.notPutBack",
+                    StringUtil.escapeXmlEntities(String.join(", ", failure.notPutBack())), folderText);
+        }
+        if (ofInstaller) {
+            message += " " + LanguageServerBundle.message("language.server.project.installer.write.next", name);
+        }
+        var type = failure.kind() == FolderWriteFailure.Kind.UNSAVED
+                ? NotificationType.WARNING
+                : NotificationType.ERROR;
+        Notifications.Bus.notify(new Notification(LSPNotificationConstants.LSP4IJ_GENERAL_NOTIFICATIONS_ID, title,
+                message, type), project);
+    }
+
+    /**
+     * Returns the failure of a write whose folder no longer has the given revision, which the write was made against,
+     * with the revision which it has on disk instead: one which is no longer on disk was deleted. A folder which can't
+     * be read again fails the write with the cause, rather than as changed, which an Apply again wouldn't mend; and so
+     * does one which has the revision on disk, which the VFS hasn't read yet, unless it, or a file which the write
+     * changes or deletes, was replaced by one of the same files, which an Apply again writes. The VFS reads the folder
+     * again in any case, so that the next write reads it as the disk has it, rather than as the VFS had it.
+     *
+     * @param inIde the files of the folder as the VFS has them, which the failure names if the VFS hasn't read those of
+     *              the disk yet, or null if the folder, or a file which the write changes or deletes, was replaced, or
+     *              changed during the write.
+     */
+    private static @NotNull FolderWriteException changedDuringTheWrite(@NotNull Path folderPath,
+                                                                       @NotNull FolderRevision.Format format,
+                                                                       @NotNull FolderRevision baseline,
+                                                                       @Nullable Map<String, String> inIde) {
+        refreshThen(folderPath, null);
+        FolderRevision found;
+        try {
+            found = FolderRevision.readFromDisk(folderPath, format);
+        } catch (IOException e) {
+            return FolderWriteException.unreadable(folderPath, e);
+        }
+        if (!found.equals(baseline) || inIde == null) {
+            return FolderWriteException.changed(folderPath, found);
+        }
+        // The files which the VFS has otherwise
+        Set<String> paths = new TreeSet<>(baseline.files().keySet());
+        paths.addAll(inIde.keySet());
+        paths.removeIf(path -> Objects.equals(baseline.files().get(path), inIde.get(path)));
+        return FolderWriteException.refreshing(folderPath,
+                paths.isEmpty() ? String.valueOf(folderPath.getFileName()) : String.join(", ", paths));
+    }
+
+    /**
+     * Asks the VFS to read the given folder again, asynchronously, as inside the command of a write, and then runs the
+     * given task.
+     *
+     * @param folderPath the folder.
+     * @param then       what runs once the VFS read the folder again, or null.
+     */
+    static void refreshThen(@NotNull Path folderPath, @Nullable Runnable then) {
+        VirtualFile folder = LocalFileSystem.getInstance().findFileByNioFile(folderPath);
+        if (folder != null && folder.isValid()) {
+            folder.refresh(true, true, then);
+        } else {
+            LocalFileSystem.getInstance().refreshNioFiles(List.of(folderPath), true, true, then);
+        }
+    }
+
+    /**
+     * Checks that none of the given files has a document with changes which the user typed and didn't save: a write
+     * which changed the file would lose them, or save them with its own, and so would one which deleted it.
+     *
+     * @throws FolderWriteException for the first file which has unsaved changes.
+     */
+    private static void checkNoUnsavedChanges(@NotNull List<VirtualFile> files) throws FolderWriteException {
+        var documents = FileDocumentManager.getInstance();
+        for (VirtualFile file : files) {
+            var document = documents.getCachedDocument(file);
+            if (document != null && documents.isDocumentUnsaved(document)) {
+                throw FolderWriteException.unsaved(file.getPresentableUrl());
+            }
+        }
+    }
+
+    /**
+     * Checks that the given folder, which doesn't exist, can be created: the deepest directory above it which exists
+     * must be writable.
+     */
+    private static void checkCanCreate(@NotNull Path folderPath) throws IOException {
+        Path existingPath = folderPath.getParent();
+        VirtualFile existing = null;
+        while (existingPath != null && (existing = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(existingPath)) == null) {
+            existingPath = existingPath.getParent();
+        }
+        if (existing == null || !existing.isWritable()) {
+            throw FolderWriteException.of(FolderWriteFailure.Kind.READ_ONLY, "Can't create " + folderPath);
+        }
+    }
+
+    /**
+     * Creates the given folder, and the directories above it which don't exist, with the given requestor of the events,
+     * as for the files of the folder.
+     *
+     * @param folderPath the path of the folder.
+     * @param format     which files of the folder LSP4IJ reads and writes.
+     * @param baseline   the revision which the write was made against, of a missing folder.
+     * @param requestor  the requestor of the VFS events.
+     * @param undos      what undoes each change of the write, which the deletion of each directory created is added
+     *                   to.
+     * @return the folder.
+     * @throws IOException as a {@link FolderWriteException} of {@link FolderWriteFailure.Kind#CHANGED} if the folder
+     *                     exists, which another process created since the write found it missing.
+     */
+    private static @NotNull VirtualFile createFolder(@NotNull Path folderPath,
+                                                     @NotNull FolderRevision.Format format,
+                                                     @NotNull FolderRevision baseline,
+                                                     @NotNull Object requestor,
+                                                     @NotNull List<LanguageServerFolderContent.Undo> undos) throws IOException {
+        Path existingPath = folderPath;
+        VirtualFile existing = null;
+        List<String> names = new ArrayList<>();
+        while (existingPath != null && (existing = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(existingPath)) == null) {
+            Path name = existingPath.getFileName();
+            if (name != null) {
+                names.add(0, name.toString());
+            }
+            existingPath = existingPath.getParent();
+        }
+        if (existing == null) {
+            throw new IOException("Can't create " + folderPath);
+        }
+        if (names.isEmpty()) {
+            // Created since the write found it missing: its files aren't the ones which the write was made from
+            throw changedDuringTheWrite(folderPath, format, baseline, null);
+        }
+        VirtualFile folder = existing;
+        for (int i = 0; i < names.size(); i++) {
+            boolean last = i == names.size() - 1;
+            if (last && Files.exists(folderPath, LinkOption.NOFOLLOW_LINKS)) {
+                // Created on disk as the directories above it were, as by a listener of their creation, where the VFS
+                // hasn't seen it yet: the VFS would take it as the new folder, and the write would go over its files
+                throw changedDuringTheWrite(folderPath, format, baseline, null);
+            }
+            folder = folder.createChildDirectory(requestor, names.get(i));
+            // Once the files which the write created in it are deleted, and only if it is empty then: the folder which
+            // got a file of another process or of a listener meanwhile keeps it, and isn't put back; a directory above
+            // it which got another folder, or has the folder, keeps it without a word, as other folders share it
+            undos.add(last
+                    ? LanguageServerFolderContent.Undo.deletionOfDirectory(folder)
+                    : LanguageServerFolderContent.Undo.deletionIfEmptyOf(folder));
+        }
+        return folder;
+    }
+
+    /**
+     * The text and the content which a write gave a document and its file.
+     *
+     * @param text    the text of the document.
+     * @param content the content of the file.
+     */
+    private record Written(@NotNull String text, byte @NotNull [] content) {
+    }
+}
