@@ -131,8 +131,8 @@ public class NewDebugAdapterServerDialog extends DialogWrapper {
         // Update server Url
         debugAdapterServerPanel.setServerUrl(template.getUrl());
 
-        // Update command, with the transport which it and the ready pattern of the template give: the template has
-        // none of its own (#2563)
+        // Update command, with the transport which it and the ready pattern of the template give, as for a template
+        // without "socket", which no bundled template has: the dialog doesn't take the socket of a template yet (#2563)
         String command = getCommandLine(template);
         this.debugAdapterServerPanel.setTransport(UserDefinedDebugAdapterServerDefinition.inferTransport(command,
                 template.getConnectTimeout(), template.getDebugServerReadyPattern()));

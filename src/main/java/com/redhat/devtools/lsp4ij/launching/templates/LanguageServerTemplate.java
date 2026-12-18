@@ -45,10 +45,6 @@ public class LanguageServerTemplate extends ServerTemplate {
     public static final String PROMOTABLE_JSON_PROPERTY = "promotable";
     public static final String PROGRAM_ARGS_JSON_PROPERTY = "programArgs";
     public static final String EXPAND_CONFIGURATION_JSON_PROPERTY = "expandConfiguration";
-    public static final String SOCKET_JSON_PROPERTY = "socket";
-    public static final String SOCKET_MODE_JSON_PROPERTY = "mode";
-    public static final String SOCKET_HOST_JSON_PROPERTY = "host";
-    public static final String SOCKET_PORT_JSON_PROPERTY = "port";
     public static final String TRANSPORTS_JSON_PROPERTY = "transports";
     public static final String TRANSPORT_MODE_JSON_PROPERTY = "mode";
     public static final String TRANSPORT_ARGUMENT_JSON_PROPERTY = "argument";
@@ -72,7 +68,6 @@ public class LanguageServerTemplate extends ServerTemplate {
     private boolean promotable = true;
     private @NotNull UserDefinedTransport transport = UserDefinedTransport.STDIO;
     private @NotNull List<TransportSupport> supportedTransports = List.of();
-    private @NotNull List<String> problems = List.of();
     private @NotNull List<UserDefinedInput> inputs = List.of();
     private Boolean promotableWithTheInstalledPlugins;
 
@@ -102,20 +97,6 @@ public class LanguageServerTemplate extends ServerTemplate {
 
     public void setSupportedTransports(@NotNull List<TransportSupport> supportedTransports) {
         this.supportedTransports = List.copyOf(supportedTransports);
-    }
-
-    /**
-     * Returns what LSP4IJ couldn't use in the template, such as a socket mode it doesn't know, each as a message which
-     * says what it does instead.
-     *
-     * @return the problems of the template as escaped HTML fragments for validation, empty if it has none.
-     */
-    public @NotNull List<String> getProblems() {
-        return problems;
-    }
-
-    public void setProblems(@NotNull List<String> problems) {
-        this.problems = List.copyOf(problems);
     }
 
     /**

@@ -12,7 +12,9 @@ package com.redhat.devtools.lsp4ij.dap.descriptors.templates;
 
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.dap.LaunchConfiguration;
+import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
 import com.redhat.devtools.lsp4ij.templates.ServerTemplate;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
 
@@ -54,6 +56,9 @@ public class DAPTemplate extends ServerTemplate {
     private String attachAddress;
     private String attachPort;
     private boolean attachStartServer;
+
+    // How LSP4IJ talks to the debug adapter, if the template says it with "socket" (#2588)
+    private @Nullable UserDefinedTransport transport;
 
     public void setConnectTimeout(int connectTimeout) {
         this.connectTimeout = connectTimeout;
@@ -107,6 +112,22 @@ public class DAPTemplate extends ServerTemplate {
 
     public void setAttachStartServer(boolean attachStartServer) {
         this.attachStartServer = attachStartServer;
+    }
+
+    /**
+     * Returns how LSP4IJ talks to the debug adapter, as the {@code "socket"} of the template says it, which a debug
+     * adapter writes as a language server does (#2588): over the standard input and output of its process, or over a
+     * socket which the debug adapter listens on, on a port which is Auto without one.
+     *
+     * @return how LSP4IJ talks to the debug adapter, or null if the template has no {@code "socket"}: its command and
+     * its ready pattern then give the transport, as for every template before.
+     */
+    public @Nullable UserDefinedTransport getTransport() {
+        return transport;
+    }
+
+    public void setTransport(@Nullable UserDefinedTransport transport) {
+        this.transport = transport;
     }
 
 }

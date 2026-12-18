@@ -100,8 +100,16 @@ public final class LanguageServerFolderReader {
      * @return the id.
      */
     public static @NotNull String folderId(@NotNull String folderName) {
+        return folderId("lsp", folderName);
+    }
+
+    /**
+     * Returns the id of a server of the given kind, {@code lsp} or {@code dap}, whose folder has the given name and no
+     * id, as {@link #folderId(String)}: the kind makes those of a language server and of a debug adapter differ.
+     */
+    static @NotNull String folderId(@NotNull String kind, @NotNull String folderName) {
         String name = Normalizer.normalize(folderName, Normalizer.Form.NFC);
-        return UUID.nameUUIDFromBytes(("lsp4ij:lsp/" + name).getBytes(StandardCharsets.UTF_8)).toString();
+        return UUID.nameUUIDFromBytes(("lsp4ij:" + kind + "/" + name).getBytes(StandardCharsets.UTF_8)).toString();
     }
 
     /**
@@ -133,7 +141,7 @@ public final class LanguageServerFolderReader {
         JsonElement parsed = JsonFileTexts.parse(content.get(TEMPLATE_FILE_NAME));
         JsonObject json = parsed != null && parsed.isJsonObject() ? parsed.getAsJsonObject() : new JsonObject();
         // Before the template is parsed: a later format may fail to parse, and the user should be told to update
-        checkMinLsp4ijVersion(json, content.get(INSTALLER_FILE_NAME), folder.getName());
+        checkMinLsp4ijVersion(json, content.get(INSTALLER_FILE_NAME), "language server", folder.getName());
 
         var manager = LanguageServerTemplateManager.getInstance();
         LanguageServerTemplate template = manager.createLsTemplate(folder.getName(), content.filesOf(""));
@@ -142,15 +150,7 @@ public final class LanguageServerFolderReader {
             LOGGER.warn("{} of {}: {}", TEMPLATE_FILE_NAME, folder.getPath(), String.join(" ", template.getProblems()));
         }
 
-        String id = template.getId();
-        String templateId = JSONUtils.getString(json, TEMPLATE_ID_JSON_PROPERTY);
-        if (!isServerId(id)) {
-            // A folder unzipped from an export has no id, and one copied from a bundled template the id of the template
-            if (templateId == null && StringUtils.isNotBlank(id)) {
-                templateId = id;
-            }
-            id = folderId(folder.getName());
-        }
+        var identity = Identity.of(template.getId(), json, folderId(folder.getName()));
         Map<Boolean, List<ServerMappingSettings>> resolvable = template.getAllMappings().stream()
                 .collect(Collectors.partitioningBy(LanguageServerFolderReader::isResolvable));
         Map<String, String> baseFiles = content.filesOf(LanguageServerFolderContent.BASE_FOLDER);
@@ -159,7 +159,7 @@ public final class LanguageServerFolderReader {
                 : null;
         // The url of the file only, without the link of a template without one
         String url = JSONUtils.getString(json, URL_JSON_PROPERTY);
-        return new ProjectLanguageServerModel(id, template.getName(), templateId, url, command(json),
+        return new ProjectLanguageServerModel(identity.id(), template.getName(), identity.templateId(), url, command(json),
                 template.getWorkingDir(), template.getTransport(), template.getSupportedTransports(), template.getInputs(),
                 resolvable.get(true), resolvable.get(false), template.isExpandConfiguration(), template.getConfiguration(),
                 template.getConfigurationSchema(), template.getInitializationOptions(), template.getExperimental(),
@@ -169,15 +169,41 @@ public final class LanguageServerFolderReader {
     }
 
     /**
+     * The id of a server in a folder, and the id of its template.
+     *
+     * @param id         the id of the server, a UUID.
+     * @param templateId the id of its template, or null.
+     */
+    record Identity(@NotNull String id, @Nullable String templateId) {
+
+        /**
+         * Returns the identity of the server of a {@code template.json} whose {@code id} the template reads as the given
+         * one: the id if it is a UUID, and otherwise the given id of the folder, with the id of the template as the id of
+         * its template, unless the file has {@code templateId}.
+         */
+        static @NotNull Identity of(@Nullable String id, @NotNull JsonObject template, @NotNull String folderId) {
+            String templateId = JSONUtils.getString(template, TEMPLATE_ID_JSON_PROPERTY);
+            if (isServerId(id)) {
+                return new Identity(id, templateId);
+            }
+            // A folder unzipped from an export has no id, and one copied from a bundled template the id of the template
+            return new Identity(folderId, templateId == null && StringUtils.isNotBlank(id) ? id : templateId);
+        }
+    }
+
+    /**
      * Refuses the folder if its {@code template.json} or its {@code installer.json} says that it needs a later LSP4IJ
      * with {@code minLsp4ijVersion} (#2090).
+     *
+     * @param server what the folder is of, as {@code language server}, for the message.
      */
-    private static void checkMinLsp4ijVersion(@NotNull JsonObject template,
-                                              @Nullable String installer,
-                                              @NotNull String folderName) throws NewerLsp4ijNeededException {
-        String refusal = MinLsp4ijVersion.check(MinLsp4ijVersion.read(template), "The language server of " + folderName);
+    static void checkMinLsp4ijVersion(@NotNull JsonObject template,
+                                      @Nullable String installer,
+                                      @NotNull String server,
+                                      @NotNull String folderName) throws NewerLsp4ijNeededException {
+        String refusal = MinLsp4ijVersion.check(MinLsp4ijVersion.read(template), "The " + server + " of " + folderName);
         if (refusal == null) {
-            refusal = MinLsp4ijVersion.check(MinLsp4ijVersion.read(installer), "The installer of the language server of " + folderName);
+            refusal = MinLsp4ijVersion.check(MinLsp4ijVersion.read(installer), "The installer of the " + server + " of " + folderName);
         }
         if (refusal != null) {
             throw new NewerLsp4ijNeededException(refusal);
@@ -212,7 +238,7 @@ public final class LanguageServerFolderReader {
      * Returns true if this IDE has the language or the file type of the given mapping. Patterns of file names always
      * apply.
      */
-    private static boolean isResolvable(@NotNull ServerMappingSettings mapping) {
+    static boolean isResolvable(@NotNull ServerMappingSettings mapping) {
         if (!StringUtils.isEmpty(mapping.getLanguage())) {
             return Language.findLanguageByID(mapping.getLanguage()) != null;
         }
@@ -223,8 +249,8 @@ public final class LanguageServerFolderReader {
     }
 
     /**
-     * The folder of a language server needs a later LSP4IJ, which would misread it: its {@code template.json} or its
-     * {@code installer.json} says so with {@code minLsp4ijVersion} (#2090).
+     * The folder of a language server, or of a debug adapter, needs a later LSP4IJ, which would misread it: its
+     * {@code template.json} or its {@code installer.json} says so with {@code minLsp4ijVersion} (#2090).
      */
     public static final class NewerLsp4ijNeededException extends IOException {
         public NewerLsp4ijNeededException(@NotNull String message) {
