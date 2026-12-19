@@ -26,6 +26,7 @@ import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAd
 import com.redhat.devtools.lsp4ij.project.FolderWriteFailure;
 import com.redhat.devtools.lsp4ij.project.ProjectDebugAdapterModel;
 import com.redhat.devtools.lsp4ij.project.ProjectDebugAdapters;
+import com.redhat.devtools.lsp4ij.project.ProjectServerPathCodec;
 import com.redhat.devtools.lsp4ij.project.ProjectServersLoader;
 import com.redhat.devtools.lsp4ij.project.ProjectUserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.project.StoredInRow;
@@ -307,12 +308,15 @@ final class DebugAdapterStoreActions {
 
     /**
      * Creates the debug adapter of the project which copies the given debug adapter of the IDE, or tells the user why
-     * it couldn't be created.
+     * it couldn't be created. Its folder has the path macros which the storage of the IDE expanded as it loaded the
+     * debug adapter, as the {@code $USER_HOME$} of the installer of a template, as the template and its base have them
+     * (#2588).
      */
     private static @Nullable ProjectUserDefinedDebugAdapterServerDefinition createInProject(
             @NotNull Project project,
             @NotNull UserDefinedDebugAdapterServerDefinition ideAdapter) {
-        var result = ProjectDebugAdapters.getInstance(project).create(ProjectDebugAdapterModel.of(ideAdapter));
+        var result = ProjectDebugAdapters.getInstance(project).create(
+                ProjectDebugAdapterModel.of(ideAdapter).withPathMacros(ProjectServerPathCodec.of(project)));
         if (result.failure() != null) {
             showFailure(project, LanguageServerBundle.message("language.server.action.copy.to.project.failed",
                     ideAdapter.getDisplayName(), result.failure().reason(StoredInRow.folderText(project,
