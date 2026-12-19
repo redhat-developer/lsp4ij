@@ -13,6 +13,7 @@
  *******************************************************************************/
 package com.redhat.devtools.lsp4ij.project;
 
+import com.google.gson.JsonElement;
 import com.intellij.notification.Notification;
 import com.intellij.notification.NotificationType;
 import com.intellij.notification.Notifications;
@@ -25,15 +26,20 @@ import com.intellij.openapi.util.io.FileUtil;
 import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.ReadonlyStatusHandler;
+import com.intellij.openapi.vfs.VfsUtilCore;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.redhat.devtools.lsp4ij.LSPNotificationConstants;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
+import com.redhat.devtools.lsp4ij.templates.JsonFileTexts;
+import com.redhat.devtools.lsp4ij.templates.ServerFolderNames;
+import com.redhat.devtools.lsp4ij.templates.ServerTemplate;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -41,6 +47,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -382,6 +389,213 @@ final class ProjectServerFolders {
     }
 
     /**
+     * Returns the keys of the names of the folders in the given folder, as the disk has them
+     * ({@link ServerFolderNames#folderNameKey}), which a new folder doesn't take: none if it doesn't exist.
+     *
+     * @param folders the folder of the servers of a kind, as {@code .lsp4ij/lsp}.
+     * @return the keys of the names of its folders.
+     * @throws IOException if it can't be listed.
+     */
+    static @NotNull Set<String> usedFolderNames(@NotNull Path folders) throws IOException {
+        if (!Files.isDirectory(folders)) {
+            return Set.of();
+        }
+        Set<String> used = new HashSet<>();
+        try (var children = Files.list(folders)) {
+            children.forEach(child -> used.add(ServerFolderNames.folderNameKey(child.getFileName().toString())));
+        } catch (UncheckedIOException e) {
+            throw e.getCause();
+        }
+        return used;
+    }
+
+    /**
+     * Returns the folder which a new server of the given name gets in the given folder: one of the name, without the
+     * characters which a file system refuses, which none of the given folders has, or with a suffix such as
+     * {@code " (2)"}.
+     *
+     * @param folders the folder of the servers of a kind, as {@code .lsp4ij/lsp}.
+     * @param used    the keys of the names of its folders ({@link #usedFolderNames}), which this doesn't change.
+     * @param name    the name of the server.
+     * @return the new folder.
+     */
+    static @NotNull Path newFolder(@NotNull Path folders, @NotNull Set<String> used, @Nullable String name) {
+        return folders.resolve(ServerFolderNames.allocateUniqueFolderName(name, new HashSet<>(used)));
+    }
+
+    /**
+     * Returns the folder which a new server of the given name gets in the given folder, as it is on disk now
+     * ({@link #newFolder(Path, Set, String)}).
+     *
+     * @throws IOException if the folder can't be listed.
+     */
+    static @NotNull Path newFolder(@NotNull Path folders, @Nullable String name) throws IOException {
+        return newFolder(folders, usedFolderNames(folders), name);
+    }
+
+    /**
+     * Deletes the given folder of a server, with its files, in one command, through the VFS, so that the local history
+     * of the IDE keeps them, as the user removes a server from the settings. A file of the folder which the VCS locks
+     * is checked out first; nothing is deleted if it can't be, nor if a file of the folder has a document with changes
+     * which the user typed and didn't save, which the deletion would lose, nor if the folder got a file which wasn't
+     * checked so, as by an event while a dialog asked to check out a file: it changed. Nor if the folder was moved
+     * since, as renamed by a listener, which keeps the folder of the VFS, while another one, or none, takes its path:
+     * it changed too, and the folder which moved isn't the one to delete. A folder which is gone already is deleted.
+     * The events of the VFS which the deletion sends are those of LSP4IJ, which {@link ProjectServersWatcher} doesn't
+     * load again ({@link #isWriting}).
+     *
+     * @param project     the project of the folder.
+     * @param folderPath  the folder.
+     * @param commandName the name of the command, as the local history of the IDE shows it.
+     * @param requestor   the requestor of the VFS events, which tells the writes of LSP4IJ from those of others.
+     * @throws IOException if the folder couldn't be deleted, as a {@link FolderWriteException} for a cause which the
+     *                     user is told in its own words ({@link FolderWriteFailure}), with the files which a deletion
+     *                     that stopped part of the way deleted already, as those which a failed write couldn't put back
+     *                     ({@link FolderWriteFailure#notPutBack()}).
+     */
+    static void delete(@NotNull Project project,
+                       @NotNull Path folderPath,
+                       @NotNull String commandName,
+                       @NotNull Object requestor) throws IOException {
+        // Without a revision, no file is read: any format does
+        delete(project, folderPath, null, FolderRevision.Format.LANGUAGE_SERVER, () -> true, commandName, requestor);
+    }
+
+    /**
+     * Deletes the given folder of a server, as {@link #delete(Project, Path, String, Object)} does, only if it still
+     * has the given revision, in the VFS and on disk, as Move to IDE, which gives the IDE the values of the model
+     * which was made from that revision: nothing is deleted if the folder no longer has it, as once a pull changed it,
+     * which loads once the modal Settings dialog closes, and the deletion fails as
+     * {@link FolderWriteFailure.Kind#CHANGED}, or {@link FolderWriteFailure.Kind#DELETED} for a folder which is gone,
+     * rather than delete a change which the model doesn't have.
+     *
+     * @param revision the revision which the folder must have, or null to delete it as it is.
+     * @param format   which files of the folder LSP4IJ reads, those which the revision has.
+     * @param owned    true while the server which the folder is deleted for is still the one of its id, asked again in
+     *                 the command: one which a listener, or a dialog which asked to check out a file, unregistered and
+     *                 replaced with another one of the same folder meanwhile no longer owns it, and the folder of the
+     *                 other one isn't deleted, which fails as {@link FolderWriteFailure.Kind#CHANGED}.
+     * @throws IOException as {@link #delete(Project, Path, String, Object)} does, and if the folder no longer has the
+     *                     revision.
+     */
+    static void delete(@NotNull Project project,
+                       @NotNull Path folderPath,
+                       @Nullable FolderRevision revision,
+                       @NotNull FolderRevision.Format format,
+                       @NotNull BooleanSupplier owned,
+                       @NotNull String commandName,
+                       @NotNull Object requestor) throws IOException {
+        VirtualFile folder = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(folderPath);
+        if (folder == null) {
+            if (revision != null && revision.exists()) {
+                // Deleted since the revision was read, unless the VFS hasn't seen it yet, which then has none of its
+                // files
+                throw changedDuringTheWrite(folderPath, format, revision, Map.of());
+            }
+            return;
+        }
+        List<VirtualFile> files = filesOf(folder);
+        // First, as the change which the user made, which the revision doesn't have either
+        checkNoUnsavedChanges(files);
+        if (revision != null) {
+            // Before a file is checked out
+            checkUnchanged(folderPath, folder, format, revision, Map.of(), () -> readInIde(folder, format));
+        }
+        var status = ReadonlyStatusHandler.getInstance(project).ensureFilesWritable(files);
+        if (status.hasReadonlyFiles()) {
+            throw FolderWriteException.of(FolderWriteFailure.Kind.READ_ONLY, status.getReadonlyFilesMessage());
+        }
+        // The dialog which asks to check out a file lets other events run, which may have closed the project
+        if (project.isDisposed()) {
+            throw FolderWriteException.projectClosed(project);
+        }
+        WriteCommandAction.writeCommandAction(project)
+                .withName(commandName)
+                .run(() -> {
+                    if (!owned.getAsBoolean()) {
+                        // Unregistered meanwhile, as by a listener of the command, or while a dialog asked to check
+                        // out a file, and maybe replaced with another server of the folder, which keeps it
+                        throw FolderWriteException.of(FolderWriteFailure.Kind.CHANGED,
+                                "The server of the folder " + folderPath + " changed before its deletion");
+                    }
+                    if (folder.isValid()) {
+                        // Nor has the user typed in an editor since, while a dialog asked to check out a file
+                        checkNoUnsavedChanges(filesOf(folder));
+                    }
+                    if (revision != null) {
+                        // As the listeners of the command, or a dialog which asked to check out a file, may have
+                        // changed it, moved it, or deleted it
+                        checkUnchanged(folderPath, folder, format, revision, Map.of(),
+                                () -> readInIde(folder, format));
+                    } else if (!folder.isValid()) {
+                        if (Files.exists(folderPath, LinkOption.NOFOLLOW_LINKS)) {
+                            // Deleted, and another folder put at its path, which isn't the one to delete
+                            throw FolderWriteException.of(FolderWriteFailure.Kind.CHANGED,
+                                    "The folder " + folderPath + " was replaced before its deletion");
+                        }
+                        // Gone, as the user wanted it
+                        return;
+                    } else if (!folder.equals(LocalFileSystem.getInstance().findFileByNioFile(folderPath))) {
+                        // Moved, as renamed by a listener, which the folder of the VFS follows: the folder which moved
+                        // isn't the one to delete, and the path has another one, or none
+                        throw FolderWriteException.of(FolderWriteFailure.Kind.CHANGED,
+                                "The folder " + folderPath + " was moved before its deletion");
+                    }
+                    // Nor has the folder a file which wasn't checked, as one which another event added meanwhile
+                    var current = filesOf(folder);
+                    if (!files.containsAll(current)) {
+                        throw FolderWriteException.of(FolderWriteFailure.Kind.CHANGED,
+                                "The folder " + folderPath + " has files which it didn't have before its deletion");
+                    }
+                    Writing outer = writing;
+                    // The deletion of the folder sends one event, of the folder
+                    writing = new Writing(requestor, List.of()).with(folderPath, List.of(""));
+                    try {
+                        folder.delete(requestor);
+                    } catch (IOException e) {
+                        // A deletion which stops at a file which can't be deleted, as one which another process holds
+                        // open on Windows, has deleted others before it, which the user is told of, as they aren't put
+                        // back
+                        for (var file : current) {
+                            if (!Files.exists(file.toNioPath(), LinkOption.NOFOLLOW_LINKS)) {
+                                e.addSuppressed(new LanguageServerFolderContent.NotPutBackException(
+                                        file.getPresentableUrl(), e));
+                            }
+                        }
+                        throw e;
+                    } finally {
+                        writing = outer;
+                    }
+                });
+    }
+
+    /**
+     * Returns the files of the given folder which LSP4IJ reads, by their paths in the folder, as the VFS has them, as
+     * a revision of the given format has them.
+     */
+    private static @NotNull Map<String, String> readInIde(@NotNull VirtualFile folder,
+                                                          @NotNull FolderRevision.Format format) throws IOException {
+        return switch (format) {
+            case LANGUAGE_SERVER -> LanguageServerFolderContent.read(folder).files();
+            case DEBUG_ADAPTER -> DebugAdapterFolderContent.read(folder).files();
+        };
+    }
+
+    /**
+     * Returns the files of the given folder, in its folders too, as the VFS has them.
+     */
+    private static @NotNull List<VirtualFile> filesOf(@NotNull VirtualFile folder) {
+        List<VirtualFile> files = new ArrayList<>();
+        VfsUtilCore.iterateChildrenRecursively(folder, null, file -> {
+            if (!file.isDirectory()) {
+                files.add(file);
+            }
+            return true;
+        });
+        return files;
+    }
+
+    /**
      * Checks that the given folder still has the given revision, which the write was made against, in the VFS and on
      * disk, and that it is still the folder of its path, with the files which the write changes or deletes, by their
      * paths: a folder which a listener renamed, and whose copy it put in its place, isn't the one which the write
@@ -440,6 +654,89 @@ final class ProjectServerFolders {
     }
 
     /**
+     * Returns why the removal of the given folder of the server of the given id failed, which the given error of its
+     * deletion against a revision tells, as {@link #failureOf} does, or null if nothing is left to delete: the folder
+     * is gone already, as a pull deleted it while the modal Settings dialog held its load, which unregisters the server
+     * once the dialog closes, and the removal completes now. Unless another folder of the servers of its kind has the
+     * id of the server, as the one which the pull renamed the folder to, which the server takes once the pull loads:
+     * the removal fails then as {@link FolderWriteFailure.Kind#RENAMED}, with that folder, rather than leave the
+     * server to come back from it.
+     *
+     * @param error    the error of the deletion, which isn't a cancellation.
+     * @param logger   the logger of the caller.
+     * @param server   the server of the folder, as the log names it.
+     * @param folder   the folder.
+     * @param serverId the id of the server.
+     * @param format   the kind of the server, as its revision has it.
+     * @return why the folder wasn't removed, or null if it is gone.
+     */
+    static @Nullable FolderWriteFailure failureOfRemoval(@NotNull Project project,
+                                                         @NotNull Exception error,
+                                                         @NotNull Logger logger,
+                                                         @NotNull String server,
+                                                         @NotNull Path folder,
+                                                         @NotNull String serverId,
+                                                         @NotNull FolderRevision.Format format) {
+        var failure = FolderWriteFailure.of(error);
+        if (failure.kind() != FolderWriteFailure.Kind.DELETED || !failure.notPutBack().isEmpty()) {
+            return failureOf(error, logger, server, folder);
+        }
+        Path renamed;
+        try {
+            renamed = folderOfTheId(folder, serverId, format);
+        } catch (IOException | UncheckedIOException e) {
+            // Without the others, a folder which a pull renamed would be taken for one which it deleted
+            return failureOf(e instanceof UncheckedIOException unchecked ? unchecked.getCause() : e, logger, server,
+                    folder);
+        }
+        if (renamed == null) {
+            logger.info("The folder '{}' of {} is gone already: it is removed", folder, server);
+            return null;
+        }
+        logger.info("The folder '{}' of {} was renamed to '{}': it isn't removed", folder, server, renamed);
+        return new FolderWriteFailure(FolderWriteFailure.Kind.RENAMED, StoredInRow.folderText(project, renamed),
+                List.of());
+    }
+
+    /**
+     * Returns the folder of the servers of the kind of the given folder, on disk, other than the given one, whose
+     * {@code template.json} gives a server the given id, as a load reads it: its {@code id}, or the id which the name
+     * of a folder without one gives. Null if none has.
+     *
+     * @throws IOException if the folders can't be listed, or a {@code template.json} can't be read.
+     */
+    private static @Nullable Path folderOfTheId(@NotNull Path folder,
+                                                @NotNull String serverId,
+                                                @NotNull FolderRevision.Format format) throws IOException {
+        Path folders = folder.getParent();
+        if (folders == null || !Files.isDirectory(folders)) {
+            return null;
+        }
+        String kind = format == FolderRevision.Format.LANGUAGE_SERVER
+                ? ProjectServersLoader.LANGUAGE_SERVERS_FOLDER
+                : ProjectServersLoader.DEBUG_ADAPTERS_FOLDER;
+        try (var children = Files.list(folders)) {
+            for (var child : children.toList()) {
+                Path template = child.resolve(ServerTemplate.TEMPLATE_FILE_NAME);
+                if (child.equals(folder) || !Files.isRegularFile(template)) {
+                    continue;
+                }
+                JsonElement json = JsonFileTexts.parse(Files.readString(template));
+                String id = json != null && json.isJsonObject()
+                        ? LanguageServerFolderReader.string(json.getAsJsonObject().get(ServerTemplate.ID_JSON_PROPERTY))
+                        : null;
+                String idOfTheFolder = LanguageServerFolderReader.isServerId(id)
+                        ? id
+                        : LanguageServerFolderReader.folderId(kind, String.valueOf(child.getFileName()));
+                if (serverId.equals(idOfTheFolder)) {
+                    return child;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
      * Tells the user that the given folder couldn't be written, and why, with what to do, for a write which no dialog
      * tells of, as one in the background. The command of an installer which isn't written is used on this machine
      * still, and written the next time the installer runs, which the user is told. Unsaved changes, which are the
@@ -464,8 +761,9 @@ final class ProjectServerFolders {
             message = switch (failure.kind()) {
                 case READ_ONLY -> LanguageServerBundle.message("language.server.project.installer.write.readOnly",
                         name, folderText, detail);
-                case CHANGED -> LanguageServerBundle.message("language.server.project.installer.write.changed",
-                        name, folderText);
+                // A rename, which only a removal tells apart (Move to IDE), changed the folder for a write
+                case CHANGED, RENAMED -> LanguageServerBundle.message(
+                        "language.server.project.installer.write.changed", name, folderText);
                 case DELETED -> LanguageServerBundle.message("language.server.project.installer.write.deleted",
                         name, folderText);
                 case REFRESHING -> LanguageServerBundle.message(
@@ -479,7 +777,7 @@ final class ProjectServerFolders {
             message = switch (failure.kind()) {
                 case READ_ONLY -> LanguageServerBundle.message("language.server.project.write.failed.readOnly",
                         folderText, detail);
-                case CHANGED -> LanguageServerBundle.message("language.server.project.write.failed.changed",
+                case CHANGED, RENAMED -> LanguageServerBundle.message("language.server.project.write.failed.changed",
                         folderText);
                 case DELETED -> LanguageServerBundle.message("language.server.project.write.failed.deleted",
                         folderText);

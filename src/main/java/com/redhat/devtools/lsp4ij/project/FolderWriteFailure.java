@@ -14,6 +14,7 @@
 package com.redhat.devtools.lsp4ij.project;
 
 import com.intellij.openapi.diagnostic.ControlFlowException;
+import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -30,8 +31,9 @@ import java.util.concurrent.CancellationException;
  * notification otherwise.
  *
  * @param kind       what kept the folder from being written.
- * @param detail     the file which has unsaved changes for {@link Kind#UNSAVED}, as its path shows, and otherwise the
- *                   cause, as the user reads it.
+ * @param detail     the file which has unsaved changes for {@link Kind#UNSAVED}, as its path shows, the folder which
+ *                   has the id of the server now for {@link Kind#RENAMED}, and otherwise the cause, as the user reads
+ *                   it.
  * @param notPutBack the files and the directories which the write changed before it failed, and couldn't put back as
  *                   they were, as their paths show: the user checks them.
  * @param found      for {@link Kind#CHANGED} and {@link Kind#DELETED}, the revision of the folder which the write found
@@ -76,6 +78,12 @@ public record FolderWriteFailure(@NotNull Kind kind,
          * it again.
          */
         DELETED,
+        /**
+         * The folder is gone from its path, as a git pull renamed it, and another folder of the servers of its kind has
+         * the id of its server now, which the server takes once the change loads: the detail names that folder, as the
+         * user reads it, as {@code .lsp4ij/lsp/bar}.
+         */
+        RENAMED,
         /**
          * The folder on disk has the files which the write was made against, but the IDE hasn't read them yet, as after
          * a change made outside of it, which it reads now: the next Apply, in a moment, writes. The detail names the
@@ -123,6 +131,41 @@ public record FolderWriteFailure(@NotNull Kind kind,
             return error.getClass().getSimpleName() + ": " + error.getMessage();
         }
         return Objects.requireNonNullElse(error.getMessage(), error.toString());
+    }
+
+    /**
+     * Returns why the folder couldn't be written, or deleted, as the user reads it after the message of what failed, as
+     * "Couldn't remove .lsp4ij/lsp/foo: ...", for a write which an action of the settings or a dialog made: in the words
+     * of its kind, with what to do, and the files which the write changed and couldn't put back, which the user checks.
+     *
+     * @param folder the folder, as the user knows it, as {@code .lsp4ij/lsp/foo}.
+     * @return the reason.
+     */
+    public @NotNull String reason(@NotNull String folder) {
+        String reason = switch (kind) {
+            case READ_ONLY -> LanguageServerBundle.message("language.server.project.failure.readOnly", detail);
+            case CHANGED -> LanguageServerBundle.message("language.server.project.failure.changed", folder);
+            case DELETED -> LanguageServerBundle.message("language.server.project.failure.deleted", folder);
+            case RENAMED -> LanguageServerBundle.message("language.server.project.failure.renamed", folder, detail);
+            case REFRESHING -> LanguageServerBundle.message("language.server.project.failure.refreshing", folder,
+                    detail);
+            case UNSAVED -> LanguageServerBundle.message("language.server.project.failure.unsaved", detail);
+            case OTHER -> detail;
+        };
+        return notPutBack.isEmpty()
+                ? reason
+                : asSentence(reason) + " " + LanguageServerBundle.message("language.server.project.write.notPutBack",
+                String.join(", ", notPutBack), folder);
+    }
+
+    /**
+     * Returns this failure without the files which it couldn't put back, as for a deletion which stopped part of the
+     * way, whose message names the files which it deleted already on its own.
+     *
+     * @return the failure, without the files.
+     */
+    public @NotNull FolderWriteFailure withoutNotPutBack() {
+        return new FolderWriteFailure(kind, detail, List.of(), found);
     }
 
     /**

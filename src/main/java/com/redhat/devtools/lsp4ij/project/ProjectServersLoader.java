@@ -33,6 +33,7 @@ import com.intellij.openapi.components.Service;
 import com.intellij.openapi.diagnostic.ControlFlowException;
 import com.intellij.openapi.fileEditor.OpenFileDescriptor;
 import com.intellij.openapi.options.ShowSettingsUtil;
+import com.intellij.openapi.progress.EmptyProgressIndicator;
 import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.io.FileUtil;
@@ -270,6 +271,70 @@ public final class ProjectServersLoader implements Disposable {
     }
 
     /**
+     * Returns the folder of the language servers, or of the debug adapters, of the given project, as
+     * {@code .lsp4ij/lsp}, which may not exist, or null if the project can share none ({@link #getFolder}).
+     *
+     * @param project         the project.
+     * @param languageServers true for the folder of the language servers, false for that of the debug adapters.
+     * @return the folder, or null.
+     */
+    public static @Nullable Path getServersFolder(@NotNull Project project, boolean languageServers) {
+        Path folder = getFolder(project);
+        return folder != null
+                ? folder.resolve(languageServers ? LANGUAGE_SERVERS_FOLDER : DEBUG_ADAPTERS_FOLDER)
+                : null;
+    }
+
+    /**
+     * Returns the names of the folders of the language servers, or of the debug adapters, of the given project, as the
+     * disk has them, which the settings list for a project which isn't trusted, whose servers wait for its trust: by
+     * their names, sorted, none if the project has no such folder, or null if it can't be listed, which is logged.
+     *
+     * @param project         the project.
+     * @param languageServers true for the language servers, false for the debug adapters.
+     * @return the names of their folders, or null.
+     */
+    public static @Nullable List<String> getServerFolderNames(@NotNull Project project, boolean languageServers) {
+        Path folder = getServersFolder(project, languageServers);
+        if (folder == null || !Files.isDirectory(folder)) {
+            return List.of();
+        }
+        try (var children = Files.list(folder)) {
+            return children.filter(Files::isDirectory)
+                    .map(child -> child.getFileName().toString())
+                    .sorted()
+                    .toList();
+        } catch (IOException | UncheckedIOException e) {
+            LOGGER.warn("Couldn't list the folders of '{}'", folder, e);
+            return null;
+        }
+    }
+
+    /**
+     * Asks the user to trust the project, as the action of the notification which tells that it isn't trusted does,
+     * and loads its language servers and debug adapters once the user trusted it; at once if the user trusted it in
+     * another way since it opened. For the banner of the settings of a project which isn't trusted, which shows the
+     * servers once they are loaded: they are registered in the modality of the settings, as the dialog which asks the
+     * trust closes, rather than once the settings close, as a load does otherwise.
+     */
+    public void trust() {
+        showTrustDialog(ModalityState.current());
+    }
+
+    /**
+     * Returns true if the last load found the project untrusted, and loaded nothing of {@code .lsp4ij}: its servers
+     * wait until the user trusts the project from its notification, or from the settings ({@link #trust()}), also once
+     * the IDE trusts it in another way, as from its own banner, which LSP4IJ doesn't hear of.
+     *
+     * @return true if the servers of the project wait for its trust.
+     */
+    public boolean isWaitingForTrust() {
+        synchronized (lock) {
+            return state == LoadState.NOT_TRUSTED;
+        }
+    }
+
+    /**
      * Returns what the current load of the language servers and the debug adapters of the project did, once it is done:
      * that of the project as it opened, until the user trusts the project from its notification, whose load is then the
      * current one. A test waits for it, and so may a reader which needs them.
@@ -329,6 +394,14 @@ public final class ProjectServersLoader implements Disposable {
      *                   opens, and for one which the user started from a notification.
      */
     private void load(int loadGeneration, boolean afterTrust, @Nullable Reload reload) {
+        load(loadGeneration, afterTrust, reload, ModalityState.nonModal());
+    }
+
+    /**
+     * Loads the folder {@code .lsp4ij} of the project, as {@link #load(int, boolean, Reload)} does, and registers what
+     * it read in the given modality.
+     */
+    private void load(int loadGeneration, boolean afterTrust, @Nullable Reload reload, @NotNull ModalityState modality) {
         try {
             runTestHook(reload != null ? RELOAD_STEP : LOAD_STEP);
             if (!isCurrent(loadGeneration) || project.isDisposed()) {
@@ -397,8 +470,7 @@ public final class ProjectServersLoader implements Disposable {
             // then, as once a checkout deleted it and created it again, or be gone, which unregisters what loaded
             ReadAction.nonBlocking(() -> scan(folder))
                     .expireWith(this)
-                    .finishOnUiThread(ModalityState.nonModal(),
-                            scan -> register(loadGeneration, scan, afterTrust, reload))
+                    .finishOnUiThread(modality, scan -> register(loadGeneration, scan, afterTrust, reload))
                     .submit(AppExecutorUtil.getAppExecutorService())
                     .onError(error -> failed(loadGeneration, error, reload));
         } catch (Throwable e) {
@@ -417,7 +489,7 @@ public final class ProjectServersLoader implements Disposable {
      * with the same rules as a load of its changes, so that a folder which registered before the load failed, and
      * which changed since, is updated in place.
      */
-    private void loadTrusted() {
+    private void loadTrusted(@NotNull ModalityState modality) {
         var notification = loadNotification;
         if (notification != null) {
             notification.expire();
@@ -432,8 +504,11 @@ public final class ProjectServersLoader implements Disposable {
         }
         try {
             // The folders are refreshed in the VFS first, which a synchronous refresh does outside of a read action, and
-            // better not on the event dispatch thread, where the trust dialog closed
-            ApplicationManager.getApplication().executeOnPooledThread(() -> load(loadGeneration, true, null));
+            // better not on the event dispatch thread, where the trust dialog closed. The refresh applies its events in
+            // the modality of its progress, which is that of the load: in that of the Settings dialog, whose banner
+            // trusted the project, rather than once it closed
+            ApplicationManager.getApplication().executeOnPooledThread(() -> ProgressManager.getInstance().runProcess(
+                    () -> load(loadGeneration, true, null, modality), new EmptyProgressIndicator(modality)));
         } catch (RuntimeException e) {
             failed(loadGeneration, e, null);
             if (isCancellation(e)) {
@@ -711,6 +786,22 @@ public final class ProjectServersLoader implements Disposable {
     }
 
     /**
+     * Loads all of {@code .lsp4ij} again, as the project opened, as for a project which opened before a test distrusted
+     * it: the load finds it untrusted, as one which opened untrusted, and loads nothing, until the user trusts it.
+     */
+    @TestOnly
+    void loadAsOpened() {
+        int loadGeneration;
+        synchronized (lock) {
+            if (disposed) {
+                return;
+            }
+            loadGeneration = nextGeneration();
+        }
+        ApplicationManager.getApplication().executeOnPooledThread(() -> load(loadGeneration, false, null));
+    }
+
+    /**
      * Starts the next load, under the lock: the current one is then a new one, unless the last one isn't done, whose
      * readers wait for the next one.
      *
@@ -837,7 +928,9 @@ public final class ProjectServersLoader implements Disposable {
      * @param next    the failure of the next step.
      * @return the first failure.
      */
-    static @NotNull RuntimeException withFailure(@Nullable RuntimeException failure, @NotNull RuntimeException next) {
+    @ApiStatus.Internal
+    public static @NotNull RuntimeException withFailure(@Nullable RuntimeException failure,
+                                                        @NotNull RuntimeException next) {
         if (failure == null) {
             return next;
         }
@@ -1672,7 +1765,8 @@ public final class ProjectServersLoader implements Disposable {
         var notification = new Notification(LSPNotificationConstants.LSP4IJ_PROJECT_NOT_TRUSTED_NOTIFICATIONS_ID,
                 FOLDER_NAME, text, NotificationType.ERROR);
         notification.addAction(NotificationAction.createSimple(
-                LanguageServerBundle.message("language.server.project.load.failed.retry"), this::loadTrusted));
+                LanguageServerBundle.message("language.server.project.load.failed.retry"),
+                () -> loadTrusted(ModalityState.nonModal())));
         synchronized (lock) {
             var told = failedNotification;
             if (told != null && !told.isExpired() && text.equals(told.getContent())) {
@@ -1716,8 +1810,10 @@ public final class ProjectServersLoader implements Disposable {
         if (project.isDisposed()) {
             return;
         }
+        // With the group of the servers of the project selected, which lists those which wait for its trust
         if (languageServers) {
-            ShowSettingsUtil.getInstance().showSettingsDialog(project, LanguageServerListConfigurable.class);
+            ShowSettingsUtil.getInstance().showSettingsDialog(project, LanguageServerListConfigurable.class,
+                    LanguageServerListConfigurable::selectProjectGroup);
         } else {
             ShowSettingsUtil.getInstance().showSettingsDialog(project, DebugAdapterServerListConfigurable.class);
         }
@@ -1731,11 +1827,19 @@ public final class ProjectServersLoader implements Disposable {
      * action would tell the listeners of the trust again.
      */
     private void showTrustDialog() {
+        showTrustDialog(ModalityState.nonModal());
+    }
+
+    /**
+     * Asks the user to trust the project, as {@link #showTrustDialog()} does, and registers what the load reads in the
+     * given modality, as that of the settings, whose banner asks.
+     */
+    private void showTrustDialog(@NotNull ModalityState modality) {
         if (project.isDisposed()) {
             return;
         }
         if (TrustedProjects.isProjectTrusted(project)) {
-            loadTrusted();
+            loadTrusted(modality);
             return;
         }
         var action = ActionManager.getInstance().getAction(SHOW_TRUST_PROJECT_DIALOG_ACTION_ID);
@@ -1751,7 +1855,7 @@ public final class ProjectServersLoader implements Disposable {
                 ActionPlaces.NOTIFICATION, ActionUiKind.NONE, null);
         ActionUtil.performAction(action, event);
         if (!project.isDisposed() && TrustedProjects.isProjectTrusted(project)) {
-            loadTrusted();
+            loadTrusted(modality);
         }
     }
 

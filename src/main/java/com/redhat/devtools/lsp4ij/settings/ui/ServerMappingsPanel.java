@@ -26,6 +26,7 @@ import org.jetbrains.annotations.NotNull;
 
 import java.util.*;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * UI panel which display in a tabbed pane the mappings in three tabs:
@@ -214,23 +215,56 @@ public class ServerMappingsPanel {
      * @param mappings all the mappings, as {@link #getAllMappings()} returns them.
      */
     public void setMappings(@NotNull List<ServerMappingSettings> mappings) {
-        List<ServerMappingSettings> languageMappings = new ArrayList<>();
-        List<ServerMappingSettings> fileTypeMappings = new ArrayList<>();
-        List<ServerMappingSettings> fileNamePatternMappings = new ArrayList<>();
-        for (var original : mappings) {
-            // A copy, so that an edit in a table changes the given mapping only when it is saved
-            var mapping = original.copy();
-            if (!StringUtils.isEmpty(mapping.getLanguage())) {
-                languageMappings.add(mapping);
-            } else if (isFileTypeMapping(mapping)) {
-                fileTypeMappings.add(mapping);
-            } else if (mapping.getFileNamePatterns() != null) {
-                fileNamePatternMappings.add(mapping);
+        // Copies, so that an edit in a table changes the given mapping only when it is saved
+        var tables = Tables.of(mappings.stream().map(ServerMappingSettings::copy).toList());
+        setLanguageMappings(tables.languages());
+        setFileTypeMappings(tables.fileTypes());
+        setFileNamePatternMappings(tables.fileNamePatterns());
+    }
+
+    /**
+     * Returns the given mappings in the order in which {@link #getAllMappings()} returns them once
+     * {@link #setMappings} showed them: those of the language table, then those of the file type table, then those of
+     * the file name pattern table, each in the given order, without one which none of the tables shows. Settings which
+     * store them so compare equal to those of the page which shows them, which isn't modified then.
+     *
+     * @param mappings the mappings, in any order.
+     * @return the mappings, in the order of the tables.
+     */
+    public static @NotNull List<ServerMappingSettings> inTableOrder(@NotNull List<ServerMappingSettings> mappings) {
+        var tables = Tables.of(mappings);
+        return Stream.of(tables.languages(), tables.fileTypes(), tables.fileNamePatterns())
+                .flatMap(List::stream)
+                .toList();
+    }
+
+    /**
+     * The mappings of each table, each in the order in which they were given.
+     *
+     * @param languages        the mappings of the language table.
+     * @param fileTypes        the mappings of the file type table.
+     * @param fileNamePatterns the mappings of the file name pattern table.
+     */
+    private record Tables(@NotNull List<ServerMappingSettings> languages,
+                          @NotNull List<ServerMappingSettings> fileTypes,
+                          @NotNull List<ServerMappingSettings> fileNamePatterns) {
+
+        /**
+         * Returns the mappings of each table which the given mappings go into, without one which none of them shows.
+         */
+        static @NotNull Tables of(@NotNull List<ServerMappingSettings> mappings) {
+            var tables = new Tables(new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
+            for (var mapping : mappings) {
+                if (!StringUtils.isEmpty(mapping.getLanguage())) {
+                    tables.languages().add(mapping);
+                } else if (isFileTypeMapping(mapping)) {
+                    tables.fileTypes().add(mapping);
+                } else if (mapping.getFileNamePatterns() != null) {
+                    tables.fileNamePatterns().add(mapping);
+                }
             }
+            return tables;
         }
-        setLanguageMappings(languageMappings);
-        setFileTypeMappings(fileTypeMappings);
-        setFileNamePatternMappings(fileNamePatternMappings);
     }
 
     private static boolean isFileTypeMapping(@NotNull ServerMappingSettings mapping) {

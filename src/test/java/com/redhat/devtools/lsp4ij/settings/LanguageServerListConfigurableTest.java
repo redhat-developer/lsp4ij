@@ -208,7 +208,12 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
         assertNotNull(popupActions);
 
         assertEquals(expectedActionTexts(), nonSeparatorTexts(toolbarActions));
-        assertEquals(expectedActionTexts(), nonSeparatorTexts(popupActions));
+        // The popup adds the actions which move and copy a language server between the IDE and the project (#2588)
+        List<String> popupTexts = new ArrayList<>(expectedActionTexts());
+        popupTexts.addAll(List.of(LanguageServerBundle.message("language.server.action.copy.to.project"),
+                LanguageServerBundle.message("language.server.action.move.to.project"),
+                LanguageServerBundle.message("language.server.action.move.to.ide")));
+        assertEquals(popupTexts, nonSeparatorTexts(popupActions));
 
         // Actions that read myTree selection or configurable modified state in update() must run on EDT
         assertEquals(ActionUpdateThread.EDT, actionByText(toolbarActions, "language.server.action.remove").getActionUpdateThread());
