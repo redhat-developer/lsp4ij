@@ -207,6 +207,10 @@ the merge window shows its own value in the middle, and on the right its value w
 lacks. A language server whose template this LSP4IJ doesn't have, as one created from an imported template, isn't told
 anything.
 
+A language server which a project shares in `.lsp4ij/lsp` is told of in its project instead, after each load of the
+folder, and its update changes the files of the folder, which the team shares: see [Template updates of the language
+servers of the project](./UserDefinedLanguageServer.md#template-updates-of-the-language-servers-of-the-project).
+
 ### Configuration of a project
 
 The `Configuration` tab of a language server which takes a configuration, as a user-defined language server does,
