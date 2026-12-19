@@ -21,8 +21,11 @@ import com.intellij.openapi.util.NlsContexts;
 import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.settings.ui.DebugAdapterServerView;
+import com.redhat.devtools.lsp4ij.project.ProjectUserDefinedDebugAdapterServerDefinition;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.TestOnly;
 
 import javax.swing.*;
 import java.util.Objects;
@@ -36,6 +39,11 @@ public class DebugAdapterServerConfigurable extends NamedConfigurable<DebugAdapt
     private final @NotNull Project project;
 
     private DebugAdapterServerView myView;
+    // The name of a debug adapter which a project shares (#2588) as the page has it: the one which it had as the page
+    // was reset, or the one which the user typed, which the debug adapter doesn't take until the page is applied, as a
+    // load of its folder, as by a pull, gives it the name of the folder, which the page takes then where the user
+    // didn't type one. Null for another debug adapter, which takes the name as it is typed
+    private @Nullable String pageName;
 
     public DebugAdapterServerConfigurable(@NotNull DebugAdapterServerDefinition serverDefinition,
                                           @NotNull Runnable updater,
@@ -43,13 +51,29 @@ public class DebugAdapterServerConfigurable extends NamedConfigurable<DebugAdapt
         super(serverDefinition instanceof UserDefinedDebugAdapterServerDefinition, updater);
         this.project = project;
         this.serverDefinition = serverDefinition;
+        this.pageName = serverDefinition instanceof ProjectUserDefinedDebugAdapterServerDefinition
+                ? serverDefinition.getDisplayName()
+                : null;
     }
 
     @Override
     public void setDisplayName(String name) {
+        if (pageName != null) {
+            pageName = name;
+            return;
+        }
         // Do nothing: the descriptor name is not editable.
         if (serverDefinition instanceof UserDefinedDebugAdapterServerDefinition userDefinedServer) {
             userDefinedServer.setName(name);
+        }
+    }
+
+    @Override
+    @ApiStatus.Internal
+    public void takeDisplayName(@NotNull String name) {
+        if (pageName != null && !pageName.equals(name)) {
+            pageName = name;
+            updateName();
         }
     }
 
@@ -73,7 +97,7 @@ public class DebugAdapterServerConfigurable extends NamedConfigurable<DebugAdapt
 
     @Override
     public @NlsContexts.ConfigurableName String getDisplayName() {
-        return serverDefinition.getDisplayName();
+        return pageName != null ? pageName : serverDefinition.getDisplayName();
     }
 
     @Override
@@ -83,7 +107,8 @@ public class DebugAdapterServerConfigurable extends NamedConfigurable<DebugAdapt
 
     @Override
     public boolean isModified() {
-        return myView.isModified();
+        // No page yet, as for a debug adapter which the list selected without showing it, has no edits
+        return myView != null && myView.isModified();
     }
 
     @Override
@@ -95,6 +120,10 @@ public class DebugAdapterServerConfigurable extends NamedConfigurable<DebugAdapt
 
     @Override
     public void reset() {
+        if (pageName != null) {
+            pageName = serverDefinition.getDisplayName();
+            updateName();
+        }
         myView.reset();
     }
 
@@ -117,6 +146,34 @@ public class DebugAdapterServerConfigurable extends NamedConfigurable<DebugAdapt
             myView.setCommandLine(userDefinedServer.getCommandLine());
             myView.takeCommandLine();
         }
+    }
+
+    /**
+     * Takes the changes of a debug adapter which a project shares (#2588) which a load of its folder made, as by a
+     * pull, and the command and the transport which an installer set, in the fields which the page didn't edit: an
+     * edit of the page wins, which its Apply writes ({@code DebugAdapterServerView#syncFolderChanges}).
+     */
+    void syncFolderChanges() {
+        if (myView != null) {
+            myView.syncFolderChanges();
+        } else {
+            // A page which isn't shown yet has no name typed in it: it takes the one which a load gave the debug
+            // adapter of the project, as by a pull
+            takeDisplayName(serverDefinition.getDisplayName());
+        }
+    }
+
+    /**
+     * Tells whether the page of this debug adapter of the project has edits which aren't applied, also once its folder
+     * is gone ({@link DebugAdapterServerView#hasEditsOfItsFolder()}).
+     */
+    boolean hasEditsOfItsFolder() {
+        return myView != null && myView.hasEditsOfItsFolder();
+    }
+
+    @TestOnly
+    @Nullable DebugAdapterServerView getView() {
+        return myView;
     }
 
     @Override

@@ -871,7 +871,9 @@ templates, so that they can be made again whenever the UI changes. These are the
   `DAP_run_configuration_own_values_differences.png` (what `Show differences` shows in the diff viewer, without the
   curves between the changes of both sides, which a test can't paint), `DAP_settings.png` (the
   `Debug Adapter Protocol` page with its list of debug adapters, the part of the `Settings` dialog at the right of its
-  tree), `DAP_settings_server.png`, `DAP_settings_mappings.png`, `DAP_settings_configuration.png` and
+  tree), `DAP_settings_project.png` (that page with the groups of a project which shares a debug adapter in
+  `.lsp4ij/dap`), `DAP_new_store_in_project.png` (the `Store in` row of the `New Debug Adapter Server` dialog),
+  `DAP_settings_server.png`, `DAP_settings_mappings.png`, `DAP_settings_configuration.png` and
   `DAP_settings_installer.png`;
 - in `developer-guide`: `DAP_generic_interface_server.png` and `DAP_test_step1.png`;
 - in the folder of each template page, `codelldb`, `go-delve`, `julia`, `swift-lldb`, `vscode-js-debug`,

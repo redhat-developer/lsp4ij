@@ -388,6 +388,27 @@ public class ProjectDebugAdaptersTest extends ProjectDebugAdaptersTestCase {
         assertTrue(entriesOfB.contains(ideAdapter.getDisplayName()));
     }
 
+    public void testTheOpenEditorOfARunConfigurationFollowsTheNewIdOfItsDebugConfiguration() throws Exception {
+        var adapters = ProjectDebugAdapters.getInstance(getProject());
+        var projectAdapter = registerProjectAdapter(UUID.randomUUID().toString());
+        var run = addRunConfiguration(getProject(), "Project run", projectAdapter.getId());
+        run.setDebugConfigurationId("project_launch");
+        // The Run/Debug Configurations dialog edits a copy of the run configuration
+        var copy = (DAPRunConfiguration) run.clone();
+        var editor = new DAPFragmentedEditorFixture(copy, viewsLifetime);
+        editor.resetFrom(copy);
+
+        // The first write of the folder, as by an Apply of the settings which Edit... opens over the editor, gives the
+        // debug configuration the name of its file as its id
+        assertEquals(WriteResult.WRITTEN, adapters.write(projectAdapter, projectAdapter.getModel()));
+        String renamed = projectAdapter.getLaunchConfigurations().get(0).getId();
+        assertFalse("project_launch".equals(renamed));
+        assertEquals("the project renames it in its run configurations", renamed, run.getDebugConfigurationId());
+
+        editor.applyTo(copy);
+        assertEquals("the copy which the editor applies keeps the new id", renamed, copy.getDebugConfigurationId());
+    }
+
     public void testNothingChangesOnceTheProjectIsClosed() throws Exception {
         var adapters = ProjectDebugAdapters.getInstance(otherProject);
         var registered = registerProjectAdapter(otherProject, UUID.randomUUID().toString());

@@ -14,6 +14,7 @@
 package com.redhat.devtools.lsp4ij.project;
 
 import com.intellij.execution.RunManager;
+import com.intellij.ide.trustedProjects.TrustedProjects;
 import com.intellij.notification.Notification;
 import com.intellij.notification.NotificationType;
 import com.intellij.notification.Notifications;
@@ -23,6 +24,7 @@ import com.intellij.openapi.components.Service;
 import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
@@ -57,6 +59,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.EnumMap;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -267,6 +270,26 @@ public final class ProjectDebugAdapters implements Disposable {
     private final @NotNull Project project;
     private final @NotNull ProjectDebugAdapterStore store;
     private final List<DebugAdapterServerListener> listeners = new CopyOnWriteArrayList<>();
+    private final List<DebugConfigurationIdsListener> debugConfigurationIdsListeners = new CopyOnWriteArrayList<>();
+
+    /**
+     * Told of the new ids which a write of the folder of a debug adapter of the project gave its debug configurations,
+     * which the run configurations of the project follow already: the editor of a run configuration, which edits a
+     * copy of it which the project doesn't have, follows them too, or it would refer to the old ids once it is applied.
+     */
+    @FunctionalInterface
+    public interface DebugConfigurationIdsListener {
+
+        /**
+         * Tells of the new ids of the debug configurations of the given debug adapter: one of the project, or one of
+         * the IDE whose ids the run configurations take back once the copy of it which the project had is gone.
+         *
+         * @param definition       the debug adapter.
+         * @param configurationIds the new id of each debug configuration, by its debug mode and its old id.
+         */
+        void debugConfigurationIdsRenamed(@NotNull DebugAdapterServerDefinition definition,
+                                          @NotNull Map<DebugMode, Map<String, String>> configurationIds);
+    }
     // The changes take the lock, and tell the listeners once they leave it; the readers take none
     private final Object lock = new Object();
     private volatile @NotNull Snapshot snapshot = Snapshot.EMPTY;
@@ -278,6 +301,12 @@ public final class ProjectDebugAdapters implements Disposable {
     // what they do, which its next reload runs again. On the event dispatch thread, as the reloads
     private final Map<ProjectUserDefinedDebugAdapterServerDefinition, Map<Object, Runnable>> unfinishedSteps =
             new HashMap<>();
+    // The new ids which a copy of a debug adapter of the IDE in the project, as by Copy to Project, gave the debug
+    // configurations which it copied, by their debug mode and their ids in the IDE, by the id of the debug adapter: the
+    // run configurations, which followed them, take back the ids of the debug adapter of the IDE once the copy goes, as
+    // by Remove, or a pull or a branch without it, and the new ids again once it comes back in this session. On the
+    // event dispatch thread
+    private final Map<String, Map<DebugMode, Map<String, String>>> copiedConfigurationIds = new HashMap<>();
 
     public ProjectDebugAdapters(@NotNull Project project) {
         this.project = project;
@@ -461,8 +490,20 @@ public final class ProjectDebugAdapters implements Disposable {
                         fire(listener -> listener.handleRemoved(new RemovedEvent(List.of(shadowed))));
                     }
                 },
-                () -> fire(listener -> listener.handleAdded(new AddedEvent(List.of(definition)))));
-        return true;
+                () -> fire(listener -> listener.handleAdded(new AddedEvent(List.of(definition)))),
+                () -> {
+                    // A copy of a debug adapter of the IDE which came back, as with a branch which has it
+                    var copied = copiedConfigurationIds.get(serverId);
+                    var restored = copied != null && shadowed != null
+                            ? restorable(copied, shadowed, definition)
+                            : Map.<DebugMode, Map<String, String>>of();
+                    if (!restored.isEmpty()) {
+                        renameDebugConfigurationIds(definition, restored);
+                    }
+                });
+        // Not once a listener unregistered it, as the caller would take it for registered, as Move to Project, which
+        // then removes the debug adapter of the IDE
+        return getDebugAdapterServer(serverId) == definition;
     }
 
     /**
@@ -486,15 +527,406 @@ public final class ProjectDebugAdapters implements Disposable {
             snapshot = snapshot.without(definition);
         }
         unfinishedSteps.remove(definition);
+        var unshadowed = DebugAdapterManager.getInstance().getDebugAdapterServerById(serverId);
         // Each one, also once a listener cancelled what it does
         ProjectServersLoader.runEach(
                 () -> fire(listener -> listener.handleRemoved(new RemovedEvent(List.of(definition)))),
                 () -> {
-                    var unshadowed = DebugAdapterManager.getInstance().getDebugAdapterServerById(serverId);
                     if (unshadowed != null) {
                         fire(listener -> listener.handleAdded(new AddedEvent(List.of(unshadowed))));
                     }
+                },
+                () -> {
+                    // The run configurations which followed a copy of the debug adapter of the IDE take back its ids,
+                    // those which it still has
+                    var copied = copiedConfigurationIds.get(serverId);
+                    var restored = copied != null && unshadowed != null
+                            ? restorable(copied, unshadowed, definition)
+                            : Map.<DebugMode, Map<String, String>>of();
+                    if (!restored.isEmpty()) {
+                        renameRunConfigurations(unshadowed, inverseOf(restored));
+                    }
                 });
+    }
+
+    /**
+     * Returns those of the given new ids which a copy of a debug adapter of the IDE gave its debug configurations whose
+     * old ids the given debug adapter of the IDE still has, if any, and whose new ids the given copy has: those which
+     * the run configurations which followed the copy take back once it goes, and again once it comes back. One which
+     * either lacks, as a debug configuration which a pull deleted from the copy, leaves the others. Without a debug
+     * adapter of the IDE, as once Move to Project removed it, those which the copy has.
+     */
+    private static @NotNull Map<DebugMode, Map<String, String>> restorable(
+            @NotNull Map<DebugMode, Map<String, String>> copied,
+            @Nullable DebugAdapterServerDefinition ideAdapter,
+            @NotNull DebugAdapterServerDefinition copy) {
+        Set<String> oldIds = ideAdapter != null ? configurationIdsOf(ideAdapter) : null;
+        Set<String> newIds = configurationIdsOf(copy);
+        Map<DebugMode, Map<String, String>> restorable = new EnumMap<>(DebugMode.class);
+        copied.forEach((debugMode, renames) -> renames.forEach((id, newId) -> {
+            if ((oldIds == null || oldIds.contains(id)) && newIds.contains(newId)) {
+                restorable.computeIfAbsent(debugMode, mode -> new LinkedHashMap<>()).put(id, newId);
+            }
+        }));
+        return restorable;
+    }
+
+    /**
+     * Returns the ids of the given debug adapter of the IDE which the debug configurations of the given copy of it in
+     * this project took the place of, and which both still have, by their debug mode and their id in the copy: Move to
+     * IDE of the copy, which replaces the debug adapter of the IDE, gives its debug configurations those ids back, which
+     * the run configurations of other projects still select, and the run configurations of this project take them back
+     * once the copy goes ({@link #remove(ProjectUserDefinedDebugAdapterServerDefinition, boolean, FolderRevision)}, renaming back).
+     * Also once the debug adapter of the IDE is gone, as Move to Project removed it, whose copy gave the debug
+     * configurations the ids which the run configurations of other projects still select ({@code ideAdapter} null):
+     * the run configurations of this project take them back once the debug adapter of the IDE is added
+     * ({@link #renameRunConfigurationsToTheIde}). None if this project made no copy of it in this IDE session, or if an
+     * id of the IDE is the id of another debug configuration of the copy of the same debug mode, which keeps the ids of
+     * the copy then: a Launch and an Attach debug configuration may have the same id.
+     *
+     * @param copy       the debug adapter of this project.
+     * @param ideAdapter the debug adapter of the IDE which it replaces, or null if the IDE has none of its id.
+     * @return the id of the IDE of each debug configuration, by its debug mode and its id in the copy.
+     */
+    @ApiStatus.Internal
+    public @NotNull Map<DebugMode, Map<String, String>> idsOfTheIde(
+            @NotNull ProjectUserDefinedDebugAdapterServerDefinition copy,
+            @Nullable DebugAdapterServerDefinition ideAdapter) {
+        var copied = copiedConfigurationIds.get(copy.getId());
+        if (copied == null) {
+            return Map.of();
+        }
+        var idsOfTheIde = inverseOf(restorable(copied, ideAdapter, copy));
+        Set<String> ids = new HashSet<>();
+        for (var configuration : copy.getLaunchConfigurations()) {
+            String id = idsOfTheIde.getOrDefault(configuration.getType(), Map.of())
+                    .getOrDefault(configuration.getId(), configuration.getId());
+            if (!ids.add(configuration.getType() + "/" + id)) {
+                return Map.of();
+            }
+        }
+        return idsOfTheIde;
+    }
+
+    /**
+     * Makes the run configurations of this project which use the given debug adapter of the IDE, which Move to IDE
+     * added in place of the copy of it which this project had, once the debug adapter of the IDE which the copy was
+     * made of was gone, as Move to Project removed it, select its debug configurations by the given ids of the IDE,
+     * which the debug adapter took back ({@link #idsOfTheIde}), and tells the listeners of the new ids.
+     *
+     * @param ideAdapter  the debug adapter of the IDE.
+     * @param idsOfTheIde the id of the IDE of each debug configuration, by its debug mode and its id in the copy.
+     */
+    @ApiStatus.Internal
+    public void renameRunConfigurationsToTheIde(@NotNull DebugAdapterServerDefinition ideAdapter,
+                                                @NotNull Map<DebugMode, Map<String, String>> idsOfTheIde) {
+        ThreadingAssertions.assertEventDispatchThread();
+        if (!idsOfTheIde.isEmpty()) {
+            renameRunConfigurations(ideAdapter, idsOfTheIde);
+        }
+    }
+
+    /**
+     * Returns the ids of the debug configurations of the given debug adapter: none for one which isn't user-defined.
+     */
+    private static @NotNull Set<String> configurationIdsOf(@NotNull DebugAdapterServerDefinition definition) {
+        return definition instanceof UserDefinedDebugAdapterServerDefinition userDefined
+                ? userDefined.getLaunchConfigurations().stream()
+                .map(LaunchConfiguration::getId)
+                .collect(Collectors.toSet())
+                : Set.of();
+    }
+
+    /**
+     * Has the new ids which a copy of the debug adapter of the IDE gave its debug configurations follow the given
+     * renames of the debug configurations of the given copy, as a reload or a write of its folder renamed their files:
+     * the run configurations, which follow the renames, take back the ids of the IDE from those once the copy goes, as
+     * from the ids of the copy before. One whose debug configuration the copy no longer has, as a write of its page or
+     * a pull deleted its file, goes: a debug configuration which takes the name of its file later, as a new one which
+     * gets {@code launch.json} once it is free, isn't the one which had the id of the IDE.
+     *
+     * @param definition the debug adapter, with its debug configurations after the renames.
+     * @param renamed    the new id of each debug configuration, by its debug mode and its old id.
+     */
+    private void followCopiedIds(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition,
+                                 @NotNull Map<DebugMode, Map<String, String>> renamed) {
+        copiedConfigurationIds.computeIfPresent(definition.getId(), (id, copied) -> {
+            Map<DebugMode, Map<String, String>> followed = new EnumMap<>(DebugMode.class);
+            copied.forEach((debugMode, renames) -> {
+                var renamesOfTheMode = renamed.getOrDefault(debugMode, Map.of());
+                var idsOfTheMode = idsOf(definition.getLaunchConfigurations(), debugMode);
+                Map<String, String> newIds = new LinkedHashMap<>();
+                renames.forEach((ideId, newId) -> {
+                    String followedId = renamesOfTheMode.getOrDefault(newId, newId);
+                    if (idsOfTheMode.contains(followedId)) {
+                        newIds.put(ideId, followedId);
+                    }
+                });
+                if (!newIds.isEmpty()) {
+                    followed.put(debugMode, newIds);
+                }
+            });
+            // None left: the copy has none of the debug configurations which it copied
+            return followed.isEmpty() ? null : followed;
+        });
+    }
+
+    /**
+     * Returns the given renames of debug configurations the other way round: each new id gives its old id back.
+     */
+    private static @NotNull Map<DebugMode, Map<String, String>> inverseOf(
+            @NotNull Map<DebugMode, Map<String, String>> configurationIds) {
+        Map<DebugMode, Map<String, String>> inverse = new EnumMap<>(DebugMode.class);
+        configurationIds.forEach((debugMode, renames) -> renames.forEach((id, newId) ->
+                inverse.computeIfAbsent(debugMode, mode -> new LinkedHashMap<>()).put(newId, id)));
+        return inverse;
+    }
+
+    /**
+     * Makes the run configurations of this project which use the given debug adapter of the IDE refer to the given ids
+     * of its debug configurations, and tells the listeners of the new ids, also after one which fails, which the log
+     * tells: they refer to it by its id, which the next run, or the editor, shows as a debug configuration it lacks.
+     */
+    private void renameRunConfigurations(@NotNull DebugAdapterServerDefinition definition,
+                                         @NotNull Map<DebugMode, Map<String, String>> configurationIds) {
+        RuntimeException failure = null;
+        for (var configuration : RunManager.getInstance(project).getAllConfigurationsList()) {
+            if (configuration instanceof DAPRunConfiguration dapConfiguration) {
+                try {
+                    dapConfiguration.renameDebugConfigurationIds(definition, configurationIds);
+                } catch (RuntimeException e) {
+                    failure = ProjectServersLoader.withFailure(failure, e);
+                }
+            }
+        }
+        try {
+            tellDebugConfigurationIdsListeners(definition, configurationIds);
+        } catch (RuntimeException e) {
+            failure = ProjectServersLoader.withFailure(failure, e);
+        }
+        if (failure != null) {
+            throw failure;
+        }
+    }
+
+    /**
+     * What the creation of a debug adapter of the project did.
+     *
+     * @param definition the debug adapter, which is registered, or null if it isn't.
+     * @param failure    why it isn't: its folder couldn't be written, the project has a debug adapter of its id, or one
+     *                   of a plugin has it, or the project closed; null if it is registered.
+     * @param folder     its folder, or the folder of the debug adapters of the project, if it failed before it had one.
+     */
+    public record CreateResult(@Nullable ProjectUserDefinedDebugAdapterServerDefinition definition,
+                               @Nullable FolderWriteFailure failure,
+                               @NotNull Path folder) {
+    }
+
+    /**
+     * Creates a debug adapter of this project, which the project shares in {@code .lsp4ij/dap}, as the New Debug Adapter
+     * Server dialog does for one which the user stores in the project (G19 of #2588), and Copy to Project for one of the
+     * IDE (G21): its folder is written, under a name of its own which the name of the debug adapter gives, in one
+     * command, which the local history keeps, and the debug adapter is registered with the revision which was written,
+     * without waiting for the watcher of {@code .lsp4ij}, which doesn't load the write of LSP4IJ again. Its debug
+     * configurations get the names of their files as their ids, as a load of the folder gives them, which the run
+     * configurations of this project which selected them by their former ids then select them by, until the debug
+     * adapter goes, as by Remove, which gives them back the ids of the debug adapter of the IDE, if it still has them.
+     * An id which the project has, or a debug adapter of a plugin, as one which a pull added while the user confirmed,
+     * writes nothing; a debug adapter which can't be registered once its folder is written, as the project closed,
+     * deletes the folder again. On the event dispatch thread, of a trusted project which can share debug adapters.
+     *
+     * @param model the debug adapter.
+     * @return the debug adapter, or why it couldn't be created.
+     */
+    public @NotNull CreateResult create(@NotNull ProjectDebugAdapterModel model) {
+        ThreadingAssertions.assertEventDispatchThread();
+        Path projectFolder = ProjectServersLoader.getFolder(project);
+        if (projectFolder == null) {
+            // The dialogs and the actions which create one offer none then
+            throw new IllegalStateException("The project '" + project.getName() + "' can't store debug adapters");
+        }
+        Path folders = projectFolder.resolve(ProjectServersLoader.DEBUG_ADAPTERS_FOLDER);
+        if (isDisposed()) {
+            return new CreateResult(null, closed().failure(), folders);
+        }
+        if (!TrustedProjects.isProjectTrusted(project)) {
+            throw new IllegalStateException("The project '" + project.getName() + "' can't store debug adapters");
+        }
+        var taken = whyTaken(model.id());
+        if (taken != null) {
+            return new CreateResult(null, taken, folders);
+        }
+        Path folderPath = folders;
+        DebugAdapterFolderWriter.Result result;
+        try {
+            folderPath = ProjectServerFolders.newFolder(folders, model.name());
+            String name = ProjectUserDefinedDebugAdapterServerDefinition.nameOf(model, folderPath);
+            // Against a missing folder: a folder of that name which another process created meanwhile fails the
+            // write as changed, rather than being written over
+            result = writeFolder(folderPath, model, name, DebugAdapterFolderWriter.forProject(project), false,
+                    () -> !isDisposed(), FolderRevision.MISSING);
+        } catch (IOException | RuntimeException e) {
+            FolderWriteFailure.rethrowIfCancellation(e);
+            return new CreateResult(null, ProjectServerFolders.failureOf(e, LOGGER,
+                    "the debug adapter '" + model.id() + "'", folderPath), folderPath);
+        }
+        if (result == null) {
+            // The project closed before the command of the write ran
+            return new CreateResult(null, closed().failure(), folderPath);
+        }
+        var written = FolderRevision.MISSING.written(result.content().files(), result.content().deletions());
+        var definition = new ProjectUserDefinedDebugAdapterServerDefinition(project,
+                withConfigurationIds(model, result.configurationFileNames()), folderPath);
+        // Those of an earlier copy of this id, which this one replaces
+        copiedConfigurationIds.remove(model.id());
+        boolean registered;
+        try {
+            registered = register(definition, written);
+        } catch (RuntimeException e) {
+            if (getDebugAdapterServer(model.id()) != definition) {
+                deleteCreated(definition);
+                FolderWriteFailure.rethrowIfCancellation(e);
+                LOGGER.error("Couldn't register the debug adapter '{}' of the folder '{}'", model.id(), folderPath, e);
+                return new CreateResult(null, new FolderWriteFailure(FolderWriteFailure.Kind.OTHER,
+                        FolderWriteFailure.describe(e), List.of()), folderPath);
+            }
+            // Registered, as a listener cancelled what it does: the debug adapter stays, with its folder, which the
+            // run configurations follow all the same, before the cancellation goes on up, and an error of theirs goes
+            // first, which the cancellation would hide
+            RuntimeException failure = e;
+            try {
+                followCreated(definition, result.configurationIds());
+            } catch (RuntimeException followFailure) {
+                failure = ProjectServersLoader.withFailure(failure, followFailure);
+            }
+            throw failure;
+        }
+        if (registered) {
+            followCreated(definition, result.configurationIds());
+            return new CreateResult(definition, null, folderPath);
+        }
+        var notRegistered = isDisposed() ? closed().failure() : Objects.requireNonNullElseGet(whyTaken(model.id()),
+                () -> new FolderWriteFailure(FolderWriteFailure.Kind.OTHER,
+                        DAPBundle.message("dap.project.create.not.registered"), List.of()));
+        deleteCreated(definition);
+        return new CreateResult(null, notRegistered, folderPath);
+    }
+
+    /**
+     * Has the run configurations of this project which used the debug adapter of the IDE of the id of the given debug
+     * adapter, which {@link #create} registered, and which now replaces it, as Copy to Project and Move to Project do,
+     * select its debug configurations by their new ids, which the given ids of its write gave them, and keeps those of
+     * a copy of a debug adapter of the IDE, which the run configurations follow until it goes.
+     */
+    private void followCreated(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition,
+                               @NotNull Map<DebugMode, Map<String, String>> configurationIds) {
+        var renames = withoutUnchanged(configurationIds);
+        if (!renames.isEmpty() && DebugAdapterManager.getInstance().getDebugAdapterServerById(definition.getId())
+                instanceof UserDefinedDebugAdapterServerDefinition) {
+            copiedConfigurationIds.put(definition.getId(), renames);
+        }
+        renameDebugConfigurationIds(definition, configurationIds);
+    }
+
+    /**
+     * Returns why a debug adapter of the given id can't be created in this project: it has one of that id, or a debug
+     * adapter of a plugin has it, which refuses it; null if it can be.
+     */
+    private @Nullable FolderWriteFailure whyTaken(@NotNull String serverId) {
+        var existing = getDebugAdapterServer(serverId);
+        var pluginAdapter = DebugAdapterManager.getInstance().getDebugAdapterServerById(serverId);
+        if (existing == null && (pluginAdapter == null || pluginAdapter instanceof UserDefinedDebugAdapterServerDefinition)) {
+            return null;
+        }
+        return new FolderWriteFailure(FolderWriteFailure.Kind.OTHER, existing != null
+                ? DAPBundle.message("dap.project.create.taken", existing.getDisplayName())
+                : DAPBundle.message("dap.project.create.plugin", pluginAdapter.getDisplayName()),
+                List.of());
+    }
+
+    /**
+     * Deletes the folder of the given debug adapter, which {@link #create} wrote, but which isn't registered: the next
+     * try gets the folder of its name again, rather than another one. One which can't be deleted is logged.
+     */
+    private void deleteCreated(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition) {
+        try {
+            ProjectServerFolders.delete(project, definition.getFolder(),
+                    DAPBundle.message("dap.project.remove.command", definition.getDisplayName()), store);
+        } catch (IOException | RuntimeException e) {
+            FolderWriteFailure.rethrowIfCancellation(e);
+            LOGGER.warn("Couldn't delete the folder '{}' of the debug adapter '{}', which isn't registered",
+                    definition.getFolder(), definition.getId(), e);
+        }
+    }
+
+    /**
+     * Removes the given debug adapter of this project: its folder is deleted, in one command, which the local history
+     * keeps, and it is unregistered, without waiting for the watcher of {@code .lsp4ij}, which doesn't load the delete
+     * of LSP4IJ. As Remove of the settings does (G21 of #2588): the run configurations which followed the copy of a
+     * debug adapter of the IDE take back its ids. On the event dispatch thread.
+     *
+     * @param definition the debug adapter.
+     * @return why its folder couldn't be deleted, in which case it stays registered, or null if it was.
+     */
+    public @Nullable FolderWriteFailure remove(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition) {
+        return remove(definition, true, null);
+    }
+
+    /**
+     * Removes the given debug adapter of this project, as {@link #remove(ProjectUserDefinedDebugAdapterServerDefinition)}
+     * does, for Move to IDE too, whose debug adapter of the IDE has the ids of the debug configurations of the project,
+     * which the run configurations keep then, and the values of the model which was made from the given revision of
+     * the folder: a folder which changed since, as by a pull, which loads once the modal Settings dialog closes, isn't
+     * deleted, and the result tells that it changed, rather than delete a change which the IDE wouldn't get. The
+     * listeners hear of the removal once the folder is deleted, and one which cancels what it does cancels the caller
+     * then, with the debug adapter unregistered. A folder which is gone already, against a revision, as a pull deleted
+     * it while the modal Settings dialog held its load, has nothing left to delete: the debug adapter is removed,
+     * unless another folder has its id now, as the pull renamed its folder, which fails as
+     * {@link FolderWriteFailure.Kind#RENAMED} ({@link ProjectServerFolders#failureOfRemoval}). A debug adapter which is
+     * no longer the one of its id of this project, at the start or in the command of the deletion, as one which a
+     * listener replaced with another one of the same folder, deletes nothing, as its folder changed.
+     *
+     * @param definition the debug adapter.
+     * @param renameBack true if the run configurations which followed the copy of a debug adapter of the IDE take back
+     *                   its ids, false if they keep those of the project.
+     * @param revision   the revision which its folder must have
+     *                   ({@link ProjectUserDefinedDebugAdapterServerDefinition#getRevision}), or null to delete the
+     *                   folder as it is.
+     * @return why its folder couldn't be deleted, in which case it stays registered, or null if it was.
+     */
+    @ApiStatus.Internal
+    public @Nullable FolderWriteFailure remove(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition,
+                                               boolean renameBack,
+                                               @Nullable FolderRevision revision) {
+        ThreadingAssertions.assertEventDispatchThread();
+        if (isDisposed()) {
+            return closed().failure();
+        }
+        String server = "the debug adapter '" + definition.getId() + "'";
+        BooleanSupplier owned = () -> getDebugAdapterServer(definition.getId()) == definition;
+        try {
+            if (!owned.getAsBoolean()) {
+                // Its folder is another one's, or none's
+                throw FolderWriteException.of(FolderWriteFailure.Kind.CHANGED,
+                        "The debug adapter '" + definition.getId() + "' isn't registered");
+            }
+            ProjectServerFolders.delete(project, definition.getFolder(), revision, FolderRevision.Format.DEBUG_ADAPTER,
+                    owned, DAPBundle.message("dap.project.remove.command", definition.getDisplayName()), store);
+        } catch (IOException | RuntimeException e) {
+            FolderWriteFailure.rethrowIfCancellation(e);
+            var failure = ProjectServerFolders.failureOfRemoval(project, e, LOGGER, server, definition.getFolder(),
+                    definition.getId(), FolderRevision.Format.DEBUG_ADAPTER);
+            if (failure != null) {
+                return failure;
+            }
+        }
+        if (!renameBack) {
+            copiedConfigurationIds.remove(definition.getId());
+        }
+        if (owned.getAsBoolean()) {
+            unregister(definition);
+        }
+        return null;
     }
 
     /**
@@ -744,6 +1176,7 @@ public final class ProjectDebugAdapters implements Disposable {
                 event = changeOf(definition, before, ProjectDebugAdapterStore.toItemSettings(definition));
             }
         }
+        followCopiedIds(definition, result.configurationIds());
         try {
             renameDebugConfigurationIds(definition, result.configurationIds());
         } catch (RuntimeException e) {
@@ -923,7 +1356,8 @@ public final class ProjectDebugAdapters implements Disposable {
             return null;
         }
         // The debug adapter has the model now: each step goes on after one which fails, and the listeners hear of the
-        // change all the same
+        // change all the same. The ids which a copy gave follow its files, also those which the pull deleted
+        followCopiedIds(definition, renamed);
         if (!renamed.isEmpty()) {
             steps.put(ReloadStep.RENAMES, renamesAfter(steps.get(ReloadStep.RENAMES), definition, renamed));
         }
@@ -1073,7 +1507,8 @@ public final class ProjectDebugAdapters implements Disposable {
      * @param others the new id of each debug configuration after those, by its debug mode and its old id.
      * @return the new ids of both, by debug mode and old id.
      */
-    private static @NotNull Map<DebugMode, Map<String, String>> followedBy(
+    @ApiStatus.Internal
+    public static @NotNull Map<DebugMode, Map<String, String>> followedBy(
             @NotNull Map<DebugMode, Map<String, String>> first,
             @NotNull Map<DebugMode, Map<String, String>> others) {
         Map<DebugMode, Map<String, String>> ids = new EnumMap<>(DebugMode.class);
@@ -1426,8 +1861,11 @@ public final class ProjectDebugAdapters implements Disposable {
             return;
         }
         var renames = renamesAfter(before, definition, configurationIds);
+        RuntimeException failure = null;
         try {
             renames.run();
+        } catch (RuntimeException e) {
+            failure = e;
         } finally {
             if (!renames.isDone() && snapshot.getDebugAdapterServer(definition.getId()) == definition) {
                 unfinishedSteps.computeIfAbsent(definition, unused -> new LinkedHashMap<>())
@@ -1439,6 +1877,58 @@ public final class ProjectDebugAdapters implements Disposable {
                 }
             }
         }
+        // Also once a run configuration failed to follow, which the step runs again for, without telling them again:
+        // the folder and the debug adapter have the new ids, which an open editor would otherwise give back their old
+        // ones as it is applied
+        try {
+            tellDebugConfigurationIdsListeners(definition, configurationIds);
+        } catch (RuntimeException e) {
+            failure = ProjectServersLoader.withFailure(failure, e);
+        }
+        if (failure != null) {
+            throw failure;
+        }
+    }
+
+    /**
+     * Tells the listeners of the given new ids of the debug configurations of the given debug adapter, also after one
+     * which fails, which the log tells; a cancellation goes on up, once each listener was told.
+     */
+    private void tellDebugConfigurationIdsListeners(@NotNull DebugAdapterServerDefinition definition,
+                                                    @NotNull Map<DebugMode, Map<String, String>> configurationIds) {
+        RuntimeException cancellation = null;
+        for (var listener : debugConfigurationIdsListeners) {
+            try {
+                listener.debugConfigurationIdsRenamed(definition, configurationIds);
+            } catch (Exception e) {
+                try {
+                    FolderWriteFailure.rethrowIfCancellation(e);
+                } catch (RuntimeException cancelled) {
+                    if (cancellation == null) {
+                        cancellation = cancelled;
+                    }
+                    continue;
+                }
+                LOGGER.error("Error while telling a listener of the new ids of the debug configurations of '{}'",
+                        definition.getId(), e);
+            }
+        }
+        if (cancellation != null) {
+            throw cancellation;
+        }
+    }
+
+    /**
+     * Adds a listener of the new ids which a write of the folder of a debug adapter of the project gives its debug
+     * configurations, until the given parent is disposed.
+     *
+     * @param listener the listener.
+     * @param parent   the disposable which removes the listener once it is disposed.
+     */
+    public void addDebugConfigurationIdsListener(@NotNull DebugConfigurationIdsListener listener,
+                                                 @NotNull Disposable parent) {
+        debugConfigurationIdsListeners.add(listener);
+        Disposer.register(parent, () -> debugConfigurationIdsListeners.remove(listener));
     }
 
     /**

@@ -27,9 +27,14 @@ import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAd
 import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplate;
 import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplateBase;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
+import com.redhat.devtools.lsp4ij.project.ProjectDebugAdapterModel;
+import com.redhat.devtools.lsp4ij.project.ProjectDebugAdapters;
+import com.redhat.devtools.lsp4ij.project.ServerStoreChoice;
+import com.redhat.devtools.lsp4ij.project.StoredInRow;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.TestOnly;
 import org.jetbrains.annotations.VisibleForTesting;
 
 import javax.swing.*;
@@ -57,6 +62,11 @@ public class NewDebugAdapterServerDialog extends DialogWrapper {
     // The values of that template, as it has them now, whatever the user changes in the dialog: a later update from the
     // template merges what the template changed since with what the user changed (#2604)
     private @Nullable DAPTemplateBase templateBase;
+    // Where the debug adapter is stored: in the settings of the IDE, or in the project, which shares it (#2588)
+    private ServerStoreChoice storeChoice;
+    // Why the last OK couldn't store the debug adapter in the project, which the dialog tells among the problems of its
+    // fields, which its validation would otherwise replace, until the user changes the name or the choice; null if none
+    private @Nullable String storeFailure;
 
     public NewDebugAdapterServerDialog(@Nullable Project project) {
         super(project);
@@ -84,6 +94,8 @@ public class NewDebugAdapterServerDialog extends DialogWrapper {
 
         // Template combo
         createTemplateCombo(builder);
+        storeChoice = new ServerStoreChoice(project, false);
+        builder.addLabeledComponent(ServerStoreChoice.getLabel(), storeChoice.getComponent());
         // Create server name,  command line, mappings, configuration UI
         this.debugAdapterServerPanel = new DebugAdapterServerPanel(builder, null, DebugAdapterServerPanel.EditionMode.NEW_USER_DEFINED, project);
         debugAdapterServerPanel.setServerId("");
@@ -91,6 +103,15 @@ public class NewDebugAdapterServerDialog extends DialogWrapper {
 
         // Add validation
         addValidator(this.debugAdapterServerPanel.getServerNameField());
+        // The name of the folder of the debug adapter in the project, which the choice shows, follows its name
+        this.debugAdapterServerPanel.getServerNameField().getDocument().addDocumentListener(new DocumentAdapter() {
+            @Override
+            protected void textChanged(@NotNull DocumentEvent e) {
+                storeChoice.setName(debugAdapterServerPanel.getServerNameField().getText());
+                storeFailure = null;
+            }
+        });
+        storeChoice.addChoiceListener(() -> storeFailure = null);
         addValidator(this.debugAdapterServerPanel.getCommandLineWidget());
 
         JPanel panel = new JPanel(new BorderLayout());
@@ -172,6 +193,22 @@ public class NewDebugAdapterServerDialog extends DialogWrapper {
         List<ValidationInfo> validations = new ArrayList<>();
         addValidationInfo(validateServerName(), validations);
         addValidationInfo(debugAdapterServerPanel.validateTransport(), validations);
+        // A project doesn't share environment variables, which may have secrets of this machine
+        if (storeChoice.isProjectChosen() && !debugAdapterServerPanel.getEnvData().getEnvs().isEmpty()) {
+            validations.add(new ValidationInfo(LanguageServerBundle.message("new.server.dialog.store.in.project.environment"))
+                    .asWarning().withOKEnabled());
+        }
+        if (storeChoice.isProjectChosen()) {
+            // As the trust may have changed since the dialog opened
+            String unavailable = ServerStoreChoice.whyNotIn(project);
+            if (unavailable != null) {
+                validations.add(new ValidationInfo(unavailable));
+            }
+        }
+        if (storeFailure != null) {
+            // OK tries again, as once the user saved a file of the folder
+            validations.add(new ValidationInfo(storeFailure).withOKEnabled());
+        }
         return validations;
     }
 
@@ -200,8 +237,61 @@ public class NewDebugAdapterServerDialog extends DialogWrapper {
 
     @Override
     protected void doOKAction() {
+        if (storeChoice.isProjectChosen()) {
+            // The dialog stays open if the folder can't be written, with what the user typed
+            if (createInProject()) {
+                super.doOKAction();
+            }
+            return;
+        }
         super.doOKAction();
+        createdServer = createDefinition();
+        DebugAdapterManager.getInstance().addDebugAdapterServer(createdServer);
+    }
 
+    /**
+     * Creates the debug adapter in the project, which shares it in {@code .lsp4ij/dap}, as the user chose: its folder is
+     * written, and it is registered. A project which can no longer store it, as one which isn't trusted any more, or a
+     * folder which can't be written, is told in the dialog.
+     *
+     * @return true if the debug adapter was created.
+     */
+    private boolean createInProject() {
+        String unavailable = ServerStoreChoice.whyNotIn(project);
+        if (project == null || unavailable != null) {
+            // Which the validation of the fields tells too, as long as it holds
+            setErrorText(unavailable);
+            return false;
+        }
+        var projectAdapters = ProjectDebugAdapters.getInstance(project);
+        var model = ProjectDebugAdapterModel.of(createDefinition());
+        ProjectDebugAdapters.CreateResult result;
+        try {
+            result = projectAdapters.create(model);
+        } catch (RuntimeException e) {
+            // Registered, as a listener cancelled what it does, which goes on up: the debug adapter stays, with its
+            // folder, and the dialog closes, as another OK would create another one
+            var created = projectAdapters.getDebugAdapterServer(model.id());
+            if (created != null) {
+                createdServer = created;
+                super.doOKAction();
+            }
+            throw e;
+        }
+        if (result.failure() != null) {
+            storeFailure = LanguageServerBundle.message("new.server.dialog.store.in.project.failed",
+                    result.failure().reason(StoredInRow.folderText(project, result.folder())));
+            setErrorText(storeFailure);
+            return false;
+        }
+        createdServer = result.definition();
+        return true;
+    }
+
+    /**
+     * Returns the debug adapter which the fields of the dialog describe, with a new id.
+     */
+    private @NotNull UserDefinedDebugAdapterServerDefinition createDefinition() {
         String serverId = UUID.randomUUID().toString();
         // Register language server and mappings definition
         String serverName = this.debugAdapterServerPanel.getServerName();
@@ -217,27 +307,27 @@ public class NewDebugAdapterServerDialog extends DialogWrapper {
         String attachPort = debugAdapterServerPanel.getAttachPort();
         boolean attachStartServer = debugAdapterServerPanel.isAttachStartServer();
         String installerConfiguration = debugAdapterServerPanel.getInstallerConfiguration();
-        createdServer = new UserDefinedDebugAdapterServerDefinition(serverId,
+        var definition = new UserDefinedDebugAdapterServerDefinition(serverId,
                 serverName,
                 commandLine,
                 mappingsPanel.getLanguageMappings(),
                 Streams.concat(mappingsPanel.getFileTypeMappings().stream(),
                                 mappingsPanel.getFileNamePatternMappings().stream())
                         .toList());
-        createdServer.setUrl(serverUrl);
-        createdServer.setUserEnvironmentVariables(userEnvironmentVariables);
-        createdServer.setIncludeSystemEnvironmentVariables(includeSystemEnvironmentVariables);
-        createdServer.setConnectTimeout(connectTimeout);
-        createdServer.setDebugServerReadyPattern(trackTrace);
-        createdServer.setTransport(debugAdapterServerPanel.getTransport());
-        createdServer.setLaunchConfigurations(launchConfigurations);
-        createdServer.setAttachAddress(attachAddress);
-        createdServer.setAttachPort(attachPort);
-        createdServer.setAttachStartServer(attachStartServer);
-        createdServer.setInstallerConfiguration(installerConfiguration);
-        createdServer.setTemplateId(templateId);
-        createdServer.setTemplateBase(templateBase);
-        DebugAdapterManager.getInstance().addDebugAdapterServer(createdServer);
+        definition.setUrl(serverUrl);
+        definition.setUserEnvironmentVariables(userEnvironmentVariables);
+        definition.setIncludeSystemEnvironmentVariables(includeSystemEnvironmentVariables);
+        definition.setConnectTimeout(connectTimeout);
+        definition.setDebugServerReadyPattern(trackTrace);
+        definition.setTransport(debugAdapterServerPanel.getTransport());
+        definition.setLaunchConfigurations(launchConfigurations);
+        definition.setAttachAddress(attachAddress);
+        definition.setAttachPort(attachPort);
+        definition.setAttachStartServer(attachStartServer);
+        definition.setInstallerConfiguration(installerConfiguration);
+        definition.setTemplateId(templateId);
+        definition.setTemplateBase(templateBase);
+        return definition;
     }
 
     private void addValidator(JTextComponent textComponent) {
@@ -258,5 +348,10 @@ public class NewDebugAdapterServerDialog extends DialogWrapper {
     @Nullable
     public UserDefinedDebugAdapterServerDefinition getCreatedServer() {
         return createdServer;
+    }
+
+    @TestOnly
+    @NotNull ServerStoreChoice getStoreChoice() {
+        return storeChoice;
     }
 }
