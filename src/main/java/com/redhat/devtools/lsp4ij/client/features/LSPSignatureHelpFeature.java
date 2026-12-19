@@ -20,7 +20,6 @@ import org.jetbrains.annotations.Nullable;
 /**
  * LSP signatureHelp feature.
  */
-@ApiStatus.Experimental
 public class LSPSignatureHelpFeature extends AbstractLSPDocumentFeature {
 
     private SignatureHelpCapabilityRegistry signatureHelpCapabilityRegistry;

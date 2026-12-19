@@ -20,7 +20,6 @@ import org.jetbrains.annotations.Nullable;
 /**
  * LSP selectionRange feature.
  */
-@ApiStatus.Experimental
 public class LSPSelectionRangeFeature extends AbstractLSPDocumentFeature {
 
     private SelectionRangeCapabilityRegistry selectionRangeCapabilityRegistry;

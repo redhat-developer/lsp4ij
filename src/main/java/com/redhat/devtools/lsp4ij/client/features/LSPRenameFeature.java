@@ -20,7 +20,6 @@ import org.jetbrains.annotations.Nullable;
 /**
  * LSP rename feature.
  */
-@ApiStatus.Experimental
 public class LSPRenameFeature extends AbstractLSPDocumentFeature {
 
     private RenameCapabilityRegistry renameCapabilityRegistry;

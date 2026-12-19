@@ -34,7 +34,6 @@ import javax.swing.*;
 /**
  * LSP documentSymbol feature.
  */
-@ApiStatus.Experimental
 public class LSPDocumentSymbolFeature extends AbstractLSPDocumentFeature {
 
     private DocumentSymbolCapabilityRegistry documentSymbolCapabilityRegistry;

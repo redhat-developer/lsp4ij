@@ -32,7 +32,6 @@ import java.util.stream.Stream;
 /**
  * Client-side editor behavior feature. This does not correspond to an actual LSP feature.
  */
-@ApiStatus.Experimental
 public class EditorBehaviorFeature {
 
     private static final Map<String, Key<FlagValue>> CACHE_KEYS = new ConcurrentHashMap<>();
