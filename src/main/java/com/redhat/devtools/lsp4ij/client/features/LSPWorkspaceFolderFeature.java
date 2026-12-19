@@ -26,7 +26,8 @@ import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.util.*;
+import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -43,7 +44,7 @@ public class LSPWorkspaceFolderFeature {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(LSPWorkspaceFolderFeature.class);
 
-    protected WorkspaceFolderStrategy strategy;
+    private WorkspaceFolderStrategy strategy;
 
     // Thread-safe set for tracking notified workspace folders
     private final Set<String> notifiedWorkspaceFolders = ConcurrentHashMap.newKeySet();
@@ -92,11 +93,21 @@ public class LSPWorkspaceFolderFeature {
     }
 
     /**
+     * Drops the workspace folder strategy, so that the next {@link #getStrategy()} creates it again with
+     * {@link #createStrategy()}, as when the configuration that the strategy is created from changes.
+     */
+    @ApiStatus.Internal
+    protected final void resetStrategy() {
+        strategy = null;
+    }
+
+    /**
      * Returns the initial workspace folders to send during initialization.
      *
      * @param project the project
      * @return the list of workspace folders
      */
+    @ApiStatus.Internal
     @NotNull
     public List<WorkspaceFolder> getInitialWorkspaceFolders(@NotNull Project project) {
         List<WorkspaceFolder> folders = getStrategy().getInitialWorkspaceFolders(project, getClientFeatures());
@@ -151,6 +162,7 @@ public class LSPWorkspaceFolderFeature {
      * @param file the file being opened
      * @return the workspace folder to notify, or null if not needed
      */
+    @ApiStatus.Internal
     @Nullable
     public WorkspaceFolder computeWorkspaceFolderToNotify(@NotNull VirtualFile file) {
         if (getStrategy().sendAllFoldersOnInitialization()) {
@@ -181,6 +193,7 @@ public class LSPWorkspaceFolderFeature {
      * @param folder the workspace folder to mark as notified
      * @return true if the folder was newly added, false if it was already notified
      */
+    @ApiStatus.Internal
     public boolean markFolderAsNotified(@NotNull WorkspaceFolder folder) {
         return notifiedWorkspaceFolders.add(folder.getUri());
     }
@@ -189,6 +202,7 @@ public class LSPWorkspaceFolderFeature {
      * Clears the tracking of notified workspace folders.
      * This should be called when the language server is restarted.
      */
+    @ApiStatus.Internal
     public void reset() {
         notifiedWorkspaceFolders.clear();
     }

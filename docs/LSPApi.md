@@ -949,10 +949,11 @@ See [Workspace Folders](./DeveloperGuide.md#workspace-folders) for complete docu
 |-------------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------|
 | WorkspaceFolderStrategy getStrategy()                             | Returns the workspace folder strategy.                                                                            | `ProjectWorkspaceFolderStrategy`                               |
 | WorkspaceFolderStrategy createStrategy()                          | Creates the default workspace folder strategy. Override this method to provide a different default strategy.      | Returns a `ProjectWorkspaceFolderStrategy`                     |
-| List\<WorkspaceFolder\> getInitialWorkspaceFolders(Project)         | Returns the initial workspace folders to send during initialization.                                              | Delegates to the configured strategy                           |
-| WorkspaceFolder computeWorkspaceFolderToNotify(VirtualFile)       | Computes the workspace folder to notify for the given file without marking it as notified.                        | Checks if folder needs notification based on lazy loading mode |
-| boolean markFolderAsNotified(WorkspaceFolder)                     | Marks a workspace folder as notified.                                                                              | Adds folder URI to internal tracking set                       |
-| void reset()                                                      | Clears the tracking of notified workspace folders. This should be called when the language server is restarted.   | Clears the internal tracking set                               |
+
+LSP4IJ calls the other public methods of `LSPWorkspaceFolderFeature`, `getInitialWorkspaceFolders`,
+`computeWorkspaceFolderToNotify`, `markFolderAsNotified` and `reset`, itself, to track the workspace folders that it
+has sent: they are `@ApiStatus.Internal`. A plugin chooses the workspace folders with the strategy that
+`createStrategy()` gives.
 
 ### Customizing Workspace Folder Strategy
 
