@@ -29,11 +29,14 @@ import com.redhat.devtools.lsp4ij.dap.LaunchConfiguration;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfiguration;
 import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
+import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptorFactory;
 import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterServerListener;
 import com.redhat.devtools.lsp4ij.fixtures.LSPCodeInsightFixtureTestCase;
+import com.redhat.devtools.lsp4ij.server.definition.ServerMapping;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -181,6 +184,20 @@ abstract class ProjectDebugAdaptersTestCase extends LSPCodeInsightFixtureTestCas
     }
 
     /**
+     * Adds the given DAP run configuration of its project, which refers to the debug adapter of the given id, to its
+     * run configurations, as a subclass which a test makes fail.
+     */
+    protected <T extends DAPRunConfiguration> @NotNull T addRunConfiguration(@NotNull T configuration,
+                                                                            @NotNull String serverId) {
+        var runManager = RunManager.getInstance(configuration.getProject());
+        var settings = runManager.createConfiguration(configuration, dapFactory());
+        configuration.setServerId(serverId);
+        runManager.addConfiguration(settings);
+        runConfigurations.add(settings);
+        return configuration;
+    }
+
+    /**
      * Returns the factory of the DAP run configurations.
      */
     protected static @NotNull ConfigurationFactory dapFactory() {
@@ -261,6 +278,31 @@ abstract class ProjectDebugAdaptersTestCase extends LSPCodeInsightFixtureTestCas
         @Override
         public void handleChanged(@NotNull ChangedEvent event) {
             events.add("changed " + kindOf(event.serverDefinition));
+        }
+    }
+
+    /**
+     * A debug adapter of a plugin, which its extension point brings, whose id a debug adapter of a project can't have.
+     */
+    protected static final class PluginAdapter extends DebugAdapterServerDefinition {
+
+        PluginAdapter() {
+            this("com.example.plugin.projectAdaptersTest");
+        }
+
+        PluginAdapter(@NotNull String id) {
+            super(id, "Plugin adapter");
+        }
+
+        @Override
+        protected @NotNull DebugAdapterDescriptorFactory createFactory() {
+            return new DebugAdapterDescriptorFactory() {
+            };
+        }
+
+        @Override
+        protected @Nullable List<ServerMapping> getServerMappings() {
+            return List.of();
         }
     }
 }

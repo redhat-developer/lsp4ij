@@ -27,9 +27,13 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryNotEmptyException;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.NotDirectoryException;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -38,6 +42,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Stream;
 
 import static com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate.CLIENT_SETTINGS_FILE_NAME;
 import static com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate.EXPERIMENTAL_FILE_NAME;
@@ -133,9 +138,40 @@ public record LanguageServerFolderContent(@NotNull Map<String, String> files, @N
         readFiles(folder, "", FILE_NAMES, files);
         VirtualFile base = child(folder, BASE_FOLDER);
         if (base != null && base.isDirectory()) {
+            requireListed(base);
             readFiles(base, BASE_FOLDER + "/", BASE_FILE_NAMES, files);
         }
         return new LanguageServerFolderContent(files);
+    }
+
+    /**
+     * Throws why the given directory of a folder, as {@code base/}, can't be listed, if it can't: the VFS gives no
+     * files for it then, as for an empty one, which would read as a folder without its files, as a language server
+     * without its base. One which is empty can be listed.
+     *
+     * @param directory the directory.
+     * @throws IOException if it can't be listed.
+     */
+    static void requireListed(@NotNull VirtualFile directory) throws IOException {
+        String unlisted = directory.getChildren().length == 0 ? whyNotListed(directory.toNioPath()) : null;
+        if (unlisted != null) {
+            throw new IOException(unlisted);
+        }
+    }
+
+    /**
+     * Returns why the files of the given folder can't be listed, or null if they can, or if it is gone: a folder which
+     * was deleted on disk once the VFS saw it, or replaced by a file, as by a checkout, has no files, which the next
+     * refresh of the VFS tells, and none which can't be read.
+     */
+    static @Nullable String whyNotListed(@NotNull Path folder) {
+        try (Stream<Path> ignored = Files.list(folder)) {
+            return null;
+        } catch (NoSuchFileException | NotDirectoryException e) {
+            return null;
+        } catch (IOException | UncheckedIOException e) {
+            return FolderWriteFailure.describe(e);
+        }
     }
 
     static void readFiles(@NotNull VirtualFile folder, @NotNull String prefix, @NotNull List<String> names,
@@ -265,6 +301,31 @@ public record LanguageServerFolderContent(@NotNull Map<String, String> files, @N
             this.changed = changed;
             this.deleted = deleted;
             this.preimages = preimages;
+        }
+
+        /**
+         * Returns the paths in the folder of the files and the directories which {@link #apply} changes, as it puts
+         * them back too when it fails: the files which it writes, creates or deletes, the subfolders which it creates
+         * for new files, and those of the deletions, which it deletes once they are empty.
+         *
+         * @return the paths, with {@code /} as separator.
+         */
+        @NotNull Set<String> paths() {
+            Set<String> paths = new LinkedHashSet<>(changed.keySet());
+            paths.addAll(deleted.keySet());
+            for (String path : changed.keySet()) {
+                int slash = path.lastIndexOf('/');
+                if (slash >= 0 && child(folder, path.substring(0, slash)) == null) {
+                    paths.add(path.substring(0, slash));
+                }
+            }
+            for (String path : deleted.keySet()) {
+                int slash = path.lastIndexOf('/');
+                if (slash >= 0) {
+                    paths.add(path.substring(0, slash));
+                }
+            }
+            return paths;
         }
 
         /**
@@ -512,10 +573,9 @@ public record LanguageServerFolderContent(@NotNull Map<String, String> files, @N
      */
     static void deleteEmptyDirectory(@NotNull VirtualFile directory) throws IOException {
         Files.delete(directory.toNioPath());
-        VirtualFile parent = directory.getParent();
-        if (parent != null) {
-            VfsUtil.markDirtyAndRefresh(false, false, false, parent);
-        }
+        // The directory alone, whose deletion is the write's own: a refresh of its parent would find what another
+        // process changed there too, which the watcher of .lsp4ij would take as a change of the write
+        VfsUtil.markDirtyAndRefresh(false, false, false, directory);
     }
 
     /**

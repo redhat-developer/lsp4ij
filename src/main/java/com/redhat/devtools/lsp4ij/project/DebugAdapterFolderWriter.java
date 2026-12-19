@@ -584,6 +584,19 @@ public final class DebugAdapterFolderWriter {
                 Map.of(NAME_JSON_PROPERTY, new JsonPrimitive(name))), JsonFileTexts.indentOf(content));
     }
 
+    /**
+     * Returns true if the given text, which a folder stores for the given debug configuration, is the one which a write
+     * of the debug configuration gives, whatever its formatting: a write adds the name of the debug configuration to
+     * its JSON, which the debug configuration of a debug adapter doesn't have.
+     *
+     * @param configuration a debug configuration.
+     * @param stored        the text which a folder has for it, or null.
+     * @return true if a write of the debug configuration gives the same JSON.
+     */
+    static boolean storesTheSame(@NotNull LaunchConfiguration configuration, @Nullable String stored) {
+        return JsonFileTexts.sameJson(text(configuration), stored);
+    }
+
     private static @Nullable String nameOf(@NotNull JsonObject json) {
         try {
             return DAPTemplateManager.getLaunchConfigurationName(json);

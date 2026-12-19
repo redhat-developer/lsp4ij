@@ -38,7 +38,8 @@ import java.util.Set;
 public class ProjectUserDefinedLanguageServerDefinition extends UserDefinedLanguageServerDefinition {
 
     private final @NotNull Project project;
-    private final @NotNull Path folder;
+    // Replaced by the event dispatch thread once the folder is renamed with the same id, and read from any thread
+    private volatile @NotNull Path folder;
     // Kept, as the language client of the language server may ask for its configuration once the project is closed
     private final @NotNull ProjectLanguageServerStore store;
     // Replaced as a whole, by the event dispatch thread, and read from any thread
@@ -109,6 +110,20 @@ public class ProjectUserDefinedLanguageServerDefinition extends UserDefinedLangu
     }
 
     /**
+     * Takes the given folder, which has this language server now, as after its folder was renamed, which kept its id: a
+     * language server without a name takes the name of its new folder.
+     *
+     * @param folder the folder of the language server.
+     */
+    void setFolder(@NotNull Path folder) {
+        // Under the lock of setModel, whose name the folder gives
+        synchronized (this) {
+            this.folder = folder;
+            setName(nameOf(model, folder));
+        }
+    }
+
+    /**
      * Returns the store of this language server, that of its project.
      *
      * @return the store of this language server.
@@ -169,6 +184,17 @@ public class ProjectUserDefinedLanguageServerDefinition extends UserDefinedLangu
                     ? written
                     : null;
         }
+    }
+
+    /**
+     * Returns the id of the template which this language server was made from, as its folder has it now, which a load
+     * of the changes of the folder may change.
+     *
+     * @return the id of the template, or null.
+     */
+    @Override
+    public @Nullable String getTemplateId() {
+        return model.templateId();
     }
 
     /**
@@ -252,7 +278,7 @@ public class ProjectUserDefinedLanguageServerDefinition extends UserDefinedLangu
      * Returns the name of the language server of the given model, or the name of its folder, which a folder written by
      * hand without a name has.
      */
-    private static @NotNull String nameOf(@NotNull ProjectLanguageServerModel model, @NotNull Path folder) {
+    static @NotNull String nameOf(@NotNull ProjectLanguageServerModel model, @NotNull Path folder) {
         String name = model.name();
         if (name != null && !name.isBlank()) {
             return name;

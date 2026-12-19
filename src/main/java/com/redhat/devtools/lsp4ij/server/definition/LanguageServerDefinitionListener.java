@@ -83,6 +83,9 @@ public interface LanguageServerDefinitionListener {
         public final boolean clientConfigurationContentChanged;
         public final boolean installerConfigurationContentChanged;
         public final boolean workspaceFolderStrategyConfigurationChanged;
+        // The template which the language server was created from, which settings that another IDE stored find it by,
+        // as a pull of the folder of a language server of a project changes it (#2588)
+        public final boolean templateIdChanged;
 
         public LanguageServerChangedEvent(@NotNull UpdatedBy updatedBy,
                                           @NotNull Project project,
@@ -96,6 +99,25 @@ public interface LanguageServerDefinitionListener {
                                           boolean clientConfigurationContentChanged,
                                           boolean installerConfigurationContentChanged,
                                           boolean workspaceFolderStrategyConfigurationChanged) {
+            this(updatedBy, project, serverDefinition, nameChanged, commandChanged, workingDirChanged,
+                    userEnvironmentVariablesChanged, includeSystemEnvironmentVariablesChanged, mappingsChanged,
+                    clientConfigurationContentChanged, installerConfigurationContentChanged,
+                    workspaceFolderStrategyConfigurationChanged, false);
+        }
+
+        public LanguageServerChangedEvent(@NotNull UpdatedBy updatedBy,
+                                          @NotNull Project project,
+                                          @NotNull LanguageServerDefinition serverDefinition,
+                                          boolean nameChanged,
+                                          boolean commandChanged,
+                                          boolean workingDirChanged,
+                                          boolean userEnvironmentVariablesChanged,
+                                          boolean includeSystemEnvironmentVariablesChanged,
+                                          boolean mappingsChanged,
+                                          boolean clientConfigurationContentChanged,
+                                          boolean installerConfigurationContentChanged,
+                                          boolean workspaceFolderStrategyConfigurationChanged,
+                                          boolean templateIdChanged) {
             super(updatedBy, project);
             this.serverDefinition = serverDefinition;
             this.nameChanged = nameChanged;
@@ -107,6 +129,7 @@ public interface LanguageServerDefinitionListener {
             this.clientConfigurationContentChanged = clientConfigurationContentChanged;
             this.installerConfigurationContentChanged = installerConfigurationContentChanged;
             this.workspaceFolderStrategyConfigurationChanged = workspaceFolderStrategyConfigurationChanged;
+            this.templateIdChanged = templateIdChanged;
         }
     }
 

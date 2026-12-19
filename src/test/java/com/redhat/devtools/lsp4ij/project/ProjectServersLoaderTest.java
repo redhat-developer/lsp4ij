@@ -43,12 +43,14 @@ import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.fileEditor.FileDocumentManager;
 import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.fileEditor.ex.FileEditorManagerEx;
+import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.project.ProjectManager;
 import com.intellij.openapi.project.ex.ProjectManagerEx;
 import com.intellij.openapi.ui.TestDialog;
 import com.intellij.openapi.ui.TestDialogManager;
 import com.intellij.openapi.util.Disposer;
+import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.openapi.util.io.FileUtil;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VfsUtil;
@@ -62,6 +64,7 @@ import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
+import com.redhat.devtools.lsp4ij.ServerStatus;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.dap.LaunchConfiguration;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPCommandLineState;
@@ -73,6 +76,7 @@ import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSett
 import com.redhat.devtools.lsp4ij.fixtures.LSPCodeInsightFixtureTestCase;
 import com.redhat.devtools.lsp4ij.internal.MinLsp4ijVersion;
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServer;
+import com.redhat.devtools.lsp4ij.mock.MockLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.project.ProjectServersLoader.LoadState;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinitionListener;
@@ -93,6 +97,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -105,9 +110,14 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 import java.util.logging.Handler;
 import java.util.logging.Level;
 import java.util.logging.LogRecord;
@@ -115,7 +125,15 @@ import java.util.logging.Logger;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
+import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.awaitOnDisk;
+import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.cancelTheUpdateOfTheLanguages;
+import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.conflict;
+import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.countReloads;
+import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.fire;
+import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.loadTheChanges;
 import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.recordLogs;
+import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.recordStatuses;
+import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.refreshItsFolder;
 
 /**
  * The language servers and the debug adapters which a project shares in {@code .lsp4ij/} load once the project opens,
@@ -165,6 +183,10 @@ public class ProjectServersLoaderTest extends LSPCodeInsightFixtureTestCase {
         } finally {
             try {
                 Disposer.dispose(projectsLifetime);
+            } catch (Throwable e) {
+                // As a project whose processes didn't end: told with what the tear down of the fixture finds, rather
+                // than lost if that fails too
+                addSuppressedException(e);
             } finally {
                 if (trustHeadlessDisabled == null) {
                     System.clearProperty(TRUST_HEADLESS_DISABLED);
@@ -217,6 +239,475 @@ public class ProjectServersLoaderTest extends LSPCodeInsightFixtureTestCase {
         VirtualFile file = findFile(source);
         FileEditorManager.getInstance(project).openFile(file, true);
         waitUntilConnected(project, file, server, "the language server of the project must open its file");
+    }
+
+    public void testAFolderPulledAfterTheProjectOpenedStartsItsServersAndTheirRemovalStopsThem() throws IOException {
+        Path dir = newProjectDir();
+        Path source = Files.writeString(dir.resolve("open.shared"), "text");
+        Project project = open(dir);
+        assertEquals(LoadState.NONE, waitLoaded(project));
+        LanguageServiceAccessor.getInstance(project);
+        VirtualFile file = findFile(source);
+        FileEditorManager.getInstance(project).openFile(file, true);
+        String serverId = UUID.randomUUID().toString();
+        String adapterId = UUID.randomUUID().toString();
+
+        // A pull which brings .lsp4ij
+        writeLanguageServer(dir, "mock", serverId, "Shared server", mockServerCommand());
+        writeDebugAdapter(dir, "adapter", adapterId, "Shared adapter");
+        refreshItsFolder(project);
+
+        assertEquals(LoadState.LOADED, loadTheChanges(project));
+        var server = serverOf(project, serverId);
+        assertNotNull("the language server of the new folder must be registered", server);
+        assertNotNull("the debug adapter of the new folder must be registered", adapterOf(project, adapterId));
+        waitUntilConnected(project, file, server, "the language server must open the file which was open already");
+
+        // A pull which removes the folder of the language server
+        assertTrue(FileUtil.delete(dir.resolve(".lsp4ij").resolve("lsp").resolve("mock").toFile()));
+        refreshItsFolder(project);
+
+        assertEquals(LoadState.LOADED, loadTheChanges(project));
+        assertNull("the language server of the removed folder must be unregistered", serverOf(project, serverId));
+        PlatformTestUtil.waitWithEventsDispatching("the language server must stop",
+                () -> getServers(project, server).isEmpty(), SERVER_START_TIMEOUT_SECONDS);
+        assertNotNull(adapterOf(project, adapterId));
+
+        // And then .lsp4ij
+        assertTrue(FileUtil.delete(dir.resolve(".lsp4ij").toFile()));
+        refreshItsFolder(project);
+
+        assertEquals(LoadState.NONE, loadTheChanges(project));
+        assertNull("the debug adapter of the removed folder must be unregistered", adapterOf(project, adapterId));
+    }
+
+    public void testALoadOfChangesWhichChangeNothingLeavesTheLanguageServerAsItIs() throws IOException {
+        Path dir = newProjectDir();
+        String serverId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "mock", serverId, "Shared server", mockServerCommand());
+        Path source = Files.writeString(dir.resolve("open.shared"), "text");
+        Project project = open(dir);
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        var server = serverOf(project, serverId);
+        assertNotNull(server);
+        LanguageServiceAccessor.getInstance(project);
+        VirtualFile file = findFile(source);
+        FileEditorManager.getInstance(project).openFile(file, true);
+        waitUntilConnected(project, file, server, "the language server of the project must open its file");
+        var wrappers = getServers(project, server);
+        assertEquals(1, wrappers.size());
+        var model = server.getModel();
+        List<String> events = new CopyOnWriteArrayList<>();
+        var listener = new LanguageServerDefinitionListener() {
+            @Override
+            public void handleAdded(@NotNull LanguageServerAddedEvent event) {
+                events.add("added");
+            }
+
+            @Override
+            public void handleRemoved(@NotNull LanguageServerRemovedEvent event) {
+                events.add("removed");
+            }
+
+            @Override
+            public void handleChanged(@NotNull LanguageServerChangedEvent event) {
+                events.add("changed");
+            }
+        };
+        ProjectLanguageServers.getInstance(project).addLanguageServerDefinitionListener(listener);
+        List<ServerStatus> statuses = recordStatuses(project, getTestRootDisposable());
+        // Its template.json written again as it was, as by a checkout of the same commit, which the next refresh sees
+        Path template = dir.resolve(".lsp4ij").resolve("lsp").resolve("mock").resolve("template.json");
+        Files.writeString(template, Files.readString(template));
+        Files.setLastModifiedTime(template, FileTime.fromMillis(Files.getLastModifiedTime(template).toMillis() + 2000));
+        refreshItsFolder(project);
+
+        assertEquals(LoadState.LOADED, loadTheChanges(project));
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+
+        assertEquals("nothing must be told", List.of(), events);
+        assertSame(model, server.getModel());
+        assertEquals("the same language server must serve the file", wrappers, getServers(project, server));
+        assertEquals(ServerStatus.started, wrappers.get(0).getServerStatus());
+        assertEquals("the language server must not stop", List.of(), statuses);
+    }
+
+    public void testAnUntrustedProjectIsNotWatchedUntilItsUserTrustsIt() throws IOException {
+        Path withoutFolder = newProjectDir();
+        TrustedProjects.setProjectTrusted(withoutFolder, false);
+        Path dir = newProjectDir();
+        String serverId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "server", serverId, "Shared server", "server");
+        TrustedProjects.setProjectTrusted(dir, false);
+        List<LogRecord> logs = recordLogs(ProjectServersLoader.class, getTestRootDisposable());
+
+        Project untrustedWithoutFolder = openAndListen(withoutFolder);
+        assertEquals(LoadState.NONE, waitLoaded(untrustedWithoutFolder));
+        Project project = openAndListen(dir);
+        assertEquals(LoadState.NOT_TRUSTED, waitLoaded(project));
+
+        assertFalse("a project which isn't trusted must not be watched",
+                ProjectServersLoader.getInstance(untrustedWithoutFolder).flushChanges());
+        assertFalse(ProjectServersLoader.getInstance(project).flushChanges());
+        assertEquals("that a project isn't watched must be logged", List.of(untrustedWithoutFolder.getName(),
+                        project.getName()),
+                logs.stream()
+                        .filter(record -> record.getLevel() == Level.INFO
+                                && record.getMessage().endsWith("isn't trusted: its .lsp4ij isn't watched"))
+                        .map(record -> record.getMessage().substring("The project '".length(),
+                                record.getMessage().indexOf("' isn't trusted")))
+                        .toList());
+
+        // Trust Project..., whose dialog of the IDE the user answers with Trust Project
+        var notification = waitForNotification("the servers which aren't loaded must be told");
+        answerTheTrustDialog(notification, TestDialog.YES);
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        var server = serverOf(project, serverId);
+        assertNotNull(server);
+        writeLanguageServer(dir, "server", serverId, "Renamed server", "server");
+        refreshItsFolder(project);
+
+        assertEquals("the project must be watched once it is trusted", LoadState.LOADED, loadTheChanges(project));
+        assertSame(server, serverOf(project, serverId));
+        assertEquals("Renamed server", server.getDisplayName());
+    }
+
+    public void testAProjectNoLongerTrustedLoadsNoChangeOfItsFolder() throws IOException {
+        Path dir = newProjectDir();
+        String serverId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "server", serverId, "Shared server", "server");
+        Project project = openAndListen(dir);
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        var server = serverOf(project, serverId);
+        assertNotNull(server);
+        var loader = ProjectServersLoader.getInstance(project);
+        var reloads = countReloads(project, getTestRootDisposable());
+        List<LogRecord> logs = recordLogs(ProjectServersLoader.class, getTestRootDisposable());
+        TrustedProjects.setProjectTrusted(dir, false);
+
+        writeLanguageServer(dir, "server", serverId, "Shared server", "server --pulled");
+        refreshItsFolder(project);
+        assertTrue(loader.flushChanges());
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        NonBlockingReadActionImpl.waitForAsyncTaskCompletion();
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+
+        assertEquals("nothing must load in a project which is no longer trusted", 0, reloads.get());
+        assertEquals("what loaded stays", LoadState.LOADED, waitLoaded(project));
+        assertSame(server, serverOf(project, serverId));
+        assertEquals("server", server.getCommandLine());
+        assertEquals(List.of(Level.INFO), logs.stream()
+                .filter(record -> record.getMessage().startsWith("The project '" + project.getName() + "' is no "
+                        + "longer trusted: the changes of .lsp4ij aren't loaded"))
+                .map(LogRecord::getLevel)
+                .toList());
+
+        // Trusted again: the next change loads, also of another folder, with the change which wasn't loaded, as each
+        // load reads all of .lsp4ij
+        TrustedProjects.setProjectTrusted(dir, true);
+        String otherId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "other", otherId, "Other server", "other");
+        refreshItsFolder(project);
+
+        assertEquals(LoadState.LOADED, loadTheChanges(project));
+        assertNotNull(serverOf(project, otherId));
+        assertSame(server, serverOf(project, serverId));
+        assertEquals("the change made while the project wasn't trusted must load with it", "server --pulled",
+                server.getCommandLine());
+    }
+
+    public void testTrustLostDuringALoadOfChangesKeepsWhatLoadedAndTheNextChangeLoadsOnceTrustedAgain()
+            throws IOException {
+        Path dir = newProjectDir();
+        String serverId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "server", serverId, "Shared server", "server");
+        Project project = openAndListen(dir);
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        var server = serverOf(project, serverId);
+        assertNotNull(server);
+        var loader = ProjectServersLoader.getInstance(project);
+        List<LogRecord> logs = recordLogs(ProjectServersLoader.class, getTestRootDisposable());
+        loader.setTestHook(step -> {
+            if (ProjectServersLoader.SUBMIT_STEP.equals(step)) {
+                // After the load began
+                TrustedProjects.setProjectTrusted(dir, false);
+            }
+        });
+
+        writeLanguageServer(dir, "server", serverId, "Shared server", "server --revoked");
+        refreshItsFolder(project);
+
+        assertEquals("what loaded stays", LoadState.LOADED, loadTheChanges(project));
+        assertSame(server, serverOf(project, serverId));
+        assertEquals("server", server.getCommandLine());
+        assertEquals(List.of(Level.INFO), logs.stream()
+                .filter(record -> record.getMessage().equals("The project '" + project.getName() + "' is no longer "
+                        + "trusted: the changes of .lsp4ij which it read aren't registered"))
+                .map(LogRecord::getLevel)
+                .toList());
+
+        // Trusted again
+        loader.setTestHook(null);
+        TrustedProjects.setProjectTrusted(dir, true);
+        writeLanguageServer(dir, "server", serverId, "Shared server", "server --trusted");
+        // Of the length of the text which the revoked change wrote
+        touch(dir.resolve(".lsp4ij").resolve("lsp").resolve("server").resolve("template.json"));
+        refreshItsFolder(project);
+
+        assertEquals("the next change must load", LoadState.LOADED, loadTheChanges(project));
+        assertSame(server, serverOf(project, serverId));
+        assertEquals("server --trusted", server.getCommandLine());
+    }
+
+    public void testALoadOfChangesWhichFailsIsToldOnceForEachReasonWithAnotherTry() throws IOException {
+        Path dir = newProjectDir();
+        String serverId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "server", serverId, "Shared server", "server");
+        Project project = openAndListen(dir);
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        var server = serverOf(project, serverId);
+        assertNotNull(server);
+        var loader = ProjectServersLoader.getInstance(project);
+        var reason = new AtomicReference<>("The load failed");
+        loader.setTestHook(step -> {
+            String failure = reason.get();
+            if (ProjectServersLoader.RELOAD_STEP.equals(step) && failure != null) {
+                throw new IllegalStateException(failure);
+            }
+        });
+        List<Throwable> errors = recordErrors();
+
+        writeLanguageServer(dir, "server", serverId, "Shared server", "server --first");
+        refreshItsFolder(project);
+        var failed = flushTheChanges(project);
+
+        assertEquals("The load failed", causeOf(failed).getMessage());
+        assertEquals(1, errors.size());
+        var told = waitForNotification("the load which failed must be told");
+        assertEquals(NotificationType.ERROR, told.getType());
+        assertEquals(LanguageServerBundle.message("language.server.project.reload.failed", "The load failed"),
+                told.getContent());
+        assertEquals(List.of(LanguageServerBundle.message("language.server.project.load.failed.retry")),
+                told.getActions().stream().map(AnAction::getTemplateText).toList());
+        assertEquals("server", server.getCommandLine());
+
+        // The same reason again
+        writeLanguageServer(dir, "server", serverId, "Shared server", "server --second");
+        refreshItsFolder(project);
+        flushTheChanges(project);
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+
+        assertEquals("the same reason must be told once", List.of(told), notifications);
+        assertFalse(told.isExpired());
+
+        // Another reason
+        reason.set("Another failure");
+        writeLanguageServer(dir, "server", serverId, "Shared server", "server --third");
+        refreshItsFolder(project);
+        flushTheChanges(project);
+
+        waitForNotifications(2);
+        var other = notifications.get(1);
+        assertTrue(told.isExpired());
+        assertEquals(LanguageServerBundle.message("language.server.project.reload.failed", "Another failure"),
+                other.getContent());
+
+        // A load which succeeds
+        reason.set(null);
+        writeLanguageServer(dir, "server", serverId, "Shared server", "server --fourth");
+        refreshItsFolder(project);
+
+        assertEquals(LoadState.LOADED, loadTheChanges(project));
+        assertEquals("server --fourth", server.getCommandLine());
+        assertTrue("the failure must expire once a load succeeds", other.isExpired());
+
+        // Try Again, which loads all of .lsp4ij, as the load of the project
+        reason.set("A third failure");
+        writeLanguageServer(dir, "server", serverId, "Shared server", "server --fifth");
+        refreshItsFolder(project);
+        flushTheChanges(project);
+        waitForNotifications(3);
+        var third = notifications.get(2);
+        reason.set(null);
+        fire(third, LanguageServerBundle.message("language.server.project.load.failed.retry"));
+
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        assertSame(server, serverOf(project, serverId));
+        assertEquals("server --fifth", server.getCommandLine());
+        assertTrue(third.isExpired());
+        assertEquals(3, notifications.size());
+    }
+
+    public void testChangesDuringTheLoadOfTheProjectLoadOnceItIsDone() throws Exception {
+        Path dir = newProjectDir();
+        String serverId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "server", serverId, "Shared server", "server");
+        Project project = openListening(dir);
+        var loader = ProjectServersLoader.getInstance(project);
+        var reloads = new AtomicInteger();
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        loader.setTestHook(step -> {
+            if (ProjectServersLoader.RELOAD_STEP.equals(step)) {
+                reloads.incrementAndGet();
+            } else if (ProjectServersLoader.SUBMIT_STEP.equals(step) && entered.getCount() > 0) {
+                // The load of the project, once it watches .lsp4ij, before it reads it
+                entered.countDown();
+                try {
+                    assertTrue(release.await(IN_MEMORY_TIMEOUT_SECONDS, TimeUnit.SECONDS));
+                } catch (InterruptedException e) {
+                    throw new IllegalStateException(e);
+                }
+            }
+        });
+        // Before the project closes, which waits for the load
+        Disposer.register(projectsLifetime, release::countDown);
+        var started = ApplicationManager.getApplication().executeOnPooledThread(loader::load);
+        PlatformTestUtil.waitWithEventsDispatching("the load must start", () -> entered.getCount() == 0,
+                IN_MEMORY_TIMEOUT_SECONDS);
+
+        // As the refreshes of a pull during the load
+        writeLanguageServer(dir, "server", serverId, "Shared server", "server --pulled");
+        loader.reload(new ProjectServersLoader.Changes(Set.of("lsp/server")));
+        loader.reload(new ProjectServersLoader.Changes(Set.of("lsp/other")));
+        loader.reload(new ProjectServersLoader.Changes(Set.of("lsp/server")));
+        assertEquals("the changes must wait for the load", 0, reloads.get());
+        release.countDown();
+
+        PlatformTestUtil.waitWithEventsDispatching("the changes must load once the load is done",
+                () -> started.isDone() && reloads.get() >= 1 && loader.whenLoaded().isDone(),
+                IN_MEMORY_TIMEOUT_SECONDS);
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        assertEquals("the changes which came during the load must load once, together", 1, reloads.get());
+        assertEquals(LoadState.LOADED, loader.whenLoaded().join());
+        var server = serverOf(project, serverId);
+        assertNotNull(server);
+        assertEquals("server --pulled", server.getCommandLine());
+    }
+
+    public void testAFolderCreatedAsTheProjectOpensLoads() throws IOException {
+        Path dir = newProjectDir();
+        String serverId = UUID.randomUUID().toString();
+        Project project = openListening(dir);
+        var loader = ProjectServersLoader.getInstance(project);
+        loader.setTestHook(step -> {
+            if (ProjectServersLoader.ABSENT_STEP.equals(step)) {
+                // A pull, once the load found no .lsp4ij
+                try {
+                    writeLanguageServer(dir, "server", serverId, "Shared server", "server");
+                } catch (IOException e) {
+                    throw new UncheckedIOException(e);
+                }
+            }
+        });
+
+        load(project);
+
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        assertNotNull("the folder created as the project opened must load", serverOf(project, serverId));
+    }
+
+    public void testAProjectWhichClosesWithChangesToLoadLoadsNone() throws IOException {
+        Path dir = newProjectDir();
+        String serverId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "server", serverId, "Shared server", "server");
+        Project project = openAndListen(dir);
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        var loader = ProjectServersLoader.getInstance(project);
+        var reloads = countReloads(project, getTestRootDisposable());
+        List<Throwable> errors = recordErrors();
+        writeLanguageServer(dir, "server", serverId, "Shared server", "server --pulled");
+        refreshItsFolder(project);
+        assertTrue(loader.hasPendingChanges());
+
+        close(project);
+        loader.flushChanges();
+        NonBlockingReadActionImpl.waitForAsyncTaskCompletion();
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+
+        assertEquals(0, reloads.get());
+        assertEquals(List.of(), errors);
+    }
+
+    public void testAProjectWhichClosesDuringALoadOfChangesEndsIt() throws Exception {
+        Path dir = newProjectDir();
+        String serverId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "server", serverId, "Shared server", "server");
+        Project project = openAndListen(dir);
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        var loader = ProjectServersLoader.getInstance(project);
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        loader.setTestHook(step -> {
+            if (ProjectServersLoader.SUBMIT_STEP.equals(step) && entered.getCount() > 0) {
+                entered.countDown();
+                try {
+                    assertTrue(release.await(IN_MEMORY_TIMEOUT_SECONDS, TimeUnit.SECONDS));
+                } catch (InterruptedException e) {
+                    throw new IllegalStateException(e);
+                }
+            }
+        });
+        // Before the project closes, which waits for the load
+        Disposer.register(projectsLifetime, release::countDown);
+        List<Throwable> errors = recordErrors();
+        writeLanguageServer(dir, "server", serverId, "Shared server", "server --pulled");
+        refreshItsFolder(project);
+        var flushed = ApplicationManager.getApplication().executeOnPooledThread(loader::flushChanges);
+        PlatformTestUtil.waitWithEventsDispatching("the load of the changes must start", () -> entered.getCount() == 0,
+                IN_MEMORY_TIMEOUT_SECONDS);
+        var loaded = loader.whenLoaded();
+
+        close(project);
+        release.countDown();
+
+        PlatformTestUtil.waitWithEventsDispatching("the load must end", () -> flushed.isDone() && loaded.isDone(),
+                IN_MEMORY_TIMEOUT_SECONDS);
+        assertInstanceOf(causeOf(loaded), CancellationException.class);
+        NonBlockingReadActionImpl.waitForAsyncTaskCompletion();
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        assertEquals(List.of(), errors);
+    }
+
+    public void testAFolderWithTheIdOfALanguageServerOfAPluginIsToldOnceUntilItHasAnother() throws IOException {
+        // A language server of a plugin whose id is a UUID, as the id of a folder is
+        var pluginServer = new MockLanguageServerDefinition(UUID.randomUUID().toString(), true);
+        var registry = LanguageServersRegistry.getInstance();
+        Project fixtureProject = myFixture.getProject();
+        registry.addServerDefinition(fixtureProject, pluginServer, List.of());
+        try {
+            Path dir = newProjectDir();
+            writeLanguageServer(dir, "plugin", pluginServer.getId(), "Shared server", "server");
+            Project project = openAndListen(dir);
+            assertEquals(LoadState.LOADED, waitLoaded(project));
+            assertNull(serverOf(project, pluginServer.getId()));
+            var told = waitForNotification("the refused folder must be told");
+            assertEquals(ProjectServersLoader.FOLDER_NAME + "/lsp/plugin", told.getTitle());
+            assertEquals(LanguageServerBundle.message("language.server.project.plugin.id.refused", "Shared server",
+                    "plugin", StringUtil.escapeXmlEntities(pluginServer.getDisplayName())), told.getContent());
+
+            // Another change of the folder, which keeps the id
+            write(dir.resolve(".lsp4ij").resolve("lsp").resolve("plugin").resolve("settings.json"),
+                    "{\"changed\": 1}");
+            refreshItsFolder(project);
+            assertEquals(LoadState.LOADED, loadTheChanges(project));
+            PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+
+            assertEquals("the refused folder must be told once", List.of(told), notifications);
+            assertFalse(told.isExpired());
+
+            // An id of its own
+            String ownId = UUID.randomUUID().toString();
+            writeLanguageServer(dir, "plugin", ownId, "Shared server", "server");
+            refreshItsFolder(project);
+            assertEquals(LoadState.LOADED, loadTheChanges(project));
+
+            assertNotNull(serverOf(project, ownId));
+            assertTrue("the notification must expire once the folder has an id of its own", told.isExpired());
+            assertEquals(List.of(told), notifications);
+        } finally {
+            registry.removeServerDefinition(fixtureProject, pluginServer);
+        }
     }
 
     public void testAFolderWithoutATemplateIsNoServerAndOneWithFilesOfAServerIsTold() throws IOException {
@@ -512,7 +1003,8 @@ public class ProjectServersLoaderTest extends LSPCodeInsightFixtureTestCase {
         fire(notification, LanguageServerBundle.message("language.server.project.duplicate.id.write"));
 
         Path template = dir.resolve(".lsp4ij").resolve("lsp").resolve("c-server").resolve("template.json");
-        assertEquals(copyId, JsonParser.parseString(Files.readString(template)).getAsJsonObject().get("id").getAsString());
+        assertEquals(copyId, idOf(awaitOnDisk(template, text -> text != null && text.contains(copyId),
+                "the id must be written")));
         assertTrue("the notification must expire once the id is written", notification.isExpired());
         assertSame(copy, servers.getServerDefinition(copyId));
         assertEquals(1, notifications.size());
@@ -553,10 +1045,11 @@ public class ProjectServersLoaderTest extends LSPCodeInsightFixtureTestCase {
         fire(notification, LanguageServerBundle.message("language.server.project.duplicate.id.write"));
 
         assertTrue("the notification must expire once the id is written", notification.isExpired());
+        assertEquals("and only the value of its id, in its text", copy.replace(serverId, copyId),
+                awaitOnDisk(folder.resolve("template.json"), text -> text != null && text.contains(copyId),
+                        "the id must be written"));
         var written = FolderRevision.readFromDisk(folder, FolderRevision.Format.LANGUAGE_SERVER);
         assertEquals("only template.json changes", withoutTemplate(read), withoutTemplate(written));
-        assertEquals("and only the value of its id, in its text", copy.replace(serverId, copyId),
-                Files.readString(folder.resolve("template.json")));
         assertEquals(written, server.getRevision());
         assertEquals("team-template", server.getModel().templateId());
     }
@@ -592,10 +1085,11 @@ public class ProjectServersLoaderTest extends LSPCodeInsightFixtureTestCase {
         fire(notification, DAPBundle.message("dap.project.duplicate.id.write"));
 
         assertTrue("the notification must expire once the id is written", notification.isExpired());
+        assertEquals("and only the value of its id, in its text", copy.replace(adapterId, copyId),
+                awaitOnDisk(folder.resolve("template.json"), text -> text != null && text.contains(copyId),
+                        "the id must be written"));
         var written = FolderRevision.readFromDisk(folder, FolderRevision.Format.DEBUG_ADAPTER);
         assertEquals("only template.json changes", withoutTemplate(read), withoutTemplate(written));
-        assertEquals("and only the value of its id, in its text", copy.replace(adapterId, copyId),
-                Files.readString(folder.resolve("template.json")));
         assertEquals(written, adapter.getRevision());
     }
 
@@ -1037,8 +1531,9 @@ public class ProjectServersLoaderTest extends LSPCodeInsightFixtureTestCase {
         var notification = waitForNotification("the folder which failed must be told");
         assertEquals(NotificationType.ERROR, notification.getType());
         assertEquals(".lsp4ij/lsp/b-server", notification.getTitle());
-        assertEquals(LanguageServerBundle.message("language.server.project.folder.unloadable", ".lsp4ij/lsp/b-server",
-                "The registration failed"), notification.getContent());
+        assertEquals("told as a bug of LSP4IJ, as its files were read",
+                LanguageServerBundle.message("language.server.project.folder.load.error", ".lsp4ij/lsp/b-server",
+                        "The registration failed"), notification.getContent());
         assertEquals("logged as a bug", List.of(failure), errors);
     }
 
@@ -1618,6 +2113,614 @@ public class ProjectServersLoaderTest extends LSPCodeInsightFixtureTestCase {
         assertNotNull(serverOf(project, failingId));
     }
 
+    public void testTryAgainAfterALoadWhichFailedUpdatesAFolderWhichRegisteredBeforeTheFailureAndChangedSince()
+            throws IOException {
+        Path dir = newProjectDir();
+        String firstId = UUID.randomUUID().toString();
+        String failingId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "a-server", firstId, "First", "server");
+        writeLanguageServer(dir, "b-server", failingId, "Failing", "server");
+        Project project = openListening(dir);
+        var loader = ProjectServersLoader.getInstance(project);
+        // An error, which no folder catches, as a class which is missing, once the first folder registered
+        var failure = new NoClassDefFoundError("The registration failed");
+        loader.setTestHook(step -> {
+            if ("lsp/b-server".equals(step)) {
+                throw failure;
+            }
+        });
+        List<Throwable> errors = recordErrors();
+
+        load(project);
+
+        var failed = loader.whenLoaded();
+        PlatformTestUtil.waitWithEventsDispatching("the load must end", failed::isDone, IN_MEMORY_TIMEOUT_SECONDS);
+        assertSame(failure, causeOf(failed));
+        var first = serverOf(project, firstId);
+        assertNotNull("the folder before the failure must be registered", first);
+        assertNull(serverOf(project, failingId));
+        var notification = waitForNotification("the load which failed must be told");
+        assertLoadFailed("The registration failed", notification);
+
+        // A pull which changes the folder which registered, before the user tries again
+        writeLanguageServer(dir, "a-server", firstId, "First", "server --pulled");
+        refreshItsFolder(project);
+        loader.setTestHook(null);
+        fire(notification, LanguageServerBundle.message("language.server.project.load.failed.retry"));
+
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        assertSame("the language server must be updated in place", first, serverOf(project, firstId));
+        assertEquals("server --pulled", first.getCommandLine());
+        assertEquals("server --pulled", first.getModel().command());
+        assertEquals("with the revision of its folder which it was read from",
+                FolderRevision.readFromDisk(dir.resolve(".lsp4ij").resolve("lsp").resolve("a-server"),
+                        FolderRevision.Format.LANGUAGE_SERVER), first.getRevision());
+        assertNotNull(serverOf(project, failingId));
+        assertTrue(notification.isExpired());
+        assertEquals(List.of(failure), errors);
+    }
+
+    public void testAnUpdateOfTheLanguagesCancelledOnceTheServersRegisteredIsMadeByTheNextLoad() throws IOException {
+        Path dir = newProjectDir();
+        String serverId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "server", serverId, "Shared server", "server");
+        Project project = openListening(dir);
+        var cancelling = new AtomicBoolean(true);
+        var matches = new AtomicInteger();
+        cancelTheUpdateOfTheLanguages(PATTERN, cancelling, matches, getTestRootDisposable());
+
+        // The load of the project, once its language server registered
+        load(project);
+        var loader = ProjectServersLoader.getInstance(project);
+        var cancelled = loader.whenLoaded();
+        PlatformTestUtil.waitWithEventsDispatching("the load must end", cancelled::isDone, IN_MEMORY_TIMEOUT_SECONDS);
+        assertFalse("the update of the languages must have been cancelled", cancelling.get());
+        assertInstanceOf(causeOf(cancelled), CancellationException.class);
+        assertNotNull("the language server is registered", serverOf(project, serverId));
+        var notification = waitForNotification("the load which was cancelled must be told");
+        int beforeTryAgain = matches.get();
+
+        // Try Again, which registers nothing new
+        fire(notification, LanguageServerBundle.message("language.server.project.load.failed.retry"));
+
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        assertTrue("Try Again must update the languages", matches.get() > beforeTryAgain);
+
+        // A load of the changes, whose new language server registers, once it did
+        cancelling.set(true);
+        String otherId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "other", otherId, "Other server", "other");
+        refreshItsFolder(project);
+        var cancelledAgain = flushTheChanges(project);
+        assertFalse("the update of the languages must have been cancelled", cancelling.get());
+        assertInstanceOf(causeOf(cancelledAgain), CancellationException.class);
+        assertNotNull(serverOf(project, otherId));
+        int beforeTheNextChange = matches.get();
+
+        // The next change, which registers nothing new
+        writeLanguageServer(dir, "server", serverId, "Shared server", "server --changed");
+        refreshItsFolder(project);
+
+        assertEquals(LoadState.LOADED, loadTheChanges(project));
+        assertEquals("server --changed", Objects.requireNonNull(serverOf(project, serverId)).getCommandLine());
+        int afterTheNextChange = matches.get();
+        assertTrue("the next load must update the languages", afterTheNextChange > beforeTheNextChange);
+
+        // And once they are, the next one, whose change of a command doesn't change them, doesn't
+        writeLanguageServer(dir, "server", serverId, "Shared server", "server --again");
+        refreshItsFolder(project);
+
+        assertEquals(LoadState.LOADED, loadTheChanges(project));
+        assertEquals(afterTheNextChange, matches.get());
+    }
+
+    public void testALoadOfChangesWhoseUpdateOfTheLanguagesIsCancelledLoadsTheRestUntoldAndLoadsAgain()
+            throws IOException {
+        Path dir = newProjectDir();
+        String serverId = UUID.randomUUID().toString();
+        String adapterId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "server", serverId, "Shared server", "server");
+        writeDebugAdapter(dir, "adapter", adapterId, "Shared adapter");
+        Project project = openAndListen(dir);
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        var loader = ProjectServersLoader.getInstance(project);
+        var cancelling = new AtomicBoolean(true);
+        var matches = new AtomicInteger();
+        cancelTheUpdateOfTheLanguages(PATTERN, cancelling, matches, getTestRootDisposable());
+
+        // A pull which adds a language server, whose registration updates the languages, and renames the debug adapter,
+        // which loads after the language servers
+        String otherId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "other", otherId, "Other server", "other");
+        writeDebugAdapter(dir, "adapter", adapterId, "Renamed adapter");
+        refreshItsFolder(project);
+        var cancelled = flushTheChanges(project);
+
+        assertFalse("the update of the languages must have been cancelled", cancelling.get());
+        assertInstanceOf(causeOf(cancelled), CancellationException.class);
+        assertNotNull(serverOf(project, otherId));
+        assertEquals("the debug adapters must load all the same", "Renamed adapter",
+                Objects.requireNonNull(adapterOf(project, adapterId)).getName());
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        assertEquals("a load of changes which was cancelled isn't told", List.of(), notifications);
+        assertTrue("its changes must wait to be loaded again", loader.hasPendingChanges());
+        int beforeTheNextLoad = matches.get();
+
+        // Loaded again, without another change
+        assertEquals(LoadState.LOADED, loadTheChanges(project));
+
+        assertTrue("the load again must update the languages", matches.get() > beforeTheNextLoad);
+        assertFalse(loader.hasPendingChanges());
+        assertEquals(List.of(), notifications);
+    }
+
+    public void testALoadOfChangesWhoseFoldersThrowTheSameCancellationIsCancelledAndLoadsAgain() throws IOException {
+        Path dir = newProjectDir();
+        String firstId = UUID.randomUUID().toString();
+        String secondId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "first", firstId, "First server", "first");
+        writeLanguageServer(dir, "second", secondId, "Second server", "second");
+        Project project = openAndListen(dir);
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        var loader = ProjectServersLoader.getInstance(project);
+        var servers = ProjectLanguageServers.getInstance(project);
+        // One cancellation, which the reloads of both folders throw, as steps which rethrow that of their task
+        var cancellation = new ProcessCanceledException();
+        var cancelling = new AtomicBoolean(true);
+        servers.setReloadTestHook(() -> {
+            if (cancelling.get()) {
+                throw cancellation;
+            }
+        });
+        Disposer.register(getTestRootDisposable(), () -> servers.setReloadTestHook(null));
+
+        writeLanguageServer(dir, "first", firstId, "First server", "first --pulled");
+        writeLanguageServer(dir, "second", secondId, "Second server", "second --pulled");
+        refreshItsFolder(project);
+        var cancelled = flushTheChanges(project);
+
+        assertSame("the load must end with the cancellation, which can't suppress itself", cancellation,
+                causeOf(cancelled));
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        assertEquals("a load of changes which was cancelled isn't told", List.of(), notifications);
+        assertTrue("its changes must wait to be loaded again", loader.hasPendingChanges());
+
+        cancelling.set(false);
+        assertEquals(LoadState.LOADED, loadTheChanges(project));
+        assertEquals("first --pulled", Objects.requireNonNull(serverOf(project, firstId)).getCommandLine());
+        assertEquals("second --pulled", Objects.requireNonNull(serverOf(project, secondId)).getCommandLine());
+    }
+
+    public void testALoadOfChangesWhichIsCancelledLoadsAgainAFewTimesAndThenWithTheNextChange() throws IOException {
+        Path dir = newProjectDir();
+        String serverId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "server", serverId, "Shared server", "server");
+        Project project = openAndListen(dir);
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        var server = serverOf(project, serverId);
+        assertNotNull(server);
+        var loader = ProjectServersLoader.getInstance(project);
+        var cancelling = new AtomicBoolean(true);
+        var reloads = new AtomicInteger();
+        loader.setTestHook(step -> {
+            if (ProjectServersLoader.RELOAD_STEP.equals(step)) {
+                reloads.incrementAndGet();
+                if (cancelling.get()) {
+                    throw new Stopped();
+                }
+            }
+        });
+        List<LogRecord> logs = recordLogs(ProjectServersWatcher.class, getTestRootDisposable());
+
+        writeLanguageServer(dir, "server", serverId, "Shared server", "server --first");
+        refreshItsFolder(project);
+        // More flushes than the load and its tries again, each of which waits for the next flush
+        for (int i = 0; i < ProjectServersWatcher.MAX_RETRIES + 3; i++) {
+            assertTrue(loader.flushChanges());
+            PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        }
+
+        assertEquals("the load must be tried again a few times", ProjectServersWatcher.MAX_RETRIES + 1,
+                reloads.get());
+        assertEquals("server", server.getCommandLine());
+        assertEquals(List.of(), notifications);
+        assertEquals("that they wait for the next change must be logged", List.of(Level.WARNING), logs.stream()
+                .map(LogRecord::getLevel)
+                .filter(level -> level.intValue() >= Level.WARNING.intValue())
+                .toList());
+
+        // The next change, which loads them with its own
+        cancelling.set(false);
+        String otherId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "other", otherId, "Other server", "other");
+        refreshItsFolder(project);
+
+        assertEquals(LoadState.LOADED, loadTheChanges(project));
+        assertEquals(ProjectServersWatcher.MAX_RETRIES + 2, reloads.get());
+        assertNotNull(serverOf(project, otherId));
+        assertSame(server, serverOf(project, serverId));
+        assertEquals("the changes which waited must load with the next one", "server --first",
+                server.getCommandLine());
+    }
+
+    public void testALoadOfChangesWhichFailsIsToldBeforeTheChangesWhichCameMeanwhileLoad() throws Exception {
+        Path dir = newProjectDir();
+        String serverId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "server", serverId, "Shared server", "server");
+        Project project = openAndListen(dir);
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        var server = serverOf(project, serverId);
+        assertNotNull(server);
+        var loader = ProjectServersLoader.getInstance(project);
+        var reloads = new AtomicInteger();
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var toldBeforeTheNextLoad = new AtomicReference<Boolean>();
+        loader.setTestHook(step -> {
+            if (!ProjectServersLoader.RELOAD_STEP.equals(step)) {
+                return;
+            }
+            if (reloads.incrementAndGet() == 1) {
+                entered.countDown();
+                try {
+                    assertTrue(release.await(IN_MEMORY_TIMEOUT_SECONDS, TimeUnit.SECONDS));
+                } catch (InterruptedException e) {
+                    throw new IllegalStateException(e);
+                }
+                throw new IllegalStateException("The load failed");
+            }
+            // The load of the changes which came during the one which failed
+            toldBeforeTheNextLoad.compareAndSet(null, !notifications.isEmpty());
+        });
+        // Before the project closes, which waits for the load
+        Disposer.register(projectsLifetime, release::countDown);
+        writeLanguageServer(dir, "server", serverId, "Shared server", "server --first");
+        refreshItsFolder(project);
+        // The first load, which waits before it reads the folder, in the background
+        var first = ApplicationManager.getApplication().executeOnPooledThread(loader::flushChanges);
+        PlatformTestUtil.waitWithEventsDispatching("the first load must start", () -> entered.getCount() == 0,
+                IN_MEMORY_TIMEOUT_SECONDS);
+
+        // A change during that load, which loads once it is done
+        writeLanguageServer(dir, "server", serverId, "Shared server", "server --second");
+        refreshItsFolder(project);
+        loader.reload(new ProjectServersLoader.Changes(Set.of("lsp/server")));
+        release.countDown();
+
+        PlatformTestUtil.waitWithEventsDispatching("the change which came during the load must load",
+                () -> first.isDone() && "server --second".equals(server.getCommandLine())
+                        && loader.whenLoaded().isDone(), IN_MEMORY_TIMEOUT_SECONDS);
+        assertEquals("the failure must be told before the next load, which expires it once it succeeds",
+                Boolean.TRUE, toldBeforeTheNextLoad.get());
+        assertEquals(LoadState.LOADED, loader.whenLoaded().join());
+        assertEquals(1, notifications.size());
+        assertEquals(LanguageServerBundle.message("language.server.project.reload.failed", "The load failed"),
+                notifications.get(0).getContent());
+        assertTrue("the failure must expire once the load after it succeeded", notifications.get(0).isExpired());
+    }
+
+    public void testALoadOfChangesWhichAnErrorEndsKeepsTheProblemsOfTheFoldersWhichItDidNotReach() throws IOException {
+        Path dir = newProjectDir();
+        String serverId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "server", serverId, "Shared server", "server");
+        String adapterId = UUID.randomUUID().toString();
+        writeDebugAdapter(dir, "adapter", adapterId, "Adapter");
+        // A problem which is told once the debug adapter registered, after the language servers
+        write(dir.resolve(".lsp4ij").resolve("dap").resolve("adapter").resolve("template.json"), """
+                {"id": "%s", "name": "Adapter", "launch": {"default": "adapter"},
+                 "defaultLaunchConfiguration": "launch.gone.json"}""".formatted(adapterId));
+        Project project = openAndListen(dir);
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        var told = waitForNotification("the problem of the debug adapter must be told");
+        assertEquals(".lsp4ij/dap/adapter", told.getTitle());
+        // As a bug of LSP4IJ, which the language servers, which load first, hit
+        var error = new Error("The update failed");
+        ProjectServersLoader.getInstance(project).setTestHook(step -> {
+            if ("lsp/server".equals(step)) {
+                throw error;
+            }
+        });
+        List<Throwable> errors = recordErrors();
+
+        writeLanguageServer(dir, "server", serverId, "Shared server", "server --changed");
+        refreshItsFolder(project);
+        var failed = flushTheChanges(project);
+
+        assertSame(error, causeOf(failed));
+        waitForNotifications(2);
+        assertEquals(LanguageServerBundle.message("language.server.project.reload.failed", "The update failed"),
+                notifications.get(1).getContent());
+        assertFalse("the problem of the folder which the load didn't reach must stay told", told.isExpired());
+        assertEquals("logged as a bug", List.of(error), errors);
+    }
+
+    public void testTryAgainOnceTheFolderIsGoneUnregistersItsServers() throws IOException {
+        Path dir = newProjectDir();
+        String serverId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "server", serverId, "Shared server", "server");
+        Project project = openAndListen(dir);
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        assertNotNull(serverOf(project, serverId));
+        var loader = ProjectServersLoader.getInstance(project);
+        loader.setTestHook(step -> {
+            if (ProjectServersLoader.RELOAD_STEP.equals(step)) {
+                throw new IllegalStateException("The load failed");
+            }
+        });
+        writeLanguageServer(dir, "server", serverId, "Shared server", "server --changed");
+        refreshItsFolder(project);
+        flushTheChanges(project);
+        var told = waitForNotification("the load which failed must be told");
+        loader.setTestHook(null);
+
+        // .lsp4ij deleted, as by a checkout, before Try Again
+        assertTrue(FileUtil.delete(dir.resolve(".lsp4ij").toFile()));
+        refreshItsFolder(project);
+        fire(told, LanguageServerBundle.message("language.server.project.load.failed.retry"));
+
+        assertEquals(LoadState.NONE, waitLoaded(project));
+        assertNull("the language server of the folder which is gone must be unregistered",
+                serverOf(project, serverId));
+        assertTrue(told.isExpired());
+    }
+
+    public void testAFolderWhichIsGoneAndWhoseServerCantBeUnregisteredIsToldAsABugWithoutItsFolder()
+            throws IOException {
+        Path dir = newProjectDir();
+        String serverId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "gone", serverId, "Gone server", "server");
+        Project project = openAndListen(dir);
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        assertNotNull(serverOf(project, serverId));
+        var failure = new IllegalStateException("The removal failed");
+        ProjectServersLoader.getInstance(project).setTestHook(step -> {
+            if (("lsp/gone" + ProjectServersLoader.UNREGISTER_STEP).equals(step)) {
+                throw failure;
+            }
+        });
+        List<Throwable> errors = recordErrors();
+
+        assertTrue(FileUtil.delete(dir.resolve(".lsp4ij").resolve("lsp").resolve("gone").toFile()));
+        refreshItsFolder(project);
+
+        assertEquals(LoadState.LOADED, loadTheChanges(project));
+        var notification = waitForNotification("the language server which couldn't be unregistered must be told");
+        assertEquals(NotificationType.ERROR, notification.getType());
+        assertEquals(".lsp4ij/lsp/gone", notification.getTitle());
+        assertEquals(LanguageServerBundle.message("language.server.project.folder.unregister.error", ".lsp4ij/lsp/gone",
+                "The removal failed"), notification.getContent());
+        assertEquals("no action shows its folder, which is gone", List.of(), notification.getActions());
+        assertEquals("logged as a bug", List.of(failure), errors);
+    }
+
+    public void testAFolderWhichIsGoneAndWhoseDebugAdapterCantBeUnregisteredIsToldAsABugWithoutItsFolder()
+            throws IOException {
+        Path dir = newProjectDir();
+        String adapterId = UUID.randomUUID().toString();
+        writeDebugAdapter(dir, "gone", adapterId, "Gone adapter");
+        Project project = openAndListen(dir);
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        assertNotNull(adapterOf(project, adapterId));
+        var failure = new IllegalStateException("The removal failed");
+        ProjectServersLoader.getInstance(project).setTestHook(step -> {
+            if (("dap/gone" + ProjectServersLoader.UNREGISTER_STEP).equals(step)) {
+                throw failure;
+            }
+        });
+        List<Throwable> errors = recordErrors();
+
+        assertTrue(FileUtil.delete(dir.resolve(".lsp4ij").resolve("dap").resolve("gone").toFile()));
+        refreshItsFolder(project);
+
+        assertEquals(LoadState.LOADED, loadTheChanges(project));
+        var notification = waitForNotification("the debug adapter which couldn't be unregistered must be told");
+        assertEquals(NotificationType.ERROR, notification.getType());
+        assertEquals(".lsp4ij/dap/gone", notification.getTitle());
+        assertEquals(LanguageServerBundle.message("language.server.project.folder.unregister.error", ".lsp4ij/dap/gone",
+                "The removal failed"), notification.getContent());
+        assertEquals("no action shows its folder, which is gone", List.of(), notification.getActions());
+        assertEquals("logged as a bug", List.of(failure), errors);
+    }
+
+    public void testARegisteredFolderWhoseFilesCantBeListedKeepsItsServerAndSaysSo() throws IOException {
+        Path dir = newProjectDir();
+        String serverId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "server", serverId, "Shared server", "server");
+        Project project = openAndListen(dir);
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        var server = serverOf(project, serverId);
+        assertNotNull(server);
+        var model = server.getModel();
+        Path folder = dir.resolve(".lsp4ij").resolve("lsp").resolve("server");
+        if (!folder.toFile().setReadable(false) || Files.isReadable(folder)) {
+            // Neither on Windows, where a folder can't be made unreadable so, nor for a user who reads every file
+            return;
+        }
+        Notification notification;
+        try {
+            refreshItsFolder(project);
+            assertEquals(LoadState.LOADED, loadTheChanges(project));
+
+            assertSame("the language server whose folder can't be listed must stay", server,
+                    serverOf(project, serverId));
+            assertSame(model, server.getModel());
+            notification = waitForNotification("the folder which can't be listed must be told");
+            assertEquals(".lsp4ij/lsp/server", notification.getTitle());
+            assertTrue(notification.getContent(), notification.getContent().startsWith(LanguageServerBundle.message(
+                    "language.server.project.folder.unloadable.kept", ".lsp4ij/lsp/server", "")));
+        } finally {
+            assertTrue(folder.toFile().setReadable(true));
+        }
+
+        // Readable again
+        refreshItsFolder(project);
+        assertEquals(LoadState.LOADED, loadTheChanges(project));
+
+        assertSame(server, serverOf(project, serverId));
+        assertTrue("the notification must expire once the folder reads again", notification.isExpired());
+    }
+
+    public void testAFolderOfAKindWhoseFoldersCantBeListedKeepsItsServersAndSaysSo() throws IOException {
+        assertAnUnlistedFolderKeepsTheServersInIt("lsp", ".lsp4ij/lsp");
+    }
+
+    public void testAFolderOfDebugAdaptersWhoseFoldersCantBeListedKeepsItsServersAndSaysSo() throws IOException {
+        assertAnUnlistedFolderKeepsTheServersInIt("dap", ".lsp4ij/dap");
+    }
+
+    public void testAFolderWhichIsGoneOnDiskOnceTheVfsSawItIsNoFolderWhichCantBeRead() throws IOException {
+        Path dir = newProjectDir();
+        String serverId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "server", serverId, "Shared server", "server");
+        Project project = openAndListen(dir);
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        // Folders which the VFS sees empty, as a checkout creates them before it fills them
+        Path lsp = dir.resolve(".lsp4ij").resolve("lsp");
+        Path gone = Files.createDirectories(lsp.resolve("gone"));
+        Path replaced = Files.createDirectories(lsp.resolve("replaced"));
+        refreshItsFolder(project);
+        // And which are gone on disk before the load reads them: one deleted, and one which is a file now
+        Files.delete(gone);
+        Files.delete(replaced);
+        Files.writeString(replaced, "a file");
+
+        assertEquals(LoadState.LOADED, loadTheChanges(project));
+
+        assertNotNull(serverOf(project, serverId));
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        assertEquals("a folder which is gone isn't one which can't be read", List.of(),
+                notifications.stream().map(Notification::getTitle).toList());
+        // As the next refresh of the VFS tells
+        refreshItsFolder(project);
+        assertEquals(LoadState.LOADED, loadTheChanges(project));
+        assertNotNull(serverOf(project, serverId));
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        assertEquals(List.of(), notifications.stream().map(Notification::getTitle).toList());
+    }
+
+    public void testAFolderLsp4ijWhoseFoldersCantBeListedKeepsItsServersAndSaysSo() throws IOException {
+        assertAnUnlistedFolderKeepsTheServersInIt("", ".lsp4ij");
+    }
+
+    public void testAFolderWhoseBaseCantBeListedKeepsWhatItLoadedLastAndSaysSo() throws IOException {
+        Path dir = newProjectDir();
+        String serverId = UUID.randomUUID().toString();
+        String adapterId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "server", serverId, "Shared server", "server");
+        writeDebugAdapter(dir, "adapter", adapterId, "Shared adapter");
+        Path serverFolder = dir.resolve(".lsp4ij").resolve("lsp").resolve("server");
+        Path adapterFolder = dir.resolve(".lsp4ij").resolve("dap").resolve("adapter");
+        List<Path> folders = List.of(serverFolder, adapterFolder);
+        for (Path folder : folders) {
+            write(folder.resolve("base").resolve("template.json"),
+                    Files.readString(folder.resolve("template.json")));
+        }
+        Project project = openAndListen(dir);
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        var server = Objects.requireNonNull(serverOf(project, serverId));
+        var adapter = Objects.requireNonNull(adapterOf(project, adapterId));
+        var serverModel = server.getModel();
+        var adapterModel = adapter.getModel();
+        var serverRevision = server.getRevision();
+        var adapterRevision = adapter.getRevision();
+        assertNotNull(serverModel.templateBase());
+        assertNotNull(adapterModel.templateBase());
+        if (!serverFolder.resolve("base").toFile().setReadable(false)
+                || Files.isReadable(serverFolder.resolve("base"))) {
+            // Neither on Windows, where a folder can't be made unreadable so, nor for a user who reads every file
+            return;
+        }
+        try {
+            assertTrue(adapterFolder.resolve("base").toFile().setReadable(false));
+            // And a change of their folders, as a pull which only formats their templates, which loads them again
+            for (Path folder : folders) {
+                Path template = folder.resolve("template.json");
+                Files.writeString(template, "\n" + Files.readString(template));
+            }
+            refreshItsFolder(project);
+            assertEquals(LoadState.LOADED, loadTheChanges(project));
+
+            assertSame("the language server whose base can't be listed must keep what it loaded, its base included",
+                    serverModel, server.getModel());
+            assertEquals(serverRevision, server.getRevision());
+            assertSame(adapterModel, adapter.getModel());
+            assertEquals(adapterRevision, adapter.getRevision());
+            PlatformTestUtil.waitWithEventsDispatching("the folders whose base can't be listed must be told",
+                    () -> notifications.size() == 2, IN_MEMORY_TIMEOUT_SECONDS);
+            assertEquals(Set.of(".lsp4ij/lsp/server", ".lsp4ij/dap/adapter"),
+                    notifications.stream().map(Notification::getTitle).collect(Collectors.toSet()));
+            for (var notification : notifications) {
+                assertTrue(notification.getContent(), notification.getContent().startsWith(LanguageServerBundle.message(
+                        "language.server.project.folder.unloadable.kept", notification.getTitle(), "")));
+            }
+        } finally {
+            for (Path folder : folders) {
+                folder.resolve("base").toFile().setReadable(true);
+            }
+        }
+
+        // Listed again
+        refreshItsFolder(project);
+        assertEquals(LoadState.LOADED, loadTheChanges(project));
+
+        assertEquals(FolderRevision.readFromDisk(serverFolder, FolderRevision.Format.LANGUAGE_SERVER),
+                server.getRevision());
+        assertNotNull(server.getModel().templateBase());
+        assertEquals(FolderRevision.readFromDisk(adapterFolder, FolderRevision.Format.DEBUG_ADAPTER),
+                adapter.getRevision());
+        assertNotNull(adapter.getModel().templateBase());
+        assertTrue("the notifications must expire once the bases can be listed again",
+                notifications.stream().allMatch(Notification::isExpired));
+    }
+
+    /**
+     * Asserts that the servers in the given folder of {@code .lsp4ij}, or in {@code .lsp4ij} itself, stay registered
+     * with what they loaded once its folders can't be listed, which the VFS then gives none of, as for an empty folder,
+     * and that a notification of the given title says so, which expires once it can be listed again.
+     */
+    private void assertAnUnlistedFolderKeepsTheServersInIt(@NotNull String path, @NotNull String title)
+            throws IOException {
+        Path dir = newProjectDir();
+        String serverId = UUID.randomUUID().toString();
+        String adapterId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "server", serverId, "Shared server", "server");
+        writeDebugAdapter(dir, "adapter", adapterId, "Shared adapter");
+        Project project = openAndListen(dir);
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        var server = serverOf(project, serverId);
+        var adapter = adapterOf(project, adapterId);
+        assertNotNull(server);
+        assertNotNull(adapter);
+        Path folder = path.isEmpty() ? dir.resolve(".lsp4ij") : dir.resolve(".lsp4ij").resolve(path);
+        if (!folder.toFile().setReadable(false) || Files.isReadable(folder)) {
+            // Neither on Windows, where a folder can't be made unreadable so, nor for a user who reads every file
+            return;
+        }
+        Notification notification;
+        try {
+            refreshItsFolder(project);
+            assertEquals(LoadState.LOADED, loadTheChanges(project));
+
+            assertSame("the language server in the folder which can't be listed must stay", server,
+                    serverOf(project, serverId));
+            assertSame("the debug adapter must stay", adapter, adapterOf(project, adapterId));
+            notification = waitForNotification("the folder which can't be listed must be told");
+            assertEquals(title, notification.getTitle());
+            assertTrue(notification.getContent(), notification.getContent().startsWith(LanguageServerBundle.message(
+                    "language.server.project.folder.unloadable.kept", title, "")));
+        } finally {
+            assertTrue(folder.toFile().setReadable(true));
+        }
+
+        // Listed again
+        refreshItsFolder(project);
+        assertEquals(LoadState.LOADED, loadTheChanges(project));
+
+        assertSame(server, serverOf(project, serverId));
+        assertSame(adapter, adapterOf(project, adapterId));
+        assertTrue("the notification must expire once the folder can be listed again", notification.isExpired());
+    }
+
     public void testACancelledLoadEndsAsCancelled() throws Exception {
         Path dir = newProjectDir();
         writeLanguageServer(dir, "server", UUID.randomUUID().toString(), "Shared server", "server");
@@ -1820,7 +2923,8 @@ public class ProjectServersLoaderTest extends LSPCodeInsightFixtureTestCase {
         fire(notification, DAPBundle.message("dap.project.duplicate.id.write"));
 
         Path template = dir.resolve(".lsp4ij").resolve("dap").resolve("b-adapter").resolve("template.json");
-        assertEquals(copyId, JsonParser.parseString(Files.readString(template)).getAsJsonObject().get("id").getAsString());
+        assertEquals(copyId, idOf(awaitOnDisk(template, text -> text != null && text.contains(copyId),
+                "the id must be written")));
         assertTrue("the notification must expire once the id is written", notification.isExpired());
         assertSame(copy, adapterOf(project, copyId));
     }
@@ -1851,7 +2955,8 @@ public class ProjectServersLoaderTest extends LSPCodeInsightFixtureTestCase {
         // Write New Id
         fire(notification, DAPBundle.message("dap.project.duplicate.id.write"));
 
-        var template = JsonParser.parseString(Files.readString(folder.resolve("template.json"))).getAsJsonObject();
+        var template = JsonParser.parseString(Objects.requireNonNull(awaitOnDisk(folder.resolve("template.json"),
+                text -> text != null && text.contains(copyId), "the id must be written"))).getAsJsonObject();
         assertEquals(copyId, template.get("id").getAsString());
         assertEquals("launch.json", template.get("defaultLaunchConfiguration").getAsString());
         assertEquals("launch.json",
@@ -2051,15 +3156,47 @@ public class ProjectServersLoaderTest extends LSPCodeInsightFixtureTestCase {
     }
 
     /**
-     * Closes the given project, unless the test closed it: its editors first, which would hold the documents of their
-     * files.
+     * Closes the given project, unless the test closed it: first its editors, which would keep the documents of their
+     * files, then the project, also if the editors fail to close. The close disposes the language servers of the
+     * project, which stops them, and then this waits until their processes have ended: the threads of the IDE which
+     * read the output of a process end with it, which the test framework finds leaked otherwise, as the stop of a
+     * closing project only asks a process to end. The language servers aren't stopped before the close: one which is
+     * stopped in an open project starts again, with a new process, for a request about one of its files, as one which
+     * a feature makes late; one which is disposed never starts again.
      */
     private static void close(@NotNull Project project) {
         if (project.isDisposed()) {
             return;
         }
-        FileEditorManagerEx.getInstanceEx(project).closeAllFiles();
-        PlatformTestUtil.forceCloseProjectWithoutSaving(project);
+        // Before the close, which disposes the accessor of the project
+        var accessor = project.getServiceIfCreated(LanguageServiceAccessor.class);
+        List<LanguageServerWrapper> servers = accessor != null ? List.copyOf(accessor.getStartedServers()) : List.of();
+        try {
+            FileEditorManagerEx.getInstanceEx(project).closeAllFiles();
+        } finally {
+            PlatformTestUtil.forceCloseProjectWithoutSaving(project);
+        }
+        waitUntilTheirProcessesEnded(servers);
+    }
+
+    /**
+     * Waits until the processes of the given language servers have ended, once their project closed, which disposed
+     * them: the last process of each, whose pid it keeps once it is stopped, also one which it started again before the
+     * close.
+     */
+    private static void waitUntilTheirProcessesEnded(@NotNull List<LanguageServerWrapper> servers) {
+        List<ProcessHandle> processes = servers.stream()
+                .map(LanguageServerWrapper::getCurrentProcessId)
+                .filter(Objects::nonNull)
+                .flatMap(pid -> ProcessHandle.of(pid).stream())
+                .toList();
+        Supplier<List<Long>> alive = () -> processes.stream()
+                .filter(ProcessHandle::isAlive)
+                .map(ProcessHandle::pid)
+                .toList();
+        PlatformTestUtil.waitWithEventsDispatching(
+                () -> "the processes of the language servers must end once their project is closed: " + alive.get(),
+                () -> alive.get().isEmpty(), SERVER_START_TIMEOUT_SECONDS);
     }
 
     /**
@@ -2082,6 +3219,19 @@ public class ProjectServersLoaderTest extends LSPCodeInsightFixtureTestCase {
         PlatformTestUtil.waitWithEventsDispatching("the servers of .lsp4ij must load", loaded::isDone,
                 SERVER_START_TIMEOUT_SECONDS);
         return loaded.join();
+    }
+
+    /**
+     * Loads the changes of .lsp4ij of the given project which wait to be loaded, and waits until their load is done,
+     * also if it fails.
+     */
+    private static @NotNull CompletableFuture<LoadState> flushTheChanges(@NotNull Project project) {
+        var loader = ProjectServersLoader.getInstance(project);
+        assertTrue("changes must wait to be loaded", loader.hasPendingChanges());
+        assertTrue(loader.flushChanges());
+        var loaded = loader.whenLoaded();
+        PlatformTestUtil.waitWithEventsDispatching("the changes must load", loaded::isDone, IN_MEMORY_TIMEOUT_SECONDS);
+        return loaded;
     }
 
     /**
@@ -2170,6 +3320,15 @@ public class ProjectServersLoaderTest extends LSPCodeInsightFixtureTestCase {
     }
 
     /**
+     * Makes the given file, which a test wrote again with a text of the same length, newer on disk, as the refresh of
+     * the VFS, which compares their lengths and their times, may otherwise miss the change, within the resolution of the
+     * time of the file system.
+     */
+    private static void touch(@NotNull Path file) throws IOException {
+        Files.setLastModifiedTime(file, FileTime.fromMillis(Files.getLastModifiedTime(file).toMillis() + 2000));
+    }
+
+    /**
      * A cancellation which isn't a {@link CancellationException}.
      */
     private static final class Stopped extends RuntimeException implements ControlFlowException {
@@ -2191,19 +3350,6 @@ public class ProjectServersLoaderTest extends LSPCodeInsightFixtureTestCase {
                     }
                 });
         return performed;
-    }
-
-    /**
-     * Runs the action of the given text of the given notification, as a click on it does.
-     */
-    private static void fire(@NotNull Notification notification, @NotNull String text) {
-        var action = notification.getActions().stream()
-                .filter(candidate -> text.equals(candidate.getTemplateText()))
-                .findFirst()
-                .orElseThrow(() -> new AssertionError("no action " + text + " in " + notification.getActions()));
-        // The notification's own context, as a click on it gives: the actions use their own project
-        Notification.fire(notification, action, null);
-        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
     }
 
     /**
@@ -2289,21 +3435,6 @@ public class ProjectServersLoaderTest extends LSPCodeInsightFixtureTestCase {
     }
 
     /**
-     * Returns the text of a JSON file which a merge left with its conflict markers.
-     */
-    private static @NotNull String conflict() {
-        return """
-                {
-                <<<<<<< HEAD
-                  "a": 1
-                =======
-                  "a": 2
-                >>>>>>> other
-                }
-                """;
-    }
-
-    /**
      * Returns the exception breakpoint filters of a debug session, of which the one of the given id is on.
      */
     private static @NotNull FilterItemSettings exceptionFilters(@NotNull String enabled) {
@@ -2361,6 +3492,14 @@ public class ProjectServersLoaderTest extends LSPCodeInsightFixtureTestCase {
         Path folder = project.resolve(".lsp4ij").resolve("dap").resolve(folderName);
         write(folder.resolve("template.json"), GSON.toJson(template));
         write(folder.resolve("launch.json"), "{\"name\": \"Debug file\", \"request\": \"launch\"}");
+    }
+
+    /**
+     * Returns the id of the given text of a {@code template.json}.
+     */
+    private static @NotNull String idOf(@Nullable String template) {
+        assertNotNull(template);
+        return JsonParser.parseString(template).getAsJsonObject().get("id").getAsString();
     }
 
     private static @NotNull String idIn(@NotNull Path folder) throws IOException {

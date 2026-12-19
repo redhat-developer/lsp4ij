@@ -20,6 +20,8 @@ import com.intellij.notification.Notifications;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.components.Service;
+import com.intellij.openapi.progress.ProcessCanceledException;
+import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.openapi.vfs.LocalFileSystem;
@@ -44,6 +46,7 @@ import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTranspo
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.TestOnly;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -52,14 +55,18 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.UnaryOperator;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
@@ -265,6 +272,12 @@ public final class ProjectDebugAdapters implements Disposable {
     private volatile @NotNull Snapshot snapshot = Snapshot.EMPTY;
     // Set once the project closes, under the lock: a later change does nothing
     private boolean disposed;
+    // Runs once a reload made a debug adapter take its new model, which a test makes fail
+    private volatile @Nullable Runnable reloadTestHook;
+    // The steps of the reload of each debug adapter which failed, or were cancelled, once it took its new model, by
+    // what they do, which its next reload runs again. On the event dispatch thread, as the reloads
+    private final Map<ProjectUserDefinedDebugAdapterServerDefinition, Map<Object, Runnable>> unfinishedSteps =
+            new HashMap<>();
 
     public ProjectDebugAdapters(@NotNull Project project) {
         this.project = project;
@@ -441,10 +454,14 @@ public final class ProjectDebugAdapters implements Disposable {
             definition.setRevision(revision);
             snapshot = snapshot.with(definition);
         }
-        if (shadowed != null) {
-            fire(listener -> listener.handleRemoved(new RemovedEvent(List.of(shadowed))));
-        }
-        fire(listener -> listener.handleAdded(new AddedEvent(List.of(definition))));
+        // Each one, also once a listener cancelled what it does
+        ProjectServersLoader.runEach(
+                () -> {
+                    if (shadowed != null) {
+                        fire(listener -> listener.handleRemoved(new RemovedEvent(List.of(shadowed))));
+                    }
+                },
+                () -> fire(listener -> listener.handleAdded(new AddedEvent(List.of(definition)))));
         return true;
     }
 
@@ -468,11 +485,16 @@ public final class ProjectDebugAdapters implements Disposable {
             }
             snapshot = snapshot.without(definition);
         }
-        fire(listener -> listener.handleRemoved(new RemovedEvent(List.of(definition))));
-        var unshadowed = DebugAdapterManager.getInstance().getDebugAdapterServerById(serverId);
-        if (unshadowed != null) {
-            fire(listener -> listener.handleAdded(new AddedEvent(List.of(unshadowed))));
-        }
+        unfinishedSteps.remove(definition);
+        // Each one, also once a listener cancelled what it does
+        ProjectServersLoader.runEach(
+                () -> fire(listener -> listener.handleRemoved(new RemovedEvent(List.of(definition)))),
+                () -> {
+                    var unshadowed = DebugAdapterManager.getInstance().getDebugAdapterServerById(serverId);
+                    if (unshadowed != null) {
+                        fire(listener -> listener.handleAdded(new AddedEvent(List.of(unshadowed))));
+                    }
+                });
     }
 
     /**
@@ -722,7 +744,17 @@ public final class ProjectDebugAdapters implements Disposable {
                 event = changeOf(definition, before, ProjectDebugAdapterStore.toItemSettings(definition));
             }
         }
-        renameDebugConfigurationIds(definition, result.configurationIds());
+        try {
+            renameDebugConfigurationIds(definition, result.configurationIds());
+        } catch (RuntimeException e) {
+            // A bug, as of a run configuration which a plugin keeps, once the debug adapter took what the write wrote:
+            // the write is done, whose revision the caller takes, and the run configurations which weren't renamed
+            // stay for the next reload, which renames them
+            FolderWriteFailure.rethrowIfCancellation(e);
+            LOGGER.error("The run configurations of the debug adapter '{}' of the project '{}' couldn't all follow "
+                    + "the renamed files of its debug configurations: they follow them at its next reload",
+                    definition.getId(), project.getName(), e);
+        }
         return new UpdateResult(WriteResult.WRITTEN, event, null, written);
     }
 
@@ -747,6 +779,27 @@ public final class ProjectDebugAdapters implements Disposable {
         return DebugAdapterManager.computeChangedEvent(before, request, after.getTransport());
     }
 
+    /**
+     * Returns the given debug configurations which a folder has now, or the given ones of the debug adapter if the
+     * folder stores the same: a write adds the name of each debug configuration to its JSON, and formats it, which the
+     * debug adapter doesn't take, so that a load of the folder which it wrote changes nothing.
+     */
+    private static @NotNull List<LaunchConfiguration> asWritten(@NotNull List<LaunchConfiguration> previous,
+                                                                @NotNull List<LaunchConfiguration> read) {
+        if (previous.size() != read.size()) {
+            return read;
+        }
+        boolean same = IntStream.range(0, previous.size()).allMatch(i -> {
+            var configuration = previous.get(i);
+            var stored = read.get(i);
+            return Objects.equals(configuration.getId(), stored.getId())
+                    && Objects.equals(configuration.getName(), stored.getName())
+                    && configuration.getType() == stored.getType()
+                    && DebugAdapterFolderWriter.storesTheSame(configuration, stored.getContent());
+        });
+        return same ? previous : read;
+    }
+
     private static boolean sameConfigurations(@Nullable List<LaunchConfiguration> configurations,
                                               @Nullable List<LaunchConfiguration> others) {
         if (configurations == null || others == null || configurations.size() != others.size()) {
@@ -760,6 +813,387 @@ public final class ProjectDebugAdapters implements Disposable {
                     && Objects.equals(configuration.getContent(), other.getContent())
                     && configuration.getType() == other.getType();
         });
+    }
+
+    /**
+     * Takes the given model, which the folder of the given debug adapter has now, as after a pull, after the undo of a
+     * write of its folder, or once an edit of one of its files is saved in the IDE (G16 of #2588): the debug adapter is
+     * updated in place, as an update of its settings updates it, so that the run configurations which use it keep it,
+     * and its debug sessions go on, and the listeners of this project hear of one change, with the flags of an update
+     * of its settings ({@link DebugAdapterManager#computeChangedEvent}). A debug configuration whose file has another
+     * name now, the one name of its debug mode which the debug adapter didn't have, keeps the run configurations which
+     * refer to it by its id, the name of its file, as a write of the folder keeps them. Debug configurations which the
+     * folder stores as the debug adapter has them, as after a write of its own, which adds their names, stay as they
+     * are. The command and the transport which an installer set on this machine stay, unless those of the folder
+     * changed. Nothing is written. On the event dispatch thread, as {@link #register}.
+     * <p>
+     * What can fail before the debug adapter takes the model, as the change which the listeners hear of, fails the
+     * reload, which changes nothing then. Once the debug adapter took the model, what follows, as the run
+     * configurations which follow a renamed file, goes on if a step fails, and the listeners hear of the change all the
+     * same, unless it was unregistered meanwhile, whose removal they heard of: the first failure is thrown then, a bug
+     * rather than a cancellation, as the cause of a {@link ProjectServersLoader.PartlyLoadedException}, which the
+     * loader tells. The steps which failed, or were cancelled, run again at the next reload of the debug adapter, also
+     * if its folder didn't change since, which tells their failure again until they succeed: the run configurations
+     * which a rename didn't rename then follow their debug configurations to the ids which they have once the renames
+     * which came since.
+     * <p>
+     * The debug adapter takes the revision of the folder which the model was read from with it, as the next write of
+     * its folder is made against it: a write after a pull keeps what the pull changed, and one after a change which
+     * came since the read fails, rather than write over it. Only that revision, which the read of the model gave, as a
+     * revision read again would have what changed since, and the model wouldn't.
+     *
+     * @param definition the debug adapter.
+     * @param read       what its folder stores now, of its id.
+     * @param revision   the revision of its folder which {@code read} was made from.
+     * @param folder     its folder, which another name may have now.
+     * @return the change, which the listeners of this project heard of, or null if nothing changed which they hear of,
+     * or if the debug adapter is no longer registered, or the project is closed.
+     */
+    @Nullable
+    ChangedEvent reload(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition,
+                        @NotNull ProjectDebugAdapterModel read,
+                        @NotNull FolderRevision revision,
+                        @NotNull Path folder) {
+        ThreadingAssertions.assertEventDispatchThread();
+        String serverId = definition.getId();
+        if (!read.id().equals(serverId)) {
+            throw new IllegalArgumentException("The model of '" + read.id() + "' isn't one of '" + serverId + "'");
+        }
+        // Those of the reload before which didn't complete, which stay until they run: a reload which fails before
+        // the debug adapter takes its model runs none
+        Map<Object, Runnable> steps = new LinkedHashMap<>();
+        var unfinished = unfinishedSteps.get(definition);
+        if (unfinished != null) {
+            steps.putAll(unfinished);
+        }
+        if (revision.equals(definition.getRevision()) && folder.equals(definition.getFolder())) {
+            // The folder is as the model was made from, as one whose files were saved without a change, one which this
+            // project wrote, or another folder which changed
+            runSteps(definition, steps);
+            return null;
+        }
+        var previous = definition.getModel();
+        var model = read.toBuilder()
+                .launchConfigurations(asWritten(previous.launchConfigurations(), read.launchConfigurations()))
+                .build();
+        // Or only the texts of its files changed, not what they give, as once a file was formatted: the debug adapter
+        // only takes the revision, which the next write is made against. The debug configurations are compared by
+        // their values, which have no equality of their own
+        boolean changed = !sameConfigurations(previous.launchConfigurations(), model.launchConfigurations())
+                || !folder.equals(definition.getFolder())
+                || !previous.toBuilder().launchConfigurations(List.of()).build()
+                .equals(model.toBuilder().launchConfigurations(List.of()).build());
+        // Those of an installer of this machine stay, unless the folder has others now, which the team shares
+        boolean commandOfFolderChanged = !Objects.equals(previous.command(), model.command())
+                || !previous.transport().equals(model.transport());
+        // Before anything changes
+        var renamed = renamedDebugConfigurations(previous.launchConfigurations(), model.launchConfigurations());
+        ChangedEvent event;
+        // The one place where the debug adapter takes what its folder has now: the model and the revision of the
+        // folder which it was made from, together
+        synchronized (lock) {
+            if (disposed || snapshot.getDebugAdapterServer(serverId) != definition) {
+                return null;
+            }
+            // A model which didn't change stays the same one
+            var taken = changed ? model : previous;
+            // Under the lock which an installer takes to set the command, as for a write, whose change it is then
+            synchronized (definition) {
+                var before = ProjectDebugAdapterStore.toItemSettings(definition);
+                // What the debug adapter has once it takes the model, before it takes it: a change which can't be
+                // computed changes nothing, rather than leave a debug adapter whose listeners never hear of its new
+                // model, which the next reload, of the same revision, wouldn't tell them either
+                var after = ProjectDebugAdapterStore.toItemSettings(taken);
+                after.setServerName(ProjectUserDefinedDebugAdapterServerDefinition.nameOf(taken, folder));
+                if (commandOfFolderChanged) {
+                    after.setCommandLine(ProjectUserDefinedDebugAdapterServerDefinition.commandOf(taken));
+                } else {
+                    after.setCommandLine(definition.getCommandLine());
+                    after.setTransport(definition.getTransport());
+                }
+                event = changeOf(definition, before, after);
+                definition.setFolder(folder);
+                // Not a write of an installer, whose revision a page of the settings no longer takes then
+                definition.setModel(taken, commandOfFolderChanged ? definition.getCommandLineAndTransport() : null,
+                        revision, null);
+            }
+        }
+        if (!changed) {
+            runSteps(definition, steps);
+            return null;
+        }
+        // The debug adapter has the model now: each step goes on after one which fails, and the listeners hear of the
+        // change all the same
+        if (!renamed.isEmpty()) {
+            steps.put(ReloadStep.RENAMES, renamesAfter(steps.get(ReloadStep.RENAMES), definition, renamed));
+        }
+        steps.put(ReloadStep.TEST_HOOK, () -> {
+            var hook = reloadTestHook;
+            if (hook != null) {
+                hook.run();
+            }
+        });
+        RuntimeException failure = null;
+        try {
+            failure = runStepsOf(definition, steps);
+        } finally {
+            // Not once it is unregistered, as by a listener of an event told before, whose removal told the listeners
+            // already
+            if (event != null && snapshot.getDebugAdapterServer(serverId) == definition) {
+                try {
+                    fireChanged(event);
+                } catch (RuntimeException e) {
+                    // A listener's cancellation, which the failure of a step, a bug, goes before
+                    failure = ProjectServersLoader.withFailure(failure, e);
+                }
+            }
+        }
+        throwIfFailed(failure);
+        return event;
+    }
+
+    /**
+     * The steps of a reload, by what they do, which runs each of them once, also those of a reload before which didn't
+     * complete.
+     */
+    private enum ReloadStep {
+        // Renames the run configurations which refer to the debug configurations whose files were renamed
+        RENAMES,
+        // Runs the hook of a test
+        TEST_HOOK
+    }
+
+    /**
+     * Renames the run configurations of this project which refer to the debug configurations of a debug adapter whose
+     * files were renamed, each one by the ids which it refers to, as a step of its reloads, which runs again for those
+     * which it didn't rename, until it renames them: the others, which it renamed, or which came since, refer to the
+     * ids which the debug configurations have, which a new one may have taken, and aren't renamed again. On the event
+     * dispatch thread, as the reloads.
+     */
+    private static final class Renames implements Runnable {
+
+        private final @NotNull Project project;
+        private final @NotNull ProjectUserDefinedDebugAdapterServerDefinition definition;
+        // The new id of each debug configuration, by its debug mode and the old id which a run configuration refers
+        // to, by the run configuration, of those which it didn't rename yet
+        private final @NotNull Map<DAPRunConfiguration, Map<DebugMode, Map<String, String>>> unrenamed;
+
+        private Renames(@NotNull Project project,
+                        @NotNull ProjectUserDefinedDebugAdapterServerDefinition definition,
+                        @NotNull Map<DAPRunConfiguration, Map<DebugMode, Map<String, String>>> unrenamed) {
+            this.project = project;
+            this.definition = definition;
+            this.unrenamed = unrenamed;
+        }
+
+        /**
+         * Renames each run configuration which this step didn't rename yet, also after one which fails, and keeps
+         * those which fail, or are cancelled; one which the project no longer has goes.
+         *
+         * @throws RuntimeException the first failure, a bug rather than a cancellation, which the others are suppressed
+         *                          in.
+         */
+        @Override
+        public void run() {
+            var configurations = RunManager.getInstance(project).getAllConfigurationsList();
+            unrenamed.keySet().removeIf(configuration -> !configurations.contains(configuration));
+            RuntimeException failure = null;
+            for (var iterator = unrenamed.entrySet().iterator(); iterator.hasNext(); ) {
+                var configuration = iterator.next();
+                try {
+                    configuration.getKey().renameDebugConfigurationIds(definition, configuration.getValue());
+                    iterator.remove();
+                } catch (RuntimeException e) {
+                    failure = ProjectServersLoader.withFailure(failure, e);
+                }
+            }
+            if (failure != null) {
+                throw failure;
+            }
+        }
+
+        /**
+         * Returns true if this step renamed each run configuration.
+         */
+        boolean isDone() {
+            return unrenamed.isEmpty();
+        }
+    }
+
+    /**
+     * Returns the step which renames the run configurations of the given debug adapter after the given renames of its
+     * debug configurations, as a reload or a write renamed their files, and after those of the given step, which didn't
+     * complete, if any: a run configuration which it didn't rename yet, which refers to an id which a debug
+     * configuration had before both, follows it to its new id, rather than to the id which the step would have given
+     * it, which the debug configuration may no longer have, and to none if it has the id again. The others follow the
+     * given renames only, as they refer to the ids which the debug configurations had before them.
+     */
+    private @NotNull Renames renamesAfter(@Nullable Runnable unfinished,
+                                          @NotNull ProjectUserDefinedDebugAdapterServerDefinition definition,
+                                          @NotNull Map<DebugMode, Map<String, String>> renamed) {
+        Map<DAPRunConfiguration, Map<DebugMode, Map<String, String>>> before = unfinished instanceof Renames step
+                ? step.unrenamed
+                : Map.of();
+        Map<DAPRunConfiguration, Map<DebugMode, Map<String, String>>> unrenamed = new LinkedHashMap<>();
+        for (var configuration : RunManager.getInstance(project).getAllConfigurationsList()) {
+            if (configuration instanceof DAPRunConfiguration dapConfiguration) {
+                var ids = before.get(dapConfiguration);
+                // Only those of the debug configurations which it refers to now: a step which runs again doesn't rename
+                // one which the user chose for it since, as one of an id which a pull renamed, which another took
+                var renames = dapConfiguration.getRenamesOfDebugConfigurationIds(definition,
+                        withoutUnchanged(ids != null ? followedBy(ids, renamed) : renamed));
+                if (!renames.isEmpty()) {
+                    unrenamed.put(dapConfiguration, renames);
+                }
+            }
+        }
+        return new Renames(project, definition, unrenamed);
+    }
+
+    /**
+     * Returns the given new ids of debug configurations without those which are their old ids.
+     */
+    private static @NotNull Map<DebugMode, Map<String, String>> withoutUnchanged(
+            @NotNull Map<DebugMode, Map<String, String>> ids) {
+        Map<DebugMode, Map<String, String>> changed = new EnumMap<>(DebugMode.class);
+        ids.forEach((debugMode, newIds) -> newIds.forEach((id, newId) -> {
+            if (!id.equals(newId)) {
+                changed.computeIfAbsent(debugMode, mode -> new LinkedHashMap<>()).put(id, newId);
+            }
+        }));
+        return changed;
+    }
+
+    /**
+     * Returns the given new ids of debug configurations, followed by the others: an old id of the first gives the new
+     * id which the others give its new id, or its new id if they don't rename it, and the old ids of the others which
+     * the first don't have give their new ids.
+     *
+     * @param first  the new id of each debug configuration, by its debug mode and its old id.
+     * @param others the new id of each debug configuration after those, by its debug mode and its old id.
+     * @return the new ids of both, by debug mode and old id.
+     */
+    private static @NotNull Map<DebugMode, Map<String, String>> followedBy(
+            @NotNull Map<DebugMode, Map<String, String>> first,
+            @NotNull Map<DebugMode, Map<String, String>> others) {
+        Map<DebugMode, Map<String, String>> ids = new EnumMap<>(DebugMode.class);
+        for (var debugMode : DebugMode.values()) {
+            var then = others.getOrDefault(debugMode, Map.of());
+            Map<String, String> both = new LinkedHashMap<>();
+            first.getOrDefault(debugMode, Map.of()).forEach((id, newId) -> both.put(id, then.getOrDefault(newId, newId)));
+            then.forEach(both::putIfAbsent);
+            if (!both.isEmpty()) {
+                ids.put(debugMode, both);
+            }
+        }
+        return ids;
+    }
+
+    /**
+     * Runs the given steps of a reload of the given debug adapter, which took its model, and throws the failure, as
+     * {@link #runStepsOf} returns it.
+     */
+    private void runSteps(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition,
+                          @NotNull Map<Object, Runnable> steps) {
+        throwIfFailed(runStepsOf(definition, steps));
+    }
+
+    /**
+     * Runs the given steps of a reload of the given debug adapter, which took its model, by what they do, each one after
+     * one which fails, and keeps those which fail, or are cancelled, for its next reload, while it is registered: the
+     * run configurations which follow the renamed files of its debug configurations, which the step didn't rename, are
+     * renamed then.
+     *
+     * @return the first failure, a bug rather than a cancellation, which the others are suppressed in, or null.
+     */
+    private @Nullable RuntimeException runStepsOf(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition,
+                                                  @NotNull Map<Object, Runnable> steps) {
+        RuntimeException failure = null;
+        Map<Object, Runnable> failed = new LinkedHashMap<>();
+        for (var step : steps.entrySet()) {
+            try {
+                step.getValue().run();
+            } catch (RuntimeException e) {
+                failed.put(step.getKey(), step.getValue());
+                failure = ProjectServersLoader.withFailure(failure, e);
+            }
+        }
+        if (failed.isEmpty() || snapshot.getDebugAdapterServer(definition.getId()) != definition) {
+            unfinishedSteps.remove(definition);
+        } else {
+            unfinishedSteps.put(definition, failed);
+        }
+        return failure;
+    }
+
+    /**
+     * Throws the given failure of a step of a reload, if any: a cancellation as it is, and an error as the cause of a
+     * {@link ProjectServersLoader.PartlyLoadedException}, which the loader tells.
+     */
+    private static void throwIfFailed(@Nullable RuntimeException failure) {
+        if (failure != null) {
+            throw ProjectServersLoader.isCancellation(failure)
+                    ? failure
+                    : new ProjectServersLoader.PartlyLoadedException(failure);
+        }
+    }
+
+    /**
+     * Sets what runs once a reload made a debug adapter take its new model, which a test makes fail, as a step of the
+     * reload which fails then.
+     *
+     * @param hook the hook, or null for none.
+     */
+    @TestOnly
+    void setReloadTestHook(@Nullable Runnable hook) {
+        reloadTestHook = hook;
+    }
+
+    /**
+     * Returns the new id of each of the given debug configurations whose id, the name of its file, is no longer one of
+     * the given new ones, by its debug mode and its id: the id of the one new debug configuration of the same debug
+     * mode and name, as after the undo of a write which gave it another file, or after a teammate renamed its file. One
+     * whose name several new ones have, or none, has no new id.
+     *
+     * @param configurations the debug configurations of the debug adapter before.
+     * @param others         the debug configurations of the debug adapter now.
+     * @return the new ids, by their debug mode and their old ids.
+     */
+    static @NotNull Map<DebugMode, Map<String, String>> renamedDebugConfigurations(
+            @NotNull List<LaunchConfiguration> configurations,
+            @NotNull List<LaunchConfiguration> others) {
+        Map<DebugMode, Map<String, String>> renamed = new EnumMap<>(DebugMode.class);
+        for (var debugMode : DebugMode.values()) {
+            Set<String> ids = idsOf(configurations, debugMode);
+            Set<String> newIds = idsOf(others, debugMode);
+            // The new debug configurations of the debug mode, by their names
+            Map<String, List<String>> added = new HashMap<>();
+            others.stream()
+                    .filter(configuration -> configuration.getType() == debugMode && !ids.contains(configuration.getId()))
+                    .forEach(configuration -> added.computeIfAbsent(Objects.requireNonNullElse(configuration.getName(), ""),
+                            name -> new ArrayList<>()).add(configuration.getId()));
+            // The debug configurations which are gone, by their names
+            Map<String, List<String>> gone = new HashMap<>();
+            configurations.stream()
+                    .filter(configuration -> configuration.getType() == debugMode && !newIds.contains(configuration.getId()))
+                    .forEach(configuration -> gone.computeIfAbsent(Objects.requireNonNullElse(configuration.getName(), ""),
+                            name -> new ArrayList<>()).add(configuration.getId()));
+            gone.forEach((name, goneIds) -> {
+                var addedIds = added.getOrDefault(name, List.of());
+                if (goneIds.size() == 1 && addedIds.size() == 1) {
+                    renamed.computeIfAbsent(debugMode, mode -> new LinkedHashMap<>()).put(goneIds.get(0), addedIds.get(0));
+                }
+            });
+        }
+        return renamed;
+    }
+
+    private static @NotNull Set<String> idsOf(@NotNull List<LaunchConfiguration> configurations,
+                                              @NotNull DebugMode debugMode) {
+        return configurations.stream()
+                .filter(configuration -> configuration.getType() == debugMode)
+                .map(LaunchConfiguration::getId)
+                .collect(Collectors.toSet());
     }
 
     /**
@@ -980,18 +1414,29 @@ public final class ProjectDebugAdapters implements Disposable {
 
     /**
      * Makes the run configurations of this project which use the given debug adapter refer to the new ids of its debug
-     * configurations, which they refer to by their old ids.
+     * configurations, as a write renamed their files, which they refer to by their old ids, and those which the step of
+     * a reload before didn't rename follow the renames of both ({@link #renamesAfter}). Those which fail stay for the
+     * next reload, as its step.
      */
     private void renameDebugConfigurationIds(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition,
                                              @NotNull Map<DebugMode, Map<String, String>> configurationIds) {
-        if (configurationIds.values().stream()
-                .flatMap(ids -> ids.entrySet().stream())
-                .allMatch(entry -> entry.getKey().equals(entry.getValue()))) {
+        var unfinished = unfinishedSteps.get(definition);
+        var before = unfinished != null ? unfinished.get(ReloadStep.RENAMES) : null;
+        if (before == null && withoutUnchanged(configurationIds).isEmpty()) {
             return;
         }
-        for (var configuration : RunManager.getInstance(project).getAllConfigurationsList()) {
-            if (configuration instanceof DAPRunConfiguration dapConfiguration) {
-                dapConfiguration.renameDebugConfigurationIds(definition, configurationIds);
+        var renames = renamesAfter(before, definition, configurationIds);
+        try {
+            renames.run();
+        } finally {
+            if (!renames.isDone() && snapshot.getDebugAdapterServer(definition.getId()) == definition) {
+                unfinishedSteps.computeIfAbsent(definition, unused -> new LinkedHashMap<>())
+                        .put(ReloadStep.RENAMES, renames);
+            } else if (unfinished != null) {
+                unfinished.remove(ReloadStep.RENAMES);
+                if (unfinished.isEmpty()) {
+                    unfinishedSteps.remove(definition);
+                }
             }
         }
     }
@@ -1029,27 +1474,66 @@ public final class ProjectDebugAdapters implements Disposable {
         listeners.clear();
     }
 
+    /**
+     * Tells each listener of this project of the given event, also after one which fails, whose error is logged as a
+     * bug, and also in a load which is cancelled, as the change which they hear of is made: they are told outside of its
+     * cancellation. A listener which cancels what it does goes on up, once the others heard of the change.
+     */
     private void fire(@NotNull Consumer<DebugAdapterServerListener> event) {
-        for (var listener : listeners) {
-            try {
-                event.accept(listener);
-            } catch (Exception e) {
-                LOGGER.error("Error while telling a listener of the debug adapters of the project '{}'", project.getName(), e);
+        ProgressManager.getInstance().executeNonCancelableSection(() -> {
+            RuntimeException cancellation = null;
+            for (var listener : listeners) {
+                try {
+                    event.accept(listener);
+                } catch (ProcessCanceledException e) {
+                    cancellation = ProjectServersLoader.withFailure(cancellation, e);
+                } catch (Exception e) {
+                    LOGGER.error("Error while telling a listener of the debug adapters of the project '{}'",
+                            project.getName(), e);
+                }
             }
-        }
+            if (cancellation != null) {
+                throw cancellation;
+            }
+        });
     }
 
     private void notifyRefused(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition,
                                @NotNull DebugAdapterServerDefinition pluginServer) {
-        LOGGER.warn("The debug adapter '{}' of the project '{}' isn't registered: its id '{}' is the one of the debug "
-                        + "adapter '{}' of a plugin", definition.getDisplayName(), project.getName(), definition.getId(),
-                pluginServer.getDisplayName());
+        LOGGER.warn("The debug adapter '{}' of the project '{}' isn't registered: its id '{}' is the one of the "
+                        + "debug adapter '{}' of a plugin", definition.getDisplayName(), project.getName(),
+                definition.getId(), pluginServer.getDisplayName());
         Notifications.Bus.notify(new Notification(LSPNotificationConstants.LSP4IJ_GENERAL_NOTIFICATIONS_ID,
                 definition.getDisplayName(),
-                DAPBundle.message("dap.project.plugin.id.refused",
-                        StringUtil.escapeXmlEntities(definition.getDisplayName()),
-                        StringUtil.escapeXmlEntities(String.valueOf(definition.getFolder().getFileName())),
-                        StringUtil.escapeXmlEntities(pluginServer.getDisplayName())),
+                refusalText(definition.getDisplayName(), definition.getFolder(), pluginServer),
                 NotificationType.WARNING), project);
+    }
+
+    /**
+     * Returns the text which tells why the debug adapter of the given model, which the given folder stores, would be
+     * refused, as a debug adapter of a plugin has its id, which a project can't replace, or null if no such one has it.
+     * The loader tells it as the problem of the folder, once, until the folder has another id, rather than as each
+     * load of the changes of {@code .lsp4ij} registers it again.
+     *
+     * @param model  the debug adapter, as its folder stores it.
+     * @param folder the folder of the debug adapter.
+     * @return the text, or null.
+     */
+    @Nullable
+    String refusalOf(@NotNull ProjectDebugAdapterModel model, @NotNull Path folder) {
+        var pluginServer = DebugAdapterManager.getInstance().getDebugAdapterServerById(model.id());
+        if (pluginServer == null || pluginServer instanceof UserDefinedDebugAdapterServerDefinition) {
+            return null;
+        }
+        return refusalText(ProjectUserDefinedDebugAdapterServerDefinition.nameOf(model, folder), folder, pluginServer);
+    }
+
+    private static @NotNull String refusalText(@NotNull String name,
+                                               @NotNull Path folder,
+                                               @NotNull DebugAdapterServerDefinition pluginServer) {
+        return DAPBundle.message("dap.project.plugin.id.refused",
+                StringUtil.escapeXmlEntities(name),
+                StringUtil.escapeXmlEntities(String.valueOf(folder.getFileName())),
+                StringUtil.escapeXmlEntities(pluginServer.getDisplayName()));
     }
 }

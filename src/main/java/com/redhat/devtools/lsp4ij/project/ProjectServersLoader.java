@@ -115,6 +115,12 @@ import static com.redhat.devtools.lsp4ij.templates.ServerTemplate.TEMPLATE_FILE_
  * which can keep its id has it. One which can't take that id either, as another folder has it, isn't loaded, and a
  * notification tells so.
  * <p>
+ * Once a trusted project loaded them, {@code .lsp4ij} is watched ({@link ProjectServersWatcher}), also before it exists,
+ * and its changes, as by a pull, load again with the same scan and the same rules ({@link #reload}): a server whose
+ * folder changed is updated in place, a new folder registers, and a server whose folder is gone is unregistered. A
+ * folder which loaded keeps its id while the project is open, and its server, with what it loaded last, while it
+ * can't be read.
+ * <p>
  * A project without {@code .lsp4ij}, the default project, one of LightEdit, one without a base, and one whose base is
  * the user's home, where the installers of LSP4IJ install the language servers and the debug adapters in
  * {@code .lsp4ij/lsp/} and {@code .lsp4ij/dap/}, share none (G8): for them, nothing is done but the check that
@@ -155,6 +161,13 @@ public final class ProjectServersLoader implements Disposable {
 
     // The step of a load, for the hook of a test, as a load begins, before it checks that the project is open
     static final String LOAD_STEP = "load";
+    // The step of a load, for the hook of a test, as a load of the changes of .lsp4ij begins, in place of LOAD_STEP
+    static final String RELOAD_STEP = "reload";
+    // The step of the load of a project, for the hook of a test, once it found no .lsp4ij, which may be created then
+    static final String ABSENT_STEP = "absent";
+    // The step of a load, for the hook of a test, before its read is submitted, outside of the read action, which finds
+    // .lsp4ij by its path
+    static final String SUBMIT_STEP = "submit";
     // The step of a load, for the hook of a test, as the read of .lsp4ij begins, in its read action
     static final String SCAN_STEP = "scan";
     // The step of a load, for the hook of a test, after the path of a folder in .lsp4ij, as lsp/foo/read, before the
@@ -163,6 +176,9 @@ public final class ProjectServersLoader implements Disposable {
     // The step of a load, for the hook of a test, after the path of a folder in .lsp4ij, as lsp/foo/duplicate, before
     // the notification that the folder loaded with the id of its name, as another folder has its id
     static final String DUPLICATE_STEP = "/duplicate";
+    // The step of a load, for the hook of a test, after the path of a folder in .lsp4ij, as lsp/foo/unregister, before
+    // its server is unregistered, as the folder is gone
+    static final String UNREGISTER_STEP = "/unregister";
 
     /**
      * What a load of the language servers and debug adapters of a project did.
@@ -197,6 +213,12 @@ public final class ProjectServersLoader implements Disposable {
     private int generation;
     private boolean started;
     private boolean disposed;
+    // Watches .lsp4ij once a load found the project trusted, also before .lsp4ij exists, until the project closes
+    private @Nullable ProjectServersWatcher watcher;
+    // The changes of .lsp4ij which came during a load, which one load after it loads
+    private @NotNull Changes deferred = Changes.NONE;
+    // The notification which tells why the last load failed, which the next load which succeeds expires
+    private @Nullable Notification failedNotification;
     // The notification which tells that the project isn't trusted, once per open, and again when a load which the user
     // started from a notification finds it untrusted, as one whose trust was revoked since
     private final AtomicBoolean toldNotTrusted = new AtomicBoolean();
@@ -205,11 +227,13 @@ public final class ProjectServersLoader implements Disposable {
     private volatile @Nullable Notification loadNotification;
     // The problem of each folder which was told, by its path in .lsp4ij, as lsp/foo; on the event dispatch thread
     private final Map<String, ToldProblem> toldProblems = new HashMap<>();
-    // The folders whose id the folder of another one has, which were told, with that id; on the event dispatch thread
-    private final Set<String> toldDuplicates = new HashSet<>();
-    // Runs at each step of a load which a test makes fail, or stops at: LOAD_STEP, SCAN_STEP, the path of a folder in
-    // .lsp4ij with READ_STEP, as lsp/foo/read, before it is read, that path, as lsp/foo, before it is registered, and
-    // that path with DUPLICATE_STEP
+    // The folders which loaded with the id of their name, as another folder has their id, which were told, by their
+    // paths in .lsp4ij, as lsp/foo; on the event dispatch thread
+    private final Map<String, ToldDuplicate> toldDuplicates = new HashMap<>();
+    // Runs at each step of a load which a test makes fail, or stops at: LOAD_STEP, or RELOAD_STEP, ABSENT_STEP,
+    // SUBMIT_STEP, SCAN_STEP, the path of a folder in .lsp4ij with READ_STEP, as lsp/foo/read, before it is read, that
+    // path, as lsp/foo, before it is registered or updated, that path with DUPLICATE_STEP, and that path with
+    // UNREGISTER_STEP
     private volatile @Nullable Consumer<String> testHook;
 
     public ProjectServersLoader(@NotNull Project project) {
@@ -287,57 +311,100 @@ public final class ProjectServersLoader implements Disposable {
             started = true;
             loadGeneration = nextGeneration();
         }
-        load(loadGeneration, false);
+        load(loadGeneration, false, null);
     }
 
     /**
      * Loads the folder {@code .lsp4ij} of the project, unless the project closed, or another load started. A load
-     * which fails before its read is submitted completes with its error, rather than never.
+     * which fails before its read is submitted completes with its error, rather than never. Once the project is
+     * trusted, {@code .lsp4ij} is watched, also if it doesn't exist yet, and its changes are loaded again
+     * ({@link #reload}).
      *
      * @param afterTrust true for the load which the user started from a notification, as by trusting the project, which
      *                   expired that notification: one which finds the project untrusted tells it again, with the trust
      *                   dialog, as nothing else would load the servers before the project opens again.
+     * @param reload     for a load of the changes of {@code .lsp4ij}, which the VFS has already, what the load before
+     *                   it did, which the project keeps if it is no longer trusted: nothing is refreshed, whose events
+     *                   would start another one, and {@code .lsp4ij} may be gone. Null for the load as the project
+     *                   opens, and for one which the user started from a notification.
      */
-    private void load(int loadGeneration, boolean afterTrust) {
+    private void load(int loadGeneration, boolean afterTrust, @Nullable Reload reload) {
         try {
-            runTestHook(LOAD_STEP);
+            runTestHook(reload != null ? RELOAD_STEP : LOAD_STEP);
             if (!isCurrent(loadGeneration) || project.isDisposed()) {
                 // Closed, which ended the load, or another load started
                 return;
             }
             Path folder = getFolder(project);
-            if (folder == null || !Files.isDirectory(folder)) {
+            if (folder == null) {
                 complete(loadGeneration, LoadState.NONE);
                 return;
             }
-            // The language servers and the debug adapters of the IDE first, which those of the project may shadow
-            LanguageServersRegistry.getInstance();
-            DebugAdapterManager.getInstance();
-            if (!TrustedProjects.isProjectTrusted(project)) {
-                complete(loadGeneration, LoadState.NOT_TRUSTED);
-                // Once the state is NOT_TRUSTED, which the action of the notification loads from
-                notifyNotTrusted(folder, afterTrust);
-                return;
+            if (reload == null) {
+                boolean found = Files.isDirectory(folder);
+                if (!found) {
+                    runTestHook(ABSENT_STEP);
+                    boolean trusted = TrustedProjects.isProjectTrusted(project);
+                    if (trusted) {
+                        // Once it is created, as by a pull, it loads
+                        watch(folder);
+                        // A refresh tells the files which a directory has since only if the VFS lists its files
+                        VirtualFile base = LocalFileSystem.getInstance().findFileByNioFile(folder.getParent());
+                        if (base != null && base.isDirectory()) {
+                            base.getChildren();
+                        }
+                    } else {
+                        LOGGER.info("The project '{}' isn't trusted: its {} isn't watched", project.getName(),
+                                FOLDER_NAME);
+                    }
+                    // Unless it was created since, as by a pull, which the listing found, and no event will tell
+                    found = trusted && Files.isDirectory(folder);
+                    // A load which the user started from a notification, as Try Again once a load failed, reads it all
+                    // the same: what loaded before is unregistered then, as by a load of the changes
+                    if (!found && !(trusted && afterTrust)) {
+                        complete(loadGeneration, LoadState.NONE);
+                        return;
+                    }
+                }
+                if (found) {
+                    // The language servers and the debug adapters of the IDE first, which those of the project may
+                    // shadow
+                    LanguageServersRegistry.getInstance();
+                    DebugAdapterManager.getInstance();
+                    if (!TrustedProjects.isProjectTrusted(project)) {
+                        LOGGER.info("The project '{}' isn't trusted: its {} isn't watched", project.getName(),
+                                FOLDER_NAME);
+                        complete(loadGeneration, LoadState.NOT_TRUSTED);
+                        // Once the state is NOT_TRUSTED, which the action of the notification loads from
+                        notifyNotTrusted(folder, afterTrust);
+                        return;
+                    }
+                    // Before the refresh: a change after it is loaded again
+                    watch(folder);
+                    VirtualFile root = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(folder);
+                    // Without it, as a folder deleted, or replaced by a file, since it was checked on disk, the read
+                    // finds none, which unregisters what loaded, as the load of the changes does, which the watcher
+                    // starts once the VFS tells it
+                    if (root != null && root.isDirectory()) {
+                        // Its files are loaded in the VFS, so that a later change of one of them, as a pull, sends an
+                        // event of the VFS
+                        VfsUtil.markDirtyAndRefresh(false, true, true, root);
+                    }
+                }
             }
-            VirtualFile root = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(folder);
-            if (root == null || !root.isDirectory()) {
-                // As a folder deleted, or replaced by a file, since it was checked on disk
-                LOGGER.warn("The VFS has no directory '{}' of the project '{}', which the disk had: none of its servers "
-                        + "load", folder, project.getName());
-                complete(loadGeneration, LoadState.NONE);
-                return;
-            }
-            // Its files are loaded in the VFS, so that a later change of one of them, as a pull, sends an event of the
-            // VFS
-            VfsUtil.markDirtyAndRefresh(false, true, true, root);
-            ReadAction.nonBlocking(() -> scan(root))
+            runTestHook(SUBMIT_STEP);
+            // .lsp4ij is found by its path in the read, which runs again after a write: it may be another directory by
+            // then, as once a checkout deleted it and created it again, or be gone, which unregisters what loaded
+            ReadAction.nonBlocking(() -> scan(folder))
                     .expireWith(this)
-                    .finishOnUiThread(ModalityState.nonModal(), scan -> register(loadGeneration, scan, afterTrust))
+                    .finishOnUiThread(ModalityState.nonModal(),
+                            scan -> register(loadGeneration, scan, afterTrust, reload))
                     .submit(AppExecutorUtil.getAppExecutorService())
-                    .onError(error -> failed(loadGeneration, error));
+                    .onError(error -> failed(loadGeneration, error, reload));
         } catch (Throwable e) {
-            failed(loadGeneration, e);
-            if (isCancellation(e)) {
+            failed(loadGeneration, e, reload);
+            // Not that of a load of changes, which failed() loads again: the watcher would load it twice
+            if (isCancellation(e) && reload == null) {
                 throw e;
             }
         }
@@ -345,8 +412,10 @@ public final class ProjectServersLoader implements Disposable {
 
     /**
      * Loads the language servers and the debug adapters of the project, which the user just trusted from its
-     * notification, if the load as it opened found it untrusted, or tries again a load which failed: the notification
-     * whose action started it expires.
+     * notification, if the load as it opened found it untrusted, or tries again a load which failed, as a load of the
+     * changes of {@code .lsp4ij}: the notification whose action started it expires. It loads all of {@code .lsp4ij},
+     * with the same rules as a load of its changes, so that a folder which registered before the load failed, and
+     * which changed since, is updated in place.
      */
     private void loadTrusted() {
         var notification = loadNotification;
@@ -364,12 +433,280 @@ public final class ProjectServersLoader implements Disposable {
         try {
             // The folders are refreshed in the VFS first, which a synchronous refresh does outside of a read action, and
             // better not on the event dispatch thread, where the trust dialog closed
-            ApplicationManager.getApplication().executeOnPooledThread(() -> load(loadGeneration, true));
+            ApplicationManager.getApplication().executeOnPooledThread(() -> load(loadGeneration, true, null));
         } catch (RuntimeException e) {
-            failed(loadGeneration, e);
+            failed(loadGeneration, e, null);
             if (isCancellation(e)) {
                 throw e;
             }
+        }
+    }
+
+    /**
+     * Watches the given folder {@code .lsp4ij} of the project, which is trusted, once.
+     */
+    private void watch(@NotNull Path folder) {
+        synchronized (lock) {
+            if (watcher == null && !disposed) {
+                watcher = new ProjectServersWatcher(project, this, folder, this);
+            }
+        }
+    }
+
+    /**
+     * Loads {@code .lsp4ij} again, as the given changes of it, which {@link ProjectServersWatcher} merged, are in the
+     * VFS (G16 of #2588): each folder is read again, with the scan and the rules of the load as the project opens, and
+     * so are the ids of all of them, which a folder that is added, removed or renamed may change. A server whose folder
+     * is gone is unregistered, one whose folder is new is registered, and one which is there still is updated in place,
+     * so that it keeps its identity, the values of its inputs and its installed flag on this machine, and the run
+     * configurations which use it. A folder which loaded keeps its id while the project is open, and one which can't be
+     * read, as one which a merge left with its conflict markers, keeps what it loaded last: its problem is told as at
+     * the load of the project, once for each distinct text, until it reads again (G17). Once the folder whose id a copy
+     * has too is gone, the copy takes that id: the server of the id is updated in place with the copy, and the one
+     * which the copy loaded with the id of its name is unregistered. The changes which come during a load are loaded
+     * once that load is done, all of them in one load. A project which isn't trusted anymore loads nothing, and keeps
+     * what it loaded. A load which fails tells why, once for each reason, with an action which loads all of
+     * {@code .lsp4ij} again, as does the next change.
+     *
+     * @param changes the changes, for the log.
+     */
+    void reload(@NotNull Changes changes) {
+        if (project.isDisposed()) {
+            LOGGER.debug("The project '{}' is closed: the changes of {} aren't loaded: {}", project.getName(),
+                    FOLDER_NAME, changes);
+            return;
+        }
+        if (!TrustedProjects.isProjectTrusted(project)) {
+            // What loaded stays, as it does once the user no longer trusts the project
+            LOGGER.info("The project '{}' is no longer trusted: the changes of {} aren't loaded: {}",
+                    project.getName(), FOLDER_NAME, changes);
+            return;
+        }
+        int loadGeneration;
+        LoadState kept;
+        CompletableFuture<LoadState> inProgress = null;
+        synchronized (lock) {
+            if (!started || disposed) {
+                LOGGER.info("The project '{}' {}: the changes of {} aren't loaded: {}", project.getName(),
+                        disposed ? "is closed" : "hasn't loaded its servers yet", FOLDER_NAME, changes);
+                return;
+            }
+            if (state == LoadState.NOT_TRUSTED) {
+                LOGGER.info("The servers of {} of the project '{}' aren't loaded, as the project wasn't trusted at "
+                                + "their last load: the changes of {} aren't loaded: {}", FOLDER_NAME, project.getName(),
+                        FOLDER_NAME, changes);
+                return;
+            }
+            if (!loaded.isDone()) {
+                // Its read may come before the changes: one load after it has them, with all those which come meanwhile
+                boolean waiting = !deferred.isEmpty();
+                deferred = deferred.merge(changes);
+                if (waiting) {
+                    return;
+                }
+                inProgress = loaded;
+                loadGeneration = -1;
+                kept = null;
+            } else {
+                kept = state;
+                loadGeneration = nextGeneration();
+            }
+        }
+        if (inProgress != null) {
+            inProgress.whenComplete((loadedState, error) -> reloadDeferred());
+            return;
+        }
+        LOGGER.info("Loading the changes of {} of the project '{}': {}", FOLDER_NAME, project.getName(), changes);
+        load(loadGeneration, false, new Reload(kept, changes));
+    }
+
+    /**
+     * Loads the changes of {@code .lsp4ij} which came during the load which is done now, in one load. A failure is
+     * logged, an error as one, as the future of that load, which runs this, would drop it, and the changes are loaded
+     * again, as by the watcher.
+     */
+    private void reloadDeferred() {
+        Changes changes;
+        synchronized (lock) {
+            changes = deferred;
+            deferred = Changes.NONE;
+        }
+        if (changes.isEmpty()) {
+            return;
+        }
+        try {
+            reload(changes);
+        } catch (RuntimeException e) {
+            if (isCancellation(e)) {
+                LOGGER.info("The load of the changes of {} of the project '{}' was cancelled: {}", FOLDER_NAME,
+                        project.getName(), e.toString());
+            } else {
+                LOGGER.error("Couldn't load the changes of {} of the project '{}': {}", FOLDER_NAME,
+                        project.getName(), changes, e);
+            }
+            loadAgain(changes);
+        }
+    }
+
+    /**
+     * Loads the given changes of {@code .lsp4ij} again, whose load failed or was cancelled, as the watcher does with
+     * the changes which it puts back: a few times in a row, and then with the next change.
+     */
+    private void loadAgain(@NotNull Changes changes) {
+        ProjectServersWatcher current;
+        synchronized (lock) {
+            current = disposed ? null : watcher;
+        }
+        if (current != null) {
+            current.retry(changes);
+        }
+    }
+
+    /**
+     * Returns the folders in the given folder {@code .lsp4ij} of the servers which are registered, by their paths in it,
+     * as {@code lsp/foo}, with their ids: a folder which loaded keeps its id, and so does one which can't be read now,
+     * whose server stays.
+     */
+    private @NotNull Map<String, String> loadedFolders(@NotNull Path root) {
+        Map<String, String> folders = new HashMap<>();
+        var servers = ProjectLanguageServers.getInstanceIfCreated(project);
+        if (servers != null) {
+            for (var definition : servers.getServerDefinitions()) {
+                folders.put(keyOrNameOf(root, LANGUAGE_SERVERS_FOLDER, definition.getFolder()), definition.getId());
+            }
+        }
+        var adapters = ProjectDebugAdapters.getInstanceIfCreated(project);
+        if (adapters != null) {
+            for (var definition : adapters.getDebugAdapterServers()) {
+                folders.put(keyOrNameOf(root, DEBUG_ADAPTERS_FOLDER, definition.getFolder()), definition.getId());
+            }
+        }
+        return folders;
+    }
+
+    /**
+     * Returns the path in the given folder {@code .lsp4ij} of the given folder of a server of the given kind, as
+     * {@code lsp/foo}, or null if it isn't one of its folders: in the case of the file system, as a base of the project
+     * whose path has another case than the VFS gives the folder.
+     */
+    static @Nullable String keyOf(@NotNull Path root, @NotNull String kind, @NotNull Path folder) {
+        Path parent = folder.getParent();
+        Path name = folder.getFileName();
+        return parent != null && name != null && FileUtil.pathsEqual(parent.toString(), root.resolve(kind).toString())
+                ? kind + "/" + name
+                : null;
+    }
+
+    /**
+     * Returns true if a change of the file or the directory of the given path in {@code .lsp4ij} may change what a load
+     * of it reads, which the watcher then loads: {@code .lsp4ij} itself, the folder of a kind, also in another case,
+     * which is told, the folder of a server, and the files of its format, those of its {@code base/} too, in any case,
+     * as a file named as {@code template.json} in another case is told. A file which no server reads, as a
+     * {@code .DS_Store}, a log, or what a {@code node_modules} has, isn't, nor is a file which is no folder of a server,
+     * in the folder of a kind.
+     *
+     * @param path      the path in {@code .lsp4ij}, as {@code lsp/foo/template.json}, or an empty one for
+     *                  {@code .lsp4ij} itself.
+     * @param directory true if it is the path of a directory.
+     * @return true if a change of it may change what a load reads.
+     */
+    static boolean isRead(@NotNull String path, boolean directory) {
+        if (path.isEmpty()) {
+            return true;
+        }
+        String[] names = path.split("/");
+        Predicate<String> isOfAFolder;
+        if (LANGUAGE_SERVERS_FOLDER.equalsIgnoreCase(names[0])) {
+            isOfAFolder = ProjectServersLoader::isOfALanguageServer;
+        } else if (DEBUG_ADAPTERS_FOLDER.equalsIgnoreCase(names[0])) {
+            isOfAFolder = ProjectServersLoader::isOfADebugAdapter;
+        } else {
+            return false;
+        }
+        return switch (names.length) {
+            case 1 -> true;
+            case 2 -> directory;
+            case 3 -> isOfAFolder.test(names[2]);
+            case 4 -> LanguageServerFolderContent.BASE_FOLDER.equalsIgnoreCase(names[2]) && isOfAFolder.test(names[3]);
+            default -> false;
+        };
+    }
+
+    /**
+     * Returns the path in the given folder {@code .lsp4ij} of the given folder of a server of the given kind, as
+     * {@link #keyOf} does, or, for a folder which isn't one of its folders, the one of its name in that kind.
+     */
+    private static @NotNull String keyOrNameOf(@NotNull Path root, @NotNull String kind, @NotNull Path folder) {
+        return Objects.requireNonNullElse(keyOf(root, kind, folder), kind + "/" + folder.getFileName());
+    }
+
+    /**
+     * Loads the changes of {@code .lsp4ij} which wait to be loaded, at once: their load reads the folders in the
+     * background, which {@link #whenLoaded()} waits for, and registers them on the event dispatch thread. In tests, the
+     * changes wait until they are flushed.
+     *
+     * @return true if {@code .lsp4ij} is watched.
+     */
+    @TestOnly
+    boolean flushChanges() {
+        ProjectServersWatcher current;
+        synchronized (lock) {
+            current = watcher;
+        }
+        if (current == null) {
+            return false;
+        }
+        current.flush();
+        return true;
+    }
+
+    /**
+     * Loads the changes of {@code .lsp4ij} once {@value ProjectServersWatcher#MERGING_TIME_SPAN_MS} ms passed without
+     * another one, as outside of the tests, rather than once a test flushes them.
+     */
+    @TestOnly
+    void loadChangesOnTheirOwn() {
+        ProjectServersWatcher current;
+        synchronized (lock) {
+            current = watcher;
+        }
+        Objects.requireNonNull(current, "the folder .lsp4ij isn't watched").loadChangesOnTheirOwn();
+    }
+
+    /**
+     * Loads the changes of {@code .lsp4ij} on their own, as {@link #loadChangesOnTheirOwn()} does, once no change came
+     * for the given time, or the given time after the first one, as a test which can't wait for them sets them.
+     */
+    @TestOnly
+    void loadChangesOnTheirOwn(int mergingTimeSpanMs, long maxPostponementMs) {
+        ProjectServersWatcher current;
+        synchronized (lock) {
+            current = watcher;
+        }
+        Objects.requireNonNull(current, "the folder .lsp4ij isn't watched").setTimes(mergingTimeSpanMs,
+                maxPostponementMs);
+        current.loadChangesOnTheirOwn();
+    }
+
+    /**
+     * Returns true if {@code .lsp4ij} is watched, and changes of it wait to be loaded.
+     */
+    @TestOnly
+    boolean hasPendingChanges() {
+        ProjectServersWatcher current;
+        synchronized (lock) {
+            current = watcher;
+        }
+        return current != null && current.hasPendingChanges();
+    }
+
+    /**
+     * Returns the generation of the current load, which each load, and each load of changes, increases.
+     */
+    @TestOnly
+    int getLoadGeneration() {
+        synchronized (lock) {
+            return generation;
         }
     }
 
@@ -408,6 +745,26 @@ public final class ProjectServersLoader implements Disposable {
         future.complete(newState);
     }
 
+    /**
+     * Ends the given load of changes, which registered nothing, with what the load before it did, which the project
+     * keeps: after a load which failed, which has no state, it ends as cancelled, and the action of the notification
+     * which told that failure still tries again.
+     */
+    private void keep(int loadGeneration, @Nullable LoadState kept) {
+        if (kept != null) {
+            complete(loadGeneration, kept);
+            return;
+        }
+        synchronized (lock) {
+            if (loadGeneration != generation || disposed) {
+                return;
+            }
+            failed = true;
+        }
+        completeExceptionally(loadGeneration, new CancellationException("The changes of " + FOLDER_NAME
+                + " of the project '" + project.getName() + "' weren't registered"));
+    }
+
     private void completeExceptionally(int loadGeneration, @NotNull Throwable error) {
         CompletableFuture<LoadState> future;
         synchronized (lock) {
@@ -425,9 +782,12 @@ public final class ProjectServersLoader implements Disposable {
      * cancellation ends it with a {@link CancellationException}, as {@link #whenLoaded()} says. A notification, which
      * stays until the user closes it, tells why it failed, with an action which tries again: the load as the project
      * opens, as the one which the user started from a notification, as by trusting the project, which expired it, is
-     * the only one before the project opens again.
+     * the only one before the project opens again. A load of changes which fails is told so, once for each reason,
+     * unless it was cancelled, which isn't told: its changes are loaded again, as the watcher loads those which it
+     * puts back. The notification comes before the load ends, as what waits for it, as the load of the changes which
+     * came meanwhile, starts another load, whose success expires it.
      */
-    private void failed(int loadGeneration, @NotNull Throwable error) {
+    private void failed(int loadGeneration, @NotNull Throwable error, @Nullable Reload reload) {
         CompletableFuture<LoadState> future;
         synchronized (lock) {
             if (loadGeneration != generation || disposed) {
@@ -437,18 +797,27 @@ public final class ProjectServersLoader implements Disposable {
             future = loaded;
         }
         boolean cancelled = isCancellation(error);
-        if (!project.isDisposed()) {
-            if (cancelled) {
-                // Without its stack: the logger refuses a cancellation
-                LOGGER.info("The load of the language servers and the debug adapters of {} of the project '{}' was "
-                        + "cancelled: {}", FOLDER_NAME, project.getName(), error.toString());
-            } else {
-                LOGGER.error("Couldn't load the language servers and the debug adapters of {} of the project '{}'",
-                        FOLDER_NAME, project.getName(), error);
+        try {
+            if (!project.isDisposed()) {
+                if (cancelled) {
+                    // Without its stack: the logger refuses a cancellation
+                    LOGGER.info("The load of the language servers and the debug adapters of {} of the project '{}' "
+                            + "was cancelled: {}", FOLDER_NAME, project.getName(), error.toString());
+                } else {
+                    LOGGER.error("Couldn't load the language servers and the debug adapters of {} of the project '{}'",
+                            FOLDER_NAME, project.getName(), error);
+                }
             }
+            if (reload == null) {
+                notifyLoadFailed("language.server.project.load.failed", error);
+            } else if (!cancelled) {
+                notifyLoadFailed("language.server.project.reload.failed", error);
+            } else {
+                loadAgain(reload.changes());
+            }
+        } finally {
+            future.completeExceptionally(cancelled ? asCancellation(error) : error);
         }
-        future.completeExceptionally(cancelled ? asCancellation(error) : error);
-        notifyLoadFailed(error);
     }
 
     /**
@@ -457,6 +826,61 @@ public final class ProjectServersLoader implements Disposable {
      */
     static boolean isCancellation(@NotNull Throwable error) {
         return error instanceof CancellationException || error instanceof ControlFlowException;
+    }
+
+    /**
+     * Returns the first failure of the steps of a load so far, with the given one, which is suppressed in it, or which
+     * it is suppressed in: an error, as a bug of LSP4IJ, goes first, rather than a cancellation, which would hide it,
+     * as a cancellation is logged without its stack.
+     *
+     * @param failure the first failure so far, or null.
+     * @param next    the failure of the next step.
+     * @return the first failure.
+     */
+    static @NotNull RuntimeException withFailure(@Nullable RuntimeException failure, @NotNull RuntimeException next) {
+        if (failure == null) {
+            return next;
+        }
+        if (isCancellation(failure) && !isCancellation(next)) {
+            suppress(next, failure);
+            return next;
+        }
+        suppress(failure, next);
+        return failure;
+    }
+
+    /**
+     * Runs each of the given actions, also after one which fails, as the notifications of a change which is made, which
+     * each listener hears of also once one of them cancelled what it does: the first failure goes on up once they all
+     * ran, as {@link #withFailure} orders them, with the others suppressed in it.
+     *
+     * @param actions the actions.
+     */
+    static void runEach(@NotNull Runnable... actions) {
+        RuntimeException failure = null;
+        for (var action : actions) {
+            try {
+                action.run();
+            } catch (RuntimeException e) {
+                failure = withFailure(failure, e);
+            }
+        }
+        if (failure != null) {
+            throw failure;
+        }
+    }
+
+    /**
+     * Suppresses the given failure in the given one, unless it is the same, as a failure which two steps threw, which
+     * can't suppress itself.
+     *
+     * @param failure    the failure which goes on up.
+     * @param suppressed the failure which it hides.
+     */
+    static void suppress(@NotNull Throwable failure, @NotNull Throwable suppressed) {
+        if (failure != suppressed) {
+            failure.addSuppressed(suppressed);
+        }
     }
 
     private static @NotNull CancellationException asCancellation(@NotNull Throwable error) {
@@ -469,42 +893,55 @@ public final class ProjectServersLoader implements Disposable {
     }
 
     /**
-     * Reads the folders of {@code .lsp4ij}, in a read action.
+     * Reads the folders of the given folder {@code .lsp4ij}, in a read action, which finds it by its path, as what the
+     * VFS has then: without it, the scan is empty, and NONE, which unregisters what loaded. One which can't be listed,
+     * or whose {@code lsp} or {@code dap} can't, keeps what loaded in it, as its folders can't be read then.
      */
-    private @NotNull Scan scan(@NotNull VirtualFile root) {
+    private @NotNull Scan scan(@NotNull Path folder) {
         runTestHook(SCAN_STEP);
-        if (!root.isValid()) {
-            return new Scan(List.of(), List.of(), List.of());
+        VirtualFile root = LocalFileSystem.getInstance().findFileByNioFile(folder);
+        if (root == null || !root.isValid() || !root.isDirectory()) {
+            return Scan.EMPTY;
         }
+        // The folders whose servers are registered, by their paths in .lsp4ij, with their ids, which they keep, also
+        // while they can't be read
+        var loadedIds = loadedFolders(folder);
         List<Problem> problems = new ArrayList<>();
+        Set<String> unread = new HashSet<>();
+        if (isUnlisted(root, folder, "", loadedIds.keySet(), problems, unread)) {
+            return new Scan(List.of(), List.of(), problems, unread, LoadState.LOADED);
+        }
         var languageServerReader = new LanguageServerFolderReader();
         // Each folder is read once, and its model made from that reading, which is its revision: a change in between
         // would be in the one and not in the other
-        var languageServers = scan(root, LANGUAGE_SERVERS_FOLDER, folder -> {
-                    var content = LanguageServerFolderContent.read(folder);
+        var languageServers = scan(root, LANGUAGE_SERVERS_FOLDER, serverFolder -> {
+                    var content = LanguageServerFolderContent.read(serverFolder);
                     List<String> templateProblems = new ArrayList<>();
-                    return new Read<>(languageServerReader.read(folder, content, templateProblems::add),
+                    return new Read<>(languageServerReader.read(serverFolder, content, templateProblems::add),
                             FolderRevision.of(content), templateProblems);
                 }, ProjectServersLoader::isOfALanguageServer, ProjectLanguageServerModel::id,
-                LanguageServerFolderReader::folderId, ProjectLanguageServerModel::withId, problems);
+                LanguageServerFolderReader::folderId, ProjectLanguageServerModel::withId, loadedIds, problems, unread);
         var debugAdapterReader = new DebugAdapterFolderReader();
-        var debugAdapters = scan(root, DEBUG_ADAPTERS_FOLDER, folder -> {
-                    var content = DebugAdapterFolderContent.read(folder);
+        var debugAdapters = scan(root, DEBUG_ADAPTERS_FOLDER, adapterFolder -> {
+                    var content = DebugAdapterFolderContent.read(adapterFolder);
                     List<String> templateProblems = new ArrayList<>();
-                    return new Read<>(debugAdapterReader.read(folder, content, templateProblems::add),
+                    return new Read<>(debugAdapterReader.read(adapterFolder, content, templateProblems::add),
                             FolderRevision.of(content), templateProblems);
                 }, ProjectServersLoader::isOfADebugAdapter, ProjectDebugAdapterModel::id,
-                DebugAdapterFolderReader::folderId, ProjectDebugAdapterModel::withId, problems);
-        return new Scan(languageServers, debugAdapters, problems);
+                DebugAdapterFolderReader::folderId, ProjectDebugAdapterModel::withId, loadedIds, problems, unread);
+        return new Scan(languageServers, debugAdapters, problems, unread, LoadState.LOADED);
     }
 
     /**
      * Reads the folders of the given kind of {@code .lsp4ij}, in the order of their names ({@link #FOLDER_NAME_ORDER}).
-     * Of two folders with the same id, one whose id is the one which its name gives keeps it, as one which a
-     * notification wrote it to, and otherwise the first one: the other one takes the id of its own name once every
-     * folder which can keep its id has it, or, if another folder has that one, isn't loaded. A folder of the kind named
-     * in another case, as {@code LSP}, isn't read, and is told, as is a folder which has files of a server, but no
-     * {@code template.json}.
+     * Of two folders with the same id, one which is loaded with it keeps it while the project is open, then one whose
+     * id is the one which its name gives, as one which a notification wrote it to, and otherwise the first one: the
+     * other one takes the id of its own name once every folder which can keep its id has it, or, if another folder has
+     * that one, isn't loaded. A copy which is loaded with the id of its name keeps that one too, while another folder
+     * has its id; once none does, as once the folder which had it is gone, the first of the copies with that id takes
+     * it, as a copy alone does. A folder which is loaded, and can't be read now, keeps its id. A folder of the kind
+     * named in another case, as {@code LSP}, isn't read, and is told, as is a folder which has files of a server, but
+     * no {@code template.json}.
      *
      * @param root        the folder {@code .lsp4ij}.
      * @param kind        {@code lsp} or {@code dap}.
@@ -514,7 +951,11 @@ public final class ProjectServersLoader implements Disposable {
      * @param idOf        the id of what a folder stores.
      * @param idOfFolder  the id of a folder of the given name which has none.
      * @param withId      what a folder stores, with another id.
+     * @param loadedIds   the folders whose servers are registered, by their paths in {@code .lsp4ij}, with their ids:
+     *                    one which can't be read keeps its id, which no other folder takes.
      * @param problems    where the problems of the folders are added, as those which can't be loaded.
+     * @param unread      where the paths in {@code .lsp4ij} of the folders which can't be read are added, as
+     *                    {@code lsp/foo}.
      * @return the folders which load, in the order of their names.
      */
     private <M> @NotNull List<ReadFolder<M>> scan(@NotNull VirtualFile root,
@@ -524,7 +965,9 @@ public final class ProjectServersLoader implements Disposable {
                                                   @NotNull Function<M, String> idOf,
                                                   @NotNull Function<String, String> idOfFolder,
                                                   @NotNull BiFunction<M, String, M> withId,
-                                                  @NotNull List<Problem> problems) {
+                                                  @NotNull Map<String, String> loadedIds,
+                                                  @NotNull List<Problem> problems,
+                                                  @NotNull Set<String> unread) {
         for (VirtualFile child : root.getChildren()) {
             if (child.isDirectory() && !kind.equals(child.getName()) && kind.equalsIgnoreCase(child.getName())) {
                 // Not read, also where the file system ignores the case, so that every clone loads the same folders
@@ -532,27 +975,86 @@ public final class ProjectServersLoader implements Disposable {
             }
         }
         VirtualFile kindFolder = LanguageServerFolderContent.child(root, kind);
-        if (kindFolder == null || !kindFolder.isDirectory()) {
+        if (kindFolder == null || !kindFolder.isDirectory()
+                || isUnlisted(kindFolder, kindFolder.toNioPath(), kind, loadedIds.keySet(), problems, unread)) {
             return List.of();
         }
         Map<VirtualFile, Read<M>> read = new LinkedHashMap<>();
-        for (VirtualFile folder : candidates(kindFolder, kind, isOfAFolder, problems)) {
-            ProgressManager.checkCanceled();
-            Read<M> folderRead = read(kind, folder, reader, problems);
-            if (folderRead != null) {
-                read.put(folder, folderRead);
-            }
-        }
         // The folder which has each id, by its name
         Map<String, String> folderOfId = new HashMap<>();
+        Set<String> unreadOfKind = new HashSet<>();
+        for (VirtualFile folder : candidates(kindFolder, kind, isOfAFolder, loadedIds.keySet(), problems,
+                unreadOfKind)) {
+            ProgressManager.checkCanceled();
+            Read<M> folderRead = read(kind, folder, reader, loadedIds.containsKey(kind + "/" + folder.getName()),
+                    problems);
+            if (folderRead != null) {
+                read.put(folder, folderRead);
+            } else {
+                unreadOfKind.add(kind + "/" + folder.getName());
+            }
+        }
+        unread.addAll(unreadOfKind);
+        for (String key : unreadOfKind) {
+            // Its server, if it has one, stays registered with what it loaded last, as when a pull left a conflict
+            String loadedId = loadedIds.get(key);
+            if (loadedId != null) {
+                folderOfId.putIfAbsent(loadedId, key.substring(kind.length() + 1));
+            }
+        }
         Map<VirtualFile, ReadFolder<M>> loaded = new HashMap<>();
-        // Those whose id is the one of their name first, whatever their names: a copy of one, as one whose id was
+        // The ids which several folders have, as a folder and its copies, also one which can't be read now
+        Set<String> shared = new HashSet<>(folderOfId.keySet());
+        Set<String> ids = new HashSet<>();
+        read.values().forEach(folderRead -> {
+            String id = idOf.apply(folderRead.model());
+            if (!ids.add(id)) {
+                shared.add(id);
+            }
+        });
+        // The copies which are loaded with the id of their name, which they keep while another folder has their id
+        Set<VirtualFile> loadedCopies = new HashSet<>();
+        // Those which are loaded with their id first, which they keep while the project is open: a copy which a pull
+        // adds under a name which comes first doesn't take it, nor does a folder which a pull adds with the id which a
+        // copy is loaded with
+        read.forEach((folder, folderRead) -> {
+            String id = idOf.apply(folderRead.model());
+            String loadedId = loadedIds.get(kind + "/" + folder.getName());
+            if (id.equals(loadedId) && folderOfId.putIfAbsent(id, folder.getName()) == null) {
+                loaded.put(folder, new ReadFolder<>(folder.getName(), folder.toNioPath(), folderRead.model(),
+                        folderRead.revision(), null, null, folderRead.templateProblems()));
+            } else if (loadedId != null && shared.contains(id) && loadedId.equals(idOfFolder.apply(folder.getName()))
+                    && folderOfId.putIfAbsent(loadedId, folder.getName()) == null) {
+                loadedCopies.add(folder);
+            }
+        });
+        // Then those whose id is the one of their name, whatever their names: a copy of one, as one whose id was
         // written, and copied again under a name which comes first, is then the one which takes the id of its name
         read.forEach((folder, folderRead) -> {
             String id = idOf.apply(folderRead.model());
-            if (id.equals(idOfFolder.apply(folder.getName())) && folderOfId.putIfAbsent(id, folder.getName()) == null) {
+            if (!loaded.containsKey(folder) && id.equals(idOfFolder.apply(folder.getName()))
+                    && folderOfId.putIfAbsent(id, folder.getName()) == null) {
                 loaded.put(folder, new ReadFolder<>(folder.getName(), folder.toNioPath(), folderRead.model(),
                         folderRead.revision(), null, null, folderRead.templateProblems()));
+            }
+        });
+        // The ids which a folder which isn't a copy loaded with the id of its name keeps below, as the first of the
+        // others with the id
+        Set<String> keptBelow = new HashSet<>();
+        read.forEach((folder, folderRead) -> {
+            if (!loaded.containsKey(folder) && !loadedCopies.contains(folder)) {
+                keptBelow.add(idOf.apply(folderRead.model()));
+            }
+        });
+        // A copy loaded with the id of its name whose id no other folder keeps, as once the folder which had it is gone
+        // and several copies are left, which all keep the ids of their names above: the first of them takes it, as a
+        // copy alone does, rather than none, which would unregister the server of the id, and the others are copies of
+        // that one
+        read.forEach((folder, folderRead) -> {
+            String id = idOf.apply(folderRead.model());
+            if (loadedCopies.contains(folder) && !folderOfId.containsKey(id) && keptBelow.add(id)) {
+                loadedCopies.remove(folder);
+                folderOfId.remove(idOfFolder.apply(folder.getName()), folder.getName());
             }
         });
         // Then the first of the others with each id keeps it, before any copy takes the id of its name, which may be
@@ -563,7 +1065,7 @@ public final class ProjectServersLoader implements Disposable {
                 return;
             }
             String id = idOf.apply(folderRead.model());
-            if (folderOfId.putIfAbsent(id, folder.getName()) == null) {
+            if (!loadedCopies.contains(folder) && folderOfId.putIfAbsent(id, folder.getName()) == null) {
                 loaded.put(folder, new ReadFolder<>(folder.getName(), folder.toNioPath(), folderRead.model(),
                         folderRead.revision(), null, null, folderRead.templateProblems()));
             } else {
@@ -580,7 +1082,7 @@ public final class ProjectServersLoader implements Disposable {
             // clone of the project gives it, until it is written
             String ownId = idOfFolder.apply(name);
             String ownIdKeptBy = folderOfId.get(ownId);
-            if (ownIdKeptBy != null) {
+            if (ownIdKeptBy != null && !ownIdKeptBy.equals(name)) {
                 LOGGER.warn("The folder '{}' of {} has the id '{}' of the folder '{}', and the folder '{}' has the id of "
                         + "its name: it isn't loaded", key, FOLDER_NAME, id, keptBy, ownIdKeptBy);
                 problems.add(Problem.idTaken(key, folder.toNioPath(), kind + "/" + keptBy, kind + "/" + ownIdKeptBy));
@@ -604,11 +1106,14 @@ public final class ProjectServersLoader implements Disposable {
     /**
      * Reads the given folder, or adds why it can't be read to the given problems.
      *
+     * @param kept true if a server of the folder is registered, which stays, with what it loaded last, while the folder
+     *             can't be read, which its problem says.
      * @return what the folder stores, with the revision it was read from, or null if it can't be read.
      */
     private <M> @Nullable Read<M> read(@NotNull String kind,
                                        @NotNull VirtualFile folder,
                                        @NotNull FolderReader<M> reader,
+                                       boolean kept,
                                        @NotNull List<Problem> problems) {
         String key = kind + "/" + folder.getName();
         Path path = folder.toNioPath();
@@ -616,15 +1121,15 @@ public final class ProjectServersLoader implements Disposable {
             runTestHook(key + READ_STEP);
             return reader.read(folder);
         } catch (NewerLsp4ijNeededException e) {
-            problems.add(Problem.newerLsp4ijNeeded(key, path, reasonOf(e)));
+            problems.add(Problem.newerLsp4ijNeeded(key, path, reasonOf(e), kept));
         } catch (InvalidJsonFileException e) {
-            problems.add(Problem.unreadable(key, path, e.getFile(), e.getReason()));
+            problems.add(Problem.unreadable(key, path, e.getFile(), e.getReason(), kept));
         } catch (IOException e) {
             if (e.getCause() != null) {
                 // As the error of a deserializer, which the template managers wrap: its stack is kept
                 LOGGER.warn("Couldn't read the folder '{}' of {} of the project", key, FOLDER_NAME, e);
             }
-            problems.add(Problem.unreadable(key, path, null, reasonOf(e)));
+            problems.add(Problem.unreadable(key, path, null, reasonOf(e), kept));
         } catch (RuntimeException e) {
             if (isCancellation(e)) {
                 throw e;
@@ -632,7 +1137,7 @@ public final class ProjectServersLoader implements Disposable {
             if (e instanceof JsonParseException) {
                 // What Gson can't read in the files of the folder, not a bug
                 LOGGER.warn("Couldn't read the folder '{}' of {} of the project", key, FOLDER_NAME, e);
-                problems.add(Problem.unreadable(key, path, null, reasonOf(e)));
+                problems.add(Problem.unreadable(key, path, null, reasonOf(e), kept));
             } else {
                 // The template managers give a value which isn't the one of a template as an IOException, so any other
                 // error is a bug of LSP4IJ, which the user is told without the files of the folder being blamed
@@ -654,16 +1159,22 @@ public final class ProjectServersLoader implements Disposable {
      * Returns the folders of the given folder which have a {@code template.json}, of that exact name, in the order of
      * their names ({@link #FOLDER_NAME_ORDER}): the others aren't servers. Of those, one which has a file named as
      * {@code template.json} in another case, or files or a folder of a server of the kind, is added to the given
-     * problems, as the user meant it as a server, and so is one whose files can't be listed, as it may be one; one which
-     * has nothing of a server, as notes, is only logged.
+     * problems, as the user meant it as a server, and so is one whose files can't be listed, as it may be one, which is
+     * added to the given folders which can't be read too; one which has nothing of a server, as notes, is only logged.
      *
      * @param isOfAFolder true for the name of a file or a folder which the folder of a server of the kind has, in any
      *                    case.
+     * @param loaded      the paths in {@code .lsp4ij} of the folders whose servers are registered, as {@code lsp/foo},
+     *                    which stay while their files can't be listed.
+     * @param unread      where the paths in {@code .lsp4ij} of the folders whose files can't be listed are added, as
+     *                    {@code lsp/foo}.
      */
     private static @NotNull List<VirtualFile> candidates(@NotNull VirtualFile kindFolder,
                                                          @NotNull String kind,
                                                          @NotNull Predicate<String> isOfAFolder,
-                                                         @NotNull List<Problem> problems) {
+                                                         @NotNull Set<String> loaded,
+                                                         @NotNull List<Problem> problems,
+                                                         @NotNull Set<String> unread) {
         List<VirtualFile> candidates = new ArrayList<>();
         Arrays.stream(kindFolder.getChildren())
                 .filter(VirtualFile::isDirectory)
@@ -677,9 +1188,12 @@ public final class ProjectServersLoader implements Disposable {
                     String key = kind + "/" + folder.getName();
                     VirtualFile[] children = folder.getChildren();
                     // The VFS gives no files for a folder which can't be read, as for an empty one
-                    String unlisted = children.length == 0 ? whyNotListed(folder.toNioPath()) : null;
+                    String unlisted = children.length == 0
+                            ? LanguageServerFolderContent.whyNotListed(folder.toNioPath())
+                            : null;
                     if (unlisted != null) {
-                        problems.add(Problem.unreadable(key, folder.toNioPath(), null, unlisted));
+                        problems.add(Problem.unreadable(key, folder.toNioPath(), null, unlisted, loaded.contains(key)));
+                        unread.add(key);
                         return;
                     }
                     var inAnotherCase = Arrays.stream(children)
@@ -698,14 +1212,35 @@ public final class ProjectServersLoader implements Disposable {
     }
 
     /**
-     * Returns why the files of the given folder can't be listed, or null if they can.
+     * Returns true if the given folder, {@code .lsp4ij} or the folder of a kind in it, can't be listed, which the VFS
+     * gives no files for, as for an empty one: the folders in it which are loaded, which can't be read then, stay
+     * registered with what they loaded last, as a folder of a server which can't be listed does, rather than be taken
+     * for deleted, and the problem is added.
+     *
+     * @param folder   the folder, which the VFS has.
+     * @param path     its path.
+     * @param key      its path in {@code .lsp4ij}, as {@code lsp}, or an empty one for {@code .lsp4ij} itself.
+     * @param loaded   the paths in {@code .lsp4ij} of the folders whose servers are registered.
+     * @param problems where its problem is added.
+     * @param unread   where the paths in {@code .lsp4ij} of the folders in it which are loaded are added.
+     * @return true if it can't be listed.
      */
-    private static @Nullable String whyNotListed(@NotNull Path folder) {
-        try (Stream<Path> ignored = Files.list(folder)) {
-            return null;
-        } catch (IOException | UncheckedIOException e) {
-            return FolderWriteFailure.describe(e);
+    private static boolean isUnlisted(@NotNull VirtualFile folder,
+                                      @NotNull Path path,
+                                      @NotNull String key,
+                                      @NotNull Set<String> loaded,
+                                      @NotNull List<Problem> problems,
+                                      @NotNull Set<String> unread) {
+        String unlisted = folder.getChildren().length == 0 ? LanguageServerFolderContent.whyNotListed(path) : null;
+        if (unlisted == null) {
+            return false;
         }
+        var kept = loaded.stream()
+                .filter(loadedKey -> key.isEmpty() || loadedKey.startsWith(key + "/"))
+                .toList();
+        problems.add(Problem.unreadable(key, path, null, unlisted, !kept.isEmpty()));
+        unread.addAll(kept);
+        return true;
     }
 
     /**
@@ -784,16 +1319,31 @@ public final class ProjectServersLoader implements Disposable {
 
     /**
      * Registers what the given scan read, on the event dispatch thread, unless another load started since, or the
-     * project is no longer trusted, and tells what it couldn't load. A folder whose registration fails is told as one
-     * which can't be read, and the others load all the same; the load completes in any case, as one which failed if an
-     * error ends it.
+     * project is no longer trusted, and tells what it couldn't load. A server which an earlier load registered is
+     * updated in place with what its folder has now, as by the load of changes, or by a load which the user started
+     * from a notification once one failed, and unregistered once its folder is gone, or is no longer one, or has
+     * another id; one whose folder can't be read now stays as it is. A folder whose registration fails is told as one
+     * which LSP4IJ couldn't load, and the others load all the same; the load completes in any case, as one which failed
+     * if an error ends it. A step which is cancelled, as the update of the languages of the language servers, doesn't
+     * end it either: the other folders and the debug adapters load, their problems are told, and the load then ends as
+     * cancelled, which the next one makes again, as a load of changes loads them again then ({@link #failed}).
      *
      * @param afterTrust true for the load which the user started from a notification, which tells it again if the
      *                   project is no longer trusted.
+     * @param reload     for a load of changes, what the load before it did, which a project no longer trusted keeps,
+     *                   or null.
      */
-    private void register(int loadGeneration, @NotNull Scan scan, boolean afterTrust) {
+    private void register(int loadGeneration, @NotNull Scan scan, boolean afterTrust, @Nullable Reload reload) {
         ThreadingAssertions.assertEventDispatchThread();
         if (!isCurrent(loadGeneration) || project.isDisposed()) {
+            return;
+        }
+        if (!TrustedProjects.isProjectTrusted(project) && reload != null) {
+            // No longer trusted since the load of the changes began: what loaded stays, and the next change, once the
+            // user trusts it again, loads
+            LOGGER.info("The project '{}' is no longer trusted: the changes of {} which it read aren't registered",
+                    project.getName(), FOLDER_NAME);
+            keep(loadGeneration, reload.kept());
             return;
         }
         if (!TrustedProjects.isProjectTrusted(project)) {
@@ -811,97 +1361,211 @@ public final class ProjectServersLoader implements Disposable {
             return;
         }
         List<Problem> problems = new ArrayList<>(scan.problems());
+        // The steps which were cancelled, after which the load went on
+        List<RuntimeException> cancellations = new ArrayList<>();
         try {
+            Path root = Objects.requireNonNull(getFolder(project));
+            Set<String> duplicates = new HashSet<>();
             var servers = ProjectLanguageServers.getInstance(project);
-            // Their languages are updated once, as they are registered together, before the listeners of each are told
-            servers.registerTogether(() -> {
-                for (var folder : scan.languageServers()) {
-                    register(LANGUAGE_SERVERS_FOLDER, folder, problems,
-                            () -> servers.register(folder.model(), folder.path(), folder.revision()),
-                            definition -> notifyDuplicate(LANGUAGE_SERVERS_FOLDER, folder,
-                                    definition.getDisplayName(),
-                                    LanguageServerBundle.message("language.server.project.duplicate.id",
-                                            StringUtil.escapeXmlEntities(folder.name()),
-                                            StringUtil.escapeXmlEntities(Objects.requireNonNull(folder.keptBy())),
-                                            StringUtil.escapeXmlEntities(definition.getDisplayName())),
-                                    LanguageServerBundle.message("language.server.project.duplicate.id.write"),
-                                    () -> outcomeOf(servers.writeId(definition)),
-                                    LanguageServerBundle.message("language.server.project.duplicate.id.unregistered",
-                                            StringUtil.escapeXmlEntities(definition.getDisplayName()))));
+            try {
+                // Their languages are updated once, as they are registered together, before the listeners of each are
+                // told, and again if the update of a load before didn't complete, as one which was cancelled
+                servers.registerTogether(() -> register(new LanguageServerFolders(servers), root,
+                        scan.languageServers(), scan.unread(), problems, duplicates, cancellations));
+            } catch (RuntimeException e) {
+                if (!isCancellation(e)) {
+                    throw e;
                 }
-            });
-            var adapters = ProjectDebugAdapters.getInstance(project);
-            for (var folder : scan.debugAdapters()) {
-                register(DEBUG_ADAPTERS_FOLDER, folder, problems,
-                        () -> adapters.register(folder.model(), folder.path(), folder.revision()),
-                        definition -> notifyDuplicate(DEBUG_ADAPTERS_FOLDER, folder, definition.getDisplayName(),
-                                DAPBundle.message("dap.project.duplicate.id",
-                                        StringUtil.escapeXmlEntities(folder.name()),
-                                        StringUtil.escapeXmlEntities(Objects.requireNonNull(folder.keptBy())),
-                                        StringUtil.escapeXmlEntities(definition.getDisplayName())),
-                                DAPBundle.message("dap.project.duplicate.id.write"),
-                                () -> outcomeOf(adapters.writeId(definition)),
-                                DAPBundle.message("dap.project.duplicate.id.unregistered",
-                                        StringUtil.escapeXmlEntities(definition.getDisplayName()))));
+                // The update of the languages, once the language servers registered, which the next load makes, as
+                // they are outdated until one completes
+                cancellations.add(e);
             }
-            tellProblems(problems);
+            register(new DebugAdapterFolders(ProjectDebugAdapters.getInstance(project)), root, scan.debugAdapters(),
+                    scan.unread(), problems, duplicates, cancellations);
+            // Those which are no longer told, as their folder has another id now, or is gone
+            toldDuplicates.entrySet().removeIf(told -> {
+                if (duplicates.contains(told.getKey())) {
+                    return false;
+                }
+                told.getValue().notification().expire();
+                return true;
+            });
+            tellProblems(problems, true);
         } catch (Throwable e) {
+            if (!isCancellation(e)) {
+                // Those which it found so far, as the problems of the folders which it read, without expiring those of
+                // the folders which it didn't reach
+                try {
+                    tellProblems(problems, false);
+                } catch (RuntimeException tellError) {
+                    e.addSuppressed(tellError);
+                }
+            }
+            cancellations.forEach(cancellation -> suppress(e, cancellation));
             // Rather than a load which never ends, or one which the user can't try again
-            failed(loadGeneration, e);
+            failed(loadGeneration, e, reload);
             if (isCancellation(e)) {
                 throw e;
             }
             return;
         }
-        complete(loadGeneration, LoadState.LOADED);
+        if (!cancellations.isEmpty()) {
+            var cancellation = cancellations.get(0);
+            cancellations.stream().skip(1).forEach(other -> suppress(cancellation, other));
+            failed(loadGeneration, cancellation, reload);
+            throw cancellation;
+        }
+        expireLoadFailed();
+        complete(loadGeneration, scan.state());
     }
 
     /**
-     * Registers the given folder with the given registration, or adds why it failed to the given problems, and tells,
-     * if it was registered with the id of its name, that another folder has its id. A failure of that notification is
-     * logged: the folder loaded. The values of its {@code template.json} which LSP4IJ reads otherwise than they are
-     * written, if any, are added to the problems, once it is registered.
+     * Registers the given folders of one kind, which a scan read, in place of the servers of that kind which are
+     * registered: a server whose id a folder has is updated in place, one whose id no folder has is unregistered, unless
+     * its folder can't be read now, and a folder of a new id is registered. Each failure is added to the given problems,
+     * and the others load all the same, as they do after a step which is cancelled, which is added to the given
+     * cancellations. The values of the {@code template.json} of a folder which LSP4IJ reads otherwise than they are
+     * written, if any, are added to the problems once its server has what it has. A folder which loaded with the id of
+     * its name, as another folder has its id, is told so; a failure of that notification is logged: the folder loaded.
+     *
+     * @param unread        the paths in {@code .lsp4ij} of the folders which can't be read, as {@code lsp/foo}.
+     * @param duplicates    where the paths in {@code .lsp4ij} of the folders which loaded with the id of their name, as
+     *                      another folder has their id, are added.
+     * @param cancellations where the cancellations of the steps are added.
+     */
+    private <M, D> void register(@NotNull ServerFolders<M, D> servers,
+                                 @NotNull Path root,
+                                 @NotNull List<ReadFolder<M>> folders,
+                                 @NotNull Set<String> unread,
+                                 @NotNull List<Problem> problems,
+                                 @NotNull Set<String> duplicates,
+                                 @NotNull List<RuntimeException> cancellations) {
+        String kind = servers.kind();
+        Set<String> ids = folders.stream()
+                .map(folder -> servers.modelIdOf(folder.model()))
+                .collect(Collectors.toSet());
+        for (D definition : servers.registered()) {
+            Path folder = servers.folderOf(definition);
+            String key = keyOrNameOf(root, kind, folder);
+            if (ids.contains(servers.idOf(definition)) || unread.contains(key)) {
+                // Updated below, or kept as it is while its folder can't be read, as with the conflict markers of a merge
+                continue;
+            }
+            try {
+                runTestHook(key + UNREGISTER_STEP);
+                servers.unregister(definition);
+            } catch (RuntimeException e) {
+                if (isCancellation(e)) {
+                    // As the update of the languages once it is unregistered, which the next load makes
+                    cancellations.add(e);
+                    continue;
+                }
+                LOGGER.error("Couldn't unregister the folder '{}' of {} of the project '{}'", key, FOLDER_NAME,
+                        project.getName(), e);
+                // A bug of LSP4IJ, as its folder, which is gone, isn't at fault
+                problems.add(Problem.notUnregistered(key, reasonOf(e)));
+            }
+        }
+        for (var folder : folders) {
+            String key = kind + "/" + folder.name();
+            D registered = servers.get(servers.modelIdOf(folder.model()));
+            boolean loaded;
+            if (registered != null) {
+                loaded = update(servers, registered, folder, problems, cancellations);
+            } else {
+                String refusal = servers.refusalOf(folder);
+                if (refusal != null) {
+                    // The id of a server of a plugin, which a project can't replace: told as the problem of the folder,
+                    // once, until it has another id, or the plugin is gone
+                    problems.add(Problem.refused(key, folder.path(), refusal));
+                    continue;
+                }
+                registered = register(kind, folder, problems, cancellations, () -> servers.register(folder));
+                loaded = registered != null;
+            }
+            if (loaded && !folder.templateProblems().isEmpty()) {
+                problems.add(Problem.ofTheTemplate(key, folder.path(), folder.templateProblems()));
+            }
+            if (registered == null || folder.sharedId() == null) {
+                continue;
+            }
+            duplicates.add(key);
+            try {
+                runTestHook(key + DUPLICATE_STEP);
+                servers.notifyDuplicate(folder, registered);
+            } catch (RuntimeException e) {
+                if (isCancellation(e)) {
+                    // Told by the next load, as it isn't yet
+                    cancellations.add(e);
+                    continue;
+                }
+                LOGGER.error("Couldn't tell that the folder '{}' of {} of the project '{}' loaded with the id of its name",
+                        key, FOLDER_NAME, project.getName(), e);
+            }
+        }
+    }
+
+    /**
+     * Updates the given server in place with what the given folder of its id has now, or adds why it failed to the
+     * given problems, or its cancellation to the given cancellations. A step of the update before which failed, or was
+     * cancelled, runs again, also when the folder didn't change since: its problem stays until it succeeds.
+     *
+     * @return true if the server has what the folder has now, and every step of its update succeeded.
+     */
+    private <M, D> boolean update(@NotNull ServerFolders<M, D> servers,
+                                  @NotNull D definition,
+                                  @NotNull ReadFolder<M> folder,
+                                  @NotNull List<Problem> problems,
+                                  @NotNull List<RuntimeException> cancellations) {
+        String key = servers.kind() + "/" + folder.name();
+        try {
+            runTestHook(key);
+            servers.update(definition, folder);
+            return true;
+        } catch (PartlyLoadedException e) {
+            LOGGER.error("The folder '{}' of {} of the project '{}' is loaded again, but a step of its load failed",
+                    key, FOLDER_NAME, project.getName(), e);
+            problems.add(Problem.partlyLoaded(key, folder.path(), reasonOf(e.getCause())));
+        } catch (RuntimeException e) {
+            if (isCancellation(e)) {
+                cancellations.add(e);
+                return false;
+            }
+            LOGGER.error("Couldn't load the folder '{}' of {} of the project '{}' again", key, FOLDER_NAME,
+                    project.getName(), e);
+            // A bug of LSP4IJ, as its files were read
+            problems.add(Problem.failedByABug(key, folder.path(), reasonOf(e)));
+        }
+        return false;
+    }
+
+    /**
+     * Registers the given folder with the given registration, or adds why it failed to the given problems, or its
+     * cancellation to the given cancellations.
      *
      * @param registration registers the folder, and returns what it registered, or null if nothing was, as the project
      *                     has a server of its id.
+     * @return what was registered, or null.
      */
-    private <D> void register(@NotNull String kind,
-                              @NotNull ReadFolder<?> folder,
-                              @NotNull List<Problem> problems,
-                              @NotNull Supplier<@Nullable D> registration,
-                              @NotNull Consumer<@NotNull D> notifyDuplicate) {
+    private <D> @Nullable D register(@NotNull String kind,
+                                     @NotNull ReadFolder<?> folder,
+                                     @NotNull List<Problem> problems,
+                                     @NotNull List<RuntimeException> cancellations,
+                                     @NotNull Supplier<@Nullable D> registration) {
         String key = kind + "/" + folder.name();
-        D registered;
         try {
             runTestHook(key);
-            registered = registration.get();
+            return registration.get();
         } catch (RuntimeException e) {
             if (isCancellation(e)) {
-                throw e;
+                cancellations.add(e);
+                return null;
             }
             LOGGER.error("Couldn't register the folder '{}' of {} of the project '{}'", key, FOLDER_NAME,
                     project.getName(), e);
-            problems.add(Problem.unreadable(key, folder.path(), null, reasonOf(e)));
-            return;
-        }
-        if (registered == null) {
-            return;
-        }
-        if (!folder.templateProblems().isEmpty()) {
-            problems.add(Problem.ofTheTemplate(key, folder.path(), folder.templateProblems()));
-        }
-        if (folder.sharedId() == null) {
-            return;
-        }
-        try {
-            runTestHook(key + DUPLICATE_STEP);
-            notifyDuplicate.accept(registered);
-        } catch (RuntimeException e) {
-            if (isCancellation(e)) {
-                throw e;
-            }
-            LOGGER.error("Couldn't tell that the folder '{}' of {} of the project '{}' loaded with the id of its name",
-                    key, FOLDER_NAME, project.getName(), e);
+            // A bug of LSP4IJ, as its files were read
+            problems.add(Problem.failedByABug(key, folder.path(), reasonOf(e)));
+            return null;
         }
     }
 
@@ -913,9 +1577,13 @@ public final class ProjectServersLoader implements Disposable {
     }
 
     /**
-     * Sets what runs at each step of a load, which a test makes fail, or stops at: {@link #LOAD_STEP}, the path of each
-     * folder in {@code .lsp4ij}, as {@code lsp/foo}, before it is registered, and that path with
-     * {@link #DUPLICATE_STEP} before the notification that it loaded with the id of its name.
+     * Sets what runs at each step of a load, which a test makes fail, or stops at: {@link #LOAD_STEP}, or
+     * {@link #RELOAD_STEP} for a load of changes, {@link #ABSENT_STEP} once the load of a project found no
+     * {@code .lsp4ij}, {@link #SUBMIT_STEP} before the read is submitted, {@link #SCAN_STEP} as it begins, the path of
+     * each folder in {@code .lsp4ij} with {@link #READ_STEP}, as {@code lsp/foo/read}, before it is read, that path, as
+     * {@code lsp/foo}, before it is registered or updated, that path with {@link #DUPLICATE_STEP} before the
+     * notification that it loaded with the id of its name, and that path with {@link #UNREGISTER_STEP} before its
+     * server is unregistered, as the folder is gone.
      *
      * @param testHook the hook, or null for none.
      */
@@ -988,20 +1656,45 @@ public final class ProjectServersLoader implements Disposable {
     }
 
     /**
-     * Tells that a load failed with the given error, with an action which tries again: the load as the project opened,
-     * or one which the user started from a notification, as by trusting the project. It stays until the user closes it,
-     * as the one which tells that the project isn't trusted, which it replaces.
+     * Tells that a load failed with the given error, with an action which tries again, which loads all of
+     * {@code .lsp4ij}: the load as the project opened, one which the user started from a notification, as by trusting
+     * the project, or one of the changes of {@code .lsp4ij}, whose failure the same text tells once, while its
+     * notification shows. It stays until the user closes it, as the one which tells that the project isn't trusted,
+     * which it replaces, or until a load succeeds ({@link #expireLoadFailed()}).
+     *
+     * @param messageKey the key of its text, which takes the reason.
      */
-    private void notifyLoadFailed(@NotNull Throwable error) {
+    private void notifyLoadFailed(@NotNull String messageKey, @NotNull Throwable error) {
         if (project.isDisposed()) {
             return;
         }
+        String text = LanguageServerBundle.message(messageKey, StringUtil.escapeXmlEntities(reasonOf(error)));
         var notification = new Notification(LSPNotificationConstants.LSP4IJ_PROJECT_NOT_TRUSTED_NOTIFICATIONS_ID,
-                FOLDER_NAME, LanguageServerBundle.message("language.server.project.load.failed",
-                StringUtil.escapeXmlEntities(reasonOf(error))), NotificationType.ERROR);
+                FOLDER_NAME, text, NotificationType.ERROR);
         notification.addAction(NotificationAction.createSimple(
                 LanguageServerBundle.message("language.server.project.load.failed.retry"), this::loadTrusted));
+        synchronized (lock) {
+            var told = failedNotification;
+            if (told != null && !told.isExpired() && text.equals(told.getContent())) {
+                return;
+            }
+            failedNotification = notification;
+        }
         notifyLoad(notification);
+    }
+
+    /**
+     * Expires the notification of a load which failed, as the load after it succeeded.
+     */
+    private void expireLoadFailed() {
+        Notification notification;
+        synchronized (lock) {
+            notification = failedNotification;
+            failedNotification = null;
+        }
+        if (notification != null) {
+            notification.expire();
+        }
     }
 
     /**
@@ -1064,29 +1757,48 @@ public final class ProjectServersLoader implements Disposable {
 
     /**
      * Tells, once, that the given folder loaded with the id of its name, as another folder has its id, with an action
-     * which writes it to the folder. A write which fails tells why in a notification of its own, as for any write of
-     * the folder in the background, and this one stays, for another try. Once the server is no longer loaded, as its
-     * folder was removed, nothing is written, which a notification tells.
+     * which writes it to the folder: again only once the notification says something else, or the folder has another
+     * server, as one registered again, whose server the action of the one before no longer writes, or once the id which
+     * the action wrote is gone again, as after its undo. The notification expires once the folder no longer loads with
+     * the id of its name ({@link #register(int, Scan, boolean, Reload)}). The action writes the id of what the server
+     * has when it is clicked, against the revision of its folder which a load of the changes of the folder gave it
+     * since, if any. A write which fails tells why in a notification of its own, as for any write of the folder in the
+     * background, and this one stays, for another try, which a write that failed as the folder changed since it loaded
+     * can succeed once that change is loaded. Once the server is no longer loaded, as its folder was removed, nothing is
+     * written, which a notification tells.
      *
      * @param kind             {@code lsp} or {@code dap}.
+     * @param definition       the server which the folder loaded.
      * @param write            writes the id.
      * @param unregisteredText the text which tells that the server is no longer loaded, in HTML.
      */
     private void notifyDuplicate(@NotNull String kind,
                                  @NotNull ReadFolder<?> folder,
+                                 @NotNull Object definition,
                                  @NotNull String title,
                                  @NotNull String message,
                                  @NotNull String writeText,
                                  @NotNull WriteAction write,
                                  @NotNull String unregisteredText) {
-        if (!toldDuplicates.add(kind + "/" + folder.name() + "/" + folder.sharedId())) {
+        String key = kind + "/" + folder.name();
+        var told = toldDuplicates.get(key);
+        if (told != null && told.text().equals(message) && told.definition() == definition) {
             return;
+        }
+        if (told != null) {
+            told.notification().expire();
         }
         var notification = new Notification(LSPNotificationConstants.LSP4IJ_GENERAL_NOTIFICATIONS_ID, title, message,
                 NotificationType.WARNING);
+        var toldDuplicate = new ToldDuplicate(message, definition, notification);
         notification.addAction(NotificationAction.createSimple(writeText, () -> {
             switch (write.write()) {
-                case WRITTEN -> notification.expire();
+                case WRITTEN -> {
+                    notification.expire();
+                    // The folder has the id of its name now: a load which finds the id of the other folder in it again,
+                    // as after the undo of this write, tells it again
+                    toldDuplicates.remove(key, toldDuplicate);
+                }
                 case UNREGISTERED -> {
                     notification.expire();
                     new Notification(LSPNotificationConstants.LSP4IJ_GENERAL_NOTIFICATIONS_ID, title, unregisteredText,
@@ -1097,6 +1809,7 @@ public final class ProjectServersLoader implements Disposable {
                 }
             }
         }));
+        toldDuplicates.put(key, toldDuplicate);
         notification.notify(project);
     }
 
@@ -1119,10 +1832,16 @@ public final class ProjectServersLoader implements Disposable {
     /**
      * Tells each of the given problems of folders, unless it was told already, and expires the notification of a folder
      * which has no problem anymore, as it reads, or is gone: one notification per folder, an error for one which isn't
-     * loaded, and a warning for one which loads with values of its template which LSP4IJ reads otherwise than they are
-     * written, or which isn't a server of the name which LSP4IJ reads, as one which has a {@code Template.json}.
+     * loaded, or loaded only in part, and a warning for one which loads with values of its template which LSP4IJ reads
+     * otherwise than they are written, which isn't a server of the name which LSP4IJ reads, as one which has a
+     * {@code Template.json}, or which has the id of a server of a plugin, as the registration of such a server tells.
+     * Each load tells them all, the load of the changes of {@code .lsp4ij} too: a problem which is the same as the one
+     * told before isn't told again.
+     *
+     * @param complete false for a load which an error ended before it reached every folder: the problems of the
+     *                 others, which it may not have reached, stay told.
      */
-    private void tellProblems(@NotNull List<Problem> problems) {
+    private void tellProblems(@NotNull List<Problem> problems, boolean complete) {
         Set<String> keys = new HashSet<>();
         for (var problem : problems) {
             keys.add(problem.key());
@@ -1134,17 +1853,23 @@ public final class ProjectServersLoader implements Disposable {
                 told.notification().expire();
             }
             // The text says whether it loads
-            LOGGER.warn("{}/{} of the project '{}': {}", FOLDER_NAME, problem.key(), project.getName(),
+            LOGGER.warn("{} of the project '{}': {}", pathOf(problem.key()), project.getName(),
                     StringUtil.unescapeXmlEntities(StringUtil.removeHtmlTags(problem.text())));
             var notification = new Notification(LSPNotificationConstants.LSP4IJ_GENERAL_NOTIFICATIONS_ID,
-                    FOLDER_NAME + "/" + problem.key(), problem.text(), problem.type());
-            notification.addAction(NotificationAction.createSimple(
-                    LanguageServerBundle.message(problem.isFile()
-                            ? "language.server.project.folder.read.failed.open"
-                            : "language.server.project.folder.read.failed.show"),
-                    () -> navigate(problem.target())));
+                    pathOf(problem.key()), problem.text(), problem.type());
+            Path target = problem.target();
+            if (target != null) {
+                notification.addAction(NotificationAction.createSimple(
+                        LanguageServerBundle.message(problem.isFile()
+                                ? "language.server.project.folder.read.failed.open"
+                                : "language.server.project.folder.read.failed.show"),
+                        () -> navigate(target)));
+            }
             toldProblems.put(problem.key(), new ToldProblem(problem.text(), notification));
             notification.notify(project);
+        }
+        if (!complete) {
+            return;
         }
         toldProblems.entrySet().removeIf(told -> {
             if (keys.contains(told.getKey())) {
@@ -1153,6 +1878,14 @@ public final class ProjectServersLoader implements Disposable {
             told.getValue().notification().expire();
             return true;
         });
+    }
+
+    /**
+     * Returns the given path in {@code .lsp4ij}, as {@code lsp/foo}, with {@code .lsp4ij} before it, as the user is told
+     * of it: {@code .lsp4ij} itself for an empty one.
+     */
+    private static @NotNull String pathOf(@NotNull String key) {
+        return key.isEmpty() ? FOLDER_NAME : FOLDER_NAME + "/" + key;
     }
 
     /**
@@ -1262,14 +1995,14 @@ public final class ProjectServersLoader implements Disposable {
      *
      * @param key    the path of the folder in {@code .lsp4ij}, as {@code lsp/foo}.
      * @param target what the notification opens: the file at fault, or the folder, which it selects, when that file
-     *               isn't known.
+     *               isn't known, or null for nothing, as for a folder which is gone.
      * @param isFile true if the target is the file at fault, and false if it is the folder.
      * @param text   the text of the notification, in HTML.
-     * @param type   an error for a folder which isn't loaded, and a warning for one which the user may not have meant
-     *               as a server, or one which loads.
+     * @param type   an error for a folder which isn't loaded, or whose changes aren't, and a warning for one which the
+     *               user may not have meant as a server, or one which loads.
      */
     private record Problem(@NotNull String key,
-                           @NotNull Path target,
+                           @Nullable Path target,
                            boolean isFile,
                            @NotNull String text,
                            @NotNull NotificationType type) {
@@ -1277,20 +2010,27 @@ public final class ProjectServersLoader implements Disposable {
         /**
          * Returns the problem of a folder which couldn't be read, because of the file of the given path in it, if
          * known.
+         *
+         * @param kept true if its server stays registered, with what it loaded last.
          */
         static @NotNull Problem unreadable(@NotNull String key,
                                            @NotNull Path folder,
                                            @Nullable String file,
-                                           @NotNull String reason) {
+                                           @NotNull String reason,
+                                           boolean kept) {
             if (file != null) {
                 return new Problem(key, folder.resolve(file), true,
-                        LanguageServerBundle.message("language.server.project.folder.read.failed",
+                        LanguageServerBundle.message(kept
+                                        ? "language.server.project.folder.read.failed.kept"
+                                        : "language.server.project.folder.read.failed",
                                 StringUtil.escapeXmlEntities(FOLDER_NAME + "/" + key + "/" + file),
                                 StringUtil.escapeXmlEntities(reason)), NotificationType.ERROR);
             }
             return new Problem(key, folder, false,
-                    LanguageServerBundle.message("language.server.project.folder.unloadable",
-                            StringUtil.escapeXmlEntities(FOLDER_NAME + "/" + key), StringUtil.escapeXmlEntities(reason)),
+                    LanguageServerBundle.message(kept
+                                    ? "language.server.project.folder.unloadable.kept"
+                                    : "language.server.project.folder.unloadable",
+                            StringUtil.escapeXmlEntities(pathOf(key)), StringUtil.escapeXmlEntities(reason)),
                     NotificationType.ERROR);
         }
 
@@ -1307,12 +2047,51 @@ public final class ProjectServersLoader implements Disposable {
 
         /**
          * Returns the problem of a folder which needs a newer LSP4IJ, which would misread it, as the given refusal says.
+         *
+         * @param kept true if its server stays registered, with what it loaded last.
          */
-        static @NotNull Problem newerLsp4ijNeeded(@NotNull String key, @NotNull Path folder, @NotNull String refusal) {
+        static @NotNull Problem newerLsp4ijNeeded(@NotNull String key,
+                                                  @NotNull Path folder,
+                                                  @NotNull String refusal,
+                                                  boolean kept) {
             return new Problem(key, folder, false,
-                    LanguageServerBundle.message("language.server.project.folder.newer.lsp4ij",
+                    LanguageServerBundle.message(kept
+                                    ? "language.server.project.folder.newer.lsp4ij.kept"
+                                    : "language.server.project.folder.newer.lsp4ij",
                             StringUtil.escapeXmlEntities(FOLDER_NAME + "/" + key),
                             StringUtil.escapeXmlEntities(refusal)), NotificationType.ERROR);
+        }
+
+        /**
+         * Returns the problem of a folder which is gone, whose server couldn't be unregistered in full because of a bug
+         * of LSP4IJ, with the given error: the notification has nothing to show.
+         */
+        static @NotNull Problem notUnregistered(@NotNull String key, @NotNull String error) {
+            return new Problem(key, null, false,
+                    LanguageServerBundle.message("language.server.project.folder.unregister.error",
+                            StringUtil.escapeXmlEntities(FOLDER_NAME + "/" + key), StringUtil.escapeXmlEntities(error)),
+                    NotificationType.ERROR);
+        }
+
+        /**
+         * Returns the problem of a folder whose server took what it has now, but a step after that failed for the given
+         * reason, as the update of the languages of the language servers: a bug of LSP4IJ, which the notification tells
+         * as an error, and which shows the folder.
+         */
+        static @NotNull Problem partlyLoaded(@NotNull String key, @NotNull Path folder, @NotNull String reason) {
+            return new Problem(key, folder, false,
+                    LanguageServerBundle.message("language.server.project.folder.partly.loaded",
+                            StringUtil.escapeXmlEntities(FOLDER_NAME + "/" + key),
+                            StringUtil.escapeXmlEntities(reason)), NotificationType.ERROR);
+        }
+
+        /**
+         * Returns the problem of a folder which has the id of a server of a plugin, which a project can't replace, as
+         * the given text says: the notification opens its {@code template.json}, which has the id, as a warning, as the
+         * registration of such a server tells it.
+         */
+        static @NotNull Problem refused(@NotNull String key, @NotNull Path folder, @NotNull String text) {
+            return new Problem(key, folder.resolve(TEMPLATE_FILE_NAME), true, text, NotificationType.WARNING);
         }
 
         /**
@@ -1383,7 +2162,36 @@ public final class ProjectServersLoader implements Disposable {
      */
     private record Scan(@NotNull List<ReadFolder<ProjectLanguageServerModel>> languageServers,
                         @NotNull List<ReadFolder<ProjectDebugAdapterModel>> debugAdapters,
-                        @NotNull List<Problem> problems) {
+                        @NotNull List<Problem> problems,
+                        @NotNull Set<String> unread,
+                        @NotNull LoadState state) {
+
+        /**
+         * The scan of a project without {@code .lsp4ij}, as once it is deleted, which unregisters what loaded.
+         */
+        static final Scan EMPTY = new Scan(List.of(), List.of(), List.of(), Set.of(), LoadState.NONE);
+    }
+
+    /**
+     * Thrown by the update of a server which a load found registered, as a load of the changes of {@code .lsp4ij}, once
+     * the server took what its folder has now, and its listeners heard of it, as a step after that failed, which is its
+     * cause: the problem of the folder says that it is loaded, rather than that it isn't.
+     */
+    static final class PartlyLoadedException extends RuntimeException {
+
+        PartlyLoadedException(@NotNull RuntimeException cause) {
+            super(cause.getMessage(), cause);
+        }
+    }
+
+    /**
+     * A load of the changes of {@code .lsp4ij}.
+     *
+     * @param kept    what the load before it did, which the project keeps if it is no longer trusted, or null if that one
+     *                failed, whose notification then still tries again.
+     * @param changes the changes which it loads, which are loaded again if it is cancelled.
+     */
+    private record Reload(@Nullable LoadState kept, @NotNull Changes changes) {
     }
 
     /**
@@ -1391,4 +2199,266 @@ public final class ProjectServersLoader implements Disposable {
      */
     private record ToldProblem(@NotNull String text, @NotNull Notification notification) {
     }
+
+    /**
+     * The notification that a folder loaded with the id of its name, as another folder has its id.
+     *
+     * @param text       its text, in HTML.
+     * @param definition the server which the folder loaded.
+     */
+    private record ToldDuplicate(@NotNull String text, @NotNull Object definition, @NotNull Notification notification) {
+    }
+
+    /**
+     * The changes of {@code .lsp4ij} which {@link ProjectServersWatcher} merges into one load.
+     *
+     * @param paths the paths in {@code .lsp4ij} of the folders which changed, as {@code lsp/foo}, or {@code lsp} for
+     *              the folder of a kind, or an empty one for {@code .lsp4ij} itself.
+     */
+    record Changes(@NotNull Set<String> paths) {
+
+        /**
+         * No change.
+         */
+        static final Changes NONE = new Changes(Set.of());
+
+        Changes {
+            paths = Set.copyOf(paths);
+        }
+
+        boolean isEmpty() {
+            return paths.isEmpty();
+        }
+
+        /**
+         * Returns these changes and the given ones.
+         */
+        @NotNull
+        Changes merge(@NotNull Changes other) {
+            if (other.isEmpty() || paths.containsAll(other.paths)) {
+                return this;
+            }
+            Set<String> merged = new HashSet<>(paths);
+            merged.addAll(other.paths);
+            return new Changes(merged);
+        }
+
+        @Override
+        public String toString() {
+            return paths.stream()
+                    .sorted()
+                    .map(path -> path.isEmpty() ? FOLDER_NAME : FOLDER_NAME + "/" + path)
+                    .collect(Collectors.joining(", "));
+        }
+    }
+
+    /**
+     * The servers of one kind of a project, as {@link #register(int, Scan, boolean, Reload)} registers the folders of
+     * that kind.
+     *
+     * @param <M> what a folder stores.
+     * @param <D> a server.
+     */
+    private interface ServerFolders<M, D> {
+
+        /**
+         * Returns {@code lsp} or {@code dap}.
+         */
+        @NotNull String kind();
+
+        @NotNull List<D> registered();
+
+        @Nullable D get(@NotNull String id);
+
+        @NotNull String idOf(@NotNull D definition);
+
+        @NotNull String modelIdOf(@NotNull M model);
+
+        @NotNull Path folderOf(@NotNull D definition);
+
+        void unregister(@NotNull D definition);
+
+        /**
+         * Updates the given server in place with what the given folder of its id has now.
+         */
+        void update(@NotNull D definition, @NotNull ReadFolder<M> folder);
+
+        /**
+         * Registers the given folder, and returns what it registered, or null if nothing was.
+         */
+        @Nullable D register(@NotNull ReadFolder<M> folder);
+
+        /**
+         * Returns the text which tells that the given folder has the id of a server of a plugin, which a project can't
+         * replace, or null if it hasn't.
+         */
+        @Nullable String refusalOf(@NotNull ReadFolder<M> folder);
+
+        /**
+         * Tells that the given folder loaded the given server with the id of its name, as another folder has its id.
+         */
+        void notifyDuplicate(@NotNull ReadFolder<M> folder, @NotNull D definition);
+    }
+
+    /**
+     * The language servers of the project.
+     */
+    private final class LanguageServerFolders
+            implements ServerFolders<ProjectLanguageServerModel, ProjectUserDefinedLanguageServerDefinition> {
+
+        private final @NotNull ProjectLanguageServers servers;
+
+        LanguageServerFolders(@NotNull ProjectLanguageServers servers) {
+            this.servers = servers;
+        }
+
+        @Override
+        public @NotNull String kind() {
+            return LANGUAGE_SERVERS_FOLDER;
+        }
+
+        @Override
+        public @NotNull List<ProjectUserDefinedLanguageServerDefinition> registered() {
+            return List.copyOf(servers.getServerDefinitions());
+        }
+
+        @Override
+        public @Nullable ProjectUserDefinedLanguageServerDefinition get(@NotNull String id) {
+            return servers.getServerDefinition(id);
+        }
+
+        @Override
+        public @NotNull String idOf(@NotNull ProjectUserDefinedLanguageServerDefinition definition) {
+            return definition.getId();
+        }
+
+        @Override
+        public @NotNull String modelIdOf(@NotNull ProjectLanguageServerModel model) {
+            return model.id();
+        }
+
+        @Override
+        public @NotNull Path folderOf(@NotNull ProjectUserDefinedLanguageServerDefinition definition) {
+            return definition.getFolder();
+        }
+
+        @Override
+        public void unregister(@NotNull ProjectUserDefinedLanguageServerDefinition definition) {
+            // Its values of this machine come back with its folder, as once a branch which has it is checked out again
+            servers.unregisterGone(definition);
+        }
+
+        @Override
+        public void update(@NotNull ProjectUserDefinedLanguageServerDefinition definition,
+                           @NotNull ReadFolder<ProjectLanguageServerModel> folder) {
+            servers.reload(definition, folder.model(), folder.revision(), folder.path());
+        }
+
+        @Override
+        public @Nullable ProjectUserDefinedLanguageServerDefinition register(
+                @NotNull ReadFolder<ProjectLanguageServerModel> folder) {
+            return servers.register(folder.model(), folder.path(), folder.revision());
+        }
+
+        @Override
+        public @Nullable String refusalOf(@NotNull ReadFolder<ProjectLanguageServerModel> folder) {
+            return servers.refusalOf(folder.model(), folder.path());
+        }
+
+        @Override
+        public void notifyDuplicate(@NotNull ReadFolder<ProjectLanguageServerModel> folder,
+                                    @NotNull ProjectUserDefinedLanguageServerDefinition definition) {
+            ProjectServersLoader.this.notifyDuplicate(LANGUAGE_SERVERS_FOLDER, folder, definition,
+                    definition.getDisplayName(),
+                    LanguageServerBundle.message("language.server.project.duplicate.id",
+                            StringUtil.escapeXmlEntities(folder.name()),
+                            StringUtil.escapeXmlEntities(Objects.requireNonNull(folder.keptBy())),
+                            StringUtil.escapeXmlEntities(definition.getDisplayName())),
+                    LanguageServerBundle.message("language.server.project.duplicate.id.write"),
+                    () -> outcomeOf(servers.writeId(definition)),
+                    LanguageServerBundle.message("language.server.project.duplicate.id.unregistered",
+                            StringUtil.escapeXmlEntities(definition.getDisplayName())));
+        }
+    }
+
+    /**
+     * The debug adapters of the project.
+     */
+    private final class DebugAdapterFolders
+            implements ServerFolders<ProjectDebugAdapterModel, ProjectUserDefinedDebugAdapterServerDefinition> {
+
+        private final @NotNull ProjectDebugAdapters adapters;
+
+        DebugAdapterFolders(@NotNull ProjectDebugAdapters adapters) {
+            this.adapters = adapters;
+        }
+
+        @Override
+        public @NotNull String kind() {
+            return DEBUG_ADAPTERS_FOLDER;
+        }
+
+        @Override
+        public @NotNull List<ProjectUserDefinedDebugAdapterServerDefinition> registered() {
+            return List.copyOf(adapters.getDebugAdapterServers());
+        }
+
+        @Override
+        public @Nullable ProjectUserDefinedDebugAdapterServerDefinition get(@NotNull String id) {
+            return adapters.getDebugAdapterServer(id);
+        }
+
+        @Override
+        public @NotNull String idOf(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition) {
+            return definition.getId();
+        }
+
+        @Override
+        public @NotNull String modelIdOf(@NotNull ProjectDebugAdapterModel model) {
+            return model.id();
+        }
+
+        @Override
+        public @NotNull Path folderOf(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition) {
+            return definition.getFolder();
+        }
+
+        @Override
+        public void unregister(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition) {
+            adapters.unregister(definition);
+        }
+
+        @Override
+        public void update(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition,
+                           @NotNull ReadFolder<ProjectDebugAdapterModel> folder) {
+            adapters.reload(definition, folder.model(), folder.revision(), folder.path());
+        }
+
+        @Override
+        public @Nullable ProjectUserDefinedDebugAdapterServerDefinition register(
+                @NotNull ReadFolder<ProjectDebugAdapterModel> folder) {
+            return adapters.register(folder.model(), folder.path(), folder.revision());
+        }
+
+        @Override
+        public @Nullable String refusalOf(@NotNull ReadFolder<ProjectDebugAdapterModel> folder) {
+            return adapters.refusalOf(folder.model(), folder.path());
+        }
+
+        @Override
+        public void notifyDuplicate(@NotNull ReadFolder<ProjectDebugAdapterModel> folder,
+                                    @NotNull ProjectUserDefinedDebugAdapterServerDefinition definition) {
+            ProjectServersLoader.this.notifyDuplicate(DEBUG_ADAPTERS_FOLDER, folder, definition,
+                    definition.getDisplayName(),
+                    DAPBundle.message("dap.project.duplicate.id",
+                            StringUtil.escapeXmlEntities(folder.name()),
+                            StringUtil.escapeXmlEntities(Objects.requireNonNull(folder.keptBy())),
+                            StringUtil.escapeXmlEntities(definition.getDisplayName())),
+                    DAPBundle.message("dap.project.duplicate.id.write"),
+                    () -> outcomeOf(adapters.writeId(definition)),
+                    DAPBundle.message("dap.project.duplicate.id.unregistered",
+                            StringUtil.escapeXmlEntities(definition.getDisplayName())));
+        }
+    }
 }
+

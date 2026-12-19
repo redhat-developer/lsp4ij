@@ -223,4 +223,30 @@ public abstract class ServerTemplateBase {
     protected static @NotNull String nonNull(@Nullable String value) {
         return Objects.requireNonNullElse(value, "");
     }
+
+    /**
+     * Returns true if the given object is a base of the same kind with the same version and the same values, as the one
+     * which a folder of {@code .lsp4ij} has when it is read again (#2588), which is a new object each time: the server
+     * which a project shares is then the same.
+     *
+     * @param o another object.
+     * @return true if it is a base of the same kind, version and values.
+     */
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) {
+            return true;
+        }
+        if (o == null || getClass() != o.getClass()) {
+            return false;
+        }
+        var other = (ServerTemplateBase) o;
+        return Objects.equals(templateVersion, other.templateVersion)
+                && getHashedValues().equals(other.getHashedValues());
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(getClass(), templateVersion, getHashedValues());
+    }
 }
