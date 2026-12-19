@@ -242,6 +242,7 @@ public class LSPCodeActionFeature extends AbstractLSPDocumentFeature {
         return "LSP Command";
     }
 
+    @ApiStatus.Internal
     public CodeActionCapabilityRegistry getCodeActionCapabilityRegistry() {
         if (codeActionCapabilityRegistry == null) {
             initCodeActionCapabilityRegistry();

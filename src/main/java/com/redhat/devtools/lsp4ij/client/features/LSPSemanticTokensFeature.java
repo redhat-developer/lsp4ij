@@ -75,6 +75,7 @@ public class LSPSemanticTokensFeature extends AbstractLSPDocumentFeature impleme
         return getSemanticTokensCapabilityRegistry().isSemanticTokensSupported(file);
     }
 
+    @ApiStatus.Internal
     public SemanticTokensCapabilityRegistry getSemanticTokensCapabilityRegistry() {
         if (semanticTokensCapabilityRegistry == null) {
             initSemanticTokensCapabilityRegistry();

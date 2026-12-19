@@ -44,6 +44,7 @@ public class LSPHoverFeature extends AbstractLSPDocumentFeature {
         return getHoverCapabilityRegistry().isHoverSupported(file);
     }
 
+    @ApiStatus.Internal
     public HoverCapabilityRegistry getHoverCapabilityRegistry() {
         if (hoverCapabilityRegistry == null) {
             initHoverCapabilityRegistry();

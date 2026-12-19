@@ -40,6 +40,7 @@ public class LSPSignatureHelpFeature extends AbstractLSPDocumentFeature {
         return getSignatureHelpCapabilityRegistry().isSignatureHelpSupported(file);
     }
 
+    @ApiStatus.Internal
     public SignatureHelpCapabilityRegistry getSignatureHelpCapabilityRegistry() {
         if (signatureHelpCapabilityRegistry == null) {
             initSignatureHelpCapabilityRegistry();

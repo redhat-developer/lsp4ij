@@ -40,6 +40,7 @@ public class LSPTypeDefinitionFeature extends AbstractLSPDocumentFeature {
         return getTypeDefinitionCapabilityRegistry().isTypeDefinitionSupported(file);
     }
 
+    @ApiStatus.Internal
     public TypeDefinitionCapabilityRegistry getTypeDefinitionCapabilityRegistry() {
         if (typeDefinitionCapabilityRegistry == null) {
             initTypeDefinitionCapabilityRegistry();

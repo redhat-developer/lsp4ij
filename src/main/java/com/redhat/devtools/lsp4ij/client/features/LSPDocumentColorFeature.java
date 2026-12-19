@@ -40,6 +40,7 @@ public class LSPDocumentColorFeature extends AbstractLSPDocumentFeature {
         return getDocumentColorCapabilityRegistry().isDocumentColorSupported(file);
     }
 
+    @ApiStatus.Internal
     public DocumentColorCapabilityRegistry getDocumentColorCapabilityRegistry() {
         if (documentColorCapabilityRegistry == null) {
             initDocumentColorCapabilityRegistry();

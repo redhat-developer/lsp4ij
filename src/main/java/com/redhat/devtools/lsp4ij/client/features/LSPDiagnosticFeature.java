@@ -390,6 +390,7 @@ public class LSPDiagnosticFeature extends AbstractLSPDocumentFeature {
                                    @NotNull List<Diagnostic> diagnostics) {
     }
 
+    @ApiStatus.Internal
     public DiagnosticCapabilityRegistry getDiagnosticCapabilityRegistry() {
         if (diagnosticCapabilityRegistry == null) {
             initDiagnosticCapabilityRegistry();

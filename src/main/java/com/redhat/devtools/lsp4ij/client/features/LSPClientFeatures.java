@@ -330,6 +330,7 @@ public class LSPClientFeatures implements Disposable, FileUriSupport {
     }
 
     /** Installs one connection's document provider, retiring any previous connection. */
+    @ApiStatus.Internal
     public void installDocumentContentProvider(@NotNull DocumentContentProvider provider) {
         var previous = documentContentProvider.getAndSet(provider);
         if (previous != null && previous != provider) {
@@ -338,12 +339,14 @@ public class LSPClientFeatures implements Disposable, FileUriSupport {
     }
 
     /** A retired client must not detach its replacement's provider. */
+    @ApiStatus.Internal
     public void removeDocumentContentProvider(@NotNull DocumentContentProvider provider) {
         documentContentProvider.compareAndSet(provider, null);
         provider.dispose();
     }
 
     /** Retires the server-provided documents whose URI scheme the server no longer provides. */
+    @ApiStatus.Internal
     public void retireUnprovidedDocumentContent() {
         var provider = documentContentProvider.get();
         if (provider != null) {
@@ -351,6 +354,7 @@ public class LSPClientFeatures implements Disposable, FileUriSupport {
         }
     }
 
+    @ApiStatus.Internal
     public <T> CompletableFuture<T> prepareDocumentContent(T result, @NotNull LanguageServer server) {
         var provider = documentContentProvider.get();
         return provider != null && provider.owns(server)
@@ -1781,6 +1785,7 @@ public class LSPClientFeatures implements Disposable, FileUriSupport {
         }
     }
 
+    @ApiStatus.Internal
     public void setServerCapabilities(@NotNull ServerCapabilities serverCapabilities) {
         if (callHierarchyFeature != null) {
             callHierarchyFeature.setServerCapabilities(serverCapabilities);
@@ -1868,6 +1873,7 @@ public class LSPClientFeatures implements Disposable, FileUriSupport {
         }
     }
 
+    @ApiStatus.Internal
     @Nullable
     public TextDocumentServerCapabilityRegistry<? extends TextDocumentRegistrationOptions> getCapabilityRegistry(String method) {
         if (method == null) {

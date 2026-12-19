@@ -180,6 +180,7 @@ public class LSPCodeLensFeature extends AbstractLSPDocumentFeature {
         return getText(codeLens);
     }
 
+    @ApiStatus.Internal
     public CodeLensCapabilityRegistry getCodeLensCapabilityRegistry() {
         if (codeLensCapabilityRegistry == null) {
             initCodeLensCapabilityRegistry();

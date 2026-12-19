@@ -40,6 +40,7 @@ public class LSPImplementationFeature extends AbstractLSPDocumentFeature {
         return getImplementationCapabilityRegistry().isImplementationSupported(file);
     }
 
+    @ApiStatus.Internal
     public ImplementationCapabilityRegistry getImplementationCapabilityRegistry() {
         if (implementationCapabilityRegistry == null) {
             initImplementationCapabilityRegistry();

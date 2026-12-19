@@ -303,6 +303,7 @@ public class LSPCompletionFeature extends AbstractLSPDocumentFeature {
         return true;
     }
 
+    @ApiStatus.Internal
     public CompletionCapabilityRegistry getCompletionCapabilityRegistry() {
         if (completionCapabilityRegistry == null) {
             initCompletionCapabilityRegistry();

@@ -54,6 +54,7 @@ public class LSPDocumentSymbolFeature extends AbstractLSPDocumentFeature {
         return getDocumentSymbolCapabilityRegistry().isDocumentSymbolSupported(file);
     }
 
+    @ApiStatus.Internal
     public DocumentSymbolCapabilityRegistry getDocumentSymbolCapabilityRegistry() {
         if (documentSymbolCapabilityRegistry == null) {
             initDocumentSymbolCapabilityRegistry();

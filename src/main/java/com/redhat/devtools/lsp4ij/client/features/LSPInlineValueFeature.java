@@ -41,6 +41,7 @@ public class LSPInlineValueFeature extends AbstractLSPDocumentFeature {
         return getInlineValueCapabilityRegistry().isInlineValueSupported(file);
     }
 
+    @ApiStatus.Internal
     public InlineValueCapabilityRegistry getInlineValueCapabilityRegistry() {
         if (inlineValueCapabilityRegistry == null) {
             initInlineValueCapabilityRegistry();

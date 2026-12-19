@@ -95,6 +95,7 @@ public class LSPFormattingFeature extends AbstractLSPDocumentFeature {
         return getRangeFormattingCapabilityRegistry().isRangeFormattingSupported(file);
     }
 
+    @ApiStatus.Internal
     public DocumentFormattingCapabilityRegistry getFormattingCapabilityRegistry() {
         if (formattingCapabilityRegistry == null) {
             initDocumentFormattingCapabilityRegistry();
@@ -111,6 +112,7 @@ public class LSPFormattingFeature extends AbstractLSPDocumentFeature {
         formattingCapabilityRegistry.setServerCapabilities(clientFeatures.getServerWrapper().getServerCapabilitiesSync());
     }
 
+    @ApiStatus.Internal
     public DocumentRangeFormattingCapabilityRegistry getRangeFormattingCapabilityRegistry() {
         if (rangeFormattingCapabilityRegistry == null) {
             initDocumentRangeFormattingCapabilityRegistry();

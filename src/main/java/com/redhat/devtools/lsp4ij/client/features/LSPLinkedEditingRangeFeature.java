@@ -46,6 +46,7 @@ public class LSPLinkedEditingRangeFeature extends AbstractLSPDocumentFeature {
      *
      * @return the registry of the language server's linkedEditingRange capability.
      */
+    @ApiStatus.Internal
     public LinkedEditingRangeCapabilityRegistry getLinkedEditingRangeCapabilityRegistry() {
         if (linkedEditingRangeCapabilityRegistry == null) {
             initLinkedEditingRangeCapabilityRegistry();

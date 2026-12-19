@@ -42,6 +42,7 @@ public class LSPInlineCompletionFeature extends AbstractLSPDocumentFeature {
         return getInlineCompletionCapabilityRegistry().isInlineCompletionSupported(file);
     }
 
+    @ApiStatus.Internal
     public InlineCompletionCapabilityRegistry getInlineCompletionCapabilityRegistry() {
         if (inlineCompletionCapabilityRegistry == null) {
             initInlineCompletionCapabilityRegistry();
