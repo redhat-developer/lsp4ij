@@ -1,0 +1,57 @@
+name: Installer Download Audit
+
+on:
+  schedule:
+    # Weekly on Monday at 03:00 UTC
+    - cron: '0 3 * * 1'
+  workflow_dispatch:
+    inputs:
+      failOnOutdated:
+        description: 'Fail the workflow if any fallback URL is outdated'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: Audit Installer Downloads
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch Sources
+        uses: actions/checkout@v7
+
+      - name: Setup Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: 'temurin'
+          java-version: 21
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        with:
+          cache-read-only: true
+
+      - name: Run Installer Download Audit
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: ./gradlew auditInstallerDownloads -PfailOnOutdated=${{ inputs.failOnOutdated == true }} --no-daemon
+
+      - name: Publish Job Summary
+        if: always()
+        run: |
+          if [ -f build/reports/installer-download-audit/summary.md ]; then
+            cat build/reports/installer-download-audit/summary.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Installer download audit did not produce summary.md." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload Audit Report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: installer-download-audit-report
+          path: build/reports/installer-download-audit/
+          if-no-files-found: ignore

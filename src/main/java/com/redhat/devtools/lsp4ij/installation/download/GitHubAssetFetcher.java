@@ -17,6 +17,7 @@ import com.google.gson.JsonParser;
 import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.util.EnvironmentUtil;
 import com.redhat.devtools.lsp4ij.JSONUtils;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
@@ -181,9 +182,42 @@ public class GitHubAssetFetcher implements AssetFetcher {
     private final @NotNull String apiUrl;
     private final @NotNull Function<String, String> environment;
     private final @NotNull Supplier<String> settingsToken;
+    private final int timeoutMillis;
     private @Nullable JsonArray releases;
+    private boolean releasesFetchAttempted;
+    private @Nullable LookupStatus lastFetchStatus;
+    private @Nullable String lastFetchError;
+    private @NotNull List<String> lastFailureReasons = List.of();
     // Where the releases come from, for the log: never the token
     private volatile @NotNull String source = "the GitHub API";
+
+    /**
+     * Status of a structured GitHub release/asset lookup for auditing.
+     */
+    @ApiStatus.Internal
+    public enum LookupStatus {
+        FOUND,
+        ASSET_NOT_FOUND,
+        NO_MATCHING_RELEASE,
+        RATE_LIMITED,
+        AUTH_ERROR,
+        NOT_FOUND,
+        HTTP_ERROR,
+        NETWORK_ERROR
+    }
+
+    /**
+     * Structured result of a GitHub release/asset lookup for auditing.
+     */
+    @ApiStatus.Internal
+    public record LookupResult(@NotNull LookupStatus status,
+                               @Nullable String downloadUrl,
+                               @Nullable String assetName,
+                               @Nullable String releaseTag,
+                               @Nullable String publishedAt,
+                               @Nullable String errorMessage,
+                               @NotNull List<String> failureReasons) {
+    }
 
     /**
      * Constructs a GitHubAssetFetcher for a given repository owner and name.
@@ -223,16 +257,39 @@ public class GitHubAssetFetcher implements AssetFetcher {
      * @param environment   the value of an environment variable, by name, or null if it isn't set
      * @param settingsToken the GitHub token of the LSP4IJ settings, or null if there is none
      */
-    GitHubAssetFetcher(@NotNull String owner,
-                       @NotNull String repository,
-                       @NotNull String apiUrl,
-                       @NotNull Function<String, String> environment,
-                       @NotNull Supplier<String> settingsToken) {
+    @ApiStatus.Internal
+    public GitHubAssetFetcher(@NotNull String owner,
+                              @NotNull String repository,
+                              @NotNull String apiUrl,
+                              @NotNull Function<String, String> environment,
+                              @NotNull Supplier<String> settingsToken) {
+        this(owner, repository, apiUrl, environment, settingsToken, 0);
+    }
+
+    /**
+     * Constructs a GitHubAssetFetcher for a given repository owner and name, which requests the given GitHub API,
+     * finds a GitHub token in the given environment or settings, and applies the given HTTP timeout when positive.
+     *
+     * @param owner         the GitHub repository owner
+     * @param repository    the GitHub repository name
+     * @param apiUrl        the URL of the GitHub API, without a trailing slash
+     * @param environment   the value of an environment variable, by name, or null if it isn't set
+     * @param settingsToken the GitHub token of the LSP4IJ settings, or null if there is none
+     * @param timeoutMillis connect and read timeout in milliseconds, or 0 for the default
+     */
+    @ApiStatus.Internal
+    public GitHubAssetFetcher(@NotNull String owner,
+                              @NotNull String repository,
+                              @NotNull String apiUrl,
+                              @NotNull Function<String, String> environment,
+                              @NotNull Supplier<String> settingsToken,
+                              int timeoutMillis) {
         this.owner = owner;
         this.repository = repository;
         this.apiUrl = apiUrl;
         this.environment = environment;
         this.settingsToken = settingsToken;
+        this.timeoutMillis = timeoutMillis;
     }
 
     /**
@@ -289,6 +346,121 @@ public class GitHubAssetFetcher implements AssetFetcher {
             // Exception swallowed silently (consider logging or reporting)
         }
         return null;
+    }
+
+    /**
+     * Performs a structured lookup of an asset in the latest release matching {@code releaseMatcher},
+     * reusing the same release fetching, caching, and matching logic as {@link #getDownloadUrl}.
+     *
+     * @param releaseMatcher the filter to select the desired release
+     * @param assetMatcher   the filter to select the desired asset within the release
+     * @param reporter       an object to report progress or status messages
+     * @return the structured lookup result
+     */
+    @ApiStatus.Internal
+    public @NotNull LookupResult auditLookup(@NotNull Function<JsonObject, Boolean> releaseMatcher,
+                                             @NotNull Function<JsonObject, Boolean> assetMatcher,
+                                             @NotNull Reporter reporter) {
+        try {
+            if (!releasesFetchAttempted) {
+                try {
+                    getOrLoadReleases(reporter);
+                    releasesFetchAttempted = true;
+                } catch (CancellationException e) {
+                    throw e;
+                } catch (Exception e) {
+                    releasesFetchAttempted = true;
+                    if (lastFetchStatus == null) {
+                        lastFetchStatus = LookupStatus.NETWORK_ERROR;
+                    }
+                    if (lastFetchError == null) {
+                        lastFetchError = e.getMessage();
+                    }
+                    return new LookupResult(lastFetchStatus, null, null, null, null, lastFetchError, lastFailureReasons);
+                }
+            }
+            JsonArray loadedReleases = releases;
+            if (loadedReleases == null) {
+                LookupStatus status = lastFetchStatus != null ? lastFetchStatus : LookupStatus.NETWORK_ERROR;
+                return new LookupResult(status, null, null, null, null, lastFetchError, lastFailureReasons);
+            }
+            for (JsonElement releaseElem : loadedReleases) {
+                JsonObject release = releaseElem.getAsJsonObject();
+                if (!releaseMatcher.apply(release)) {
+                    continue;
+                }
+                String releaseTag = JSONUtils.getString(release, "tag_name");
+                String publishedAt = JSONUtils.getString(release, "published_at");
+                JsonArray assets = release.getAsJsonArray("assets");
+                if (assets != null) {
+                    for (JsonElement assetElem : assets) {
+                        JsonObject asset = assetElem.getAsJsonObject();
+                        if (assetMatcher.apply(asset)) {
+                            String assetName = JSONUtils.getString(asset, "name");
+                            String downloadUrl = JSONUtils.getString(asset, "browser_download_url");
+                            return new LookupResult(LookupStatus.FOUND, downloadUrl, assetName, releaseTag,
+                                    publishedAt, null, List.of());
+                        }
+                    }
+                }
+                return new LookupResult(LookupStatus.ASSET_NOT_FOUND, null, null, releaseTag, publishedAt,
+                        "No matching asset in release " + (releaseTag != null ? releaseTag : "<unknown>"), List.of());
+            }
+            return new LookupResult(LookupStatus.NO_MATCHING_RELEASE, null, null, null, null,
+                    "No matching release found in the latest 100 releases", List.of());
+        } catch (CancellationException e) {
+            throw e;
+        } catch (Exception e) {
+            return new LookupResult(LookupStatus.NETWORK_ERROR, null, null, null, null,
+                    e.getMessage(), lastFailureReasons);
+        }
+    }
+
+    /**
+     * Counts how many matching releases with a matching asset lie between the latest matching release
+     * and {@code targetTag}, or returns null if the releases were not loaded or {@code targetTag} is not among them.
+     *
+     * @param releaseMatcher the filter to select matching releases
+     * @param assetMatcher   the filter to select compatible assets for the target platform
+     * @param targetTag      the tag to locate
+     * @return 0 if no newer matching release has a compatible asset, positive count if newer compatible releases exist, or null if not found
+     */
+    @ApiStatus.Internal
+    public @Nullable Integer countReleasesBehind(@NotNull Function<JsonObject, Boolean> releaseMatcher,
+                                                 @NotNull Function<JsonObject, Boolean> assetMatcher,
+                                                 @NotNull String targetTag) {
+        if (releases == null) {
+            return null;
+        }
+        int compatibleNewer = 0;
+        for (JsonElement releaseElem : releases) {
+            JsonObject release = releaseElem.getAsJsonObject();
+            if (!releaseMatcher.apply(release)) {
+                continue;
+            }
+            String tag = JSONUtils.getString(release, "tag_name");
+            if (targetTag.equals(tag)) {
+                return hasMatchingAsset(release, assetMatcher) ? compatibleNewer : null;
+            }
+            if (hasMatchingAsset(release, assetMatcher)) {
+                compatibleNewer++;
+            }
+        }
+        return null;
+    }
+
+    private static boolean hasMatchingAsset(@NotNull JsonObject release,
+                                            @NotNull Function<JsonObject, Boolean> assetMatcher) {
+        JsonArray assets = release.getAsJsonArray("assets");
+        if (assets == null) {
+            return false;
+        }
+        for (JsonElement assetElem : assets) {
+            if (assetMatcher.apply(assetElem.getAsJsonObject())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -444,16 +616,21 @@ public class GitHubAssetFetcher implements AssetFetcher {
                 + (token != null ? " (with the token of " + token.source().name() + ")" : ""));
         // The messages which explain why the releases can't be loaded, reported only if they can't (#2188)
         List<String> failureReasons = new ArrayList<>();
+        lastFetchStatus = null;
+        lastFetchError = null;
+        lastFailureReasons = List.of();
 
         try {
             URL url = URI.create(urlStr).toURL();
             long start = System.nanoTime();
-            HttpURLConnection conn = get(url, token);
+            HttpURLConnection conn = get(url, token, timeoutMillis);
             int responseCode = conn.getResponseCode();
             Token refusedToken = null;
             int refusedCode = 0;
+            LookupStatus refusedStatus = null;
             if (token != null && isRefused(conn, responseCode)) {
                 logRequest(url, token, conn, responseCode, start);
+                refusedStatus = classifyHttpError(conn, responseCode, token);
                 // The releases of a public repository don't need a token: one which GitHub refuses, as an expired
                 // one, or whose rate limit is reached, doesn't keep them from installing. A request is tried again
                 // once, and only when it had a token
@@ -473,11 +650,12 @@ public class GitHubAssetFetcher implements AssetFetcher {
                 refusedCode = responseCode;
                 token = null;
                 start = System.nanoTime();
-                conn = get(url, null);
+                conn = get(url, null, timeoutMillis);
                 responseCode = conn.getResponseCode();
             }
             if (responseCode != 200) {
                 logRequest(url, token, conn, responseCode, start);
+                lastFetchStatus = classifyRetryHttpError(conn, responseCode, token, refusedToken, refusedStatus);
                 String error = getErrorMessage(conn, responseCode, token);
                 if (error != null) {
                     // A 404 without the token after one with it isn't reported: the message of the first says more
@@ -485,9 +663,16 @@ public class GitHubAssetFetcher implements AssetFetcher {
                             || responseCode != HttpURLConnection.HTTP_NOT_FOUND) {
                         failureReasons.add(error);
                     }
+                    lastFetchError = String.join(" ", failureReasons);
+                    if (lastFetchError.isBlank()) {
+                        lastFetchError = error;
+                    }
                     throw new GitHubApiError(error);
                 }
-                throw new RuntimeException("GitHub API returned HTTP " + responseCode);
+                lastFetchError = refusedToken != null
+                        ? String.join(" ", failureReasons) + " Anonymous retry returned HTTP " + responseCode + "."
+                        : "GitHub API returned HTTP " + responseCode;
+                throw new RuntimeException(lastFetchError);
             }
             try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream()))) {
                 StringBuilder sb = new StringBuilder();
@@ -505,15 +690,60 @@ public class GitHubAssetFetcher implements AssetFetcher {
             }
         }
         catch(Exception e) {
+            if (lastFetchStatus == null) {
+                lastFetchStatus = LookupStatus.NETWORK_ERROR;
+            }
+            if (lastFetchError == null) {
+                lastFetchError = e.getMessage();
+            }
             reporter.setText("Error while loading GitHub releases: ", e);
             if (e instanceof GitHubApiError) {
                 LOGGER.warn("Cannot load the GitHub releases of {}/{}: {}", owner, repository, e.getMessage());
             } else {
                 LOGGER.warn("Cannot load the GitHub releases of {}/{}", owner, repository, e);
             }
+            lastFailureReasons = List.copyOf(failureReasons);
             failureReasons.forEach(reporter::addFailureReason);
         }
         return null;
+    }
+
+    private static @NotNull LookupStatus classifyRetryHttpError(@NotNull HttpURLConnection conn,
+                                                                int responseCode,
+                                                                @Nullable Token token,
+                                                                @Nullable Token refusedToken,
+                                                                @Nullable LookupStatus refusedStatus) {
+        LookupStatus status = classifyHttpError(conn, responseCode, token);
+        if (refusedToken != null && responseCode == HttpURLConnection.HTTP_NOT_FOUND) {
+            if (refusedStatus == LookupStatus.RATE_LIMITED) {
+                return LookupStatus.RATE_LIMITED;
+            }
+            return LookupStatus.AUTH_ERROR;
+        }
+        return status;
+    }
+
+    private static @NotNull LookupStatus classifyHttpError(@NotNull HttpURLConnection conn,
+                                                           int responseCode,
+                                                           @Nullable Token token) {
+        if (responseCode == HttpURLConnection.HTTP_FORBIDDEN || responseCode == 429) {
+            boolean exhausted = "0".equals(conn.getHeaderField("X-RateLimit-Remaining"));
+            String retryAfter = conn.getHeaderField("Retry-After");
+            if (exhausted || retryAfter != null) {
+                return LookupStatus.RATE_LIMITED;
+            }
+            if (token != null && (conn.getHeaderField("X-GitHub-SSO") != null
+                    || !parsePermissions(conn.getHeaderField("X-Accepted-GitHub-Permissions")).isEmpty())) {
+                return LookupStatus.AUTH_ERROR;
+            }
+        }
+        if (responseCode == HttpURLConnection.HTTP_UNAUTHORIZED) {
+            return LookupStatus.AUTH_ERROR;
+        }
+        if (responseCode == HttpURLConnection.HTTP_NOT_FOUND) {
+            return LookupStatus.NOT_FOUND;
+        }
+        return LookupStatus.HTTP_ERROR;
     }
 
     /**
@@ -548,9 +778,13 @@ public class GitHubAssetFetcher implements AssetFetcher {
      * @return the connection of the request.
      * @throws IOException if the connection can't be opened.
      */
-    private static @NotNull HttpURLConnection get(@NotNull URL url, @Nullable Token token) throws IOException {
+    private static @NotNull HttpURLConnection get(@NotNull URL url, @Nullable Token token, int timeoutMillis) throws IOException {
         HttpURLConnection conn = (HttpURLConnection) url.openConnection();
         conn.setRequestMethod("GET");
+        if (timeoutMillis > 0) {
+            conn.setConnectTimeout(timeoutMillis);
+            conn.setReadTimeout(timeoutMillis);
+        }
         if (token != null) {
             // HttpURLConnection follows the redirects, and drops the header on a redirect to another host, port or
             // protocol: the token goes to the GitHub API only
