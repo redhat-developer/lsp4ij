@@ -1815,7 +1815,8 @@ public final class ProjectServersLoader implements Disposable {
             ShowSettingsUtil.getInstance().showSettingsDialog(project, LanguageServerListConfigurable.class,
                     LanguageServerListConfigurable::selectProjectGroup);
         } else {
-            ShowSettingsUtil.getInstance().showSettingsDialog(project, DebugAdapterServerListConfigurable.class);
+            ShowSettingsUtil.getInstance().showSettingsDialog(project, DebugAdapterServerListConfigurable.class,
+                    DebugAdapterServerListConfigurable::selectProjectGroup);
         }
     }
 

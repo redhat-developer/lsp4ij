@@ -752,6 +752,22 @@ public final class DebugSessionPanel {
     }
 
     /**
+     * Gives the debug configurations which the run configuration referred to in the debug modes which the user switched
+     * away from since it was shown their new ids ({@link Mode#REFER}), as a write of the folder of its debug adapter, one
+     * which a project shares, renamed them (#2588): switching back refers to them by their new ids, rather than to the
+     * first debug configuration of the debug mode, as to one which the debug adapter no longer has.
+     *
+     * @param configurationIds the new id of each debug configuration, by its debug mode and its old id.
+     */
+    public void renameConfigurationIdsOfOtherModes(@NotNull Map<DebugMode, Map<String, String>> configurationIds) {
+        requireMode(Mode.REFER);
+        choicesOfOtherModes.replaceAll((otherMode, choice) -> {
+            String renamed = configurationIds.getOrDefault(otherMode, Map.of()).get(choice.configurationId());
+            return renamed != null ? new DebugModeChoice(renamed, choice.ownParameters()) : choice;
+        });
+    }
+
+    /**
      * Returns the id of the debug configuration of the debug mode which the run configuration refers to
      * ({@link Mode#REFER}): the one which it was given, until the user chooses another one, or another debug mode.
      *
