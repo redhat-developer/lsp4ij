@@ -121,7 +121,11 @@ public class GitHubAssetFetcher implements AssetFetcher {
          */
         @Override
         public Boolean apply(JsonObject asset) {
-            String name = asset.get("name").getAsString();
+            JsonElement nameElem = asset.get("name");
+            if (nameElem == null || !nameElem.isJsonPrimitive()) {
+                return false;
+            }
+            String name = nameElem.getAsString();
             if (globPattern != null) {
                 return globPattern.matcher(name).matches();
             }
@@ -187,9 +191,43 @@ public class GitHubAssetFetcher implements AssetFetcher {
     private final @NotNull String apiUrl;
     private final @NotNull Function<String, String> environment;
     private final @NotNull Supplier<String> settingsToken;
+    private final int timeoutMillis;
     private @Nullable JsonArray releases;
     // Where the releases come from, for the log: never the token
     private volatile @NotNull String source = "the GitHub API";
+
+    enum LookupStatus {
+        FOUND,
+        ASSET_NOT_FOUND,
+        NO_MATCHING_RELEASE,
+        RATE_LIMITED,
+        AUTH_ERROR,
+        NOT_FOUND,
+        HTTP_ERROR,
+        PARSE_ERROR,
+        NETWORK_ERROR
+    }
+
+    record LookupResult(@NotNull LookupStatus status,
+                        @Nullable String downloadUrl,
+                        @Nullable String assetName,
+                        @Nullable String releaseTag,
+                        @Nullable String publishedAt,
+                        @Nullable String errorMessage,
+                        @NotNull List<String> failureReasons) {
+    }
+
+    record ReleasesResponse(@Nullable JsonArray releases,
+                            @Nullable LookupStatus errorStatus,
+                            @Nullable String errorMessage,
+                            @NotNull List<String> failureReasons) {
+    }
+
+    private record FetchResult(@Nullable String json,
+                               @Nullable LookupStatus errorStatus,
+                               @Nullable String errorMessage,
+                               @NotNull List<String> failureReasons) {
+    }
 
     /**
      * Constructs a GitHubAssetFetcher for a given repository owner and name.
@@ -234,11 +272,21 @@ public class GitHubAssetFetcher implements AssetFetcher {
                        @NotNull String apiUrl,
                        @NotNull Function<String, String> environment,
                        @NotNull Supplier<String> settingsToken) {
+        this(owner, repository, apiUrl, environment, settingsToken, 0);
+    }
+
+    GitHubAssetFetcher(@NotNull String owner,
+                       @NotNull String repository,
+                       @NotNull String apiUrl,
+                       @NotNull Function<String, String> environment,
+                       @NotNull Supplier<String> settingsToken,
+                       int timeoutMillis) {
         this.owner = owner;
         this.repository = repository;
         this.apiUrl = apiUrl;
         this.environment = environment;
         this.settingsToken = settingsToken;
+        this.timeoutMillis = timeoutMillis;
     }
 
     /**
@@ -272,22 +320,10 @@ public class GitHubAssetFetcher implements AssetFetcher {
                 return null;
             }
             reporter.setText("> Searching GitHub asset to download....");
-            for (JsonElement releaseElem : releases) {
-                JsonObject release = releaseElem.getAsJsonObject();
-                if (!releaseMatcher.apply(release)) {
-                    continue;
-                }
-
-                JsonArray assets = release.getAsJsonArray("assets");
-                for (JsonElement assetElem : assets) {
-                    JsonObject asset = assetElem.getAsJsonObject();
-                    if (assetMatcher.apply(asset)) {
-                        String downloadUrl = asset.get("browser_download_url").getAsString();
-                        reporter.setText("Asset found " + downloadUrl);
-                        return downloadUrl;
-                    }
-                }
-                break; // only check the latest matching release
+            LookupResult result = findMatchingAsset(releases, releaseMatcher, assetMatcher);
+            if (result.status() == LookupStatus.FOUND && result.downloadUrl() != null) {
+                reporter.setText("Asset found " + result.downloadUrl());
+                return result.downloadUrl();
             }
             reporter.setText("No asset found to download....");
         }
@@ -295,6 +331,143 @@ public class GitHubAssetFetcher implements AssetFetcher {
             // Exception swallowed silently (consider logging or reporting)
         }
         return null;
+    }
+
+    @NotNull ReleasesResponse fetchReleasesForAudit(@NotNull Reporter reporter) {
+        if (releases != null) {
+            return new ReleasesResponse(releases, null, null, List.of());
+        }
+        FetchResult fetched = fetchReleasesJsonLocal(reporter);
+        if (fetched.json() == null) {
+            return new ReleasesResponse(null,
+                    fetched.errorStatus() != null ? fetched.errorStatus() : LookupStatus.NETWORK_ERROR,
+                    fetched.errorMessage(),
+                    fetched.failureReasons());
+        }
+        try {
+            JsonElement parsed = JsonParser.parseString(fetched.json());
+            if (!parsed.isJsonArray()) {
+                return new ReleasesResponse(null, LookupStatus.PARSE_ERROR,
+                        "Expected JSON array from GitHub releases API", fetched.failureReasons());
+            }
+            JsonArray array = parsed.getAsJsonArray();
+            releases = array;
+            return new ReleasesResponse(array, null, null, List.of());
+        } catch (CancellationException e) {
+            throw e;
+        } catch (Exception e) {
+            return new ReleasesResponse(null, LookupStatus.PARSE_ERROR,
+                    e.getClass().getSimpleName() + ": " + e.getMessage(), fetched.failureReasons());
+        }
+    }
+
+    static @NotNull LookupResult findMatchingAsset(@NotNull JsonArray releases,
+                                                   @NotNull Function<JsonObject, Boolean> releaseMatcher,
+                                                   @NotNull Function<JsonObject, Boolean> assetMatcher) {
+        for (JsonElement releaseElem : releases) {
+            if (!releaseElem.isJsonObject()) {
+                return new LookupResult(LookupStatus.PARSE_ERROR, null, null, null, null,
+                        "Malformed release entry in GitHub releases JSON", List.of());
+            }
+            JsonObject release = releaseElem.getAsJsonObject();
+            if (!releaseMatcher.apply(release)) {
+                continue;
+            }
+            String releaseTag = JSONUtils.getString(release, "tag_name");
+            String publishedAt = JSONUtils.getString(release, "published_at");
+            JsonElement assetsElem = release.get("assets");
+            if (assetsElem != null && !assetsElem.isJsonNull()) {
+                if (!assetsElem.isJsonArray()) {
+                    return new LookupResult(LookupStatus.PARSE_ERROR, null, null, releaseTag, publishedAt,
+                            "Malformed assets field in release " + (releaseTag != null ? releaseTag : "<unknown>"),
+                            List.of());
+                }
+                for (JsonElement assetElem : assetsElem.getAsJsonArray()) {
+                    if (!assetElem.isJsonObject()) {
+                        return new LookupResult(LookupStatus.PARSE_ERROR, null, null, releaseTag, publishedAt,
+                                "Malformed asset entry in release " + (releaseTag != null ? releaseTag : "<unknown>"),
+                                List.of());
+                    }
+                    JsonObject asset = assetElem.getAsJsonObject();
+                    JsonElement nameElem = asset.get("name");
+                    if (nameElem == null || !nameElem.isJsonPrimitive()) {
+                        return new LookupResult(LookupStatus.PARSE_ERROR, null, null, releaseTag, publishedAt,
+                                "Malformed asset entry in release " + (releaseTag != null ? releaseTag : "<unknown>"),
+                                List.of());
+                    }
+                    if (assetMatcher.apply(asset)) {
+                        String assetName = JSONUtils.getString(asset, "name");
+                        String downloadUrl = JSONUtils.getString(asset, "browser_download_url");
+                        return new LookupResult(LookupStatus.FOUND, downloadUrl, assetName, releaseTag,
+                                publishedAt, null, List.of());
+                    }
+                }
+            }
+            return new LookupResult(LookupStatus.ASSET_NOT_FOUND, null, null, releaseTag, publishedAt,
+                    "No matching asset in release " + (releaseTag != null ? releaseTag : "<unknown>"), List.of());
+        }
+        return new LookupResult(LookupStatus.NO_MATCHING_RELEASE, null, null, null, null,
+                "No matching release found in the latest 100 releases", List.of());
+    }
+
+    static @Nullable Integer countReleasesBehind(@Nullable JsonArray releases,
+                                                 @NotNull Function<JsonObject, Boolean> releaseMatcher,
+                                                 @NotNull Function<JsonObject, Boolean> assetMatcher,
+                                                 @NotNull String targetTag) {
+        if (releases == null) {
+            return null;
+        }
+        int compatibleNewer = 0;
+        for (JsonElement releaseElem : releases) {
+            if (!releaseElem.isJsonObject()) {
+                return null;
+            }
+            JsonObject release = releaseElem.getAsJsonObject();
+            if (!releaseMatcher.apply(release)) {
+                continue;
+            }
+            String tag = JSONUtils.getString(release, "tag_name");
+            if (tag == null) {
+                return null;
+            }
+            JsonElement assetsElem = release.get("assets");
+            if (assetsElem != null && !assetsElem.isJsonNull() && !assetsElem.isJsonArray()) {
+                return null;
+            }
+            if (targetTag.equals(tag)) {
+                Boolean matched = hasMatchingAsset(release, assetMatcher);
+                return Boolean.TRUE.equals(matched) ? compatibleNewer : null;
+            }
+            Boolean matched = hasMatchingAsset(release, assetMatcher);
+            if (matched == null) {
+                return null;
+            }
+            if (matched) {
+                compatibleNewer++;
+            }
+        }
+        return null;
+    }
+
+    private static @Nullable Boolean hasMatchingAsset(@NotNull JsonObject release,
+                                                      @NotNull Function<JsonObject, Boolean> assetMatcher) {
+        JsonArray assets = release.getAsJsonArray("assets");
+        if (assets == null) {
+            return false;
+        }
+        for (JsonElement assetElem : assets) {
+            if (!assetElem.isJsonObject()) {
+                return null;
+            }
+            JsonObject asset = assetElem.getAsJsonObject();
+            if (!asset.has("name") || !asset.get("name").isJsonPrimitive()) {
+                return null;
+            }
+            if (assetMatcher.apply(asset)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -319,7 +492,7 @@ public class GitHubAssetFetcher implements AssetFetcher {
         if (releases != null) {
             return releases;
         }
-        String json = fetchReleasesJson(reporter);
+        String json = fetchReleasesJsonLocal(reporter).json();
         if (json == null) {
             return null;
         }
@@ -442,7 +615,7 @@ public class GitHubAssetFetcher implements AssetFetcher {
      * @param reporter an object to report progress or status messages
      * @return the JSON string of releases, or null if an error occurred
      */
-    private @Nullable String fetchReleasesJson(@NotNull Reporter reporter)  {
+    private @NotNull FetchResult fetchReleasesJsonLocal(@NotNull Reporter reporter) {
         String urlStr = releasesUrl(apiUrl, owner, repository);
         // Read at each request, after the IDE has loaded the environment of the login shell
         Token token = findToken(reporter);
@@ -450,16 +623,20 @@ public class GitHubAssetFetcher implements AssetFetcher {
                 + (token != null ? " (with the token of " + token.source().name() + ")" : ""));
         // The messages which explain why the releases can't be loaded, reported only if they can't (#2188)
         List<String> failureReasons = new ArrayList<>();
+        LookupStatus errorStatus = null;
+        String auditErrorMessage = null;
 
         try {
             URL url = URI.create(urlStr).toURL();
             long start = System.nanoTime();
-            HttpURLConnection conn = get(url, token);
+            HttpURLConnection conn = get(url, token, timeoutMillis);
             int responseCode = conn.getResponseCode();
             Token refusedToken = null;
             int refusedCode = 0;
+            LookupStatus refusedStatus = null;
             if (token != null && isRefused(conn, responseCode)) {
                 logRequest(url, token, conn, responseCode, start);
+                refusedStatus = classifyHttpError(conn, responseCode, token);
                 // The releases of a public repository don't need a token: one which GitHub refuses, as an expired
                 // one, or whose rate limit is reached, doesn't keep them from installing. A request is tried again
                 // once, and only when it had a token
@@ -479,11 +656,12 @@ public class GitHubAssetFetcher implements AssetFetcher {
                 refusedCode = responseCode;
                 token = null;
                 start = System.nanoTime();
-                conn = get(url, null);
+                conn = get(url, null, timeoutMillis);
                 responseCode = conn.getResponseCode();
             }
             if (responseCode != 200) {
                 logRequest(url, token, conn, responseCode, start);
+                errorStatus = classifyRetryHttpError(conn, responseCode, token, refusedToken, refusedCode, refusedStatus);
                 String error = getErrorMessage(conn, responseCode, token);
                 if (error != null) {
                     // A 404 without the token after one with it isn't reported: the message of the first says more
@@ -491,8 +669,15 @@ public class GitHubAssetFetcher implements AssetFetcher {
                             || responseCode != HttpURLConnection.HTTP_NOT_FOUND) {
                         failureReasons.add(error);
                     }
+                    auditErrorMessage = String.join(" ", failureReasons);
+                    if (auditErrorMessage.isBlank()) {
+                        auditErrorMessage = error;
+                    }
                     throw new GitHubApiError(error);
                 }
+                auditErrorMessage = refusedToken != null
+                        ? String.join(" ", failureReasons) + " Anonymous retry returned HTTP " + responseCode + "."
+                        : "GitHub API returned HTTP " + responseCode;
                 throw new RuntimeException("GitHub API returned HTTP " + responseCode);
             }
             try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream()))) {
@@ -507,10 +692,17 @@ public class GitHubAssetFetcher implements AssetFetcher {
                         : "anonymously" + (refusedToken != null
                         ? ", since GitHub refused the token of " + refusedToken.source().name()
                         : ""));
-                return sb.toString();
+                return new FetchResult(sb.toString(), null, null, List.of());
             }
-        }
-        catch(Exception e) {
+        } catch (CancellationException e) {
+            throw e;
+        } catch (Exception e) {
+            if (errorStatus == null) {
+                errorStatus = LookupStatus.NETWORK_ERROR;
+            }
+            if (auditErrorMessage == null) {
+                auditErrorMessage = e.getClass().getSimpleName() + ": " + e.getMessage();
+            }
             reporter.setText("Error while loading GitHub releases: ", e);
             if (e instanceof GitHubApiError) {
                 LOGGER.warn("Cannot load the GitHub releases of {}/{}: {}", owner, repository, e.getMessage());
@@ -519,7 +711,49 @@ public class GitHubAssetFetcher implements AssetFetcher {
             }
             failureReasons.forEach(reporter::addFailureReason);
         }
-        return null;
+        return new FetchResult(null, errorStatus, auditErrorMessage, List.copyOf(failureReasons));
+    }
+
+    private static @NotNull LookupStatus classifyRetryHttpError(@NotNull HttpURLConnection conn,
+                                                                int responseCode,
+                                                                @Nullable Token token,
+                                                                @Nullable Token refusedToken,
+                                                                int refusedCode,
+                                                                @Nullable LookupStatus refusedStatus) {
+        LookupStatus status = classifyHttpError(conn, responseCode, token);
+        if (refusedToken != null && responseCode == HttpURLConnection.HTTP_NOT_FOUND) {
+            if (refusedStatus == LookupStatus.RATE_LIMITED) {
+                return LookupStatus.RATE_LIMITED;
+            }
+            if (refusedCode == HttpURLConnection.HTTP_NOT_FOUND) {
+                return LookupStatus.NOT_FOUND;
+            }
+            return LookupStatus.AUTH_ERROR;
+        }
+        return status;
+    }
+
+    private static @NotNull LookupStatus classifyHttpError(@NotNull HttpURLConnection conn,
+                                                           int responseCode,
+                                                           @Nullable Token token) {
+        if (responseCode == HttpURLConnection.HTTP_FORBIDDEN || responseCode == 429) {
+            boolean exhausted = "0".equals(conn.getHeaderField("X-RateLimit-Remaining"));
+            String retryAfter = conn.getHeaderField("Retry-After");
+            if (exhausted || retryAfter != null) {
+                return LookupStatus.RATE_LIMITED;
+            }
+            if (token != null && (conn.getHeaderField("X-GitHub-SSO") != null
+                    || !parsePermissions(conn.getHeaderField("X-Accepted-GitHub-Permissions")).isEmpty())) {
+                return LookupStatus.AUTH_ERROR;
+            }
+        }
+        if (responseCode == HttpURLConnection.HTTP_UNAUTHORIZED) {
+            return LookupStatus.AUTH_ERROR;
+        }
+        if (responseCode == HttpURLConnection.HTTP_NOT_FOUND) {
+            return LookupStatus.NOT_FOUND;
+        }
+        return LookupStatus.HTTP_ERROR;
     }
 
     /**
@@ -554,9 +788,13 @@ public class GitHubAssetFetcher implements AssetFetcher {
      * @return the connection of the request.
      * @throws IOException if the connection can't be opened.
      */
-    private static @NotNull HttpURLConnection get(@NotNull URL url, @Nullable Token token) throws IOException {
+    private static @NotNull HttpURLConnection get(@NotNull URL url, @Nullable Token token, int timeoutMillis) throws IOException {
         HttpURLConnection conn = (HttpURLConnection) url.openConnection();
         conn.setRequestMethod("GET");
+        if (timeoutMillis > 0) {
+            conn.setConnectTimeout(timeoutMillis);
+            conn.setReadTimeout(timeoutMillis);
+        }
         if (token != null) {
             // HttpURLConnection follows the redirects, and drops the header on a redirect to another host, port or
             // protocol: the token goes to the GitHub API only

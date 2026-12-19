@@ -1,0 +1,125 @@
+name: Installer Download Audit
+
+on:
+  schedule:
+    # Weekly on Monday at 03:00 UTC
+    - cron: '0 3 * * 1'
+  workflow_dispatch:
+    inputs:
+      failOnOutdated:
+        description: 'Fail the workflow if any fallback URL is outdated'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  audit:
+    name: Audit Installer Downloads
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Fetch Sources
+        uses: actions/checkout@v7
+
+      - name: Setup Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: 'temurin'
+          java-version: 21
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        with:
+          cache-read-only: true
+          gradle-home-cache-excludes: |
+            caches/transforms-4
+            caches/*/transforms
+
+      - name: Restore the IntelliJ IDEs
+        uses: ./.github/actions/restore-intellij-ides
+        with:
+          ides: project notebook
+
+      - name: Run Installer Download Audit
+        id: audit
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: ./gradlew auditInstallerDownloads -PfailOnOutdated=${{ inputs.failOnOutdated == true }} --no-daemon
+
+      - name: Publish Job Summary
+        if: always()
+        run: |
+          if [ -f build/reports/installer-download-audit/summary.md ]; then
+            cat build/reports/installer-download-audit/summary.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Installer download audit did not produce summary.md." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload Audit Report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: installer-download-audit-report
+          path: build/reports/installer-download-audit/
+          if-no-files-found: ignore
+
+      - name: Open or Update Failure Issue
+        if: failure() && steps.audit.outcome == 'failure'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const marker = '<!-- lsp4ij-installer-download-audit -->';
+            const reportPath = 'build/reports/installer-download-audit/report.json';
+            const summaryPath = 'build/reports/installer-download-audit/summary.md';
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+
+            let shouldNotify = true;
+            if (fs.existsSync(reportPath)) {
+              const report = JSON.parse(fs.readFileSync(reportPath, 'utf8'));
+              const failOnOutdated = '${{ inputs.failOnOutdated }}' === 'true';
+              shouldNotify = report.totalChecks === 0 || report.downloadInstallers === 0
+                || report.confirmedFailures > 0
+                || (failOnOutdated && report.outdatedFallbackChecks > 0);
+            }
+            if (!shouldNotify) {
+              core.info('No confirmed broken platforms require an issue notification.');
+              return;
+            }
+
+            const summary = fs.existsSync(summaryPath)
+              ? fs.readFileSync(summaryPath, 'utf8')
+              : 'The installer download audit failed before producing `summary.md`.';
+            const body = `${marker}\n\n[Workflow run](${runUrl})\n\n${summary}`;
+
+            const issues = await github.paginate(github.rest.issues.listForRepo, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              per_page: 100,
+            });
+            const existing = issues.find(issue => issue.body && issue.body.includes(marker));
+            if (existing) {
+              await github.rest.issues.update({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: existing.number,
+                body,
+              });
+            } else {
+              await github.rest.issues.create({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                title: 'Installer Download Audit: confirmed download failure',
+                body,
+              });
+            }
+
+      - name: Keep the IntelliJ IDEs out of the Gradle cache
+        if: always()
+        continue-on-error: true
+        uses: ./.github/actions/keep-intellij-ides-out-of-the-gradle-cache
