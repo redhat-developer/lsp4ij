@@ -3,6 +3,15 @@
 This page belongs to the [developer guide](./DeveloperGuide.md#workspace-folders): it describes how an IntelliJ plugin
 chooses the workspace folders of its language server.
 
+> [!NOTE]
+> **API status**: `LSPWorkspaceFolderFeature`, `WorkspaceFolderStrategy`, and the methods of `LanguageServerFactory` and
+> `LanguageServerManager` for [language server instances](./DeveloperGuide.md#several-language-server-instances) are
+> stable since LSP4IJ 0.31.1: they are no longer `@ApiStatus.Experimental`, and LSP4IJ keeps them compatible.
+> `LanguageServerManager#getLanguageServers(PsiFile, Predicate, Predicate)`, which is new in 0.30.3, stays
+> experimental ([#2753](https://github.com/redhat-developer/lsp4ij/issues/2753)). The extension point
+> `com.redhat.devtools.lsp4ij.workspaceFolderStrategy` is deprecated for removal, see
+> [below](#custom-strategy).
+
 You can customize workspace folder discovery by using one of the built-in strategies, configuring a strategy with JSON, or implementing your own [WorkspaceFolderStrategy](https://github.com/redhat-developer/lsp4ij/blob/main/src/main/java/com/redhat/devtools/lsp4ij/features/workspaceFolder/WorkspaceFolderStrategy.java).
 
 ## Built-in Strategies

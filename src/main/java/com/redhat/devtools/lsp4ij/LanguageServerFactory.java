@@ -19,7 +19,6 @@ import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures;
 import com.redhat.devtools.lsp4ij.settings.contributors.LanguageServerSettingsContributor;
 import org.eclipse.lsp4j.WorkspaceFolder;
 import org.eclipse.lsp4j.services.LanguageServer;
-import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -47,7 +46,6 @@ public interface LanguageServerFactory {
      *
      * @return an instance of a connection provider to connect to the language server instance with the given root.
      */
-    @ApiStatus.Experimental
     @NotNull default StreamConnectionProvider createConnectionProvider(@NotNull Project project,
                                                                        @NotNull WorkspaceFolder instanceRoot) {
         return createConnectionProvider(project);
@@ -74,7 +72,6 @@ public interface LanguageServerFactory {
      *
      * @return an instance of language client for the language server instance with the given root.
      */
-    @ApiStatus.Experimental
     @NotNull default LanguageClientImpl createLanguageClient(@NotNull Project project,
                                                              @NotNull WorkspaceFolder instanceRoot) {
         return createLanguageClient(project);
