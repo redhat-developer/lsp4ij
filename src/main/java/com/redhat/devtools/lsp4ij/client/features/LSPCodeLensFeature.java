@@ -34,7 +34,6 @@ import java.util.Objects;
 /**
  * LSP codeLens feature.
  */
-@ApiStatus.Experimental
 public class LSPCodeLensFeature extends AbstractLSPDocumentFeature {
 
     private CodeLensCapabilityRegistry codeLensCapabilityRegistry;
@@ -180,6 +179,7 @@ public class LSPCodeLensFeature extends AbstractLSPDocumentFeature {
         return getText(codeLens);
     }
 
+    @ApiStatus.Internal
     public CodeLensCapabilityRegistry getCodeLensCapabilityRegistry() {
         if (codeLensCapabilityRegistry == null) {
             initCodeLensCapabilityRegistry();

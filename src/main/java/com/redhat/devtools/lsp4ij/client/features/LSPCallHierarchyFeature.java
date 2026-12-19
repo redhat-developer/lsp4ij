@@ -21,7 +21,6 @@ import org.jetbrains.annotations.Nullable;
 /**
  * LSP call hierarchy feature.
  */
-@ApiStatus.Experimental
 public class LSPCallHierarchyFeature extends AbstractLSPDocumentFeature {
 
     private CallHierarchyCapabilityRegistry callHierarchyCapabilityRegistry;
@@ -41,6 +40,7 @@ public class LSPCallHierarchyFeature extends AbstractLSPDocumentFeature {
         return getCallHierarchyCapabilityRegistry().isCallHierarchySupported(file);
     }
 
+    @ApiStatus.Internal
     public CallHierarchyCapabilityRegistry getCallHierarchyCapabilityRegistry() {
         if (callHierarchyCapabilityRegistry == null) {
             initCallHierarchyCapabilityRegistry();

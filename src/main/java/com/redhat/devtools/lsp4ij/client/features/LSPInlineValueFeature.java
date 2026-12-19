@@ -21,7 +21,6 @@ import org.jetbrains.annotations.Nullable;
  * LSP inlineValue feature, which gives the positions of the inline values that a DAP debug session shows in the
  * editor while the program is stopped.
  */
-@ApiStatus.Experimental
 public class LSPInlineValueFeature extends AbstractLSPDocumentFeature {
 
     private InlineValueCapabilityRegistry inlineValueCapabilityRegistry;
@@ -41,6 +40,7 @@ public class LSPInlineValueFeature extends AbstractLSPDocumentFeature {
         return getInlineValueCapabilityRegistry().isInlineValueSupported(file);
     }
 
+    @ApiStatus.Internal
     public InlineValueCapabilityRegistry getInlineValueCapabilityRegistry() {
         if (inlineValueCapabilityRegistry == null) {
             initInlineValueCapabilityRegistry();

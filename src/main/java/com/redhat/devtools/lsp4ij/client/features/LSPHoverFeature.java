@@ -24,7 +24,6 @@ import org.jetbrains.annotations.Nullable;
 /**
  * LSP hover feature.
  */
-@ApiStatus.Experimental
 public class LSPHoverFeature extends AbstractLSPDocumentFeature {
 
     private HoverCapabilityRegistry hoverCapabilityRegistry;
@@ -44,6 +43,7 @@ public class LSPHoverFeature extends AbstractLSPDocumentFeature {
         return getHoverCapabilityRegistry().isHoverSupported(file);
     }
 
+    @ApiStatus.Internal
     public HoverCapabilityRegistry getHoverCapabilityRegistry() {
         if (hoverCapabilityRegistry == null) {
             initHoverCapabilityRegistry();

@@ -15,7 +15,6 @@ import org.eclipse.lsp4j.ServerCapabilities;
 import org.eclipse.lsp4j.SymbolInformation;
 import org.eclipse.lsp4j.SymbolTag;
 import org.eclipse.lsp4j.WorkspaceSymbol;
-import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -26,7 +25,6 @@ import static com.redhat.devtools.lsp4ij.server.capabilities.TextDocumentServerC
 /**
  * LSP workspace symbol feature.
  */
-@ApiStatus.Experimental
 public class LSPWorkspaceSymbolFeature extends AbstractLSPWorkspaceFeature {
 
     @Override

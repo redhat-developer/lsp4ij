@@ -20,7 +20,6 @@ import org.jetbrains.annotations.Nullable;
 /**
  * LSP inlayHint feature.
  */
-@ApiStatus.Experimental
 public class LSPInlayHintFeature extends AbstractLSPDocumentFeature {
 
     private InlayHintCapabilityRegistry inlayHintCapabilityRegistry;
@@ -63,6 +62,7 @@ public class LSPInlayHintFeature extends AbstractLSPDocumentFeature {
         return 0;
     }
 
+    @ApiStatus.Internal
     public InlayHintCapabilityRegistry getInlayHintCapabilityRegistry() {
         if (inlayHintCapabilityRegistry == null) {
             initInlayHintCapabilityRegistry();

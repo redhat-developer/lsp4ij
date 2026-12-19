@@ -22,7 +22,6 @@ import org.jetbrains.annotations.Nullable;
 /**
  * LSP onTypeFormatting feature.
  */
-@ApiStatus.Experimental
 public class LSPOnTypeFormattingFeature extends AbstractLSPDocumentFeature {
 
     private OnTypeFormattingCapabilityRegistry onTypeFormattingCapabilityRegistry;
@@ -64,6 +63,7 @@ public class LSPOnTypeFormattingFeature extends AbstractLSPDocumentFeature {
         return getOnTypeFormattingCapabilityRegistry().isOnTypeFormattingSupported(file);
     }
 
+    @ApiStatus.Internal
     public OnTypeFormattingCapabilityRegistry getOnTypeFormattingCapabilityRegistry() {
         if (onTypeFormattingCapabilityRegistry == null) {
             initOnTypeFormattingCapabilityRegistry();

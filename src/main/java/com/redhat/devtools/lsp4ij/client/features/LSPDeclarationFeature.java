@@ -20,7 +20,6 @@ import org.jetbrains.annotations.Nullable;
 /**
  * LSP declaration feature.
  */
-@ApiStatus.Experimental
 public class LSPDeclarationFeature extends AbstractLSPDocumentFeature {
 
     private DeclarationCapabilityRegistry declarationCapabilityRegistry;
@@ -40,6 +39,7 @@ public class LSPDeclarationFeature extends AbstractLSPDocumentFeature {
         return getDeclarationCapabilityRegistry().isDeclarationSupported(file);
     }
 
+    @ApiStatus.Internal
     public DeclarationCapabilityRegistry getDeclarationCapabilityRegistry() {
         if (declarationCapabilityRegistry == null) {
             initDeclarationCapabilityRegistry();

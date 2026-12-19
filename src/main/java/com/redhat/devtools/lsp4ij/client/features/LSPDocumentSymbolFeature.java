@@ -34,7 +34,6 @@ import javax.swing.*;
 /**
  * LSP documentSymbol feature.
  */
-@ApiStatus.Experimental
 public class LSPDocumentSymbolFeature extends AbstractLSPDocumentFeature {
 
     private DocumentSymbolCapabilityRegistry documentSymbolCapabilityRegistry;
@@ -54,6 +53,7 @@ public class LSPDocumentSymbolFeature extends AbstractLSPDocumentFeature {
         return getDocumentSymbolCapabilityRegistry().isDocumentSymbolSupported(file);
     }
 
+    @ApiStatus.Internal
     public DocumentSymbolCapabilityRegistry getDocumentSymbolCapabilityRegistry() {
         if (documentSymbolCapabilityRegistry == null) {
             initDocumentSymbolCapabilityRegistry();

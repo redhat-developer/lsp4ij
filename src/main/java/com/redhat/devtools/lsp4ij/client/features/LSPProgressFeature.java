@@ -15,14 +15,12 @@ import org.eclipse.lsp4j.ServerCapabilities;
 import org.eclipse.lsp4j.WorkDoneProgressBegin;
 import org.eclipse.lsp4j.WorkDoneProgressEnd;
 import org.eclipse.lsp4j.WorkDoneProgressReport;
-import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 /**
  * LSP progress feature.
  */
-@ApiStatus.Experimental
 public class LSPProgressFeature extends AbstractLSPFeature {
 
     private @Nullable ServerCapabilities serverCapabilities;

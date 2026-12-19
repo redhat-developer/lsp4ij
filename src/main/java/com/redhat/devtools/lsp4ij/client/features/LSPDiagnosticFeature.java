@@ -60,7 +60,6 @@ import static com.redhat.devtools.lsp4ij.inspections.LSPLocalInspectionTool.ID;
  * <p>
  * Additional information is available on <a href="https://github.com/redhat-developer/lsp4ij/blob/main/docs/LSPApi.md#lsp-diagnostic-feature">GitHub</a>
  */
-@ApiStatus.Experimental
 public class LSPDiagnosticFeature extends AbstractLSPDocumentFeature {
 
     private DiagnosticCapabilityRegistry diagnosticCapabilityRegistry;
@@ -390,6 +389,7 @@ public class LSPDiagnosticFeature extends AbstractLSPDocumentFeature {
                                    @NotNull List<Diagnostic> diagnostics) {
     }
 
+    @ApiStatus.Internal
     public DiagnosticCapabilityRegistry getDiagnosticCapabilityRegistry() {
         if (diagnosticCapabilityRegistry == null) {
             initDiagnosticCapabilityRegistry();

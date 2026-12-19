@@ -1,5 +1,19 @@
 ## LSP Client Features
 
+> [!NOTE]
+> **API status**: the client features API, `LSPClientFeatures`, `EditorBehaviorFeature`, and the `LSP*Feature` classes
+> with their base classes, is stable since LSP4IJ 0.31.1: it is no longer `@ApiStatus.Experimental`, and LSP4IJ keeps
+> it compatible. Its parts that are still experimental are marked `@ApiStatus.Experimental` themselves:
+> - `LSPInlineCompletionFeature`, with `LSPClientFeatures#getInlineCompletionFeature` and `#setInlineCompletionFeature`,
+>   as `textDocument/inlineCompletion` is still an LSP 3.18 draft
+>   ([#2751](https://github.com/redhat-developer/lsp4ij/issues/2751)).
+> - `LSPCodeActionFeature#getDocumentation`, as `CodeActionKindDocumentation` is an LSP 3.18 draft too
+>   ([#2751](https://github.com/redhat-developer/lsp4ij/issues/2751)).
+> - `LSPClientFeatures#handleTelemetryEvent`, which is new in 0.31.1.
+>
+> `LSPWorkspaceFolderFeature` has the API status of the workspace folder strategies, given in
+> [Workspace folder strategies](./WorkspaceFolders.md).
+
 The [LSPClientFeatures](https://github.com/redhat-developer/lsp4ij/blob/main/src/main/java/com/redhat/devtools/lsp4ij/client/features/LSPClientFeatures.java) API allows you to customize the behavior of LSP features, including:
 
 - [LSP callHierarchy feature](#lsp-callhierarchy-feature)
@@ -285,6 +299,10 @@ public class MyLSPCodeLensFeature extends LSPCodeLensFeature {
 | boolean isSupported(PsiFile file) | Returns `true` if the LSP feature is supported for the given file and `false` otherwise. <br/>This supported state is called after starting the language server, which matches the file and user with the LSP server capabilities. | Check the server capability |
 
 The inline completion feature integrates with IntelliJ's inline completion API to provide AI-assisted code completion suggestions that appear as you type.
+
+`LSPInlineCompletionFeature`, with `LSPClientFeatures#getInlineCompletionFeature` and `#setInlineCompletionFeature`, is
+still `@ApiStatus.Experimental`: `textDocument/inlineCompletion` is an LSP 3.18 draft, and the API can change with it
+([#2751](https://github.com/redhat-developer/lsp4ij/issues/2751)).
 
 ## LSP Configuration Feature
 

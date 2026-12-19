@@ -21,7 +21,6 @@ import org.jetbrains.annotations.Nullable;
  * LSP linkedEditingRange feature, which edits the ranges that a language server links, such as the declaration and
  * the uses of a local variable, together while typing in one of them.
  */
-@ApiStatus.Experimental
 public class LSPLinkedEditingRangeFeature extends AbstractLSPDocumentFeature {
 
     private LinkedEditingRangeCapabilityRegistry linkedEditingRangeCapabilityRegistry;
@@ -46,6 +45,7 @@ public class LSPLinkedEditingRangeFeature extends AbstractLSPDocumentFeature {
      *
      * @return the registry of the language server's linkedEditingRange capability.
      */
+    @ApiStatus.Internal
     public LinkedEditingRangeCapabilityRegistry getLinkedEditingRangeCapabilityRegistry() {
         if (linkedEditingRangeCapabilityRegistry == null) {
             initLinkedEditingRangeCapabilityRegistry();

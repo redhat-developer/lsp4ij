@@ -49,7 +49,6 @@ import java.util.concurrent.atomic.AtomicReference;
 /**
  * LSP  client features.
  */
-@ApiStatus.Experimental
 public class LSPClientFeatures implements Disposable, FileUriSupport {
 
     private LanguageServerWrapper serverWrapper;
@@ -272,9 +271,12 @@ public class LSPClientFeatures implements Disposable, FileUriSupport {
      * <p>
      * A language client which overrides {@link com.redhat.devtools.lsp4ij.client.LanguageClientImpl#telemetryEvent}
      * gets the events there instead, with their payload as LSP4J types it, as before this method.
+     * <p>
+     * Experimental while it is new: it comes with LSP4IJ 0.31.1, and can still change once plugins have used it.
      *
      * @param payload the payload of the event.
      */
+    @ApiStatus.Experimental
     public void handleTelemetryEvent(@NotNull JsonElement payload) {
         // Do nothing
     }
@@ -330,6 +332,7 @@ public class LSPClientFeatures implements Disposable, FileUriSupport {
     }
 
     /** Installs one connection's document provider, retiring any previous connection. */
+    @ApiStatus.Internal
     public void installDocumentContentProvider(@NotNull DocumentContentProvider provider) {
         var previous = documentContentProvider.getAndSet(provider);
         if (previous != null && previous != provider) {
@@ -338,12 +341,14 @@ public class LSPClientFeatures implements Disposable, FileUriSupport {
     }
 
     /** A retired client must not detach its replacement's provider. */
+    @ApiStatus.Internal
     public void removeDocumentContentProvider(@NotNull DocumentContentProvider provider) {
         documentContentProvider.compareAndSet(provider, null);
         provider.dispose();
     }
 
     /** Retires the server-provided documents whose URI scheme the server no longer provides. */
+    @ApiStatus.Internal
     public void retireUnprovidedDocumentContent() {
         var provider = documentContentProvider.get();
         if (provider != null) {
@@ -351,6 +356,7 @@ public class LSPClientFeatures implements Disposable, FileUriSupport {
         }
     }
 
+    @ApiStatus.Internal
     public <T> CompletableFuture<T> prepareDocumentContent(T result, @NotNull LanguageServer server) {
         var provider = documentContentProvider.get();
         return provider != null && provider.owns(server)
@@ -740,9 +746,13 @@ public class LSPClientFeatures implements Disposable, FileUriSupport {
 
     /**
      * Returns the LSP inline completion feature.
+     * <p>
+     * Experimental, as {@link LSPInlineCompletionFeature} is: LSP 3.18, which adds {@code textDocument/inlineCompletion},
+     * is still a draft (see <a href="https://github.com/redhat-developer/lsp4ij/issues/2751">#2751</a>).
      *
      * @return the LSP inline completion feature.
      */
+    @ApiStatus.Experimental
     @NotNull
     public final LSPInlineCompletionFeature getInlineCompletionFeature() {
         if (inlineCompletionFeature == null) {
@@ -760,10 +770,14 @@ public class LSPClientFeatures implements Disposable, FileUriSupport {
 
     /**
      * Initialize the LSP inline completion feature.
+     * <p>
+     * Experimental, as {@link LSPInlineCompletionFeature} is: LSP 3.18, which adds {@code textDocument/inlineCompletion},
+     * is still a draft (see <a href="https://github.com/redhat-developer/lsp4ij/issues/2751">#2751</a>).
      *
      * @param inlineCompletionFeature the LSP inline completion feature.
      * @return the LSP client features.
      */
+    @ApiStatus.Experimental
     public final LSPClientFeatures setInlineCompletionFeature(@NotNull LSPInlineCompletionFeature inlineCompletionFeature) {
         inlineCompletionFeature.setClientFeatures(this);
         this.inlineCompletionFeature = inlineCompletionFeature;
@@ -1781,6 +1795,7 @@ public class LSPClientFeatures implements Disposable, FileUriSupport {
         }
     }
 
+    @ApiStatus.Internal
     public void setServerCapabilities(@NotNull ServerCapabilities serverCapabilities) {
         if (callHierarchyFeature != null) {
             callHierarchyFeature.setServerCapabilities(serverCapabilities);
@@ -1868,6 +1883,7 @@ public class LSPClientFeatures implements Disposable, FileUriSupport {
         }
     }
 
+    @ApiStatus.Internal
     @Nullable
     public TextDocumentServerCapabilityRegistry<? extends TextDocumentRegistrationOptions> getCapabilityRegistry(String method) {
         if (method == null) {

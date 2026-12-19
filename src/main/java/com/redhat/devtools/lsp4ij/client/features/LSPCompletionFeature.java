@@ -38,7 +38,6 @@ import java.util.List;
 /**
  * LSP completion feature.
  */
-@ApiStatus.Experimental
 public class LSPCompletionFeature extends AbstractLSPDocumentFeature {
 
     private CompletionCapabilityRegistry completionCapabilityRegistry;
@@ -303,6 +302,7 @@ public class LSPCompletionFeature extends AbstractLSPDocumentFeature {
         return true;
     }
 
+    @ApiStatus.Internal
     public CompletionCapabilityRegistry getCompletionCapabilityRegistry() {
         if (completionCapabilityRegistry == null) {
             initCompletionCapabilityRegistry();

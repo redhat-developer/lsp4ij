@@ -17,7 +17,6 @@ import com.redhat.devtools.lsp4ij.features.semanticTokens.viewProvider.LSPSemant
 import com.redhat.devtools.lsp4ij.usages.LSPUsagePsiElement;
 import org.eclipse.lsp4j.SemanticTokenTypes;
 import org.eclipse.lsp4j.ServerCapabilities;
-import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -33,7 +32,6 @@ import org.jetbrains.annotations.Nullable;
  * support usage searching based on their specific LSP capabilities.
  * </p>
  */
-@ApiStatus.Experimental
 public class LSPUsageFeature extends AbstractLSPDocumentFeature {
 
     /**

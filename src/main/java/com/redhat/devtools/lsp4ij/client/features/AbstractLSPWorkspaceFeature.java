@@ -10,12 +10,9 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.client.features;
 
-import org.jetbrains.annotations.ApiStatus;
-
 /**
  * Abstract class for any LSP workspace feature.
  */
-@ApiStatus.Experimental
 public abstract class AbstractLSPWorkspaceFeature extends AbstractLSPFeature {
 
     /**

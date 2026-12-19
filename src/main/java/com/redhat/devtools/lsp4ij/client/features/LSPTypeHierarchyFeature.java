@@ -21,7 +21,6 @@ import org.jetbrains.annotations.Nullable;
 /**
  * LSP type hierarchy feature.
  */
-@ApiStatus.Experimental
 public class LSPTypeHierarchyFeature extends AbstractLSPDocumentFeature {
 
     private TypeHierarchyCapabilityRegistry typeHierarchyCapabilityRegistry;
@@ -41,6 +40,7 @@ public class LSPTypeHierarchyFeature extends AbstractLSPDocumentFeature {
         return getTypeHierarchyCapabilityRegistry().isTypeHierarchySupported(file);
     }
 
+    @ApiStatus.Internal
     public TypeHierarchyCapabilityRegistry getTypeHierarchyCapabilityRegistry() {
         if (typeHierarchyCapabilityRegistry == null) {
             initTypeHierarchyCapabilityRegistry();
