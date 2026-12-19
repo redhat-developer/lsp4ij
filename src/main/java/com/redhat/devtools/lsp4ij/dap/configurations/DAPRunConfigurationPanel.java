@@ -213,6 +213,7 @@ public final class DAPRunConfigurationPanel implements Disposable {
     private final @NotNull ComboBox<DebugAdapterChoice> debugAdapterCombo = new ComboBox<>();
     private final @NotNull JButton editButton = new JButton(DAPBundle.message("dap.settings.editor.server.edit"));
     private final @NotNull JButton newButton = new JButton(DAPBundle.message("dap.settings.editor.server.new"));
+    private final @NotNull JButton importButton = new JButton(DAPBundle.message("dap.settings.editor.server.import"));
     private final @NotNull BorderLayoutPanel overrideHint = new BorderLayoutPanel();
     // The text of the hint, which names the settings which the run configuration overrides
     private final @NotNull BorderLayoutPanel overrideText = new BorderLayoutPanel();
@@ -364,9 +365,13 @@ public final class DAPRunConfigurationPanel implements Disposable {
         editButton.addActionListener(e -> editDebugAdapter());
         newButton.setToolTipText(DAPBundle.message("dap.settings.editor.server.new.tooltip"));
         newButton.addActionListener(e -> createDebugAdapter());
+        importButton.setToolTipText(DAPBundle.message("dap.settings.editor.server.import.tooltip"));
+        importButton.addActionListener(e -> importDebugAdapter());
         var buttons = JBUI.Panels.simplePanel(UIUtil.DEFAULT_HGAP, 0)
                 .addToCenter(editButton)
-                .addToRight(newButton);
+                .addToRight(JBUI.Panels.simplePanel(UIUtil.DEFAULT_HGAP, 0)
+                        .addToCenter(newButton)
+                        .addToRight(importButton));
         var debugAdapterRow = JBUI.Panels.simplePanel(UIUtil.DEFAULT_HGAP, 0)
                 .addToCenter(debugAdapterCombo)
                 .addToRight(buttons);
@@ -1044,7 +1049,21 @@ public final class DAPRunConfigurationPanel implements Disposable {
      * refers to.
      */
     private void createDebugAdapter() {
-        var dialog = new NewDebugAdapterServerDialog(project);
+        createDebugAdapter(new NewDebugAdapterServerDialog(project));
+    }
+
+    /**
+     * Creates a debug adapter in the settings from a template folder which the user chooses, with the dialog of the
+     * settings filled from it, as Import… of the settings does, which the run configuration then refers to.
+     */
+    private void importDebugAdapter() {
+        var dialog = NewDebugAdapterServerDialog.chooseAndCreateImportedDialog(project, importButton);
+        if (dialog != null) {
+            createDebugAdapter(dialog);
+        }
+    }
+
+    private void createDebugAdapter(@NotNull NewDebugAdapterServerDialog dialog) {
         if (!dialog.showAndGet()) {
             return;
         }

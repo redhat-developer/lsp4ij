@@ -14,9 +14,14 @@ import com.google.common.collect.Streams;
 import com.intellij.notification.Notification;
 import com.intellij.notification.NotificationType;
 import com.intellij.notification.Notifications;
+import com.intellij.openapi.fileChooser.FileChooser;
+import com.intellij.openapi.fileChooser.FileChooserDescriptor;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.DialogWrapper;
+import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.ui.ValidationInfo;
+import com.intellij.openapi.util.Disposer;
+import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.ui.DocumentAdapter;
 import com.intellij.ui.HyperlinkLabel;
 import com.intellij.util.ui.FormBuilder;
@@ -26,6 +31,7 @@ import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplate;
 import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplateBase;
+import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplateManager;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.project.ProjectDebugAdapterModel;
 import com.redhat.devtools.lsp4ij.project.ProjectDebugAdapters;
@@ -41,9 +47,12 @@ import javax.swing.*;
 import javax.swing.event.DocumentEvent;
 import javax.swing.text.JTextComponent;
 import java.awt.*;
+import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import static com.redhat.devtools.lsp4ij.LSPNotificationConstants.LSP4IJ_GENERAL_NOTIFICATIONS_ID;
@@ -124,8 +133,175 @@ public class NewDebugAdapterServerDialog extends DialogWrapper {
         // Create "Choose template..." hyperlink
         final var chooseTemplateHyperLink = new HyperlinkLabel(DAPBundle.message("new.debug.adapter.dialog.choose.template"));
         chooseTemplateHyperLink.addHyperlinkListener(e -> openChooseTemplatePopup(chooseTemplateHyperLink));
-        panel.add(chooseTemplateHyperLink, BorderLayout.WEST);
+        panel.add(chooseTemplateHyperLink);
+        // or
+        panel.add(new JLabel(DAPBundle.message("dap.settings.editor.server.factory.or")));
+        // Create "Import template..." hyperlink, as the dialog of a new language server has
+        final var importTemplateHyperLink = new HyperlinkLabel(DAPBundle.message("new.debug.adapter.dialog.import.template"));
+        importTemplateHyperLink.addHyperlinkListener(e -> importTemplate(importTemplateHyperLink));
+        panel.add(importTemplateHyperLink);
         builder.addLabeledComponent(DAPBundle.message("new.debug.adapter.dialog.template"), panel);
+    }
+
+    private void importTemplate(@Nullable Component parentComponent) {
+        var template = importTemplate(chooseTemplateFolder(project), parentComponent, project);
+        if (template != null) {
+            loadFromTemplate(template);
+        }
+    }
+
+    /**
+     * Prompts the user to choose a folder of a debug adapter template, with {@code template.json} and the
+     * {@code launch*.json} and {@code attach*.json} files.
+     *
+     * @param project the project, or null.
+     * @return the chosen folder, or null if cancelled.
+     */
+    public static @Nullable VirtualFile chooseTemplateFolder(@Nullable Project project) {
+        return FileChooser.chooseFile(createTemplateFolderDescriptor(), project, null);
+    }
+
+    /**
+     * Returns the descriptor of the chooser of a template folder: a single folder, in IntelliJ's own chooser, as the
+     * File and Working directory of a DAP run configuration have it ({@link DAPPathField}), rather than the native
+     * dialog of macOS and Windows, which doesn't show the description.
+     *
+     * @return the descriptor.
+     */
+    @VisibleForTesting
+    static @NotNull FileChooserDescriptor createTemplateFolderDescriptor() {
+        FileChooserDescriptor descriptor = new FileChooserDescriptor(false, true,
+                false, false, false, false);
+        descriptor.setTitle(DAPBundle.message("new.debug.adapter.dialog.import.template.title"));
+        descriptor.setDescription(DAPBundle.message("new.debug.adapter.dialog.import.template.description"));
+        descriptor.setForcedToUseIdeaFileChooser(true);
+        return descriptor;
+    }
+
+    /**
+     * Imports a debug adapter template from the given folder, returning null quietly when {@code templateFolder} is
+     * null (chooser cancelled), and showing an error dialog parented to {@code parentComponent}, and a notification,
+     * if the import fails, as for a template which needs a newer LSP4IJ.
+     *
+     * @param templateFolder  the folder of the template, or null.
+     * @param parentComponent the component which the error dialog is parented to, or null.
+     * @param project         the project, or null.
+     * @return the template, or null if none was chosen or it couldn't be imported.
+     */
+    public static @Nullable DAPTemplate importTemplate(@Nullable VirtualFile templateFolder,
+                                                       @Nullable Component parentComponent,
+                                                       @Nullable Project project) {
+        if (templateFolder == null) {
+            return null;
+        }
+        try {
+            DAPTemplate template = DAPTemplateManager.getInstance().importServerTemplate(templateFolder);
+            if (template == null) {
+                showImportError(null, parentComponent, project);
+            }
+            return template;
+        } catch (IOException ex) {
+            showImportError(ex.getLocalizedMessage(), parentComponent, project);
+        }
+        return null;
+    }
+
+    private static void showImportError(@Nullable String message,
+                                        @Nullable Component parentComponent,
+                                        @Nullable Project project) {
+        String title = DAPBundle.message("new.debug.adapter.dialog.import.template.error.title");
+        String effectiveMessage = StringUtils.isNotBlank(message)
+                ? message
+                : DAPBundle.message("new.debug.adapter.dialog.import.template.error.description");
+        Notifications.Bus.notify(
+                new Notification(LSP4IJ_GENERAL_NOTIFICATIONS_ID, title, effectiveMessage, NotificationType.ERROR),
+                project);
+        if (parentComponent != null && parentComponent.isShowing()) {
+            Messages.showErrorDialog(parentComponent, effectiveMessage, title);
+        } else {
+            Messages.showErrorDialog(project, effectiveMessage, title);
+        }
+    }
+
+    /**
+     * Lets the user choose the folder of a debug adapter template, and returns the New Debug Adapter Server dialog
+     * filled from it, with a name which no other user-defined debug adapter has, which the user confirms before the
+     * debug adapter is created.
+     *
+     * @param project         the project, or null.
+     * @param parentComponent the component which an error dialog is parented to, or null.
+     * @return the dialog, not shown yet, or null if no folder was chosen or the template couldn't be imported.
+     */
+    public static @Nullable NewDebugAdapterServerDialog chooseAndCreateImportedDialog(@Nullable Project project,
+                                                                                      @Nullable Component parentComponent) {
+        return createImportedDialog(project, chooseTemplateFolder(project), parentComponent);
+    }
+
+    /**
+     * Returns the New Debug Adapter Server dialog filled from the debug adapter template of the given folder, with a
+     * name which no other user-defined debug adapter has ({@link #chooseAndCreateImportedDialog}).
+     *
+     * @param project         the project, or null.
+     * @param templateFolder  the folder of the template, or null.
+     * @param parentComponent the component which an error dialog is parented to, or null.
+     * @return the dialog, not shown yet, or null if no folder was given or the template couldn't be imported.
+     */
+    public static @Nullable NewDebugAdapterServerDialog createImportedDialog(@Nullable Project project,
+                                                                             @Nullable VirtualFile templateFolder,
+                                                                             @Nullable Component parentComponent) {
+        DAPTemplate template = importTemplate(templateFolder, parentComponent, project);
+        if (template == null) {
+            return null;
+        }
+        var dialog = new NewDebugAdapterServerDialog(project);
+        if (!dialog.tryLoadFromTemplate(template)) {
+            Disposer.dispose(dialog.getDisposable());
+            return null;
+        }
+        String uniqueName = allocateUniqueServerName(project, template.getName());
+        if (!uniqueName.isEmpty()) {
+            dialog.debugAdapterServerPanel.getServerNameField().setText(uniqueName);
+        }
+        return dialog;
+    }
+
+    /**
+     * Returns the given name, or, if a user-defined debug adapter of the IDE or of the project has it already, the name
+     * followed by the first number from 2 which none has, as {@code "Go Delve (2)"}.
+     *
+     * @param project  the project, whose shared debug adapters are taken too, or null.
+     * @param baseName the name of the template, or null.
+     * @return the name, or an empty string for a blank one.
+     */
+    @VisibleForTesting
+    static @NotNull String allocateUniqueServerName(@Nullable Project project, @Nullable String baseName) {
+        String trimmed = baseName != null ? baseName.trim() : "";
+        if (trimmed.isEmpty()) {
+            return "";
+        }
+        Set<String> existingNames = new HashSet<>();
+        for (var debugAdapter : DebugAdapterManager.getInstance().getDebugAdapterServers()) {
+            if (debugAdapter instanceof UserDefinedDebugAdapterServerDefinition) {
+                existingNames.add(debugAdapter.getDisplayName());
+            }
+        }
+        // And those which the project shares in .lsp4ij/dap (#2588), which the settings list too, as for a language
+        // server
+        if (project != null && !project.isDisposed()) {
+            for (var debugAdapter : ProjectDebugAdapters.getSnapshot(project).getDebugAdapterServers()) {
+                existingNames.add(debugAdapter.getDisplayName());
+            }
+        }
+        if (!existingNames.contains(trimmed)) {
+            return trimmed;
+        }
+        int suffix = 2;
+        String candidate;
+        do {
+            candidate = trimmed + " (" + suffix + ")";
+            suffix++;
+        } while (existingNames.contains(candidate));
+        return candidate;
     }
 
     private void openChooseTemplatePopup(@NotNull Component button) {
@@ -135,13 +311,24 @@ public class NewDebugAdapterServerDialog extends DialogWrapper {
 
     @VisibleForTesting
     void loadFromTemplate(@NotNull DAPTemplate template) {
+        tryLoadFromTemplate(template);
+    }
+
+    /**
+     * Fills the fields of the dialog from the given template.
+     *
+     * @param template the template.
+     * @return false if the template needs a newer LSP4IJ, and wasn't loaded, else true.
+     */
+    @VisibleForTesting
+    boolean tryLoadFromTemplate(@NotNull DAPTemplate template) {
         // A template which needs a newer LSP4IJ, which would misread it, isn't loaded (#2090)
         String refusal = template.checkMinLsp4ijVersion();
         if (refusal != null) {
             Notifications.Bus.notify(new Notification(LSP4IJ_GENERAL_NOTIFICATIONS_ID,
                     LanguageServerBundle.message("new.server.dialog.template.needs.newer.lsp4ij.title"),
                     refusal, NotificationType.ERROR));
-            return;
+            return false;
         }
         // None for DAPTemplate.NONE, which has no id
         templateId = StringUtils.isNotBlank(template.getId()) ? template.getId() : null;
@@ -181,6 +368,7 @@ public class NewDebugAdapterServerDialog extends DialogWrapper {
 
         // Update installer
         debugAdapterServerPanel.setInstallerConfiguration(template.getInstallerConfiguration());
+        return true;
     }
 
     @Override
@@ -343,6 +531,11 @@ public class NewDebugAdapterServerDialog extends DialogWrapper {
     protected void dispose() {
         this.debugAdapterServerPanel.dispose();
         super.dispose();
+    }
+
+    @VisibleForTesting
+    @NotNull DebugAdapterServerPanel getDebugAdapterServerPanel() {
+        return debugAdapterServerPanel;
     }
 
     @Nullable
