@@ -20,7 +20,6 @@ import org.jetbrains.annotations.Nullable;
 /**
  * LSP documentLink feature.
  */
-@ApiStatus.Experimental
 public class LSPDocumentLinkFeature extends AbstractLSPDocumentFeature {
 
     private DocumentLinkCapabilityRegistry documentLinkCapabilityRegistry;

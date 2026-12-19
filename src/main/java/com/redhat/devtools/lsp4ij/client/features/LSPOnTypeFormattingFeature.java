@@ -22,7 +22,6 @@ import org.jetbrains.annotations.Nullable;
 /**
  * LSP onTypeFormatting feature.
  */
-@ApiStatus.Experimental
 public class LSPOnTypeFormattingFeature extends AbstractLSPDocumentFeature {
 
     private OnTypeFormattingCapabilityRegistry onTypeFormattingCapabilityRegistry;

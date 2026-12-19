@@ -20,7 +20,6 @@ import org.jetbrains.annotations.Nullable;
 /**
  * LSP references feature.
  */
-@ApiStatus.Experimental
 public class LSPReferencesFeature extends AbstractLSPDocumentFeature {
 
     private ReferencesCapabilityRegistry referencesCapabilityRegistry;

@@ -11,13 +11,11 @@
 package com.redhat.devtools.lsp4ij.client.features;
 
 import com.intellij.psi.PsiFile;
-import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 
 /**
  * Abstract class for any LSP document feature.
  */
-@ApiStatus.Experimental
 public abstract class AbstractLSPDocumentFeature extends AbstractLSPFeature {
 
     /**

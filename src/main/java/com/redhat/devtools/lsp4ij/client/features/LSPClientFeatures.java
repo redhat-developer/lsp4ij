@@ -49,7 +49,6 @@ import java.util.concurrent.atomic.AtomicReference;
 /**
  * LSP  client features.
  */
-@ApiStatus.Experimental
 public class LSPClientFeatures implements Disposable, FileUriSupport {
 
     private LanguageServerWrapper serverWrapper;
