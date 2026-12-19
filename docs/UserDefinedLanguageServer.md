@@ -512,6 +512,54 @@ the project once the change is committed.
 When the project isn't trusted, the list says how many language servers of the project wait for its trust, with a link
 which trusts it.
 
+Once the project is trusted, LSP4IJ asks nothing more: the language servers which a pull brings, or the new command of
+one, start as the folder has them, as a trusted project runs the build scripts which a pull brings with Gradle or Maven.
+Review the changes of `.lsp4ij` in a pull as you review those of the build.
+
+What the project shares is what the folders of `.lsp4ij/lsp` have: the name, the URL of its page, the command, with one
+for each OS where the template has them, the working directory, the transport, the mappings, the configuration, its JSON
+Schema, the initialization options, the experimental client capabilities, the client configuration, the workspace folder
+settings, the installer, the template which the language server was created from, and its base: the values of the
+template when the language server took them, in the `base/` folder of its folder, against which a [template
+update](./UserGuide.md#template-updates) merges. The command and the working directory have the paths of your home and
+of the project as `$USER_HOME$` and `$PROJECT_DIR$`, which each machine reads as its own. The values of the inputs, a
+command which an installer set and which the folder couldn't take, the environment variables, and the debug and trace
+preferences stay on each machine.
+
+A pull which adds, changes or removes a folder of `.lsp4ij/lsp` loads once the IDE sees the change: a new language
+server starts for the open files which it serves, a removed one stops, and a changed one takes its new values in place,
+as when you apply them in its settings. It starts again in the same cases, as for a new command, and gets a new
+configuration through `workspace/didChangeConfiguration`.
+
+### Template updates of the language servers of the project
+
+A language server of the project created from a template is offered the [updates of its
+template](./UserGuide.md#template-updates) in its project, after each load of `.lsp4ij`: as the project opens, and once
+a pull changed the folder, rather than once per start of the IDE. Its notification says where the project shares it, as
+the update changes the files there, which everybody who uses the project gets once you commit them:
+
+* `Apply` and `Show changes` write the values and the new base, in `base/`, in one change of the folder, which the undo
+  and the local history keep.
+* `Ignore this version` writes the version into the `ignoredTemplateVersion` of its `template.json`: the whole team
+  ignores it once you commit it.
+
+Commit the change, and your teammates aren't told of the update after their pull: their language server has the base
+of the template then. Its notification of a load before the pull expires, and its `Apply` and `Show changes` save
+nothing if the user clicks them before it does. A teammate who runs an earlier LSP4IJ, whose template is older than the
+base, isn't told either: an update never takes a language server back to an older template. A version of a later
+template which a teammate ignored stays ignored after your update. The next loads don't tell again of a language server
+while its notification is there.
+
+`Apply` and `Show changes` take the files of the folder as they begin. If a file of the folder has unsaved changes, or
+the folder changed since, as by a pull which loaded while a merge window showed, or one which the IDE hasn't loaded
+yet, nothing is written: a notification says why, and the notification of the update stays, to try again once you saved
+the file, or once the pull loaded. If a write fails part of the way and can't put back a file which it changed, the
+notification says that the update was only partly written: check the folder, or revert it, before you try again.
+
+A mapping which this IDE can't resolve, as one of a language which a teammate's plugin has, stays in the folder for the
+teammates who have it, and an update doesn't change it here: a change of the template to the mappings compares and
+merges the ones which this IDE resolves.
+
 ## Using template
 Template can be used to quickly create user defined language server pre-filled 
 with server name, command, mappings and potential configurations.
