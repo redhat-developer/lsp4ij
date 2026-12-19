@@ -80,6 +80,9 @@ import com.redhat.devtools.lsp4ij.mock.MockLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.project.ProjectServersLoader.LoadState;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinitionListener;
+import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
+import com.redhat.devtools.lsp4ij.settings.LanguageServerSettings;
+import com.redhat.devtools.lsp4ij.settings.ProjectLanguageServerSettings;
 import kotlin.Unit;
 import kotlin.coroutines.Continuation;
 import kotlin.coroutines.CoroutineContext;
@@ -134,6 +137,7 @@ import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.loadTh
 import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.recordLogs;
 import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.recordStatuses;
 import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.refreshItsFolder;
+import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.waitForTheLoadOfItsFolder;
 
 /**
  * The language servers and the debug adapters which a project shares in {@code .lsp4ij/} load once the project opens,
@@ -166,6 +170,11 @@ public class ProjectServersLoaderTest extends LSPCodeInsightFixtureTestCase {
     protected void setUp() throws Exception {
         super.setUp();
         userHome = System.getProperty("user.home");
+        // The load of .lsp4ij of the project of the fixture, which the post-startup activity of LSP4IJ starts in the
+        // background, before the trust of the tests: on a busy machine, the activity may run once a test has begun,
+        // when the project, whose trust isn't stored, is no longer trusted, and log that its .lsp4ij isn't watched
+        // among the logs which the test records
+        waitForTheLoadOfItsFolder(myFixture.getProject());
         trustHeadlessDisabled = System.getProperty(TRUST_HEADLESS_DISABLED);
         System.setProperty(TRUST_HEADLESS_DISABLED, "false");
         projectsLifetime = Disposer.newDisposable();
@@ -370,6 +379,69 @@ public class ProjectServersLoaderTest extends LSPCodeInsightFixtureTestCase {
         assertEquals("the project must be watched once it is trusted", LoadState.LOADED, loadTheChanges(project));
         assertSame(server, serverOf(project, serverId));
         assertEquals("Renamed server", server.getDisplayName());
+    }
+
+    public void testTheSettingsOfTheProjectRememberNoLanguageServerOfTheIdeWhoseIdALanguageServerOfTheProjectHas()
+            throws IOException {
+        Path dir = newProjectDir();
+        String sharedId = UUID.randomUUID().toString();
+        String ideOnlyId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "server", sharedId, "Shared server", "server");
+        // Of the IDE: one of the id of the language server of the project, as the one which was copied to it, and
+        // another
+        addIdeServer(sharedId, "Copied server");
+        addIdeServer(ideOnlyId, "IDE server");
+        // Without its post-startup activities, which load its language servers
+        Project project = open(dir, false, false);
+        var settings = new ProjectLanguageServerSettings(project);
+        var state = settings.getState();
+        // By the id alone, as the shared file stores them
+        state.myState.put(sharedId, new LanguageServerSettings.LanguageServerDefinitionSettings());
+        state.myState.put(ideOnlyId, new LanguageServerSettings.LanguageServerDefinitionSettings());
+
+        settings.loadState(state);
+
+        assertNull("not before the language servers of the project are loaded",
+                settings.getState().myState.get(sharedId).getServerName());
+        assertNull(settings.getState().myState.get(ideOnlyId).getServerName());
+        load(project);
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        PlatformTestUtil.waitWithEventsDispatching("the settings must remember the language server of the IDE alone",
+                () -> settings.getState().myState.get(ideOnlyId).getServerName() != null, 30);
+        assertNotNull(serverOf(project, sharedId));
+        assertNull("the settings of the language server of the project don't get the name of that of the IDE",
+                settings.getState().myState.get(sharedId).getServerName());
+        assertEquals("those of a language server of the IDE alone do, once the project has loaded", "IDE server",
+                settings.getState().myState.get(ideOnlyId).getServerName());
+    }
+
+    public void testTheSettingsOfAnUntrustedProjectRememberNoLanguageServerOfTheIde() throws IOException {
+        Path dir = newProjectDir();
+        String sharedId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "server", sharedId, "Shared server", "server");
+        addIdeServer(sharedId, "Copied server");
+        TrustedProjects.setProjectTrusted(dir, false);
+        Project project = openAndListen(dir);
+        assertEquals(LoadState.NOT_TRUSTED, waitLoaded(project));
+        var settings = new ProjectLanguageServerSettings(project);
+        var state = settings.getState();
+        state.myState.put(sharedId, new LanguageServerSettings.LanguageServerDefinitionSettings());
+
+        settings.loadState(state);
+        ProjectServerTestSupport.dispatchTheEventsQueuedSoFar();
+
+        assertNull("the language server which the project shares may have the id, which isn't loaded",
+                settings.getState().myState.get(sharedId).getServerName());
+
+        // Trusted later, from the notification, which loads the language server of the project
+        TrustedProjects.setProjectTrusted(dir, true);
+        var loader = ProjectServersLoader.getInstance(project);
+        loader.trust();
+        PlatformTestUtil.waitWithEventsDispatching("the language servers of the project must load once it is trusted",
+                () -> serverOf(project, sharedId) != null, 30);
+        ProjectServerTestSupport.dispatchTheEventsQueuedSoFar();
+        assertNull("nor once it loaded",
+                settings.getState().myState.get(sharedId).getServerName());
     }
 
     public void testAProjectNoLongerTrustedLoadsNoChangeOfItsFolder() throws IOException {
@@ -3197,6 +3269,18 @@ public class ProjectServersLoaderTest extends LSPCodeInsightFixtureTestCase {
         PlatformTestUtil.waitWithEventsDispatching(
                 () -> "the processes of the language servers must end once their project is closed: " + alive.get(),
                 () -> alive.get().isEmpty(), SERVER_START_TIMEOUT_SECONDS);
+    }
+
+    /**
+     * Adds a user-defined language server of the IDE of the given id and name until the end of the test.
+     */
+    private void addIdeServer(@NotNull String serverId, @NotNull String name) {
+        var definition = new UserDefinedLanguageServerDefinition(serverId, null, name, null, null, "ide-server", null,
+                Map.of(), false, null, false, null, null, null, null, null, null);
+        var registry = LanguageServersRegistry.getInstance();
+        Project fixtureProject = myFixture.getProject();
+        registry.addServerDefinition(fixtureProject, definition, List.of());
+        Disposer.register(getTestRootDisposable(), () -> registry.removeServerDefinition(fixtureProject, definition));
     }
 
     /**

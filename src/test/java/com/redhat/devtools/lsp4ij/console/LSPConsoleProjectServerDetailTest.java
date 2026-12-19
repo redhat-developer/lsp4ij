@@ -15,6 +15,7 @@ package com.redhat.devtools.lsp4ij.console;
 
 import com.google.gson.JsonParser;
 import com.intellij.openapi.actionSystem.impl.SimpleDataContext;
+import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.WriteAction;
 import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.ui.TestDialogManager;
@@ -24,10 +25,13 @@ import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.TestActionEvent;
 import com.redhat.devtools.lsp4ij.console.actions.ApplyLanguageServerSettingsAction;
+import com.redhat.devtools.lsp4ij.launching.ui.UICommandLineUpdater;
+import com.redhat.devtools.lsp4ij.project.FolderRevision;
 import com.redhat.devtools.lsp4ij.project.LanguageServerFolderReader;
 import com.redhat.devtools.lsp4ij.project.ProjectLanguageServers;
 import com.redhat.devtools.lsp4ij.project.ProjectLanguageServers.WriteResult;
 import com.redhat.devtools.lsp4ij.project.ProjectLanguageServersTestCase;
+import com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport;
 import com.redhat.devtools.lsp4ij.settings.GlobalLanguageServerSettings;
 import com.redhat.devtools.lsp4ij.settings.LanguageServerSettingsListener;
 import com.redhat.devtools.lsp4ij.settings.LanguageServerView;
@@ -37,6 +41,7 @@ import java.nio.file.Files;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate.SETTINGS_FILE_NAME;
 
@@ -141,6 +146,77 @@ public class LSPConsoleProjectServerDetailTest extends ProjectLanguageServersTes
         } finally {
             Disposer.dispose(panel);
             TestDialogManager.setTestDialog(previousDialog);
+        }
+    }
+
+    public void testAnInstallerOfTheLanguageServerKeepsTheEditsOfTheDetail() throws Exception {
+        var projectServer = registerProjectServer(newProjectServer(getProject(),
+                model(UUID.randomUUID().toString(), PATTERN).toBuilder().configuration("{\"shared\": 1}").build(),
+                folder(getProject(), "project-server"), newMockServer()));
+        assertEquals(WriteResult.WRITTEN, ProjectLanguageServers.getInstance(getProject())
+                .write(projectServer, projectServer.getModel()));
+        var panel = new LSPConsoleToolWindowPanel(getProject());
+        try {
+            var explorer = panel.getExplorer();
+            PlatformTestUtil.waitWithEventsDispatching("The LSP Consoles must show the project server",
+                    () -> explorer.findNodeForServer(projectServer) != null, IN_MEMORY_TIMEOUT_SECONDS);
+            var detail = panel.getDetailView(explorer.findNodeForServer(projectServer));
+            assertNotNull(detail);
+            assertEquals("{\"shared\": 1}", detail.getConfigurationContent());
+            detail.setConfigurationContent("{\"edited\": true}");
+
+            // As an installer which runs from the Installer tab of the detail, which writes its command to the folder
+            new UICommandLineUpdater(projectServer, getProject()).setCommandLine("installed-server");
+            ProjectServerTestSupport.assertRevisionOnDisk(projectServer.getRevision(), projectServer.getFolder(),
+                    FolderRevision.Format.LANGUAGE_SERVER);
+            // Once the detail has handled the events of the installer, which it does later on the event dispatch
+            // thread, after a write action which may hold them
+            var handled = new AtomicBoolean();
+            ApplicationManager.getApplication().invokeLater(() -> handled.set(true));
+            PlatformTestUtil.waitWithEventsDispatching("the detail must handle the events of the installer",
+                    handled::get, IN_MEMORY_TIMEOUT_SECONDS);
+
+            assertEquals("the detail takes the command of the installer", "installed-server", detail.getCommandLine());
+            assertEquals("and keeps its edit, rather than being reset", "{\"edited\": true}",
+                    detail.getConfigurationContent());
+            assertTrue(detail.isModified());
+        } finally {
+            Disposer.dispose(panel);
+        }
+    }
+
+    public void testARenameFromTheSettingsStaysOverAnApplyOfTheDetail() throws Exception {
+        var projectServer = registerProjectServer(UUID.randomUUID().toString());
+        var servers = ProjectLanguageServers.getInstance(getProject());
+        assertEquals(WriteResult.WRITTEN, servers.write(projectServer, projectServer.getModel()));
+        var panel = new LSPConsoleToolWindowPanel(getProject());
+        try {
+            var explorer = panel.getExplorer();
+            PlatformTestUtil.waitWithEventsDispatching("The LSP Consoles must show the project server",
+                    () -> explorer.findNodeForServer(projectServer) != null, IN_MEMORY_TIMEOUT_SECONDS);
+            var detail = panel.getDetailView(explorer.findNodeForServer(projectServer));
+            assertNotNull(detail);
+
+            // As an Apply of the Settings, which renamed the language server
+            assertEquals(WriteResult.WRITTEN, servers.write(projectServer,
+                    projectServer.getModel().toBuilder().name("Renamed server").build()));
+            ProjectServerTestSupport.dispatchTheEventsQueuedSoFar();
+            assertEquals("Renamed server", projectServer.getDisplayName());
+            assertFalse("the detail, which has no name field, has no edit", detail.isModified());
+            detail.setCommandLine("project-server --edited");
+            apply(detail);
+            ProjectServerTestSupport.dispatchTheEventsQueuedSoFar();
+
+            ProjectServerTestSupport.assertRevisionOnDisk(projectServer.getRevision(), projectServer.getFolder(),
+                    FolderRevision.Format.LANGUAGE_SERVER);
+            VirtualFile folder = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(projectServer.getFolder());
+            assertNotNull(folder);
+            var written = new LanguageServerFolderReader().read(folder);
+            assertEquals("the Apply of the detail keeps the name which the Settings gave", "Renamed server",
+                    written.name());
+            assertEquals("project-server --edited", written.command());
+        } finally {
+            Disposer.dispose(panel);
         }
     }
 

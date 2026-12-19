@@ -13,6 +13,7 @@
  *******************************************************************************/
 package com.redhat.devtools.lsp4ij.project;
 
+import com.intellij.ide.trustedProjects.TrustedProjects;
 import com.intellij.notification.Notification;
 import com.intellij.notification.NotificationType;
 import com.intellij.notification.Notifications;
@@ -525,6 +526,19 @@ public final class ProjectLanguageServers implements Disposable {
      */
     public boolean register(@NotNull ProjectUserDefinedLanguageServerDefinition definition,
                             @NotNull FolderRevision revision) {
+        return register(definition, revision, Map.of());
+    }
+
+    /**
+     * Registers the given language server of this project, as {@link #register(ProjectUserDefinedLanguageServerDefinition,
+     * FolderRevision)} does, with the given values of its inputs on this machine, which it has before the listeners are
+     * told of it, as one which starts for an open file starts with them.
+     *
+     * @param inputValues the values of its inputs, or none to take those which were kept for its id and its folder.
+     */
+    private boolean register(@NotNull ProjectUserDefinedLanguageServerDefinition definition,
+                             @NotNull FolderRevision revision,
+                             @NotNull Map<String, String> inputValues) {
         ThreadingAssertions.assertEventDispatchThread();
         if (definition.getProject() != project) {
             throw new IllegalArgumentException("The language server '" + definition.getId() + "' is one of the project '"
@@ -555,7 +569,14 @@ public final class ProjectLanguageServers implements Disposable {
             snapshot = snapshot.with(definition, associations);
             // Those of the language server of its id and folder which went with its folder, as by a checkout of
             // another branch, which come back with it, and none otherwise
-            definition.setInputValues(store.giveBackLocalValues(definition));
+            var keptInputValues = store.giveBackLocalValues(definition);
+            if (inputValues.isEmpty()) {
+                definition.setInputValues(keptInputValues);
+            } else {
+                // Those which it was created with, as a copy of a language server of the IDE has those of the IDE
+                store.localValuesOf(definition).setInputValues(serverId, inputValues);
+                definition.setInputValues(inputValues);
+            }
         }
         // Not once it is unregistered, as by a listener of an event told before, whose removal told the listeners
         // already: they would show a language server which isn't registered
@@ -584,7 +605,9 @@ public final class ProjectLanguageServers implements Disposable {
             // Also once the update is cancelled: the language server is registered
             tellListeners.run();
         }
-        return true;
+        // Not once a listener unregistered it, as the caller would take it for registered, as Move to Project, which
+        // then removes the language server of the IDE
+        return isRegistered(definition);
     }
 
     /**
@@ -703,6 +726,191 @@ public final class ProjectLanguageServers implements Disposable {
         languagesOutdated = true;
         LanguageServersRegistry.getInstance().projectServersChanged();
         languagesOutdated = false;
+    }
+
+    /**
+     * What the creation of a language server of the project did.
+     *
+     * @param definition the language server, which is registered, or null if it isn't.
+     * @param failure    why it isn't: its folder couldn't be written, or the project has a language server of its id
+     *                   since, or a plugin has one, which refuses it, or the project closed; null if it is registered.
+     * @param folder     the folder which it got, or would have got.
+     */
+    public record CreateResult(@Nullable ProjectUserDefinedLanguageServerDefinition definition,
+                               @Nullable FolderWriteFailure failure,
+                               @NotNull Path folder) {
+    }
+
+    /**
+     * Creates a language server of this project, which the project shares in {@code .lsp4ij/lsp}, as the New Language
+     * Server dialog does for one which the user stores in the project (G19 of #2588), and Copy to Project for one of
+     * the IDE (G21): its folder is written, under a name of its own which the name of the language server gives, in
+     * one command, which the local history keeps, and the language server is registered with the revision which was
+     * written, without waiting for the watcher of {@code .lsp4ij}, which doesn't load the write of LSP4IJ again, and
+     * with the given values of its inputs on this machine, which the folder doesn't share, before the listeners hear of
+     * it. An id which the project has since, as by a pull while a dialog asked the user, or which a language server of
+     * a plugin has, is told as a failure, before anything is written; a language server which isn't registered after
+     * all has its folder deleted again, so that the next try doesn't get another one. On the event dispatch thread, of
+     * a trusted project which can share language servers.
+     *
+     * @param model       the language server.
+     * @param inputValues the values of its inputs on this machine.
+     * @return the language server, or why it wasn't created.
+     */
+    public @NotNull CreateResult create(@NotNull ProjectLanguageServerModel model,
+                                        @NotNull Map<String, String> inputValues) {
+        ThreadingAssertions.assertEventDispatchThread();
+        Path projectFolder = ProjectServersLoader.getFolder(project);
+        if (projectFolder == null) {
+            // The dialogs and the actions which create one offer none then
+            throw new IllegalStateException("The project '" + project.getName() + "' can't store language servers");
+        }
+        Path folders = projectFolder.resolve(ProjectServersLoader.LANGUAGE_SERVERS_FOLDER);
+        if (isDisposed()) {
+            return new CreateResult(null, closed().failure(), folders);
+        }
+        if (!TrustedProjects.isProjectTrusted(project)) {
+            throw new IllegalStateException("The project '" + project.getName() + "' can't store language servers");
+        }
+        var taken = whyTaken(model.id());
+        if (taken != null) {
+            return new CreateResult(null, taken, folders);
+        }
+        Path folderPath = folders;
+        FolderRevision written;
+        try {
+            folderPath = ProjectServerFolders.newFolder(folders, model.name());
+            String name = ProjectUserDefinedLanguageServerDefinition.nameOf(model, folderPath);
+            // Against a missing folder: a folder of that name which another process created meanwhile fails the
+            // write as changed, rather than being written over
+            written = writeFolder(folderPath, model, name, LanguageServerFolderWriter.forProject(project), false,
+                    () -> !isDisposed(), FolderRevision.MISSING);
+        } catch (IOException | RuntimeException e) {
+            FolderWriteFailure.rethrowIfCancellation(e);
+            return new CreateResult(null, ProjectServerFolders.failureOf(e, LOGGER,
+                    "the language server '" + model.id() + "'", folderPath), folderPath);
+        }
+        if (written == null) {
+            // The project closed before the command of the write ran
+            return new CreateResult(null, closed().failure(), folderPath);
+        }
+        var definition = new ProjectUserDefinedLanguageServerDefinition(project, model, folderPath);
+        FolderWriteFailure notRegistered;
+        try {
+            if (register(definition, written, inputValues)) {
+                return new CreateResult(definition, null, folderPath);
+            }
+            notRegistered = isDisposed() ? closed().failure() : Objects.requireNonNullElseGet(whyTaken(model.id()),
+                    () -> new FolderWriteFailure(FolderWriteFailure.Kind.OTHER,
+                            LanguageServerBundle.message("language.server.project.create.not.registered"), List.of()));
+        } catch (RuntimeException e) {
+            if (isRegistered(definition)) {
+                // Registered, as a listener cancelled what it does: the language server stays, with its folder
+                throw e;
+            }
+            deleteCreated(definition);
+            FolderWriteFailure.rethrowIfCancellation(e);
+            LOGGER.error("Couldn't register the language server '{}' of the folder '{}'", model.id(), folderPath, e);
+            return new CreateResult(null, new FolderWriteFailure(FolderWriteFailure.Kind.OTHER,
+                    FolderWriteFailure.describe(e), List.of()), folderPath);
+        }
+        deleteCreated(definition);
+        return new CreateResult(null, notRegistered, folderPath);
+    }
+
+    /**
+     * Returns why a language server of the given id can't be created in this project: it has one of that id, or a
+     * language server of a plugin has it, which refuses it; null if it can be.
+     */
+    private @Nullable FolderWriteFailure whyTaken(@NotNull String serverId) {
+        var existing = getServerDefinition(serverId);
+        var pluginServer = LanguageServersRegistry.getInstance().getServerDefinition(serverId);
+        if (existing == null && (pluginServer == null || pluginServer instanceof UserDefinedLanguageServerDefinition)) {
+            return null;
+        }
+        return new FolderWriteFailure(FolderWriteFailure.Kind.OTHER, existing != null
+                ? LanguageServerBundle.message("language.server.project.create.taken", existing.getDisplayName())
+                : LanguageServerBundle.message("language.server.project.create.plugin", pluginServer.getDisplayName()),
+                List.of());
+    }
+
+    /**
+     * Deletes the folder of the given language server, which {@link #create} wrote, but which isn't registered: the
+     * next try gets the folder of its name again, rather than another one. One which can't be deleted is logged.
+     */
+    private void deleteCreated(@NotNull ProjectUserDefinedLanguageServerDefinition definition) {
+        try {
+            ProjectServerFolders.delete(project, definition.getFolder(),
+                    LanguageServerBundle.message("language.server.project.remove.command",
+                            definition.getDisplayName()), store);
+        } catch (IOException | RuntimeException e) {
+            FolderWriteFailure.rethrowIfCancellation(e);
+            LOGGER.warn("Couldn't delete the folder '{}' of the language server '{}', which isn't registered",
+                    definition.getFolder(), definition.getId(), e);
+        }
+    }
+
+    /**
+     * Removes the given language server from this project, as the user does in the settings (G21 of #2588): its
+     * folder is deleted, in one command, which the local history keeps, and the language server is unregistered then,
+     * as {@link #unregister(ProjectUserDefinedLanguageServerDefinition)} does. If the folder can't be deleted, as a
+     * file which the VCS locks can't be checked out, or has unsaved changes, the language server stays, and the result
+     * tells why.
+     *
+     * @param definition the language server.
+     * @return why its folder couldn't be deleted, or null if it was, and the language server is unregistered.
+     */
+    public @Nullable FolderWriteFailure remove(@NotNull ProjectUserDefinedLanguageServerDefinition definition) {
+        return remove(definition, null);
+    }
+
+    /**
+     * Removes the given language server from this project, as {@link #remove(ProjectUserDefinedLanguageServerDefinition)}
+     * does, only if its folder still has the given revision, as Move to IDE, which gives the IDE the values of the
+     * model which was made from it: a folder which changed since, as by a pull, which loads once the modal Settings
+     * dialog closes, isn't deleted, and the result tells that it changed, rather than delete a change which the IDE
+     * wouldn't get. The listeners hear of the removal once the folder is deleted, and one which cancels what it does
+     * cancels the caller then, with the language server unregistered. A folder which is gone already, against a
+     * revision, as a pull deleted it while the modal Settings dialog held its load, has nothing left to delete: the
+     * language server is unregistered, unless another folder has its id now, as the pull renamed its folder, which
+     * fails as {@link FolderWriteFailure.Kind#RENAMED} ({@link ProjectServerFolders#failureOfRemoval}). A language
+     * server which is no longer the one of its id of this project, at the start or in the command of the deletion, as
+     * one which a listener replaced with another one of the same folder, deletes nothing, as its folder changed.
+     *
+     * @param definition the language server.
+     * @param revision   the revision which its folder must have, or null to delete the folder as it is.
+     * @return why its folder couldn't be deleted, or null if it was, and the language server is unregistered.
+     */
+    @ApiStatus.Internal
+    public @Nullable FolderWriteFailure remove(@NotNull ProjectUserDefinedLanguageServerDefinition definition,
+                                               @Nullable FolderRevision revision) {
+        ThreadingAssertions.assertEventDispatchThread();
+        if (isDisposed()) {
+            return closed().failure();
+        }
+        String server = "the language server '" + definition.getId() + "'";
+        try {
+            if (!isRegistered(definition)) {
+                // Its folder is another one's, or none's
+                throw FolderWriteException.of(FolderWriteFailure.Kind.CHANGED,
+                        "The language server '" + definition.getId() + "' isn't registered");
+            }
+            ProjectServerFolders.delete(project, definition.getFolder(), revision,
+                    FolderRevision.Format.LANGUAGE_SERVER, () -> isRegistered(definition),
+                    LanguageServerBundle.message("language.server.project.remove.command",
+                            definition.getDisplayName()), store);
+        } catch (IOException | RuntimeException e) {
+            FolderWriteFailure.rethrowIfCancellation(e);
+            var failure = ProjectServerFolders.failureOfRemoval(project, e, LOGGER, server, definition.getFolder(),
+                    definition.getId(), FolderRevision.Format.LANGUAGE_SERVER);
+            if (failure != null) {
+                return failure;
+            }
+        }
+        if (isRegistered(definition)) {
+            unregister(definition);
+        }
+        return null;
     }
 
     /**
@@ -874,7 +1082,10 @@ public final class ProjectLanguageServers implements Disposable {
         // now, which an installer may have set since, on this machine only, and the folder keeps its own. Otherwise it
         // changes them, which restarts the language server
         var newModel = model.toBuilder()
-                .name(request.name())
+                // A name which the page shows as the language server has it, which is the name of its folder if its
+                // template.json has none, stays out of the folder then
+                .name(Objects.equals(request.name(), ProjectUserDefinedLanguageServerDefinition.nameOf(model,
+                        definition.getFolder())) ? model.name() : request.name())
                 .url(request.url())
                 .command(keepsCommandLine ? model.command() : request.commandLine())
                 .workingDir(request.workingDir())

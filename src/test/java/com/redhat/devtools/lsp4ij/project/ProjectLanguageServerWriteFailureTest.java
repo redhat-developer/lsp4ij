@@ -510,6 +510,60 @@ public class ProjectLanguageServerWriteFailureTest extends ProjectLanguageServer
         assertEquals("user-server", new LanguageServerFolderReader().read(folderOf(projectServer)).command());
     }
 
+    public void testAFailedApplyOfACommandWhichAnInstallerSetTooKeepsItOverAnInstallerDuringTheWrite()
+            throws Exception {
+        var servers = ProjectLanguageServers.getInstance(getProject());
+        var projectServer = registerProjectServer(newProjectServer(getProject(),
+                model(UUID.randomUUID().toString(), PATTERN).toBuilder().configuration("{\"shared\": 1}").build(),
+                folder(getProject(), "project-server"), newMockServer()));
+        assertWritten(projectServer, servers.write(projectServer, projectServer.getModel()));
+        VirtualFile folder = folderOf(projectServer);
+        var name = new AtomicReference<>("Project server");
+        var view = new LanguageServerView(projectServer, name::get, false, getProject());
+        views.add(view);
+        view.reset();
+        // The user types a command, which an installer stores too, exactly, and edits both files of the folder
+        view.setCommandLine("user-server");
+        name.set("Renamed");
+        view.setConfigurationContent("{\"edited\": true}");
+        var installer = new UICommandLineUpdater(projectServer, getProject());
+        installer.setCommandLine("user-server");
+        dispatchTheEventsQueuedSoFar();
+        // And another installer during the write of the page, which a change of the folder by a listener of its
+        // first change then fails
+        var changed = new AtomicBoolean();
+        ApplicationManager.getApplication().getMessageBus().connect(getTestRootDisposable())
+                .subscribe(VirtualFileManager.VFS_CHANGES, new BulkFileListener() {
+                    @Override
+                    public void after(@NotNull List<? extends VFileEvent> events) {
+                        for (var event : events) {
+                            if (event instanceof VFileContentChangeEvent && folder.equals(event.getFile().getParent())
+                                    && changed.compareAndSet(false, true)) {
+                                installer.setCommandLine("installed-server");
+                                String other = TEMPLATE_FILE_NAME.equals(event.getFile().getName())
+                                        ? SETTINGS_FILE_NAME
+                                        : TEMPLATE_FILE_NAME;
+                                try {
+                                    folder.findChild(other).setBinaryContent(
+                                            "{\"teammate\": true}".getBytes(StandardCharsets.UTF_8));
+                                } catch (IOException e) {
+                                    throw new UncheckedIOException(e);
+                                }
+                            }
+                        }
+                    }
+                });
+        recordFailureNotifications(getProject(), getTestRootDisposable());
+
+        messageOfFailed(view::apply);
+
+        assertTrue("a listener must have changed the folder", changed.get());
+        assertEquals("installed-server", projectServer.getCommandLine());
+        assertEquals("the page keeps the command which the user typed, rather than take it for one of the installers",
+                "user-server", view.getCommandLine());
+        assertTrue(view.isModified());
+    }
+
     public void testAnApplyAfterInstallersWroteBeforeAndAfterAResetOfThePageWritesThePage() throws Exception {
         var servers = ProjectLanguageServers.getInstance(getProject());
         var projectServer = registerProjectServer(UUID.randomUUID().toString());

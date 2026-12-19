@@ -40,8 +40,12 @@ import com.intellij.openapi.util.DummyIcon;
 import com.intellij.openapi.util.IconLoader;
 import com.intellij.openapi.util.JDOMUtil;
 import com.intellij.openapi.util.Ref;
+import com.intellij.openapi.util.io.FileUtil;
 import com.intellij.openapi.util.registry.Registry;
 import com.intellij.openapi.util.text.TextWithMnemonic;
+import com.intellij.openapi.vfs.LocalFileSystem;
+import com.intellij.openapi.vfs.VfsUtil;
+import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess;
 import com.intellij.openapi.wm.IdeGlassPane;
 import com.intellij.testFramework.PlatformTestUtil;
@@ -60,6 +64,8 @@ import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.JBInsets;
 import com.intellij.util.ui.JBUI;
 import com.intellij.util.ui.UIUtil;
+import com.intellij.util.ui.tree.TreeUtil;
+import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.ServerMessageHandler;
 import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager;
@@ -76,13 +82,19 @@ import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateBase;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateManager;
 import com.redhat.devtools.lsp4ij.launching.ui.NewLanguageServerDialog;
+import com.redhat.devtools.lsp4ij.project.ProjectLanguageServerModel;
+import com.redhat.devtools.lsp4ij.project.ProjectLanguageServers;
+import com.redhat.devtools.lsp4ij.project.ProjectServersLoader;
+import com.redhat.devtools.lsp4ij.project.ProjectUserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.ServerMapping;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.settings.LanguageServerListConfigurable;
+import com.redhat.devtools.lsp4ij.settings.ServerGroupConfigurable;
 import com.redhat.devtools.lsp4ij.settings.ServerTrace;
 import com.redhat.devtools.lsp4ij.settings.ui.CommandLineWidget;
 import com.redhat.devtools.lsp4ij.settings.ui.JsonTextField;
 import com.redhat.devtools.lsp4ij.settings.ui.ServerMappingsPanel;
+import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import kotlin.coroutines.EmptyCoroutineContext;
 import kotlinx.coroutines.BuildersKt;
 import kotlinx.coroutines.CoroutineScope;
@@ -99,16 +111,19 @@ import javax.swing.JEditorPane;
 import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JPanel;
+import javax.swing.JRadioButton;
 import javax.swing.JRootPane;
 import javax.swing.JScrollBar;
 import javax.swing.JScrollPane;
 import javax.swing.JTextField;
+import javax.swing.JTree;
 import javax.swing.LookAndFeel;
 import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
 import javax.swing.UnsupportedLookAndFeelException;
 import javax.swing.plaf.FontUIResource;
 import javax.swing.text.html.StyleSheet;
+import javax.swing.tree.TreeNode;
 import java.awt.BasicStroke;
 import java.awt.BorderLayout;
 import java.awt.Color;
@@ -168,10 +183,13 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
     private static final int SETTINGS_WIDTH = 760;
     // The size of a settings page with its list of servers, the part of the Settings dialog at the right of its tree
     private static final int SETTINGS_LIST_WIDTH = 960;
+    // Wider for the groups of a project which shares servers, whose list shows that a server of the IDE is replaced
+    // in the project, next to the page, which can't be narrower than its tabs (#2588)
+    private static final int PROJECT_SETTINGS_LIST_WIDTH = 1080;
     private static final int SETTINGS_LIST_HEIGHT = 580;
-    // The size of the form of the New Language Server dialog, as the dialog shows it when it opens
+    // The size of the form of the New Language Server dialog, as the dialog shows it when it opens, with its Store in row
     private static final int NEW_LANGUAGE_SERVER_WIDTH = 740;
-    private static final int NEW_LANGUAGE_SERVER_HEIGHT = 540;
+    private static final int NEW_LANGUAGE_SERVER_HEIGHT = 570;
     // The size of the diff viewer of Show differences, as high as the values of a debug adapter
     private static final int DIFFERENCES_WIDTH = 1000;
     private static final int DIFFERENCES_HEIGHT = 400;
@@ -404,6 +422,17 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
                 "ada_language_server"));
         shots.add(newLanguageServer("../../images/user-defined-ls/wgsl-analyzer/new_language_server_dialog.png",
                 "wgsl-analyzer"));
+        // A language server which the project shares in .lsp4ij/lsp, in the group of the project, over the one of the IDE
+        // of its id, which it replaces in this project, and the choice of the New Language Server dialog which stores
+        // one there (#2588)
+        shots.add(languageServers("../../images/user-defined-ls/LanguageServersOfTheProject.png", "gopls", "Server",
+                "gopls", "rust-analyzer")
+                .inProject()
+                .callout(ui -> ui.union(ui.label("Stored in"), ui.button(".lsp4ij/lsp/Go Language Server"))));
+        shots.add(newLanguageServer("../../images/user-defined-ls/StoreInProject.png", "gopls")
+                .inProject()
+                .cropBelow(ui -> ui.label("Name:"))
+                .callout(ui -> ui.union(ui.button("This IDE"), ui.textStartingWith("In .lsp4ij/lsp/"))));
         // The notification of a window/showMessage, with the action of the link of its message under it (#2655)
         shots.add(notification("../../images/lsp-support/window_showMessage.png"));
         return shots;
@@ -532,6 +561,9 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
         // The height of the settings page, for a tab whose content fills it, and otherwise none
         private int height = -1;
         private boolean shared;
+        // The server of a settings list is one of the project, which it shares in .lsp4ij, and the New dialog stores
+        // the server in the project (#2588)
+        private boolean inProject;
         private @Nullable String pluginId;
         private @Nullable String pluginName;
         private @NotNull Consumer<DAPRunConfiguration> setup = c -> {};
@@ -560,6 +592,11 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
 
         Shot shared() {
             this.shared = true;
+            return this;
+        }
+
+        Shot inProject() {
+            this.inProject = true;
             return this;
         }
 
@@ -834,7 +871,8 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
             debugAdapters.setDisplayNodeId(selected);
             configurable = debugAdapters;
         } else {
-            String selected = createLanguageServer(template).getDisplayName();
+            String selected = (shot.inProject ? createProjectLanguageServer(template) : createLanguageServer(template))
+                    .getDisplayName();
             shot.others.forEach(this::createLanguageServer);
             var languageServers = new LanguageServerListConfigurable(getProject());
             languageServers.setDisplayNodeName(selected);
@@ -845,11 +883,25 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
         configurable.reset();
         // The list selects the server once the events which its reset queued run
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
-        JPanel root = show(component, SETTINGS_LIST_WIDTH, SETTINGS_LIST_HEIGHT);
+        if (shot.inProject) {
+            // Also where no screenshot is written, as on CI: the list groups the servers, and tells that the server of
+            // the project replaces the one of the IDE of its id
+            JTree tree = Objects.requireNonNull(UIUtil.findComponentOfType(component, JTree.class));
+            var nodes = TreeUtil.treeNodeTraverser((TreeNode) tree.getModel().getRoot())
+                    .filter(MasterDetailsComponent.MyNode.class).toList();
+            assertTrue("the list groups the servers of the project",
+                    nodes.stream().anyMatch(node -> ServerGroupConfigurable.isGroup(node,
+                            ServerGroupConfigurable.Group.PROJECT)));
+            assertTrue("the list tells that the server of the IDE is replaced", nodes.stream().anyMatch(node ->
+                    LanguageServerBundle.message("language.servers.group.ide.shadowed").equals(node.getLocationString())));
+        }
+        JPanel root = show(component, shot.inProject ? PROJECT_SETTINGS_LIST_WIDTH : SETTINGS_LIST_WIDTH,
+                SETTINGS_LIST_HEIGHT);
         Ui ui = new Ui(root);
-        // The list as wide as the names of its servers, as the user can make it
+        // The list as wide as the names of its servers, as the user can make it, with the hint of a server of the IDE
+        // which one of the project replaces (#2588)
         Splitter splitter = configurable.getSplitter();
-        int listWidth = splitter.getFirstComponent().getPreferredSize().width + MARGIN;
+        int listWidth = Math.max(splitter.getFirstComponent().getPreferredSize().width, widthOfRows(root)) + MARGIN;
         splitter.setProportion(Math.max(splitter.getProportion(), (float) listWidth / splitter.getWidth()));
         selectTab(ui, Objects.requireNonNull(shot.tab), shot.kind == Kind.DEBUG_ADAPTERS);
         // The page sets the preview of its command once it is shown
@@ -858,6 +910,35 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
         ui.button("Compare with template");
         var crop = new Rectangle(0, 0, root.getWidth(), root.getHeight());
         return new Picture(root, crop, shot.callouts.stream().map(callout -> callout.apply(ui)).toList(), ui);
+    }
+
+    /**
+     * Returns the width which the rows of the tree of the given settings list need, as their renderer paints them, from
+     * the left of the list, if a node has a location, as the hint of a server of the IDE which one of the project
+     * replaces, which the tree doesn't count in its width; 0 otherwise.
+     */
+    private static int widthOfRows(@NotNull JComponent root) {
+        JTree tree = UIUtil.findComponentOfType(root, JTree.class);
+        if (tree == null) {
+            return 0;
+        }
+        PlatformTestUtil.expandAll(tree);
+        int width = 0;
+        boolean located = false;
+        for (int row = 0; row < tree.getRowCount(); row++) {
+            var path = tree.getPathForRow(row);
+            var bounds = tree.getRowBounds(row);
+            if (path == null || bounds == null) {
+                continue;
+            }
+            Object node = path.getLastPathComponent();
+            var rendered = tree.getCellRenderer().getTreeCellRendererComponent(tree, node, false, true,
+                    tree.getModel().isLeaf(node), row, false);
+            located |= node instanceof MasterDetailsComponent.MyNode myNode && myNode.getLocationString() != null;
+            int x = SwingUtilities.convertPoint(tree, bounds.x, 0, root).x;
+            width = Math.max(width, x + rendered.getPreferredSize().width);
+        }
+        return located ? width : 0;
     }
 
     /**
@@ -877,11 +958,22 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
         while (form.getParent() != null) {
             form = form.getParent();
         }
+        if (shot.inProject) {
+            var thisProject = UIUtil.uiTraverser(form).filter(JRadioButton.class)
+                    .filter(button -> "This project".equals(button.getText()))
+                    .first();
+            assertNotNull("the This project choice", thisProject);
+            thisProject.doClick();
+        }
         JPanel root = show((JComponent) form, NEW_LANGUAGE_SERVER_WIDTH, NEW_LANGUAGE_SERVER_HEIGHT);
         Ui ui = new Ui(root);
         selectTab(ui, Objects.requireNonNull(shot.tab), false);
         hideLocalDirectories(root);
         var crop = new Rectangle(0, 0, root.getWidth(), root.getHeight());
+        if (shot.cropBelow != null) {
+            Rectangle part = shot.cropBelow.apply(ui);
+            crop.height = part.y + part.height + MARGIN;
+        }
         return new Picture(root, crop, shot.callouts.stream().map(callout -> callout.apply(ui)).toList(), ui);
     }
 
@@ -1121,6 +1213,22 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
         return image;
     }
 
+    /**
+     * Deletes the folder {@code .lsp4ij} of the project, which the servers of the project which a screenshot created
+     * leave once they are removed, with the folders of their kinds.
+     */
+    private void deleteTheFolderOfTheProject() {
+        Path folder = Objects.requireNonNull(ProjectServersLoader.getFolder(getProject()));
+        if (Files.exists(folder)) {
+            FileUtil.delete(folder.toFile());
+            assertFalse(Files.exists(folder));
+        }
+        VirtualFile parent = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(folder.getParent());
+        if (parent != null) {
+            VfsUtil.markDirtyAndRefresh(false, true, true, parent);
+        }
+    }
+
     private void cleanUp() {
         while (!cleanups.isEmpty()) {
             cleanups.pop().run();
@@ -1168,9 +1276,27 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
     private @NotNull UserDefinedLanguageServerDefinition createLanguageServer(@NotNull String templateId) {
         LanguageServerTemplate template = LanguageServerTemplateManager.getInstance().findTemplateById(templateId);
         assertNotNull("The " + templateId + " template is bundled", template);
-        // The mappings as the dialog takes them from the template
+        var languageServer = newLanguageServer(template);
+        var registry = LanguageServersRegistry.getInstance();
+        registry.addServerDefinition(getProject(), languageServer, mappingsOf(template));
+        cleanups.push(() -> registry.removeServerDefinition(getProject(), languageServer));
+        return languageServer;
+    }
+
+    /**
+     * Returns the mappings of the given template, as the New Language Server dialog takes them.
+     */
+    private static @NotNull List<ServerMappingSettings> mappingsOf(@NotNull LanguageServerTemplate template) {
         var mappings = new ServerMappingsPanel(FormBuilder.createFormBuilder(), true);
         mappings.refreshMappings(template);
+        return mappings.getAllMappings();
+    }
+
+    /**
+     * Returns the language server of the given template, as the New Language Server dialog makes it.
+     */
+    private static @NotNull UserDefinedLanguageServerDefinition newLanguageServer(@NotNull LanguageServerTemplate template) {
+        String templateId = template.getId();
         var envData = template.getEnvData();
         // A fixed id, as for a debug adapter
         String id = UUID.nameUUIDFromBytes(templateId.getBytes(StandardCharsets.UTF_8)).toString();
@@ -1185,10 +1311,27 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
         languageServer.setTransport(template.getTransport());
         languageServer.setInputs(template.getInputs());
         languageServer.setTemplateBase(LanguageServerTemplateBase.of(template));
-        var registry = LanguageServersRegistry.getInstance();
-        registry.addServerDefinition(getProject(), languageServer, mappings.getAllMappings());
-        cleanups.push(() -> registry.removeServerDefinition(getProject(), languageServer));
         return languageServer;
+    }
+
+    /**
+     * Creates the language server of the given template in the project, which shares it in {@code .lsp4ij/lsp}, as the
+     * New Language Server dialog does with This project (#2588).
+     */
+    private @NotNull ProjectUserDefinedLanguageServerDefinition createProjectLanguageServer(@NotNull String templateId) {
+        LanguageServerTemplate template = LanguageServerTemplateManager.getInstance().findTemplateById(templateId);
+        assertNotNull("The " + templateId + " template is bundled", template);
+        var model = ProjectLanguageServerModel.of(newLanguageServer(template)).toBuilder()
+                .mappings(mappingsOf(template))
+                .build();
+        var servers = ProjectLanguageServers.getInstance(getProject());
+        var created = servers.create(model, Map.of());
+        assertNull(templateId + " must be written to the project", created.failure());
+        var projectServer = Objects.requireNonNull(created.definition());
+        // Then .lsp4ij, which the light project of the next tests would otherwise keep, which groups their lists
+        cleanups.push(this::deleteTheFolderOfTheProject);
+        cleanups.push(() -> assertNull(templateId + " must be removed from the project", servers.remove(projectServer)));
+        return projectServer;
     }
 
     /**
