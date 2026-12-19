@@ -21,6 +21,7 @@ import com.intellij.openapi.editor.ReadOnlyModificationException;
 import com.intellij.openapi.fileEditor.FileDocumentManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.ThrowableComputable;
+import com.intellij.openapi.util.io.FileUtil;
 import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.ReadonlyStatusHandler;
@@ -38,8 +39,10 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -47,6 +50,7 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 
 /**
  * Writes the folder of a language server or of a debug adapter which a project shares in {@code .lsp4ij/} (#2588), as
@@ -55,7 +59,93 @@ import java.util.function.BooleanSupplier;
 @ApiStatus.Internal
 final class ProjectServerFolders {
 
+    // The write of a folder which runs now, in the write action of its command, or null: the documents which it saves
+    // send events of the VFS whose requestor is the manager of the documents, which the watcher of .lsp4ij tells by
+    // this one. Not of its thread: since 2026.3, the VFS tells the asynchronous listeners of the events of a write
+    // action on a pooled thread, to which it hands the write action while it waits. As no other write action runs
+    // meanwhile, the events of the files and the directories which it changes which are told while it is set are those
+    // of the write; a listener of the write may save another document meanwhile, as another file of its folder, or one
+    // of the folder of another server, whose events aren't
+    private static volatile @Nullable Writing writing;
+
     private ProjectServerFolders() {
+    }
+
+    /**
+     * The write of a folder which runs now.
+     *
+     * @param requestor the requestor of the write, as the store of the language servers of a project.
+     * @param paths     the files and the directories which it changes, with {@code /} as separator, as the VFS gives
+     *                  the paths of its events.
+     */
+    private record Writing(@NotNull Object requestor, @NotNull List<String> paths) {
+
+        /**
+         * Returns this write, which changes the files or the directories of the given paths in the given folder too.
+         *
+         * @param folder the folder.
+         * @param paths  the paths in the folder, with {@code /} as separator, or an empty one for the folder itself.
+         */
+        @NotNull Writing with(@NotNull Path folder, @NotNull Collection<String> paths) {
+            List<String> all = new ArrayList<>(this.paths);
+            paths.forEach(path -> all.add(FileUtil.toSystemIndependentName(
+                    (path.isEmpty() ? folder : folder.resolve(path)).toString())));
+            return new Writing(requestor, List.copyOf(all));
+        }
+
+        /**
+         * Returns true if the file or the directory of the given path, as the VFS gives it, is one which this write
+         * changes: a file which it writes, creates or deletes, or a directory which it creates, or deletes, also as it
+         * puts back what it changed once it failed.
+         */
+        boolean changes(@NotNull String path) {
+            return paths.stream().anyMatch(changed -> FileUtil.pathsEqual(changed, path));
+        }
+    }
+
+    /**
+     * Returns true if the write of a folder by the given requestor runs now, in the write action of its command, and
+     * changes the file or the directory of the given path: the events of the VFS of that path which are told then, on
+     * whichever thread the VFS tells them, also those of the documents which it saves, whose requestor is the manager of
+     * the documents, are those of LSP4IJ, which {@link ProjectServersWatcher} doesn't load again. Those of another
+     * file, as one whose document a listener of the save of one of the write saves meanwhile, aren't.
+     *
+     * @param requestor the requestor of the write, as the store of the language servers of a project.
+     * @param path      the path of the file or the directory of an event, as the VFS gives it.
+     * @return true if that requestor writes a folder now, which changes that path.
+     */
+    static boolean isWriting(@NotNull Object requestor, @NotNull String path) {
+        var write = writing;
+        return write != null && write.requestor() == requestor && write.changes(path);
+    }
+
+    /**
+     * Adds the files or the directories of the given paths in the given folder to those which the write which runs now
+     * changes, before it changes them, as the directories which it creates as it goes.
+     *
+     * @param folder the folder.
+     * @param paths  the paths in the folder, with {@code /} as separator, or an empty one for the folder itself.
+     */
+    private static void markAsWritten(@NotNull Path folder, @NotNull Collection<String> paths) {
+        var write = writing;
+        if (write != null) {
+            writing = write.with(folder, paths);
+        }
+    }
+
+    /**
+     * Runs the given refresh of the VFS in a write of a folder, as one which finds the directories above a new folder,
+     * outside of the mark of the write: what it finds, which another process changed, isn't a change of LSP4IJ, and
+     * the watcher of {@code .lsp4ij} loads it.
+     */
+    private static <T> T outsideOfTheWrite(@NotNull Supplier<T> refresh) {
+        Writing outer = writing;
+        writing = null;
+        try {
+            return refresh.get();
+        } finally {
+            writing = outer;
+        }
     }
 
     /**
@@ -182,6 +272,16 @@ final class ProjectServerFolders {
                     List<LanguageServerFolderContent.Undo> undos = new ArrayList<>();
                     // The content of the files which their documents saved, as the saves left it
                     Map<String, byte[]> savedThroughDocuments = new HashMap<>();
+                    // That of a write which runs this one, as from a listener of its events, which goes on once this
+                    // one is done
+                    Writing outer = writing;
+                    // The files which it changes through their documents, and those of the write of the folder: a new
+                    // folder adds its own as it creates them
+                    Set<String> paths = new LinkedHashSet<>(changed.keySet());
+                    if (folderWrite != null) {
+                        paths.addAll(folderWrite.paths());
+                    }
+                    writing = new Writing(requestor, List.of()).with(folderPath, paths);
                     try {
                         var documents = FileDocumentManager.getInstance();
                         for (var change : changed.entrySet()) {
@@ -246,7 +346,10 @@ final class ProjectServerFolders {
                             // spaces: they take the content of the write, if they still have the one of their save
                             folderWrite.apply(requestor, savedThroughDocuments);
                         } else {
-                            content.writeTo(createFolder(folderPath, format, baseline, requestor, undos), requestor);
+                            var newFolderWrite = content.check(createFolder(folderPath, format, baseline, requestor,
+                                    undos));
+                            markAsWritten(folderPath, newFolderWrite.paths());
+                            newFolderWrite.apply(requestor);
                         }
                     } catch (IOException | RuntimeException e) {
                         // A runtime failure, as of a document which a plugin made read-only, leaves the folder half
@@ -266,6 +369,8 @@ final class ProjectServerFolders {
                             throw changedDuring;
                         }
                         throw e;
+                    } finally {
+                        writing = outer;
                     }
                     return true;
                 });
@@ -482,6 +587,10 @@ final class ProjectServerFolders {
         }
     }
 
+    private static @Nullable VirtualFile findOutsideOfTheWrite(@NotNull Path path) {
+        return outsideOfTheWrite(() -> LocalFileSystem.getInstance().refreshAndFindFileByNioFile(path));
+    }
+
     /**
      * Creates the given folder, and the directories above it which don't exist, with the given requestor of the events,
      * as for the files of the folder.
@@ -504,7 +613,7 @@ final class ProjectServerFolders {
         Path existingPath = folderPath;
         VirtualFile existing = null;
         List<String> names = new ArrayList<>();
-        while (existingPath != null && (existing = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(existingPath)) == null) {
+        while (existingPath != null && (existing = findOutsideOfTheWrite(existingPath)) == null) {
             Path name = existingPath.getFileName();
             if (name != null) {
                 names.add(0, name.toString());
@@ -519,6 +628,7 @@ final class ProjectServerFolders {
             throw changedDuringTheWrite(folderPath, format, baseline, null);
         }
         VirtualFile folder = existing;
+        Path created = existingPath;
         for (int i = 0; i < names.size(); i++) {
             boolean last = i == names.size() - 1;
             if (last && Files.exists(folderPath, LinkOption.NOFOLLOW_LINKS)) {
@@ -526,6 +636,9 @@ final class ProjectServerFolders {
                 // hasn't seen it yet: the VFS would take it as the new folder, and the write would go over its files
                 throw changedDuringTheWrite(folderPath, format, baseline, null);
             }
+            // Its events are the write's, and those of its deletion if the write fails
+            created = created.resolve(names.get(i));
+            markAsWritten(created, List.of(""));
             folder = folder.createChildDirectory(requestor, names.get(i));
             // Once the files which the write created in it are deleted, and only if it is empty then: the folder which
             // got a file of another process or of a listener meanwhile keeps it, and isn't put back; a directory above

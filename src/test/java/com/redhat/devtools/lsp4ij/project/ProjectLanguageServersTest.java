@@ -75,6 +75,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.dispatchTheEventsQueuedSoFar;
 
@@ -656,6 +657,64 @@ public class ProjectLanguageServersTest extends ProjectLanguageServersTestCase {
 
         assertEquals("they are registered", List.of("added first", "added second", "added alone"), events);
         assertSame(alone, servers.getServerDefinition(alone.getId()));
+    }
+
+    public void testTheListenersAreToldOfALanguageServerUnregisteredAlsoIfTheUpdateOfTheLanguagesIsCancelled() {
+        var servers = ProjectLanguageServers.getInstance(getProject());
+        var removed = registerProjectServer(newProjectServer(getProject(), model(UUID.randomUUID().toString(), PATTERN),
+                folder(getProject(), "removed"), newMockServer()));
+        registerProjectServer(newProjectServer(getProject(), model(UUID.randomUUID().toString(), PATTERN),
+                folder(getProject(), "staying"), newMockServer()));
+        List<String> events = new CopyOnWriteArrayList<>();
+        listen(servers, new RecordingListener() {
+            @Override
+            public void handleRemoved(@NotNull LanguageServerRemovedEvent event) {
+                event.serverDefinitions.forEach(server -> events.add("removed " + server.getId()));
+            }
+        });
+        // The update of the languages matches the pattern of the language server which stays with those of the file
+        // types: each match of the pattern itself is counted, and the first one once it is armed cancels the update
+        var cancelling = new AtomicBoolean();
+        var matches = new AtomicInteger();
+        FileNameMatcher cancellingMatcher = new FileNameMatcher() {
+            @Override
+            public boolean acceptsCharSequence(@NotNull CharSequence fileName) {
+                if (PATTERN.contentEquals(fileName)) {
+                    matches.incrementAndGet();
+                    if (cancelling.compareAndSet(true, false)) {
+                        throw new ProcessCanceledException();
+                    }
+                }
+                return false;
+            }
+
+            @Override
+            public @NotNull String getPresentableString() {
+                return "cancels the update of the languages";
+            }
+        };
+        var fileTypes = FileTypeManager.getInstance();
+        WriteAction.run(() -> fileTypes.associate(PlainTextFileType.INSTANCE, cancellingMatcher));
+        Disposer.register(getTestRootDisposable(),
+                () -> WriteAction.run(() -> fileTypes.removeAssociation(PlainTextFileType.INSTANCE, cancellingMatcher)));
+
+        cancelling.set(true);
+        assertThrows(ProcessCanceledException.class, () -> servers.unregister(removed));
+
+        assertFalse("the update of the languages must have been cancelled", cancelling.get());
+        assertNull(servers.getServerDefinition(removed.getId()));
+        assertEquals("the listeners must stop its language servers all the same", List.of("removed " + removed.getId()),
+                events);
+
+        // The next registrations, which register nothing, update the languages which weren't, as a load does
+        int cancelled = matches.get();
+        servers.registerTogether(() -> {
+        });
+        int updated = matches.get();
+        assertTrue("the languages must be updated again", updated > cancelled);
+        servers.registerTogether(() -> {
+        });
+        assertEquals("once they are, they aren't updated again", updated, matches.get());
     }
 
     /**

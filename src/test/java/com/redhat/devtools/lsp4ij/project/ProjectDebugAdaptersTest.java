@@ -36,13 +36,11 @@ import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition.CommandLineAndTransport;
 import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptor;
-import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptorFactory;
 import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterServerListener;
 import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSettings;
 import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSettings.FilterItemSettings;
 import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterStore;
 import com.redhat.devtools.lsp4ij.project.ProjectDebugAdapters.WriteResult;
-import com.redhat.devtools.lsp4ij.server.definition.ServerMapping;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
 import org.eclipse.lsp4j.debug.ExceptionBreakpointsFilter;
 import org.jetbrains.annotations.NotNull;
@@ -584,26 +582,5 @@ public class ProjectDebugAdaptersTest extends ProjectDebugAdaptersTestCase {
         return !labels.isEmpty()
                 ? labels.stream().map(JLabel::getText).collect(Collectors.joining())
                 : rendered.getAccessibleContext().getAccessibleName();
-    }
-
-    /**
-     * A debug adapter of a plugin, which its extension point brings.
-     */
-    private static final class PluginAdapter extends DebugAdapterServerDefinition {
-
-        PluginAdapter() {
-            super("com.example.plugin.projectAdaptersTest", "Plugin adapter");
-        }
-
-        @Override
-        protected @NotNull DebugAdapterDescriptorFactory createFactory() {
-            return new DebugAdapterDescriptorFactory() {
-            };
-        }
-
-        @Override
-        protected @Nullable List<ServerMapping> getServerMappings() {
-            return List.of();
-        }
     }
 }

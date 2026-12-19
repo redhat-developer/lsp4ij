@@ -50,6 +50,7 @@ import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
@@ -468,11 +469,43 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
     void renameDebugConfigurationIds(@NotNull Map<DebugMode, Map<String, String>> configurationIds) {
         for (var debugMode : DebugMode.values()) {
             String id = getStoredDebugConfigurationId(debugMode);
-            String renamed = id.isEmpty() ? null : configurationIds.getOrDefault(debugMode, Map.of()).get(id);
-            if (renamed != null && !renamed.equals(id)) {
+            String renamed = renamedId(id, debugMode, configurationIds);
+            if (renamed != null) {
                 getDebugConfigurationIdProperty(debugMode).setValue(this, renamed);
             }
         }
+    }
+
+    /**
+     * Returns the renames of the given ones which {@link #renameDebugConfigurationIds} would make now: those of the ids
+     * which the run configuration stores, of each debug mode.
+     *
+     * @param configurationIds the new id of each debug configuration, by its debug mode and its old id.
+     * @return the new id of each debug configuration which the run configuration refers to and which is renamed, by
+     * its debug mode and its old id.
+     */
+    @NotNull Map<DebugMode, Map<String, String>> renamesOfDebugConfigurationIds(
+            @NotNull Map<DebugMode, Map<String, String>> configurationIds) {
+        Map<DebugMode, Map<String, String>> renames = new EnumMap<>(DebugMode.class);
+        for (var debugMode : DebugMode.values()) {
+            String id = getStoredDebugConfigurationId(debugMode);
+            String renamed = renamedId(id, debugMode, configurationIds);
+            if (renamed != null) {
+                renames.put(debugMode, Map.of(id, renamed));
+            }
+        }
+        return renames;
+    }
+
+    /**
+     * Returns the new id which the given renames give the given stored id of the given debug mode, or null if they
+     * don't rename it.
+     */
+    private static @Nullable String renamedId(@NotNull String id,
+                                              @NotNull DebugMode debugMode,
+                                              @NotNull Map<DebugMode, Map<String, String>> configurationIds) {
+        String renamed = id.isEmpty() ? null : configurationIds.getOrDefault(debugMode, Map.of()).get(id);
+        return renamed != null && !renamed.equals(id) ? renamed : null;
     }
 
     /**

@@ -18,9 +18,17 @@ import com.intellij.notification.NotificationType;
 import com.intellij.notification.Notifications;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.application.WriteAction;
+import com.intellij.openapi.fileTypes.FileNameMatcher;
+import com.intellij.openapi.fileTypes.FileTypeManager;
+import com.intellij.openapi.fileTypes.PlainTextFileType;
 import com.intellij.openapi.options.ConfigurationException;
+import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Disposer;
+import com.intellij.openapi.vfs.LocalFileSystem;
+import com.intellij.openapi.vfs.VfsUtil;
+import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.openapi.vfs.VirtualFileManager;
 import com.intellij.openapi.vfs.newvfs.BulkFileListener;
 import com.intellij.openapi.vfs.newvfs.events.VFileContentChangeEvent;
@@ -28,18 +36,29 @@ import com.intellij.openapi.vfs.newvfs.events.VFileEvent;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.util.ThrowableRunnable;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
+import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
+import com.redhat.devtools.lsp4ij.ServerStatus;
+import com.redhat.devtools.lsp4ij.lifecycle.LanguageServerLifecycleListener;
+import com.redhat.devtools.lsp4ij.lifecycle.LanguageServerLifecycleManager;
+import com.redhat.devtools.lsp4ij.project.ProjectServersLoader.LoadState;
+import org.eclipse.lsp4j.jsonrpc.MessageConsumer;
+import org.eclipse.lsp4j.jsonrpc.messages.Message;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Predicate;
 import java.util.logging.Handler;
 import java.util.logging.Level;
 import java.util.logging.LogRecord;
@@ -132,6 +151,32 @@ final class ProjectServerTestSupport {
     }
 
     /**
+     * Waits until the given file has on disk a text which the given condition accepts, null while it doesn't exist,
+     * and returns it: a write of LSP4IJ gives the VFS its files at once, and the disk shortly after, since 2026.3, as
+     * {@link #assertRevisionOnDisk} says, so that a read of the disk just after the write may find them as they were.
+     *
+     * @param what what the disk must have, which the failure tells.
+     */
+    static @Nullable String awaitOnDisk(@NotNull Path file,
+                                        @NotNull Predicate<@Nullable String> condition,
+                                        @NotNull String what) {
+        var onDisk = new AtomicReference<String>();
+        PlatformTestUtil.waitWithEventsDispatching(() -> what + ": on disk " + onDisk.get(),
+                () -> condition.test(onDisk.updateAndGet(previous -> readIfExists(file))), DISK_WRITE_TIMEOUT_SECONDS);
+        return onDisk.get();
+    }
+
+    private static @Nullable String readIfExists(@NotNull Path file) {
+        try {
+            return Files.readString(file);
+        } catch (NoSuchFileException e) {
+            return null;
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /**
      * Returns the notification of a write of the given folder which changed since it was read.
      */
     static @NotNull String changedSinceRead(@NotNull Path folder) {
@@ -181,6 +226,177 @@ final class ProjectServerTestSupport {
         var loaded = loader.whenLoaded();
         PlatformTestUtil.waitWithEventsDispatching("the load of .lsp4ij of " + project.getName() + " must end",
                 loaded::isDone, 30);
+    }
+
+    /**
+     * Runs the action of the given text of the given notification, as a click on it does.
+     */
+    static void fire(@NotNull Notification notification, @NotNull String text) {
+        var action = notification.getActions().stream()
+                .filter(candidate -> text.equals(candidate.getTemplateText()))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("no action " + text + " in " + notification.getActions()));
+        // The notification's own context, as a click on it gives: the actions use their own project
+        Notification.fire(notification, action, null);
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+    }
+
+    /**
+     * Returns the text of a JSON file which a merge left with its conflict markers.
+     */
+    static @NotNull String conflict() {
+        return """
+                {
+                <<<<<<< HEAD
+                  "a": 1
+                =======
+                  "a": 2
+                >>>>>>> other
+                }
+                """;
+    }
+
+    /**
+     * Refreshes the folder {@code .lsp4ij} of the given project in the VFS, as after a pull, which a test makes with the
+     * files on disk, or once a test created or deleted it: the VFS tells the watcher of the project what changed, which
+     * waits until {@link #loadTheChanges} loads it.
+     */
+    static void refreshItsFolder(@NotNull Project project) {
+        Path folder = Objects.requireNonNull(ProjectServersLoader.getFolder(project));
+        VirtualFile parent = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(folder.getParent());
+        if (parent != null) {
+            // .lsp4ij too, which may be new, or gone
+            VfsUtil.markDirtyAndRefresh(false, true, true, parent);
+        }
+    }
+
+    /**
+     * Loads the changes of {@code .lsp4ij} of the given project which wait to be loaded, as their time would, and waits
+     * until they are registered.
+     *
+     * @return what the load did.
+     */
+    static @NotNull LoadState loadTheChanges(@NotNull Project project) {
+        var loader = ProjectServersLoader.getInstance(project);
+        int generation = loader.getLoadGeneration();
+        boolean seen = loader.hasPendingChanges();
+        if (!loader.flushChanges()) {
+            throw new AssertionError(".lsp4ij of " + project.getName() + " must be watched");
+        }
+        if (!seen && loader.getLoadGeneration() == generation) {
+            throw new AssertionError("no change of .lsp4ij of " + project.getName() + " was seen");
+        }
+        // Also one which waits for a load in progress, which then loads it
+        PlatformTestUtil.waitWithEventsDispatching("the changes of .lsp4ij of " + project.getName() + " must load",
+                () -> loader.getLoadGeneration() != generation && loader.whenLoaded().isDone(), 30);
+        return loader.whenLoaded().join();
+    }
+
+    /**
+     * Loads the changes of {@code .lsp4ij} of the given project which wait to be loaded, as their time would, and
+     * checks that none loaded, as for the writes of LSP4IJ, which it doesn't load again.
+     */
+    static void assertNoReload(@NotNull Project project) {
+        var loader = ProjectServersLoader.getInstance(project);
+        if (!loader.whenLoaded().isDone()) {
+            // A change which came meanwhile would wait for it, and load after this check
+            throw new AssertionError("the load of .lsp4ij of " + project.getName() + " must be done");
+        }
+        int generation = loader.getLoadGeneration();
+        if (!loader.flushChanges()) {
+            throw new AssertionError(".lsp4ij of " + project.getName() + " must be watched");
+        }
+        dispatchTheEventsQueuedSoFar();
+        if (loader.getLoadGeneration() != generation) {
+            throw new AssertionError("no change of .lsp4ij of " + project.getName() + " must load");
+        }
+        if (loader.hasPendingChanges()) {
+            throw new AssertionError("no change of .lsp4ij of " + project.getName() + " must wait to be loaded");
+        }
+    }
+
+    /**
+     * Cancels the update of the languages of the language servers once it is armed, until the given lifetime ends: the
+     * update matches the patterns of the mappings of the language servers with those of the file types, and each match
+     * of the given pattern itself is counted, of which the first one once it is armed cancels the update.
+     *
+     * @param pattern    the pattern of a mapping of a language server.
+     * @param cancelling true while the next match cancels the update, which sets it to false.
+     * @param matches    the count of the matches.
+     * @param lifetime   the lifetime of the cancellation.
+     */
+    static void cancelTheUpdateOfTheLanguages(@NotNull String pattern,
+                                              @NotNull AtomicBoolean cancelling,
+                                              @NotNull AtomicInteger matches,
+                                              @NotNull Disposable lifetime) {
+        FileNameMatcher cancellingMatcher = new FileNameMatcher() {
+            @Override
+            public boolean acceptsCharSequence(@NotNull CharSequence fileName) {
+                if (pattern.contentEquals(fileName)) {
+                    matches.incrementAndGet();
+                    if (cancelling.compareAndSet(true, false)) {
+                        throw new ProcessCanceledException();
+                    }
+                }
+                return false;
+            }
+
+            @Override
+            public @NotNull String getPresentableString() {
+                return "cancels the update of the languages";
+            }
+        };
+        var fileTypes = FileTypeManager.getInstance();
+        WriteAction.run(() -> fileTypes.associate(PlainTextFileType.INSTANCE, cancellingMatcher));
+        Disposer.register(lifetime,
+                () -> WriteAction.run(() -> fileTypes.removeAssociation(PlainTextFileType.INSTANCE, cancellingMatcher)));
+    }
+
+    /**
+     * Counts the loads of the changes of {@code .lsp4ij} of the given project, until the given lifetime ends.
+     */
+    static @NotNull AtomicInteger countReloads(@NotNull Project project, @NotNull Disposable lifetime) {
+        var reloads = new AtomicInteger();
+        var loader = ProjectServersLoader.getInstance(project);
+        loader.setTestHook(step -> {
+            if (ProjectServersLoader.RELOAD_STEP.equals(step)) {
+                reloads.incrementAndGet();
+            }
+        });
+        Disposer.register(lifetime, () -> loader.setTestHook(null));
+        return reloads;
+    }
+
+    /**
+     * Records the statuses which the language servers of the given project change to until the given lifetime ends, as
+     * those of a language server which stops, or starts again.
+     */
+    static @NotNull List<ServerStatus> recordStatuses(@NotNull Project project, @NotNull Disposable lifetime) {
+        List<ServerStatus> statuses = new CopyOnWriteArrayList<>();
+        var lifecycle = LanguageServerLifecycleManager.getInstance(project);
+        var listener = new LanguageServerLifecycleListener() {
+            @Override
+            public void handleStatusChanged(@NotNull LanguageServerWrapper languageServer) {
+                statuses.add(languageServer.getServerStatus());
+            }
+
+            @Override
+            public void handleLSPMessage(@NotNull Message message,
+                                         @NotNull MessageConsumer messageConsumer,
+                                         @NotNull LanguageServerWrapper languageServer) {
+            }
+
+            @Override
+            public void handleError(@NotNull LanguageServerWrapper languageServer, @NotNull Throwable exception) {
+            }
+
+            @Override
+            public void dispose() {
+            }
+        };
+        lifecycle.addLanguageServerLifecycleListener(listener);
+        Disposer.register(lifetime, () -> lifecycle.removeLanguageServerLifecycleListener(listener));
+        return statuses;
     }
 
     /**

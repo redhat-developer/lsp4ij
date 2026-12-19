@@ -31,6 +31,7 @@ import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.nio.file.Path;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -175,6 +176,31 @@ public final class ProjectLanguageServerStore implements UserDefinedLanguageServ
     }
 
     /**
+     * Keeps the values of the given language server which belong to this machine for the session of the IDE, by its id
+     * and its folder, as it was unregistered once its folder was gone, as by a checkout of another branch: the language
+     * server of that id and folder which registers next takes them ({@link #giveBackLocalValues}).
+     *
+     * @param definition the language server.
+     */
+    void keepLocalValues(@NotNull ProjectUserDefinedLanguageServerDefinition definition) {
+        localValues.keep(definition);
+    }
+
+    /**
+     * Gives the given language server, which was just registered, the values of this machine which were kept for its
+     * id and its folder ({@link #keepLocalValues}), if any: the values of its inputs, and its installed flag, if its
+     * folder has the command and the transport which the flag goes with, or, for those which an installer set on this
+     * machine only, which come back with it, still has those which it had then.
+     *
+     * @param definition the language server.
+     * @return the values of its inputs, which are none if none were kept.
+     */
+    @NotNull
+    Map<String, String> giveBackLocalValues(@NotNull ProjectUserDefinedLanguageServerDefinition definition) {
+        return localValues.giveBack(definition);
+    }
+
+    /**
      * Returns the settings of the given language server: those of its model, with the command and the transport which
      * it uses, which an installer may have set without its folder, as when the folder couldn't be written, or needed
      * another transport than the one of the folder. The settings page shows those, and an Apply which leaves them as
@@ -227,13 +253,18 @@ public final class ProjectLanguageServerStore implements UserDefinedLanguageServ
      * IDE (#2588, Q2), which never reach the folders of the project nor the settings of the IDE. A language server which
      * the project doesn't have gets none, as from the store of the IDE. They are kept by the registration of the
      * language server, not by its id: one registered with the id of another which was unregistered has none of the
-     * values of that one, also those which a task of that one, as its installer, set after it was unregistered.
+     * values of that one, also those which a task of that one, as its installer, set after it was unregistered. Those of
+     * a language server which a load of {@code .lsp4ij} unregistered as its folder was gone, as by a checkout of another
+     * branch, are kept for the session, by its id and its folder, until a language server of that id and folder
+     * registers, as once the branch is checked out again, which takes them.
      */
     private final class InMemoryLocalValues implements ServerLocalValues {
 
         // By the language server, which has the equality of its identity
         private final Map<ProjectUserDefinedLanguageServerDefinition, Map<String, String>> inputValues = new ConcurrentHashMap<>();
         private final Set<ProjectUserDefinedLanguageServerDefinition> installsDone = ConcurrentHashMap.newKeySet();
+        // Those of the language servers whose folders were gone, by their ids and folders, until one comes back
+        private final Map<GoneServer, KeptValues> keptOfGone = new ConcurrentHashMap<>();
 
         @Override
         public @NotNull Map<String, String> getInputValues(@NotNull String serverId) {
@@ -307,6 +338,47 @@ public final class ProjectLanguageServerStore implements UserDefinedLanguageServ
         void forget(@NotNull ProjectUserDefinedLanguageServerDefinition definition) {
             inputValues.remove(definition);
             installsDone.remove(definition);
+            keptOfGone.remove(GoneServer.of(definition));
+        }
+
+        /**
+         * Keeps the values of the given language server, which was unregistered as its folder is gone, by its id and its
+         * folder.
+         */
+        void keep(@NotNull ProjectUserDefinedLanguageServerDefinition definition) {
+            var values = inputValues.remove(definition);
+            boolean installDone = installsDone.remove(definition);
+            if (values != null || installDone) {
+                keptOfGone.put(GoneServer.of(definition), new KeptValues(values != null ? values : Map.of(),
+                        installDone ? LocalCommand.of(definition) : null));
+            } else {
+                keptOfGone.remove(GoneServer.of(definition));
+            }
+        }
+
+        /**
+         * Gives the given language server, which was just registered, the values kept for its id and its folder: the
+         * values of its inputs, and its installed flag, which goes with the command and the transport which it used,
+         * those of its folder or those which an installer set on this machine only. It takes the flag if its folder has
+         * that command and that transport now, or, for those of an installer, still has those which it had then, with
+         * which it takes them back. A folder which has others, as one of another branch, doesn't get the flag, and the
+         * installer runs again; its inputs get their values all the same.
+         *
+         * @return the values of its inputs.
+         */
+        @NotNull
+        Map<String, String> giveBack(@NotNull ProjectUserDefinedLanguageServerDefinition definition) {
+            var kept = keptOfGone.remove(GoneServer.of(definition));
+            if (kept == null) {
+                return Map.of();
+            }
+            if (!kept.inputValues().isEmpty()) {
+                inputValues.put(definition, kept.inputValues());
+            }
+            if (kept.installedWith() != null && kept.installedWith().giveBack(definition)) {
+                installsDone.add(definition);
+            }
+            return kept.inputValues();
         }
 
         /**
@@ -343,6 +415,76 @@ public final class ProjectLanguageServerStore implements UserDefinedLanguageServ
                     return serverId.equals(definition.getId()) && isRegistered(definition);
                 }
             };
+        }
+    }
+
+    /**
+     * A language server whose folder was gone, by its id and its folder.
+     */
+    private record GoneServer(@NotNull String serverId, @NotNull Path folder) {
+
+        static @NotNull GoneServer of(@NotNull ProjectUserDefinedLanguageServerDefinition definition) {
+            return new GoneServer(definition.getId(), definition.getFolder());
+        }
+    }
+
+    /**
+     * The values of this machine of a language server whose folder was gone.
+     *
+     * @param inputValues   the values of its inputs.
+     * @param installedWith the command and the transport which its installed flag goes with, or null if it hadn't the
+     *                      flag.
+     */
+    private record KeptValues(@NotNull Map<String, String> inputValues,
+                              @Nullable LocalCommand installedWith) {
+    }
+
+    /**
+     * The command and the transport which a language server used, which its installed flag goes with: those of its
+     * folder, as those which an installer wrote there, or those which an installer set on this machine only, as ones
+     * which need another transport than the one of its folder, which a write of the folder doesn't take; and those of
+     * its folder then.
+     *
+     * @param installed the command and the transport which the language server used.
+     * @param ofFolder  those of the folder.
+     */
+    private record LocalCommand(@NotNull CommandLineAndTransport installed,
+                                @NotNull CommandLineAndTransport ofFolder) {
+
+        /**
+         * Returns the command and the transport which the given language server uses, with those of its folder.
+         */
+        static @NotNull LocalCommand of(@NotNull ProjectUserDefinedLanguageServerDefinition definition) {
+            // Under the lock which an installer takes to set them, so that they go together with the model
+            synchronized (definition) {
+                var model = definition.getModel();
+                return new LocalCommand(definition.getCommandLineAndTransport(),
+                        new CommandLineAndTransport(model.command(), model.transport()));
+            }
+        }
+
+        /**
+         * Gives the given language server, which was just registered with the id and the folder of the one which had
+         * them, the command and the transport which the installer set on this machine only, if its folder has those
+         * which it had then, as after a checkout of another branch and back.
+         *
+         * @return true if the language server uses the command and the transport which its installed flag goes with:
+         * those of its folder, which has them now, or those which it was given; false if its folder has others.
+         */
+        boolean giveBack(@NotNull ProjectUserDefinedLanguageServerDefinition definition) {
+            synchronized (definition) {
+                var model = definition.getModel();
+                var ofFolderNow = new CommandLineAndTransport(model.command(), model.transport());
+                if (ofFolderNow.equals(installed)) {
+                    return true;
+                }
+                if (!ofFolderNow.equals(ofFolder)) {
+                    return false;
+                }
+                definition.setCommandLine(installed.commandLine());
+                definition.setTransport(installed.transport());
+                return true;
+            }
         }
     }
 }

@@ -42,7 +42,8 @@ import java.util.stream.Stream;
 public class ProjectUserDefinedDebugAdapterServerDefinition extends UserDefinedDebugAdapterServerDefinition {
 
     private final @NotNull Project project;
-    private final @NotNull Path folder;
+    // Replaced by the event dispatch thread once the folder is renamed with the same id, and read from any thread
+    private volatile @NotNull Path folder;
     // Kept, as a debug session may ask for it once the project is closed
     private final @NotNull ProjectDebugAdapterStore store;
     // Replaced as a whole, by the event dispatch thread, and read from any thread
@@ -94,6 +95,20 @@ public class ProjectUserDefinedDebugAdapterServerDefinition extends UserDefinedD
      */
     public @NotNull Path getFolder() {
         return folder;
+    }
+
+    /**
+     * Takes the given folder, which has this debug adapter now, as after its folder was renamed, which kept its id: a
+     * debug adapter without a name takes the name of its new folder.
+     *
+     * @param folder the folder of the debug adapter.
+     */
+    void setFolder(@NotNull Path folder) {
+        // Under the lock of setModel, whose name the folder gives
+        synchronized (this) {
+            this.folder = folder;
+            setName(nameOf(model, folder));
+        }
     }
 
     /**
@@ -266,7 +281,10 @@ public class ProjectUserDefinedDebugAdapterServerDefinition extends UserDefinedD
         return model.mappings().stream().filter(mapping -> !isLanguageMapping(mapping)).toList();
     }
 
-    private static @NotNull String commandOf(@NotNull ProjectDebugAdapterModel model) {
+    /**
+     * Returns the command of the given model, which a debug adapter without one has as an empty one.
+     */
+    static @NotNull String commandOf(@NotNull ProjectDebugAdapterModel model) {
         return Objects.requireNonNullElse(model.command(), "");
     }
 
@@ -278,7 +296,7 @@ public class ProjectUserDefinedDebugAdapterServerDefinition extends UserDefinedD
      * Returns the name of the debug adapter of the given model, or the name of its folder, which a folder written by
      * hand without a name has.
      */
-    private static @NotNull String nameOf(@NotNull ProjectDebugAdapterModel model, @NotNull Path folder) {
+    static @NotNull String nameOf(@NotNull ProjectDebugAdapterModel model, @NotNull Path folder) {
         String name = model.name();
         if (name != null && !name.isBlank()) {
             return name;

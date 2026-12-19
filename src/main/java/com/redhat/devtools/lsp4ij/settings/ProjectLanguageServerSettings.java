@@ -116,24 +116,31 @@ public class ProjectLanguageServerSettings extends LanguageServerSettings implem
     private final Map<String, Notification> ambiguousNotifications = new ConcurrentHashMap<>();
     // The language servers which several stored settings apply to, which were logged once
     private final Set<String> loggedSeveralSettings = ConcurrentHashMap.newKeySet();
+    // The template and the name of each user-defined language server of the project as it was added, or last renamed
+    // or given another template, which the settings of another IDE may have found it by before its next change (#2588).
+    // By the language server, which has the equality of its identity
+    private final Map<LanguageServerDefinition, ServerReference> seenReferences = new ConcurrentHashMap<>();
     // Tells the language servers which settings that another IDE stored apply to, or applied to, once a user-defined
-    // language server is added, removed or renamed: registered once the settings are loaded (#2587)
+    // language server is added, removed, renamed, or given another template, as a pull of the folder of a language
+    // server of the project gives it: registered once the settings are loaded (#2587)
     private final LanguageServerDefinitionListener userDefinedServersListener = new LanguageServerDefinitionListener() {
         @Override
         public void handleAdded(@NotNull LanguageServerAddedEvent event) {
+            see(event.serverDefinitions);
             tellLanguageServersOfSettingsOfAnotherIde(event.serverDefinitions, false);
         }
 
         @Override
         public void handleRemoved(@NotNull LanguageServerRemovedEvent event) {
+            event.serverDefinitions.forEach(seenReferences::remove);
             tellLanguageServersOfSettingsOfAnotherIde(event.serverDefinitions, false);
         }
 
         @Override
         public void handleChanged(@NotNull LanguageServerChangedEvent event) {
-            if (event.nameChanged) {
-                // The name which it had, which settings may have found it by, isn't known any more
-                tellLanguageServersOfSettingsOfAnotherIde(List.of(event.serverDefinition), true);
+            if (event.nameChanged || event.templateIdChanged) {
+                // The name or the template which it had, which settings may have found it by
+                tellLanguageServersOfReferenceChange(event.serverDefinition);
             }
         }
     };
@@ -145,11 +152,13 @@ public class ProjectLanguageServerSettings extends LanguageServerSettings implem
     private final LanguageServerDefinitionListener projectServersListener = new LanguageServerDefinitionListener() {
         @Override
         public void handleAdded(@NotNull LanguageServerAddedEvent event) {
+            see(event.serverDefinitions);
             tellLanguageServersOfProjectServers(event.serverDefinitions, true);
         }
 
         @Override
         public void handleRemoved(@NotNull LanguageServerRemovedEvent event) {
+            event.serverDefinitions.forEach(seenReferences::remove);
             tellLanguageServersOfProjectServers(event.serverDefinitions, false);
         }
 
@@ -228,6 +237,8 @@ public class ProjectLanguageServerSettings extends LanguageServerSettings implem
             if (!project.isDefault()) {
                 ProjectLanguageServers.getInstance(project).addLanguageServerDefinitionListener(projectServersListener);
             }
+            // Those which the listeners didn't hear of, which were there already
+            see(LanguageServersRegistry.getInstance().getServerDefinitions(project));
         }
     }
 
@@ -320,26 +331,103 @@ public class ProjectLanguageServerSettings extends LanguageServerSettings implem
             if (!(server instanceof ProjectUserDefinedLanguageServerDefinition projectServer)) {
                 continue;
             }
-            String id = projectServer.getId();
-            var ambiguous = ambiguousNotifications.remove(id);
-            if (ambiguous != null) {
-                ambiguous.expire();
-            }
             // Told again if they match several language servers once this one is removed
-            notifiedAmbiguous.remove(id);
+            expireAmbiguous(projectServer.getId());
+        }
+    }
+
+    /**
+     * Expires the notification that the settings stored with the given id match several language servers, if any, which
+     * tells them again if they match several once more.
+     */
+    private void expireAmbiguous(@NotNull String storedId) {
+        var ambiguous = ambiguousNotifications.remove(storedId);
+        if (ambiguous != null) {
+            ambiguous.expire();
+        }
+        notifiedAmbiguous.remove(storedId);
+    }
+
+    /**
+     * Keeps the given user-defined language servers' templates and names, as they are now, which the settings of
+     * another IDE may have found them by before their next change.
+     */
+    private void see(@NotNull Collection<LanguageServerDefinition> servers) {
+        servers.stream()
+                .filter(UserDefinedLanguageServerDefinition.class::isInstance)
+                .forEach(server -> seenReferences.put(server, referenceOf(server)));
+    }
+
+    /**
+     * Tells the language servers which the settings that another IDE stored applied to and apply to, if they differ, as
+     * the given user-defined language server was renamed or given another template, as a pull of its folder gives it:
+     * each of those settings is resolved with the template and the name which it had before, and with those which it
+     * has now. A language server which they apply to before and after alike isn't told, as one which is told gets its
+     * configuration again, or restarts (#2588). The notification which told that they match several language servers
+     * expires once they match one or none, and settings which match several once the change, and didn't before, tell
+     * the choice among them at once. Without the template and the name which it had, as for a language server of the
+     * IDE which one of the project replaces, the language servers of all such settings are told. As a later load of the
+     * settings tells them, on the event dispatch thread, as Apply does.
+     *
+     * @param server the language server which was renamed or given another template.
+     */
+    private void tellLanguageServersOfReferenceChange(@NotNull LanguageServerDefinition server) {
+        if (!(server instanceof UserDefinedLanguageServerDefinition) || project.isDisposed()) {
+            return;
+        }
+        var before = seenReferences.put(server, referenceOf(server));
+        if (before == null) {
+            tellLanguageServersOfSettingsOfAnotherIde(List.of(server), true);
+            return;
+        }
+        var registry = LanguageServersRegistry.getInstance();
+        Set<String> languageServerIds = new HashSet<>();
+        for (String storedId : storedIds) {
+            var settings = registry.getServerDefinition(project, storedId) == null
+                    ? super.getLanguageServerSettings(storedId)
+                    : null;
+            if (settings == null) {
+                continue;
+            }
+            var resolutionBefore = resolve(storedId, settings, id -> registry.getServerDefinition(project, id),
+                    () -> registry.getServerDefinitions(project),
+                    other -> other == server ? before : referenceOf(other));
+            var appliedTo = resolutionBefore.server();
+            var resolution = resolve(storedId, settings);
+            var appliesTo = resolution.server();
+            if (appliedTo != appliesTo) {
+                Stream.of(appliedTo, appliesTo)
+                        .filter(Objects::nonNull)
+                        .forEach(applied -> languageServerIds.add(applied.getId()));
+            }
+            if (!resolution.isAmbiguous()) {
+                expireAmbiguous(storedId);
+            } else if (!resolutionBefore.isAmbiguous()) {
+                // The choice among those which they match now is told at once, without telling them, rather than once
+                // one of them asks for its settings, as the one which they applied to may be none of them
+                notifyAmbiguous(storedId, settings, resolution.candidates());
+            }
+        }
+        if (!languageServerIds.isEmpty()) {
+            ApplicationManager.getApplication().invokeLater(
+                    () -> languageServerIds.forEach(this::fireConfigurationChanged), project.getDisposed());
         }
     }
 
     /**
      * Tells the language servers which settings that another IDE stored apply to, the given ones, and the others which
      * they match by their template or their name, which they may have applied to, as the given user-defined language
-     * servers were added, removed or renamed: such a change makes them apply to another language server, or to none, as
-     * when it makes two of them match, or when one of their template is added while they applied to one of their name
-     * (#2587). As a later load of the settings tells them, on the event dispatch thread, as Apply does.
+     * servers were added, removed, renamed or given another template: such a change makes them apply to another
+     * language server, or to none, as when it makes two of them match, or when one of their template is added while
+     * they applied to one of their name (#2587). The notification which told that settings match several language
+     * servers expires once they match one or none. As a later load of the settings tells them, on the event dispatch
+     * thread, as Apply does.
      *
-     * @param servers     the language servers which were added, removed or renamed.
+     * @param servers     the language servers which were added, removed, renamed or given another template.
      * @param anySettings true to tell the language servers of all such settings, and not only of those which the given
-     *                    language servers match by their template or their name, or which the user chose them for.
+     *                    language servers match by their template or their name, or which the user chose them for, as
+     *                    for a language server renamed or given another template whose name and template before aren't
+     *                    known.
      */
     private void tellLanguageServersOfSettingsOfAnotherIde(@NotNull Collection<LanguageServerDefinition> servers,
                                                            boolean anySettings) {
@@ -367,6 +455,10 @@ public class ProjectLanguageServerSettings extends LanguageServerSettings implem
                 continue;
             }
             var resolution = resolve(storedId, settings);
+            if (!resolution.isAmbiguous()) {
+                // A choice from the notification that they matched several would take them from the one they match
+                expireAmbiguous(storedId);
+            }
             Stream.concat(Stream.ofNullable(resolution.server()), resolution.candidates().stream())
                     .forEach(server -> languageServerIds.add(server.getId()));
             // And all those which they match by their template or by their name, whichever they applied to before: a
@@ -544,7 +636,7 @@ public class ProjectLanguageServerSettings extends LanguageServerSettings implem
             @NotNull LanguageServerDefinitionSettings settings) {
         var registry = LanguageServersRegistry.getInstance();
         return resolve(storedId, settings, id -> registry.getServerDefinition(project, id),
-                () -> registry.getServerDefinitions(project));
+                () -> registry.getServerDefinitions(project), ProjectLanguageServerSettings::referenceOf);
     }
 
     /**
@@ -555,14 +647,19 @@ public class ProjectLanguageServerSettings extends LanguageServerSettings implem
             @NotNull String storedId,
             @NotNull LanguageServerDefinitionSettings settings,
             @NotNull Map<String, LanguageServerDefinition> servers) {
-        return resolve(storedId, settings, servers::get, servers::values);
+        return resolve(storedId, settings, servers::get, servers::values, ProjectLanguageServerSettings::referenceOf);
     }
 
+    /**
+     * Resolves the language server which the given settings, stored with the given id, apply to among the given
+     * language servers, each with the given template and name, as they are now, or as one of them was before a change.
+     */
     private @NotNull ServerReference.Resolution<LanguageServerDefinition> resolve(
             @NotNull String storedId,
             @NotNull LanguageServerDefinitionSettings settings,
             @NotNull Function<String, LanguageServerDefinition> findById,
-            @NotNull Supplier<Collection<LanguageServerDefinition>> servers) {
+            @NotNull Supplier<Collection<LanguageServerDefinition>> servers,
+            @NotNull Function<LanguageServerDefinition, ServerReference> referenceOf) {
         var reference = new ServerReference(storedId, settings.getServerTemplateId(), settings.getServerName());
         return reference.resolve(new ServerReference.Servers<>() {
             @Override
@@ -586,7 +683,7 @@ public class ProjectLanguageServerSettings extends LanguageServerSettings implem
 
             @Override
             public @NotNull ServerReference getReference(@NotNull LanguageServerDefinition server) {
-                return referenceOf(server);
+                return referenceOf.apply(server);
             }
         });
     }
@@ -633,13 +730,30 @@ public class ProjectLanguageServerSettings extends LanguageServerSettings implem
 
     /**
      * Makes the settings stored with the given id apply to the given language server in this IDE, which the workspace
-     * of the project keeps, and tells it, as after Apply.
+     * of the project keeps, and tells it, as after Apply. Only if they still match several language servers, which it
+     * is one of: a change since the notification which offered it, as a pull which gave one of them another template,
+     * may have left them one, which the choice would take them from. The notification is then told again among those
+     * which they match now, if several.
      *
      * @param storedId the id which the settings are stored with.
      * @param server   the language server which the user chose.
      */
     void choose(@NotNull String storedId, @NotNull LanguageServerDefinition server) {
         if (project.isDisposed()) {
+            return;
+        }
+        var settings = LanguageServersRegistry.getInstance().getServerDefinition(project, storedId) == null
+                ? super.getLanguageServerSettings(storedId)
+                : null;
+        var resolution = settings != null ? resolve(storedId, settings) : null;
+        if (resolution == null || !resolution.isAmbiguous()
+                || resolution.candidates().stream().noneMatch(candidate -> candidate.getId().equals(server.getId()))) {
+            LOGGER.info("The settings of the project '{}' stored with the id '{}' no longer match several language "
+                    + "servers which '{}' is one of: it isn't chosen", project.getName(), storedId, server.getId());
+            expireAmbiguous(storedId);
+            if (resolution != null && resolution.isAmbiguous()) {
+                notifyAmbiguous(storedId, settings, resolution.candidates());
+            }
             return;
         }
         ServerReferenceChoices.getInstance(project).choose(Kind.LANGUAGE_SERVER, storedId, server.getId());

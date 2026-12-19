@@ -95,6 +95,8 @@ public record DebugAdapterFolderContent(@NotNull Map<String, String> files, @Not
         LanguageServerFolderContent.readFiles(folder, "", templateFileNames(folder), files);
         VirtualFile base = LanguageServerFolderContent.child(folder, BASE_FOLDER);
         if (base != null && base.isDirectory()) {
+            // One which can't be listed, which the VFS gives no files for, isn't read as a debug adapter without a base
+            LanguageServerFolderContent.requireListed(base);
             LanguageServerFolderContent.readFiles(base, BASE_FOLDER + "/", templateFileNames(base), files);
         }
         return new DebugAdapterFolderContent(files);
