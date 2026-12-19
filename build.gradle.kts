@@ -641,4 +641,24 @@ tasks {
     check {
         dependsOn(jacocoTestReport)
     }
+
+    register<JavaExec>("auditInstallerDownloads") {
+        description = "Audits bundled LSP and DAP installer download lookups and fallback URLs without installing servers."
+        group = LifecycleBasePlugin.VERIFICATION_GROUP
+        dependsOn(classes)
+        classpath = sourceSets.main.get().output + sourceSets.main.get().compileClasspath
+        mainClass = "com.redhat.devtools.lsp4ij.installation.audit.InstallerDownloadAuditMain"
+        val jsonReport = layout.buildDirectory.file("reports/installer-download-audit/report.json")
+        val markdownReport = layout.buildDirectory.file("reports/installer-download-audit/summary.md")
+        val failOnOutdated = providers.gradleProperty("failOnOutdated").getOrElse("false").toBoolean()
+        args(
+            "--templates-dir", layout.projectDirectory.dir("src/main/resources/templates").asFile.absolutePath,
+            "--json-report", jsonReport.get().asFile.absolutePath,
+            "--markdown-report", markdownReport.get().asFile.absolutePath
+        )
+        if (failOnOutdated) {
+            args("--fail-on-outdated")
+        }
+        outputs.upToDateWhen { false }
+    }
 }
