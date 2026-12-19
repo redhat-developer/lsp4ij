@@ -181,11 +181,15 @@ public class LSPCodeActionFeature extends AbstractLSPDocumentFeature {
      * that contains it, as {@code refactor.extract}, then {@code refactor}, for {@code refactor.extract.function}. The
      * text of the entry is the title of the command, or "Learn more about" the documented kind for a command without a
      * title.
+     * <p>
+     * Experimental: {@code CodeActionKindDocumentation} is a draft of LSP 3.18, as LSP4J marks it, and this method can
+     * change with it (see <a href="https://github.com/redhat-developer/lsp4ij/issues/2751">#2751</a>).
      *
      * @param codeActions the code actions of the language server, which LSP4IJ shows as quick fixes or as intentions.
      * @return the command of the documentation to show after the given code actions, whose title is the text of the
      * entry, or null to show none.
      */
+    @ApiStatus.Experimental
     public @Nullable Command getDocumentation(@NotNull List<Either<Command, CodeAction>> codeActions) {
         List<CodeActionKindDocumentation> documentation =
                 getCodeActionCapabilityRegistry().getCodeActionDocumentation();
