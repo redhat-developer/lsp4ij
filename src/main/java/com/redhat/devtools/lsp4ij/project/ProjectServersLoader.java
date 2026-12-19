@@ -1509,6 +1509,10 @@ public final class ProjectServersLoader implements Disposable {
             throw cancellation;
         }
         expireLoadFailed();
+        // Once after each load, which may have brought a server whose template a later LSP4IJ improved, or the update
+        // of a teammate, which a pull brought (G23 of #2588); before the load completes, which the check is then one of
+        ProjectLanguageServers.getInstance(project).checkTemplateUpdates();
+        ProjectDebugAdapters.getInstance(project).checkTemplateUpdates();
         complete(loadGeneration, scan.state());
     }
 

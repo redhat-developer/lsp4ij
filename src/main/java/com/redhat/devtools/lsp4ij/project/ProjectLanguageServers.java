@@ -44,6 +44,8 @@ import com.redhat.devtools.lsp4ij.server.definition.ServerMapping;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition.CommandLineAndTransport;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
+import com.redhat.devtools.lsp4ij.templates.TemplateUpdate;
+import com.redhat.devtools.lsp4ij.templates.TemplateUpdates;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -64,6 +66,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -347,11 +350,15 @@ public final class ProjectLanguageServers implements Disposable {
     // The steps of the reload of each language server which failed, or were cancelled, once it took its new model,
     // which its next reload runs again. On the event dispatch thread, as the reloads
     private final Map<ProjectUserDefinedLanguageServerDefinition, Set<ReloadStep>> unfinishedSteps = new HashMap<>();
+    // Tells of the language servers whose template a later LSP4IJ improved, once after each load (G23 of #2588)
+    private final @NotNull ProjectTemplateUpdates templateUpdates;
 
     public ProjectLanguageServers(@NotNull Project project) {
         this.project = project;
         this.configurations = new ProjectServerConfigurations(project);
         this.store = new ProjectLanguageServerStore(this);
+        this.templateUpdates = new ProjectTemplateUpdates(project, LanguageServerTemplateManager::getInstance,
+                () -> !snapshot.isEmpty(), () -> TemplateUpdates.findOutdatedLanguageServers(project));
     }
 
     public static @NotNull ProjectLanguageServers getInstance(@NotNull Project project) {
@@ -783,8 +790,8 @@ public final class ProjectLanguageServers implements Disposable {
             String name = ProjectUserDefinedLanguageServerDefinition.nameOf(model, folderPath);
             // Against a missing folder: a folder of that name which another process created meanwhile fails the
             // write as changed, rather than being written over
-            written = writeFolder(folderPath, model, name, LanguageServerFolderWriter.forProject(project), false,
-                    () -> !isDisposed(), FolderRevision.MISSING);
+            written = writeFolder(folderPath, model, name, LanguageServerFolderWriter.forProject(project),
+                    WrittenFiles.OF_MODEL, () -> !isDisposed(), FolderRevision.MISSING);
         } catch (IOException | RuntimeException e) {
             FolderWriteFailure.rethrowIfCancellation(e);
             return new CreateResult(null, ProjectServerFolders.failureOf(e, LOGGER,
@@ -1204,8 +1211,91 @@ public final class ProjectLanguageServers implements Disposable {
      * @return what the write did.
      */
     public @NotNull WriteResult writeId(@NotNull ProjectUserDefinedLanguageServerDefinition definition) {
-        return notifyIfFailed(definition, write(definition, definition.getModel(), CommandLine.KEPT, null, null, true),
-                false).write();
+        return notifyIfFailed(definition, write(definition, definition.getModel(), CommandLine.KEPT, null, null,
+                WrittenFiles.ID), false).write();
+    }
+
+    /**
+     * Writes the model which the given change makes of the current one of the given language server, for its update
+     * from its template (#2589): its values, its base and the version of the template which the team ignores, which
+     * the files of its folder and of its {@code base/} have, in one command, as
+     * {@link #write(ProjectUserDefinedLanguageServerDefinition, ProjectLanguageServerModel)} writes them, against the
+     * given revision. The language server keeps its command and its transport, which no update changes. Once written,
+     * the listeners of this project are told of the change, as of an update of its settings. A language server which
+     * was unregistered once its folder was written, as by a listener of the write, doesn't change, and its folder has
+     * the update, which the language server of its next load takes. No notification tells why the folder couldn't be
+     * written: the update tells it, as it tells of the other values which it can't save.
+     *
+     * @param definition the language server.
+     * @param change     the change of its model.
+     * @param baseline   the revision of the folder which the update was made against, which its action took as it
+     *                   began, or null for the one which the model of the language server was made from: a folder
+     *                   which changed since, as by a pull, isn't written over.
+     * @throws TemplateUpdate.NotSavedException if nothing was written, as the folder can't be, or the language server
+     *                                          was unregistered before the write, with why, as the user reads it
+     *                                          after the name of what failed, as "its files can't be written"; or if the
+     *                                          write failed part of the way, and couldn't put back what it changed.
+     */
+    public void writeFromTemplate(@NotNull ProjectUserDefinedLanguageServerDefinition definition,
+                                  @NotNull UnaryOperator<ProjectLanguageServerModel> change,
+                                  @Nullable FolderRevision baseline) {
+        ThreadingAssertions.assertEventDispatchThread();
+        var result = getServerDefinition(definition.getId()) == definition
+                ? write(definition, change.apply(definition.getModel()), CommandLine.KEPT, baseline)
+                : new UpdateResult(WriteResult.UNREGISTERED, null);
+        tellOrThrowIfNotSaved(definition, result);
+    }
+
+    /**
+     * Writes the given version of the template which the team ignores into the {@code template.json} of the folder of
+     * the given language server, for Ignore this version of its update from its template (#2589), and nothing else:
+     * only the value of its {@code ignoredTemplateVersion} changes
+     * ({@link LanguageServerFolderWriter#writeIgnoredTemplateVersion}), not the other files which a write of its model
+     * would change, as the files of a base without {@code base/template.json}, which the reader reads as no base, and
+     * which that write deletes. The write is made against the revision which the model of the language server was made
+     * from, and fails, as {@link #writeFromTemplate} does, if the folder changed since, as by a pull which the IDE
+     * hasn't loaded yet.
+     *
+     * @param definition the language server.
+     * @param version    the version which the team ignores, or null for none.
+     * @throws TemplateUpdate.NotSavedException as {@link #writeFromTemplate}: if nothing was written, with why, or if
+     *                                          the write failed part of the way.
+     */
+    public void writeIgnoredTemplateVersion(@NotNull ProjectUserDefinedLanguageServerDefinition definition,
+                                            @Nullable String version) {
+        ThreadingAssertions.assertEventDispatchThread();
+        var result = getServerDefinition(definition.getId()) == definition
+                ? write(definition, definition.getModel().toBuilder().ignoredTemplateVersion(version).build(),
+                CommandLine.KEPT, null, null, WrittenFiles.IGNORED_TEMPLATE_VERSION)
+                : new UpdateResult(WriteResult.UNREGISTERED, null);
+        tellOrThrowIfNotSaved(definition, result);
+    }
+
+    /**
+     * Tells the listeners of this project of the change of the given write of the update of the given language server
+     * from its template, or throws why nothing was written, as the update tells it.
+     */
+    private void tellOrThrowIfNotSaved(@NotNull ProjectUserDefinedLanguageServerDefinition definition,
+                                       @NotNull UpdateResult result) {
+        switch (result.write()) {
+            case WRITTEN -> {
+                if (result.event() != null) {
+                    fireChanged(result.event());
+                }
+            }
+            case FAILED -> {
+                var failure = Objects.requireNonNull(result.failure());
+                throw new TemplateUpdate.NotSavedException(
+                        failure.reason(StoredInRow.folderText(project, definition.getFolder())),
+                        !failure.notPutBack().isEmpty());
+            }
+            // Removed or replaced before the write, as while a dialog asked to check out a file: nothing was written
+            case UNREGISTERED -> throw new TemplateUpdate.NotSavedException(
+                    LanguageServerBundle.message("template.update.removed"));
+            // Written, but unregistered once it was: the folder has the update
+            case UNREGISTERED_AFTER_WRITE -> {
+            }
+        }
     }
 
     private @NotNull UpdateResult write(@NotNull ProjectUserDefinedLanguageServerDefinition definition,
@@ -1216,7 +1306,8 @@ public final class ProjectLanguageServers implements Disposable {
         // only if it uses them still once the folder is written, as an installer which sets others in between, as while
         // a dialog asks to check out a file, writes them next
         return write(definition, model, commandLine,
-                commandLine == CommandLine.KEPT ? null : definition.getCommandLineAndTransport(), baseline, false);
+                commandLine == CommandLine.KEPT ? null : definition.getCommandLineAndTransport(), baseline,
+                WrittenFiles.OF_MODEL);
     }
 
     /**
@@ -1231,8 +1322,9 @@ public final class ProjectLanguageServers implements Disposable {
      *                 server still uses them as the write runs.
      * @param baseline the revision of the folder which the model was made against, which the page of the settings
      *                 gives, or null for the one which the model of the language server was made from.
-     * @param idOnly   true to write the id of the model only ({@link #writeId}), and the other files of the folder as
-     *                 they are.
+     * @param files    the files of the folder which the write changes: those of the model, or only its id
+     *                 ({@link #writeId}), or only the version of its template which the team ignores
+     *                 ({@link #writeIgnoredTemplateVersion}); the other files of the folder stay as they are.
      * @return what the write did, with the change which the language server took and the revision which it wrote, or
      * why the folder couldn't be written, which the caller tells the user.
      */
@@ -1241,7 +1333,7 @@ public final class ProjectLanguageServers implements Disposable {
                                        @NotNull CommandLine commandLine,
                                        @Nullable CommandLineAndTransport replaced,
                                        @Nullable FolderRevision baseline,
-                                       boolean idOnly) {
+                                       @NotNull WrittenFiles files) {
         ThreadingAssertions.assertEventDispatchThread();
         if (isDisposed()) {
             LOGGER.debug("The project '{}' is closed: the folder of '{}' isn't written", project.getName(),
@@ -1279,7 +1371,7 @@ public final class ProjectLanguageServers implements Disposable {
         FolderRevision written;
         try {
             written = writeFolder(definition.getFolder(), model, definition.getDisplayName(),
-                    commandLine == CommandLine.OF_THIS_OS ? writer.withCommandOfThisOs() : writer, idOnly, current,
+                    commandLine == CommandLine.OF_THIS_OS ? writer.withCommandOfThisOs() : writer, files, current,
                     against);
         } catch (IOException | RuntimeException e) {
             // The write put back what it changed: a runtime error, as of a document which a plugin made read-only,
@@ -1758,7 +1850,7 @@ public final class ProjectLanguageServers implements Disposable {
             ProjectLanguageServerStore.notifyTransportKept(definition);
             return;
         }
-        var result = write(definition, model, CommandLine.OF_THIS_OS, installed, null, false);
+        var result = write(definition, model, CommandLine.OF_THIS_OS, installed, null, WrittenFiles.OF_MODEL);
         if (mayRetry && isRefreshing(result)) {
             writeOnceRefreshed(definition, () -> writeInstalledNow(definition, change, installed, false));
             return;
@@ -1801,6 +1893,26 @@ public final class ProjectLanguageServers implements Disposable {
         KEPT
     }
 
+    /**
+     * The files of the folder which a write changes.
+     */
+    private enum WrittenFiles {
+        /**
+         * Those of the model, its base included: a file which the model doesn't have is deleted, as the files of
+         * {@code base/} for a model without a base.
+         */
+        OF_MODEL,
+        /**
+         * The id and the template id of {@code template.json} only ({@link #writeId}).
+         */
+        ID,
+        /**
+         * The version of the template which the team ignores, in {@code template.json}, only
+         * ({@link #writeIgnoredTemplateVersion}).
+         */
+        IGNORED_TEMPLATE_VERSION
+    }
+
     private boolean isDisposed() {
         synchronized (lock) {
             return disposed;
@@ -1833,7 +1945,8 @@ public final class ProjectLanguageServers implements Disposable {
     }
 
     /**
-     * Writes the folder of the given model, or its id only, unless the write is no longer current as its command runs.
+     * Writes the given files of the folder of the given model, unless the write is no longer current as its command
+     * runs.
      *
      * @return the revision which was written, as the write wrote it, rather than read again, as a change made since,
      * which the model doesn't have, would be taken for one which it has; or null if nothing was written, as the write
@@ -1843,7 +1956,7 @@ public final class ProjectLanguageServers implements Disposable {
                                                  @NotNull ProjectLanguageServerModel model,
                                                  @NotNull String name,
                                                  @NotNull LanguageServerFolderWriter writer,
-                                                 boolean idOnly,
+                                                 @NotNull WrittenFiles files,
                                                  @NotNull BooleanSupplier current,
                                                  @NotNull FolderRevision baseline) throws IOException {
         VirtualFile folder = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(folderPath);
@@ -1852,12 +1965,36 @@ public final class ProjectLanguageServers implements Disposable {
         // From the files, not from what the user typed in an editor and didn't save: a file which would change while it
         // has unsaved changes isn't written (FolderWriteFailure.Kind.UNSAVED)
         var existing = new LanguageServerFolderContent(baseline.files());
-        var content = idOnly ? writer.writeId(model, existing) : writer.write(model, existing);
+        var content = switch (files) {
+            case OF_MODEL -> writer.write(model, existing);
+            case ID -> writer.writeId(model, existing);
+            case IGNORED_TEMPLATE_VERSION -> writer.writeIgnoredTemplateVersion(model, existing);
+        };
         boolean written = ProjectServerFolders.write(project, folderPath, folder, baseline,
                 FolderRevision.Format.LANGUAGE_SERVER, content, current,
                 () -> LanguageServerFolderContent.read(folder).files(),
                 LanguageServerBundle.message("language.server.project.write.command", name), store);
         return written ? baseline.written(content.files(), content.deletions()) : null;
+    }
+
+    /**
+     * Tells, in this project, of the language servers of this project whose template a later LSP4IJ improved (#2589),
+     * once a load of the folders of the project registered them: each load checks them once, as one may bring a
+     * language server whose template changed, or the update of a teammate, after which the language server is no
+     * longer told of. On the event dispatch thread, as the load.
+     */
+    void checkTemplateUpdates() {
+        templateUpdates.check();
+    }
+
+    /**
+     * Returns the last check of {@link #checkTemplateUpdates}, which completes with the notifications which it showed.
+     *
+     * @return the last check.
+     */
+    @TestOnly
+    @NotNull CompletableFuture<List<Notification>> getTemplateCheck() {
+        return templateUpdates.getLastCheck();
     }
 
     /**

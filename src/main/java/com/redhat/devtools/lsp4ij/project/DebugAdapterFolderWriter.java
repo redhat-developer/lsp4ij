@@ -256,6 +256,39 @@ public final class DebugAdapterFolderWriter {
         var current = new LanguageServerFolderContent(existing.files());
         Map<String, String> files = new LinkedHashMap<>(existing.files());
         writer.putIdentity(files, current, model.id(), model.templateId());
+        return withOwnConfigurationIds(model, files);
+    }
+
+    /**
+     * Returns the given files of the folder of the given debug adapter with the version of its template which the team
+     * ignores in {@code template.json}, and no other change, as for a language server
+     * ({@link LanguageServerFolderWriter#writeIgnoredTemplateVersion}): the other files stay as they are, also those
+     * which {@link #write} would change, as the files of a base without {@code base/template.json}, which the reader
+     * reads as no base, and which {@link #write} deletes. Ignore this version of the update of the debug adapter from
+     * its template (#2589) writes it so.
+     *
+     * @param model    the debug adapter, with the version which the team ignores, whose debug configurations have the
+     *                 names of their files of the given files as their ids, as the reader and {@link #write} give them.
+     * @param existing the files of the folder now.
+     * @return the files of the folder, and the ids which the debug configurations read back with: their own.
+     * @throws IOException              if {@code template.json} isn't a JSON object, which merging would lose.
+     * @throws IllegalArgumentException if the id of the debug adapter isn't a UUID.
+     */
+    public @NotNull Result writeIgnoredTemplateVersion(@NotNull ProjectDebugAdapterModel model,
+                                                       @NotNull DebugAdapterFolderContent existing) throws IOException {
+        requireServerId(model.id());
+        var current = new LanguageServerFolderContent(existing.files());
+        Map<String, String> files = new LinkedHashMap<>(existing.files());
+        writer.putIgnoredTemplateVersion(files, current, model.ignoredTemplateVersion());
+        return withOwnConfigurationIds(model, files);
+    }
+
+    /**
+     * Returns the given files of the folder of the given debug adapter, whose debug configurations read back with their
+     * own ids, as the files keep their names.
+     */
+    private static @NotNull Result withOwnConfigurationIds(@NotNull ProjectDebugAdapterModel model,
+                                                           @NotNull Map<String, String> files) {
         Map<DebugMode, Map<String, String>> configurationIds = new EnumMap<>(DebugMode.class);
         model.launchConfigurations().forEach(configuration -> configurationIds
                 .computeIfAbsent(configuration.getType(), mode -> new LinkedHashMap<>())

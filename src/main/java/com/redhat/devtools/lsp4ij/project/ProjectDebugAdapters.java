@@ -30,6 +30,7 @@ import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.util.concurrency.ThreadingAssertions;
 import com.redhat.devtools.lsp4ij.LSPNotificationConstants;
+import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager;
 import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager.UpdateDebugAdapterServerRequest;
@@ -43,7 +44,10 @@ import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterServerListener;
 import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterServerListener.AddedEvent;
 import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterServerListener.ChangedEvent;
 import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterServerListener.RemovedEvent;
+import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplateManager;
 import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSettings;
+import com.redhat.devtools.lsp4ij.templates.TemplateUpdate;
+import com.redhat.devtools.lsp4ij.templates.TemplateUpdates;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
@@ -65,6 +69,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -269,6 +274,8 @@ public final class ProjectDebugAdapters implements Disposable {
 
     private final @NotNull Project project;
     private final @NotNull ProjectDebugAdapterStore store;
+    // Tells of the debug adapters whose template a later LSP4IJ improved, once after each load (G23 of #2588)
+    private final @NotNull ProjectTemplateUpdates templateUpdates;
     private final List<DebugAdapterServerListener> listeners = new CopyOnWriteArrayList<>();
     private final List<DebugConfigurationIdsListener> debugConfigurationIdsListeners = new CopyOnWriteArrayList<>();
 
@@ -311,6 +318,9 @@ public final class ProjectDebugAdapters implements Disposable {
     public ProjectDebugAdapters(@NotNull Project project) {
         this.project = project;
         this.store = new ProjectDebugAdapterStore(this);
+        this.templateUpdates = new ProjectTemplateUpdates(project, DAPTemplateManager::getInstance,
+                () -> !snapshot.getDebugAdapterServers().isEmpty(),
+                () -> TemplateUpdates.findOutdatedDebugAdapters(project));
     }
 
     public static @NotNull ProjectDebugAdapters getInstance(@NotNull Project project) {
@@ -763,8 +773,8 @@ public final class ProjectDebugAdapters implements Disposable {
             String name = ProjectUserDefinedDebugAdapterServerDefinition.nameOf(model, folderPath);
             // Against a missing folder: a folder of that name which another process created meanwhile fails the
             // write as changed, rather than being written over
-            result = writeFolder(folderPath, model, name, DebugAdapterFolderWriter.forProject(project), false,
-                    () -> !isDisposed(), FolderRevision.MISSING);
+            result = writeFolder(folderPath, model, name, DebugAdapterFolderWriter.forProject(project),
+                    WrittenFiles.OF_MODEL, () -> !isDisposed(), FolderRevision.MISSING);
         } catch (IOException | RuntimeException e) {
             FolderWriteFailure.rethrowIfCancellation(e);
             return new CreateResult(null, ProjectServerFolders.failureOf(e, LOGGER,
@@ -1062,8 +1072,92 @@ public final class ProjectDebugAdapters implements Disposable {
      * @return what the write did.
      */
     public @NotNull WriteResult writeId(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition) {
-        return notifyIfFailed(definition, write(definition, definition.getModel(), CommandLine.KEPT, null, null, true),
-                false).write();
+        return notifyIfFailed(definition, write(definition, definition.getModel(), CommandLine.KEPT, null, null,
+                WrittenFiles.ID), false).write();
+    }
+
+    /**
+     * Writes the model which the given change makes of the current one of the given debug adapter, for its update
+     * from its template (#2589): its values, its base and the version of the template which the team ignores, which
+     * the files of its folder and of its {@code base/} have, in one command, as
+     * {@link #write(ProjectUserDefinedDebugAdapterServerDefinition, ProjectDebugAdapterModel)} writes them, the run
+     * configurations which follow a renamed debug configuration included, against the given revision. The debug adapter
+     * keeps its command and its transport, which no update changes. Once written, the listeners of this project are
+     * told of the change, as of an update of its settings. A debug adapter which was unregistered once its folder was
+     * written, as by a listener of the write, doesn't change, and its folder has the update, which the debug adapter of
+     * its next load takes. No notification tells why the folder couldn't be written: the update tells it, as it tells
+     * of the other values which it can't save.
+     *
+     * @param definition the debug adapter.
+     * @param change     the change of its model.
+     * @param baseline   the revision of the folder which the update was made against, which its action took as it
+     *                   began, or null for the one which the model of the debug adapter was made from: a folder which
+     *                   changed since, as by a pull, isn't written over.
+     * @throws TemplateUpdate.NotSavedException if nothing was written, as the folder can't be, or the debug adapter was
+     *                                          unregistered before the write, with why, as the user reads it after the
+     *                                          name of what failed, as "its files can't be written"; or if the write
+     *                                          failed part of the way, and couldn't put back what it changed.
+     */
+    public void writeFromTemplate(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition,
+                                  @NotNull UnaryOperator<ProjectDebugAdapterModel> change,
+                                  @Nullable FolderRevision baseline) {
+        ThreadingAssertions.assertEventDispatchThread();
+        var result = getDebugAdapterServer(definition.getId()) == definition
+                ? write(definition, change.apply(definition.getModel()), CommandLine.KEPT, baseline)
+                : new UpdateResult(WriteResult.UNREGISTERED, null);
+        tellOrThrowIfNotSaved(definition, result);
+    }
+
+    /**
+     * Writes the given version of the template which the team ignores into the {@code template.json} of the folder of
+     * the given debug adapter, for Ignore this version of its update from its template (#2589), and nothing else: only
+     * the value of its {@code ignoredTemplateVersion} changes
+     * ({@link DebugAdapterFolderWriter#writeIgnoredTemplateVersion}), not the other files which a write of its model
+     * would change, as the files of a base without {@code base/template.json}, which the reader reads as no base, and
+     * which that write deletes. The write is made against the revision which the model of the debug adapter was made
+     * from, and fails, as {@link #writeFromTemplate} does, if the folder changed since, as by a pull which the IDE
+     * hasn't loaded yet.
+     *
+     * @param definition the debug adapter.
+     * @param version    the version which the team ignores, or null for none.
+     * @throws TemplateUpdate.NotSavedException as {@link #writeFromTemplate}: if nothing was written, with why, or if
+     *                                          the write failed part of the way.
+     */
+    public void writeIgnoredTemplateVersion(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition,
+                                            @Nullable String version) {
+        ThreadingAssertions.assertEventDispatchThread();
+        var result = getDebugAdapterServer(definition.getId()) == definition
+                ? write(definition, definition.getModel().toBuilder().ignoredTemplateVersion(version).build(),
+                CommandLine.KEPT, null, null, WrittenFiles.IGNORED_TEMPLATE_VERSION)
+                : new UpdateResult(WriteResult.UNREGISTERED, null);
+        tellOrThrowIfNotSaved(definition, result);
+    }
+
+    /**
+     * Tells the listeners of this project of the change of the given write of the update of the given debug adapter
+     * from its template, or throws why nothing was written, as the update tells it.
+     */
+    private void tellOrThrowIfNotSaved(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition,
+                                       @NotNull UpdateResult result) {
+        switch (result.write()) {
+            case WRITTEN -> {
+                if (result.event() != null) {
+                    fireChanged(result.event());
+                }
+            }
+            case FAILED -> {
+                var failure = Objects.requireNonNull(result.failure());
+                throw new TemplateUpdate.NotSavedException(
+                        failure.reason(StoredInRow.folderText(project, definition.getFolder())),
+                        !failure.notPutBack().isEmpty());
+            }
+            // Removed or replaced before the write, as while a dialog asked to check out a file: nothing was written
+            case UNREGISTERED -> throw new TemplateUpdate.NotSavedException(
+                    LanguageServerBundle.message("template.update.removed"));
+            // Written, but unregistered once it was: the folder has the update
+            case UNREGISTERED_AFTER_WRITE -> {
+            }
+        }
     }
 
     private @NotNull UpdateResult write(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition,
@@ -1074,7 +1168,8 @@ public final class ProjectDebugAdapters implements Disposable {
         // only if it uses them still once the folder is written, as an installer which sets others in between, as while
         // a dialog asks to check out a file, writes them next
         return write(definition, model, commandLine,
-                commandLine == CommandLine.KEPT ? null : definition.getCommandLineAndTransport(), baseline, false);
+                commandLine == CommandLine.KEPT ? null : definition.getCommandLineAndTransport(), baseline,
+                WrittenFiles.OF_MODEL);
     }
 
     /**
@@ -1089,8 +1184,9 @@ public final class ProjectDebugAdapters implements Disposable {
      *                 still uses them as the write runs.
      * @param baseline the revision of the folder which the model was made against, which the page of the settings
      *                 gives, or null for the one which the model of the debug adapter was made from.
-     * @param idOnly   true to write the id of the model only ({@link #writeId}), and the other files of the folder as
-     *                 they are.
+     * @param files    the files of the folder which the write changes: those of the model, or only its id
+     *                 ({@link #writeId}), or only the version of its template which the team ignores
+     *                 ({@link #writeIgnoredTemplateVersion}); the other files of the folder stay as they are.
      * @return what the write did, with the change which the debug adapter took and the revision which it wrote, or why
      * the folder couldn't be written, which the caller tells the user.
      */
@@ -1099,7 +1195,7 @@ public final class ProjectDebugAdapters implements Disposable {
                                        @NotNull CommandLine commandLine,
                                        @Nullable CommandLineAndTransport replaced,
                                        @Nullable FolderRevision baseline,
-                                       boolean idOnly) {
+                                       @NotNull WrittenFiles files) {
         ThreadingAssertions.assertEventDispatchThread();
         if (isDisposed()) {
             LOGGER.debug("The project '{}' is closed: the folder of '{}' isn't written", project.getName(),
@@ -1137,7 +1233,7 @@ public final class ProjectDebugAdapters implements Disposable {
         DebugAdapterFolderWriter.Result result;
         try {
             result = writeFolder(definition.getFolder(), model, definition.getDisplayName(),
-                    commandLine == CommandLine.OF_THIS_OS ? writer.withCommandOfThisOs() : writer, idOnly, current,
+                    commandLine == CommandLine.OF_THIS_OS ? writer.withCommandOfThisOs() : writer, files, current,
                     against);
         } catch (IOException | RuntimeException e) {
             // The write put back what it changed: a runtime error, as of a document which a plugin made read-only,
@@ -1714,7 +1810,7 @@ public final class ProjectDebugAdapters implements Disposable {
             ProjectDebugAdapterStore.notifyTransportKept(definition);
             return;
         }
-        var result = write(definition, model, CommandLine.OF_THIS_OS, installed, null, false);
+        var result = write(definition, model, CommandLine.OF_THIS_OS, installed, null, WrittenFiles.OF_MODEL);
         if (mayRetry && isRefreshing(result)) {
             writeOnceRefreshed(definition, () -> writeInstalledNow(definition, change, installed, false));
             return;
@@ -1757,6 +1853,26 @@ public final class ProjectDebugAdapters implements Disposable {
         KEPT
     }
 
+    /**
+     * The files of the folder which a write changes.
+     */
+    private enum WrittenFiles {
+        /**
+         * Those of the model, its base included: a file which the model doesn't have is deleted, as the files of
+         * {@code base/} for a model without a base.
+         */
+        OF_MODEL,
+        /**
+         * The id and the template id of {@code template.json} only ({@link #writeId}).
+         */
+        ID,
+        /**
+         * The version of the template which the team ignores, in {@code template.json}, only
+         * ({@link #writeIgnoredTemplateVersion}).
+         */
+        IGNORED_TEMPLATE_VERSION
+    }
+
     private boolean isDisposed() {
         synchronized (lock) {
             return disposed;
@@ -1789,7 +1905,8 @@ public final class ProjectDebugAdapters implements Disposable {
     }
 
     /**
-     * Writes the folder of the given model, or its id only, unless the write is no longer current as its command runs.
+     * Writes the given files of the folder of the given model, unless the write is no longer current as its command
+     * runs.
      *
      * @return what was written, or null if nothing was, as the write was no longer current.
      */
@@ -1797,7 +1914,7 @@ public final class ProjectDebugAdapters implements Disposable {
                                                                   @NotNull ProjectDebugAdapterModel model,
                                                                   @NotNull String name,
                                                                   @NotNull DebugAdapterFolderWriter writer,
-                                                                  boolean idOnly,
+                                                                  @NotNull WrittenFiles files,
                                                                   @NotNull BooleanSupplier current,
                                                                   @NotNull FolderRevision baseline)
             throws IOException {
@@ -1809,7 +1926,11 @@ public final class ProjectDebugAdapters implements Disposable {
         var onDisk = new DebugAdapterFolderContent(baseline.files());
         DebugAdapterFolderWriter.Result result;
         try {
-            result = idOnly ? writer.writeId(model, onDisk) : writer.write(model, onDisk);
+            result = switch (files) {
+                case OF_MODEL -> writer.write(model, onDisk);
+                case ID -> writer.writeId(model, onDisk);
+                case IGNORED_TEMPLATE_VERSION -> writer.writeIgnoredTemplateVersion(model, onDisk);
+            };
         } catch (DebugAdapterFolderWriter.NotAJsonObjectException e) {
             // A debug configuration which isn't a JSON object, which a folder can't keep, as the reader would refuse it:
             // the page refuses it first (DebugAdapterServerView#checkFields)
@@ -1929,6 +2050,26 @@ public final class ProjectDebugAdapters implements Disposable {
                                                  @NotNull Disposable parent) {
         debugConfigurationIdsListeners.add(listener);
         Disposer.register(parent, () -> debugConfigurationIdsListeners.remove(listener));
+    }
+
+    /**
+     * Tells, in this project, of the debug adapters of this project whose template a later LSP4IJ improved (#2589),
+     * once a load of the folders of the project registered them: each load checks them once, as one may bring a debug
+     * adapter whose template changed, or the update of a teammate, after which the debug adapter is no longer told of.
+     * On the event dispatch thread, as the load.
+     */
+    void checkTemplateUpdates() {
+        templateUpdates.check();
+    }
+
+    /**
+     * Returns the last check of {@link #checkTemplateUpdates}, which completes with the notifications which it showed.
+     *
+     * @return the last check.
+     */
+    @TestOnly
+    @NotNull CompletableFuture<List<Notification>> getTemplateCheck() {
+        return templateUpdates.getLastCheck();
     }
 
     /**

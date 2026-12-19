@@ -25,6 +25,12 @@ import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAd
 import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSettings;
 import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterStore;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
+import com.redhat.devtools.lsp4ij.project.FolderRevision;
+import com.redhat.devtools.lsp4ij.project.LanguageServerFolderReader;
+import com.redhat.devtools.lsp4ij.project.ProjectDebugAdapterModel;
+import com.redhat.devtools.lsp4ij.project.ProjectDebugAdapters;
+import com.redhat.devtools.lsp4ij.project.ProjectUserDefinedDebugAdapterServerDefinition;
+import com.redhat.devtools.lsp4ij.project.StoredInRow;
 import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import com.redhat.devtools.lsp4ij.templates.ServerTemplateBase;
@@ -43,6 +49,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -55,6 +62,14 @@ import java.util.stream.Stream;
  * <p>
  * The values of the debug adapter have the paths of the application's path macros written as those macros, as the
  * template and the base have them: the storage of the application expands them when it loads the settings.
+ * <p>
+ * A debug adapter which a project shares in {@code .lsp4ij/dap/} (#2588) has its values in the files of its folder,
+ * which an update compares and merges as the folder has them, and writes so, with its {@code base/} and its
+ * {@code template.json}, together, through {@link ProjectDebugAdapters}: a path which a file of the folder has written
+ * out stays so, rather than become {@code $USER_HOME$}, which LSP4IJ would resolve to the home of each teammate, and a
+ * {@code $…$} macro which the file has stays a macro. Its mappings are those which this IDE resolves, as the debug
+ * adapter has them: those of the base and of the template are compared without the others, of a language or a file
+ * type which this IDE doesn't have, which the folder keeps as they are, for the teammates who have them.
  */
 @ApiStatus.Internal
 public final class DebugAdapterTemplateUpdate extends TemplateUpdate {
@@ -117,8 +132,8 @@ public final class DebugAdapterTemplateUpdate extends TemplateUpdate {
         List<TemplateValue> values = new ArrayList<>();
         values.add(new TemplateValue(MAPPINGS, LanguageServerBundle.message("template.compare.part.mappings"), false,
                 ServerMappingSettings.toTemplateJson(getMappings()),
-                base != null ? ServerMappingSettings.toTemplateJson(base.getMappings()) : null,
-                ServerMappingSettings.toTemplateJson(template.getAllMappings())));
+                base != null ? ServerMappingSettings.toTemplateJson(resolved(base.getMappings())) : null,
+                ServerMappingSettings.toTemplateJson(resolved(template.getAllMappings()))));
         // Those of the debug adapter in their order, then those which only the template, or the base, has
         Map<String, LaunchConfiguration> server = byId(definition.getLaunchConfigurations());
         Map<String, LaunchConfiguration> baseConfigurations = byId(base != null ? base.getLaunchConfigurations() : null);
@@ -134,12 +149,12 @@ public final class DebugAdapterTemplateUpdate extends TemplateUpdate {
                     .orElse(id);
             values.add(new TemplateValue(DEBUG_CONFIGURATION + id,
                     DAPBundle.message("dap.settings.compare.with.template.debugConfiguration", name, id), true,
-                    content(server.get(id)),
+                    serverContent(server.get(id)),
                     base != null ? content(baseConfigurations.get(id)) : null,
                     content(templateConfigurations.get(id))));
         }
         values.add(new TemplateValue(INSTALLER, LanguageServerBundle.message("template.compare.part.installer"), true,
-                nonNull(CommandUtils.collapsePathMacros(definition.getInstallerConfiguration())),
+                serverValue(definition.getInstallerConfiguration()),
                 base != null ? nonNull(base.getInstallerConfiguration()) : null,
                 nonNull(template.getInstallerConfiguration())));
         return values;
@@ -148,6 +163,17 @@ public final class DebugAdapterTemplateUpdate extends TemplateUpdate {
     private @NotNull List<ServerMappingSettings> getMappings() {
         return Stream.concat(definition.getLanguageMappings().stream(), definition.getFileTypeMappings().stream())
                 .toList();
+    }
+
+    /**
+     * Returns the given mappings of the base or of the template as the debug adapter has them: for one which a project
+     * shares, only those which this IDE resolves, as its folder keeps the others apart (#2588); all of them for a debug
+     * adapter of the IDE.
+     */
+    private @NotNull List<ServerMappingSettings> resolved(@NotNull List<ServerMappingSettings> mappings) {
+        return definition instanceof ProjectUserDefinedDebugAdapterServerDefinition
+                ? mappings.stream().filter(LanguageServerFolderReader::isResolvable).toList()
+                : mappings;
     }
 
     private static @NotNull Map<String, LaunchConfiguration> byId(@Nullable List<LaunchConfiguration> configurations) {
@@ -161,6 +187,20 @@ public final class DebugAdapterTemplateUpdate extends TemplateUpdate {
         return configuration != null ? nonNull(CommandUtils.collapsePathMacros(configuration.getContent())) : "";
     }
 
+    private @NotNull String serverContent(@Nullable LaunchConfiguration configuration) {
+        return configuration != null ? serverValue(configuration.getContent()) : "";
+    }
+
+    /**
+     * Returns the given value of the debug adapter with the paths of its path macros written as those macros for a
+     * debug adapter of the IDE, and as its folder has it for one which a project shares.
+     */
+    private @NotNull String serverValue(@Nullable String value) {
+        return nonNull(definition instanceof ProjectUserDefinedDebugAdapterServerDefinition
+                ? value
+                : CommandUtils.collapsePathMacros(value));
+    }
+
     @Override
     public @Nullable String getIgnoredTemplateVersion() {
         return definition.getIgnoredTemplateVersion();
@@ -168,12 +208,50 @@ public final class DebugAdapterTemplateUpdate extends TemplateUpdate {
 
     @Override
     protected void setIgnoredTemplateVersion(@Nullable String version) {
+        if (definition instanceof ProjectUserDefinedDebugAdapterServerDefinition projectAdapter) {
+            // In its template.json alone, which the debug adapter takes from the write: the other files of the folder
+            // stay as they are, as those of a base without base/template.json, which the folder has no base for
+            if (!Objects.equals(version, projectAdapter.getModel().ignoredTemplateVersion())) {
+                ProjectDebugAdapters.getInstance(projectAdapter.getProject())
+                        .writeIgnoredTemplateVersion(projectAdapter, version);
+            }
+            return;
+        }
         definition.setIgnoredTemplateVersion(version);
         store.setIgnoredTemplateVersion(getServerId(), version);
     }
 
     @Override
+    protected @Nullable ServerTemplateBase getCurrentBase() {
+        return definition.getTemplateBase();
+    }
+
+    @Override
+    protected @Nullable String getCurrentTemplateId() {
+        return definition.getTemplateId();
+    }
+
+    @Override
+    protected @Nullable FolderRevision getFolderRevision() {
+        return definition instanceof ProjectUserDefinedDebugAdapterServerDefinition projectAdapter
+                ? projectAdapter.getRevision()
+                : null;
+    }
+
+    @Override
+    public @Nullable String getSharedFolder() {
+        return definition instanceof ProjectUserDefinedDebugAdapterServerDefinition projectAdapter
+                ? StoredInRow.folderText(projectAdapter.getProject(), projectAdapter.getFolder())
+                : null;
+    }
+
+    @Override
     public boolean isRegistered() {
+        if (definition instanceof ProjectUserDefinedDebugAdapterServerDefinition projectAdapter) {
+            // In its project, which the manager without a project doesn't see
+            var adapters = ProjectDebugAdapters.getInstanceIfCreated(projectAdapter.getProject());
+            return adapters != null && adapters.getDebugAdapterServer(getServerId()) == definition;
+        }
         return DebugAdapterManager.getInstance().getDebugAdapterServerById(getServerId()) == definition
                 && getSettings() != null;
     }
@@ -181,8 +259,8 @@ public final class DebugAdapterTemplateUpdate extends TemplateUpdate {
     @Override
     protected void save(@NotNull Project project,
                         @NotNull Map<String, String> values,
-                        @NotNull ServerTemplateBase base) {
-        var settings = Objects.requireNonNull(getSettings(), "settings of a registered debug adapter");
+                        @NotNull ServerTemplateBase base,
+                        @Nullable FolderRevision revision) {
         // Read first, as they may not be the JSON of mappings: nothing is saved then
         String mappings = values.get(MAPPINGS);
         List<ServerMappingSettings> languageMappings = definition.getLanguageMappings();
@@ -195,6 +273,30 @@ public final class DebugAdapterTemplateUpdate extends TemplateUpdate {
             fileTypeMappings = byLanguage.get(false);
         }
         var newBase = (DAPTemplateBase) base;
+        if (definition instanceof ProjectUserDefinedDebugAdapterServerDefinition projectAdapter) {
+            var updatedMappings = mappings != null
+                    ? Stream.concat(languageMappings.stream(), fileTypeMappings.stream()).toList()
+                    : null;
+            var launchConfigurations = getLaunchConfigurations(values, newBase);
+            // The files of the folder, of its base and its template.json, in one write, against the revision which the
+            // action took as it began; the mappings of languages and file types which this IDE doesn't have, which the
+            // update doesn't show, stay as the model has them apart, for the teammates who have them
+            writeFolder(projectAdapter, model -> {
+                var updated = model.toBuilder();
+                if (updatedMappings != null) {
+                    updated.mappings(updatedMappings);
+                }
+                if (values.containsKey(INSTALLER)) {
+                    updated.installerConfiguration(values.get(INSTALLER));
+                }
+                return updated.launchConfigurations(launchConfigurations)
+                        .templateBase(newBase)
+                        .ignoredTemplateVersion(getIgnoredVersionAfterUpdate(model.ignoredTemplateVersion(), newBase))
+                        .build();
+            }, revision);
+            return;
+        }
+        var settings = Objects.requireNonNull(getSettings(), "settings of a registered debug adapter");
 
         // As the settings page saves it, with the values which the update doesn't change as the settings have them
         DebugAdapterManager.getInstance().updateServerDefinition(
@@ -219,6 +321,20 @@ public final class DebugAdapterTemplateUpdate extends TemplateUpdate {
 
         store.setTemplateBase(getServerId(), newBase);
         definition.setTemplateBase(newBase);
+        setIgnoredTemplateVersion(null);
+    }
+
+    /**
+     * Writes the model which the given change makes of the current one of the given debug adapter of a project to its
+     * folder, at once, against the given revision, or the one which its model was made from.
+     *
+     * @throws NotSavedException if the folder can't be written: nothing changes then, unless the write couldn't put
+     *                           back what it changed.
+     */
+    private static void writeFolder(@NotNull ProjectUserDefinedDebugAdapterServerDefinition projectAdapter,
+                                    @NotNull UnaryOperator<ProjectDebugAdapterModel> change,
+                                    @Nullable FolderRevision revision) {
+        ProjectDebugAdapters.getInstance(projectAdapter.getProject()).writeFromTemplate(projectAdapter, change, revision);
     }
 
     /**
