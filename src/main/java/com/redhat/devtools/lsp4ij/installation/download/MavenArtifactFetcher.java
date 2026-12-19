@@ -80,7 +80,7 @@ public class MavenArtifactFetcher implements AssetFetcher {
         doc.addProperty("a", artifactId);
         doc.addProperty("latestVersion", version);
         if (docMatcher.apply(doc)) {
-            String url = getArtifactUrl() + version + "/" + artifactId + "-" + version + ".jar";
+            String url = getJarUrl(version);
             reporter.setText("Artifact found " + url);
             return url;
         }
@@ -97,14 +97,22 @@ public class MavenArtifactFetcher implements AssetFetcher {
         return repositoryUrl + groupId.replace('.', '/') + "/" + artifactId + "/";
     }
 
+    private @NotNull String getMetadataUrl() {
+        return getArtifactUrl() + "maven-metadata.xml";
+    }
+
+    private @NotNull String getJarUrl(@NotNull String version) {
+        return getArtifactUrl() + version + "/" + artifactId + "-" + version + ".jar";
+    }
+
     private @Nullable String getOrLoadRelease(@NotNull Reporter reporter) {
         if (release != null) {
             return release;
         }
-        String url = getArtifactUrl() + "maven-metadata.xml";
+        String url = getMetadataUrl();
         reporter.setText("> Loading Maven metadata: " + url);
         try {
-            release = releaseOf(HttpRequests.request(url).readString());
+            release = readRelease(0);
             if (release == null) {
                 reporter.setText("No release in " + url);
             }
@@ -113,6 +121,69 @@ public class MavenArtifactFetcher implements AssetFetcher {
             reporter.setText("Error while loading Maven metadata: ", e);
             LOGGER.warn("Cannot load the Maven metadata of the artifact {}:{}", groupId, artifactId, e);
             return null;
+        }
+    }
+
+    /**
+     * Reads the latest release of the artifact from its {@code maven-metadata.xml}, as {@link #getDownloadUrl} and the
+     * audit of the installers' downloads both do.
+     *
+     * @param timeoutMillis the timeout of the connection and of the read, or 0 for those of {@link HttpRequests}.
+     * @return the latest release, or null if the artifact has none.
+     * @throws JDOMException if the metadata isn't XML.
+     * @throws IOException   if the metadata can't be read, as {@link HttpRequests.HttpStatusException} for an HTTP error.
+     */
+    private @Nullable String readRelease(int timeoutMillis) throws IOException, JDOMException {
+        var request = HttpRequests.request(getMetadataUrl());
+        if (timeoutMillis > 0) {
+            request = request.connectTimeout(timeoutMillis).readTimeout(timeoutMillis);
+        }
+        return releaseOf(request.readString());
+    }
+
+    /**
+     * What the audit of the installers' downloads, in the tests, learns of the latest release of an artifact.
+     */
+    enum LookupStatus {
+        FOUND,
+        NOT_FOUND,
+        HTTP_ERROR,
+        PARSE_ERROR,
+        NETWORK_ERROR
+    }
+
+    /**
+     * The latest release of an artifact and the URL of its jar, or why the audit found none.
+     */
+    record LookupResult(@NotNull LookupStatus status,
+                        @Nullable String version,
+                        @Nullable String downloadUrl,
+                        @Nullable String errorMessage) {
+    }
+
+    /**
+     * For the audit of the installers' downloads, in the tests: the latest release of the artifact and the URL of its
+     * jar, as {@link #getDownloadUrl} finds them, or why there is none. It keeps nothing, unlike getDownloadUrl.
+     *
+     * @param timeoutMillis the timeout of the connection and of the read, or 0 for those of {@link HttpRequests}.
+     * @return the result of the lookup.
+     */
+    @NotNull LookupResult lookUpLatestRelease(int timeoutMillis) {
+        String url = getMetadataUrl();
+        try {
+            String version = readRelease(timeoutMillis);
+            return version != null
+                    ? new LookupResult(LookupStatus.FOUND, version, getJarUrl(version), null)
+                    : new LookupResult(LookupStatus.NOT_FOUND, null, null, "No release in " + url);
+        } catch (HttpRequests.HttpStatusException e) {
+            var status = e.getStatusCode() == 404 ? LookupStatus.NOT_FOUND : LookupStatus.HTTP_ERROR;
+            return new LookupResult(status, null, null, "HTTP " + e.getStatusCode() + " for " + url);
+        } catch (JDOMException e) {
+            return new LookupResult(LookupStatus.PARSE_ERROR, null, null,
+                    "The metadata " + url + " isn't XML: " + e.getMessage());
+        } catch (IOException e) {
+            return new LookupResult(LookupStatus.NETWORK_ERROR, null, null,
+                    e.getClass().getSimpleName() + " for " + url + ": " + e.getMessage());
         }
     }
 
