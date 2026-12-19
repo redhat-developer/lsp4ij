@@ -19,7 +19,11 @@ import org.jetbrains.annotations.NotNull;
 /**
  * Provider for workspace folder strategies.
  *
- * <p>This interface is used to register workspace folder strategies via the extension point.</p>
+ * <p>This interface is meant to register workspace folder strategies with the extension point
+ * {@link WorkspaceFolderStrategy#EP_NAME}, which LSP4IJ doesn't read yet: a plugin gives its strategy with
+ * {@link com.redhat.devtools.lsp4ij.client.features.LSPWorkspaceFolderFeature#createStrategy()}. It stays experimental
+ * until the extension point is either used or removed, see
+ * <a href="https://github.com/redhat-developer/lsp4ij/issues/2752">#2752</a>.</p>
  */
 @ApiStatus.Experimental
 public interface WorkspaceFolderStrategyProvider {

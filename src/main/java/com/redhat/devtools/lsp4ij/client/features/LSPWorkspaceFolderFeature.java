@@ -37,7 +37,6 @@ import java.util.concurrent.ConcurrentHashMap;
  * By default, it uses the project base directories. You can customize this by providing a JSON
  * configuration to use content roots and/or marker-based detection.</p>
  */
-@ApiStatus.Experimental
 public class LSPWorkspaceFolderFeature {
 
     private LSPClientFeatures clientFeatures;

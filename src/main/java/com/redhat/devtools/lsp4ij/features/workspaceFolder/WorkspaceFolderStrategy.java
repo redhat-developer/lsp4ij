@@ -32,12 +32,17 @@ import java.util.List;
  * and reported to the language server. Different strategies can be used for different
  * language servers or project setups.</p>
  *
- * <p>Implementations can be registered via the extension point:
- * {@code com.redhat.devtools.lsp4ij.workspaceFolderStrategy}</p>
+ * <p>A plugin gives the strategy of its language server with
+ * {@link com.redhat.devtools.lsp4ij.client.features.LSPWorkspaceFolderFeature#createStrategy()}.</p>
  */
-@ApiStatus.Experimental
 public interface WorkspaceFolderStrategy {
 
+    /**
+     * The extension point {@code com.redhat.devtools.lsp4ij.workspaceFolderStrategy}, which LSP4IJ doesn't read: a
+     * {@link WorkspaceFolderStrategyProvider} registered with it gives no strategy. It stays experimental until it is
+     * either used or removed, see <a href="https://github.com/redhat-developer/lsp4ij/issues/2752">#2752</a>.
+     */
+    @ApiStatus.Experimental
     ExtensionPointName<WorkspaceFolderStrategyProvider> EP_NAME = ExtensionPointName.create("com.redhat.devtools.lsp4ij.workspaceFolderStrategy");
 
     /**
