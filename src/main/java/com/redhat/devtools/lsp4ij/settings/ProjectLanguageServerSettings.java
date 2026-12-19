@@ -36,6 +36,8 @@ import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.ServerMessageHandler;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.project.ProjectLanguageServers;
+import com.redhat.devtools.lsp4ij.project.ProjectServersLoader;
+import com.redhat.devtools.lsp4ij.project.ProjectServersLoader.LoadState;
 import com.redhat.devtools.lsp4ij.project.ProjectUserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinitionListener;
@@ -59,6 +61,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -541,9 +544,34 @@ public class ProjectLanguageServerSettings extends LanguageServerSettings implem
      * its template nor its name, as an earlier LSP4IJ saved them, those of the language server: the next save of the
      * project writes them, and another IDE finds the language server by them, without the user applying its settings
      * first. The settings stored with another id, as another IDE stored them, stay as they are, and so do those which
-     * store a template or a name already, which a save of their settings in this IDE updates.
+     * store a template or a name already, which a save of their settings in this IDE updates. Not before the language
+     * servers of the project are loaded, nor in a project which isn't trusted, which doesn't load them: the id of one
+     * of them, which a language server of the IDE has too, as one copied to the project, would otherwise give the
+     * settings, which the project shares, the template and the name of the language server of the IDE (#2588).
      */
     private void rememberLanguageServers(@NotNull MyState state) {
+        CompletableFuture<LoadState> loaded = ProjectServersLoader.getInstance(project).whenLoaded();
+        if (loaded.isDone()) {
+            if (!loaded.isCompletedExceptionally() && loaded.join() != LoadState.NOT_TRUSTED) {
+                rememberLanguageServersNow(state);
+            }
+            return;
+        }
+        loaded.thenAccept(loadState -> {
+            if (loadState != LoadState.NOT_TRUSTED) {
+                // The settings as they are once the language servers of the project are loaded, which a load of the
+                // shared file may have replaced since
+                ApplicationManager.getApplication().invokeLater(() -> {
+                    var current = getState();
+                    if (current != null) {
+                        rememberLanguageServersNow(current);
+                    }
+                }, project.getDisposed());
+            }
+        });
+    }
+
+    private void rememberLanguageServersNow(@NotNull MyState state) {
         var registry = LanguageServersRegistry.getInstance();
         state.myState.forEach((id, settings) -> {
             if (StringUtils.isBlank(settings.getServerTemplateId()) && StringUtils.isBlank(settings.getServerName())

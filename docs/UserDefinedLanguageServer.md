@@ -30,6 +30,12 @@ Once you clicked on either of them, the dialog will appear:
 
 When you click the `OK` button, the language server will be created.
 
+`Store in` chooses where: `This IDE`, the default, stores it in the settings of the IDE, for all your projects, and
+`This project` stores it in the `.lsp4ij/lsp` folder of the project, which shares it with everybody who uses the
+project once the folder is committed. See [Language servers of the project](#language-servers-of-the-project).
+
+![Store in This project](./images/user-defined-ls/StoreInProject.png)
+
 If the language server definition [declares an installer](./Installer.md)
 in the [Installer tab](#installer-tab), the installer runs at the first start of the language server: it checks the
 installation, installs the language server if the check fails, and then starts it. See
@@ -463,6 +469,48 @@ With `serverInstances`, the preview shows each language server instance with its
 If a file is not included in any workspace folder, it will appear under a "(No root)" node:
 
 ![Root type - PROJECT_BASE - lazy](./images/workspace-folders/RootType_PROJECT_BASE_noRoot.png)
+
+## Language servers of the project
+
+A project can share language servers with everybody who uses it: each one is a folder of `.lsp4ij/lsp` in the project,
+with the files of a [template](#custom-template-structure), which you commit with the project. In this project, a
+language server of the project replaces the language server of the IDE with the same id.
+
+`This project` of [Store in](#new-language-server-dialog) creates one. LSP4IJ starts the language servers of a project
+only once the project is trusted, as they run programs: `This project` is unavailable in a project which isn't trusted.
+
+Once the project has language servers, or a `.lsp4ij/lsp` folder, `Settings | Languages & Frameworks | Language
+Servers (LSP4IJ)` lists them in the `This project (.lsp4ij/lsp)` group, and those of the IDE and of the plugins in the
+`This IDE` group. A language server of the IDE which one of the project replaces says `replaced in this project`.
+
+![Language servers of the project](./images/user-defined-ls/LanguageServersOfTheProject.png)
+
+The page of a language server of the project says where it is stored, with a link which opens its `template.json`.
+`Apply` writes its folder. Some values stay on this machine, and the page says which ones a language server has: the
+values of its inputs, and a command which an installer set, which the folder couldn't take. The project doesn't share
+environment variables either.
+
+A change of the folder which the page has loaded, as the command which an installer writes, or a pull while the page
+of the language server shows in the console, shows in the page where you didn't change it, and `Apply` keeps it; where
+you did, `Apply` tells you that the folder changed, and the next `Apply` writes your change over it. A pull, or another
+tool, which changes the folder while the settings show loads only once you close them: until then, the page doesn't
+show the change, and `Apply` tells you that the folder changed. To keep the change, close the settings and open them
+again, which shows it, before you make your edits; `Apply` again writes all the values of the page over the change.
+
+The context menu of the list moves and copies language servers, which keep their id, so that their settings and run
+configurations still find them:
+
+ * `Copy to Project` stores a copy of a language server of the IDE in the project: the other projects keep the one of
+   the IDE.
+ * `Move to Project` stores it in the project, and removes it from the IDE: the other projects no longer have it.
+ * `Move to IDE` stores a language server of the project in the settings of the IDE, and removes its folder from the
+   project.
+
+`Remove` of a language server of the project deletes its folder, which the local history keeps, for everybody who uses
+the project once the change is committed.
+
+When the project isn't trusted, the list says how many language servers of the project wait for its trust, with a link
+which trusts it.
 
 ## Using template
 Template can be used to quickly create user defined language server pre-filled 

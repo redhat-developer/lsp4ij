@@ -599,7 +599,7 @@ public class ProjectLanguageServersTest extends ProjectLanguageServersTestCase {
             }
         });
 
-        assertTrue(servers.register(projectServer));
+        assertFalse("a listener unregistered it as it was added", servers.register(projectServer));
 
         assertEquals(List.of("removed IDE", "removed project", "added IDE"), events);
         assertNull(servers.getServerDefinition(shadowedId));

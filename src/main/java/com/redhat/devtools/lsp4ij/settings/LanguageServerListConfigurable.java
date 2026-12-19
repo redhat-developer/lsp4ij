@@ -45,7 +45,9 @@ import com.intellij.openapi.ui.popup.JBPopupFactory;
 import com.intellij.openapi.util.CheckedDisposable;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.NlsContexts;
+import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.openapi.vfs.VirtualFile;
+import com.intellij.ui.EditorNotificationPanel;
 import com.intellij.ui.TreeUIHelper;
 import com.intellij.ui.awt.RelativePoint;
 import com.intellij.ui.components.ActionLink;
@@ -55,6 +57,7 @@ import com.intellij.ui.speedSearch.SpeedSearchSupply;
 import com.intellij.util.IconUtil;
 import com.intellij.util.ui.JBUI;
 import com.intellij.util.ui.UIUtil;
+import com.intellij.util.ui.tree.TreeUtil;
 import com.redhat.devtools.lsp4ij.LSPNotificationConstants;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
@@ -67,14 +70,20 @@ import com.redhat.devtools.lsp4ij.internal.NotificationLinks;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate;
 import com.redhat.devtools.lsp4ij.launching.ui.NewLanguageServerDialog;
+import com.redhat.devtools.lsp4ij.project.ProjectLanguageServers;
+import com.redhat.devtools.lsp4ij.project.ProjectServersLoader;
+import com.redhat.devtools.lsp4ij.project.ProjectUserDefinedLanguageServerDefinition;
+import com.redhat.devtools.lsp4ij.project.ServerStoreChoice;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinitionListener;
 import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerInstaller;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NonNls;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.PropertyKey;
 import org.jetbrains.annotations.TestOnly;
 
 import javax.swing.JButton;
@@ -91,14 +100,18 @@ import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Point;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -109,6 +122,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
+import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -133,30 +148,29 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
 
         @Override
         public void handleAdded(@NotNull LanguageServerDefinitionListener.LanguageServerAddedEvent event) {
-            Runnable updateTree = () -> addAddedServerNodes(event.serverDefinitions);
-            if (ApplicationManager.getApplication().isDispatchThread()) {
-                updateTree.run();
-            } else {
-                ApplicationManager.getApplication().invokeLater(updateTree, ModalityState.any(), project.getDisposed());
-            }
+            onEventDispatchThread(LanguageServerListConfigurable.this::syncTree);
         }
 
         @Override
         public void handleRemoved(@NotNull LanguageServerDefinitionListener.LanguageServerRemovedEvent event) {
-            reloadTree();
+            // The nodes of the other language servers stay, with their edits
+            onEventDispatchThread(LanguageServerListConfigurable.this::syncTree);
         }
 
         @Override
         public void handleChanged(@NotNull LanguageServerChangedEvent event) {
-            if (event.getUpdatedBy() != LanguageServerDefinitionEvent.UpdatedBy.INSTALLER) {
+            // An update of an installer, and a load of the folder of a language server which the project shares, as
+            // by a pull, are taken by its page where it has no edit (#2588)
+            if (event.getUpdatedBy() != LanguageServerDefinitionEvent.UpdatedBy.INSTALLER
+                    && !(event.serverDefinition instanceof ProjectUserDefinedLanguageServerDefinition)) {
                 return;
             }
-            String serverId = event.serverDefinition.getId();
-            pendingInstallerUpdateServerIds.add(serverId);
-            ApplicationManager.getApplication().invokeLater(() -> syncPendingInstallerUpdates(serverId),
-                    ModalityState.any(), project.getDisposed());
+            syncLater(event.serverDefinition.getId());
         }
     };
+    // The configurations of the language servers of the project, which a load of their folders changes, as a pull of
+    // their settings.json, which the listener above doesn't hear of: their pages take them where they have no edit
+    private final LanguageServerSettingsListener configurationsListener = event -> syncLater(event.languageServerId());
 
     private boolean isTreeInitialized;
     private final LanguageServersConfigurationTab configurationTab = new LanguageServersConfigurationTab();
@@ -168,11 +182,31 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
     private @Nullable Balloon lastFeedbackBalloon;
     private @Nullable JPanel lastFeedbackPanel;
     private long lastFeedbackFadeoutTime = -1L;
+    // True to select the group of the language servers of the project once the tree is loaded, as Show in Settings of
+    // the notification of a project which isn't trusted does (#2588)
+    private boolean selectProjectGroup;
+    // Tells that the project isn't trusted, and that its language servers wait for it, with an action which trusts it;
+    // hidden otherwise
+    private final EditorNotificationPanel untrustedBanner = new EditorNotificationPanel(EditorNotificationPanel.Status.Warning);
+    // The language servers of the project, which the list listens to; null for a disposed or the default project
+    private final @Nullable ProjectLanguageServers projectServers;
+    // The language servers of the project which the user removes with Remove, while it runs: the sync which the removal
+    // makes doesn't warn that the edits of their pages are lost, as by a pull
+    private final Set<LanguageServerDefinition> removedByTheUser = Collections.newSetFromMap(new IdentityHashMap<>());
 
     public LanguageServerListConfigurable(@NotNull Project project) {
         this.project = project;
         this.serverDefinitionsSupplier = () -> LanguageServersRegistry.getInstance().getServerDefinitions();
         LanguageServersRegistry.getInstance().addLanguageServerDefinitionListener(listener);
+        // And the language servers which the project shares, which the registry doesn't tell of (#2588)
+        projectServers = project.isDisposed() || project.isDefault() ? null : ProjectLanguageServers.getInstance(project);
+        if (projectServers != null) {
+            projectServers.addLanguageServerDefinitionListener(listener);
+            projectServers.getStore().getConfigurations().addSettingsListener(configurationsListener);
+        }
+        untrustedBanner.createActionLabel(LanguageServerBundle.message("language.server.project.not.trusted.trust"),
+                this::trustProject);
+        untrustedBanner.setVisible(false);
     }
 
     @Override
@@ -184,7 +218,8 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
         }
         // Two tabs: the list of language servers, and the settings for all of them (#2383)
         var tabs = new JBTabbedPane();
-        tabs.addTab(LanguageServerBundle.message("language.servers.tab.servers"), super.createComponent());
+        tabs.addTab(LanguageServerBundle.message("language.servers.tab.servers"),
+                JBUI.Panels.simplePanel(super.createComponent()).addToTop(untrustedBanner));
         tabs.addTab(LanguageServerBundle.message("language.servers.tab.configuration"), configurationTab.createComponent());
         return tabs;
     }
@@ -210,6 +245,18 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
         super.initTree();
         TreeUIHelper.getInstance()
                 .installTreeSpeedSearch(myTree, treePath -> ((MyNode) treePath.getLastPathComponent()).getDisplayName(), true);
+    }
+
+    /**
+     * Lists the group of the language servers of the project first, then that of the IDE, and the language servers of
+     * a group by their names.
+     */
+    @Override
+    protected Comparator<MyNode> getNodeComparator() {
+        Comparator<MyNode> byGroup = Comparator.comparingInt(node ->
+                ServerGroupConfigurable.isGroup(node, ServerGroupConfigurable.Group.PROJECT) ? 0
+                        : ServerGroupConfigurable.isGroup(node, ServerGroupConfigurable.Group.IDE) ? 1 : 2);
+        return byGroup.thenComparing(super.getNodeComparator());
     }
 
     @Override
@@ -241,7 +288,18 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
                     return;
                 }
                 for (var serverDefinition : getSelectedUserDefinedDefinitions()) {
-                    LanguageServersRegistry.getInstance().removeServerDefinition(project, serverDefinition);
+                    if (serverDefinition instanceof ProjectUserDefinedLanguageServerDefinition projectServer) {
+                        // With its folder, once the user confirmed that it is removed for everybody (#2588). The user
+                        // removes the edits of its page too, which the sync of the removal doesn't warn of
+                        removedByTheUser.add(projectServer);
+                        try {
+                            LanguageServerStoreActions.removeFromProject(project, projectServer);
+                        } finally {
+                            removedByTheUser.remove(projectServer);
+                        }
+                    } else {
+                        LanguageServersRegistry.getInstance().removeServerDefinition(project, serverDefinition);
+                    }
                 }
             }
 
@@ -350,7 +408,7 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
             }
         };
 
-        return Arrays.asList(
+        List<AnAction> actions = new ArrayList<>(Arrays.asList(
                 addAction,
                 removeAction,
                 Separator.create(),
@@ -362,7 +420,82 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
                 reinstallAction,
                 Separator.create(),
                 copyStartCommandAction
-        );
+        ));
+        if (fromPopup) {
+            // Between the IDE and the project, which shares a language server in .lsp4ij/lsp (G21 of #2588)
+            actions.add(Separator.create());
+            actions.add(new StoreAction("language.server.action.copy.to.project",
+                    definition -> isOfTheIde(definition) && ServerStoreChoice.canStoreIn(project),
+                    definition -> LanguageServerStoreActions.copyToProject(project,
+                            (UserDefinedLanguageServerDefinition) definition)));
+            actions.add(new StoreAction("language.server.action.move.to.project",
+                    definition -> isOfTheIde(definition) && ServerStoreChoice.canStoreIn(project),
+                    definition -> LanguageServerStoreActions.moveToProject(project,
+                            (UserDefinedLanguageServerDefinition) definition)));
+            actions.add(new StoreAction("language.server.action.move.to.ide",
+                    definition -> definition instanceof ProjectUserDefinedLanguageServerDefinition,
+                    definition -> LanguageServerStoreActions.moveToIde(project,
+                            (ProjectUserDefinedLanguageServerDefinition) definition)));
+        }
+        return actions;
+    }
+
+    /**
+     * Returns true if the given language server is a user-defined one of the IDE which the project doesn't replace
+     * with one of its own, which can be copied or moved to the project.
+     */
+    private boolean isOfTheIde(@NotNull LanguageServerDefinition definition) {
+        return definition instanceof UserDefinedLanguageServerDefinition
+                && !(definition instanceof ProjectUserDefinedLanguageServerDefinition)
+                && !ProjectLanguageServers.getSnapshot(project).isShadowed(definition);
+    }
+
+    /**
+     * An action of the context menu which copies or moves the selected language server between the IDE and the
+     * project: it runs at once, as Add and Remove do, on one language server which it applies to, and waits for the
+     * edits of its page to be applied first, as they would otherwise be lost, or be written to the other place.
+     */
+    private final class StoreAction extends DumbAwareAction {
+
+        private final Predicate<LanguageServerDefinition> appliesTo;
+        private final Function<LanguageServerDefinition, ? extends @Nullable LanguageServerDefinition> run;
+
+        private StoreAction(@NotNull @PropertyKey(resourceBundle = LanguageServerBundle.BUNDLE) String key,
+                            @NotNull Predicate<LanguageServerDefinition> appliesTo,
+                            @NotNull Function<LanguageServerDefinition, ? extends @Nullable LanguageServerDefinition> run) {
+            super(LanguageServerBundle.message(key), LanguageServerBundle.message(key + ".description"), null);
+            this.appliesTo = appliesTo;
+            this.run = run;
+        }
+
+        @Override
+        public void actionPerformed(@NotNull AnActionEvent e) {
+            var definition = getSingleSelectedDefinition();
+            if (project.isDisposed() || definition == null || !appliesTo.test(definition)
+                    || isSingleSelectedNodeModified()) {
+                return;
+            }
+            var result = run.apply(definition);
+            if (result != null) {
+                syncTree();
+                selectNodeAndInitializeDetails(result);
+            }
+        }
+
+        @Override
+        public void update(@NotNull AnActionEvent e) {
+            var definition = project.isDisposed() ? null : getSingleSelectedDefinition();
+            boolean applies = definition != null && appliesTo.test(definition);
+            e.getPresentation().setVisible(applies);
+            String reason = applies ? applyChangesFirstReason(isSingleSelectedNodeModified()) : null;
+            e.getPresentation().setEnabled(applies && reason == null);
+            e.getPresentation().setDescription(reason != null ? reason : getTemplatePresentation().getDescription());
+        }
+
+        @Override
+        public @NotNull ActionUpdateThread getActionUpdateThread() {
+            return ActionUpdateThread.EDT;
+        }
     }
 
     private @NotNull List<LanguageServerDefinition> getSelectedDefinitions() {
@@ -397,12 +530,19 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
         return getSelectedUserDefinedDefinitions();
     }
 
+    /**
+     * Returns the user-defined language servers of the list, which Export All exports: those which the project shares,
+     * as the list shows them first (#2588), and those of the IDE, also one which a language server of the project
+     * replaces. The export has no ids, so that its import, which stores a language server in the IDE unless the user
+     * stores it in the project, makes new ones.
+     */
     private @NotNull List<LanguageServerDefinition> getAllExportableDefinitions() {
         if (project.isDisposed()) {
             return List.of();
         }
-        return serverDefinitionsSupplier.get().stream()
-                .filter(UserDefinedLanguageServerDefinition.class::isInstance)
+        return Stream.concat(ProjectLanguageServers.getSnapshot(project).getServerDefinitions().stream(),
+                        serverDefinitionsSupplier.get().stream()
+                                .filter(UserDefinedLanguageServerDefinition.class::isInstance))
                 .map(LanguageServerDefinition.class::cast)
                 .toList();
     }
@@ -461,8 +601,12 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
         if (project.isDisposed()) {
             return false;
         }
-        MyNode[] selectedNodes = myTree.getSelectedNodes(MyNode.class, null);
-        return selectedNodes.length == 1 && isNodeModified(selectedNodes[0]);
+        // The language server which the actions of one apply to (getSingleSelectedDefinition), also with a group
+        // selected with it
+        var selectedServers = Stream.of(myTree.getSelectedNodes(MyNode.class, null))
+                .filter(node -> node.getConfigurable() instanceof LanguageServerConfigurable)
+                .toList();
+        return selectedServers.size() == 1 && isNodeModified(selectedServers.get(0));
     }
 
     private boolean isAnyUserDefinedNodeModified() {
@@ -470,15 +614,25 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
         if (project.isDisposed() || myRoot == null) {
             return false;
         }
-        for (int i = 0; i < myRoot.getChildCount(); i++) {
-            if (myRoot.getChildAt(i) instanceof MyNode node
-                    && node.getConfigurable() instanceof LanguageServerConfigurable lsConfigurable
-                    && lsConfigurable.getEditableObject() instanceof UserDefinedLanguageServerDefinition
+        for (var lsConfigurable : serverConfigurables()) {
+            if (lsConfigurable.getEditableObject() instanceof UserDefinedLanguageServerDefinition
                     && lsConfigurable.isModified()) {
                 return true;
             }
         }
         return false;
+    }
+
+    /**
+     * Returns the pages of the language servers of the list, also those in its groups.
+     */
+    private @NotNull List<LanguageServerConfigurable> serverConfigurables() {
+        return TreeUtil.treeNodeTraverser(myRoot)
+                .filter(MyNode.class)
+                .filterMap(node -> node.getConfigurable() instanceof LanguageServerConfigurable lsConfigurable
+                        ? lsConfigurable
+                        : null)
+                .toList();
     }
 
     private static @Nullable String applyChangesFirstReason(boolean modified) {
@@ -905,6 +1059,11 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
     }
 
     @TestOnly
+    @NotNull EditorNotificationPanel getUntrustedBanner() {
+        return untrustedBanner;
+    }
+
+    @TestOnly
     boolean hasPendingInstallerUpdates() {
         return !pendingInstallerUpdateServerIds.isEmpty();
     }
@@ -976,6 +1135,11 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
                 existingNames.add(def.getDisplayName());
             }
         }
+        // And those of the project, which the list shows too (#2588), as the export of one which Export All exports
+        // comes back
+        for (var def : ProjectLanguageServers.getSnapshot(project).getServerDefinitions()) {
+            existingNames.add(def.getDisplayName());
+        }
         if (!existingNames.contains(trimmed)) {
             return trimmed;
         }
@@ -994,7 +1158,7 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
             return;
         }
         if (findNodeByObject(myRoot, created) == null) {
-            addLanguageServerDefinitionNode(created);
+            syncTree();
         }
         selectNodeAndInitializeDetails(created);
         Notification notification = new Notification(
@@ -1005,35 +1169,131 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
         showSettingsFeedback(e, notification);
     }
 
-    private void addAddedServerNodes(@NotNull Collection<LanguageServerDefinition> addedDefinitions) {
+    /**
+     * Runs the given change of the tree on the event dispatch thread, at once if it is there.
+     */
+    private void onEventDispatchThread(@NotNull Runnable change) {
+        if (ApplicationManager.getApplication().isDispatchThread()) {
+            change.run();
+        } else {
+            ApplicationManager.getApplication().invokeLater(change, ModalityState.any(), project.getDisposed());
+        }
+    }
+
+    /**
+     * Returns true if the list shows the language servers in two groups, those of the project and those of the IDE:
+     * only once the project shares language servers, or has their folder {@code .lsp4ij/lsp}, so that the list of
+     * those who don't use them stays as it was (G20 of #2588).
+     */
+    private boolean isGrouped() {
+        if (project.isDisposed() || project.isDefault()) {
+            return false;
+        }
+        if (!ProjectLanguageServers.getSnapshot(project).isEmpty()) {
+            return true;
+        }
+        Path folder = ProjectServersLoader.getServersFolder(project, true);
+        return folder != null && Files.isDirectory(folder);
+    }
+
+    /**
+     * Loads the tree again, with a new page for each language server, which loses their edits, as Reset does.
+     */
+    private void reloadTree() {
+        for (var lsConfigurable : serverConfigurables()) {
+            lsConfigurable.disposeUIResources();
+        }
+        myRoot.removeAllChildren();
+        syncTree();
+    }
+
+    /**
+     * Updates the tree with the language servers of the IDE and of the project as they are now: the node of a
+     * language server which is still there stays, with its page and its edits, under its group, a new one gets a
+     * node, and the node of one which is gone is removed. The groups come and go as the project shares language
+     * servers or not ({@link #isGrouped()}), and a language server of the IDE which one of the project replaces shows
+     * that it is replaced.
+     */
+    private void syncTree() {
         if (project.isDisposed() || myRoot == null || myTree == null) {
             return;
         }
-        for (LanguageServerDefinition definition : addedDefinitions) {
-            if (findNodeByObject(myRoot, definition) == null) {
-                addLanguageServerDefinitionNode(definition);
+        var selected = getSelectedNode();
+        // The node of each language server which the tree has, by its definition
+        Map<LanguageServerDefinition, MyNode> nodes = new IdentityHashMap<>();
+        MyNode projectGroup = null;
+        MyNode ideGroup = null;
+        for (var node : TreeUtil.treeNodeTraverser(myRoot).filter(MyNode.class)) {
+            if (node.getConfigurable() instanceof LanguageServerConfigurable lsConfigurable) {
+                nodes.put(lsConfigurable.getEditableObject(), node);
+            } else if (ServerGroupConfigurable.isGroup(node, ServerGroupConfigurable.Group.PROJECT)) {
+                projectGroup = node;
+            } else if (ServerGroupConfigurable.isGroup(node, ServerGroupConfigurable.Group.IDE)) {
+                ideGroup = node;
             }
         }
-        if (displayNodeName != null) {
-            ApplicationManager.getApplication().invokeLater(() -> {
-                selectNodeInTree(displayNodeName);
-                displayNodeName = null;
-            });
+        var snapshot = ProjectLanguageServers.getSnapshot(project);
+        List<MyNode> ideNodes = new ArrayList<>();
+        for (var definition : LanguageServersRegistry.getInstance().getServerDefinitions()) {
+            ideNodes.add(nodeOf(definition, nodes));
         }
-    }
-
-    private void addLanguageServerDefinitionNode(LanguageServerDefinition languageServerDefinition) {
-        MyNode node = new MyNode(new LanguageServerConfigurable(languageServerDefinition, TREE_UPDATER, project));
-        addNode(node, myRoot);
-    }
-
-    private void reloadTree() {
+        List<MyNode> projectNodes = new ArrayList<>();
+        for (var definition : snapshot.getServerDefinitions()) {
+            projectNodes.add(nodeOf(definition, nodes));
+        }
+        // What remains are the nodes of the language servers which are gone, as the folder of one of the project which
+        // a pull deleted, whose edits are lost with them, which the user is told, unless the user removed it
+        List<String> lostEdits = new ArrayList<>();
+        for (var gone : nodes.values()) {
+            if (gone.getConfigurable() instanceof LanguageServerConfigurable lsConfigurable
+                    && !removedByTheUser.contains(lsConfigurable.getEditableObject())
+                    && lsConfigurable.hasEditsOfItsFolder()) {
+                lostEdits.add(lsConfigurable.getDisplayName());
+            }
+            gone.getConfigurable().disposeUIResources();
+        }
+        for (var node : TreeUtil.treeNodeTraverser(myRoot).filter(MyNode.class).toList()) {
+            node.removeAllChildren();
+        }
         myRoot.removeAllChildren();
-        for (LanguageServerDefinition languageServerDefinition : LanguageServersRegistry.getInstance().getServerDefinitions()) {
-            addLanguageServerDefinitionNode(languageServerDefinition);
+        var comparator = getNodeComparator();
+        ideNodes.sort(comparator);
+        projectNodes.sort(comparator);
+        if (isGrouped()) {
+            if (projectGroup == null) {
+                projectGroup = new MyNode(new ServerGroupConfigurable(ServerGroupConfigurable.Group.PROJECT,
+                        LanguageServerBundle.message("language.servers.group.project"), this::createProjectGroupPage));
+            } else {
+                // Which tells the folders which wait for the trust of the project, which a load after it lists
+                ((ServerGroupConfigurable) projectGroup.getConfigurable()).updatePage();
+            }
+            if (ideGroup == null) {
+                ideGroup = new MyNode(new ServerGroupConfigurable(ServerGroupConfigurable.Group.IDE,
+                        LanguageServerBundle.message("language.servers.group.ide"),
+                        () -> createGroupPage(LanguageServerBundle.message("language.servers.group.ide.description"))));
+            }
+            myRoot.add(projectGroup);
+            myRoot.add(ideGroup);
+            projectNodes.forEach(projectGroup::add);
+            ideNodes.forEach(ideGroup::add);
+        } else {
+            ideNodes.forEach(myRoot::add);
+            projectNodes.forEach(myRoot::add);
         }
         ((DefaultTreeModel) myTree.getModel()).reload();
-
+        TreeUtil.expandAll(myTree);
+        updateUntrustedBanner();
+        if (selected != null && selected.getParent() != null) {
+            selectNodeInTree(selected);
+        }
+        selectProjectGroupIfAsked();
+        if (!lostEdits.isEmpty()) {
+            showSettingsFeedback(null, new Notification(LSPNotificationConstants.LSP4IJ_GENERAL_NOTIFICATIONS_ID,
+                    LanguageServerBundle.message("language.server.project.gone.title"),
+                    LanguageServerBundle.message("language.server.project.gone.edits",
+                            String.join(", ", lostEdits)),
+                    NotificationType.WARNING));
+        }
         // Select the correct node if name is set, reset name
         if (displayNodeName != null) {
             ApplicationManager.getApplication().invokeLater(() -> {
@@ -1044,11 +1304,143 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
     }
 
     /**
+     * Returns the node of the given language server, which the tree has already, and which is taken out of the given
+     * nodes, or a new one.
+     */
+    private @NotNull MyNode nodeOf(@NotNull LanguageServerDefinition definition,
+                                   @NotNull Map<LanguageServerDefinition, MyNode> nodes) {
+        MyNode node = nodes.remove(definition);
+        return node != null ? node : new ServerNode(new LanguageServerConfigurable(definition, TREE_UPDATER, project));
+    }
+
+    /**
+     * The node of a language server, which tells that a language server of the project replaces it, for one of the
+     * IDE whose id the project has.
+     */
+    private final class ServerNode extends MyNode {
+
+        private ServerNode(@NotNull LanguageServerConfigurable configurable) {
+            super(configurable);
+        }
+
+        @Override
+        public @Nullable String getLocationString() {
+            var definition = ((LanguageServerConfigurable) getConfigurable()).getEditableObject();
+            return !project.isDisposed() && !(definition instanceof ProjectUserDefinedLanguageServerDefinition)
+                    && ProjectLanguageServers.getSnapshot(project).isShadowed(definition)
+                    ? LanguageServerBundle.message("language.servers.group.ide.shadowed")
+                    : null;
+        }
+    }
+
+    /**
+     * Creates the page of the group of the language servers of the project: where they are stored, and those which
+     * wait for the trust of a project which isn't trusted, which the list doesn't show yet.
+     */
+    private @NotNull JComponent createProjectGroupPage() {
+        var text = new StringBuilder(LanguageServerBundle.message("language.servers.group.project.description"));
+        if (isWaitingForTrust()) {
+            var waiting = ProjectServersLoader.getServerFolderNames(project, true);
+            if (waiting == null) {
+                // Which the log tells why
+                text.append("<br><br>").append(LanguageServerBundle.message(
+                        "language.servers.group.project.waiting.unlisted"));
+            } else if (!waiting.isEmpty()) {
+                text.append("<br><br>").append(LanguageServerBundle.message("language.servers.group.project.waiting",
+                        StringUtil.escapeXmlEntities(String.join(", ", waiting))));
+            }
+        }
+        return createGroupPage(text.toString());
+    }
+
+    /**
+     * Returns true if the language servers of the project wait for its trust: the last load found it untrusted, also
+     * once the IDE trusts it in another way, which loads nothing until the user trusts it from LSP4IJ.
+     */
+    private boolean isWaitingForTrust() {
+        return !project.isDisposed() && !project.isDefault()
+                && ProjectServersLoader.getInstance(project).isWaitingForTrust();
+    }
+
+    private static @NotNull JComponent createGroupPage(@NotNull String html) {
+        var label = new JBLabel("<html>" + html + "</html>");
+        label.setVerticalAlignment(JBLabel.TOP);
+        label.setAllowAutoWrapping(true);
+        return JBUI.Panels.simplePanel().addToTop(label);
+    }
+
+    /**
+     * Shows the banner of a project which isn't trusted, whose language servers wait for its trust, or hides it: as
+     * the list is shown, and once the user acted, as the IDE tells no change of the trust which LSP4IJ may listen to.
+     */
+    private void updateUntrustedBanner() {
+        var waiting = isWaitingForTrust() ? ProjectServersLoader.getServerFolderNames(project, true) : List.<String>of();
+        if (waiting == null) {
+            // The folders couldn't be listed, which the log tells why: the banner still tells that they wait
+            untrustedBanner.setText(LanguageServerBundle.message("language.servers.project.not.trusted.unlisted"));
+        } else if (!waiting.isEmpty()) {
+            untrustedBanner.setText(LanguageServerBundle.message("language.servers.project.not.trusted",
+                    waiting.size()));
+        }
+        untrustedBanner.setVisible(waiting == null || !waiting.isEmpty());
+    }
+
+    /**
+     * Asks the user to trust the project, from the banner, and lists its language servers once they are loaded.
+     */
+    private void trustProject() {
+        if (project.isDisposed()) {
+            return;
+        }
+        var loader = ProjectServersLoader.getInstance(project);
+        loader.trust();
+        updateUntrustedBanner();
+        loader.whenLoaded().thenRun(() -> onEventDispatchThread(() -> {
+            // Not once the settings closed
+            if (!balloonDisposable.isDisposed()) {
+                syncTree();
+            }
+        }));
+    }
+
+    private void selectProjectGroupIfAsked() {
+        if (!selectProjectGroup || myRoot == null) {
+            return;
+        }
+        for (int i = 0; i < myRoot.getChildCount(); i++) {
+            if (ServerGroupConfigurable.isGroup(myRoot.getChildAt(i), ServerGroupConfigurable.Group.PROJECT)) {
+                selectProjectGroup = false;
+                selectNodeInTree((MyNode) myRoot.getChildAt(i));
+                return;
+            }
+        }
+    }
+
+    /**
+     * Selects the group of the language servers of the project once the list is shown, as Show in Settings of the
+     * notification of a project which isn't trusted does, whose page lists those which wait for its trust.
+     */
+    @ApiStatus.Internal
+    public void selectProjectGroup() {
+        this.selectProjectGroup = true;
+    }
+
+    /**
      * Set the node which should be displayed when opening the setting
      * @param displayNodeName display name of the language server definition
      */
     public void setDisplayNodeName(String displayNodeName) {
         this.displayNodeName = displayNodeName;
+    }
+
+    /**
+     * Has the pages of the language servers of the given id take the updates of their installers, and the changes of
+     * their folders which a load made, once the event dispatch thread gets to it.
+     */
+    private void syncLater(@NotNull String serverId) {
+        pendingInstallerUpdateServerIds.add(serverId);
+        ApplicationManager.getApplication().invokeLater(() -> syncPendingInstallerUpdates(serverId),
+                ModalityState.any(), project.getDisposed());
     }
 
     private void syncPendingInstallerUpdates(@Nullable String specificServerId) {
@@ -1067,10 +1459,8 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
             if (!pendingInstallerUpdateServerIds.remove(specificServerId)) {
                 return;
             }
-            for (int i = 0; i < myRoot.getChildCount(); i++) {
-                if (myRoot.getChildAt(i) instanceof MyNode node
-                        && node.getConfigurable() instanceof LanguageServerConfigurable lsConfigurable
-                        && lsConfigurable.getEditableObject() != null
+            for (var lsConfigurable : serverConfigurables()) {
+                if (lsConfigurable.getEditableObject() != null
                         && specificServerId.equals(lsConfigurable.getEditableObject().getId())) {
                     lsConfigurable.syncInstallerUpdates();
                 }
@@ -1080,10 +1470,8 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
         // Reconcile all open user-defined nodes even if pendingInstallerUpdateServerIds is empty,
         // so an installer write persisted before its change event is queued cannot be overwritten by Apply.
         pendingInstallerUpdateServerIds.clear();
-        for (int i = 0; i < myRoot.getChildCount(); i++) {
-            if (myRoot.getChildAt(i) instanceof MyNode node
-                    && node.getConfigurable() instanceof LanguageServerConfigurable lsConfigurable
-                    && lsConfigurable.getEditableObject() instanceof UserDefinedLanguageServerDefinition) {
+        for (var lsConfigurable : serverConfigurables()) {
+            if (lsConfigurable.getEditableObject() instanceof UserDefinedLanguageServerDefinition) {
                 lsConfigurable.syncInstallerUpdates();
             }
         }
@@ -1105,9 +1493,16 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
     @Override
     public void reset() {
         pendingInstallerUpdateServerIds.clear();
+        // Asked before the tree is loaded, which selects the group already, as the reset of the list selects the node
+        // selected the last time the list was shown after it
+        boolean selectGroup = selectProjectGroup;
         reloadTree();
         configurationTab.reset();
         super.reset();
+        // Which reloaded the tree, with the node selected the last time the list was shown
+        TreeUtil.expandAll(myTree);
+        selectProjectGroup |= selectGroup;
+        selectProjectGroupIfAsked();
     }
 
     @Override
@@ -1121,6 +1516,10 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
             preparedFeedbackBalloons.values().forEach(balloonRef -> balloonRef.set(null));
         }
         LanguageServersRegistry.getInstance().removeLanguageServerDefinitionListener(listener);
+        if (projectServers != null) {
+            projectServers.removeLanguageServerDefinitionListener(listener);
+            projectServers.getStore().getConfigurations().removeSettingsListener(configurationsListener);
+        }
     }
 
 }

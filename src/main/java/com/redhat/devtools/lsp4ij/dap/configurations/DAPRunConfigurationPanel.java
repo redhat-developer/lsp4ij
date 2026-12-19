@@ -69,6 +69,7 @@ import java.util.Collection;
 import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -159,6 +160,17 @@ public final class DAPRunConfigurationPanel implements Disposable {
                                   @NotNull String configurationId,
                                   @NotNull String ownParameters,
                                   boolean attachStartServer) {
+
+        /**
+         * Returns these choices with the new id of their debug configuration, if the given renames have one.
+         *
+         * @param configurationIds the new id of each debug configuration, by its debug mode and its old id.
+         */
+        @NotNull SessionChoices withRenamedConfigurationId(
+                @NotNull Map<DebugMode, Map<String, String>> configurationIds) {
+            String renamed = configurationIds.getOrDefault(debugMode, Map.of()).get(configurationId);
+            return renamed != null ? new SessionChoices(debugMode, renamed, ownParameters, attachStartServer) : this;
+        }
     }
 
     /**
@@ -295,6 +307,12 @@ public final class DAPRunConfigurationPanel implements Disposable {
     // keeps it, unused, with the id of the debug adapter which the run configuration then refers to
     private @NotNull String convertedInstaller = "";
     private @NotNull String convertedServerId = "";
+    // The new ids which the writes of the folder of a debug adapter, one which the project shares, gave its debug
+    // configurations since the run configuration was shown, or which they took back once its copy of a debug adapter
+    // of the IDE went, by their debug mode and their ids before the first, by the id of the debug adapter, which the
+    // run configuration follows as it is applied with it (#2588). By its id, not by the instance which was renamed:
+    // Move to IDE of a copy renames the debug configurations of the debug adapter of the IDE, and replaces it then
+    private final @NotNull Map<String, Map<DebugMode, Map<String, String>>> renamedConfigurationIds = new HashMap<>();
     // The run configuration which the editor shows, whose own values a conversion takes, as the editor doesn't edit them
     private @Nullable DAPRunConfiguration shown;
     // Whether the run configuration is one of LSP4IJ itself, which can be converted, not one of a plugin
@@ -414,8 +432,12 @@ public final class DAPRunConfigurationPanel implements Disposable {
         refreshDebugAdapters();
         DebugAdapterManager.getInstance().addDebugAdapterServerListener(listener);
         if (!project.isDefault()) {
-            // The debug adapters which the project shares, and those of the IDE which they replace (#2588)
-            ProjectDebugAdapters.getInstance(project).addDebugAdapterServerListener(listener);
+            // The debug adapters which the project shares, and those of the IDE which they replace (#2588), and the new
+            // ids which a write of the folder of one gives its debug configurations, as Apply of its settings, which
+            // Edit... opens over the editor, writes it
+            var projectAdapters = ProjectDebugAdapters.getInstance(project);
+            projectAdapters.addDebugAdapterServerListener(listener);
+            projectAdapters.addDebugConfigurationIdsListener(this::followRenamedDebugConfigurationIds, this);
         }
         // A debug adapter which the user chose in this IDE, as with the fix of the check of the run configuration:
         // later, as the choice may come from the drop-down itself, which isn't changed while it tells its own choice
@@ -559,6 +581,7 @@ public final class DAPRunConfigurationPanel implements Disposable {
      */
     public void reset(@NotNull DAPRunConfiguration configuration) {
         var options = configuration.getOptions();
+        renamedConfigurationIds.clear();
         serverId = Objects.requireNonNullElse(configuration.getServerId(), "");
         storedServerId = serverId;
         storedSessionChoices = null;
@@ -629,6 +652,13 @@ public final class DAPRunConfigurationPanel implements Disposable {
             // debug adapter of another IDE, as one of a shared run configuration (#2587), whose name and template the
             // file keeps
             configuration.getOptions().rememberDebugAdapter(debugAdapter);
+        }
+        var renamed = debugAdapter != null ? renamedConfigurationIds.get(debugAdapter.getId()) : null;
+        if (renamed != null) {
+            // The ids of the debug configurations of both debug modes as the write of the folder of the debug adapter
+            // renamed them in the run configuration which the editor shows a copy of, which the copy would otherwise
+            // give back their old ids
+            configuration.getOptions().renameDebugConfigurationIds(renamed);
         }
         DebugMode debugMode = sessionPanel.getDebugMode();
         // The debug configuration of the other debug mode, which a run configuration of an earlier LSP4IJ, or a preset
@@ -744,6 +774,48 @@ public final class DAPRunConfigurationPanel implements Disposable {
         showDebugAdapter(debugAdapter);
     }
 
+    /**
+     * Follows the new ids which a write of the folder of the debug adapter which the run configuration refers to, one
+     * which the project shares, gave its debug configurations (#2588), and the ids of a debug adapter of the IDE which
+     * they take back once the copy of it in the project is gone: the project renames them in its run configurations,
+     * but not in the copy which the editor edits, which would give them back their old ids as it is applied. The debug
+     * configuration which the editor shows takes its new id, and so does the one which the user chose in the debug mode
+     * which they switched away from since, and the run configuration is applied with the new ids of both debug modes.
+     * While the editor shows another debug adapter, which the user chose, the debug adapter which the run configuration
+     * refers to keeps what it chose for it with the new ids, which choosing it again restores, and the run configuration
+     * is applied with them once it refers to it again; the debug adapter which the editor shows keeps its choice.
+     */
+    private void followRenamedDebugConfigurationIds(@NotNull DebugAdapterServerDefinition definition,
+                                                   @NotNull Map<DebugMode, Map<String, String>> configurationIds) {
+        if (disposed) {
+            return;
+        }
+        boolean shown = findDebugAdapter() == definition;
+        boolean left = !shown && storedSessionChoices != null && findStoredDebugAdapter() == definition;
+        if (!shown && !left) {
+            return;
+        }
+        // After those of an earlier write since the run configuration was shown, as of Copy to Project and then of an
+        // Apply in Edit..., while the dialog shows: the copy which the editor edits still has the ids from before
+        // both, which the run configuration follows to the last ones
+        renamedConfigurationIds.merge(definition.getId(), configurationIds, ProjectDebugAdapters::followedBy);
+        if (left) {
+            // What the run configuration chose for the debug adapter which the user left, which choosing it again
+            // restores
+            storedSessionChoices = storedSessionChoices.withRenamedConfigurationId(configurationIds);
+            return;
+        }
+        String id = sessionPanel.getConfigurationId();
+        String renamed = id.isEmpty()
+                ? null
+                : configurationIds.getOrDefault(sessionPanel.getDebugMode(), Map.of()).get(id);
+        if (renamed != null && !renamed.equals(id)) {
+            sessionPanel.setConfigurationId(renamed);
+        }
+        // And those which the user chose in the other debug mode before switching away from it
+        sessionPanel.renameConfigurationIdsOfOtherModes(configurationIds);
+    }
+
     private void refreshDebugAdaptersLater() {
         var application = ApplicationManager.getApplication();
         if (application.isDispatchThread()) {
@@ -827,6 +899,21 @@ public final class DAPRunConfigurationPanel implements Disposable {
         return DebugAdapterManager.getInstance().getDebugAdapterServerById(debugAdapter.getId()) == null
                 ? debugAdapter
                 : null;
+    }
+
+    /**
+     * Returns the debug adapter which the shown run configuration refers to as it is stored, as
+     * {@link #findDebugAdapter()} finds it while the editor shows it, also once the user chose another one.
+     *
+     * @return the debug adapter, or null if it refers to none, if it isn't found, or if several match it.
+     */
+    private @Nullable DebugAdapterServerDefinition findStoredDebugAdapter() {
+        if (!DAPRunConfigurationOptions.isDebugAdapterId(storedServerId)) {
+            return null;
+        }
+        return storedReference != null
+                ? resolveStoredReference().server()
+                : DebugAdapterManager.getInstance().getDebugAdapterServerById(project, storedServerId);
     }
 
     private @NotNull ServerReference.Resolution<DebugAdapterServerDefinition> resolveStoredReference() {

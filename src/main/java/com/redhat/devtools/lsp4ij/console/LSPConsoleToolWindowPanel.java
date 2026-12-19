@@ -60,8 +60,10 @@ import com.redhat.devtools.lsp4ij.console.explorer.LanguageServerTreeNode;
 import com.redhat.devtools.lsp4ij.installation.ConsoleProvider;
 import com.redhat.devtools.lsp4ij.launching.UserDefinedLanguageServerStore;
 import com.redhat.devtools.lsp4ij.project.ProjectLanguageServers;
+import com.redhat.devtools.lsp4ij.project.ProjectUserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinitionListener;
+import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinitionListener.LanguageServerDefinitionEvent;
 import com.redhat.devtools.lsp4ij.settings.LanguageServerListConfigurable;
 import com.redhat.devtools.lsp4ij.settings.ProjectLanguageServerSettings;
 import com.redhat.devtools.lsp4ij.settings.ServerTrace;
@@ -672,8 +674,21 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
                     return;
                 }
                 if (event.serverDefinition == serverDefinition) {
-                    ApplicationManager.getApplication()
-                            .invokeLater(() -> loadDetailPanel(languageServerView));
+                    // The update of an installer, and a load of the folder of a language server which the project
+                    // shares, as by a pull, are taken where the detail has no edit, rather than by a reset, which would
+                    // lose its edits, also those which an Apply that couldn't write the folder kept (#2588)
+                    boolean selective = event.getUpdatedBy() == LanguageServerDefinitionEvent.UpdatedBy.INSTALLER
+                            || serverDefinition instanceof ProjectUserDefinedLanguageServerDefinition;
+                    ApplicationManager.getApplication().invokeLater(() -> {
+                        if (isDisposed()) {
+                            return;
+                        }
+                        if (selective) {
+                            languageServerView.syncInstallerUpdates();
+                        } else {
+                            loadDetailPanel(languageServerView);
+                        }
+                    });
                 }
             }
         };

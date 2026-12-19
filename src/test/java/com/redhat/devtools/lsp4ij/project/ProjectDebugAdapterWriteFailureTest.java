@@ -666,6 +666,28 @@ public class ProjectDebugAdapterWriteFailureTest extends ProjectDebugAdaptersTes
         assertEquals("adapter --stdio --verbose", new DebugAdapterFolderReader().read(folder).command());
     }
 
+    public void testANameWhichTheNameFieldOfTheSettingsPageSetsIsWritten() throws Exception {
+        var adapters = ProjectDebugAdapters.getInstance(getProject());
+        var projectAdapter = registerProjectAdapter(UUID.randomUUID().toString());
+        assertWritten(projectAdapter, adapters.write(projectAdapter, projectAdapter.getModel()));
+        var configurable = new DebugAdapterServerConfigurable(projectAdapter, () -> {}, getProject());
+        configurable.createOptionsPanel();
+        try {
+            configurable.reset();
+            assertFalse(configurable.isModified());
+
+            // As the name field does, as the name is typed, which sets the name which the debug adapter shows
+            configurable.setDisplayName("Renamed");
+
+            assertTrue("a rename is an edit of the page", configurable.isModified());
+            configurable.apply();
+            dispatchTheEventsQueuedSoFar();
+            assertEquals("Renamed", new DebugAdapterFolderReader().read(folderOf(projectAdapter)).name());
+        } finally {
+            configurable.disposeUIResources();
+        }
+    }
+
     public void testAWriteWhichWouldDeleteAFileWhichAListenerMovedOutOfTheFolderLeavesIt() throws Exception {
         var adapters = ProjectDebugAdapters.getInstance(getProject());
         var projectAdapter = registerProjectAdapter(UUID.randomUUID().toString());

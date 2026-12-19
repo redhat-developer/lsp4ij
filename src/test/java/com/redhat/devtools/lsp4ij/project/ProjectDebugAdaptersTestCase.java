@@ -50,7 +50,7 @@ import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.waitFo
  * {@code .lsp4ij/dap/} (#2588), with the debug adapters of the projects and of the IDE, and the run configurations,
  * which a test registers, which are removed after it.
  */
-abstract class ProjectDebugAdaptersTestCase extends LSPCodeInsightFixtureTestCase {
+public abstract class ProjectDebugAdaptersTestCase extends LSPCodeInsightFixtureTestCase {
 
     protected static final String EXTENSION = "pdap";
     protected static final String PATTERN = "*." + EXTENSION;

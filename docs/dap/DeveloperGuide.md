@@ -871,7 +871,9 @@ templates, so that they can be made again whenever the UI changes. These are the
   `DAP_run_configuration_own_values_differences.png` (what `Show differences` shows in the diff viewer, without the
   curves between the changes of both sides, which a test can't paint), `DAP_settings.png` (the
   `Debug Adapter Protocol` page with its list of debug adapters, the part of the `Settings` dialog at the right of its
-  tree), `DAP_settings_server.png`, `DAP_settings_mappings.png`, `DAP_settings_configuration.png` and
+  tree), `DAP_settings_project.png` (that page with the groups of a project which shares a debug adapter in
+  `.lsp4ij/dap`), `DAP_new_store_in_project.png` (the `Store in` row of the `New Debug Adapter Server` dialog),
+  `DAP_settings_server.png`, `DAP_settings_mappings.png`, `DAP_settings_configuration.png` and
   `DAP_settings_installer.png`;
 - in `developer-guide`: `DAP_generic_interface_server.png` and `DAP_test_step1.png`;
 - in the folder of each template page, `codelldb`, `go-delve`, `julia`, `swift-lldb`, `vscode-js-debug`,
@@ -883,7 +885,9 @@ templates, so that they can be made again whenever the UI changes. These are the
   `config-01-dap-parameters.png`;
 - in `docs/images`, for the user guide of LSP4IJ: `LanguageServerPreferences.png` and
   `LanguageServerPreferencesMappings.png`, the `Language Servers` page, with its toolbar, and the `Server` and the
-  `Mappings` tab of a language server of a template, and `lsp-support/window_showMessage.png`, the balloon of the
+  `Mappings` tab of a language server of a template, `user-defined-ls/LanguageServersOfTheProject.png`, the page with
+  the groups of a project which shares a language server in `.lsp4ij/lsp`, `user-defined-ls/StoreInProject.png`, the
+  `Store in` row of the `New Language Server` dialog, and `lsp-support/window_showMessage.png`, the balloon of the
   notification of a `window/showMessage`, expanded, with the border and the shadow which the balloon paints around it,
   as a test can't show the window of a balloon.
 

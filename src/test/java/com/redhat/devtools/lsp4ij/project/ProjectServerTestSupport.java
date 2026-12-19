@@ -13,6 +13,7 @@
  *******************************************************************************/
 package com.redhat.devtools.lsp4ij.project;
 
+import com.intellij.ide.trustedProjects.TrustedProjects;
 import com.intellij.notification.Notification;
 import com.intellij.notification.NotificationType;
 import com.intellij.notification.Notifications;
@@ -67,12 +68,75 @@ import java.util.logging.Logger;
 /**
  * What the tests of the language servers and of the debug adapters which a project shares (#2588) do alike.
  */
-final class ProjectServerTestSupport {
+public final class ProjectServerTestSupport {
 
     // How long a test waits for the disk to have what a write gave the VFS
     private static final int DISK_WRITE_TIMEOUT_SECONDS = 10;
 
     private ProjectServerTestSupport() {
+    }
+
+    // Without it, or with true, a headless IDE trusts every project
+    private static final String TRUST_HEADLESS_DISABLED = "idea.trust.headless.disabled";
+
+    /**
+     * The trust which {@link #distrust} took from a project, which closing it gives back.
+     */
+    public interface Distrusted extends AutoCloseable {
+
+        @Override
+        void close();
+    }
+
+    /**
+     * Makes the given project one which the user doesn't trust, until the result is closed, which trusts it again: a
+     * headless IDE trusts every project unless {@code idea.trust.headless.disabled} is false, which 2026.3 does even for
+     * one whose trust is stored as not trusted.
+     */
+    public static @NotNull Distrusted distrust(@NotNull Project project) {
+        String headless = System.getProperty(TRUST_HEADLESS_DISABLED);
+        System.setProperty(TRUST_HEADLESS_DISABLED, "false");
+        Path base = Path.of(Objects.requireNonNull(project.getBasePath()));
+        TrustedProjects.setProjectTrusted(base, false);
+        return () -> {
+            TrustedProjects.setProjectTrusted(base, true);
+            if (headless == null) {
+                System.clearProperty(TRUST_HEADLESS_DISABLED);
+            } else {
+                System.setProperty(TRUST_HEADLESS_DISABLED, headless);
+            }
+        };
+    }
+
+    /**
+     * Makes the given project one which the user doesn't trust, as {@link #distrust} does, and loads its folder
+     * {@code .lsp4ij} again, which finds it untrusted, as one which opened untrusted: its servers wait for its trust from
+     * LSP4IJ ({@link ProjectServersLoader#isWaitingForTrust()}). Closing the result trusts it again, and loads the
+     * servers, as Trust Project... does, which the next test of a shared project finds loaded.
+     *
+     * @param project a project which has {@code .lsp4ij}.
+     * @return what trusts the project again.
+     */
+    public static @NotNull Distrusted distrustAndLoad(@NotNull Project project) {
+        var distrusted = distrust(project);
+        var loader = ProjectServersLoader.getInstance(project);
+        loader.loadAsOpened();
+        var loaded = loader.whenLoaded();
+        PlatformTestUtil.waitWithEventsDispatching("the load of .lsp4ij of " + project.getName() + " must end",
+                loaded::isDone, 30);
+        if (loaded.join() != LoadState.NOT_TRUSTED) {
+            distrusted.close();
+            throw new AssertionError("the load must find " + project.getName() + " untrusted: " + loaded.join());
+        }
+        return () -> {
+            distrusted.close();
+            if (!project.isDisposed() && loader.isWaitingForTrust()) {
+                loader.trust();
+                var trusted = loader.whenLoaded();
+                PlatformTestUtil.waitWithEventsDispatching("the load of .lsp4ij of " + project.getName()
+                        + " must end once it is trusted", trusted::isDone, 30);
+            }
+        };
     }
 
     /**
@@ -81,7 +145,7 @@ final class ProjectServerTestSupport {
      * queued after it. A marker runs once the events before it did, also those which a pending write action holds back
      * on 2025.3+, which a single dispatch of the queue doesn't wait for.
      */
-    static void dispatchTheEventsQueuedSoFar() {
+    public static void dispatchTheEventsQueuedSoFar() {
         var done = new AtomicBoolean();
         queueMarker(3, done);
         PlatformTestUtil.waitWithEventsDispatching("the events queued so far must run", done::get, 30);
@@ -109,7 +173,7 @@ final class ProjectServerTestSupport {
      * Records the contents of the notifications of the given project of the given types, until the given lifetime
      * ends.
      */
-    static @NotNull List<String> recordNotifications(@NotNull Project project,
+    public static @NotNull List<String> recordNotifications(@NotNull Project project,
                                                      @NotNull Disposable lifetime,
                                                      @NotNull NotificationType... types) {
         var recorded = Set.of(types);
@@ -131,7 +195,7 @@ final class ProjectServerTestSupport {
      * writes the file of a document which it saves in the background, after the save: the VFS has the new text at
      * once, and the disk shortly after, which this waits for.
      */
-    static void assertRevisionOnDisk(@Nullable FolderRevision revision,
+    public static void assertRevisionOnDisk(@Nullable FolderRevision revision,
                                      @NotNull Path folder,
                                      @NotNull FolderRevision.Format format) {
         var onDisk = new AtomicReference<FolderRevision>();
@@ -157,7 +221,7 @@ final class ProjectServerTestSupport {
      *
      * @param what what the disk must have, which the failure tells.
      */
-    static @Nullable String awaitOnDisk(@NotNull Path file,
+    public static @Nullable String awaitOnDisk(@NotNull Path file,
                                         @NotNull Predicate<@Nullable String> condition,
                                         @NotNull String what) {
         var onDisk = new AtomicReference<String>();
@@ -186,7 +250,7 @@ final class ProjectServerTestSupport {
     /**
      * Returns the message of the error of the given Apply, which must fail.
      */
-    static @NotNull String messageOfFailed(@NotNull ThrowableRunnable<ConfigurationException> apply) {
+    public static @NotNull String messageOfFailed(@NotNull ThrowableRunnable<ConfigurationException> apply) {
         try {
             apply.run();
         } catch (ConfigurationException e) {
@@ -220,7 +284,7 @@ final class ProjectServerTestSupport {
      * which a test writes there, maybe before the test does, on a busy machine. If the activity didn't start it yet,
      * it starts it as the activity does: a project without {@code .lsp4ij} loads none at once.
      */
-    static void waitForTheLoadOfItsFolder(@NotNull Project project) {
+    public static void waitForTheLoadOfItsFolder(@NotNull Project project) {
         var loader = ProjectServersLoader.getInstance(project);
         loader.load();
         var loaded = loader.whenLoaded();
@@ -261,7 +325,7 @@ final class ProjectServerTestSupport {
      * files on disk, or once a test created or deleted it: the VFS tells the watcher of the project what changed, which
      * waits until {@link #loadTheChanges} loads it.
      */
-    static void refreshItsFolder(@NotNull Project project) {
+    public static void refreshItsFolder(@NotNull Project project) {
         Path folder = Objects.requireNonNull(ProjectServersLoader.getFolder(project));
         VirtualFile parent = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(folder.getParent());
         if (parent != null) {
@@ -276,7 +340,7 @@ final class ProjectServerTestSupport {
      *
      * @return what the load did.
      */
-    static @NotNull LoadState loadTheChanges(@NotNull Project project) {
+    public static @NotNull LoadState loadTheChanges(@NotNull Project project) {
         var loader = ProjectServersLoader.getInstance(project);
         int generation = loader.getLoadGeneration();
         boolean seen = loader.hasPendingChanges();
@@ -296,7 +360,7 @@ final class ProjectServerTestSupport {
      * Loads the changes of {@code .lsp4ij} of the given project which wait to be loaded, as their time would, and
      * checks that none loaded, as for the writes of LSP4IJ, which it doesn't load again.
      */
-    static void assertNoReload(@NotNull Project project) {
+    public static void assertNoReload(@NotNull Project project) {
         var loader = ProjectServersLoader.getInstance(project);
         if (!loader.whenLoaded().isDone()) {
             // A change which came meanwhile would wait for it, and load after this check

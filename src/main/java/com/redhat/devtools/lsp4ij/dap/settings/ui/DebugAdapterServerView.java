@@ -41,6 +41,7 @@ import com.redhat.devtools.lsp4ij.project.FolderRevision;
 import com.redhat.devtools.lsp4ij.project.FolderWriteFailure;
 import com.redhat.devtools.lsp4ij.project.ProjectDebugAdapters;
 import com.redhat.devtools.lsp4ij.project.ProjectUserDefinedDebugAdapterServerDefinition;
+import com.redhat.devtools.lsp4ij.project.StoredInRow;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import com.redhat.devtools.lsp4ij.templates.TemplateComparison;
 import com.redhat.devtools.lsp4ij.settings.ServerTrace;
@@ -48,6 +49,7 @@ import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTranspo
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.TestOnly;
 import org.jetbrains.annotations.VisibleForTesting;
 
 import javax.swing.*;
@@ -74,7 +76,20 @@ public class DebugAdapterServerView implements Disposable {
 
     public interface DebugAdapterServerNameProvider {
         String getDisplayName();
+
+        /**
+         * Shows the given name of the debug adapter in the name field, which the user didn't edit, as a load of the
+         * folder of a debug adapter which a project shares gave it, as by a pull (#2588).
+         *
+         * @param name the name.
+         */
+        @ApiStatus.Internal
+        default void takeDisplayName(@NotNull String name) {
+        }
     }
+
+    // True once the page is disposed, as the settings closed, which a late change of the folder no longer reaches
+    private boolean disposed;
 
     private final JPanel myMainPanel;
     private final @NotNull DebugAdapterServerDefinition debugAdapterServer;
@@ -104,6 +119,22 @@ public class DebugAdapterServerView implements Disposable {
     // The debug configurations of a debug adapter which a project shares (#2588) as the form took them, with their ids
     // then, which the first write of the folder, as by an installer, makes the names of their files
     private @NotNull List<LaunchConfiguration> takenConfigurations = List.of();
+
+    // The revision of the folder of a debug adapter which a project shares which the values of the folder that the
+    // page shows were loaded from, or which the page wrote, and those values, as the store had them: a load of the
+    // folder since, as by a pull, gives each field which the page didn't edit its new value, rather than an Apply
+    // writing the page over it (syncFolderChanges); null for another debug adapter
+    private @Nullable FolderRevision loadedRevision;
+    private @Nullable Map<FolderField, Object> loadedFolderValues;
+    // True once a load of the folder changed a value which the page edited too, until the next Apply, which writes
+    // against the folder as the page had it then, and fails as it changed, which the user is told: the loads which
+    // come before that Apply don't move the folder which it writes against, which would write the edit over the
+    // change without telling
+    private boolean unresolvedConflict;
+
+    // Tells where a debug adapter which a project shares is stored, and which of its values are those of this machine
+    // only; null for another debug adapter
+    private @Nullable StoredInRow storedInRow;
 
     public DebugAdapterServerView(@NotNull DebugAdapterServerDefinition debugAdapterServer,
                                   @Nullable DebugAdapterServerView.DebugAdapterServerNameProvider dapDescriptorFactoryNameProvider,
@@ -147,7 +178,8 @@ public class DebugAdapterServerView implements Disposable {
                     && isEquals(this.getAttachPort(), settings.getAttachPort())
                     && this.isAttachStartServer() == settings.isAttachStartServer()
                     && this.getTransport().equals(settings.getTransport())
-                    && Objects.equals(this.getMappings(), settings.getMappings())
+                    // In the order of the tables of the page: a file of a project can list a pattern before a file type
+                    && Objects.equals(this.getMappings(), ServerMappingsPanel.inTableOrder(settings.getMappings()))
                     && isEquals(this.getInstallerConfiguration(), settings.getInstallerConfiguration()));
         }
         return false;
@@ -200,6 +232,9 @@ public class DebugAdapterServerView implements Disposable {
             takenConfigurations = copiesOf(projectServer.getLaunchConfigurations());
             // The one of the model which the fields show, not the folder as it is now, which may have changed since
             folderBaseline = projectServer.getRevision();
+            recordLoadedFolder(projectServer);
+            unresolvedConflict = false;
+            updateLocalValuesHint();
         } else {
             debugAdapterServerPanel.setServerId(debugAdapterServerId);
         }
@@ -247,6 +282,8 @@ public class DebugAdapterServerView implements Disposable {
                     projectServer.getDisplayName()));
         }
         if (debugAdapterServer instanceof ProjectUserDefinedDebugAdapterServerDefinition projectServer) {
+            // A load of the folder which the page didn't take yet, as by a pull just now, which it keeps
+            syncFolderChanges();
             takeCommandLineOfInstallers(projectServer);
         }
         if (debugAdapterServer instanceof UserDefinedDebugAdapterServerDefinition userDefinedServer) {
@@ -275,11 +312,13 @@ public class DebugAdapterServerView implements Disposable {
                 // Server definition has changed, fire the event
                 DebugAdapterManager.getInstance().handleChangeEvent(serverChangedEvent);
             }
-            if (userDefinedServer instanceof ProjectUserDefinedDebugAdapterServerDefinition) {
+            if (userDefinedServer instanceof ProjectUserDefinedDebugAdapterServerDefinition projectServer) {
                 // The debug configurations as its folder has them now, of the ids which the write gave them, which the
                 // next apply sends again
                 debugAdapterServerPanel.setServer(userDefinedServer);
                 takenConfigurations = copiesOf(userDefinedServer.getLaunchConfigurations());
+                recordLoadedFolder(projectServer);
+                updateLocalValuesHint();
             }
         }
     }
@@ -320,6 +359,235 @@ public class DebugAdapterServerView implements Disposable {
             setCommandLine(current.commandLine());
             takenCommandLine = current;
         }
+    }
+
+    /**
+     * The values of the folder of a debug adapter which a project shares which the page shows, apart from its command
+     * and its transport: those which {@link #syncFolderChanges()} gives the new value of the folder where the page
+     * didn't edit them. The command and the transport are taken as those of an installer are. The name is the one of
+     * the name field of the settings, the name of the folder for a folder without one.
+     */
+    private enum FolderField {
+        NAME, URL, CONNECT_TIMEOUT, DEBUG_SERVER_READY_PATTERN, MAPPINGS, DEBUG_CONFIGURATIONS, ATTACH_ADDRESS, ATTACH_PORT,
+        ATTACH_START_SERVER, INSTALLER_CONFIGURATION
+    }
+
+    /**
+     * The values of a debug configuration, which the form edits in place.
+     */
+    private record DebugConfigurationValues(@Nullable String id, @Nullable String name, @Nullable String content,
+                                            @Nullable DebugMode type) {
+
+        private static @NotNull List<DebugConfigurationValues> of(@Nullable List<LaunchConfiguration> configurations) {
+            return configurations == null
+                    ? List.of()
+                    : configurations.stream()
+                    .map(configuration -> new DebugConfigurationValues(configuration.getId(), configuration.getName(),
+                            configuration.getContent(), configuration.getType()))
+                    .toList();
+        }
+    }
+
+    /**
+     * Records the folder of the given debug adapter as the page has it now, once it was loaded or written: its
+     * revision, and its values as the store has them, which those of the page are.
+     */
+    private void recordLoadedFolder(@NotNull ProjectUserDefinedDebugAdapterServerDefinition projectServer) {
+        loadedRevision = projectServer.getRevision();
+        loadedFolderValues = storedFolderValues();
+    }
+
+    /**
+     * Takes the values of the folder of a debug adapter which a project shares which a load changed since the page
+     * loaded them, or wrote them, as after a pull: a field which the page didn't edit takes the new value, and one
+     * which it edited keeps the edit. The next Apply then writes the page against the folder as it is now, so that it
+     * keeps what the load changed, unless the page edited a value which the load changed too: it then writes against
+     * the folder as the page loaded it, and fails as the folder changed, which the user is told, and the Apply after it
+     * writes the edit over the change, as the user chose. The command and the transport are taken where the page shows
+     * those which it took, also one which an installer set which stays on this machine; an edit of the command which a
+     * load changed too is such a conflict. An edit of the command which the installers wrote over is one too, which
+     * the write tells: the page doesn't take their write as the folder it writes against
+     * ({@link #adoptWritesOfInstallers}), unless it shows their command.
+     */
+    @ApiStatus.Internal
+    public void syncFolderChanges() {
+        if (disposed || !(debugAdapterServer instanceof ProjectUserDefinedDebugAdapterServerDefinition projectServer)
+                || loadedRevision == null || loadedFolderValues == null) {
+            return;
+        }
+        FolderRevision revision;
+        // Null if the folder wasn't loaded or written since: a command which an installer set which the folder
+        // couldn't take, which stays on this machine, changes the command only
+        Map<FolderField, Object> current = null;
+        UserDefinedDebugAdapterServerDefinition.CommandLineAndTransport currentCommandLine;
+        synchronized (projectServer) {
+            revision = projectServer.getRevision();
+            if (revision != null && !revision.equals(loadedRevision)) {
+                current = storedFolderValues();
+            }
+            currentCommandLine = projectServer.getCommandLineAndTransport();
+        }
+        // Written by installers only, whose command the page takes as the Command field shows it: their write is one
+        // of LSP4IJ, which the Apply writes over (adoptWritesOfInstallers)
+        boolean byInstallers = current != null
+                && projectServer.getRevisionWrittenByInstallersOver(loadedRevision) != null;
+        boolean conflict = false;
+        if (current != null) {
+            var page = pageFolderValues();
+            for (var field : FolderField.values()) {
+                Object loaded = loadedFolderValues.get(field);
+                Object now = current.get(field);
+                if (Objects.equals(now, loaded)) {
+                    continue;
+                }
+                if (Objects.equals(page.get(field), loaded)) {
+                    setPageFolderValue(field, current, projectServer);
+                } else if (!Objects.equals(page.get(field), now)) {
+                    conflict = true;
+                }
+            }
+        }
+        if (takenCommandLine != null && !currentCommandLine.equals(takenCommandLine)) {
+            if (showsCommandLine(takenCommandLine)) {
+                setTransport(currentCommandLine.transport());
+                setCommandLine(currentCommandLine.commandLine());
+                takenCommandLine = currentCommandLine;
+            } else if (current != null && !byInstallers && !showsCommandLine(currentCommandLine)) {
+                conflict = true;
+            }
+        }
+        unresolvedConflict |= conflict;
+        if (current != null) {
+            loadedRevision = revision;
+            loadedFolderValues = current;
+            if (!unresolvedConflict && !byInstallers) {
+                folderBaseline = revision;
+            }
+        }
+        updateLocalValuesHint();
+    }
+
+    private boolean showsCommandLine(@NotNull UserDefinedDebugAdapterServerDefinition.CommandLineAndTransport commandLine) {
+        return isEquals(getCommandLine(), commandLine.commandLine()) && getTransport().equals(commandLine.transport());
+    }
+
+    /**
+     * Tells whether the page of a debug adapter which a project shares has edits which aren't applied, compared with its
+     * folder as the page loaded it last, rather than with the store, which has nothing of the debug adapter once its
+     * folder is gone, as after a pull which deleted it, which the list tells the user of then.
+     *
+     * @return true if the page has edits; false for another debug adapter.
+     */
+    @ApiStatus.Internal
+    public boolean hasEditsOfItsFolder() {
+        if (loadedFolderValues == null) {
+            return false;
+        }
+        var page = pageFolderValues();
+        return loadedFolderValues.entrySet().stream()
+                .anyMatch(loaded -> !Objects.equals(page.get(loaded.getKey()), loaded.getValue()))
+                || takenCommandLine != null && !showsCommandLine(takenCommandLine);
+    }
+
+    /**
+     * Returns the values of the folder which the fields of the page have now.
+     */
+    private @NotNull Map<FolderField, Object> pageFolderValues() {
+        Map<FolderField, Object> values = new EnumMap<>(FolderField.class);
+        values.put(FolderField.NAME, normalize(getDisplayName()));
+        values.put(FolderField.URL, normalize(getServerUrl()));
+        values.put(FolderField.CONNECT_TIMEOUT, getConnectTimeout());
+        values.put(FolderField.DEBUG_SERVER_READY_PATTERN, normalize(getDebugServerReadyPattern()));
+        values.put(FolderField.MAPPINGS, List.copyOf(getMappings()));
+        values.put(FolderField.DEBUG_CONFIGURATIONS, DebugConfigurationValues.of(getLaunchConfigurations()));
+        values.put(FolderField.ATTACH_ADDRESS, normalize(getAttachAddress()));
+        values.put(FolderField.ATTACH_PORT, normalize(getAttachPort()));
+        values.put(FolderField.ATTACH_START_SERVER, isAttachStartServer());
+        values.put(FolderField.INSTALLER_CONFIGURATION, normalize(getInstallerConfiguration()));
+        return values;
+    }
+
+    /**
+     * Returns the values of the folder as the store has them, as {@link #reset()} reads them, or null if the store has
+     * no debug adapter of its id.
+     */
+    private @Nullable Map<FolderField, Object> storedFolderValues() {
+        var settings = UserDefinedDebugAdapterStore.of(debugAdapterServer).getItemSettings(debugAdapterServer.getId());
+        if (settings == null) {
+            return null;
+        }
+        Map<FolderField, Object> values = new EnumMap<>(FolderField.class);
+        values.put(FolderField.NAME, normalize(settings.getServerName()));
+        values.put(FolderField.URL, normalize(settings.getServerUrl()));
+        values.put(FolderField.CONNECT_TIMEOUT, settings.getConnectTimeout());
+        values.put(FolderField.DEBUG_SERVER_READY_PATTERN, normalize(settings.getDebugServerReadyPattern()));
+        // In the order of the tables of the page, which a file can list otherwise, as a pattern before a file type
+        values.put(FolderField.MAPPINGS, ServerMappingsPanel.inTableOrder(settings.getMappings()));
+        values.put(FolderField.DEBUG_CONFIGURATIONS, DebugConfigurationValues.of(settings.getLaunchConfigurations()));
+        values.put(FolderField.ATTACH_ADDRESS, normalize(settings.getAttachAddress()));
+        values.put(FolderField.ATTACH_PORT, normalize(settings.getAttachPort()));
+        values.put(FolderField.ATTACH_START_SERVER, settings.isAttachStartServer());
+        values.put(FolderField.INSTALLER_CONFIGURATION, normalize(settings.getInstallerConfiguration()));
+        return values;
+    }
+
+    /**
+     * Shows the given value of the folder in its field: the connect timeout and the ready pattern share one, which keeps
+     * the value of the other; the debug configurations are those of the debug adapter, which the load gave it.
+     */
+    @SuppressWarnings("unchecked")
+    private void setPageFolderValue(@NotNull FolderField field, @NotNull Map<FolderField, Object> current,
+                                    @NotNull ProjectUserDefinedDebugAdapterServerDefinition projectServer) {
+        Object value = current.get(field);
+        var waitStrategy = debugAdapterServerPanel.getDebugServerWaitStrategyPanel();
+        switch (field) {
+            case NAME -> {
+                if (debugAdapterServerNameProvider != null) {
+                    debugAdapterServerNameProvider.takeDisplayName((String) value);
+                }
+            }
+            case URL -> setServerUrl((String) value);
+            case CONNECT_TIMEOUT -> waitStrategy.update(null, (Integer) value, getDebugServerReadyPattern());
+            case DEBUG_SERVER_READY_PATTERN -> waitStrategy.update(null, getConnectTimeout(), (String) value);
+            case MAPPINGS -> mappingPanel.setMappings((List<ServerMappingSettings>) value);
+            case DEBUG_CONFIGURATIONS -> {
+                debugAdapterServerPanel.setServer(projectServer);
+                takenConfigurations = copiesOf(projectServer.getLaunchConfigurations());
+            }
+            case ATTACH_ADDRESS -> setAttachAddress((String) value);
+            case ATTACH_PORT -> setAttachPort((String) value);
+            case ATTACH_START_SERVER -> setAttachStartServer((Boolean) value);
+            case INSTALLER_CONFIGURATION -> setInstallerConfiguration((String) value);
+        }
+    }
+
+    private static @NotNull String normalize(@Nullable String value) {
+        return value == null ? "" : value;
+    }
+
+    /**
+     * Tells which values of a debug adapter which a project shares belong to this machine only, and aren't written to
+     * its folder: a command which an installer set here, which the folder doesn't have, as one which needs another
+     * transport than the folder's.
+     */
+    private void updateLocalValuesHint() {
+        if (storedInRow == null || !(debugAdapterServer instanceof ProjectUserDefinedDebugAdapterServerDefinition projectServer)) {
+            return;
+        }
+        boolean localCommand;
+        synchronized (projectServer) {
+            var model = projectServer.getModel();
+            localCommand = !isEquals(projectServer.getCommandLine(), model.command())
+                    || !projectServer.getTransport().equals(model.transport());
+        }
+        storedInRow.update(localCommand
+                ? LanguageServerBundle.message("language.server.project.local.values.command")
+                : null);
+    }
+
+    @TestOnly
+    public @Nullable StoredInRow getStoredInRow() {
+        return storedInRow;
     }
 
     /**
@@ -411,6 +679,7 @@ public class DebugAdapterServerView implements Disposable {
             // The folder as the page wrote it, which the next Apply writes against: not read again, as a change made
             // since would be taken for one which the page shows
             folderBaseline = result.revision();
+            unresolvedConflict = false;
             // As the page asked the debug adapter to take them: those which an installer set during the write, which
             // it keeps, the fields take at the next Apply, if they show these still
             takenCommandLine = new UserDefinedDebugAdapterServerDefinition.CommandLineAndTransport(getCommandLine(),
@@ -419,6 +688,7 @@ public class DebugAdapterServerView implements Disposable {
             // The user, who is told of the change, applies the page over it next: over that change, and no other, as
             // one made after it fails the next Apply too
             folderBaseline = failure.found();
+            unresolvedConflict = false;
         }
         // Each result which isn't WRITTEN fails the Apply, a new one too, which the switch makes this page tell
         return switch (result.write()) {
@@ -447,7 +717,8 @@ public class DebugAdapterServerView implements Disposable {
             // With what the VCS said, or which directory can't be created
             case READ_ONLY -> DAPBundle.message("dap.project.write.failed.apply", folder,
                     projectServer.getDisplayName(), failure.detail());
-            case CHANGED -> DAPBundle.message("dap.project.write.changed.apply", folder);
+            // A rename, which only a removal tells apart (Move to IDE), changed the folder for a write
+            case CHANGED, RENAMED -> DAPBundle.message("dap.project.write.changed.apply", folder);
             case DELETED -> DAPBundle.message("dap.project.write.deleted.apply", folder);
             // Which the VFS reads, and the next Apply, in a moment, writes
             case REFRESHING -> DAPBundle.message("dap.project.write.refreshing.apply", folder, failure.detail());
@@ -481,6 +752,11 @@ public class DebugAdapterServerView implements Disposable {
         FormBuilder builder = FormBuilder
                 .createFormBuilder()
                 .setFormLeftIndent(10);
+        if (debugAdapterServer instanceof ProjectUserDefinedDebugAdapterServerDefinition projectServer) {
+            // Above the tabs: where it is stored
+            storedInRow = new StoredInRow(project, projectServer::getFolder);
+            builder.addComponent(storedInRow.getComponent());
+        }
         if (debugAdapterServer instanceof UserDefinedDebugAdapterServerDefinition userDefined
                 && userDefined.getTemplateId() != null) {
             // Above the tabs, as it compares the values of several of them
@@ -731,6 +1007,7 @@ public class DebugAdapterServerView implements Disposable {
 
     @Override
     public void dispose() {
+        disposed = true;
         debugAdapterServerPanel.dispose();
     }
 
