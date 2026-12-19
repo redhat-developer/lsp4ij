@@ -40,6 +40,7 @@ public class LSPDocumentHighlightFeature extends AbstractLSPDocumentFeature {
         return getDocumentHighlightCapabilityRegistry().isDocumentHighlightSupported(file);
     }
 
+    @ApiStatus.Internal
     public DocumentHighlightCapabilityRegistry getDocumentHighlightCapabilityRegistry() {
         if (documentHighlightCapabilityRegistry == null) {
             initDocumentHighlightCapabilityRegistry();

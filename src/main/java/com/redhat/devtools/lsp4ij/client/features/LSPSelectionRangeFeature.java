@@ -40,6 +40,7 @@ public class LSPSelectionRangeFeature extends AbstractLSPDocumentFeature {
         return getSelectionRangeCapabilityRegistry().isSelectionRangeSupported(file);
     }
 
+    @ApiStatus.Internal
     public SelectionRangeCapabilityRegistry getSelectionRangeCapabilityRegistry() {
         if (selectionRangeCapabilityRegistry == null) {
             initSelectionRangeCapabilityRegistry();

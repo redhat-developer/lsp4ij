@@ -40,6 +40,7 @@ public class LSPReferencesFeature extends AbstractLSPDocumentFeature {
         return getReferencesCapabilityRegistry().isReferencesSupported(file);
     }
 
+    @ApiStatus.Internal
     public ReferencesCapabilityRegistry getReferencesCapabilityRegistry() {
         if (referencesCapabilityRegistry == null) {
             initReferencesCapabilityRegistry();

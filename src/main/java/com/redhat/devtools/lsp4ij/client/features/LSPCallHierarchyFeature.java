@@ -41,6 +41,7 @@ public class LSPCallHierarchyFeature extends AbstractLSPDocumentFeature {
         return getCallHierarchyCapabilityRegistry().isCallHierarchySupported(file);
     }
 
+    @ApiStatus.Internal
     public CallHierarchyCapabilityRegistry getCallHierarchyCapabilityRegistry() {
         if (callHierarchyCapabilityRegistry == null) {
             initCallHierarchyCapabilityRegistry();

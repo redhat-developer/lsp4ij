@@ -50,6 +50,7 @@ public class LSPRenameFeature extends AbstractLSPDocumentFeature {
         return getRenameCapabilityRegistry().isPrepareRenameSupported(file);
     }
 
+    @ApiStatus.Internal
     public RenameCapabilityRegistry getRenameCapabilityRegistry() {
         if (renameCapabilityRegistry == null) {
             initRenameCapabilityRegistry();
