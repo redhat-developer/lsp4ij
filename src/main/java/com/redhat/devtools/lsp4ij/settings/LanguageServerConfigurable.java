@@ -18,9 +18,11 @@ import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.NamedConfigurable;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.NlsContexts;
+import com.redhat.devtools.lsp4ij.project.ProjectUserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
 import org.jetbrains.annotations.ApiStatus;
+import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.TestOnly;
 
@@ -40,18 +42,39 @@ public class LanguageServerConfigurable extends NamedConfigurable<LanguageServer
     private final Project project;
 
     private LanguageServerView myView;
+    // The name of a language server which a project shares (#2588) as the page has it: the one which it had as the page
+    // was reset, or the one which the user typed, which the language server doesn't take until the page is applied, as
+    // a load of its folder, as by a pull, gives it the name of the folder, which the page takes then where the user
+    // didn't type one. Null for another language server, which takes the name as it is typed
+    private @Nullable String pageName;
 
     public LanguageServerConfigurable(LanguageServerDefinition languageServerDefinition, Runnable updater, Project project) {
         super(languageServerDefinition instanceof UserDefinedLanguageServerDefinition, updater);
         this.languageServerDefinition = languageServerDefinition;
         this.project = project;
+        this.pageName = languageServerDefinition instanceof ProjectUserDefinedLanguageServerDefinition
+                ? languageServerDefinition.getDisplayName()
+                : null;
     }
 
     @Override
     public void setDisplayName(String name) {
+        if (pageName != null) {
+            pageName = name;
+            return;
+        }
         // Do nothing: the language server name is not editable.
         if (languageServerDefinition instanceof UserDefinedLanguageServerDefinition launchConfiguration) {
             launchConfiguration.setName(name);
+        }
+    }
+
+    @Override
+    @ApiStatus.Internal
+    public void takeDisplayName(@NotNull String name) {
+        if (pageName != null && !pageName.equals(name)) {
+            pageName = name;
+            updateName();
         }
     }
 
@@ -75,7 +98,7 @@ public class LanguageServerConfigurable extends NamedConfigurable<LanguageServer
 
     @Override
     public @NlsContexts.ConfigurableName String getDisplayName() {
-        return languageServerDefinition.getDisplayName();
+        return pageName != null ? pageName : languageServerDefinition.getDisplayName();
     }
 
     @Override
@@ -95,10 +118,22 @@ public class LanguageServerConfigurable extends NamedConfigurable<LanguageServer
         }
     }
 
+    /**
+     * Tells whether the page of this language server of the project has edits which aren't applied, also once its
+     * folder is gone ({@link LanguageServerView#hasEditsOfItsFolder()}).
+     */
+    boolean hasEditsOfItsFolder() {
+        return myView != null && myView.hasEditsOfItsFolder();
+    }
+
     @ApiStatus.Internal
     public void syncInstallerUpdates() {
         if (myView != null) {
             myView.syncInstallerUpdates();
+        } else {
+            // A page which isn't shown yet has no name typed in it: it takes the one which a load gave the language
+            // server of the project, as by a pull
+            takeDisplayName(languageServerDefinition.getDisplayName());
         }
     }
 
@@ -109,6 +144,10 @@ public class LanguageServerConfigurable extends NamedConfigurable<LanguageServer
 
     @Override
     public void reset() {
+        if (pageName != null) {
+            pageName = languageServerDefinition.getDisplayName();
+            updateName();
+        }
         if (myView != null) {
             myView.reset();
         }

@@ -23,6 +23,7 @@ import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.WriteAction;
+import com.intellij.openapi.application.impl.LaterInvocator;
 import com.intellij.openapi.application.impl.NonBlockingReadActionImpl;
 import com.intellij.openapi.command.WriteCommandAction;
 import com.intellij.openapi.command.undo.UndoManager;
@@ -145,6 +146,51 @@ public class ProjectLanguageServersReloadTest extends ProjectLanguageServersTest
         PlatformTestUtil.waitWithEventsDispatching("the language server must start again",
                 () -> initializations(server) == 2, SERVER_START_TIMEOUT_SECONDS);
         waitUntilConnected(getProject(), file, projectServer, "the language server must open its file again");
+    }
+
+    public void testAPullWhileAModalDialogShowsLoadsOnceItCloses() throws Exception {
+        var projectServer = registerWrittenServer(newMockServer());
+        var loader = ProjectServersLoader.getInstance(getProject());
+        String folderName = projectServer.getFolder().getFileName().toString();
+        String read = "lsp/" + folderName + ProjectServersLoader.READ_STEP;
+        List<String> steps = new CopyOnWriteArrayList<>();
+        // The thread which reads the pull in the background, which queues its registration once it has read it
+        AtomicReference<Thread> reader = new AtomicReference<>();
+        loader.setTestHook(step -> {
+            if (step.equals(read)) {
+                reader.set(Thread.currentThread());
+            }
+            steps.add(step);
+        });
+        Disposer.register(getTestRootDisposable(), () -> loader.setTestHook(null));
+        // The Settings dialog, which is modal, whose pages a load would change under the user otherwise
+        var modal = new Object();
+        LaterInvocator.enterModal(modal);
+        try {
+            setCommand(templateOf(projectServer), "project-server --pulled");
+            refreshItsFolder(getProject());
+            assertTrue(loader.flushChanges());
+            PlatformTestUtil.waitWithEventsDispatching("the pull must be read in the background, and its registration queued",
+                    () -> steps.contains(read) && !isRunningANonBlockingReadAction(reader.get()), 30);
+            dispatchTheEventsQueuedSoFar();
+
+            assertFalse("the pull isn't registered while the dialog shows: " + steps,
+                    steps.contains("lsp/" + folderName));
+            assertEquals("project-server", projectServer.getCommandLine());
+        } finally {
+            LaterInvocator.leaveModal(modal);
+        }
+        PlatformTestUtil.waitWithEventsDispatching("the pull must load once the dialog closed",
+                () -> "project-server --pulled".equals(projectServer.getCommandLine()), 30);
+    }
+
+    /**
+     * Tells whether the given thread runs a non-blocking read action, as the read of a load, which queues the
+     * registration of what it read on the event dispatch thread once it has read it, before it returns.
+     */
+    private static boolean isRunningANonBlockingReadAction(@NotNull Thread thread) {
+        return Arrays.stream(thread.getStackTrace())
+                .anyMatch(frame -> frame.getClassName().startsWith(NonBlockingReadActionImpl.class.getName()));
     }
 
     public void testAPulledSettingsJsonIsSentToTheLanguageServerWithoutARestart() throws Exception {
@@ -570,7 +616,7 @@ public class ProjectLanguageServersReloadTest extends ProjectLanguageServersTest
                 reloads.get());
     }
 
-    public void testAnApplyOfAPageOpenDuringAPullSaysToApplyAgainWhichThenWritesIt() throws Exception {
+    public void testAnApplyOfAPageOpenDuringAPullWritesTheEditAndKeepsThePull() throws Exception {
         var projectServer = registerWrittenServer(newMockServer());
         var view = new LanguageServerView(projectServer, null, false, getProject());
         try {
@@ -584,23 +630,55 @@ public class ProjectLanguageServersReloadTest extends ProjectLanguageServersTest
             assertEquals(1, reloads.get());
             assertEquals("{\"pulled\": 1}", projectServer.getModel().configuration());
 
-            assertEquals("the page was loaded with the folder before the pull",
-                    LanguageServerBundle.message("language.server.project.write.changed.apply",
-                            projectServer.getFolder()), messageOfFailed(view::apply));
-            assertEquals("project-server", projectServer.getCommandLine());
+            // The page, loaded before the pull, takes what the pull changed and the page didn't edit
+            view.syncInstallerUpdates();
+            assertEquals("{\"pulled\": 1}", view.getConfigurationContent());
+            assertEquals("project-server --edited", view.getCommandLine());
             view.apply();
             assertNoReload(getProject());
 
             assertEquals("project-server --edited", projectServer.getCommandLine());
             assertEquals("project-server --edited",
                     new LanguageServerFolderReader().read(folderOf(projectServer)).command());
-            // As the failure said: the settings of the page, which was loaded before the pull, are written over it
-            awaitOnDisk(projectServer.getFolder().resolve(SETTINGS_FILE_NAME),
-                    text -> text != null && !text.contains("pulled"), "the page must be written over the pull");
-            assertNull(projectServer.getModel().configuration());
+            waitForTheDisk(projectServer);
+            assertEquals("the pull must stay", "{\"pulled\": 1}",
+                    Files.readString(projectServer.getFolder().resolve(SETTINGS_FILE_NAME)));
+            assertEquals("{\"pulled\": 1}", projectServer.getModel().configuration());
             assertEquals("the writes of the page must not load the folder again", 1, reloads.get());
         } finally {
             // While the project is open: a page computes the preview of its workspace folders in the background
+            Disposer.dispose(view);
+            NonBlockingReadActionImpl.waitForAsyncTaskCompletion();
+        }
+    }
+
+    public void testAnApplyOfAnEditWhichAPullChangedTooSaysToApplyAgainWhichThenWritesIt() throws Exception {
+        var projectServer = registerWrittenServer(newMockServer());
+        var view = new LanguageServerView(projectServer, null, false, getProject());
+        try {
+            view.reset();
+            view.setConfigurationContent("{\"edited\": 1}");
+            var reloads = countReloads(getProject(), getTestRootDisposable());
+
+            Files.writeString(projectServer.getFolder().resolve(SETTINGS_FILE_NAME), "{\"pulled\": 1}");
+            refreshItsFolder(getProject());
+            loadTheChanges(getProject());
+            assertEquals(1, reloads.get());
+
+            assertEquals("the pull changed what the page edited",
+                    LanguageServerBundle.message("language.server.project.write.changed.apply",
+                            projectServer.getFolder()), messageOfFailed(view::apply));
+            assertEquals("{\"edited\": 1}", view.getConfigurationContent());
+            assertEquals("{\"pulled\": 1}", projectServer.getModel().configuration());
+            view.apply();
+            assertNoReload(getProject());
+
+            // As the failure said: the edit of the page is written over the pull
+            waitForTheDisk(projectServer);
+            assertEquals("{\"edited\": 1}", Files.readString(projectServer.getFolder().resolve(SETTINGS_FILE_NAME)));
+            assertEquals("{\"edited\": 1}", projectServer.getModel().configuration());
+            assertEquals("the writes of the page must not load the folder again", 1, reloads.get());
+        } finally {
             Disposer.dispose(view);
             NonBlockingReadActionImpl.waitForAsyncTaskCompletion();
         }
@@ -2676,7 +2754,7 @@ public class ProjectLanguageServersReloadTest extends ProjectLanguageServersTest
         assertEquals(WriteResult.WRITTEN, result.write());
     }
 
-    public void testAPullBetweenTheWritesOfInstallersFailsTheApplyOfAPageLoadedBeforeThem() throws Exception {
+    public void testAPullBetweenTheWritesOfInstallersIsKeptByTheApplyOfAPageLoadedBeforeThem() throws Exception {
         var projectServer = registerWrittenServer(newMockServer());
         Path settings = projectServer.getFolder().resolve(SETTINGS_FILE_NAME);
         var name = new AtomicReference<>("Project server");
@@ -2715,11 +2793,15 @@ public class ProjectLanguageServersReloadTest extends ProjectLanguageServersTest
             assertNull("a load is not a write of an installer",
                     projectServer.getRevisionWrittenByInstallersOver(before));
 
-            // Rather than write the page over the pull without a word
+            // Rather than write the page over the pull, the Apply of a rename keeps the pull and the command of the
+            // installer, which the page didn't edit
             name.set("Renamed");
-            assertEquals(LanguageServerBundle.message("language.server.project.write.changed.apply",
-                    projectServer.getFolder()), messageOfFailed(view::apply));
+            view.apply();
+            waitForTheDisk(projectServer);
             assertEquals("{\"pulled\": 1}", Files.readString(settings));
+            var written = new LanguageServerFolderReader().read(folderOf(projectServer));
+            assertEquals("Renamed", written.name());
+            assertEquals("installed-server --again", written.command());
             assertEquals("installed-server --again", projectServer.getModel().command());
         } finally {
             // While the project is open: a page computes the preview of its workspace folders in the background

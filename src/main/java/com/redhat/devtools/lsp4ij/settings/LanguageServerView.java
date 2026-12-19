@@ -38,6 +38,7 @@ import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServerManager;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
+import com.redhat.devtools.lsp4ij.launching.ServerLocalValues;
 import com.redhat.devtools.lsp4ij.launching.UserDefinedInputSettings;
 import com.redhat.devtools.lsp4ij.launching.UserDefinedLanguageServerSettings;
 import com.redhat.devtools.lsp4ij.launching.UserDefinedLanguageServerStore;
@@ -48,6 +49,7 @@ import com.redhat.devtools.lsp4ij.project.FolderRevision;
 import com.redhat.devtools.lsp4ij.project.FolderWriteFailure;
 import com.redhat.devtools.lsp4ij.project.ProjectLanguageServers;
 import com.redhat.devtools.lsp4ij.project.ProjectUserDefinedLanguageServerDefinition;
+import com.redhat.devtools.lsp4ij.project.StoredInRow;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinitionListener;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerFileAssociation;
@@ -58,6 +60,7 @@ import com.redhat.devtools.lsp4ij.settings.LanguageServerEnablement.Scope;
 import com.redhat.devtools.lsp4ij.settings.ui.JsonTextField;
 import com.redhat.devtools.lsp4ij.settings.ui.LanguageServerPanel;
 import com.redhat.devtools.lsp4ij.settings.ui.ServerMappingsPanel;
+import com.redhat.devtools.lsp4ij.settings.ui.WorkspaceFoldersPanel;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import com.redhat.devtools.lsp4ij.templates.TemplateComparison;
 import org.jetbrains.annotations.ApiStatus;
@@ -75,6 +78,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -126,6 +130,20 @@ public class LanguageServerView implements Disposable {
     // found instead and told the user of, which the next one writes over, and only that one; null for another
     // language server
     private @Nullable FolderRevision folderBaseline;
+    // The revision of the folder of a language server which a project shares which the values of the folder that the
+    // page shows were loaded from, or which the page wrote, and those values, as the store had them: a load of the
+    // folder since, as by a pull, gives each field which the page didn't edit its new value, rather than an Apply
+    // writing the page over it (syncFolderChanges); null for another language server
+    private @Nullable FolderRevision loadedRevision;
+    private @Nullable Map<FolderField, Object> loadedFolderValues;
+    // True once a load of the folder changed a value which the page edited too, until the next Apply, which writes
+    // against the folder as the page had it then, and fails as it changed, which the user is told: the loads which
+    // come before that Apply don't move the folder which it writes against, which would write the edit over the
+    // change without telling
+    private boolean unresolvedConflict;
+    // Tells where a language server which a project shares is stored, and which of its values are those of this
+    // machine only, which an Apply doesn't write to the folder; null for another language server
+    private @Nullable StoredInRow storedInRow;
 
     public LanguageServerView(@NotNull LanguageServerDefinition languageServerDefinition,
                               @Nullable LanguageServerNameProvider languageServerNameProvider,
@@ -186,11 +204,16 @@ public class LanguageServerView implements Disposable {
     }
 
     private static @Nullable String getUrl(UserDefinedLanguageServerDefinition definition) {
-        String url = definition.getUrl();
+        return getUrl(definition.getUrl(), definition.getTemplateId());
+    }
+
+    /**
+     * Returns the given URL of a language server, or that of the given template of it if it has none.
+     */
+    private static @Nullable String getUrl(@Nullable String url, @Nullable String templateId) {
         if (url != null) {
             return url;
         }
-        String templateId = definition.getTemplateId();
         if (templateId != null) {
             var template = LanguageServerTemplateManager.getInstance().findTemplateById(templateId);
             return template != null ? template.getUrl() : null;
@@ -235,11 +258,14 @@ public class LanguageServerView implements Disposable {
                     && (isProjectServer()
                     || Objects.equals(this.getUserEnvironmentVariables(), settings.getUserEnvironmentVariables())
                     && this.isIncludeSystemEnvironmentVariables() == settings.isIncludeSystemEnvironmentVariables())
-                    && this.getInputValues().equals(store.localValues().getInputValues(languageServerId))
-                    && Objects.deepEquals(this.getMappings(), settings.getMappings())
+                    && this.getInputValues().equals(localValues().getInputValues(languageServerId))
+                    // In the order of the tables of the page: a file of a project can list a pattern before a file type
+                    && Objects.deepEquals(this.getMappings(), ServerMappingsPanel.inTableOrder(settings.getMappings()))
                     && isEquals(this.getClientConfigurationContent(), settings.getClientConfigurationContent())
                     && isEquals(this.getInstallerConfigurationContent(), settings.getInstallerConfigurationContent())
-                    && isEquals(this.getWorkspaceFolderStrategyConfiguration(), settings.getWorkspaceFolderStrategyConfiguration()))) {
+                    // As the Workspace Folders tab holds it: a file of a folder with {} is none
+                    && isEquals(this.getWorkspaceFolderStrategyConfiguration(),
+                    WorkspaceFoldersPanel.toJsonConfiguration(settings.getWorkspaceFolderStrategyConfiguration())))) {
                 return true;
             }
             if (hasEditsKeptOverInstallerUpdates()) {
@@ -353,7 +379,10 @@ public class LanguageServerView implements Disposable {
                 // The one of the model which the fields show, not the folder as it is now, which may have changed
                 // since
                 folderBaseline = projectServer.getRevision();
+                recordLoadedFolder(projectServer);
+                unresolvedConflict = false;
             }
+            updateLocalValuesHint();
         } finally {
             suppressValidation = false;
         }
@@ -398,8 +427,8 @@ public class LanguageServerView implements Disposable {
     }
 
     /**
-     * The command, the transport and the values of the inputs which a language server stores, which an update of an
-     * installer is compared with.
+     * The command, the transport and the values of the inputs of the installers which the page took, which an update
+     * of an installer is compared with.
      */
     private record StoredInstallerValues(@NotNull String commandLine,
                                          @Nullable UserDefinedTransport transport,
@@ -407,30 +436,15 @@ public class LanguageServerView implements Disposable {
     }
 
     /**
-     * Returns the values which the given language server stores, which an update of an installer is compared with.
-     */
-    private @NotNull StoredInstallerValues storedInstallerValues(@NotNull UserDefinedLanguageServerDefinition userDef) {
-        synchronized (userDef) {
-            var userSettings = store.getItemSettings(userDef.getId());
-            return new StoredInstallerValues(
-                    normalizeNullable(userSettings != null ? userSettings.getCommandLine() : userDef.getCommandLine()),
-                    userSettings != null ? userSettings.getTransport() : userDef.getTransport(),
-                    new LinkedHashMap<>(userSettings != null
-                            ? store.localValues().getInputValues(userDef.getId())
-                            : userDef.getInputValues()));
-        }
-    }
-
-    /**
-     * Records the given values which a language server stored when the page applied as what an update of an installer
+     * Records the given values of the installers which the page took when it applied as what an update of an installer
      * is compared with, as after a write which failed, and takes the updates of an installer since: the page keeps its
      * edits, which aren't stored, and takes the value of an installer for a field which it didn't edit, which the next
      * Apply would otherwise save over it.
      */
-    private void syncInstallerUpdatesSince(@NotNull StoredInstallerValues stored) {
-        this.syncedCommandLine = stored.commandLine();
-        this.syncedTransport = stored.transport();
-        this.syncedInputValues = new LinkedHashMap<>(stored.inputValues());
+    private void syncInstallerUpdatesSince(@NotNull StoredInstallerValues synced) {
+        this.syncedCommandLine = synced.commandLine();
+        this.syncedTransport = synced.transport();
+        this.syncedInputValues = new LinkedHashMap<>(synced.inputValues());
         this.hasInstallerSyncBaseline = true;
         syncInstallerUpdates();
     }
@@ -442,10 +456,243 @@ public class LanguageServerView implements Disposable {
 
     /**
      * Selectively updates the command line, transport, and command input values from persisted settings
-     * after an installer run, preserving any user edits made in unrelated fields or modified installer fields.
+     * after an installer run, preserving any user edits made in unrelated fields or modified installer fields, and,
+     * for a language server which a project shares, the values of its folder which a load changed since the page
+     * loaded them, as after a pull, for the fields which the page didn't edit ({@link #syncFolderChanges()}).
      */
     @ApiStatus.Internal
     public void syncInstallerUpdates() {
+        syncFolderChanges();
+        syncInstallerValues();
+        updateLocalValuesHint();
+    }
+
+    /**
+     * The values of the folder of a language server which a project shares which the page shows, apart from its
+     * command, its transport and the values of its inputs: those which {@link #syncFolderChanges()} gives the new value
+     * of the folder where the page didn't edit them. The command, the transport and the inputs are taken as an update of
+     * an installer is ({@link #syncInstallerValues()}). The name is the one of the name field of the settings, the name
+     * of the folder for a folder without one, and the URL the one which the page shows, that of the template for a
+     * language server without one.
+     */
+    private enum FolderField {
+        NAME, URL, WORKING_DIR, MAPPINGS, CLIENT_CONFIGURATION, INSTALLER_CONFIGURATION, WORKSPACE_FOLDER_STRATEGY,
+        CONFIGURATION, EXPAND_CONFIGURATION, CONFIGURATION_SCHEMA, INITIALIZATION_OPTIONS, EXPERIMENTAL
+    }
+
+    /**
+     * Records the folder of the given language server as the page has it now, once it was loaded or written: its
+     * revision, and its values as the store has them, which those of the page are.
+     */
+    private void recordLoadedFolder(@NotNull ProjectUserDefinedLanguageServerDefinition projectServer) {
+        loadedRevision = projectServer.getRevision();
+        loadedFolderValues = storedFolderValues();
+    }
+
+    /**
+     * Takes the values of the folder of a language server which a project shares which a load changed since the page
+     * loaded them, or wrote them, as after a pull: a field which the page didn't edit takes the new value, and one
+     * which it edited keeps the edit. The next Apply then writes the page against the folder as it is now, so that it
+     * keeps what the load changed, unless the page edited a value which the load changed too: it then writes against
+     * the folder as the page loaded it, and fails as the folder changed, which the user is told, and the Apply after it
+     * writes the edit over the change, as the user chose. The command, the transport and the values of the inputs are
+     * taken as those of an installer are, where the page didn't edit them; an edit of the command which a load changed
+     * too is such a conflict, but not one of a command which the installers wrote, which the Apply writes over theirs.
+     */
+    private void syncFolderChanges() {
+        if (disposed || !(languageServerDefinition instanceof ProjectUserDefinedLanguageServerDefinition projectServer)
+                || loadedRevision == null || loadedFolderValues == null) {
+            return;
+        }
+        FolderRevision revision;
+        Map<FolderField, Object> current;
+        String storedCommandLine;
+        UserDefinedTransport storedTransport;
+        synchronized (projectServer) {
+            revision = projectServer.getRevision();
+            if (revision == null || revision.equals(loadedRevision)) {
+                return;
+            }
+            current = storedFolderValues();
+            var settings = store.getItemSettings(projectServer.getId());
+            storedCommandLine = settings != null ? settings.getCommandLine() : projectServer.getCommandLine();
+            storedTransport = settings != null ? settings.getTransport() : projectServer.getTransport();
+        }
+        if (current == null) {
+            return;
+        }
+        // Written by installers only, whose command the page takes as their updates: their write is one of LSP4IJ,
+        // which the Apply writes over (writeProjectServer)
+        boolean byInstallers = projectServer.getRevisionWrittenByInstallersOver(loadedRevision) != null;
+        boolean conflict = false;
+        var page = pageFolderValues();
+        suppressValidation = true;
+        try {
+            for (var field : FolderField.values()) {
+                Object loaded = loadedFolderValues.get(field);
+                Object now = current.get(field);
+                if (!page.containsKey(field) || !current.containsKey(field) || Objects.equals(now, loaded)) {
+                    continue;
+                }
+                if (Objects.equals(page.get(field), loaded)) {
+                    setPageFolderValue(field, now);
+                } else if (!Objects.equals(page.get(field), now)) {
+                    conflict = true;
+                }
+            }
+            if (!byInstallers && hasInstallerSyncBaseline
+                    && (!isEquals(getCommandLine(), syncedCommandLine) || !Objects.equals(getTransport(), syncedTransport))
+                    && (!isEquals(storedCommandLine, syncedCommandLine) || !Objects.equals(storedTransport, syncedTransport))
+                    && (!isEquals(getCommandLine(), storedCommandLine) || !Objects.equals(getTransport(), storedTransport))) {
+                conflict = true;
+            }
+        } finally {
+            suppressValidation = false;
+        }
+        loadedRevision = revision;
+        loadedFolderValues = current;
+        unresolvedConflict |= conflict;
+        if (!unresolvedConflict && !byInstallers) {
+            folderBaseline = revision;
+        }
+        updateValidation();
+    }
+
+    /**
+     * Tells whether the page of a language server which a project shares has edits which aren't applied, compared with
+     * its folder as the page loaded it last, rather than with the store, which has nothing of the language server once
+     * its folder is gone, as after a pull which deleted it, which the list tells the user of then.
+     *
+     * @return true if the page has edits; false for another language server.
+     */
+    boolean hasEditsOfItsFolder() {
+        if (loadedFolderValues == null) {
+            return false;
+        }
+        var page = pageFolderValues();
+        return loadedFolderValues.entrySet().stream()
+                .anyMatch(loaded -> !Objects.equals(page.get(loaded.getKey()), loaded.getValue()))
+                || hasEditsKeptOverInstallerUpdates();
+    }
+
+    /**
+     * Returns the values of the folder which the fields of the page have now.
+     */
+    private @NotNull Map<FolderField, Object> pageFolderValues() {
+        Map<FolderField, Object> values = new EnumMap<>(FolderField.class);
+        values.put(FolderField.NAME, normalizeNullable(getDisplayName()));
+        values.put(FolderField.URL, normalizeNullable(getServerUrl()));
+        values.put(FolderField.WORKING_DIR, normalizeNullable(getWorkingDir()));
+        values.put(FolderField.MAPPINGS, List.copyOf(getMappings()));
+        values.put(FolderField.CLIENT_CONFIGURATION, normalizeNullable(getClientConfigurationContent()));
+        values.put(FolderField.INSTALLER_CONFIGURATION, normalizeNullable(getInstallerConfigurationContent()));
+        values.put(FolderField.WORKSPACE_FOLDER_STRATEGY, normalizeNullable(getWorkspaceFolderStrategyConfiguration()));
+        values.put(FolderField.CONFIGURATION, normalizeNullable(getConfigurationContent()));
+        values.put(FolderField.EXPAND_CONFIGURATION, isExpandConfiguration());
+        values.put(FolderField.CONFIGURATION_SCHEMA, normalizeNullable(getConfigurationSchemaContent()));
+        values.put(FolderField.INITIALIZATION_OPTIONS, normalizeNullable(getInitializationOptionsContent()));
+        values.put(FolderField.EXPERIMENTAL, normalizeNullable(getExperimentalContent()));
+        return values;
+    }
+
+    /**
+     * Returns the values of the folder as the store has them, as {@link #resetFields()} reads them: without the
+     * configurations if the store has none for the language server, whose fields the page then keeps; or null if the
+     * store has no language server of its id.
+     */
+    private @Nullable Map<FolderField, Object> storedFolderValues() {
+        String languageServerId = languageServerDefinition.getId();
+        var settings = store.getItemSettings(languageServerId);
+        if (settings == null) {
+            return null;
+        }
+        Map<FolderField, Object> values = new EnumMap<>(FolderField.class);
+        values.put(FolderField.NAME, normalizeNullable(settings.getServerName()));
+        // As the page shows it: the URL of its template for a language server without one
+        values.put(FolderField.URL, normalizeNullable(languageServerDefinition instanceof UserDefinedLanguageServerDefinition userDef
+                ? getUrl(settings.getServerUrl(), userDef.getTemplateId())
+                : settings.getServerUrl()));
+        values.put(FolderField.WORKING_DIR, normalizeNullable(settings.getWorkingDir()));
+        // In the order of the tables of the page, which a file can list otherwise, as a pattern before a file type
+        values.put(FolderField.MAPPINGS, ServerMappingsPanel.inTableOrder(settings.getMappings()));
+        values.put(FolderField.CLIENT_CONFIGURATION, normalizeNullable(settings.getClientConfigurationContent()));
+        values.put(FolderField.INSTALLER_CONFIGURATION, normalizeNullable(settings.getInstallerConfigurationContent()));
+        // As the Workspace Folders tab holds it, as for the page: a file of the folder with {} is none
+        values.put(FolderField.WORKSPACE_FOLDER_STRATEGY, normalizeNullable(
+                WorkspaceFoldersPanel.toJsonConfiguration(settings.getWorkspaceFolderStrategyConfiguration())));
+        var configurations = store.getConfigurations().getLanguageServerSettings(languageServerId);
+        if (configurations != null) {
+            values.put(FolderField.CONFIGURATION, normalizeNullable(configurations.getConfigurationContent()));
+            values.put(FolderField.EXPAND_CONFIGURATION, configurations.isExpandConfiguration());
+            values.put(FolderField.CONFIGURATION_SCHEMA, normalizeNullable(configurations.getConfigurationSchemaContent()));
+            values.put(FolderField.INITIALIZATION_OPTIONS,
+                    normalizeNullable(configurations.getInitializationOptionsContent()));
+            values.put(FolderField.EXPERIMENTAL, normalizeNullable(configurations.getExperimentalContent()));
+        }
+        return values;
+    }
+
+    @SuppressWarnings("unchecked")
+    private void setPageFolderValue(@NotNull FolderField field, @NotNull Object value) {
+        switch (field) {
+            case NAME -> {
+                // The name field of the settings; the detail of the console has none, whose name is the one of the
+                // language server, which the load set
+                if (languageServerNameProvider != null) {
+                    languageServerNameProvider.takeDisplayName((String) value);
+                }
+            }
+            case URL -> setServerUrl((String) value);
+            case WORKING_DIR -> setWorkingDir((String) value);
+            case MAPPINGS -> setMappings((List<ServerMappingSettings>) value);
+            case CLIENT_CONFIGURATION -> setClientConfigurationContent((String) value);
+            case INSTALLER_CONFIGURATION -> setInstallerConfigurationContent((String) value);
+            case WORKSPACE_FOLDER_STRATEGY -> setWorkspaceFolderStrategyConfiguration((String) value);
+            case CONFIGURATION -> setConfigurationContent((String) value);
+            case EXPAND_CONFIGURATION -> setExpandConfiguration((Boolean) value);
+            case CONFIGURATION_SCHEMA -> setConfigurationSchemaContent((String) value);
+            case INITIALIZATION_OPTIONS -> setInitializationOptionsContent((String) value);
+            case EXPERIMENTAL -> setExperimentalContent((String) value);
+        }
+    }
+
+    /**
+     * Returns the values of this machine of the language server, as its registration has them, which a language server
+     * of a project keeps only while it is registered.
+     */
+    private @NotNull ServerLocalValues localValues() {
+        return languageServerDefinition instanceof UserDefinedLanguageServerDefinition userDef
+                ? store.localValuesOf(userDef)
+                : store.localValues();
+    }
+
+    /**
+     * Tells which values of a language server which a project shares belong to this machine only, and aren't written
+     * to its folder: a command which an installer set here, which the folder doesn't have, as one which needs another
+     * transport than the folder's, and the values of its inputs. An edit of one of them doesn't write the other.
+     */
+    private void updateLocalValuesHint() {
+        if (storedInRow == null || !(languageServerDefinition instanceof ProjectUserDefinedLanguageServerDefinition projectServer)) {
+            return;
+        }
+        boolean localCommand;
+        synchronized (projectServer) {
+            var model = projectServer.getModel();
+            localCommand = !isEquals(projectServer.getCommandLine(), model.command())
+                    || !projectServer.getTransport().equals(model.transport());
+        }
+        boolean localInputs = !localValues().getInputValues(projectServer.getId()).isEmpty();
+        String text = localCommand && localInputs
+                ? LanguageServerBundle.message("language.server.project.local.values.command.and.inputs")
+                : localCommand
+                ? LanguageServerBundle.message("language.server.project.local.values.command")
+                : localInputs
+                ? LanguageServerBundle.message("language.server.project.local.values.inputs")
+                : "";
+        storedInRow.update(text);
+    }
+
+    private void syncInstallerValues() {
         if (disposed || !(languageServerDefinition instanceof UserDefinedLanguageServerDefinition userDef)) {
             return;
         }
@@ -462,7 +709,7 @@ public class LanguageServerView implements Disposable {
                     ? UserDefinedInputSettings.toInputs(userSettings.getInputs())
                     : userDef.getInputs();
             newInputValues = userSettings != null
-                    ? new LinkedHashMap<>(store.localValues().getInputValues(userDef.getId()))
+                    ? new LinkedHashMap<>(localValues().getInputValues(userDef.getId()))
                     : new LinkedHashMap<>(userDef.getInputValues());
         }
 
@@ -577,7 +824,7 @@ public class LanguageServerView implements Disposable {
                     commandLine = userSettings.getCommandLine();
                     transport = userSettings.getTransport();
                     inputs.addAll(userSettings.getInputs());
-                    inputValues = new LinkedHashMap<>(store.localValues().getInputValues(languageServerId));
+                    inputValues = new LinkedHashMap<>(localValues().getInputValues(languageServerId));
                 }
                 this.setCommandLine(commandLine);
                 this.setWorkingDir(userSettings.getWorkingDir());
@@ -729,19 +976,22 @@ public class LanguageServerView implements Disposable {
             // values which are checked are those which are saved, rather than the edits of this page with an update of
             // an installer, which may be invalid together, as a command which takes an input that the page left empty
             // (#2657). Nothing is saved when they are invalid, and the page shows the update.
-            StoredInstallerValues stored;
+            StoredInstallerValues synced;
             synchronized (userDef) {
                 syncInstallerUpdates();
                 throwIfInvalid();
-                // What the store has as the page applies, which an update of an installer during the write of the
-                // folder of a project is compared with, if the write fails
-                stored = storedInstallerValues(userDef);
+                // What the page took of the installers as it applies, which an update of an installer during the write
+                // of the folder of a project is compared with, if the write fails: not what the store has, which may
+                // be the value of an edit of the page, as one which an installer stored too, and which the page would
+                // then take for one which it didn't edit
+                synced = new StoredInstallerValues(normalizeNullable(syncedCommandLine), syncedTransport,
+                        new LinkedHashMap<>(syncedInputValues));
                 changes = saveSettings();
                 // What the page saved is what an update of an installer is compared with from now on, also if one of
                 // the events below fails, which would otherwise let the next Apply save the page over an update
                 recordSyncedInstallerBaseline();
             }
-            changes = writeProjectServer(changes, stored);
+            changes = writeProjectServer(changes, synced);
         } else {
             changes = saveSettings();
         }
@@ -769,7 +1019,7 @@ public class LanguageServerView implements Disposable {
      * later, on the event dispatch thread, so that it doesn't land between the two.
      *
      * @param changes what {@link #saveSettings()} changed.
-     * @param stored  the values which the language server stored when the page applied, which the updates of an
+     * @param synced  the values of the installers which the page took when it applied, which the updates of an
      *                installer during the write are compared with, if it fails.
      * @throws ConfigurationException if the folder can't be written, which says why, as the only message of the
      *                                failure, once the events of the settings of the project, which are saved, fire:
@@ -777,7 +1027,7 @@ public class LanguageServerView implements Disposable {
      *                                writes them over a change of the folder which this one failed for.
      */
     private @NotNull AppliedChanges writeProjectServer(@NotNull AppliedChanges changes,
-                                                       @NotNull StoredInstallerValues stored)
+                                                       @NotNull StoredInstallerValues synced)
             throws ConfigurationException {
         var request = changes.projectServerUpdate();
         if (request == null || !(request.serverDefinition() instanceof ProjectUserDefinedLanguageServerDefinition projectServer)) {
@@ -802,10 +1052,13 @@ public class LanguageServerView implements Disposable {
             // The folder as the page wrote it, which the next Apply writes against: not read again, as a change made
             // since would be taken for one which the page shows
             folderBaseline = result.revision();
+            recordLoadedFolder(projectServer);
+            unresolvedConflict = false;
         } else if (result.failure() != null && result.failure().found() != null) {
             // The user, who is told of the change, applies the page over it next: over that change, and no other, as
             // one made after it fails the next Apply too
             folderBaseline = result.failure().found();
+            unresolvedConflict = false;
         }
         // Each result which isn't WRITTEN fails the Apply, a new one too, which the switch makes this page tell
         var failure = switch (result.write()) {
@@ -826,7 +1079,7 @@ public class LanguageServerView implements Disposable {
                 if (result.write() == ProjectLanguageServers.WriteResult.FAILED) {
                     // The page keeps the edits, which the folder doesn't have: an update of an installer is what
                     // differs from the values stored when the page applied, which the page takes where it has no edit
-                    syncInstallerUpdatesSince(stored);
+                    syncInstallerUpdatesSince(synced);
                 }
                 // The configurations went back to those of the folder, which the update told their listeners of
                 fireChanges(projectSettingsChanges(changes, projectServer));
@@ -854,7 +1107,9 @@ public class LanguageServerView implements Disposable {
             // With what the VCS said, or which directory can't be created
             case READ_ONLY -> LanguageServerBundle.message("language.server.project.write.failed.apply", folder,
                     projectServer.getDisplayName(), failure.detail());
-            case CHANGED -> LanguageServerBundle.message("language.server.project.write.changed.apply", folder);
+            // A rename, which only a removal tells apart (Move to IDE), changed the folder for a write
+            case CHANGED, RENAMED -> LanguageServerBundle.message("language.server.project.write.changed.apply",
+                    folder);
             case DELETED -> LanguageServerBundle.message("language.server.project.write.deleted.apply", folder);
             // Which the VFS reads, and the next Apply, in a moment, writes
             case REFRESHING -> LanguageServerBundle.message("language.server.project.write.refreshing.apply", folder,
@@ -976,7 +1231,7 @@ public class LanguageServerView implements Disposable {
                         ? UserDefinedInputSettings.toInputs(userSettings.getInputs())
                         : userDef.getInputs();
                 Map<String, String> persistedInputValues = userSettings != null
-                        ? new LinkedHashMap<>(store.localValues().getInputValues(userDef.getId()))
+                        ? new LinkedHashMap<>(localValues().getInputValues(userDef.getId()))
                         : new LinkedHashMap<>(userDef.getInputValues());
 
                 if (hasInstallerSyncBaseline) {
@@ -1215,7 +1470,11 @@ public class LanguageServerView implements Disposable {
             // Ignore, will use default
         }
 
-        // Above the tabs: whether the language server runs at all
+        // Above the tabs: where a language server which a project shares is stored, and whether it runs at all
+        if (languageServerDefinition instanceof ProjectUserDefinedLanguageServerDefinition projectServer) {
+            storedInRow = new StoredInRow(project, projectServer::getFolder);
+            builder.addComponent(storedInRow.getComponent());
+        }
         builder.addComponent(createEnablementPanel());
         this.languageServerPanel = new LanguageServerPanel(builder,
                 description,
@@ -1686,5 +1945,15 @@ public class LanguageServerView implements Disposable {
 
     public interface LanguageServerNameProvider {
         String getDisplayName();
+
+        /**
+         * Shows the given name of the language server in the name field, which the user didn't edit, as a load of the
+         * folder of a language server which a project shares gave it, as by a pull (#2588).
+         *
+         * @param name the name.
+         */
+        @ApiStatus.Internal
+        default void takeDisplayName(@NotNull String name) {
+        }
     }
 }

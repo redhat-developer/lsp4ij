@@ -30,6 +30,7 @@ import com.intellij.openapi.fileEditor.FileDocumentSynchronizationVetoer;
 import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.options.ConfigurationException;
 import com.intellij.openapi.util.Disposer;
+import com.intellij.openapi.vfs.LocalFileOperationsHandler;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.ReadonlyStatusHandler;
 import com.intellij.openapi.vfs.VfsUtil;
@@ -41,6 +42,7 @@ import com.intellij.openapi.vfs.newvfs.events.VFileCreateEvent;
 import com.intellij.openapi.vfs.newvfs.events.VFileEvent;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.ServiceContainerUtil;
+import com.intellij.util.ThrowableConsumer;
 import com.intellij.util.ui.UIUtil;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
@@ -64,8 +66,10 @@ import com.redhat.devtools.lsp4ij.settings.ServerTrace;
 import com.redhat.devtools.lsp4ij.settings.ui.InputsTablePanel;
 import com.redhat.devtools.lsp4ij.templates.ServerTemplate;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.io.ByteArrayInputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
@@ -603,6 +607,352 @@ public class ProjectLanguageServerFolderWriteTest extends ProjectLanguageServers
         assertEquals("the folder created during the write must stay as it was created", created, readString(template));
         assertEquals(WriteResult.FAILED, result);
         assertEquals(List.of(changedSinceRead(folderPath)), failures);
+    }
+
+    public void testACreateOfTheIdOfALanguageServerOfTheProjectWritesNoFolder() throws Exception {
+        String serverId = UUID.randomUUID().toString();
+        var existing = registerProjectServer(serverId);
+        Path folders = ProjectServersLoader.getFolder(getProject()).resolve(ProjectServersLoader.LANGUAGE_SERVERS_FOLDER);
+
+        var result = ProjectLanguageServers.getInstance(getProject())
+                .create(model(serverId, PATTERN).toBuilder().name("Created server").build(), Map.of());
+
+        assertNull(result.definition());
+        assertNotNull(result.failure());
+        assertEquals(LanguageServerBundle.message("language.server.project.create.taken", existing.getDisplayName()),
+                result.failure().detail());
+        assertEquals(folders, result.folder());
+        assertFalse("nothing is written", Files.exists(folders.resolve("Created server")));
+        assertSame(existing, ProjectLanguageServers.getInstance(getProject()).getServerDefinition(serverId));
+    }
+
+    public void testACreateWhoseLanguageServerCantBeRegisteredDeletesItsFolder() throws Exception {
+        String serverId = UUID.randomUUID().toString();
+        Path folders = ProjectServersLoader.getFolder(getProject()).resolve(ProjectServersLoader.LANGUAGE_SERVERS_FOLDER);
+        Path created = folders.resolve("Created server");
+        String commandName = LanguageServerBundle.message("language.server.project.write.command", "Created server");
+        List<ProjectUserDefinedLanguageServerDefinition> registeredMeanwhile = new ArrayList<>();
+        // As a load of a pull, while the folder is written, which registered a language server of the id
+        ApplicationManager.getApplication().getMessageBus().connect(getTestRootDisposable())
+                .subscribe(CommandListener.TOPIC, new CommandListener() {
+                    @Override
+                    public void commandStarted(@NotNull CommandEvent event) {
+                        if (commandName.equals(event.getCommandName()) && registeredMeanwhile.isEmpty()) {
+                            registeredMeanwhile.add(registerProjectServer(serverId));
+                        }
+                    }
+                });
+
+        var result = ProjectLanguageServers.getInstance(getProject())
+                .create(model(serverId, PATTERN).toBuilder().name("Created server").build(), Map.of());
+
+        assertEquals(1, registeredMeanwhile.size());
+        assertNull(result.definition());
+        assertNotNull(result.failure());
+        assertEquals(LanguageServerBundle.message("language.server.project.create.taken",
+                registeredMeanwhile.get(0).getDisplayName()), result.failure().detail());
+        assertEquals(created, result.folder());
+        assertFalse("the folder of a language server which isn't registered is deleted, which the next try takes again",
+                Files.exists(created));
+        assertSame(registeredMeanwhile.get(0),
+                ProjectLanguageServers.getInstance(getProject()).getServerDefinition(serverId));
+    }
+
+    public void testARemoveOfAFolderWhichGotAFileWithUnsavedChangesMeanwhileDeletesNothing() throws Exception {
+        var servers = ProjectLanguageServers.getInstance(getProject());
+        var projectServer = registerProjectServer(UUID.randomUUID().toString());
+        assertWritten(projectServer, servers.write(projectServer, projectServer.getModel()));
+        Path folderPath = projectServer.getFolder();
+        var added = addAFileOnceTheRemoveStarts(projectServer, true);
+
+        FolderWriteFailure failure;
+        try {
+            failure = servers.remove(projectServer);
+
+            assertEquals(1, added.size());
+            // Before the reload, which drops it
+            var document = FileDocumentManager.getInstance().getCachedDocument(added.get(0));
+            assertNotNull(document);
+            assertEquals("the document keeps what the user typed", "{\"typed\": 1}", document.getText());
+            assertTrue("unsaved", FileDocumentManager.getInstance().isDocumentUnsaved(document));
+        } finally {
+            for (var file : added) {
+                var document = FileDocumentManager.getInstance().getCachedDocument(file);
+                if (document != null && file.isValid()) {
+                    FileDocumentManager.getInstance().reloadFromDisk(document);
+                }
+            }
+        }
+
+        assertNotNull("the deletion would lose what the user typed", failure);
+        assertEquals(FolderWriteFailure.Kind.UNSAVED, failure.kind());
+        assertTrue("nothing is deleted", Files.exists(folderPath.resolve(TEMPLATE_FILE_NAME)));
+        assertTrue(Files.exists(folderPath.resolve("notes.json")));
+        assertSame("the language server stays", projectServer, servers.getServerDefinition(projectServer.getId()));
+    }
+
+    public void testARemoveOfAFolderWhichGotAFileMeanwhileDeletesNothing() throws Exception {
+        var servers = ProjectLanguageServers.getInstance(getProject());
+        var projectServer = registerProjectServer(UUID.randomUUID().toString());
+        assertWritten(projectServer, servers.write(projectServer, projectServer.getModel()));
+        Path folderPath = projectServer.getFolder();
+        var added = addAFileOnceTheRemoveStarts(projectServer, false);
+
+        var failure = servers.remove(projectServer);
+
+        assertEquals(1, added.size());
+        assertNotNull("the folder changed since the deletion checked its files", failure);
+        assertEquals(FolderWriteFailure.Kind.CHANGED, failure.kind());
+        assertTrue("nothing is deleted", Files.exists(folderPath.resolve(TEMPLATE_FILE_NAME)));
+        assertTrue(Files.exists(folderPath.resolve("notes.json")));
+        assertSame("the language server stays", projectServer, servers.getServerDefinition(projectServer.getId()));
+    }
+
+    public void testARemoveOfAFolderWhichARenameMovedMeanwhileDeletesNothing() throws Exception {
+        var servers = ProjectLanguageServers.getInstance(getProject());
+        var projectServer = registerProjectServer(UUID.randomUUID().toString());
+        assertWritten(projectServer, servers.write(projectServer, projectServer.getModel()));
+        Path folderPath = projectServer.getFolder();
+        Path backup = folderPath.resolveSibling(folderPath.getFileName() + ".backup");
+        String commandName = LanguageServerBundle.message("language.server.project.remove.command",
+                projectServer.getDisplayName());
+        var renamed = new AtomicBoolean();
+        // As an event while a dialog asked to check out a file of the folder: its folder of the VFS, which the
+        // deletion found, follows the rename
+        ApplicationManager.getApplication().getMessageBus().connect(getTestRootDisposable())
+                .subscribe(CommandListener.TOPIC, new CommandListener() {
+                    @Override
+                    public void commandStarted(@NotNull CommandEvent event) {
+                        if (commandName.equals(event.getCommandName()) && !renamed.getAndSet(true)) {
+                            var folder = LocalFileSystem.getInstance().findFileByNioFile(folderPath);
+                            assertNotNull(folder);
+                            WriteAction.run(() -> {
+                                try {
+                                    folder.rename(this, backup.getFileName().toString());
+                                } catch (IOException e) {
+                                    throw new UncheckedIOException(e);
+                                }
+                            });
+                        }
+                    }
+                });
+
+        var failure = servers.remove(projectServer);
+
+        assertTrue(renamed.get());
+        assertNotNull("the folder moved since the deletion found it", failure);
+        assertEquals(FolderWriteFailure.Kind.CHANGED, failure.kind());
+        assertTrue("the folder which moved isn't deleted", Files.exists(backup.resolve(TEMPLATE_FILE_NAME)));
+        assertSame("the language server stays", projectServer, servers.getServerDefinition(projectServer.getId()));
+    }
+
+    public void testARemoveOfALanguageServerWhichAnotherOneOfItsFolderReplacedMeanwhileDeletesNothing()
+            throws Exception {
+        var servers = ProjectLanguageServers.getInstance(getProject());
+        String serverId = UUID.randomUUID().toString();
+        var projectServer = registerProjectServer(serverId);
+        assertWritten(projectServer, servers.write(projectServer, projectServer.getModel()));
+        Path folderPath = projectServer.getFolder();
+        String commandName = LanguageServerBundle.message("language.server.project.remove.command",
+                projectServer.getDisplayName());
+        List<ProjectUserDefinedLanguageServerDefinition> replacedBy = new ArrayList<>();
+        // As a listener of the command, or an event while a dialog asked to check out a file: the language server of
+        // the id is another one of the same folder now
+        ApplicationManager.getApplication().getMessageBus().connect(getTestRootDisposable())
+                .subscribe(CommandListener.TOPIC, new CommandListener() {
+                    @Override
+                    public void commandStarted(@NotNull CommandEvent event) {
+                        if (commandName.equals(event.getCommandName()) && replacedBy.isEmpty()) {
+                            servers.unregister(projectServer);
+                            replacedBy.add(registerProjectServer(newProjectServer(getProject(),
+                                    projectServer.getModel(), folderPath, newMockServer())));
+                        }
+                    }
+                });
+
+        var failure = servers.remove(projectServer);
+
+        assertEquals(1, replacedBy.size());
+        assertNotNull("the folder is the one of the other language server", failure);
+        assertEquals(FolderWriteFailure.Kind.CHANGED, failure.kind());
+        assertTrue("nothing is deleted", Files.exists(folderPath.resolve(TEMPLATE_FILE_NAME)));
+        assertSame(replacedBy.get(0), servers.getServerDefinition(serverId));
+    }
+
+    public void testARemoveOfALanguageServerWhichIsntRegisteredDeletesNothingAndAsksNothing() throws Exception {
+        var servers = ProjectLanguageServers.getInstance(getProject());
+        String serverId = UUID.randomUUID().toString();
+        var projectServer = registerProjectServer(serverId);
+        assertWritten(projectServer, servers.write(projectServer, projectServer.getModel()));
+        Path folderPath = projectServer.getFolder();
+        // Replaced with another one of the same folder since the caller took it, as by a load
+        servers.unregister(projectServer);
+        var other = registerProjectServer(newProjectServer(getProject(), projectServer.getModel(), folderPath,
+                newMockServer()));
+        // In which the user typed since, which the removal of the other one would ask about
+        var template = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(
+                folderPath.resolve(TEMPLATE_FILE_NAME));
+        assertNotNull(template);
+        var document = FileDocumentManager.getInstance().getDocument(template);
+        assertNotNull(document);
+        WriteCommandAction.runWriteCommandAction(getProject(), () -> document.insertString(0, " "));
+        FolderWriteFailure failure;
+        try {
+            failure = servers.remove(projectServer);
+        } finally {
+            FileDocumentManager.getInstance().reloadFromDisk(document);
+        }
+
+        assertNotNull(failure);
+        assertEquals("the folder is the one of another language server", FolderWriteFailure.Kind.CHANGED,
+                failure.kind());
+        assertTrue("nothing is deleted", Files.exists(folderPath.resolve(TEMPLATE_FILE_NAME)));
+        assertSame(other, servers.getServerDefinition(serverId));
+    }
+
+    public void testARemoveWithoutARevisionOfAFolderWhichAnotherFolderReplacedMeanwhileDeletesNothing()
+            throws Exception {
+        var servers = ProjectLanguageServers.getInstance(getProject());
+        var projectServer = registerProjectServer(UUID.randomUUID().toString());
+        assertWritten(projectServer, servers.write(projectServer, projectServer.getModel()));
+        Path folderPath = projectServer.getFolder();
+        Path template = folderPath.resolve(TEMPLATE_FILE_NAME);
+        String text = Files.readString(template);
+        String commandName = LanguageServerBundle.message("language.server.project.remove.command",
+                projectServer.getDisplayName());
+        var replaced = new AtomicBoolean();
+        // As an event while a dialog asked to check out a file of the folder: the folder which the deletion found is
+        // gone, and another one is at its path
+        ApplicationManager.getApplication().getMessageBus().connect(getTestRootDisposable())
+                .subscribe(CommandListener.TOPIC, new CommandListener() {
+                    @Override
+                    public void commandStarted(@NotNull CommandEvent event) {
+                        if (commandName.equals(event.getCommandName()) && !replaced.getAndSet(true)) {
+                            var folder = LocalFileSystem.getInstance().findFileByNioFile(folderPath);
+                            assertNotNull(folder);
+                            WriteAction.run(() -> {
+                                try {
+                                    folder.delete(this);
+                                    Files.createDirectories(folderPath);
+                                    Files.writeString(template, text);
+                                } catch (IOException e) {
+                                    throw new UncheckedIOException(e);
+                                }
+                            });
+                        }
+                    }
+                });
+
+        var failure = servers.remove(projectServer, null);
+
+        assertTrue(replaced.get());
+        assertNotNull("the folder at its path is another one", failure);
+        assertEquals(FolderWriteFailure.Kind.CHANGED, failure.kind());
+        assertTrue("which isn't deleted", Files.exists(template));
+        assertSame("the language server stays", projectServer, servers.getServerDefinition(projectServer.getId()));
+    }
+
+    /**
+     * Adds a file which the folder of the given language server didn't have to it once the command of its Remove
+     * starts, as an event while a dialog asked to check out a file of the folder, in which the user typed, without
+     * saving, if typed, and returns the files which it added.
+     */
+    private @NotNull List<VirtualFile> addAFileOnceTheRemoveStarts(
+            @NotNull ProjectUserDefinedLanguageServerDefinition projectServer,
+            boolean typed) {
+        Path folderPath = projectServer.getFolder();
+        String commandName = LanguageServerBundle.message("language.server.project.remove.command",
+                projectServer.getDisplayName());
+        List<VirtualFile> added = new ArrayList<>();
+        ApplicationManager.getApplication().getMessageBus().connect(getTestRootDisposable())
+                .subscribe(CommandListener.TOPIC, new CommandListener() {
+                    @Override
+                    public void commandStarted(@NotNull CommandEvent event) {
+                        if (commandName.equals(event.getCommandName()) && added.isEmpty()) {
+                            var folder = LocalFileSystem.getInstance().findFileByNioFile(folderPath);
+                            assertNotNull(folder);
+                            WriteAction.run(() -> {
+                                VirtualFile file;
+                                try {
+                                    file = folder.createChildData(this, "notes.json");
+                                } catch (IOException e) {
+                                    throw new UncheckedIOException(e);
+                                }
+                                if (typed) {
+                                    var document = FileDocumentManager.getInstance().getDocument(file);
+                                    assertNotNull(document);
+                                    document.setText("{\"typed\": 1}");
+                                }
+                                added.add(file);
+                            });
+                        }
+                    }
+                });
+        return added;
+    }
+
+    public void testARemoveWhichStopsPartWayTellsTheFilesWhichItDeleted() throws Exception {
+        var servers = ProjectLanguageServers.getInstance(getProject());
+        var projectServer = registerProjectServer(UUID.randomUUID().toString());
+        assertWritten(projectServer, servers.write(projectServer, projectServer.getModel().toBuilder()
+                .configuration("{\"shared\": 1}")
+                .build()));
+        Path folderPath = projectServer.getFolder();
+        Path template = folderPath.resolve(TEMPLATE_FILE_NAME);
+        // As on Windows, where another process holds a file of the folder open: the deletion stops once it deleted some
+        var handler = new LocalFileOperationsHandler() {
+            @Override
+            public boolean delete(@NotNull VirtualFile file) throws IOException {
+                if (file.toNioPath().equals(folderPath)) {
+                    Files.delete(template);
+                    throw new IOException("settings.json is used by another process");
+                }
+                return false;
+            }
+
+            @Override
+            public boolean move(@NotNull VirtualFile file, @NotNull VirtualFile toDir) {
+                return false;
+            }
+
+            @Override
+            public @Nullable File copy(@NotNull VirtualFile file, @NotNull VirtualFile toDir, @NotNull String copyName) {
+                return null;
+            }
+
+            @Override
+            public boolean rename(@NotNull VirtualFile file, @NotNull String newName) {
+                return false;
+            }
+
+            @Override
+            public boolean createFile(@NotNull VirtualFile dir, @NotNull String name) {
+                return false;
+            }
+
+            @Override
+            public boolean createDirectory(@NotNull VirtualFile dir, @NotNull String name) {
+                return false;
+            }
+
+            @Override
+            public void afterDone(@NotNull ThrowableConsumer<? super LocalFileOperationsHandler, ? extends IOException> invoker) {
+            }
+        };
+        LocalFileSystem.getInstance().registerAuxiliaryFileOperationsHandler(handler);
+        FolderWriteFailure failure;
+        try {
+            failure = servers.remove(projectServer);
+        } finally {
+            LocalFileSystem.getInstance().unregisterAuxiliaryFileOperationsHandler(handler);
+        }
+
+        assertNotNull(failure);
+        var templateFile = LocalFileSystem.getInstance().findFileByNioFile(template);
+        String templatePath = templateFile != null ? templateFile.getPresentableUrl() : template.toString();
+        assertEquals("the user is told of the file which is gone", List.of(templatePath), failure.notPutBack());
+        assertTrue(failure.reason("folder"), failure.reason("folder").contains(templatePath));
+        assertSame("the language server stays", projectServer, servers.getServerDefinition(projectServer.getId()));
     }
 
     public void testTheExportOfALanguageServerOfTheProjectHasTheConfigurationsOfItsLastWrite() throws Exception {

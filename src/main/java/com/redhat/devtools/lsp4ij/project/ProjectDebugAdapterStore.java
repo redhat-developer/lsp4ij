@@ -175,8 +175,9 @@ public final class ProjectDebugAdapterStore implements UserDefinedDebugAdapterSt
      * Returns the settings of the given debug adapter: those of its model, with the command and the transport which it
      * uses, which an installer may have set without its folder, as when the folder couldn't be written, or needed
      * another transport than the one of the folder. The settings page shows those, and an Apply which leaves them as
-     * they are keeps them, rather than taking the command of the folder for a change. So is the name which it shows,
-     * the name of its folder for a template.json without one, which an Apply which leaves it as it is doesn't write.
+     * they are keeps them, rather than taking the command of the folder for a change. So is the name of the debug
+     * adapter, the name of its folder for a template.json without one, which an Apply which leaves it as it is doesn't
+     * write: not the name which the definition shows, which the name field of the settings page sets as it is typed.
      *
      * @param definition the debug adapter.
      * @return the settings of the debug adapter.
@@ -185,7 +186,8 @@ public final class ProjectDebugAdapterStore implements UserDefinedDebugAdapterSt
         // Under the lock which the installer takes to set them, so that the command and the transport go together
         synchronized (definition) {
             var settings = toItemSettings(definition.getModel());
-            settings.setServerName(definition.getDisplayName());
+            settings.setServerName(ProjectUserDefinedDebugAdapterServerDefinition.nameOf(definition.getModel(),
+                    definition.getFolder()));
             settings.setCommandLine(definition.getCommandLine());
             settings.setTransport(definition.getTransport());
             return settings;

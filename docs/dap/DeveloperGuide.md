@@ -883,7 +883,9 @@ templates, so that they can be made again whenever the UI changes. These are the
   `config-01-dap-parameters.png`;
 - in `docs/images`, for the user guide of LSP4IJ: `LanguageServerPreferences.png` and
   `LanguageServerPreferencesMappings.png`, the `Language Servers` page, with its toolbar, and the `Server` and the
-  `Mappings` tab of a language server of a template, and `lsp-support/window_showMessage.png`, the balloon of the
+  `Mappings` tab of a language server of a template, `user-defined-ls/LanguageServersOfTheProject.png`, the page with
+  the groups of a project which shares a language server in `.lsp4ij/lsp`, `user-defined-ls/StoreInProject.png`, the
+  `Store in` row of the `New Language Server` dialog, and `lsp-support/window_showMessage.png`, the balloon of the
   notification of a `window/showMessage`, expanded, with the border and the shadow which the balloon paints around it,
   as a test can't show the window of a balloon.
 

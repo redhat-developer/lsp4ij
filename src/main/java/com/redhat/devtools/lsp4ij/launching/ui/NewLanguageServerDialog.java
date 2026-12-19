@@ -30,6 +30,10 @@ import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.installation.CommandLineUpdater;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
+import com.redhat.devtools.lsp4ij.project.ProjectLanguageServerModel;
+import com.redhat.devtools.lsp4ij.project.ProjectLanguageServers;
+import com.redhat.devtools.lsp4ij.project.ServerStoreChoice;
+import com.redhat.devtools.lsp4ij.project.StoredInRow;
 import com.redhat.devtools.lsp4ij.settings.UIConfiguration;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate;
@@ -82,6 +86,12 @@ public class NewLanguageServerDialog extends DialogWrapper {
     // The help button, which DialogWrapper creates for the help action on the left of the dialog
     private @Nullable JButton helpButton;
     private @Nullable UserDefinedLanguageServerDefinition createdDefinition;
+    // Where the language server is stored: in the settings of the IDE, or in the project, which shares it (#2588)
+    private ServerStoreChoice storeChoice;
+    // Why the last OK couldn't store the language server in the project, which the dialog tells among the problems of
+    // its fields, which its validation would otherwise replace, until the user changes the name or the choice; null if
+    // none
+    private @Nullable String storeFailure;
 
     public NewLanguageServerDialog(@NotNull Project project) {
         super(project);
@@ -110,6 +120,8 @@ public class NewLanguageServerDialog extends DialogWrapper {
 
         // Template combo
         createTemplatePanel(builder);
+        storeChoice = new ServerStoreChoice(project, true);
+        builder.addLabeledComponent(ServerStoreChoice.getLabel(), storeChoice.getComponent());
         // Create server name,  command line, mappings, configuration UI
         this.languageServerPanel = new LanguageServerPanel(builder, null, createUIConfiguration(), false, project);
         Disposer.register(getDisposable(), languageServerPanel);
@@ -132,6 +144,15 @@ public class NewLanguageServerDialog extends DialogWrapper {
 
         // Add validation
         addValidator(this.languageServerPanel.getServerName());
+        // The name of the folder of the language server in the project, which the choice shows, follows its name
+        this.languageServerPanel.getServerName().getDocument().addDocumentListener(new DocumentAdapter() {
+            @Override
+            protected void textChanged(@NotNull DocumentEvent e) {
+                storeChoice.setName(languageServerPanel.getServerName().getText());
+                storeFailure = null;
+            }
+        });
+        storeChoice.addChoiceListener(() -> storeFailure = null);
         var commandLine = this.languageServerPanel.getCommandLineWidget();
         if (commandLine != null) {
             addValidator(commandLine);
@@ -439,6 +460,11 @@ public class NewLanguageServerDialog extends DialogWrapper {
         return createdDefinition;
     }
 
+    @TestOnly
+    @NotNull ServerStoreChoice getStoreChoice() {
+        return storeChoice;
+    }
+
     /**
      * Returns the transport which a language server created from the template starts with: the template's socket, and
      * without one, for a language server which the template says talks LSP only over a socket, the first socket mode
@@ -473,6 +499,23 @@ public class NewLanguageServerDialog extends DialogWrapper {
                 .forEach(listed::add);
         // What LSP4IJ couldn't use in the template is told below the fields too, without blocking OK
         templateProblems.forEach(problem -> listed.add(new ValidationInfo(problem).asWarning().withOKEnabled()));
+        // A project doesn't share environment variables, which may have secrets of this machine
+        var environmentVariables = languageServerPanel.getUserEnvironmentVariables();
+        if (storeChoice.isProjectChosen() && environmentVariables != null && !environmentVariables.isEmpty()) {
+            listed.add(new ValidationInfo(LanguageServerBundle.message("new.server.dialog.store.in.project.environment"))
+                    .asWarning().withOKEnabled());
+        }
+        if (storeChoice.isProjectChosen()) {
+            // As the trust may have changed since the dialog opened
+            String unavailable = ServerStoreChoice.whyNotIn(project);
+            if (unavailable != null) {
+                listed.add(new ValidationInfo(unavailable));
+            }
+        }
+        if (storeFailure != null) {
+            // OK tries again, as once the user saved a file of the folder
+            listed.add(new ValidationInfo(storeFailure).withOKEnabled());
+        }
         return listed;
     }
 
@@ -484,10 +527,77 @@ public class NewLanguageServerDialog extends DialogWrapper {
 
     @Override
     protected void doOKAction() {
+        if (storeChoice.isProjectChosen()) {
+            // The dialog stays open if the folder can't be written, with what the user typed
+            if (createInProject()) {
+                super.doOKAction();
+            }
+            return;
+        }
         super.doOKAction();
 
-        String serverId = UUID.randomUUID().toString();
+        var definition = createDefinition();
+        this.createdDefinition = definition;
         List<ServerMappingSettings> mappingSettings = this.languageServerPanel.getMappingsPanel().getAllMappings();
+        LanguageServersRegistry.getInstance().addServerDefinition(project, definition, mappingSettings);
+    }
+
+    /**
+     * Creates the language server in the project, which shares it in {@code .lsp4ij/lsp}, as the user chose: its
+     * folder is written, and it is registered, with the values of its inputs on this machine. A project which can no
+     * longer store it, as one which isn't trusted any more, or a folder which can't be written, is told in the dialog.
+     *
+     * @return true if the language server was created.
+     */
+    private boolean createInProject() {
+        String unavailable = ServerStoreChoice.whyNotIn(project);
+        if (unavailable != null) {
+            // Which the validation of the fields tells too, as long as it holds
+            setErrorText(unavailable);
+            return false;
+        }
+        var definition = createDefinition();
+        var model = ProjectLanguageServerModel.of(definition).toBuilder()
+                .mappings(this.languageServerPanel.getMappingsPanel().getAllMappings())
+                .build();
+        var projectServers = ProjectLanguageServers.getInstance(project);
+        ProjectLanguageServers.CreateResult result;
+        try {
+            // The values of the inputs belong to this machine, which the project doesn't share
+            result = projectServers.create(model, this.languageServerPanel.getInputValues());
+        } catch (RuntimeException e) {
+            // Registered, as a listener cancelled what it does, which goes on up: the language server stays, with its
+            // folder, and the dialog closes, as another OK would create another one
+            var created = projectServers.getServerDefinition(model.id());
+            if (created != null) {
+                this.createdDefinition = created;
+                super.doOKAction();
+            }
+            throw e;
+        }
+        if (result.failure() != null) {
+            showStoreFailure(LanguageServerBundle.message("new.server.dialog.store.in.project.failed",
+                    result.failure().reason(StoredInRow.folderText(project, result.folder()))));
+            return false;
+        }
+        this.createdDefinition = result.definition();
+        return true;
+    }
+
+    /**
+     * Tells why the language server couldn't be stored in the project, below the fields, until the user changes the
+     * name or the choice.
+     */
+    private void showStoreFailure(@NotNull String failure) {
+        storeFailure = failure;
+        setErrorText(failure);
+    }
+
+    /**
+     * Returns the language server which the fields of the dialog describe, with a new id, without its mappings.
+     */
+    private @NotNull UserDefinedLanguageServerDefinition createDefinition() {
+        String serverId = UUID.randomUUID().toString();
 
         // Register language server and mappings definition
         String templateId = currentTemplate != null && currentTemplate != LanguageServerTemplate.NEW_TEMPLATE ? currentTemplate.getId() : null;
@@ -527,11 +637,10 @@ public class NewLanguageServerDialog extends DialogWrapper {
         definition.setTransport(this.languageServerPanel.getTransport());
         definition.setInputs(this.languageServerPanel.getInputs());
         definition.setInputValues(this.languageServerPanel.getInputValues());
-        this.createdDefinition = definition;
         // The values of the template, as it had them when it was loaded, whatever the user changed in the dialog: a
         // later update from the template merges what the template changed since with what the user changed (#2604)
         definition.setTemplateBase(templateId != null ? templateBase : null);
-        LanguageServersRegistry.getInstance().addServerDefinition(project, definition, mappingSettings);
+        return definition;
     }
 
     private void addValidator(JTextComponent textComponent) {
