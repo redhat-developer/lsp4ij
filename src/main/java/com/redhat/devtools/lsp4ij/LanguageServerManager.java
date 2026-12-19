@@ -102,7 +102,6 @@ public class LanguageServerManager {
      * @return the server status of the instance, {@link ServerStatus#none} if there is none, and null if there is no
      * language server with the given id.
      */
-    @ApiStatus.Experimental
     @Nullable
     public ServerStatus getServerStatus(@NotNull String languageServerId,
                                         @NotNull WorkspaceFolder instanceRoot) {
@@ -220,7 +219,6 @@ public class LanguageServerManager {
      * @throws LanguageServerException if the instance or its definition is switched off, as by a stop, and the options
      *                                 don't switch it on.
      */
-    @ApiStatus.Experimental
     public void start(@NotNull String languageServerId,
                       @NotNull WorkspaceFolder instanceRoot,
                       @NotNull StartOptions options) {
@@ -374,7 +372,6 @@ public class LanguageServerManager {
      * @param instanceRoot     the root of the language server instance.
      * @param options          the stop options.
      */
-    @ApiStatus.Experimental
     public void stop(@NotNull String languageServerId,
                      @NotNull WorkspaceFolder instanceRoot,
                      @NotNull StopOptions options) {
@@ -536,7 +533,6 @@ public class LanguageServerManager {
      * @param file             the file.
      * @return the initialized language server item that serves the given file, and null if there is none.
      */
-    @ApiStatus.Experimental
     public CompletableFuture<@Nullable LanguageServerItem> getLanguageServer(@NotNull String languageServerId,
                                                                             @NotNull VirtualFile file) {
         var serverDefinition = LanguageServersRegistry.getInstance().getServerDefinition(project, languageServerId);
@@ -572,7 +568,6 @@ public class LanguageServerManager {
      * @param languageServerId the language server id.
      * @return the initialized language server items of the given language server id.
      */
-    @ApiStatus.Experimental
     public CompletableFuture<@NotNull List<LanguageServerItem>> getLanguageServers(@NotNull String languageServerId) {
         var serverDefinition = LanguageServersRegistry.getInstance().getServerDefinition(project, languageServerId);
         if (serverDefinition == null) {
@@ -604,6 +599,9 @@ public class LanguageServerManager {
      * the file, unless all are: the future then completes exceptionally with the failure of the first.</li>
      * </ul>
      * Unlike {@link #getLanguageServer(String, VirtualFile)}, this connects the file.
+     * <p>
+     * Experimental while it is new: it came with LSP4IJ 0.30.3, and graduates once a release has kept it unchanged, see
+     * <a href="https://github.com/redhat-developer/lsp4ij/issues/2753">#2753</a>.
      *
      * @param file                       the file.
      * @param beforeStartingServerFilter the filter of the client features of each matched language server, before it
