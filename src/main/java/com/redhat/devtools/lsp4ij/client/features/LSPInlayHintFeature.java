@@ -63,6 +63,7 @@ public class LSPInlayHintFeature extends AbstractLSPDocumentFeature {
         return 0;
     }
 
+    @ApiStatus.Internal
     public InlayHintCapabilityRegistry getInlayHintCapabilityRegistry() {
         if (inlayHintCapabilityRegistry == null) {
             initInlayHintCapabilityRegistry();

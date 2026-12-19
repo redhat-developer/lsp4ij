@@ -40,6 +40,7 @@ public class LSPDeclarationFeature extends AbstractLSPDocumentFeature {
         return getDeclarationCapabilityRegistry().isDeclarationSupported(file);
     }
 
+    @ApiStatus.Internal
     public DeclarationCapabilityRegistry getDeclarationCapabilityRegistry() {
         if (declarationCapabilityRegistry == null) {
             initDeclarationCapabilityRegistry();

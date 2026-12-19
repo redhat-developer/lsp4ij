@@ -41,6 +41,7 @@ public class LSPTypeHierarchyFeature extends AbstractLSPDocumentFeature {
         return getTypeHierarchyCapabilityRegistry().isTypeHierarchySupported(file);
     }
 
+    @ApiStatus.Internal
     public TypeHierarchyCapabilityRegistry getTypeHierarchyCapabilityRegistry() {
         if (typeHierarchyCapabilityRegistry == null) {
             initTypeHierarchyCapabilityRegistry();

@@ -134,6 +134,7 @@ public class EditorBehaviorFeature {
      * @return true if string literal editor improvements are enabled by at least one language server for the file;
      * otherwise false
      */
+    @ApiStatus.Internal
     public static boolean enableStringLiteralImprovements(@NotNull PsiFile file) {
         return isEnabled(file, EditorBehaviorFeature::isEnableStringLiteralImprovements);
     }
@@ -145,6 +146,7 @@ public class EditorBehaviorFeature {
      * @return true if statement terminator editor improvements are enabled by at least one language server for the
      * file; otherwise false
      */
+    @ApiStatus.Internal
     public static boolean enableStatementTerminatorImprovements(@NotNull PsiFile file) {
         return isEnabled(file, EditorBehaviorFeature::isEnableStatementTerminatorImprovements);
     }
@@ -156,6 +158,7 @@ public class EditorBehaviorFeature {
      * @param file the PSI file
      * @return true if the fix is enabled by at least one language server for the file; otherwise false
      */
+    @ApiStatus.Internal
     public static boolean enableEnterBetweenBracesFix(@NotNull PsiFile file) {
         return isEnabled(file, EditorBehaviorFeature::isEnableEnterBetweenBracesFix);
     }
@@ -168,6 +171,7 @@ public class EditorBehaviorFeature {
      * @return true if editor improvements for nested braces/brackets/parentheses in TextMate files are enabled by at
      * least one language server for the file; otherwise false
      */
+    @ApiStatus.Internal
     public static boolean enableTextMateNestedBracesImprovements(@NotNull PsiFile file) {
         return isEnabled(file, EditorBehaviorFeature::isEnableTextMateNestedBracesImprovements);
     }
@@ -178,6 +182,7 @@ public class EditorBehaviorFeature {
      * @param file the PSI file
      * @return true if the semantic tokens-based file view provider is enabled; otherwise false
      */
+    @ApiStatus.Internal
     public static boolean enableSemanticTokensFileViewProvider(@NotNull PsiFile file) {
         return isEnabled(file, EditorBehaviorFeature::isEnableSemanticTokensFileViewProvider);
     }

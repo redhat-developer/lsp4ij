@@ -50,6 +50,7 @@ public class LSPDocumentLinkFeature extends AbstractLSPDocumentFeature {
         return getDocumentLinkCapabilityRegistry().isResolveDocumentLinkSupported(file);
     }
 
+    @ApiStatus.Internal
     public DocumentLinkCapabilityRegistry getDocumentLinkCapabilityRegistry() {
         if (documentLinkCapabilityRegistry == null) {
             initDocumentLinkCapabilityRegistry();

@@ -43,6 +43,7 @@ public class LSPFoldingRangeFeature extends AbstractLSPDocumentFeature {
         return getFoldingRangeCapabilityRegistry().isFoldingRangeSupported(file);
     }
 
+    @ApiStatus.Internal
     public FoldingRangeCapabilityRegistry getFoldingRangeCapabilityRegistry() {
         if (foldingRangeCapabilityRegistry == null) {
             initFoldingRangeCapabilityRegistry();
