@@ -12,6 +12,7 @@ package com.redhat.devtools.lsp4ij.dap.settings;
 
 import com.intellij.testFramework.LightPlatformTestCase;
 import com.intellij.testFramework.PlatformTestUtil;
+import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 
@@ -44,6 +45,44 @@ public class DebugAdapterServerListConfigurableTest extends LightPlatformTestCas
             configurable.disposeUIResources();
             manager.removeDebugAdapterServer(first);
             manager.removeDebugAdapterServer(second);
+        }
+    }
+
+    public void testTheToolbarHasImportAsTheSettingsOfTheLanguageServers() {
+        var configurable = new DebugAdapterServerListConfigurable(getProject());
+        try {
+            configurable.createComponent();
+            var actions = configurable.createActions(false);
+            assertNotNull(actions);
+            assertTrue(actions.stream().anyMatch(action -> DAPBundle.message("debug.adapter.action.import")
+                    .equals(action.getTemplatePresentation().getText())));
+        } finally {
+            configurable.disposeUIResources();
+        }
+    }
+
+    public void testAnImportedDebugAdapterIsSelected() {
+        var first = new UserDefinedDebugAdapterServerDefinition("dap-list-configurable-imported-first", "Imported",
+                "first-dap-server", List.of(), List.of());
+        var imported = new UserDefinedDebugAdapterServerDefinition("dap-list-configurable-imported", "Imported",
+                "imported-dap-server", List.of(), List.of());
+        var manager = DebugAdapterManager.getInstance();
+        manager.addDebugAdapterServerWithoutNotification(first);
+        var configurable = new DebugAdapterServerListConfigurable(getProject());
+        try {
+            configurable.createComponent();
+            configurable.reset();
+            // As the dialog adds it, which the listener shows
+            manager.addDebugAdapterServer(imported);
+
+            configurable.onImportedServerConfirmed(imported);
+            PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+
+            assertSame(imported, configurable.getSelectedObject());
+        } finally {
+            configurable.disposeUIResources();
+            manager.removeDebugAdapterServer(first);
+            manager.removeDebugAdapterServer(imported);
         }
     }
 }

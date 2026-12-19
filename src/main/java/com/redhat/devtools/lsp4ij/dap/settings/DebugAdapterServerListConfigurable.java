@@ -13,6 +13,7 @@
  *******************************************************************************/
 package com.redhat.devtools.lsp4ij.dap.settings;
 
+import com.intellij.icons.AllIcons;
 import com.intellij.notification.Notification;
 import com.intellij.notification.NotificationType;
 import com.intellij.notification.Notifications;
@@ -258,7 +259,33 @@ public class DebugAdapterServerListConfigurable extends MasterDetailsComponent i
             }
         };
 
-        List<AnAction> actions = new ArrayList<>(Arrays.asList(addAction, removeAction));
+        var importAction = new DumbAwareAction(DAPBundle.message("debug.adapter.action.import"),
+                DAPBundle.message("debug.adapter.action.import.description"),
+                AllIcons.ToolbarDecorator.Import) {
+            @Override
+            public void actionPerformed(@NotNull AnActionEvent e) {
+                if (project.isDisposed()) {
+                    return;
+                }
+                // Filled from the template, as the dialog of Add, which the user confirms before it is created
+                var dialog = NewDebugAdapterServerDialog.chooseAndCreateImportedDialog(project, myTree);
+                if (dialog != null && dialog.showAndGet()) {
+                    onImportedServerConfirmed(dialog.getCreatedServer());
+                }
+            }
+
+            @Override
+            public void update(@NotNull AnActionEvent e) {
+                e.getPresentation().setEnabled(!project.isDisposed());
+            }
+
+            @Override
+            public @NotNull ActionUpdateThread getActionUpdateThread() {
+                return ActionUpdateThread.BGT;
+            }
+        };
+
+        List<AnAction> actions = new ArrayList<>(Arrays.asList(addAction, removeAction, Separator.create(), importAction));
         if (fromPopup) {
             // Between the IDE and the project, which shares a debug adapter in .lsp4ij/dap (G21 of #2588)
             actions.add(Separator.create());
@@ -279,6 +306,25 @@ public class DebugAdapterServerListConfigurable extends MasterDetailsComponent i
                             (ProjectUserDefinedDebugAdapterServerDefinition) definition)));
         }
         return actions;
+    }
+
+    /**
+     * Selects the debug adapter which was imported, which the listener has added to the tree, and tells that it was
+     * imported.
+     *
+     * @param created the debug adapter which was created, or null if none was.
+     */
+    void onImportedServerConfirmed(@Nullable UserDefinedDebugAdapterServerDefinition created) {
+        if (created == null || project.isDisposed()) {
+            return;
+        }
+        // By its id: two debug adapters may have the same name
+        setDisplayNodeId(created.getId());
+        reloadTree();
+        Notifications.Bus.notify(new Notification(LSPNotificationConstants.LSP4IJ_GENERAL_NOTIFICATIONS_ID,
+                DAPBundle.message("debug.adapter.action.import.success.title"),
+                DAPBundle.message("debug.adapter.action.import.success.message", created.getDisplayName()),
+                NotificationType.INFORMATION), project);
     }
 
     /**

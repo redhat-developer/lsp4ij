@@ -28,7 +28,7 @@ once you add it, and while it has a value:
 
 The short form:
 
-- `Debug adapter`: the debug adapter to debug with, with `Edit…` and `New…`, see [Debug adapter](#debug-adapter).
+- `Debug adapter`: the debug adapter to debug with, with `Edit…`, `New…` and `Import…`, see [Debug adapter](#debug-adapter).
 - `Debug Mode`: `Launch` or `Attach`, with the `Address` and the `Port` of an attach under `Attach`, see
   [Debug Mode](#debug-mode) and [Attach](#attach).
 - `Debug configuration:`: the debug configuration of the debug adapter which the run configuration uses in its debug
@@ -85,9 +85,12 @@ one created again in yours once it was removed (see [Shared run configurations](
   (`File | New Projects Setup | Run Configuration Templates for New Projects`), for which the settings have no
   `Debug Adapter Protocol` page. The templates of a project's own run configurations have it.
 - `New…` opens the `New Debug Adapter Server` dialog of the settings, to create a debug adapter from a
-  [template](#templates), with `Choose template...`, or from scratch, and the run configuration then uses it:
+  [template](#templates), with `Choose template...` or `Import template...`, or from scratch, and the run configuration
+  then uses it:
 
   ![Create a new debug adapter](./images/DAP_run_configuration_new.png)
+- `Import…` asks for the folder of a [custom template](#custom-template), and opens the `New Debug Adapter Server`
+  dialog filled from it. Once you confirm it, the debug adapter is created, and the run configuration then uses it.
 
   Its `Store in` stores the debug adapter in the settings of the IDE, or in the project, which shares it (see
   [Debug adapters of the project](#debug-adapters-of-the-project)).
@@ -555,8 +558,9 @@ For example:
 
 The debug adapters are created, edited and removed in the
 `Build, Execution, Deployment | Debugger | Debug Adapter Protocol` settings page: `+` opens the
-`New Debug Adapter Server` dialog, as `New…` of a run configuration does, and `-` removes the selected user-defined
-debug adapter. The page of a debug adapter which a plugin brings shows its description, and its mappings read only.
+`New Debug Adapter Server` dialog, as `New…` of a run configuration does, `-` removes the selected user-defined
+debug adapter, and `Import...` creates one from a [custom template](#custom-template), as `Import…` of a run
+configuration does. The page of a debug adapter which a plugin brings shows its description, and its mappings read only.
 
 ![DAP settings](./images/DAP_settings.png)
 
@@ -1419,6 +1423,22 @@ LSP4IJ provides DAP templates that allow to initialize a given DAP server very q
 
 To create a DAP server from a template, click `Choose template...` in the `New Debug Adapter Server` dialog, which the
 `+` of the [DAP settings](#dap-settings) and `New…` of a [run configuration](#debug-adapter) open.
+
+### Custom template
+
+As for a [language server](../UserDefinedLanguageServer.md#custom-template), a DAP server can be created from a
+template folder of your own, with the structure of a [template descriptor](#template-descriptor): a `template.json`,
+the `launch*.json` and `attach*.json` debug configurations, and an optional `installer.json`. Choose the folder with
+one of these:
+
+- `Import template...`, next to `Choose template...`, in the `New Debug Adapter Server` dialog;
+- `Import...` in the toolbar of the [DAP settings](#dap-settings);
+- `Import…`, next to `New…`, in a [run configuration](#debug-adapter), which then uses the created DAP server.
+
+The `New Debug Adapter Server` dialog shows the values of the template, and creates the DAP server only once you
+confirm it. If a user-defined DAP server has the name of the template already, the dialog proposes the name followed by
+a number, as `Go - Delve (2)`. A folder without a valid `template.json`, or a template which needs a newer LSP4IJ
+(`minLsp4ijVersion`), is refused with an error.
 
 A DAP server created from a template remembers the id of the template, which the settings store, as a user-defined
 language server does: unlike the id of the DAP server, which is random, the id of a template is the same in every IDE.
