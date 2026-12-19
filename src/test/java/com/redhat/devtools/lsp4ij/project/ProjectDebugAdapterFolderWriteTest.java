@@ -1056,6 +1056,23 @@ public class ProjectDebugAdapterFolderWriteTest extends ProjectDebugAdaptersTest
         assertNotSame(UserDefinedTransport.Mode.STDIO, projectAdapter.getTransport().mode());
     }
 
+    public void testACreateOfTheIdOfADebugAdapterOfTheProjectWritesNoFolder() {
+        String serverId = UUID.randomUUID().toString();
+        var existing = registerProjectAdapter(serverId);
+        Path folders = ProjectServersLoader.getFolder(getProject()).resolve(ProjectServersLoader.DEBUG_ADAPTERS_FOLDER);
+
+        var result = ProjectDebugAdapters.getInstance(getProject())
+                .create(model(serverId).toBuilder().name("Created adapter").build());
+
+        assertNull(result.definition());
+        assertNotNull(result.failure());
+        assertEquals(DAPBundle.message("dap.project.create.taken", existing.getDisplayName()),
+                result.failure().detail());
+        assertEquals(folders, result.folder());
+        assertFalse("nothing is written", Files.exists(folders.resolve("Created adapter")));
+        assertSame(existing, ProjectDebugAdapters.getInstance(getProject()).getDebugAdapterServer(serverId));
+    }
+
     public void testAFolderCreatedDuringTheWriteOfANewOneKeepsItsFiles() {
         var adapters = ProjectDebugAdapters.getInstance(getProject());
         var projectAdapter = registerProjectAdapter(new ProjectUserDefinedDebugAdapterServerDefinition(getProject(),
@@ -1189,6 +1206,68 @@ public class ProjectDebugAdapterFolderWriteTest extends ProjectDebugAdaptersTest
         Disposer.register(viewsLifetime, view);
         view.reset();
         return view;
+    }
+
+    public void testARemoveOfADebugAdapterWhichAnotherOneOfItsFolderReplacedMeanwhileDeletesNothing() {
+        var adapters = ProjectDebugAdapters.getInstance(getProject());
+        String serverId = UUID.randomUUID().toString();
+        var projectAdapter = registerProjectAdapter(serverId);
+        assertWritten(projectAdapter, adapters.write(projectAdapter, projectAdapter.getModel()));
+        Path folderPath = projectAdapter.getFolder();
+        String commandName = DAPBundle.message("dap.project.remove.command", projectAdapter.getDisplayName());
+        List<ProjectUserDefinedDebugAdapterServerDefinition> replacedBy = new CopyOnWriteArrayList<>();
+        // As a listener of the command, or an event while a dialog asked to check out a file: the debug adapter of the
+        // id is another one of the same folder now
+        ApplicationManager.getApplication().getMessageBus().connect(getTestRootDisposable())
+                .subscribe(CommandListener.TOPIC, new CommandListener() {
+                    @Override
+                    public void commandStarted(@NotNull CommandEvent event) {
+                        if (commandName.equals(event.getCommandName()) && replacedBy.isEmpty()) {
+                            adapters.unregister(projectAdapter);
+                            replacedBy.add(registerProjectAdapter(new ProjectUserDefinedDebugAdapterServerDefinition(
+                                    getProject(), projectAdapter.getModel(), folderPath)));
+                        }
+                    }
+                });
+
+        var failure = adapters.remove(projectAdapter);
+
+        assertEquals(1, replacedBy.size());
+        assertNotNull("the folder is the one of the other debug adapter", failure);
+        assertEquals(FolderWriteFailure.Kind.CHANGED, failure.kind());
+        assertTrue("nothing is deleted", Files.exists(folderPath.resolve(ServerTemplate.TEMPLATE_FILE_NAME)));
+        assertSame(replacedBy.get(0), adapters.getDebugAdapterServer(serverId));
+    }
+
+    public void testARemoveOfADebugAdapterWhichIsntRegisteredDeletesNothingAndAsksNothing() {
+        var adapters = ProjectDebugAdapters.getInstance(getProject());
+        String serverId = UUID.randomUUID().toString();
+        var projectAdapter = registerProjectAdapter(serverId);
+        assertWritten(projectAdapter, adapters.write(projectAdapter, projectAdapter.getModel()));
+        Path folderPath = projectAdapter.getFolder();
+        // Replaced with another one of the same folder since the caller took it, as by a load
+        adapters.unregister(projectAdapter);
+        var other = registerProjectAdapter(new ProjectUserDefinedDebugAdapterServerDefinition(getProject(),
+                projectAdapter.getModel(), folderPath));
+        // In which the user typed since, which the removal of the other one would ask about
+        var template = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(
+                folderPath.resolve(ServerTemplate.TEMPLATE_FILE_NAME));
+        assertNotNull(template);
+        var document = FileDocumentManager.getInstance().getDocument(template);
+        assertNotNull(document);
+        WriteCommandAction.runWriteCommandAction(getProject(), () -> document.insertString(0, " "));
+        FolderWriteFailure failure;
+        try {
+            failure = adapters.remove(projectAdapter);
+        } finally {
+            FileDocumentManager.getInstance().reloadFromDisk(document);
+        }
+
+        assertNotNull(failure);
+        assertEquals("the folder is the one of another debug adapter", FolderWriteFailure.Kind.CHANGED,
+                failure.kind());
+        assertTrue("nothing is deleted", Files.exists(folderPath.resolve(ServerTemplate.TEMPLATE_FILE_NAME)));
+        assertSame(other, adapters.getDebugAdapterServer(serverId));
     }
 
     /**

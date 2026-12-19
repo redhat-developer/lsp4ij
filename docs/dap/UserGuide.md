@@ -89,6 +89,9 @@ one created again in yours once it was removed (see [Shared run configurations](
 
   ![Create a new debug adapter](./images/DAP_run_configuration_new.png)
 
+  Its `Store in` stores the debug adapter in the settings of the IDE, or in the project, which shares it (see
+  [Debug adapters of the project](#debug-adapters-of-the-project)).
+
 Choosing another debug adapter keeps the run configuration's own DAP parameters (see [DAP parameters](#dap-parameters)),
 with which the drop-down of the debug configurations stays disabled, unless the debug mode changes with it (see
 [Debug Mode](#debug-mode)), and its own `Address` and `Port` of an attach (see [Attach](#attach)). Its own command,
@@ -566,6 +569,53 @@ settings which a run configuration has of its own (see [Settings of its own](#se
 - `Start the debug adapter, and send it the attach request`, which a run configuration takes only when you choose the
   debug adapter in it, as its own setting (see [Attach](#attach)), until debug adapters get a transport of their own
   ([#2563](https://github.com/redhat-developer/lsp4ij/issues/2563)).
+
+### Debug adapters of the project
+
+A project can share debug adapters with everybody who uses it: each one is a folder of `.lsp4ij/dap` in the project,
+with its `template.json` and the files of its debug configurations, which you commit with the project. In this project,
+a debug adapter of the project replaces the debug adapter of the IDE with the same id.
+
+`Store in` of the `New Debug Adapter Server` dialog chooses where a new debug adapter goes: `This IDE`, the default,
+stores it in the settings of the IDE, for all your projects, and `This project` stores it in `.lsp4ij/dap`. LSP4IJ
+starts the debug adapters of a project only once the project is trusted, as they run programs: `This project` is
+unavailable in a project which isn't trusted. The project doesn't share environment variables.
+
+![Store in This project](./images/DAP_new_store_in_project.png)
+
+Once the project has debug adapters, or a `.lsp4ij/dap` folder, the `Debug Adapter Protocol` page lists them in the
+`This project (.lsp4ij/dap)` group, and those of the IDE and of the plugins in the `This IDE` group. A debug adapter of
+the IDE which one of the project replaces says `replaced in this project`.
+
+![Debug adapters of the project](./images/DAP_settings_project.png)
+
+The page of a debug adapter of the project says where it is stored, with a link which opens its `template.json`.
+`Apply` writes its folder, and the run configurations which use the debug adapter keep their debug configurations,
+whose ids are the names of their files. A command which an installer set, which the folder can't take, as one which
+needs another transport than the folder's, stays on this machine, and the page says so. A change of the folder which
+the page has loaded, as the command which an installer writes, shows in the page where you didn't change it, and
+`Apply` keeps it; where you did, `Apply` tells you that the folder changed, and the next `Apply` writes your change over
+it. A pull, or another tool, which changes the folder while the settings show loads only once you close them: until
+then, the page doesn't show the change, and `Apply` tells you that the folder changed. To keep the change, close the
+settings and open them again, which shows it, before you make your edits; `Apply` again writes all the values of the
+page over the change.
+
+The context menu of the list moves and copies debug adapters, which keep their id, so that the run configurations
+still find them, and their debug configurations, which the run configurations of the project select:
+
+ * `Copy to Project` stores a copy of a debug adapter of the IDE in the project: the other projects keep the one of
+   the IDE.
+ * `Move to Project` stores it in the project, and removes it from the IDE: the other projects no longer have it.
+ * `Move to IDE` stores a debug adapter of the project in the settings of the IDE, and removes its folder from the
+   project. When it replaces the debug adapter of the IDE that you copied or moved to the project in this session of
+   the IDE, the debug configurations take back the ids of the IDE, which the run configurations of the other projects
+   select. After a restart of the IDE, they keep the ids of the project.
+
+`-` of a debug adapter of the project deletes its folder, which the local history keeps, for everybody who uses the
+project once the change is committed.
+
+When the project isn't trusted, the page says how many debug adapters of the project wait for its trust, with a link
+which trusts it.
 
 ### Compare with template
 

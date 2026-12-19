@@ -78,13 +78,18 @@ import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplateBase;
 import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplateManager;
 import com.redhat.devtools.lsp4ij.dap.settings.DebugAdapterServerConfigurable;
 import com.redhat.devtools.lsp4ij.dap.settings.DebugAdapterServerListConfigurable;
+import com.redhat.devtools.lsp4ij.dap.settings.ui.NewDebugAdapterServerDialog;
+import com.redhat.devtools.lsp4ij.dap.settings.ui.NewDebugAdapterServerDialogs;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateBase;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateManager;
 import com.redhat.devtools.lsp4ij.launching.ui.NewLanguageServerDialog;
+import com.redhat.devtools.lsp4ij.project.ProjectDebugAdapterModel;
+import com.redhat.devtools.lsp4ij.project.ProjectDebugAdapters;
 import com.redhat.devtools.lsp4ij.project.ProjectLanguageServerModel;
 import com.redhat.devtools.lsp4ij.project.ProjectLanguageServers;
 import com.redhat.devtools.lsp4ij.project.ProjectServersLoader;
+import com.redhat.devtools.lsp4ij.project.ProjectUserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.project.ProjectUserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.ServerMapping;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
@@ -303,6 +308,17 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
                 .with(copiedBy030));
         shots.add(debugAdapters("DAP_settings.png", "vscode-js-debug", "Server",
                 "go-delve", "julia-debugadapter", "swift-lldb"));
+        // A debug adapter which the project shares in .lsp4ij/dap, in the group of the project, over the one of the IDE of
+        // its id, which it replaces in this project, and the choice of the New Debug Adapter Server dialog which stores
+        // one there (#2588)
+        shots.add(debugAdapters("DAP_settings_project.png", "vscode-js-debug", "Server",
+                "vscode-js-debug", "go-delve")
+                .inProject()
+                .callout(ui -> ui.union(ui.label("Stored in"), ui.button(".lsp4ij/dap/VSCode JS Debug"))));
+        shots.add(newDebugAdapter("DAP_new_store_in_project.png", "vscode-js-debug")
+                .inProject()
+                .cropBelow(ui -> ui.label("Name:"))
+                .callout(ui -> ui.union(ui.button("This IDE"), ui.textStartingWith("In .lsp4ij/dap/"))));
         shots.add(settings("DAP_settings_server.png", "vscode-js-debug", "Server"));
         shots.add(settings("DAP_settings_mappings.png", "vscode-js-debug", "Mappings").height(420));
         // As high as the JSON editor's text, which takes the rest of the tab, below the fields of both debug modes
@@ -523,6 +539,13 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
     }
 
     /**
+     * Returns a screenshot of the Server tab of the New Debug Adapter Server dialog, with the given template chosen.
+     */
+    private static @NotNull Shot newDebugAdapter(@NotNull String path, @NotNull String template) {
+        return new Shot(path, Kind.NEW_DEBUG_ADAPTER, template, null, "Server");
+    }
+
+    /**
      * Returns a screenshot of the balloon of the notification of the window/showMessage of the user guide, the error of
      * Rust Analyzer whose message has a link.
      */
@@ -535,10 +558,12 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
     /**
      * What a screenshot shows: the editor of a run configuration, the page of a debug adapter in the settings, or the
      * Debug Adapter Protocol or Language Servers settings page, with its list of servers, as the Settings dialog shows
-     * it at the right of its tree, or the New Language Server dialog with a template, or the balloon of a notification.
+     * it at the right of its tree, or the New Language Server or New Debug Adapter Server dialog with a template, or the
+     * balloon of a notification.
      */
     private enum Kind {
-        RUN_CONFIGURATION, DIFFERENCES, SETTINGS, DEBUG_ADAPTERS, LANGUAGE_SERVERS, NEW_LANGUAGE_SERVER, NOTIFICATION
+        RUN_CONFIGURATION, DIFFERENCES, SETTINGS, DEBUG_ADAPTERS, LANGUAGE_SERVERS, NEW_LANGUAGE_SERVER, NEW_DEBUG_ADAPTER,
+        NOTIFICATION
     }
 
     /**
@@ -680,7 +705,7 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
             case DIFFERENCES -> showDifferences(shot);
             case SETTINGS -> showSettings(shot);
             case DEBUG_ADAPTERS, LANGUAGE_SERVERS -> showSettingsList(shot);
-            case NEW_LANGUAGE_SERVER -> showNewLanguageServer(shot);
+            case NEW_LANGUAGE_SERVER, NEW_DEBUG_ADAPTER -> showNewServer(shot);
             case NOTIFICATION -> showNotification();
         };
     }
@@ -865,7 +890,8 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
         String template = Objects.requireNonNull(shot.template);
         MasterDetailsComponent configurable;
         if (shot.kind == Kind.DEBUG_ADAPTERS) {
-            String selected = createDebugAdapter(template).getId();
+            String selected = (shot.inProject ? createProjectDebugAdapter(template) : createDebugAdapter(template))
+                    .getId();
             shot.others.forEach(this::createDebugAdapter);
             var debugAdapters = new DebugAdapterServerListConfigurable(getProject());
             debugAdapters.setDisplayNodeId(selected);
@@ -901,6 +927,10 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
         // The list as wide as the names of its servers, as the user can make it, with the hint of a server of the IDE
         // which one of the project replaces (#2588)
         Splitter splitter = configurable.getSplitter();
+        // The IDE keeps the proportion for the next lists, which start from it: as this one found it, rather than as
+        // wide as a list of a project needs (#2588)
+        float proportion = splitter.getProportion();
+        cleanups.push(() -> splitter.setProportion(proportion));
         int listWidth = Math.max(splitter.getFirstComponent().getPreferredSize().width, widthOfRows(root)) + MARGIN;
         splitter.setProportion(Math.max(splitter.getProportion(), (float) listWidth / splitter.getWidth()));
         selectTab(ui, Objects.requireNonNull(shot.tab), shot.kind == Kind.DEBUG_ADAPTERS);
@@ -942,16 +972,27 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
     }
 
     /**
-     * Shows the form of the New Language Server dialog, as it opens with the template of the shot chosen, without its
-     * window and its buttons.
+     * Shows the form of the New Language Server or the New Debug Adapter Server dialog, as it opens with the template
+     * of the shot chosen, without its window and its buttons.
      */
-    private @NotNull Picture showNewLanguageServer(@NotNull Shot shot) {
+    private @NotNull Picture showNewServer(@NotNull Shot shot) {
         String templateId = Objects.requireNonNull(shot.template);
-        LanguageServerTemplate template = LanguageServerTemplateManager.getInstance().findTemplateById(templateId);
-        assertNotNull("The " + templateId + " template is bundled", template);
-        var dialog = new NewLanguageServerDialog(getProject());
+        boolean debugAdapter = shot.kind == Kind.NEW_DEBUG_ADAPTER;
+        DialogWrapper dialog;
+        if (debugAdapter) {
+            DAPTemplate template = DAPTemplateManager.getInstance().findTemplateById(templateId);
+            assertNotNull("The " + templateId + " template is bundled", template);
+            var newDebugAdapter = new NewDebugAdapterServerDialog(getProject());
+            NewDebugAdapterServerDialogs.loadFromTemplate(newDebugAdapter, template);
+            dialog = newDebugAdapter;
+        } else {
+            LanguageServerTemplate template = LanguageServerTemplateManager.getInstance().findTemplateById(templateId);
+            assertNotNull("The " + templateId + " template is bundled", template);
+            var newLanguageServer = new NewLanguageServerDialog(getProject());
+            newLanguageServer.loadFromTemplate(template);
+            dialog = newLanguageServer;
+        }
         cleanups.push(() -> dialog.close(DialogWrapper.CANCEL_EXIT_CODE));
-        dialog.loadFromTemplate(template);
         // Without a window, the form is the topmost parent of the server name field
         Component form = dialog.getPreferredFocusedComponent();
         assertNotNull(templateId + ": the server name field", form);
@@ -967,7 +1008,7 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
         }
         JPanel root = show((JComponent) form, NEW_LANGUAGE_SERVER_WIDTH, NEW_LANGUAGE_SERVER_HEIGHT);
         Ui ui = new Ui(root);
-        selectTab(ui, Objects.requireNonNull(shot.tab), false);
+        selectTab(ui, Objects.requireNonNull(shot.tab), debugAdapter);
         hideLocalDirectories(root);
         var crop = new Rectangle(0, 0, root.getWidth(), root.getHeight());
         if (shot.cropBelow != null) {
@@ -1332,6 +1373,25 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
         cleanups.push(this::deleteTheFolderOfTheProject);
         cleanups.push(() -> assertNull(templateId + " must be removed from the project", servers.remove(projectServer)));
         return projectServer;
+    }
+
+    /**
+     * Creates the debug adapter of the given template in the project, which shares it in {@code .lsp4ij/dap}, as the
+     * New Debug Adapter Server dialog does with This project (#2588), with the id which {@link #createDebugAdapter}
+     * gives the one of the IDE, which it replaces in this project.
+     */
+    private @NotNull ProjectUserDefinedDebugAdapterServerDefinition createProjectDebugAdapter(@NotNull String templateId) {
+        var ideAdapter = createDebugAdapter(templateId);
+        // Only its values: the debug adapter of the IDE of its id, if the screenshot lists it, is created next
+        DebugAdapterManager.getInstance().removeDebugAdapterServer(ideAdapter);
+        var adapters = ProjectDebugAdapters.getInstance(getProject());
+        var created = adapters.create(ProjectDebugAdapterModel.of(ideAdapter));
+        assertNull(templateId + " must be written to the project", created.failure());
+        var projectAdapter = Objects.requireNonNull(created.definition());
+        // Then .lsp4ij, which the light project of the next tests would otherwise keep, which groups their lists
+        cleanups.push(this::deleteTheFolderOfTheProject);
+        cleanups.push(() -> assertNull(templateId + " must be removed from the project", adapters.remove(projectAdapter)));
+        return projectAdapter;
     }
 
     /**
