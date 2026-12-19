@@ -22,6 +22,7 @@ import com.redhat.devtools.lsp4ij.launching.UserDefinedLanguageServerStore;
 import com.redhat.devtools.lsp4ij.project.FolderWriteFailure;
 import com.redhat.devtools.lsp4ij.project.ProjectLanguageServerModel;
 import com.redhat.devtools.lsp4ij.project.ProjectLanguageServers;
+import com.redhat.devtools.lsp4ij.project.ProjectServerPathCodec;
 import com.redhat.devtools.lsp4ij.project.ProjectServersLoader;
 import com.redhat.devtools.lsp4ij.project.ProjectUserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.project.StoredInRow;
@@ -347,7 +348,7 @@ final class LanguageServerStoreActions {
             @NotNull Project project,
             @NotNull UserDefinedLanguageServerDefinition ideServer) {
         String serverId = ideServer.getId();
-        var result = ProjectLanguageServers.getInstance(project).create(modelOf(ideServer),
+        var result = ProjectLanguageServers.getInstance(project).create(modelOf(project, ideServer),
                 UserDefinedLanguageServerStore.ide().localValues().getInputValues(serverId));
         if (result.failure() != null) {
             showFailure(project, LanguageServerBundle.message("language.server.action.copy.to.project.failed",
@@ -360,11 +361,14 @@ final class LanguageServerStoreActions {
     }
 
     /**
-     * Returns the model of the folder of the given language server of the IDE: its values, with the mappings which
-     * the settings of the IDE store, also those of a language or a file type which this IDE doesn't have, and the
-     * configurations of all projects which the IDE keeps for it, which the folder shares as its own.
+     * Returns the model of the folder of the given language server of the IDE in the given project: its values, with
+     * the mappings which the settings of the IDE store, also those of a language or a file type which this IDE doesn't
+     * have, and the configurations of all projects which the IDE keeps for it, which the folder shares as its own, with
+     * the path macros which the storage of the IDE expanded as it loaded them, as the {@code $USER_HOME$} of a
+     * template, so that the folder has them as the template and its base have them (#2588).
      */
-    static @NotNull ProjectLanguageServerModel modelOf(@NotNull UserDefinedLanguageServerDefinition ideServer) {
+    static @NotNull ProjectLanguageServerModel modelOf(@NotNull Project project,
+                                                       @NotNull UserDefinedLanguageServerDefinition ideServer) {
         String serverId = ideServer.getId();
         var builder = ProjectLanguageServerModel.of(ideServer).toBuilder();
         var item = UserDefinedLanguageServerStore.ide().getItemSettings(serverId);
@@ -379,7 +383,7 @@ final class LanguageServerStoreActions {
                     .initializationOptions(configurations.getInitializationOptionsContent())
                     .experimental(configurations.getExperimentalContent());
         }
-        return builder.build();
+        return builder.build().withPathMacros(ProjectServerPathCodec.of(project));
     }
 
     private static void showFailure(@NotNull Project project, @NotNull String message, @NotNull String title) {

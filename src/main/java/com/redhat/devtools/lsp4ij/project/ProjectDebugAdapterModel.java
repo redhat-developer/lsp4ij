@@ -137,6 +137,35 @@ public record ProjectDebugAdapterModel(@NotNull String id,
                 attachStartServer, installerConfiguration, templateBase, ignoredTemplateVersion);
     }
 
+    /**
+     * Returns this model with the paths of the project and of the user's home, which the given codec knows, written as
+     * their macros in the string values of the JSON whose path macros LSP4IJ expands as it uses them: the installer and
+     * the debug configurations, whose names, as the paths of the source map of CodeLLDB, LSP4IJ doesn't expand. The
+     * storage of the IDE expands the path macros of the values of a debug adapter of the IDE as it loads them, as the
+     * {@code $USER_HOME$} of the installer of its template: its copy in a project has them with their macros again, as
+     * the template and its base have them, which a teammate resolves against their own home (#2588), as
+     * {@link ProjectLanguageServerModel#withPathMacros} does for a language server. The command stays as it is, which
+     * the writer of the folder writes with its macros.
+     *
+     * @param codec the codec of the paths of the project.
+     * @return the model with the path macros.
+     */
+    public @NotNull ProjectDebugAdapterModel withPathMacros(@NotNull ProjectServerPathCodec codec) {
+        return toBuilder()
+                .installerConfiguration(installerConfiguration != null
+                        ? codec.collapseJsonValues(installerConfiguration)
+                        : null)
+                .launchConfigurations(launchConfigurations.stream()
+                        .map(configuration -> {
+                            String content = configuration.getContent();
+                            return new LaunchConfiguration(configuration.getId(), configuration.getName(),
+                                    content != null ? codec.collapseJsonValues(content) : null,
+                                    configuration.getType());
+                        })
+                        .toList())
+                .build();
+    }
+
     public @NotNull Builder toBuilder() {
         return new Builder(this);
     }
