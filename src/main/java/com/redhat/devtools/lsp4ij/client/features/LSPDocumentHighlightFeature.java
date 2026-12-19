@@ -20,7 +20,6 @@ import org.jetbrains.annotations.Nullable;
 /**
  * LSP documentHighlight feature.
  */
-@ApiStatus.Experimental
 public class LSPDocumentHighlightFeature extends AbstractLSPDocumentFeature {
 
     private DocumentHighlightCapabilityRegistry documentHighlightCapabilityRegistry;

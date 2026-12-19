@@ -31,7 +31,6 @@ import java.util.Set;
 /**
  * LSP codeAction feature.
  */
-@ApiStatus.Experimental
 public class LSPCodeActionFeature extends AbstractLSPDocumentFeature {
 
     private CodeActionCapabilityRegistry codeActionCapabilityRegistry;

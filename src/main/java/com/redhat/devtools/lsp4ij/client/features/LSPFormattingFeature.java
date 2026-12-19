@@ -40,7 +40,6 @@ import org.jetbrains.annotations.Nullable;
  * <p>
  * Additional information is available on <a href="https://github.com/redhat-developer/lsp4ij/blob/main/docs/LSPApi.md#lsp-formatting-feature">GitHub</a>
  */
-@ApiStatus.Experimental
 public class LSPFormattingFeature extends AbstractLSPDocumentFeature {
 
     private DocumentFormattingCapabilityRegistry formattingCapabilityRegistry;

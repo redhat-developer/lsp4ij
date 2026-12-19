@@ -17,7 +17,6 @@ import com.intellij.psi.PsiFile;
 import com.intellij.ui.breadcrumbs.BreadcrumbsProvider;
 import com.redhat.devtools.lsp4ij.features.documentSymbol.LSPBreadcrumbsProvider;
 import org.eclipse.lsp4j.ServerCapabilities;
-import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
@@ -30,7 +29,6 @@ import java.util.Set;
  * Breadcrumbs/sticky lines feature. This does not correspond directly to an LSP feature but is built upon
  * {@link LSPDocumentSymbolFeature}.
  */
-@ApiStatus.Experimental
 public class LSPBreadcrumbsFeature extends AbstractLSPDocumentFeature {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(LSPBreadcrumbsFeature.class);

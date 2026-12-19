@@ -40,7 +40,6 @@ import java.util.List;
 /**
  * LSP semanticToken feature.
  */
-@ApiStatus.Experimental
 public class LSPSemanticTokensFeature extends AbstractLSPDocumentFeature implements SemanticTokensColorsProvider {
 
     // The language of TextMate, an optional dependency of LSP4IJ

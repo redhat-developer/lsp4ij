@@ -20,7 +20,6 @@ import org.jetbrains.annotations.Nullable;
 /**
  * LSP documentColor feature.
  */
-@ApiStatus.Experimental
 public class LSPDocumentColorFeature extends AbstractLSPDocumentFeature {
 
     private DocumentColorCapabilityRegistry documentColorCapabilityRegistry;

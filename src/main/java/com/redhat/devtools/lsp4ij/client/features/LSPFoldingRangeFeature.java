@@ -23,7 +23,6 @@ import org.jetbrains.annotations.Nullable;
 /**
  * LSP foldingRange feature.
  */
-@ApiStatus.Experimental
 public class LSPFoldingRangeFeature extends AbstractLSPDocumentFeature {
 
     private FoldingRangeCapabilityRegistry foldingRangeCapabilityRegistry;

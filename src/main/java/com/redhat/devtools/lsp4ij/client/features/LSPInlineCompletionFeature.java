@@ -19,6 +19,10 @@ import org.jetbrains.annotations.Nullable;
 
 /**
  * LSP inline completion feature.
+ * <p>
+ * Unlike most features of {@link LSPClientFeatures}, it stays {@link ApiStatus.Experimental}: LSP 3.18, which
+ * adds {@code textDocument/inlineCompletion}, is still a draft, as LSP4J marks it, and the API can change with it (see
+ * <a href="https://github.com/redhat-developer/lsp4ij/issues/2751">#2751</a>).
  *
  * @since LSP 3.18.0
  */
@@ -68,14 +72,15 @@ public class LSPInlineCompletionFeature extends AbstractLSPDocumentFeature {
 
     /**
      * Returns true if inline completion should be enabled for the specified file.
-     * By default, returns false to avoid unexpected behavior.
+     * By default, returns true, as for the other LSP features.
      *
      * @param file the file
      * @return true if inline completion should be enabled for the specified file
      */
     @Override
     public boolean isEnabled(@NotNull PsiFile file) {
-        // Inline completion is opt-in by default since it's experimental
+        // Enabled as the other LSP features are. The class stays experimental because the LSP 3.18 inlineCompletion it
+        // implements is still a draft (#2751), not because inline completion is opt-in
         return super.isEnabled(file);
     }
 }

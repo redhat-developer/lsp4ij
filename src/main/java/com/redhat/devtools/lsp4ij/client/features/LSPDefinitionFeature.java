@@ -20,7 +20,6 @@ import org.jetbrains.annotations.Nullable;
 /**
  * LSP definition feature.
  */
-@ApiStatus.Experimental
 public class LSPDefinitionFeature extends AbstractLSPDocumentFeature {
 
     private DefinitionCapabilityRegistry definitionCapabilityRegistry;

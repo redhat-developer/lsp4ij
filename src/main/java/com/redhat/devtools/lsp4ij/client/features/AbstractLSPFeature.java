@@ -23,7 +23,6 @@ import org.jetbrains.annotations.Nullable;
 /**
  * Abstract class for any LSP feature.
  */
-@ApiStatus.Experimental
 public abstract class AbstractLSPFeature implements LSPClientFeatureAware, Disposable {
 
     private LSPClientFeatures clientFeatures;
