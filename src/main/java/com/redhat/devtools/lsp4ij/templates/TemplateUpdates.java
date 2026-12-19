@@ -26,6 +26,8 @@ import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DebugAdapterTemplateUpdate;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateUpdate;
+import com.redhat.devtools.lsp4ij.project.ProjectDebugAdapters;
+import com.redhat.devtools.lsp4ij.project.ProjectLanguageServers;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Nls;
@@ -50,7 +52,14 @@ import java.util.stream.Stream;
  *     <li><b>Ignore this version</b> offers no update until the template changes again.</li>
  * </ul>
  * An update saves the values of the server through the update of its settings, as its settings page does, and the
- * values and the version of the template as its new base.
+ * values and the version of the template as its new base. A server which a project shares in {@code .lsp4ij} (#2588)
+ * has them in the files of its folder, which the update writes, and which the team gets once they are committed: its
+ * notification says so. Its project tells of it once after each load of its folders, rather than once per start of the
+ * IDE, as a teammate's update, which a pull brings, may have updated it since.
+ * <p>
+ * Show changes and Apply take the values of the server, and the revision of its folder, as they begin: their save
+ * writes nothing if the server was removed since, took another base, as from a teammate's update, or another template,
+ * or has other values, as a pull which loaded while a merge window showed may bring, and tells the user why.
  */
 @ApiStatus.Internal
 public final class TemplateUpdates {
@@ -71,16 +80,60 @@ public final class TemplateUpdates {
         Stream<TemplateUpdate> debugAdapters = DebugAdapterManager.getInstance().getDebugAdapterServers().stream()
                 .filter(UserDefinedDebugAdapterServerDefinition.class::isInstance)
                 .map(definition -> DebugAdapterTemplateUpdate.of((UserDefinedDebugAdapterServerDefinition) definition));
-        return Stream.concat(languageServers, debugAdapters)
+        return outdated(Stream.concat(languageServers, debugAdapters));
+    }
+
+    /**
+     * Returns the updates of the user-defined language servers and debug adapters of the IDE, as
+     * {@link #findOutdated()} does, then of those which the given project shares in {@code .lsp4ij}, which are offered
+     * one.
+     *
+     * @param project the project.
+     * @return the updates of the outdated servers of the IDE and of the project.
+     */
+    public static @NotNull List<TemplateUpdate> findOutdated(@NotNull Project project) {
+        return Stream.of(findOutdated(), findOutdatedLanguageServers(project), findOutdatedDebugAdapters(project))
+                .flatMap(List::stream)
+                .toList();
+    }
+
+    /**
+     * Returns the updates of the language servers which the given project shares in {@code .lsp4ij/lsp/}, which are
+     * offered one.
+     *
+     * @param project the project.
+     * @return the updates of the outdated language servers of the project.
+     */
+    public static @NotNull List<TemplateUpdate> findOutdatedLanguageServers(@NotNull Project project) {
+        return outdated(ProjectLanguageServers.getSnapshot(project).getServerDefinitions().stream()
+                .map(LanguageServerTemplateUpdate::of));
+    }
+
+    /**
+     * Returns the updates of the debug adapters which the given project shares in {@code .lsp4ij/dap/}, which are
+     * offered one.
+     *
+     * @param project the project.
+     * @return the updates of the outdated debug adapters of the project.
+     */
+    public static @NotNull List<TemplateUpdate> findOutdatedDebugAdapters(@NotNull Project project) {
+        return outdated(ProjectDebugAdapters.getSnapshot(project).getDebugAdapterServers().stream()
+                .map(DebugAdapterTemplateUpdate::of));
+    }
+
+    private static @NotNull List<TemplateUpdate> outdated(@NotNull Stream<? extends TemplateUpdate> updates) {
+        return updates
                 .filter(Objects::nonNull)
                 .filter(TemplateUpdate::isOutdated)
+                .map(TemplateUpdate.class::cast)
                 .toList();
     }
 
     /**
      * Creates the notification which says that the template of the given server was updated, with its actions: Show
      * changes, Apply for a server with a base, and Ignore this version. An action expires it once it is done, and
-     * keeps it if the user cancels it.
+     * keeps it if the user cancels it, or if it can't save, as a folder which a project shares whose files have unsaved
+     * changes. The notification of a server which a project shares says where, as its update changes the files there.
      *
      * @param project the project in which the notification shows, whose actions run in it when they have no other.
      * @param update  the update of an outdated server.
@@ -93,6 +146,11 @@ public final class TemplateUpdates {
         String content = release != null
                 ? LanguageServerBundle.message("template.update.notification.content.release", serverName, release)
                 : LanguageServerBundle.message("template.update.notification.content", serverName);
+        String sharedFolder = update.getSharedFolder();
+        if (sharedFolder != null) {
+            content += "<br>" + LanguageServerBundle.message("language.server.project.template.update.shared",
+                    StringUtil.escapeXmlEntities(sharedFolder));
+        }
         var notification = new Notification(LSPNotificationConstants.LSP4IJ_GENERAL_NOTIFICATIONS_ID,
                 update.getNotificationTitle(), content, NotificationType.INFORMATION);
         notification.addAction(NotificationAction.create(
@@ -103,14 +161,38 @@ public final class TemplateUpdates {
                     LanguageServerBundle.message("template.update.action.apply"),
                     (event, n) -> apply(getProject(event, project), update, n::expire)));
         }
-        notification.addAction(NotificationAction.createSimpleExpiring(
+        notification.addAction(NotificationAction.create(
                 LanguageServerBundle.message("template.update.action.ignore"),
-                () -> {
-                    if (update.isRegistered()) {
-                        update.ignore();
-                    }
-                }));
+                (event, n) -> ignore(getProject(event, project), update, n::expire)));
         return notification;
+    }
+
+    /**
+     * Ignores the version of the template of the server, unless the update is no longer one of the server
+     * ({@link TemplateUpdate#isCurrent()}): the server was removed, or took another base or another template, as from a
+     * pull, whose own update, if it is offered one, the check of the load of the pull tells of. The version of the
+     * template of this update would otherwise be written under the other template, whose update of the same release it
+     * would ignore.
+     *
+     * @param project the project.
+     * @param update  the update of a server.
+     * @param onDone  runs once the version is ignored, or the update is no longer one of the server; not if the folder
+     *                of a server which a project shares can't be written, which the user is told.
+     */
+    public static void ignore(@NotNull Project project, @NotNull TemplateUpdate update, @NotNull Runnable onDone) {
+        if (update.isCurrent()) {
+            try {
+                update.ignore();
+            } catch (TemplateUpdate.NotSavedException e) {
+                // The notification stays, to ignore it once the user saved the file, or loaded the pull
+                notify(project, NotificationType.ERROR, LanguageServerBundle.message(
+                        "language.server.project.template.ignore.failed",
+                        StringUtil.escapeXmlEntities(update.getServerName()),
+                        StringUtil.escapeXmlEntities(e.getMessage())));
+                return;
+            }
+        }
+        onDone.run();
     }
 
     private static @NotNull Project getProject(@NotNull AnActionEvent event, @NotNull Project project) {
@@ -125,15 +207,15 @@ public final class TemplateUpdates {
      *
      * @param project the project.
      * @param update  the update of a server.
-     * @param onDone  runs once the update is saved, or the server is no longer registered.
+     * @param onDone  runs once the update is saved, or is no longer one of the server, as the user is told.
      */
     public static void showChanges(@NotNull Project project, @NotNull TemplateUpdate update, @NotNull Runnable onDone) {
-        if (!update.isRegistered()) {
-            onDone.run();
+        if (!isCurrent(project, update, onDone)) {
             return;
         }
-        TemplateMergeWindow.show(project, update, update.getChangedValues(),
-                merged -> save(project, update, merged, onDone));
+        var snapshot = update.snapshot();
+        TemplateMergeWindow.show(project, update, snapshot.getChangedValues(),
+                merged -> save(project, update, snapshot, merged, onDone));
     }
 
     /**
@@ -143,16 +225,20 @@ public final class TemplateUpdates {
      *
      * @param project the project.
      * @param update  the update of a server with a base.
-     * @param onDone  runs once the update is saved, or the server is no longer registered.
+     * @param onDone  runs once the update is saved, or is no longer one of the server, as the user is told.
      */
     public static void apply(@NotNull Project project, @NotNull TemplateUpdate update, @NotNull Runnable onDone) {
-        if (!update.isRegistered() || !update.hasBase()) {
+        if (!update.hasBase()) {
             onDone.run();
             return;
         }
+        if (!isCurrent(project, update, onDone)) {
+            return;
+        }
+        var snapshot = update.snapshot();
         Map<String, String> merged = new LinkedHashMap<>();
         List<TemplateValue> conflicts = new ArrayList<>();
-        for (var value : update.getValues()) {
+        for (var value : snapshot.values()) {
             var result = value.merge();
             if (result.conflict()) {
                 conflicts.add(value);
@@ -162,22 +248,48 @@ public final class TemplateUpdates {
         }
         TemplateMergeWindow.show(project, update, conflicts, resolved -> {
             merged.putAll(resolved);
-            save(project, update, merged, onDone);
+            save(project, update, snapshot, merged, onDone);
         });
+    }
+
+    /**
+     * Returns true if the given update is still one of its server ({@link TemplateUpdate#isCurrent()}); tells the user
+     * otherwise that nothing of it was saved, as the server was removed, or took another template, or another base, as
+     * from a teammate's update which a pull brought, and runs the given action, as the update is over.
+     */
+    private static boolean isCurrent(@NotNull Project project, @NotNull TemplateUpdate update, @NotNull Runnable onDone) {
+        if (update.isCurrent()) {
+            return true;
+        }
+        notifyFailed(project, update, LanguageServerBundle.message(!update.isRegistered()
+                ? "template.update.removed"
+                : !update.hasItsTemplate() ? "template.update.otherTemplate" : "template.update.updatedMeanwhile"));
+        onDone.run();
+        return false;
     }
 
     private static void save(@NotNull Project project,
                              @NotNull TemplateUpdate update,
+                             @NotNull TemplateUpdate.Snapshot snapshot,
                              @NotNull Map<String, String> merged,
                              @NotNull Runnable onDone) {
-        if (!update.isRegistered()) {
-            onDone.run();
+        // As a pull which loaded while a merge window showed: the merged values, or the base of the update, would be
+        // written over what it brought
+        if (!isCurrent(project, update, onDone)) {
+            return;
+        }
+        if (!snapshot.values().equals(update.getValues())) {
+            // The notification stays, whose next action takes the values which the server has now
+            String sharedFolder = update.getSharedFolder();
+            notifyFailed(project, update, sharedFolder != null
+                    ? LanguageServerBundle.message("language.server.project.failure.changed", sharedFolder)
+                    : LanguageServerBundle.message("template.update.changedMeanwhile"));
             return;
         }
         // A JSON value which the user left broken in the merge window, as "{", would be saved, and the base moved
         // forward, while reading the value fails later: nothing is saved, and the notification stays. A value which the
         // update doesn't change, as one which the user broke before, keeps the server's text, and isn't saved anyway
-        List<String> invalid = update.getValues().stream()
+        List<String> invalid = snapshot.values().stream()
                 .filter(TemplateValue::json)
                 .filter(value -> {
                     String result = merged.get(value.name());
@@ -193,12 +305,30 @@ public final class TemplateUpdates {
         }
         boolean changed;
         try {
-            changed = update.update(project, merged);
+            changed = update.update(project, snapshot, merged);
+        } catch (TemplateUpdate.NotSavedException e) {
+            // As a file of the folder of a server which a project shares which has unsaved changes, or a folder which
+            // changed since the action began: the notification stays, unless the server is gone
+            String sharedFolder = update.getSharedFolder();
+            if (e.isPartlyWritten() && sharedFolder != null) {
+                notify(project, NotificationType.ERROR, LanguageServerBundle.message(
+                        "language.server.project.template.update.partlyWritten",
+                        StringUtil.escapeXmlEntities(update.getServerName()), StringUtil.escapeXmlEntities(sharedFolder),
+                        StringUtil.escapeXmlEntities(e.getMessage())));
+            } else {
+                notifyFailed(project, update, e.getMessage());
+            }
+            if (!update.isRegistered()) {
+                onDone.run();
+            }
+            return;
         } catch (IllegalArgumentException e) {
             // As mappings which the user merged into JSON which isn't that of mappings: the notification stays
             notifyFailed(project, update, Objects.requireNonNullElse(e.getMessage(), e.toString()));
             return;
         }
+        // Written: a server which a project shares which was unregistered once its folder was written, as by a
+        // listener of the write, left the update in its folder, which the server of its next load takes
         String serverName = StringUtil.escapeXmlEntities(update.getServerName());
         String templateName = StringUtil.escapeXmlEntities(update.getTemplate().getName());
         notify(project, NotificationType.INFORMATION, changed
