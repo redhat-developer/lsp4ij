@@ -200,7 +200,8 @@ public class NewDebugAdapterServerDialog extends DialogWrapper {
     /**
      * Imports a debug adapter template from the given folder, returning null quietly when {@code templateFolder} is
      * null (chooser cancelled), and showing an error dialog parented to {@code parentComponent}, and a notification,
-     * if the import fails, as for a template which needs a newer LSP4IJ.
+     * if the import fails, which say why, as for a template which needs a newer LSP4IJ, or a file of the folder which
+     * isn't valid, which they name.
      *
      * @param templateFolder  the folder of the template, or null.
      * @param parentComponent the component which the error dialog is parented to, or null.
@@ -214,11 +215,7 @@ public class NewDebugAdapterServerDialog extends DialogWrapper {
             return null;
         }
         try {
-            DAPTemplate template = DAPTemplateManager.getInstance().importServerTemplate(templateFolder);
-            if (template == null) {
-                showImportError(null, parentComponent, project);
-            }
-            return template;
+            return DAPTemplateManager.getInstance().importServerTemplate(templateFolder);
         } catch (IOException ex) {
             showImportError(ex.getLocalizedMessage(), parentComponent, project);
         }

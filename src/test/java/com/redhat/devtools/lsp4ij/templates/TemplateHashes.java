@@ -129,11 +129,8 @@ final class TemplateHashes {
         }
         for (VirtualFile folder : debugAdapters.getChildren()) {
             if (folder.isDirectory()) {
-                // It logs why it can't read a template, and returns null
+                // It throws an IOException which says why it can't read a template
                 var template = DAPTemplateManager.getInstance().importServerTemplate(folder);
-                if (template == null) {
-                    throw new IOException("The template in " + folder.getPath() + " can't be read");
-                }
                 templates.add(hashed("dap", folder, template, DAPTemplateBase.of(template)));
             }
         }

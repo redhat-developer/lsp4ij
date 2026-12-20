@@ -57,7 +57,9 @@ public abstract class ServerTemplateManager<T extends ServerTemplate> {
                             LOGGER.warn("No template found in {}", templateDir);
                         }
                     } catch (IOException ex) {
-                        LOGGER.warn(ex.getLocalizedMessage(), ex);
+                        // With the folder, as the message may name only a file of it, as launch.json
+                        LOGGER.warn("Error while loading the template of {}: {}", templateDir.getPath(),
+                                ex.getLocalizedMessage(), ex);
                     }
                 }
             }

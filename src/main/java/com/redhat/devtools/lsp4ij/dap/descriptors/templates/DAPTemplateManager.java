@@ -18,16 +18,14 @@ import static com.redhat.devtools.lsp4ij.templates.ServerTemplate.TEMPLATE_FILE_
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.TreeMap;
 
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
@@ -38,16 +36,16 @@ import com.google.gson.JsonParser;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.vfs.VfsUtilCore;
 import com.intellij.openapi.vfs.VirtualFile;
+import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.dap.DebugMode;
 import com.redhat.devtools.lsp4ij.dap.LaunchConfiguration;
+import com.redhat.devtools.lsp4ij.project.DebugAdapterFolderReader;
 import com.redhat.devtools.lsp4ij.templates.ServerTemplateManager;
 
 /**
  * DAP (Debug Adapter Protocol) template manager.
  */
 public class DAPTemplateManager extends ServerTemplateManager<DAPTemplate> {
-
-    private static final Logger LOGGER = LoggerFactory.getLogger(DAPTemplateManager.class);
 
     private static final String TEMPLATES_DIR = "templates/dap";
 
@@ -78,14 +76,15 @@ public class DAPTemplateManager extends ServerTemplateManager<DAPTemplate> {
      * Import DAP template from a directory
      *
      * @param templateFolder directory that contains the template files
-     * @return DAPTemplate or null if one couldn't be created
+     * @return the template.
+     * @throws IOException if the template can't be read ({@link #createDapTemplate(VirtualFile)}), or needs a newer
+     *                     LSP4IJ.
      */
     @Override
-    @Nullable
-    public DAPTemplate importServerTemplate(@NotNull VirtualFile templateFolder) throws IOException {
+    public @NotNull DAPTemplate importServerTemplate(@NotNull VirtualFile templateFolder) throws IOException {
         DAPTemplate template = createDapTemplate(templateFolder);
         // A template which needs a newer LSP4IJ, which would misread it, is refused (#2090)
-        String refusal = template != null ? template.checkMinLsp4ijVersion() : null;
+        String refusal = template.checkMinLsp4ijVersion();
         if (refusal != null) {
             throw new IOException(refusal);
         }
@@ -93,26 +92,29 @@ public class DAPTemplateManager extends ServerTemplateManager<DAPTemplate> {
     }
 
     /**
-     * Parses the template files to create a DAPTemplate
+     * Parses the template files to create a DAPTemplate. Each file which the template reads is checked first, as those
+     * of the folder of a debug adapter which a project shares are: the error names the file, and the place in it, so
+     * that the import of a template folder tells the user what to fix (#2767).
      *
      * @param templateFolder directory that contains the template files
-     * @return DAPTemplate or null if one couldn't be created
-     * @throws IOException if an IO error occurs when loading the text from any template file
+     * @return the template.
+     * @throws IOException if a file of the template can't be read, if template.json is missing, empty or invalid, if a
+     *                     file isn't JSON, as {@code launch.json} with a trailing comma, or if a debug configuration
+     *                     isn't a JSON object.
      */
-    @Nullable
-    public DAPTemplate createDapTemplate(@NotNull VirtualFile templateFolder) throws IOException {
-        try {
-            Map<String, String> files = new HashMap<>();
-            for (VirtualFile file : templateFolder.getChildren()) {
-                if (!file.isDirectory() && isTemplateFile(file.getName())) {
-                    files.put(file.getName(), VfsUtilCore.loadText(file));
-                }
+    public @NotNull DAPTemplate createDapTemplate(@NotNull VirtualFile templateFolder) throws IOException {
+        // In the order of their names, so that the file which an error names is the same on every machine
+        Map<String, String> files = new TreeMap<>();
+        for (VirtualFile file : templateFolder.getChildren()) {
+            if (!file.isDirectory() && isTemplateFile(file.getName())) {
+                files.put(file.getName(), VfsUtilCore.loadText(file));
             }
-            return createDapTemplate(templateFolder.getName(), files);
-        } catch (Exception e) {
-            LOGGER.warn("Error while loading DAP template", e);
-            return null;
         }
+        if (files.containsKey(TEMPLATE_FILE_NAME)) {
+            DebugAdapterFolderReader.checkTemplateFiles(files);
+        }
+        // Without template.json, it says that one is required
+        return createDapTemplate(templateFolder.getName(), files);
     }
 
     /**
@@ -130,7 +132,8 @@ public class DAPTemplateManager extends ServerTemplateManager<DAPTemplate> {
         String templateJson = files.get(TEMPLATE_FILE_NAME);
         if (templateJson == null) {
             // Don't continue, if no template.json is found
-            throw new FileNotFoundException("template.json is required");
+            throw new FileNotFoundException(
+                    DAPBundle.message("new.debug.adapter.dialog.import.folder.missing.template"));
         }
         try {
             // In the order of their names, whatever the order of the children: the New Debug Adapter Server dialog

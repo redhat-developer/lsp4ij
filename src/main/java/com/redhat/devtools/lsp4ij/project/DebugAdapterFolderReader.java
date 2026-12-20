@@ -218,6 +218,20 @@ public final class DebugAdapterFolderReader {
     }
 
     /**
+     * Refuses the given files of a template folder which the user imports, as a folder of a debug adapter is refused:
+     * if one of them isn't JSON, or one of its debug configurations isn't a JSON object. The error names the file, and
+     * the place in it where it isn't JSON, which the template manager, which reads the files after, wouldn't (#2767).
+     *
+     * @param files the texts of the files of the template, by their names, as {@code template.json}.
+     * @throws LanguageServerFolderReader.InvalidJsonFileException for the first file which isn't valid.
+     */
+    public static void checkTemplateFiles(@NotNull Map<String, String> files)
+            throws LanguageServerFolderReader.InvalidJsonFileException {
+        LanguageServerFolderReader.checkJson(files);
+        checkConfigurations(files, "");
+    }
+
+    /**
      * Refuses the folder if one of its debug configurations isn't a JSON object, as an empty file, or one with
      * {@code []} or {@code null}: the template manager would fail on it with an error which names no file. Those of its
      * base are checked too if it has one, which the template manager reads as well. The files are JSON, which
@@ -235,7 +249,9 @@ public final class DebugAdapterFolderReader {
     private static void checkConfigurations(@NotNull Map<String, String> files, @NotNull String prefix)
             throws LanguageServerFolderReader.InvalidJsonFileException {
         for (var file : files.entrySet()) {
-            if (DebugAdapterFolderContent.configurationMode(file.getKey()) == null) {
+            // Each file which the template manager reads as a debug configuration, as launch.json.bak in a template
+            // folder: a folder of a debug adapter has those of DebugAdapterFolderContent.configurationMode only
+            if (DAPTemplateManager.getDebugMode(file.getKey()) == null) {
                 continue;
             }
             JsonElement configuration = JsonFileTexts.parse(file.getValue());
