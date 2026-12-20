@@ -187,6 +187,32 @@ public class LanguageServerManagerInstancesTest extends LSPCodeInsightFixtureTes
         }
     }
 
+    public void testTheLanguageServersOfTheIdLeaveOutTheInstancesThatGoMeanwhile() throws Exception {
+        var a = serverOf(file("a/one.instances"));
+        var b = serverOf(file("b/one.instances"));
+        // c, the instance created last, starts and waits for the reply to its initialize, which the gate holds. The
+        // dispose of c, with its definition, ends that wait
+        definition.initializeGate = new CompletableFuture<>();
+        manager.getLanguageServer(ID, file("c/one.instances").getVirtualFile());
+        PlatformTestUtil.waitWithEventsDispatching("c must ask its language server to initialize",
+                () -> definition.servers.size() == 3 && definition.servers.get(2).getInitializeParams() != null,
+                TIMEOUT);
+        var c = instanceOfRoot("c");
+        assertNotNull(c);
+        assertEquals(List.of(a, b, c), instances());
+
+        var servers = manager.getLanguageServers(ID);
+        // While they wait for c, the definition is removed, which disposes its instances and takes them out of the
+        // started servers one by one, in the order in which they were created: the dispose of c ends its start once a
+        // and b are gone, and the language servers of the id are then put in the order of those that remain
+        LanguageServersRegistry.getInstance().removeServerDefinition(myFixture.getProject(), definition);
+
+        var roots = waitFor(servers).stream()
+                .map(server -> server.getServerWrapper().getInstanceRoot().getName())
+                .toList();
+        assertEmpty("The instances that went must be left out, rather than sorted first", roots);
+    }
+
     public void testTheStartedLanguageServersOfTheIdAreTheInstancesThatRunTheOldestFirst() throws Exception {
         var a = serverOf(file("a/one.instances"));
         var b = serverOf(file("b/one.instances"));
@@ -1324,6 +1350,8 @@ public class LanguageServerManagerInstancesTest extends LSPCodeInsightFixtureTes
         volatile @Nullable Consumer<VirtualFile> diagnosticsFileFound;
         // The names of the roots of the instances whose client features were disposed
         final List<String> disposedRoots = new CopyOnWriteArrayList<>();
+        // Holds the initialize replies of the instances that start, until it completes
+        volatile @Nullable CompletableFuture<Void> initializeGate;
 
         InstancesDefinition() {
             super(ID, false);
@@ -1344,6 +1372,11 @@ public class LanguageServerManagerInstancesTest extends LSPCodeInsightFixtureTes
             // create their servers at once, on pooled threads, so the server created last can be another one's
             server.getTextDocumentService().setPublishDiagnostics(List.of(
                     new Diagnostic(new Range(new Position(0, 0), new Position(0, 4)), "from " + instanceRoot.getName())));
+            var gate = initializeGate;
+            if (gate != null) {
+                var held = server.holdInitialize();
+                gate.thenRun(() -> held.complete(null));
+            }
             servers.add(server);
             return new MockConnectionProvider(server);
         }
