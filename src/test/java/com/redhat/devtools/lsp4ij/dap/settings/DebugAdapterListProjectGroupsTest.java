@@ -196,7 +196,7 @@ public class DebugAdapterListProjectGroupsTest extends ProjectDebugAdaptersTestC
         // As the dialog adds it, which the listener shows
         var imported = addIdeAdapter(UUID.randomUUID().toString(), "Imported adapter");
         configurable.onImportedServerConfirmed(imported);
-        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        ProjectServerTestSupport.dispatchTheEventsQueuedSoFar();
 
         assertSame("the page of the debug adapter stays, with its edit", view, pageOf(ideAdapter).getView());
         assertEquals("ide-adapter --edited", view.getCommandLine());
@@ -223,7 +223,7 @@ public class DebugAdapterListProjectGroupsTest extends ProjectDebugAdaptersTestC
                     dialog -> proposed.add(NewDebugAdapterServerDialogs.getServerName(dialog)));
 
             perform(toolbarAction("debug.adapter.action.import"));
-            PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+            ProjectServerTestSupport.dispatchTheEventsQueuedSoFar();
 
             assertEquals(1, chosen.size());
             assertEquals(1, dialogs.size());
