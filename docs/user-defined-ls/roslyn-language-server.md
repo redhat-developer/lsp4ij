@@ -23,9 +23,10 @@ C# files; [C# Language Server (OmniSharp)](./omnisharp-roslyn.md) is the other o
    "$USER_HOME$/.lsp4ij/lsp/roslyn-language-server/roslyn-language-server" --stdio --autoLoadProjects --telemetryLevel off
    ```
 
-   with `roslyn-language-server.exe` on Windows, where the installer of the template puts the server, and the mappings,
-   which map `*.cs` files to the `csharp` language id. IntelliJ IDEA has no C# file type, so the template maps a file
-   name pattern.
+   with `roslyn-language-server.exe` on Windows, in the folder where the installer of the template puts the server,
+   and the mappings, which map `*.cs` files to the `csharp` language id. IntelliJ IDEA has no C# file type, so the
+   template maps a file name pattern. The installer replaces the command with the one of the launcher that it finds,
+   as `roslyn-language-server.cmd` on Windows, see below.
 
 4. **Click OK** to apply the changes. You should now have C# language support enabled in your IDE, with the Roslyn
    Language Server integrated, and you should see the language server in the
@@ -49,7 +50,22 @@ The first time the server starts, the installer of the template:
 
    The package selects the build of the server for your OS and CPU, as `roslyn-language-server.osx-arm64`, which the
    install downloads: about 280 MB once installed. `roslyn-language-server` is the launcher of the tool, which starts
-   the server.
+   the server;
+3. gives the language server the command of that launcher, with the arguments of the template. On Windows, the launcher
+   that `dotnet tool install` creates depends on how the tool runs: `roslyn-language-server.cmd`, a batch file, for a
+   tool which brings its own executable, as each build of this one does, and `roslyn-language-server.exe` for a tool
+   which runs on `dotnet`. The installer looks for the `.cmd` file, then for the `.exe` file, and takes the one that it
+   finds.
+
+When the server is already installed, as by a language server created from the template before, the check of the
+installer finds the launcher in the same way, and gives a language server which still has the command of the template
+the command of that launcher.
+
+A language server created from the template by LSP4IJ 0.31.0 on Windows doesn't start: its installer expects
+`roslyn-language-server.exe`, which the install doesn't create, and gives it that command. LSP4IJ tells you of the
+update of the template (see [Template updates](../UserGuide.md#template-updates)): click **Apply**, then
+**Install if Needed** in the context menu of the language server in the LSP console, whose check gives the language
+server the command of `roslyn-language-server.cmd`.
 
 To update the server, run:
 
