@@ -494,7 +494,12 @@ the DAP parameters and the trace under `Modify options` (see the
 on one page, as before. A factory which overrides `getConfigurationEditor(Project)` only to return it gets the
 fragmented editor once it no longer overrides it. The fragmented editor needs the configuration, which
 `getConfigurationEditor(Project)` doesn't get, so the factory can't return it; it is internal
-(`@ApiStatus.Internal`).
+(`@ApiStatus.Internal`). A configuration of your own which extends `DAPRunConfigurationBase`, and not
+`DAPRunConfiguration`, can use neither `DAPSettingsEditor` nor the fragmented editor, which both edit a
+`DAPRunConfiguration`: it gives an editor of its own, from its `getConfigurationEditor()` or from the
+`getConfigurationEditor(Project)` of its factory.
+
+The method `getConfigurationEditor(Project)` itself isn't deprecated: only its default, `DAPSettingsEditor`, is.
 
 ## The generic DAP Run/Debug configuration
 
