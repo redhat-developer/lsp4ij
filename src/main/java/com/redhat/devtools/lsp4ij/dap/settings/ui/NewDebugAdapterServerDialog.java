@@ -38,6 +38,7 @@ import com.redhat.devtools.lsp4ij.project.ProjectDebugAdapters;
 import com.redhat.devtools.lsp4ij.project.ServerStoreChoice;
 import com.redhat.devtools.lsp4ij.project.StoredInRow;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.TestOnly;
@@ -179,6 +180,7 @@ public class NewDebugAdapterServerDialog extends DialogWrapper {
      * @param project the project, or null.
      * @return the chosen folder, or null if cancelled.
      */
+    @ApiStatus.Internal
     public static @Nullable VirtualFile chooseTemplateFolder(@Nullable Project project) {
         return FileChooser.chooseFile(createTemplateFolderDescriptor(), project, null);
     }
@@ -211,6 +213,7 @@ public class NewDebugAdapterServerDialog extends DialogWrapper {
      * @param project         the project, or null.
      * @return the template, or null if none was chosen or it couldn't be imported.
      */
+    @ApiStatus.Internal
     public static @Nullable DAPTemplate importTemplate(@Nullable VirtualFile templateFolder,
                                                        @Nullable Component parentComponent,
                                                        @Nullable Project project) {
@@ -251,6 +254,7 @@ public class NewDebugAdapterServerDialog extends DialogWrapper {
      * @param parentComponent the component which an error dialog is parented to, or null.
      * @return the dialog, not shown yet, or null if no folder was chosen or the template couldn't be imported.
      */
+    @ApiStatus.Internal
     public static @Nullable NewDebugAdapterServerDialog chooseAndCreateImportedDialog(@Nullable Project project,
                                                                                       @Nullable Component parentComponent) {
         return createImportedDialog(project, chooseTemplateFolder(project), parentComponent);
@@ -265,6 +269,7 @@ public class NewDebugAdapterServerDialog extends DialogWrapper {
      * @param parentComponent the component which an error dialog is parented to, or null.
      * @return the dialog, not shown yet, or null if no folder was given or the template couldn't be imported.
      */
+    @ApiStatus.Internal
     public static @Nullable NewDebugAdapterServerDialog createImportedDialog(@Nullable Project project,
                                                                              @Nullable VirtualFile templateFolder,
                                                                              @Nullable Component parentComponent) {
