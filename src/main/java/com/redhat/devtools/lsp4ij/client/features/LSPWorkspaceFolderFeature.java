@@ -45,6 +45,11 @@ public class LSPWorkspaceFolderFeature {
 
     protected WorkspaceFolderStrategy strategy;
 
+    // Set and reset with the lock, which is not held while the strategy is created: a reset, which a stop of the
+    // language server does with the monitor of the language server, must not wait for createStrategy(), a plugin's
+    private final Object strategyLock = new Object();
+    private int strategyResets;
+
     // Thread-safe set for tracking notified workspace folders
     private final Set<String> notifiedWorkspaceFolders = ConcurrentHashMap.newKeySet();
 
@@ -68,27 +73,59 @@ public class LSPWorkspaceFolderFeature {
     }
 
     /**
-     * Returns the workspace folder strategy.
+     * Returns the workspace folder strategy, which {@link #createStrategy()} creates when it is first asked for, and
+     * again after a reset. Threads that ask for it at once get the same strategy.
      *
      * @return the workspace folder strategy
      */
     @NotNull
     public WorkspaceFolderStrategy getStrategy() {
-        if (strategy == null) {
-            strategy = createStrategy();
+        while (true) {
+            int resets;
+            synchronized (strategyLock) {
+                if (strategy != null) {
+                    return strategy;
+                }
+                resets = strategyResets;
+            }
+            // Without the lock: createStrategy() can be a plugin's, and the strategy can be reset meanwhile
+            var created = createStrategy();
+            synchronized (strategyLock) {
+                if (strategy == null && resets == strategyResets) {
+                    strategy = created;
+                }
+                if (strategy != null) {
+                    // This one, or the one that another thread created since the last reset and kept first
+                    return strategy;
+                }
+            }
+            // A reset came meanwhile, after which this one can come from the configuration before
         }
-        return strategy;
     }
 
     /**
      * Creates the default workspace folder strategy.
-     * Override this method to provide a different default strategy.
+     * Override this method to provide a different default strategy. It can be called by several threads at once, and
+     * again for a strategy reset while it was created, of which one strategy is kept.
      *
      * @return the default workspace folder strategy
      */
     @NotNull
     protected WorkspaceFolderStrategy createStrategy() {
         return new ProjectWorkspaceFolderStrategy();
+    }
+
+    /**
+     * Drops the workspace folder strategy, so that the next {@link #getStrategy()} creates it again with
+     * {@link #createStrategy()}, as when the configuration that the strategy is created from changes.
+     */
+    @ApiStatus.Internal
+    protected final void resetStrategy() {
+        synchronized (strategyLock) {
+            strategy = null;
+            // A strategy that is being created meanwhile can come from the configuration before, so it is not kept
+            strategyResets++;
+        }
     }
 
     /**

@@ -46,7 +46,7 @@ public class UserDefinedWorkspaceFolderFeature extends LSPWorkspaceFolderFeature
 
     @Override
     public void reset() {
-        strategy = null;
+        resetStrategy();
         super.reset();
     }
 }
