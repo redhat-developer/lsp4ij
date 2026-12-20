@@ -13,15 +13,17 @@
  *******************************************************************************/
 package com.redhat.devtools.lsp4ij.features.workspaceFolder;
 
-import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 
 /**
- * Provider for workspace folder strategies.
+ * Provider for workspace folder strategies, for the extension point
+ * {@code com.redhat.devtools.lsp4ij.workspaceFolderStrategy}.
  *
- * <p>This interface is used to register workspace folder strategies via the extension point.</p>
+ * @deprecated LSP4IJ never read the extension point {@code com.redhat.devtools.lsp4ij.workspaceFolderStrategy}, so a
+ * provider registered with it gives no strategy. A plugin gives the strategy of its language server by overriding
+ * {@link com.redhat.devtools.lsp4ij.client.features.LSPWorkspaceFolderFeature#createStrategy()}.
  */
-@ApiStatus.Experimental
+@Deprecated(since = "0.31.1", forRemoval = true)
 public interface WorkspaceFolderStrategyProvider {
 
     /**
