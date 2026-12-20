@@ -16,6 +16,7 @@ import com.intellij.openapi.ui.DialogWrapper;
 import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.ui.TestDialog;
 import com.intellij.openapi.ui.TestDialogManager;
+import com.intellij.openapi.util.io.FileUtil;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess;
@@ -31,7 +32,10 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
@@ -43,6 +47,8 @@ public class NewDebugAdapterServerDialogImportTest extends BasePlatformTestCase 
 
     private final List<String> errorDialogs = new CopyOnWriteArrayList<>();
     private final List<Notification> errorNotifications = new CopyOnWriteArrayList<>();
+    // The template folders which a test writes, which are deleted after it
+    private final List<Path> folders = new ArrayList<>();
     private TestDialog previousTestDialog;
 
     @Override
@@ -68,6 +74,7 @@ public class NewDebugAdapterServerDialogImportTest extends BasePlatformTestCase 
     protected void tearDown() throws Exception {
         try {
             TestDialogManager.setTestDialog(previousTestDialog);
+            folders.forEach(folder -> FileUtil.delete(folder.toFile()));
         } catch (Throwable e) {
             addSuppressedException(e);
         } finally {
@@ -152,17 +159,52 @@ public class NewDebugAdapterServerDialogImportTest extends BasePlatformTestCase 
     }
 
     public void testAFolderWithoutTemplateJsonIsRefusedWithAnError() throws IOException {
-        Path dir = Files.createTempDirectory("lsp4ij-dap-import-missing");
-        Files.writeString(dir.resolve("launch.json"), "{\"name\": \"Launch\"}", StandardCharsets.UTF_8);
+        VirtualFile folder = folder(Map.of("launch.json", "{\"name\": \"Launch\"}"));
         int countBefore = DebugAdapterManager.getInstance().getDebugAdapterServers().size();
 
-        assertNull(NewDebugAdapterServerDialog.createImportedDialog(getProject(), refresh(dir), null));
+        assertNull(NewDebugAdapterServerDialog.createImportedDialog(getProject(), folder, null));
 
-        assertEquals(1, errorDialogs.size());
-        assertTrue(errorDialogs.get(0), errorDialogs.get(0).contains("template.json"));
-        assertEquals(1, errorNotifications.size());
-        assertTrue(errorNotifications.get(0).getContent().contains("template.json"));
+        // What is wrong, rather than the text which the import shows when it doesn't know
+        assertRefusedWith(DAPBundle.message("new.debug.adapter.dialog.import.folder.missing.template"));
         assertEquals(countBefore, DebugAdapterManager.getInstance().getDebugAdapterServers().size());
+    }
+
+    public void testAMalformedDebugConfigurationIsRefusedWithAnErrorWhichNamesItsFile() throws IOException {
+        // With a trailing comma
+        VirtualFile folder = templateFolder("""
+                {"id": "malformed-dap", "name": "Malformed DAP", "launch": {"default": "malformed-dap"}}""", """
+                {
+                  "name": "Launch",
+                }""");
+
+        assertNull(NewDebugAdapterServerDialog.createImportedDialog(getProject(), folder, null));
+
+        String error = assertRefused();
+        assertTrue(error, error.startsWith("launch.json is invalid: "));
+        assertTrue("the place in the file: " + error, error.contains("line 3"));
+    }
+
+    public void testADebugConfigurationWhichIsntAJsonObjectIsRefusedWithAnErrorWhichNamesItsFile() throws IOException {
+        VirtualFile folder = folder(Map.of("template.json", """
+                {"id": "array-dap", "name": "Array DAP", "launch": {"default": "array-dap"}}""",
+                "attach.json", "[]"));
+
+        assertNull(NewDebugAdapterServerDialog.createImportedDialog(getProject(), folder, null));
+
+        assertRefusedWith("attach.json is invalid: "
+                + DAPBundle.message("dap.project.folder.configuration.not.object"));
+    }
+
+    public void testAnInvalidInstallerIsRefusedWithAnErrorWhichNamesItsFile() throws IOException {
+        // Which the folder of a debug adapter of the project would be refused for at its next read
+        VirtualFile folder = folder(Map.of("template.json", """
+                {"id": "installer-dap", "name": "Installer DAP", "launch": {"default": "installer-dap"}}""",
+                "installer.json", "{\"id\": \"installer-dap\", \"exec\": }"));
+
+        assertNull(NewDebugAdapterServerDialog.createImportedDialog(getProject(), folder, null));
+
+        String error = assertRefused();
+        assertTrue(error, error.startsWith("installer.json is invalid: "));
     }
 
     public void testATemplateWhichNeedsANewerLsp4ijIsRefusedWithAnError() throws IOException {
@@ -182,17 +224,39 @@ public class NewDebugAdapterServerDialogImportTest extends BasePlatformTestCase 
         assertTrue(errorNotifications.get(0).getContent().contains("999.0.0"));
     }
 
-    private @NotNull VirtualFile templateFolder(@NotNull String templateJson, String launchJson) throws IOException {
-        Path dir = Files.createTempDirectory("lsp4ij-dap-import");
-        Files.writeString(dir.resolve("template.json"), templateJson, StandardCharsets.UTF_8);
-        if (launchJson != null) {
-            Files.writeString(dir.resolve("launch.json"), launchJson, StandardCharsets.UTF_8);
-        }
-        return refresh(dir);
+    /**
+     * Asserts that the import was refused with one error dialog and one notification, which say the same, and returns
+     * what they say.
+     */
+    private @NotNull String assertRefused() {
+        assertEquals(errorDialogs.toString(), 1, errorDialogs.size());
+        assertEquals(1, errorNotifications.size());
+        assertEquals(errorDialogs.get(0), errorNotifications.get(0).getContent());
+        return errorDialogs.get(0);
     }
 
-    private @NotNull VirtualFile refresh(@NotNull Path dir) {
-        dir.toFile().deleteOnExit();
+    private void assertRefusedWith(@NotNull String error) {
+        assertEquals(error, assertRefused());
+    }
+
+    private @NotNull VirtualFile templateFolder(@NotNull String templateJson, String launchJson) throws IOException {
+        Map<String, String> files = new LinkedHashMap<>();
+        files.put("template.json", templateJson);
+        if (launchJson != null) {
+            files.put("launch.json", launchJson);
+        }
+        return folder(files);
+    }
+
+    /**
+     * Writes a template folder with the given files, by their names, which is deleted after the test.
+     */
+    private @NotNull VirtualFile folder(@NotNull Map<String, String> files) throws IOException {
+        Path dir = Files.createTempDirectory("lsp4ij-dap-import");
+        folders.add(dir);
+        for (var file : files.entrySet()) {
+            Files.writeString(dir.resolve(file.getKey()), file.getValue(), StandardCharsets.UTF_8);
+        }
         VfsRootAccess.allowRootAccess(getTestRootDisposable(), dir.toAbsolutePath().toString());
         VirtualFile folder = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(dir);
         assertNotNull(folder);
