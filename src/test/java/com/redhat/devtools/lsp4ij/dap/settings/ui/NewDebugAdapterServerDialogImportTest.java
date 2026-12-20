@@ -21,6 +21,8 @@ import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
+import com.intellij.ui.HyperlinkLabel;
+import com.intellij.util.ui.UIUtil;
 import com.redhat.devtools.lsp4ij.LSPNotificationConstants;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
@@ -31,6 +33,8 @@ import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplate;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
 import org.jetbrains.annotations.NotNull;
 
+import javax.swing.JComponent;
+import java.awt.Component;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -161,6 +165,78 @@ public class NewDebugAdapterServerDialogImportTest extends BasePlatformTestCase 
         assertTrue(errorNotifications.isEmpty());
     }
 
+    public void testImportTemplateOfTheDialogFillsItFromTheChosenFolder() throws IOException {
+        VirtualFile folder = templateFolder("""
+                {
+                  "id": "linked-dap",
+                  "name": "Linked DAP",
+                  "launch": {"default": "linked-dap --listen"}
+                }""", """
+                {"type": "linked", "name": "Launch linked file", "request": "launch", "program": "${file}"}""");
+        var taken = new UserDefinedDebugAdapterServerDefinition("dap-import-link-taken", "Linked DAP", "taken-dap",
+                List.of(), List.of());
+        DebugAdapterManager.getInstance().addDebugAdapterServerWithoutNotification(taken);
+        var dialog = new NewDebugAdapterServerDialog(getProject());
+        try {
+            var chosen = NewDebugAdapterServerDialogs.chooseFolder(folder, getTestRootDisposable());
+
+            importTemplateLink(dialog).doClick();
+
+            assertEquals(1, chosen.size());
+            assertTrue("IntelliJ's own chooser", chosen.get(0).isForcedToUseIdeaFileChooser());
+            var panel = dialog.getDebugAdapterServerPanel();
+            assertEquals("a name which no other debug adapter has", "Linked DAP (2)", panel.getServerName());
+            assertEquals("linked-dap --listen", panel.getCommandLine());
+            assertEquals(List.of("Launch linked file"),
+                    panel.getLaunchConfigurations().stream().map(LaunchConfiguration::getName).toList());
+        } finally {
+            dialog.close(DialogWrapper.CANCEL_EXIT_CODE);
+            DebugAdapterManager.getInstance().removeDebugAdapterServer(taken);
+        }
+        assertTrue(errorDialogs.isEmpty());
+        assertTrue(errorNotifications.isEmpty());
+    }
+
+    public void testImportTemplateOfTheDialogWhoseChooserIsCancelledChangesNothing() {
+        var dialog = new NewDebugAdapterServerDialog(getProject());
+        try {
+            var chosen = NewDebugAdapterServerDialogs.chooseFolder(null, getTestRootDisposable());
+
+            importTemplateLink(dialog).doClick();
+
+            assertEquals(1, chosen.size());
+            assertEquals("", dialog.getDebugAdapterServerPanel().getServerName());
+        } finally {
+            dialog.close(DialogWrapper.CANCEL_EXIT_CODE);
+        }
+        assertTrue(errorDialogs.isEmpty());
+        assertTrue(errorNotifications.isEmpty());
+    }
+
+    public void testANameWhoseNumberIsTakenTooGetsTheNextNumber() throws IOException {
+        VirtualFile folder = templateFolder("""
+                {"id": "numbered-dap", "name": "Numbered DAP", "launch": {"default": "numbered-dap"}}""", null);
+        var manager = DebugAdapterManager.getInstance();
+        var first = new UserDefinedDebugAdapterServerDefinition("dap-import-numbered", "Numbered DAP", "numbered-dap",
+                List.of(), List.of());
+        var second = new UserDefinedDebugAdapterServerDefinition("dap-import-numbered-2", "Numbered DAP (2)",
+                "numbered-dap", List.of(), List.of());
+        manager.addDebugAdapterServerWithoutNotification(first);
+        manager.addDebugAdapterServerWithoutNotification(second);
+        try {
+            var dialog = NewDebugAdapterServerDialog.createImportedDialog(getProject(), folder, null);
+            assertNotNull(dialog);
+            try {
+                assertEquals("Numbered DAP (3)", dialog.getDebugAdapterServerPanel().getServerName());
+            } finally {
+                dialog.close(DialogWrapper.CANCEL_EXIT_CODE);
+            }
+        } finally {
+            manager.removeDebugAdapterServer(first);
+            manager.removeDebugAdapterServer(second);
+        }
+    }
+
     public void testAFolderWithoutTemplateJsonIsRefusedWithAnError() throws IOException {
         VirtualFile folder = folder(Map.of("launch.json", "{\"name\": \"Launch\"}"));
         int countBefore = DebugAdapterManager.getInstance().getDebugAdapterServers().size();
@@ -281,6 +357,22 @@ public class NewDebugAdapterServerDialogImportTest extends BasePlatformTestCase 
         assertTrue(errorDialogs.get(0), errorDialogs.get(0).contains("999.0.0"));
         assertEquals(1, errorNotifications.size());
         assertTrue(errorNotifications.get(0).getContent().contains("999.0.0"));
+    }
+
+    /**
+     * Returns the Import template... link of the given dialog, which the user clicks.
+     */
+    private static @NotNull HyperlinkLabel importTemplateLink(@NotNull NewDebugAdapterServerDialog dialog) {
+        String text = DAPBundle.message("new.debug.adapter.dialog.import.template");
+        Component root = dialog.getPreferredFocusedComponent();
+        assertNotNull(root);
+        while (root.getParent() != null) {
+            root = root.getParent();
+        }
+        return UIUtil.findComponentsOfType((JComponent) root, HyperlinkLabel.class).stream()
+                .filter(link -> text.equals(link.getText()))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("No link " + text));
     }
 
     /**

@@ -18,6 +18,9 @@ import com.intellij.openapi.project.Project;
 import com.intellij.openapi.project.ProjectManager;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.JDOMUtil;
+import com.intellij.openapi.util.io.FileUtil;
+import com.intellij.openapi.vfs.LocalFileSystem;
+import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.intellij.ui.HyperlinkLabel;
@@ -33,12 +36,14 @@ import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfigurationOptions.
 import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptorFactory;
+import com.redhat.devtools.lsp4ij.dap.settings.ui.NewDebugAdapterServerDialogs;
 import com.redhat.devtools.lsp4ij.server.definition.ServerMapping;
 import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
 import com.redhat.devtools.lsp4ij.settings.ServerReferenceChoices;
 import com.redhat.devtools.lsp4ij.settings.ui.CommandLineWidget;
 import com.redhat.devtools.lsp4ij.settings.ui.JsonTextField;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
+import com.redhat.devtools.lsp4ij.templates.ServerTemplate;
 import org.jdom.Element;
 import org.jetbrains.annotations.NotNull;
 
@@ -55,6 +60,8 @@ import javax.swing.ListCellRenderer;
 import javax.swing.text.BadLocationException;
 import java.awt.Component;
 import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
@@ -205,6 +212,41 @@ public class DAPRunConfigurationPanelTest extends BasePlatformTestCase {
         assertEquals("default_launch", configuration.getDebugConfigurationId());
         assertDoesntContain(optionNames(store(configuration)), "attachConfigurationId");
         assertFalse(configuration.isAttachStartServer());
+    }
+
+    public void testImportCreatesADebugAdapterFromATemplateFolderWhichTheRunConfigurationThenUses() throws Exception {
+        Path dir = Files.createTempDirectory("lsp4ij-dap-run-configuration-import");
+        try {
+            Files.writeString(dir.resolve(ServerTemplate.TEMPLATE_FILE_NAME), """
+                    {"id": "run-configuration-dap", "name": "Imported for the run configuration",
+                     "launch": {"default": "imported-dap"}}""");
+            VfsRootAccess.allowRootAccess(getTestRootDisposable(), dir.toAbsolutePath().toString());
+            var folder = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(dir);
+            assertNotNull(folder);
+            var configuration = create();
+            editor.resetFrom(configuration);
+            var chosen = NewDebugAdapterServerDialogs.chooseFolder(folder, getTestRootDisposable());
+            var dialogs = NewDebugAdapterServerDialogs.confirmNextDialog(getTestRootDisposable(), dialog -> {
+            });
+
+            button("dap.settings.editor.server.import").doClick();
+
+            assertEquals(1, chosen.size());
+            assertEquals(1, dialogs.size());
+            var created = dialogs.get(0).getCreatedServer();
+            assertNotNull(created);
+            try {
+                var selected = debugAdapterCombo().getSelectedItem();
+                assertNotNull(selected);
+                assertEquals("Imported for the run configuration", render(selected));
+                editor.applyTo(configuration);
+                assertEquals(created.getId(), configuration.getServerId());
+            } finally {
+                DebugAdapterManager.getInstance().removeDebugAdapterServer(created);
+            }
+        } finally {
+            FileUtil.delete(dir.toFile());
+        }
     }
 
     public void testSavingANewRunConfigurationStoresNothing() throws Exception {

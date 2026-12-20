@@ -36,6 +36,7 @@ import com.intellij.openapi.util.io.FileUtil;
 import com.intellij.openapi.vfs.LocalFileOperationsHandler;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
+import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.TestActionEvent;
 import com.intellij.ui.components.ActionLink;
@@ -54,6 +55,7 @@ import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterServerListener;
 import com.redhat.devtools.lsp4ij.dap.settings.ui.DebugAdapterServerView;
+import com.redhat.devtools.lsp4ij.dap.settings.ui.NewDebugAdapterServerDialogs;
 import com.redhat.devtools.lsp4ij.dap.settings.ui.UICommandLineUpdater;
 import com.redhat.devtools.lsp4ij.project.DebugAdapterFolderReader;
 import com.redhat.devtools.lsp4ij.project.FolderRevision;
@@ -200,6 +202,43 @@ public class DebugAdapterListProjectGroupsTest extends ProjectDebugAdaptersTestC
         assertEquals("ide-adapter --edited", view.getCommandLine());
         assertTrue(configurable.isModified());
         assertSame("the imported debug adapter is selected", imported, configurable.getSelectedObject());
+    }
+
+    public void testImportOfTheToolbarProposesANameWhichNoDebugAdapterOfTheProjectHasAndSelectsTheCreatedOne()
+            throws IOException {
+        var projectAdapter = registerProjectAdapter(UUID.randomUUID().toString());
+        Path dir = Files.createTempDirectory("lsp4ij-dap-toolbar-import");
+        try {
+            // Named as the debug adapter of the project
+            Files.writeString(dir.resolve(ServerTemplate.TEMPLATE_FILE_NAME), """
+                    {"id": "toolbar-dap", "name": "%s", "launch": {"default": "toolbar-dap"}}"""
+                    .formatted(projectAdapter.getDisplayName()));
+            VfsRootAccess.allowRootAccess(getTestRootDisposable(), dir.toAbsolutePath().toString());
+            var folder = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(dir);
+            assertNotNull(folder);
+            openSettings();
+            var chosen = NewDebugAdapterServerDialogs.chooseFolder(folder, getTestRootDisposable());
+            List<String> proposed = new ArrayList<>();
+            var dialogs = NewDebugAdapterServerDialogs.confirmNextDialog(getTestRootDisposable(),
+                    dialog -> proposed.add(NewDebugAdapterServerDialogs.getServerName(dialog)));
+
+            perform(toolbarAction("debug.adapter.action.import"));
+            PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+
+            assertEquals(1, chosen.size());
+            assertEquals(1, dialogs.size());
+            assertEquals(List.of(projectAdapter.getDisplayName() + " (2)"), proposed);
+            var created = dialogs.get(0).getCreatedServer();
+            assertNotNull(created);
+            try {
+                assertEquals(projectAdapter.getDisplayName() + " (2)", created.getDisplayName());
+                assertSame("the imported debug adapter is selected", created, configurable.getSelectedObject());
+            } finally {
+                DebugAdapterManager.getInstance().removeDebugAdapterServer(created);
+            }
+        } finally {
+            FileUtil.delete(dir.toFile());
+        }
     }
 
     public void testAPullShowsInTheOpenPageOfTheDebugAdapterWhereThePageWasntEdited() throws Exception {
