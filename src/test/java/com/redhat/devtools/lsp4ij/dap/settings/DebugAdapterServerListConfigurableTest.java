@@ -15,6 +15,7 @@ import com.intellij.testFramework.PlatformTestUtil;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
+import com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport;
 
 import java.util.List;
 
@@ -76,7 +77,7 @@ public class DebugAdapterServerListConfigurableTest extends LightPlatformTestCas
             manager.addDebugAdapterServer(imported);
 
             configurable.onImportedServerConfirmed(imported);
-            PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+            ProjectServerTestSupport.dispatchTheEventsQueuedSoFar();
 
             assertSame(imported, configurable.getSelectedObject());
         } finally {
