@@ -1064,9 +1064,8 @@ public final class DAPRunConfigurationPanel implements Disposable {
     }
 
     private void createDebugAdapter(@NotNull NewDebugAdapterServerDialog dialog) {
-        if (!dialog.showAndGet()) {
-            return;
-        }
+        // As Add of the settings shows it: the debug adapter is created only if the user confirmed it
+        dialog.show();
         var created = dialog.getCreatedServer();
         if (created == null) {
             return;
