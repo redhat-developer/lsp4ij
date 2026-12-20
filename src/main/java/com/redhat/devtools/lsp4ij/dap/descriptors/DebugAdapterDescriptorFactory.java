@@ -27,6 +27,7 @@ import com.redhat.devtools.lsp4ij.dap.DebugMode;
 import com.redhat.devtools.lsp4ij.dap.LaunchConfiguration;
 import com.redhat.devtools.lsp4ij.dap.breakpoints.DAPBreakpointType;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfiguration;
+import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfigurationBase;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPSettingsEditor;
 import com.redhat.devtools.lsp4ij.dap.configurations.DebuggableFile;
 import com.redhat.devtools.lsp4ij.dap.configurations.options.FileOptionConfigurable;
@@ -123,6 +124,10 @@ public abstract class DebugAdapterDescriptorFactory implements DebuggableFile {
      * platform's fragmented editor, which needs the run configuration, which this method doesn't get (#2557). A factory
      * which overrides it to return {@link DAPSettingsEditor}, the default, keeps that editor, and gets the fragmented
      * one once it no longer overrides it.
+     * <p>
+     * The default which it returns, {@link DAPSettingsEditor}, is deprecated since 0.31.1, and not the method: a
+     * factory overrides it for an editor of its own, and a run configuration of a plugin's own class, which extends
+     * {@link DAPRunConfigurationBase}, still gets the editor of its factory from it.
      *
      * @param project the project.
      * @return the editor of the run configuration.

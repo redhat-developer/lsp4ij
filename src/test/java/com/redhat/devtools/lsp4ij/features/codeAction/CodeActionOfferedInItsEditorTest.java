@@ -30,6 +30,7 @@ import com.intellij.ui.LightweightHint;
 import com.redhat.devtools.lsp4ij.LSPFileSupport;
 import com.redhat.devtools.lsp4ij.LSPIJUtils;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
+import com.redhat.devtools.lsp4ij.client.features.LSPCodeActionFeature;
 import com.redhat.devtools.lsp4ij.fixtures.LSPCodeActionFixtureTestCase;
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServer;
 import org.eclipse.lsp4j.CodeAction;
@@ -39,6 +40,7 @@ import org.eclipse.lsp4j.TextEdit;
 import org.eclipse.lsp4j.WorkspaceEdit;
 import org.eclipse.lsp4j.jsonrpc.messages.Either;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import javax.swing.JComponent;
 import java.util.List;
@@ -207,6 +209,30 @@ public class CodeActionOfferedInItsEditorTest extends LSPCodeActionFixtureTestCa
         assertEmpty("No code action is resolved",
                 MockLanguageServer.INSTANCE.getTextDocumentService().codeActionsToResolve);
         assertEquals("world", document().getText());
+    }
+
+    public void testACheckInAnotherEditorWhileTheIntentionLoadsItsCodeActionDoesNotFailTheCheck() throws Exception {
+        var intention = greetingIntention();
+        var shared = (LSPLazyCodeActionIntentionAction) IntentionActionDelegate.unwrap(intention);
+        var support = LSPFileSupport.getSupport(myFixture.getFile()).getIntentionCodeActionSupport();
+        var features = awaitLanguageServers(myFixture.getFile()).get(0).getClientFeatures();
+        var original = features.getCodeActionFeature();
+        // The intention pass checks the intention in another editor, on another thread, which clears the code action
+        // that the intention holds, while this check asks for the text of the code action that it loaded
+        features.setCodeActionFeature(new LSPCodeActionFeature() {
+            @Override
+            public @Nullable String getText(@NotNull CodeAction codeAction) {
+                shared.setLazyCodeActions(support);
+                return super.getText(codeAction);
+            }
+        });
+        try {
+            reloadCodeActions();
+            assertTrue(isAvailable(intention, myFixture.getEditor(), myFixture.getFile()));
+            assertEquals(GREETING, IntentionActionDelegate.unwrap(intention).getText());
+        } finally {
+            features.setCodeActionFeature(original);
+        }
     }
 
     /** Returns the intention of the code action which inserts a greeting in test.greeting, once it is resolved. */

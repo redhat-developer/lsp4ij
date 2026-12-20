@@ -13,6 +13,7 @@
  *******************************************************************************/
 package com.redhat.devtools.lsp4ij.launching.ui;
 
+import com.google.gson.JsonParser;
 import com.intellij.execution.configuration.EnvironmentVariablesComponent;
 import com.intellij.execution.configuration.EnvironmentVariablesData;
 import com.intellij.ide.trustedProjects.TrustedProjects;
@@ -129,6 +130,55 @@ public class NewLanguageServerDialogStoreInTest extends ProjectLanguageServersTe
         assertNotNull(folder);
         assertEquals("the folder has the mappings of the dialog", mappings("*.mapped"),
                 new LanguageServerFolderReader().read(folder).mappings());
+    }
+
+    public void testOkWithThisProjectWritesTheValuesOfTheTemplateWithTheirMacros() throws Exception {
+        // As the installer of jdt-ls and the initialization options of Vue, which name what they install into the home
+        String installer = """
+                {
+                  "id": "macros-server",
+                  "properties": {
+                    "serverDist": "$USER_HOME$/.lsp4ij/lsp/macros-server"
+                  }
+                }""";
+        String initializationOptions = """
+                {
+                  "typescript": {
+                    "tsdk": "$USER_HOME$/.lsp4ij/lsp/macros-server/node_modules/typescript/lib"
+                  }
+                }""";
+        var template = new LanguageServerTemplate();
+        template.setId("macros-server");
+        template.setName("Macros server");
+        template.setProgramArgs(Map.of(ServerTemplate.DEFAULT_KEY,
+                "\"$USER_HOME$/.lsp4ij/lsp/macros-server/bin/server\" --stdio"));
+        template.setTransport(UserDefinedTransport.STDIO);
+        template.setInstallerConfiguration(installer);
+        template.setInitializationOptions(initializationOptions);
+        template.addFileTypeMapping(ServerMappingSettings.createFileNamePatternsMappingSettings(List.of("*.macros"),
+                null));
+        var dialog = new NewLanguageServerDialog(getProject());
+        dialog.loadFromTemplate(template);
+        dialog.getStoreChoice().getProjectButton().doClick();
+
+        dialog.doOKAction();
+
+        assertEquals(DialogWrapper.OK_EXIT_CODE, dialog.getExitCode());
+        var created = dialog.getCreatedDefinition();
+        assertInstanceOf(created, ProjectUserDefinedLanguageServerDefinition.class);
+        var projectServer = (ProjectUserDefinedLanguageServerDefinition) created;
+        projectServers.add(projectServer);
+        ProjectServerTestSupport.assertRevisionOnDisk(projectServer.getRevision(), projectServer.getFolder(),
+                FolderRevision.Format.LANGUAGE_SERVER);
+        Path folder = projectServer.getFolder();
+        for (var file : Map.of(ServerTemplate.INSTALLER_FILE_NAME, installer,
+                LanguageServerTemplate.INITIALIZATION_OPTIONS_FILE_NAME, initializationOptions).entrySet()) {
+            var written = JsonParser.parseString(Files.readString(folder.resolve(file.getKey())));
+            assertEquals(file.getKey() + " has the values of the template, with their macros",
+                    JsonParser.parseString(file.getValue()), written);
+            assertEquals("as base/" + file.getKey() + " has them",
+                    JsonParser.parseString(Files.readString(folder.resolve("base").resolve(file.getKey()))), written);
+        }
     }
 
     public void testOkWhoseLanguageServerAListenerCancelledClosesTheDialogWithIt() {

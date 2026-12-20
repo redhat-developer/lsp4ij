@@ -567,7 +567,8 @@ public class LanguageServerManager {
     /**
      * Returns the initialized language server items of the given language server id: all instances of a definition
      * with several, in the order in which they were created, and the one language server of a definition without
-     * instances. Instances that stopped are started again, so this starts the process of each of them.
+     * instances. Instances that stopped are started again, so this starts the process of each of them. A language
+     * server that goes meanwhile, as its definition is removed or changed, is left out.
      *
      * @param languageServerId the language server id.
      * @return the initialized language server items of the given language server id.
@@ -584,6 +585,9 @@ public class LanguageServerManager {
                     // In the order of the instances, instead of the order in which they were initialized
                     var order = new ArrayList<>(accessor.getStartedServers());
                     var sorted = new ArrayList<>(servers);
+                    // An instance that left the started servers since, as its definition was removed or changed, is
+                    // gone: it is left out, rather than sorted first
+                    sorted.removeIf(server -> !order.contains(server.getServerWrapper()));
                     sorted.sort(Comparator.comparingInt(server -> order.indexOf(server.getServerWrapper())));
                     return sorted;
                 });

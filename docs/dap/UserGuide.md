@@ -621,6 +621,18 @@ project once the change is committed.
 When the project isn't trusted, the page says how many debug adapters of the project wait for its trust, with a link
 which trusts it.
 
+Once the project is trusted, LSP4IJ asks nothing more: the debug adapters which a pull brings, or the new command of
+one, run as the folder has them, as a trusted project runs the build scripts which a pull brings with Gradle or Maven.
+Review the changes of `.lsp4ij` in a pull as you review those of the build.
+
+What the project shares is what the folders of `.lsp4ij/dap` have: the name, the URL of its page, the command, the
+transport, how LSP4IJ waits for the debug adapter to be ready, the mappings, the debug configurations, one file each,
+the attach settings, the installer, the template which the debug adapter was created from, and its base, in the `base/`
+folder of its folder, against which a [template update](#template-updates) merges. A command which an installer set and
+which the folder can't take, and the environment variables, stay on each machine. A pull which adds, changes or removes
+a folder of `.lsp4ij/dap` loads once the IDE sees the change, and the run configurations which use a debug adapter
+follow its debug configurations.
+
 ### Compare with template
 
 A user-defined debug adapter created from a [template](#templates) copies the values of the template once: a later
@@ -660,6 +672,19 @@ debug adapter created by LSP4IJ 0.31.0 or earlier is told only of a change in a 
 created by an LSP4IJ before 0.31.0 doesn't know what its template was: it gets `Show changes` without `Apply`, and the
 merge window shows its own value in the middle, and on the right its value with the keys of the template which it
 lacks.
+
+A debug adapter of the project is told of in its project, after each load of `.lsp4ij`: as the project opens, and once a
+pull changed the folder, rather than once per start of the IDE. Its notification says where the project shares it, as
+the update changes the files there, which everybody who uses the project gets once you commit them: `Apply` and
+`Show changes` write the debug configurations, the mappings, the installer and the new base in one change of the
+folder, and `Ignore this version` writes the version into the `ignoredTemplateVersion` of its `template.json`, which
+the whole team ignores once you commit it. Your teammates aren't told of an update which you committed once their pull
+loaded, nor are those who run an earlier LSP4IJ, whose template is older than the base, and a version of a later
+template which a teammate ignored stays ignored. If a file of the folder has unsaved changes, or the folder changed
+since `Apply` or `Show changes` began, as by a pull, nothing is written, a notification says why, and the notification
+of the update stays. See [Template updates of the language servers of the
+project](../UserDefinedLanguageServer.md#template-updates-of-the-language-servers-of-the-project) for the rest, which is
+the same for debug adapters.
 
 ### Server tab
 

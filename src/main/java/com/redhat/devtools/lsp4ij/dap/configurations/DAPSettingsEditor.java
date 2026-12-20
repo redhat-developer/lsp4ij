@@ -26,7 +26,11 @@ import javax.swing.*;
  * @deprecated since 0.31.1, a {@link DAPRunConfiguration} has the platform's fragmented editor, as the Application and
  * Gradle run configurations have, which {@link DAPRunConfiguration#getConfigurationEditor()} gives (#2557). A plugin
  * whose {@link DebugAdapterDescriptorFactory#getConfigurationEditor} returns this editor keeps it, and gets the
- * fragmented editor once it no longer overrides that method.
+ * fragmented editor once it no longer overrides that method. This holds for a {@link DAPRunConfiguration} only. A run
+ * configuration of a plugin's own class, which extends {@link DAPRunConfigurationBase} and not
+ * {@link DAPRunConfiguration}, can use neither this editor nor the fragmented one, which both edit a
+ * {@link DAPRunConfiguration}: it gives an editor of its own, from its {@code getConfigurationEditor()} or from the
+ * {@link DebugAdapterDescriptorFactory#getConfigurationEditor} of its factory.
  */
 @Deprecated(since = "0.31.1")
 public class DAPSettingsEditor extends SettingsEditor<DAPRunConfiguration> {

@@ -55,6 +55,7 @@ import com.intellij.openapi.util.io.FileUtil;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VfsUtil;
 import com.intellij.openapi.vfs.VirtualFile;
+import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess;
 import com.intellij.testFramework.IndexingTestUtil;
 import com.intellij.testFramework.OpenProjectTaskBuilder;
 import com.intellij.testFramework.PlatformTestUtil;
@@ -75,14 +76,22 @@ import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSett
 import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSettings.FilterItemSettings;
 import com.redhat.devtools.lsp4ij.fixtures.LSPCodeInsightFixtureTestCase;
 import com.redhat.devtools.lsp4ij.internal.MinLsp4ijVersion;
+import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate;
+import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateBase;
+import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateManager;
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServer;
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.project.ProjectServersLoader.LoadState;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinitionListener;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
+import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
 import com.redhat.devtools.lsp4ij.settings.LanguageServerSettings;
 import com.redhat.devtools.lsp4ij.settings.ProjectLanguageServerSettings;
+import com.redhat.devtools.lsp4ij.settings.ui.ServerMappingsPanel;
+import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
+import com.redhat.devtools.lsp4ij.templates.TemplateUpdate;
+import com.redhat.devtools.lsp4ij.templates.TemplateUpdates;
 import kotlin.Unit;
 import kotlin.coroutines.Continuation;
 import kotlin.coroutines.CoroutineContext;
@@ -229,6 +238,47 @@ public class ProjectServersLoaderTest extends LSPCodeInsightFixtureTestCase {
         assertNull(ProjectServersLoader.getFolder(project));
         assertEquals("without a load, as its activities don't run", LoadState.NONE,
                 ProjectServersLoader.getInstance(project).whenLoaded().getNow(null));
+    }
+
+    public void testAProjectWhichOpensTellsOfTheLanguageServerOfItsFolderWhoseTemplateChanged() throws IOException {
+        // The bundled templates are read from the jar of LSP4IJ in the test sandbox, outside the roots that a test may
+        // read
+        String bundled = PathManager.getResourceRoot(LanguageServerTemplateManager.class, "/templates/lsp");
+        assertNotNull(bundled);
+        VfsRootAccess.allowRootAccess(getTestRootDisposable(), bundled);
+        var template = loaderTemplate("0.31.2", "{\n  \"lint\": true,\n  \"format\": true\n}");
+        var templates = LanguageServerTemplateManager.getInstance().getTemplates();
+        templates.add(template);
+        Disposer.register(getTestRootDisposable(), () -> templates.remove(template));
+        var oldTemplate = loaderTemplate("0.31.1", "{\n  \"lint\": true\n}");
+        Path dir = newProjectDir();
+        String serverId = UUID.randomUUID().toString();
+        // As a teammate created it from the template of an earlier LSP4IJ, which the clone of the project brings
+        var model = new ProjectLanguageServerModel(serverId, "Shared server", oldTemplate.getId(), null, "server", null,
+                UserDefinedTransport.STDIO, List.of(), List.of(), ServerMappingsPanel.getMappingsOf(oldTemplate),
+                List.of(), true, oldTemplate.getConfiguration(), null, null, null, null, null, null,
+                LanguageServerTemplateBase.of(oldTemplate), null);
+        var content = LanguageServerFolderWriter.forProject(myFixture.getProject())
+                .write(model, new LanguageServerFolderContent(Map.of()));
+        Path folder = dir.resolve(".lsp4ij").resolve("lsp").resolve("server");
+        for (var file : content.files().entrySet()) {
+            write(folder.resolve(file.getKey()), file.getValue());
+        }
+
+        Project project = openAndListen(dir);
+
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        var told = PlatformTestUtil.waitForFuture(ProjectLanguageServers.getInstance(project).getTemplateCheck(),
+                TimeUnit.SECONDS.toMillis(IN_MEMORY_TIMEOUT_SECONDS));
+        assertEquals(1, told.size());
+        var notification = told.get(0);
+        assertEquals(LanguageServerBundle.message("template.update.notification.title.languageServer"),
+                notification.getTitle());
+        assertTrue(notification.getContent(), notification.getContent().contains(".lsp4ij/lsp/server"));
+        assertTrue("in the project which opened", notifications.contains(notification));
+        assertEquals(List.of(serverId), TemplateUpdates.findOutdatedLanguageServers(project).stream()
+                .map(TemplateUpdate::getServerId)
+                .toList());
     }
 
     public void testTheLanguageServerOfTheProjectStartsForItsOpenFile() throws IOException {
@@ -3605,6 +3655,21 @@ public class ProjectServersLoaderTest extends LSPCodeInsightFixtureTestCase {
         Map<String, String> files = new HashMap<>(revision.files());
         files.remove("template.json");
         return files;
+    }
+
+    /**
+     * Returns a template of the test of the given release and configuration, whose language server serves
+     * {@link #PATTERN}.
+     */
+    private static @NotNull LanguageServerTemplate loaderTemplate(@NotNull String lastChanged,
+                                                                  @NotNull String configuration) {
+        var template = new LanguageServerTemplate();
+        template.setId("project-servers-loader-test-template");
+        template.setName("Loader template");
+        template.setLastChanged(lastChanged);
+        template.setConfiguration(configuration);
+        template.addFileTypeMapping(ServerMappingSettings.createFileNamePatternsMappingSettings(List.of(PATTERN), null));
+        return template;
     }
 
     private static void write(@NotNull Path file, @NotNull String text) throws IOException {

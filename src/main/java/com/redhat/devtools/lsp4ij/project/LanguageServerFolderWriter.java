@@ -280,6 +280,28 @@ public final class LanguageServerFolderWriter {
     }
 
     /**
+     * Returns the given files of the folder of the given language server with the version of its template which the
+     * team ignores in {@code template.json}, and no other change ({@link #putIgnoredTemplateVersion}): the other files
+     * stay as they are, also those which {@link #write} would change, as the files of a base without
+     * {@code base/template.json}, which the reader reads as no base, and which {@link #write} deletes. Ignore this
+     * version of the update of the language server from its template (#2589) writes it so.
+     *
+     * @param model    the language server, with the version which the team ignores.
+     * @param existing the files of the folder now.
+     * @return the files of the folder, which {@link LanguageServerFolderContent#writeTo} writes.
+     * @throws IOException              if {@code template.json} isn't a JSON object, which merging would lose.
+     * @throws IllegalArgumentException if the id of the language server isn't a UUID.
+     */
+    public @NotNull LanguageServerFolderContent writeIgnoredTemplateVersion(
+            @NotNull ProjectLanguageServerModel model,
+            @NotNull LanguageServerFolderContent existing) throws IOException {
+        requireServerId(model.id());
+        Map<String, String> files = new LinkedHashMap<>(existing.files());
+        putIgnoredTemplateVersion(files, existing, model.ignoredTemplateVersion());
+        return new LanguageServerFolderContent(files);
+    }
+
+    /**
      * Puts the text of {@code template.json} of the given files with the given id and template id, which only the
      * values of its members {@code id} and {@code templateId} change, in the text as it is: its comments, which a
      * folder may have, its formatting and its other members stay as they are, so that a diff shows the id only. A
@@ -302,7 +324,7 @@ public final class LanguageServerFolderWriter {
             values.put(TEMPLATE_ID_JSON_PROPERTY, templateId);
         }
         String edited = current != null ? JsonTopLevelMembers.withStrings(current, values) : null;
-        if (edited != null && readsBackWith(edited, current, id, templateId)) {
+        if (edited != null && readsBackWith(edited, current, values)) {
             files.put(TEMPLATE_FILE_NAME, edited);
             return;
         }
@@ -313,14 +335,44 @@ public final class LanguageServerFolderWriter {
     }
 
     /**
+     * Puts the text of {@code template.json} of the given files with the given version of the template which the team
+     * ignores, which only the value of its member {@code ignoredTemplateVersion} changes, in the text as it is, as
+     * {@link #putIdentity} changes the id: a member which the file hasn't is added after its opening brace. A text
+     * which can't be changed so, or which wouldn't read back with the version and its other values as they are, is
+     * written whole with the same change, which drops its comments, and so is one whose member a version of null
+     * removes.
+     *
+     * @throws IOException if {@code template.json} isn't a JSON object, which merging would lose.
+     */
+    void putIgnoredTemplateVersion(@NotNull Map<String, String> files,
+                                   @NotNull LanguageServerFolderContent existing,
+                                   @Nullable String version) throws IOException {
+        String current = existing.get(TEMPLATE_FILE_NAME);
+        if (current != null && version != null) {
+            Map<String, String> values = Map.of(IGNORED_TEMPLATE_VERSION_JSON_PROPERTY, version);
+            String edited = JsonTopLevelMembers.withStrings(current, values);
+            if (edited != null && readsBackWith(edited, current, values)) {
+                files.put(TEMPLATE_FILE_NAME, edited);
+                return;
+            }
+        }
+        // The ignored version only, as the edit of the text would change other values
+        JsonObject template = Objects.requireNonNullElseGet(jsonObject(existing, TEMPLATE_FILE_NAME), JsonObject::new);
+        if (version != null) {
+            template.addProperty(IGNORED_TEMPLATE_VERSION_JSON_PROPERTY, version);
+        } else {
+            template.remove(IGNORED_TEMPLATE_VERSION_JSON_PROPERTY);
+        }
+        putJson(files, existing, TEMPLATE_FILE_NAME, template);
+    }
+
+    /**
      * Returns true if the given text of {@code template.json}, which an edit of the given one gave, reads back with the
-     * given id and template id, a template id of null with the one of the given text, and with the other values of the
-     * given one.
+     * given string values of its members, and with the other values of the given one.
      */
     private static boolean readsBackWith(@NotNull String edited,
                                          @NotNull String current,
-                                         @NotNull String id,
-                                         @Nullable String templateId) {
+                                         @NotNull Map<String, String> values) {
         JsonElement editedJson = JsonFileTexts.parse(edited);
         JsonElement currentJson = JsonFileTexts.parse(current);
         if (editedJson == null || !editedJson.isJsonObject() || currentJson == null || !currentJson.isJsonObject()) {
@@ -328,15 +380,12 @@ public final class LanguageServerFolderWriter {
         }
         JsonObject editedTemplate = editedJson.getAsJsonObject().deepCopy();
         JsonObject currentTemplate = currentJson.getAsJsonObject().deepCopy();
-        if (!id.equals(JSONUtils.getString(editedTemplate, ID_JSON_PROPERTY))
-                || templateId != null && !templateId.equals(JSONUtils.getString(editedTemplate, TEMPLATE_ID_JSON_PROPERTY))) {
-            return false;
-        }
-        for (var template : List.of(editedTemplate, currentTemplate)) {
-            template.remove(ID_JSON_PROPERTY);
-            if (templateId != null) {
-                template.remove(TEMPLATE_ID_JSON_PROPERTY);
+        for (var value : values.entrySet()) {
+            if (!value.getValue().equals(JSONUtils.getString(editedTemplate, value.getKey()))) {
+                return false;
             }
+            editedTemplate.remove(value.getKey());
+            currentTemplate.remove(value.getKey());
         }
         return JsonFileTexts.sameJson(editedTemplate, currentTemplate);
     }

@@ -9,6 +9,26 @@
 
     <change-notes><![CDATA[
 
+    <h3>0.31.1</h3>
+    <ul>
+      <li><strong>Language servers and debug adapters of a project</strong>: a project can share user-defined language servers and debug adapters with everybody who uses it, each in a folder of <code>.lsp4ij/lsp</code> or <code>.lsp4ij/dap</code> which is committed with the project (<a href="https://github.com/redhat-developer/lsp4ij/blob/main/docs/UserDefinedLanguageServer.md#language-servers-of-the-project">language servers</a>, <a href="https://github.com/redhat-developer/lsp4ij/blob/main/docs/dap/UserGuide.md#debug-adapters-of-the-project">debug adapters</a>). Store in: This project, in the New Language Server and New Debug Adapter Server dialogs, creates one. The settings of a project which shares servers list them and those of the IDE in two groups, This project and This IDE, and in its project a server of the project replaces the IDE's server with the same id. Copy to Project, Move to Project and Move to IDE, in the context menu of the list, keep the id, so that settings and run configurations still find the server, and Remove deletes the folder of a server of the project</li>
+      <li>A trusted project loads the servers of its <code>.lsp4ij</code> when it opens. An untrusted project runs none of them: a notification, and the settings, say how many wait, with Trust Project…, which loads them. A pull, or an edit saved in the IDE, which adds, changes or removes a folder loads once the IDE sees it: a changed server is updated in place, keeping its run configurations and the values of this machine, and restarts only if what it starts with changed, while a change of its configuration alone is sent with <code>workspace/didChangeConfiguration</code>. Once the project is trusted, LSP4IJ asks nothing more after a pull, as for the build scripts which a pull brings, so review the changes of <code>.lsp4ij</code> as those of the build. A folder which can't be read, as one with merge conflict markers, is told, with its file, and doesn't keep the others from loading, and a copy of a folder with the same id is told, with Write New Id</li>
+      <li>The command and the working directory of a server of the project, and the installer, configuration, initialization options, experimental capabilities and debug configurations which Copy to Project and Move to Project write, have the paths of the user's home and of the project as <code>$USER_HOME$</code> and <code>$PROJECT_DIR$</code>, which each machine reads as its own. In a JSON file, only the values are written so, not the names, as LSP4IJ expands the macros of the values only: a path which is a name, as a key of the <code>sourceMap</code> of CodeLLDB, stays as it is, so review a copied folder before you commit it. The values of inputs, the environment variables, and a command which an installer set but the folder can't take, stay on each machine</li>
+      <li><strong>Template updates</strong>: a language server or a debug adapter created from a template is told when a later LSP4IJ release improves its template, once per start of the IDE, with Show changes, which merges each changed value in IntelliJ's three-way merge window, Apply, which takes the changes of the template, keeps the user's own, and opens the merge window only for a value which both changed, and Ignore this version (<a href="https://github.com/redhat-developer/lsp4ij/blob/main/docs/UserGuide.md#template-updates">language servers</a>, <a href="https://github.com/redhat-developer/lsp4ij/blob/main/docs/dap/UserGuide.md#template-updates">debug adapters</a>). The command, the working directory and the environment variables, which have the user's own paths, aren't updated, and a server created before 0.31.0, which doesn't know the values it took from its template, gets Show changes without Apply. A server of a project is told in its project, after each load of <code>.lsp4ij</code>, and its update and Ignore this version change its folder, which the team gets once it is committed. In 0.31.1, the update of the C# Language Server (Roslyn) template is the only one told</li>
+      <li><strong>Debugging (DAP)</strong>: the DAP run configuration uses IntelliJ's <a href="https://github.com/redhat-developer/lsp4ij/blob/main/docs/dap/UserGuide.md#dap-configuration-type">fragmented editor</a>, as Application and Gradle do: a short form with the debug adapter, the debug mode and the debug configuration, and Working directory, File, DAP parameters and Trace under Modify options, which show once added, or when the run configuration has a value for them. Before launch, Allow multiple instances and the tool window options are the platform's own, in place of the check boxes of earlier versions, and a run configuration is stored as before. A run configuration with its own DAP parameters compares them with those of its debug configuration in the diff viewer, with <a href="https://github.com/redhat-developer/lsp4ij/blob/main/docs/dap/UserGuide.md#dap-parameters">Compare with debug configuration</a>, where what the user takes over changes the editor, which Apply saves</li>
+      <li>The <a href="https://github.com/redhat-developer/lsp4ij/blob/main/docs/dap/UserGuide.md#server-tab">Server tab</a> of a user-defined debug adapter has Transport fields, as a language server's has: Stdio, or Socket with an Auto or a Fixed port. A debug adapter stored before gets the transport which its command and ready pattern gave it, so that it runs as before, and an installer which sets a command with <code>${port}</code> switches Stdio to Socket with an Auto port. A run whose installer checks its start talks with the transport of the command which it checked</li>
+      <li>A temporary DAP run configuration which LSP4IJ 0.30 stored, as a plugin creates one with its own command for each run, is no longer converted into a debug adapter of the settings when the project opens, and Debug '&lt;file&gt;' no longer chooses a debug adapter which the conversion of 0.31.0 made from a run configuration without one, as in 0.30</li>
+      <li><strong>Notebooks</strong>: in an IDE which opens Jupyter notebooks with its notebook support, as PyCharm, or IntelliJ IDEA with the Jupyter plugin, the banner of a notebook suggests the <a href="https://github.com/redhat-developer/lsp4ij/blob/main/docs/user-defined-ls/basedpyright.md#python-files">basedpyright template</a>, and says that language servers check it in addition to the IDE's own checks. The language server created from the banner maps only the notebooks, <code>*.ipynb</code>, as the IDE checks Python files itself</li>
+      <li><strong>Installers</strong>: an installer which doesn't declare <code>serverDist</code> installs its server into <code>~/.lsp4ij/lsp/&lt;id&gt;</code> or <code>~/.lsp4ij/dap/&lt;id&gt;</code>, the folder of its <code>id</code>, which the <a href="https://github.com/redhat-developer/lsp4ij/blob/main/docs/Installer.md#properties">default <code>${serverDist}</code></a> gives, so that a copied installer installs into a folder of its own. The bundled installers use it, install into the same folders as before, and need LSP4IJ 0.31.1: after a downgrade, an earlier LSP4IJ refuses the installer of a server created from them, and LSP4IJ 0.30.2 or earlier can't install it. The servers which exist keep the installer they were created with. <a href="https://github.com/redhat-developer/lsp4ij/blob/main/docs/Installer.md#task-replacetemplatecommand"><code>replaceTemplateCommand</code></a> gives a language server or debug adapter of the IDE the command which the installer found also after the IDE restarted, rather than keeping the template's command, for the Camel, CodeLLDB, emmylua-dap, netcoredbg, perl-dap and vscode-js-debug templates, whose <code>templateCommand</code> uses <code>$USER_HOME$</code></li>
+      <li>On Windows, the installer of the <a href="https://github.com/redhat-developer/lsp4ij/blob/main/docs/user-defined-ls/roslyn-language-server.md">C# Language Server (Roslyn)</a> template gives the server the command of <code>roslyn-language-server.cmd</code>, the launcher which <code>dotnet tool install</code> creates, rather than of an <code>.exe</code> which doesn't exist, so that the server starts. A server created by 0.31.0 gets it with Apply of the update of its template, then Install if Needed</li>
+      <li>Added the <a href="https://github.com/redhat-developer/lsp4ij/blob/main/docs/user-defined-ls/rust-intelligence.md">Rust Intelligence</a> language server template, for Rust files, whose installer downloads <code>ridx</code> and <code>ridx-driver</code> at the first start when they are missing</li>
+      <li>The links of LSP4IJ's notifications, as those of a language server's <code>window/showMessage</code>, of an installer and of the runtime checks, are buttons under the notification, rather than links in its text, as IntelliJ deprecates the listener which opened them. Only <code>http</code>, <code>https</code>, <code>mailto</code> and local <code>file:</code> links become buttons, at most 5 for a notification, and clicking one doesn't answer the prompt of an installer</li>
+      <li>A change of the initialization options of a language server alone restarts it, as a change of its experimental capabilities does, rather than leaving it running with the options from before. The Log tab of a language server in the Language Servers window shows what it wrote to stderr, and its <code>window/logMessage</code> and <code>$/logTrace</code>, also from before the window had the node of its process, as when the window opens after the server started. In a language with its own PSI which declares <code>LSPTargetElementEvaluator</code>, Ctrl/Cmd+hover no longer underlines every word, and Go to Declaration says that there is no declaration where the language server has no definition, rather than going to the word itself. The check of the quick fixes and intentions of a language server in two editors at once no longer reports a <code>NullPointerException</code></li>
+      <li>A file whose last editor closes while the IDE asks for its language servers, as for its folding, or while the connection of its tab waits for a language server to start, stays disconnected, rather than its language servers getting <code>didOpen</code> again after <code>didClose</code>, and keeping a file which no editor shows. The close of a file in one project no longer keeps another project which shows the same file from connecting it. A user-defined language server which stops while its workspace folder strategy is created, as after a change of its workspace folder configuration, takes the new configuration, rather than keeping the one from before until its next stop</li>
+      <li>For plugin developers: <code>LSPClientFeatures#handleTelemetryEvent</code> receives the <code>telemetry/event</code> notifications of its language server, one at a time and in their order, with their payload as the JSON which the server sent (see <a href="https://github.com/redhat-developer/lsp4ij/blob/main/docs/DeveloperGuide.md#telemetry-events">Telemetry events</a>); <code>DebugAdapterDescriptor#isGlobalEvaluationEnabled</code> lets a debug adapter which takes the Debug console's lines as the program's input turn Evaluate Expression off while the program runs (see <a href="https://github.com/redhat-developer/lsp4ij/blob/main/docs/dap/DeveloperGuide.md#expressions">Expressions</a>); <code>LanguageServersRegistry.getServerDefinition(Project, String)</code> and <code>getServerDefinitions(Project)</code> give the language servers of a project with those of the IDE and of the plugins which it doesn't replace, while <code>getServerDefinition(String)</code> and <code>getServerDefinitions()</code> still give only those of the IDE and of the plugins; <code>LanguageServerManager#getLanguageServers(String)</code> leaves out the instances which go while it waits, as their definition is removed or changed, rather than putting them first, and <code>LSPWorkspaceFolderFeature#getStrategy</code> gives every thread the same strategy; <code>DAPSettingsEditor</code> is deprecated, as a <code>DAPRunConfiguration</code> gets the fragmented editor unless its factory overrides <code>DebugAdapterDescriptorFactory#getConfigurationEditor(Project)</code>, which isn't deprecated, and a run configuration of a plugin's own class which extends <code>DAPRunConfigurationBase</code> needs an editor of its own (see <a href="https://github.com/redhat-developer/lsp4ij/blob/main/docs/dap/DeveloperGuide.md#the-editor-of-a-run-configuration">The editor of a run configuration</a>); <code>DebugAdapterServerView.apply()</code> throws <code>ConfigurationException</code>, as <code>LanguageServerView.apply()</code> does; and the DAP developer guide shows how a plugin creates <a href="https://github.com/redhat-developer/lsp4ij/blob/main/docs/dap/DeveloperGuide.md#a-configuration-with-a-command-for-each-run">run configurations with a command for each run</a></li>
+    </ul>
+	See the full list of changes in the <a href="https://github.com/redhat-developer/lsp4ij/milestone/37?closed=1">changelog</a>.
+
     <h3>0.31.0</h3>
     <ul>
       <li><strong>LSP4IJ 0.31.0 requires IntelliJ 2025.3 or later, and Java 21.</strong> It supports the IntelliJ releases of the last year. IntelliJ 2024.2 to 2025.2 keep LSP4IJ 0.30.3</li>
@@ -310,95 +330,7 @@
     </ul>
     Learn more in the <a href="https://github.com/redhat-developer/lsp4ij/milestone/11?closed=1">changelog</a>.
 
-    <h3>0.9.0</h3>
-    <ul>
-      <li>Support for <a href="https://github.com/redhat-developer/lsp4ij/blob/main/docs/LSPSupport.md#selection-range">Selection Range</a></li>
-      <li>Use standard menu Implementation(s) (Ctrl+Alt+B) to execute <a href="https://github.com/redhat-developer/lsp4ij/blob/main/docs/LSPSupport.md#implementation">Implementation</a></li>
-      <li>Use standard menu Type Declaration (Ctrl+Shift+B) to execute <a href="https://github.com/redhat-developer/lsp4ij/blob/main/docs/LSPSupport.md#type-definition">Type definition</a></li>
-      <li>LSP code folding improvements for braced blocks and code block provider implementation based on that same information</li>
-      <li>Show workspace symbols with Class, Struct, Type kind in the standard Class tab (Ctrl+N)</li>
-      <li>Provide completion, validation, etc for configuring user-defined language servers based on JSON Schema</li>
-      <li>Fixing bugs</li>
-    </ul>
-    Learn more in the <a href="https://github.com/redhat-developer/lsp4ij/milestone/10?closed=1">changelog</a>.
-
-    <h3>0.8.1</h3>
-    <ul>
-      <li>Remove using internal API ProjectIndexingActivityHistoryListener</li>
-      <li>JSON support for configuring user-defined language servers</li>
-      <li>Fixing bugs</li>
-    </ul>
-    Learn more in the <a href="https://github.com/redhat-developer/lsp4ij/milestone/9?closed=1">changelog</a>.
-
-    <h3>0.8.0</h3>
-    <ul>
-      <li>Support for <a href="https://github.com/redhat-developer/lsp4ij/blob/main/docs/LSPSupport.md#call-hierarchy">Call Hierarchy</a></li>
-      <li>Support for <a href="https://github.com/redhat-developer/lsp4ij/blob/main/docs/LSPSupport.md#type-hierarchy">Type Hierarchy</a></li>
-      <li>Starting the language servers after all projects are indexed to ensure very good performance of the IntelliJ startup</li>
-      <li>Fixing bugs</li>
-    </ul>
-    Learn more in the <a href="https://github.com/redhat-developer/lsp4ij/milestone/8?closed=1">changelog</a>.
-
-    <h3>0.7.0</h3>
-    <ul>
-      <li>Support for documentSelector in <a href="https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#client_registerCapability">registerCapability</a></li>
-      <li>Provide the <a href="https://github.com/redhat-developer/lsp4ij/blob/main/docs/LSPApi.md">LSP client features API</a></li>
-    </ul>
-    Learn more in the <a href="https://github.com/redhat-developer/lsp4ij/milestone/7?closed=1">changelog</a>.
-
-    <h3>0.6.0</h3>
-    <ul>
-      <li>Support for textDocument/documentSymbol</li>
-      <li>Provide a new way to connect to a language server with <a href="https://github.com/redhat-developer/lsp4ij/blob/main/docs/DeveloperGuide.md#osprocessstreamconnectionprovider">OSProcessStreamConnectionProvider</a></li>
-      <li>Fixing bugs</li>
-    </ul>
-    Learn more in the <a href="https://github.com/redhat-developer/lsp4ij/milestone/6?closed=1">changelog</a>.
-
-    <h3>0.5.0</h3>
-    <ul>
-      <li>Fixing bugs</li>
-    </ul>
-    Learn more in the <a href="https://github.com/redhat-developer/lsp4ij/milestone/5?closed=1">changelog</a>.
-
-    <h3>0.4.0</h3>
-    <ul>
-      <li>Support for workspace/symbol</li>
-      <li>Fixing bugs</li>
-    </ul>
-    Learn more in the <a href="https://github.com/redhat-developer/lsp4ij/milestone/4?closed=1">changelog</a>.
-
-    <h3>0.3.0</h3>
-    <ul>
-      <li>Support for textDocument/semanticTokens</li>
-      <li>Support file link in hover</li>
-      <li>Improve performance</li>
-      <li>Fixing bugs</li>
-    </ul>
-    Learn more in the <a href="https://github.com/redhat-developer/lsp4ij/milestone/3?closed=1">changelog</a>.
-
-    <h3>0.0.2</h3>
-    <ul>
-      <li>Provide an API to enable/disable & start/stop language server</li>
-      <li>Support for syntax coloration for Markdown code block and indented blockquote on hover, completion documentation.</li>
-      <li>Support 'deprecated'/'unnecessary' diagnostic tags</li>
-      <li>Support for LSP 'workspace/configuration'</li>
-      <li>Support for triggered chars in LSP completion support</li>
-      <li>Support for labelDetails in completion</li>
-      <li>Display platform file icons on completion</li>
-      <li>Provides menu for LSP implementation/references/declaration/type definition</li>
-      <li>Export user defined language server</li>
-      <li>Support Macros in the start LS command</li>
-      <li>Improve performance</li>
-      <li>Fixing bugs</li>
-    </ul>
-    Learn more in the <a href="https://github.com/redhat-developer/lsp4ij/milestone/2?closed=1">changelog</a>.
-
-    <h3>0.0.1</h3>
-    <ul>
-      <li>Initial release</li>
-    </ul>
-    Learn more in the <a href="https://github.com/redhat-developer/lsp4ij/milestone/1?closed=1">changelog</a>.
-
+    <p>The notes of earlier releases are in the <a href="https://github.com/redhat-developer/lsp4ij/releases">releases</a> of LSP4IJ.</p>
   ]]>
     </change-notes>
     <description>

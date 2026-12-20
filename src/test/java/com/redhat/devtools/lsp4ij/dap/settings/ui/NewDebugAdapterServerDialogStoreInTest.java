@@ -13,6 +13,7 @@
  *******************************************************************************/
 package com.redhat.devtools.lsp4ij.dap.settings.ui;
 
+import com.google.gson.JsonParser;
 import com.intellij.ide.trustedProjects.TrustedProjects;
 import com.intellij.openapi.application.PathManager;
 import com.intellij.openapi.progress.ProcessCanceledException;
@@ -33,6 +34,7 @@ import com.redhat.devtools.lsp4ij.project.ProjectDebugAdapters;
 import com.redhat.devtools.lsp4ij.project.ProjectDebugAdaptersTestCase;
 import com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport;
 import com.redhat.devtools.lsp4ij.project.ProjectUserDefinedDebugAdapterServerDefinition;
+import com.redhat.devtools.lsp4ij.templates.ServerTemplate;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -108,6 +110,32 @@ public class NewDebugAdapterServerDialogStoreInTest extends ProjectDebugAdapters
         assertEquals("the debug configurations have the names of their files as their ids, as when they are loaded",
                 model.launchConfigurations().stream().map(LaunchConfiguration::getId).toList(),
                 projectAdapter.getLaunchConfigurations().stream().map(LaunchConfiguration::getId).toList());
+    }
+
+    public void testOkWithThisProjectWritesTheInstallerOfTheTemplateWithItsMacros() throws Exception {
+        // The installer of CodeLLDB installs into the user's home
+        DAPTemplate template = DAPTemplateManager.getInstance().findTemplateById("codelldb");
+        assertNotNull(template);
+        assertTrue(template.getInstallerConfiguration(), template.getInstallerConfiguration().contains("$USER_HOME$"));
+        var dialog = new NewDebugAdapterServerDialog(getProject());
+        dialog.loadFromTemplate(template);
+        dialog.getStoreChoice().getProjectButton().doClick();
+
+        dialog.doOKAction();
+
+        assertEquals(DialogWrapper.OK_EXIT_CODE, dialog.getExitCode());
+        var created = dialog.getCreatedServer();
+        assertInstanceOf(created, ProjectUserDefinedDebugAdapterServerDefinition.class);
+        var projectAdapter = (ProjectUserDefinedDebugAdapterServerDefinition) created;
+        projectAdapters.add(projectAdapter);
+        ProjectServerTestSupport.assertRevisionOnDisk(projectAdapter.getRevision(), projectAdapter.getFolder(),
+                FolderRevision.Format.DEBUG_ADAPTER);
+        Path folder = projectAdapter.getFolder();
+        var installer = JsonParser.parseString(Files.readString(folder.resolve(ServerTemplate.INSTALLER_FILE_NAME)));
+        assertEquals("installer.json has the installer of the template, with its macros",
+                JsonParser.parseString(template.getInstallerConfiguration()), installer);
+        assertEquals("as base/installer.json has it", JsonParser.parseString(Files.readString(
+                folder.resolve("base").resolve(ServerTemplate.INSTALLER_FILE_NAME))), installer);
     }
 
     public void testOkWhoseDebugAdapterAListenerCancelledClosesTheDialogWithIt() {

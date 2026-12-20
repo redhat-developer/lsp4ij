@@ -17,9 +17,11 @@ import com.intellij.openapi.actionSystem.CommonDataKeys;
 import com.intellij.openapi.actionSystem.impl.SimpleDataContext;
 import com.intellij.openapi.application.PathManager;
 import com.intellij.openapi.util.Disposer;
+import com.intellij.openapi.util.io.FileUtil;
 import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
+import com.intellij.util.SystemProperties;
 import com.intellij.util.xmlb.SkipDefaultsSerializationFilter;
 import com.intellij.util.xmlb.XmlSerializer;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
@@ -230,6 +232,43 @@ public class DebugAdapterTemplateUpdateTest extends BasePlatformTestCase {
         assertTrue("a later change of the template is offered", update(adapter).isOutdated());
     }
 
+    public void testAnUpdateClearsTheIgnoredVersion() {
+        var oldTemplate = template("0.31.1", LAUNCH);
+        useTemplate(template("0.31.2", "{\n  \"name\": \"Launch file\",\n  \"request\": \"launch\",\n"
+                + "  \"console\": \"integratedTerminal\"\n}"));
+        var adapter = adapter(DAPTemplateBase.of(oldTemplate), LAUNCH);
+        fire(notification(adapter), "template.update.action.ignore");
+        assertEquals("0.31.2", adapter.getIgnoredTemplateVersion());
+
+        // As a notification shown before Ignore, which still offers Apply
+        fire(notification(adapter), "template.update.action.apply");
+
+        assertNull(adapter.getIgnoredTemplateVersion());
+        assertNull(settings(adapter).getIgnoredTemplateVersion());
+        assertNewBase(adapter, "0.31.2");
+    }
+
+    public void testApplyComparesAPathOfTheUsersHomeAsTheTemplateWritesIt() {
+        // The template and the base have $USER_HOME$, which the settings of the IDE expand as they load: the debug
+        // adapter didn't change the path, which the template changed, so nothing conflicts
+        String home = FileUtil.toSystemIndependentName(SystemProperties.getUserHome());
+        var oldTemplate = template("0.31.1", LAUNCH);
+        oldTemplate.setInstallerConfiguration("{\n  \"path\": \"$USER_HOME$/tools/old\"\n}");
+        var newTemplate = template("0.31.2", LAUNCH);
+        newTemplate.setInstallerConfiguration("{\n  \"path\": \"$USER_HOME$/tools/new\"\n}");
+        useTemplate(newTemplate);
+        var adapter = adapter(DAPTemplateBase.of(oldTemplate), LAUNCH,
+                "{\n  \"path\": \"" + home + "/tools/old\"\n}");
+
+        fire(notification(adapter), "template.update.action.apply");
+
+        assertEmpty("nothing conflicts, so no merge window", mergeWindows.getShown());
+        String path = JsonParser.parseString(adapter.getInstallerConfiguration()).getAsJsonObject().get("path")
+                .getAsString();
+        assertTrue("the template's change: " + path, path.endsWith("/tools/new"));
+        assertNewBase(adapter, "0.31.2");
+    }
+
     private static @NotNull DAPTemplate template(@Nullable String lastChanged, @NotNull String launch) {
         var template = new DAPTemplate();
         template.setId(TEMPLATE_ID);
@@ -258,13 +297,19 @@ public class DebugAdapterTemplateUpdateTest extends BasePlatformTestCase {
      */
     private @NotNull UserDefinedDebugAdapterServerDefinition adapter(@Nullable DAPTemplateBase base,
                                                                      @NotNull String launch) {
+        return adapter(base, launch, INSTALLER);
+    }
+
+    private @NotNull UserDefinedDebugAdapterServerDefinition adapter(@Nullable DAPTemplateBase base,
+                                                                     @NotNull String launch,
+                                                                     @NotNull String installer) {
         var adapter = new UserDefinedDebugAdapterServerDefinition(UUID.randomUUID().toString(), "Test adapter",
                 "adapter --port ${port}", List.of(), List.of(ServerMappingSettings
                 .createFileNamePatternsMappingSettings(List.of("*.tua"), "tua")));
         adapter.setTemplateId(TEMPLATE_ID);
         adapter.setLaunchConfigurations(new ArrayList<>(List.of(
                 new LaunchConfiguration("launch.json", "Launch file", launch, DebugMode.LAUNCH))));
-        adapter.setInstallerConfiguration(INSTALLER);
+        adapter.setInstallerConfiguration(installer);
         adapter.setTemplateBase(base);
         DebugAdapterManager.getInstance().addDebugAdapterServer(adapter);
         adapters.add(adapter);

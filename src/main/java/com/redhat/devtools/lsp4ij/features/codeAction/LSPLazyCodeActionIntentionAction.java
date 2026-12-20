@@ -281,10 +281,13 @@ public class LSPLazyCodeActionIntentionAction implements IntentionAction, Priori
             // The text of this load, which another one of the intention, on another thread, doesn't change
             String text = null;
             if (action.isRight()) {
-                codeAction = action.getRight();
-                text = codeActionFeature.getText(codeAction);
+                // Read from the load's own variable: another check of the intention, which IntelliJ shares between
+                // its editors, may clear the field meanwhile (setLazyCodeActions)
+                var offered = action.getRight();
+                codeAction = offered;
+                text = codeActionFeature.getText(offered);
                 if (text != null) {
-                    familyName = codeActionFeature.getFamilyName(codeAction);
+                    familyName = codeActionFeature.getFamilyName(offered);
                 }
             } else if (currentAction.getLeft().documentation()) {
                 // The "Learn more" entry, whose text is the title which the code action feature gave its command

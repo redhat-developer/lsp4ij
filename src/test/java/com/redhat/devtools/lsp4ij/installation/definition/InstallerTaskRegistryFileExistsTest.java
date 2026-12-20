@@ -19,6 +19,7 @@ import com.intellij.openapi.Disposable;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.SystemInfo;
+import com.intellij.openapi.util.io.FileUtil;
 import com.intellij.openapi.util.io.NioFiles;
 import com.intellij.testFramework.TestApplicationManager;
 import com.redhat.devtools.lsp4ij.installation.CommandLineUpdater;
@@ -60,6 +61,15 @@ public class InstallerTaskRegistryFileExistsTest {
 
     // How long a test waits for the notification of a task, in seconds
     private static final int NOTIFICATION_TIMEOUT = 30;
+
+    private static final String ROSLYN = "lsp/roslyn-language-server";
+    // The arguments of the command of the Roslyn Language Server, after its launcher
+    private static final String ROSLYN_ARGUMENTS = " --stdio --autoLoadProjects --telemetryLevel off";
+    // The launcher which dotnet tool install creates on the OS of the test: on Windows, a .cmd file for each build of
+    // the Roslyn Language Server, which brings its own executable (#2780)
+    private static final String ROSLYN_LAUNCHER = SystemInfo.isWindows
+            ? "roslyn-language-server.cmd"
+            : "roslyn-language-server";
 
     // The download task looks up an application service, which an earlier platform test of the same JVM may have
     // started, or not, as when this test runs on its own
@@ -615,7 +625,53 @@ public class InstallerTaskRegistryFileExistsTest {
 
     @Test
     public void testTheRoslynLanguageServerInstallsItsDotNetToolWithTheDotNetSdk10() throws Exception {
-        assertRoslynLanguageServerIsInstalled(dotnetListSdks("10.0.100 [/usr/local/share/dotnet/sdk]"));
+        assertRoslynLanguageServerIsInstalled(dotnetListSdks("10.0.100 [/usr/local/share/dotnet/sdk]"),
+                LanguageServerTemplate.OS_KEY, ROSLYN_LAUNCHER);
+    }
+
+    @Test
+    public void testOnWindowsTheRoslynLanguageServerStartsTheCmdLauncherThatDotnetToolInstallCreates()
+            throws Exception {
+        // The .NET SDK creates a .cmd launcher for a tool which brings its own executable, as each build of the
+        // Roslyn Language Server does: the run gave the server the command of an .exe, which it didn't create (#2780)
+        assertRoslynLanguageServerIsInstalled(dotnetListSdks("10.0.100 [C:\\Program Files\\dotnet\\sdk]"), "windows",
+                "roslyn-language-server.cmd");
+    }
+
+    @Test
+    public void testOnWindowsTheRoslynLanguageServerStartsAnExeLauncherThatDotnetToolInstallCreates() throws Exception {
+        // The .NET SDK creates an .exe launcher for a tool which runs on dotnet
+        assertRoslynLanguageServerIsInstalled(dotnetListSdks("10.0.100 [C:\\Program Files\\dotnet\\sdk]"), "windows",
+                "roslyn-language-server.exe");
+    }
+
+    @Test
+    public void testOnWindowsTheCheckGivesTheRoslynLanguageServerOfTheTemplateTheCmdLauncherThatItFinds()
+            throws Exception {
+        // As for a language server which LSP4IJ 0.31.0 created on Windows, whose command starts the .exe which the
+        // install didn't create, once it has the installer of the template (#2780)
+        assertTheRoslynCheckGivesTheCommandOf("windows", "roslyn-language-server.cmd");
+    }
+
+    @Test
+    public void testOnWindowsTheCheckGivesTheRoslynLanguageServerOfTheTemplateTheExeLauncherThatItFinds()
+            throws Exception {
+        assertTheRoslynCheckGivesTheCommandOf("windows", "roslyn-language-server.exe");
+    }
+
+    @Test
+    public void testOnMacOsTheCheckGivesTheRoslynLanguageServerOfTheTemplateTheLauncherThatItFinds() throws Exception {
+        assertTheRoslynCheckGivesTheCommandOf("mac", "roslyn-language-server");
+    }
+
+    @Test
+    public void testOnWindowsTheCheckOfTheRoslynLanguageServerFailsWithoutALauncherOfWindows() throws Exception {
+        assertTheRoslynCheckFindsNoLauncher("windows", "roslyn-language-server");
+    }
+
+    @Test
+    public void testOnMacOsTheCheckOfTheRoslynLanguageServerFailsWithTheLaunchersOfWindowsOnly() throws Exception {
+        assertTheRoslynCheckFindsNoLauncher("mac", "roslyn-language-server.cmd", "roslyn-language-server.exe");
     }
 
     @Test
@@ -758,39 +814,109 @@ public class InstallerTaskRegistryFileExistsTest {
     }
 
     /**
-     * Runs the run of the bundled Roslyn Language Server installer, then its check, with the given command instead of
-     * {@code dotnet --list-sdks}, which lists a .NET SDK 10 or later, and a command which creates the launcher of the
-     * tool instead of {@code dotnet tool install}: the run must give the server the command which starts that launcher,
-     * and the check must find it.
+     * Runs the run of the bundled Roslyn Language Server installer on the given OS, then its check, with the given
+     * command instead of {@code dotnet --list-sdks}, which lists a .NET SDK 10 or later, and a command which creates
+     * the given launcher of the tool instead of {@code dotnet tool install}: the run must give the server the command
+     * which starts that launcher, and the check must find it, and keep that command.
      */
-    private void assertRoslynLanguageServerIsInstalled(List<String> dotnetCommand) throws Exception {
+    private void assertRoslynLanguageServerIsInstalled(List<String> dotnetCommand, String os,
+                                                       String launcher) throws Exception {
         Path serverDist = Files.createTempDirectory("lsp4ij-server-dist");
         try {
-            ServerInstallerDescriptor descriptor = loadRoslynLanguageServerInstaller(serverDist, dotnetCommand);
-            List<String> commands = new ArrayList<>(List.of(templateCommand("lsp/roslyn-language-server")));
+            ServerInstallerDescriptor descriptor = loadRoslynLanguageServerInstaller(serverDist, dotnetCommand, os,
+                    launcher);
+            List<String> commands = new ArrayList<>(List.of(templateCommand(ROSLYN, os)));
 
             assertTrue(execute(descriptor, descriptor.getRun(), commands),
-                    "The run should install the Roslyn Language Server with " + dotnetCommand);
-            String launcher = serverDist.toString().replace('\\', '/') + "/roslyn-language-server"
-                    + (SystemInfo.isWindows ? ".exe" : "");
-            assertEquals("\"" + launcher + "\" --stdio --autoLoadProjects --telemetryLevel off",
-                    commands.get(commands.size() - 1), "The run should start the launcher of the tool");
+                    "The run should install the Roslyn Language Server on " + os + " with " + dotnetCommand);
+            assertEquals(roslynCommand(serverDist, launcher), commands.get(commands.size() - 1),
+                    "The run on " + os + " should start the launcher of the tool, " + launcher);
             assertTrue(execute(descriptor, descriptor.getCheck(), commands),
-                    "The check should find the Roslyn Language Server with " + dotnetCommand);
+                    "The check should find the Roslyn Language Server on " + os + " with " + dotnetCommand);
+            assertEquals(roslynCommand(serverDist, launcher), commands.get(commands.size() - 1),
+                    "The check on " + os + " should keep the command of " + launcher);
         } finally {
             NioFiles.deleteRecursively(serverDist);
         }
     }
 
     /**
-     * Loads the bundled Roslyn Language Server installer, with the given folder as the folder of the server, the given
-     * command instead of {@code dotnet --list-sdks}, with the {@code outputMatches} of the installer, and, instead of
-     * {@code dotnet tool install}, a command which creates the launcher that it installs in that folder.
+     * Runs the check of the bundled Roslyn Language Server installer on the given OS, with a .NET SDK 10, for a
+     * language server which has the command of the template there, and the given launcher of the tool alone in the
+     * folder of the server: the check must find it, and give the server the command which starts it.
+     */
+    private void assertTheRoslynCheckGivesTheCommandOf(String os, String launcher) throws Exception {
+        Path serverDist = Files.createTempDirectory("lsp4ij-server-dist");
+        try {
+            Files.writeString(serverDist.resolve(launcher), "installed");
+            ServerInstallerDescriptor descriptor = loadRoslynLanguageServerInstaller(serverDist,
+                    dotnetListSdks("10.0.100 [/usr/local/share/dotnet/sdk]"), os, launcher);
+            List<String> commands = new ArrayList<>(List.of(templateCommand(ROSLYN, os)));
+
+            assertTrue(execute(descriptor, descriptor.getCheck(), commands),
+                    "The check on " + os + " should find " + launcher);
+            assertEquals(roslynCommand(serverDist, launcher), commands.get(commands.size() - 1),
+                    "The check on " + os + " should give the server of the template the command of " + launcher);
+        } finally {
+            NioFiles.deleteRecursively(serverDist);
+        }
+    }
+
+    /**
+     * Runs the check of the bundled Roslyn Language Server installer on the given OS, with a .NET SDK 10, for a
+     * language server which has the command of the template there, and the given files alone in the folder of the
+     * server, none of which is the launcher of the tool on that OS: the check must fail, and leave the command as it
+     * is.
+     */
+    private void assertTheRoslynCheckFindsNoLauncher(String os, String... files) throws Exception {
+        Path serverDist = Files.createTempDirectory("lsp4ij-server-dist");
+        try {
+            for (String file : files) {
+                Files.writeString(serverDist.resolve(file), "installed");
+            }
+            ServerInstallerDescriptor descriptor = loadRoslynLanguageServerInstaller(serverDist,
+                    dotnetListSdks("10.0.100 [/usr/local/share/dotnet/sdk]"), os, ROSLYN_LAUNCHER);
+            String templateCommand = templateCommand(ROSLYN, os);
+            List<String> commands = new ArrayList<>(List.of(templateCommand));
+
+            assertFalse(execute(descriptor, descriptor.getCheck(), commands),
+                    "The check on " + os + " should find no launcher in " + List.of(files));
+            assertEquals(List.of(templateCommand), commands, "The check should leave the command as it is");
+        } finally {
+            NioFiles.deleteRecursively(serverDist);
+        }
+    }
+
+    /**
+     * Returns the command which the bundled Roslyn Language Server installer gives the server, which starts the given
+     * launcher of the tool in the given folder of the server.
+     */
+    private static String roslynCommand(Path serverDist, String launcher) {
+        return "\"" + FileUtil.toSystemIndependentName(serverDist.toString()) + "/" + launcher + "\""
+                + ROSLYN_ARGUMENTS;
+    }
+
+    /**
+     * Loads the bundled Roslyn Language Server installer on the OS of the test, as
+     * {@link #loadRoslynLanguageServerInstaller(Path, List, String, String)} does, with the launcher that
+     * {@code dotnet tool install} creates there.
      */
     private ServerInstallerDescriptor loadRoslynLanguageServerInstaller(Path serverDist,
                                                                         List<String> dotnetCommand) throws Exception {
+        return loadRoslynLanguageServerInstaller(serverDist, dotnetCommand, LanguageServerTemplate.OS_KEY,
+                ROSLYN_LAUNCHER);
+    }
+
+    /**
+     * Loads the bundled Roslyn Language Server installer as LSP4IJ reads it on the given OS, whatever the OS of the
+     * test, with the given folder as the folder of the server, the given command instead of {@code dotnet --list-sdks},
+     * with the {@code outputMatches} of the installer, and, instead of {@code dotnet tool install}, a command which
+     * creates the given launcher of the tool in that folder.
+     */
+    private ServerInstallerDescriptor loadRoslynLanguageServerInstaller(Path serverDist, List<String> dotnetCommand,
+                                                                        String os, String launcher) throws Exception {
         JsonObject json = JsonParser.parseString(Files.readString(
-                Paths.get("src/main/resources/templates/lsp/roslyn-language-server/installer.json"))).getAsJsonObject();
+                Paths.get("src/main/resources/templates", ROSLYN, "installer.json"))).getAsJsonObject();
         InstallerJson.declareProperty(json, "serverDist", serverDist.toString().replace('\\', '/'));
         JsonObject run = json.getAsJsonObject("run").getAsJsonObject("exec");
         for (JsonObject exec : List.of(json.getAsJsonObject("check").getAsJsonObject("exec"), run)) {
@@ -804,13 +930,12 @@ public class InstallerTaskRegistryFileExistsTest {
         JsonObject install = run.getAsJsonObject("onSuccess").getAsJsonObject("exec");
         assertEquals("dotnet tool install roslyn-language-server --tool-path \"${serverDist}\" --prerelease",
                 install.get("command").getAsString());
-        String launcher = serverDist.resolve(SystemInfo.isWindows ? "roslyn-language-server.exe" : "roslyn-language-server")
-                .toString();
         JsonArray command = new JsonArray();
-        Stream.concat(dotnetListSdks().stream(), Stream.of("touch:" + launcher)).forEach(command::add);
+        Stream.concat(dotnetListSdks().stream(), Stream.of("touch:" + serverDist.resolve(launcher)))
+                .forEach(command::add);
         install.add("command", command);
         install.addProperty("ignoreStderr", true);
-        return createRegistry().loadInstaller(json.toString());
+        return createRegistry().loadInstaller(InstallerJson.forOs(json, os).toString());
     }
 
     /**
@@ -1084,12 +1209,19 @@ public class InstallerTaskRegistryFileExistsTest {
      * the {@code launch} of a debug adapter.
      */
     private static String templateCommand(String templatePath) throws IOException {
+        return templateCommand(templatePath, LanguageServerTemplate.OS_KEY);
+    }
+
+    /**
+     * Returns the command of the given bundled template on the given OS, as {@code windows}.
+     */
+    private static String templateCommand(String templatePath, String os) throws IOException {
         JsonObject template = JsonParser.parseString(
                 Files.readString(Paths.get("src/main/resources/templates", templatePath, "template.json")))
                 .getAsJsonObject();
         JsonObject command = template.getAsJsonObject(templatePath.startsWith("dap/") ? "launch" : "programArgs");
-        return command.has(LanguageServerTemplate.OS_KEY)
-                ? command.get(LanguageServerTemplate.OS_KEY).getAsString()
+        return command.has(os)
+                ? command.get(os).getAsString()
                 : command.get(LanguageServerTemplate.DEFAULT_KEY).getAsString();
     }
 

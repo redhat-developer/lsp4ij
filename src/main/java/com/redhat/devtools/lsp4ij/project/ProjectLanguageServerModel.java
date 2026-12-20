@@ -27,6 +27,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.UnaryOperator;
 
 /**
  * A language server as the folder of a project stores it in {@code .lsp4ij/lsp/<name>/} (#2588), with one file per
@@ -162,6 +163,33 @@ public record ProjectLanguageServerModel(@NotNull String id,
                 supportedTransports, inputs, mappings, unresolvedMappings, expandConfiguration, configuration,
                 configurationSchema, initializationOptions, experimental, clientConfiguration, installerConfiguration,
                 workspaceFolderStrategyConfiguration, templateBase, ignoredTemplateVersion);
+    }
+
+    /**
+     * Returns this model with the paths of the project and of the user's home, which the given codec knows, written as
+     * their macros in the strings of the JSON values whose path macros LSP4IJ expands as it uses them: the
+     * configuration, the initialization options and the experimental capabilities, whose whole text LSP4IJ expands,
+     * and the values of the installer, which its tasks expand. The storage of the IDE expands the path macros of the
+     * values of a language server of the IDE as it loads them, as the {@code $USER_HOME$} of its template: its copy in
+     * a project has them with their macros again, as the template and its base have them, which a teammate resolves
+     * against their own home (#2588). The client settings, the JSON Schema of the configuration and the workspace
+     * folder settings, which LSP4IJ reads as they are, stay as they are, and so do the command and the working
+     * directory, which the writer of the folder writes with their macros.
+     *
+     * @param codec the codec of the paths of the project.
+     * @return the model with the path macros.
+     */
+    public @NotNull ProjectLanguageServerModel withPathMacros(@NotNull ProjectServerPathCodec codec) {
+        return toBuilder()
+                .configuration(collapse(codec::collapseJson, configuration))
+                .initializationOptions(collapse(codec::collapseJson, initializationOptions))
+                .experimental(collapse(codec::collapseJson, experimental))
+                .installerConfiguration(collapse(codec::collapseJsonValues, installerConfiguration))
+                .build();
+    }
+
+    private static @Nullable String collapse(@NotNull UnaryOperator<String> collapse, @Nullable String json) {
+        return json != null ? collapse.apply(json) : null;
     }
 
     public @NotNull Builder toBuilder() {

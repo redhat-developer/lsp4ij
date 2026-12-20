@@ -14,6 +14,7 @@
 package com.redhat.devtools.lsp4ij.templates;
 
 import com.intellij.openapi.project.Project;
+import com.redhat.devtools.lsp4ij.project.FolderRevision;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Nls;
 import org.jetbrains.annotations.NotNull;
@@ -22,6 +23,7 @@ import org.jetbrains.annotations.Nullable;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * An update of a user-defined server from the template which it was created from, which a later LSP4IJ improved
@@ -32,6 +34,15 @@ import java.util.Map;
  * <p>
  * The command, the working directory and the environment variables have the user's own paths, which no update
  * changes: the values are those of the base.
+ * <p>
+ * A server which a project shares in {@code .lsp4ij} (#2588) has its values, its base and the version which the team
+ * ignores in the files of its folder: an update writes them together, in one command, and the choice to ignore a
+ * version writes its {@code template.json}, which everybody who uses the project gets once it is committed. A write
+ * which fails, as of a file with unsaved changes, changes nothing, and tells why ({@link NotSavedException}).
+ * <p>
+ * An action of an update takes the values of the server, and the revision of the folder of one which a project
+ * shares, as it begins ({@link #snapshot()}): its save writes nothing over a change made since, as by a pull which
+ * loaded while a merge window showed, which would otherwise put the values, or the base, of before the pull back.
  */
 @ApiStatus.Internal
 public abstract class TemplateUpdate {
@@ -99,14 +110,50 @@ public abstract class TemplateUpdate {
     public abstract @Nullable String getIgnoredTemplateVersion();
 
     /**
-     * Stores the version of the template which the user chooses to ignore for the server, in its settings.
+     * Stores the version of the template which the user chooses to ignore for the server, in its settings, or in the
+     * {@code template.json} of its folder for a server which a project shares.
      *
      * @param version the ignored version of the template, or null to ignore none.
+     * @throws NotSavedException if the folder of a server which a project shares can't be written: nothing changes
+     *                           then.
      */
     protected abstract void setIgnoredTemplateVersion(@Nullable String version);
 
     /**
-     * Returns true if the server is still registered, as the user may remove it before an action of the notification.
+     * Returns the base which the server has now: the one which this update was made with, unless the server took
+     * another one since, as from a pull of the folder of a server which a project shares.
+     *
+     * @return the base of the server now, or null if it has none.
+     */
+    protected abstract @Nullable ServerTemplateBase getCurrentBase();
+
+    /**
+     * Returns the id of the template which the server has now: the one of the template of this update, unless the
+     * server took another one since, or none, as from a pull of the folder of a server which a project shares.
+     *
+     * @return the id of the template of the server now, or null if it has none.
+     */
+    protected abstract @Nullable String getCurrentTemplateId();
+
+    /**
+     * Returns the revision of the folder which the model of a server which a project shares was made from, which the
+     * write of its update is made against.
+     *
+     * @return the revision, or null for a server of the IDE.
+     */
+    protected abstract @Nullable FolderRevision getFolderRevision();
+
+    /**
+     * Returns the folder in which a project shares the server, as the user knows it, as {@code .lsp4ij/lsp/foo}: an
+     * update changes the files there, which everybody who uses the project gets once they are committed.
+     *
+     * @return the folder of the server, or null for a server of the IDE.
+     */
+    public abstract @Nullable String getSharedFolder();
+
+    /**
+     * Returns true if the server is still registered, as the user may remove it before an action of the notification:
+     * in its project, for a server which a project shares.
      *
      * @return true if the server is still registered.
      */
@@ -114,17 +161,30 @@ public abstract class TemplateUpdate {
 
     /**
      * Saves the given values of the server through the update of its settings, which tells those who listen to it,
-     * and stores the given base, with the version of the template, which the update makes the server's.
+     * stores the given base, with the version of the template, which the update makes the server's, and ignores no
+     * version of the template anymore. A server which a project shares has them all in the files of its folder, which
+     * are written together, in one command, against the given revision, and its listeners are told of the change once
+     * they are. Its folder keeps a version which it ignores if it is a release later than the version of the new base,
+     * as one which a teammate with a later LSP4IJ ignored, whose update this LSP4IJ doesn't have
+     * ({@link #getIgnoredVersionAfterUpdate}).
      *
-     * @param project the project.
-     * @param values  the values of the server, by their names, which differ from those it has.
-     * @param base    the new base of the server.
+     * @param project  the project.
+     * @param values   the values of the server, by their names, which differ from those it has.
+     * @param base     the new base of the server.
+     * @param revision the revision of the folder of a server which a project shares which the action of the update
+     *                 took as it began ({@link Snapshot#revision()}): the write fails if the folder changed since, as by
+     *                 a pull. Null for a server of the IDE.
      * @throws IllegalArgumentException if a value can't be saved, as mappings which the user merged into JSON which
      *                                  isn't that of mappings: nothing is then saved.
+     * @throws NotSavedException        if the folder of a server which a project shares can't be written, as one of its
+     *                                  files has unsaved changes, or changed since the given revision, or if the server
+     *                                  was unregistered before the write: nothing is then saved, unless the write
+     *                                  couldn't put back what it changed ({@link NotSavedException#isPartlyWritten()}).
      */
     protected abstract void save(@NotNull Project project,
                                  @NotNull Map<String, String> values,
-                                 @NotNull ServerTemplateBase base);
+                                 @NotNull ServerTemplateBase base,
+                                 @Nullable FolderRevision revision);
 
     /**
      * Returns the template which the server was created from.
@@ -191,19 +251,82 @@ public abstract class TemplateUpdate {
     }
 
     /**
+     * Returns true if the server still has the template of this update. A pull of the folder of a server which a
+     * project shares can give it another template, or none, while it keeps its base and stays registered: this update
+     * would write the values and the base of its own template under the other one.
+     *
+     * @return true if the server still has the template of this update.
+     */
+    public boolean hasItsTemplate() {
+        return Objects.equals(template.getId(), getCurrentTemplateId());
+    }
+
+    /**
+     * Returns true if this update is still one of the server: the server is registered, and has the template and the
+     * base which this update was made with. A pull of the folder of a server which a project shares can give it another
+     * base, as the one of an update which a teammate committed, maybe with a later LSP4IJ, which this update would take
+     * back to its own, or another template, or none ({@link #hasItsTemplate()}): it saves nothing then.
+     *
+     * @return true if the server still has the template and the base of this update.
+     */
+    public boolean isCurrent() {
+        return isRegistered() && hasItsTemplate() && Objects.equals(base, getCurrentBase());
+    }
+
+    /**
+     * Returns true if this update is still the one which the server is offered: it is still one of the server
+     * ({@link #isCurrent()}), and the server is outdated still. A pull of the folder of a server which a project shares
+     * can also give it a version to ignore, which the notification of this update no longer offers. The update of a
+     * server which took another template is the one of that template, if it is offered one.
+     *
+     * @return true if the server is still offered this update.
+     */
+    public boolean isOffered() {
+        return isCurrent() && isOutdated();
+    }
+
+    /**
      * Returns the values which the template changed and the server doesn't have, which Show changes shows.
      *
      * @return the values which the template changed.
      */
     public @NotNull List<TemplateValue> getChangedValues() {
-        return getValues().stream()
-                .filter(value -> value.isChangedByTemplate() && !value.isSameAsTemplate())
-                .toList();
+        return snapshot().getChangedValues();
+    }
+
+    /**
+     * Returns the values of the server, and the revision of the folder of one which a project shares, as they are now:
+     * an action of the update takes them as it begins, and saves nothing if they changed by the time it saves.
+     *
+     * @return the values and the revision of the server now.
+     */
+    public @NotNull Snapshot snapshot() {
+        return new Snapshot(getValues(), getFolderRevision());
+    }
+
+    /**
+     * Returns the version of the template which a server keeps ignoring once an update gives it the given base: the
+     * given ignored version if it is a release later than the release of the base, as one which a teammate with a
+     * later LSP4IJ ignored, whose update this LSP4IJ doesn't have; null otherwise, as the update makes the server
+     * ignore no version anymore.
+     *
+     * @param ignored the version which the server ignores, or null.
+     * @param newBase the base which the update gives the server.
+     * @return the version which the server ignores once updated, or null.
+     */
+    protected static @Nullable String getIgnoredVersionAfterUpdate(@Nullable String ignored,
+                                                                   @NotNull ServerTemplateBase newBase) {
+        String release = newBase.getTemplateVersion();
+        return release != null && !release.isBlank() && !ServerTemplateBase.isHash(release)
+                && ServerTemplateBase.isReleaseLaterThan(ignored, release.trim()) ? ignored : null;
     }
 
     /**
      * Ignores this version of the template for the server: it isn't offered an update until the template changes
-     * again.
+     * again. For a server which a project shares, the team ignores it, as its {@code template.json} has the version.
+     *
+     * @throws NotSavedException if the folder of a server which a project shares can't be written: the version isn't
+     *                           ignored then.
      */
     public void ignore() {
         setIgnoredTemplateVersion(getTemplateVersion());
@@ -211,23 +334,101 @@ public abstract class TemplateUpdate {
 
     /**
      * Updates the server from its template: saves the given merged values, those which differ from the values of the
-     * server, and makes the values and the version of the template now its base.
+     * server, makes the values and the version of the template now its base, and ignores no version of the template
+     * anymore. The caller checked that the server has the values of the given snapshot still.
      *
-     * @param project the project.
-     * @param merged  the merged values, by their names; a value which it doesn't have keeps the server's.
+     * @param project  the project.
+     * @param snapshot the values and the revision of the server as the action of the update began.
+     * @param merged   the merged values, by their names; a value which it doesn't have keeps the server's.
      * @return true if a value of the server changed, false if it only took the new base.
      * @throws IllegalArgumentException if a value can't be saved: nothing is then saved.
+     * @throws NotSavedException        if the folder of a server which a project shares can't be written: nothing is
+     *                                  then saved, unless {@link NotSavedException#isPartlyWritten()}.
      */
-    public boolean update(@NotNull Project project, @NotNull Map<String, String> merged) {
+    public boolean update(@NotNull Project project, @NotNull Snapshot snapshot, @NotNull Map<String, String> merged) {
         Map<String, String> changed = new LinkedHashMap<>();
-        for (var value : getValues()) {
+        for (var value : snapshot.values()) {
             String result = merged.get(value.name());
             if (result != null && !TemplateMerge.isSame(result, value.server(), value.json())) {
                 changed.put(value.name(), TemplateMerge.normalize(result));
             }
         }
-        save(project, changed, templateBase);
-        setIgnoredTemplateVersion(null);
+        save(project, changed, templateBase, snapshot.revision());
         return !changed.isEmpty();
+    }
+
+    /**
+     * The values of a server, and the revision of the folder of one which a project shares, as an action of its update
+     * began: its save writes nothing if they changed since, as by a pull which loaded while a merge window showed.
+     *
+     * @param values   the values of the server, as {@link #getValues()} gave them.
+     * @param revision the revision of the folder of a server which a project shares, which the write of the update is
+     *                 made against, or null for a server of the IDE.
+     */
+    public record Snapshot(@NotNull List<TemplateValue> values, @Nullable FolderRevision revision) {
+
+        public Snapshot {
+            values = List.copyOf(values);
+        }
+
+        /**
+         * Returns the values which the template changed and the server doesn't have, which Show changes shows.
+         *
+         * @return the values which the template changed.
+         */
+        public @NotNull List<TemplateValue> getChangedValues() {
+            return values.stream()
+                    .filter(value -> value.isChangedByTemplate() && !value.isSameAsTemplate())
+                    .toList();
+        }
+    }
+
+    /**
+     * Thrown when the folder of a server which a project shares can't be written, as one of its files has unsaved
+     * changes, or is read-only, or changed since it was read, as by a pull which the IDE hasn't loaded yet, or when the
+     * server was unregistered before the write: nothing was written, unless the write failed part of the way and
+     * couldn't put back the files which it changed ({@link #isPartlyWritten()}), and the message says why, as the user
+     * reads it after the name of what failed.
+     */
+    public static final class NotSavedException extends RuntimeException {
+
+        private final boolean partlyWritten;
+
+        /**
+         * Creates the failure of a write of the folder of a server which a project shares, which wrote nothing.
+         *
+         * @param reason why the folder wasn't written, as the user reads it.
+         */
+        public NotSavedException(@NotNull @Nls String reason) {
+            this(reason, false);
+        }
+
+        /**
+         * Creates the failure of a write of the folder of a server which a project shares.
+         *
+         * @param reason        why the folder wasn't written, as the user reads it, with the files which the write
+         *                      couldn't put back.
+         * @param partlyWritten true if the write couldn't put back files which it changed: the folder has a part of
+         *                      the update, which the user checks, or reverts, before trying again.
+         */
+        public NotSavedException(@NotNull @Nls String reason, boolean partlyWritten) {
+            super(reason);
+            this.partlyWritten = partlyWritten;
+        }
+
+        @Override
+        public @NotNull @Nls String getMessage() {
+            return Objects.requireNonNull(super.getMessage());
+        }
+
+        /**
+         * Returns true if the write failed part of the way, and couldn't put back the files which it changed, which the
+         * message names: the folder has a part of the update.
+         *
+         * @return true if the folder was partly written.
+         */
+        public boolean isPartlyWritten() {
+            return partlyWritten;
+        }
     }
 }

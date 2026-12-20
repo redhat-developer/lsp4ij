@@ -432,6 +432,45 @@ public class LanguageServerTemplateUpdateTest extends BasePlatformTestCase {
         assertNewBase(server, "0.31.2");
     }
 
+    public void testSettingsWhichChangedWhileAMergeWindowShowedSaveNothingOfTheUpdate() {
+        var oldTemplate = template("0.31.1", CONFIGURATION);
+        var newTemplate = template("0.31.2", "{\n  \"lint\": \"warn\"\n}");
+        newTemplate.setClientConfiguration("{\n  \"trace\": \"messages\"\n}");
+        useTemplate(newTemplate);
+        var server = server(LanguageServerTemplateBase.of(oldTemplate), "{\n  \"lint\": false\n}");
+        var notification = notification(server);
+        // The merge window of the conflict stays open, beside the IDE
+        mergeWindows.thenHold();
+        fire(notification, "template.update.action.apply");
+        assertTrue(mergeWindows.isHolding());
+
+        // Meanwhile, the user changes the client configuration on the settings page, which the update would write over
+        // with the template's
+        String changed = "{\n  \"trace\": \"verbose\"\n}";
+        var settings = settings(server);
+        LanguageServersRegistry.getInstance().updateServerDefinition(
+                new LanguageServersRegistry.UpdateServerDefinitionRequest(getProject(), server,
+                        settings.getServerName(), settings.getServerUrl(), settings.getCommandLine(),
+                        settings.getWorkingDir(), settings.getUserEnvironmentVariables(),
+                        settings.isIncludeSystemEnvironmentVariables(), settings.getMappings(), changed,
+                        settings.getInstallerConfigurationContent(), settings.getWorkspaceFolderStrategyConfiguration(),
+                        settings.getTransport()),
+                true);
+        mergeWindows.resolveHeld("{\n  \"lint\": \"error\"\n}");
+        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+
+        assertJson("the user's change stays", changed, settings(server).getClientConfigurationContent());
+        assertEquals("{\n  \"lint\": false\n}", configuration(server));
+        assertEquals("0.31.1", settings(server).getTemplateBase().getTemplateVersion());
+        assertEquals(List.of(LanguageServerBundle.message("template.update.failed", "Test server",
+                        LanguageServerBundle.message("template.update.changedMeanwhile"))),
+                notified.stream()
+                        .filter(n -> n.getType() == NotificationType.ERROR)
+                        .map(Notification::getContent)
+                        .toList());
+        assertFalse("offered still, to try again", notification.isExpired());
+    }
+
     public void testAnActionOfALanguageServerWhichWasRemovedSavesNothing() {
         var oldTemplate = template("0.31.1", CONFIGURATION);
         useTemplate(template("0.31.2", "{\n  \"lint\": true,\n  \"format\": true\n}"));

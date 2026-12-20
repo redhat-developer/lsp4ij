@@ -437,9 +437,13 @@ public final class LanguageServerFolderReader {
 
     /**
      * Returns true if this IDE has the language or the file type of the given mapping. Patterns of file names always
-     * apply.
+     * apply. The model of a folder keeps the others apart ({@link ProjectLanguageServerModel#unresolvedMappings()}),
+     * and an update from its template compares the mappings of the base and of the template without them (#2589).
+     *
+     * @param mapping a mapping of a folder, of its base, or of a template.
+     * @return true if this IDE resolves the mapping.
      */
-    static boolean isResolvable(@NotNull ServerMappingSettings mapping) {
+    public static boolean isResolvable(@NotNull ServerMappingSettings mapping) {
         if (!StringUtils.isEmpty(mapping.getLanguage())) {
             return Language.findLanguageByID(mapping.getLanguage()) != null;
         }
