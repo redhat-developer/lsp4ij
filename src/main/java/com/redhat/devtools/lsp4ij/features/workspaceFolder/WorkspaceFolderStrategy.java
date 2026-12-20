@@ -32,12 +32,22 @@ import java.util.List;
  * and reported to the language server. Different strategies can be used for different
  * language servers or project setups.</p>
  *
- * <p>Implementations can be registered via the extension point:
- * {@code com.redhat.devtools.lsp4ij.workspaceFolderStrategy}</p>
+ * <p>A plugin gives the strategy of its language server with
+ * {@link com.redhat.devtools.lsp4ij.client.features.LSPWorkspaceFolderFeature#createStrategy()}.</p>
  */
 @ApiStatus.Experimental
 public interface WorkspaceFolderStrategy {
 
+    /**
+     * The extension point {@code com.redhat.devtools.lsp4ij.workspaceFolderStrategy}.
+     *
+     * @deprecated LSP4IJ never read this extension point, so a {@link WorkspaceFolderStrategyProvider} registered with
+     * it gives no strategy. A plugin gives the strategy of its language server by overriding
+     * {@link com.redhat.devtools.lsp4ij.client.features.LSPWorkspaceFolderFeature#createStrategy()}.
+     */
+    @Deprecated(since = "0.31.1", forRemoval = true)
+    // Its type, WorkspaceFolderStrategyProvider, is deprecated for removal with it since 0.31.1, for
+    // LSPWorkspaceFolderFeature#createStrategy(), so javac warns of it here until both go (#2752)
     ExtensionPointName<WorkspaceFolderStrategyProvider> EP_NAME = ExtensionPointName.create("com.redhat.devtools.lsp4ij.workspaceFolderStrategy");
 
     /**

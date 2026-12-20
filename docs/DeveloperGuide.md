@@ -1031,6 +1031,11 @@ A `WorkspaceFolderStrategy` decides which workspace folders a language server ge
 and eager loading, their configuration options, examples and how to write your own strategy are described in
 [Workspace folder strategies](./WorkspaceFolders.md).
 
+A plugin gives the strategy of its language server by overriding `createStrategy()` of `LSPWorkspaceFolderFeature`, as
+in [Custom Strategy](./WorkspaceFolders.md#custom-strategy). The extension point
+`com.redhat.devtools.lsp4ij.workspaceFolderStrategy` and its `WorkspaceFolderStrategyProvider`, which LSP4IJ never read,
+are deprecated for removal since 0.31.1.
+
 ## Several Language Server Instances
 
 By default, one language server instance serves all workspace folders of a project. If parts of a project need a server process of their own, for example because each one has its own environment, a strategy can spread the files over several instances:

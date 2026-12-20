@@ -455,3 +455,9 @@ public class MyWorkspaceFolderFeature extends LSPWorkspaceFolderFeature {
     }
 }
 ```
+
+> [!NOTE]
+> The extension point `com.redhat.devtools.lsp4ij.workspaceFolderStrategy`, with `WorkspaceFolderStrategyProvider` and
+> `WorkspaceFolderStrategy.EP_NAME`, is deprecated for removal since LSP4IJ 0.31.1: LSP4IJ never read it, so a provider
+> registered with it gives no strategy. Give the strategy of your language server by overriding `createStrategy()` of
+> `LSPWorkspaceFolderFeature`, as above.
