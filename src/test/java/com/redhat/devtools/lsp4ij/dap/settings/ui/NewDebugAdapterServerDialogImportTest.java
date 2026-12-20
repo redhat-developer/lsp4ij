@@ -22,10 +22,13 @@ import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.redhat.devtools.lsp4ij.LSPNotificationConstants;
+import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager;
 import com.redhat.devtools.lsp4ij.dap.LaunchConfiguration;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
+import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplate;
+import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
 import org.jetbrains.annotations.NotNull;
 
 import java.io.IOException;
@@ -205,6 +208,62 @@ public class NewDebugAdapterServerDialogImportTest extends BasePlatformTestCase 
 
         String error = assertRefused();
         assertTrue(error, error.startsWith("installer.json is invalid: "));
+    }
+
+    public void testTheSocketOfATemplateGivesTheTransport() throws IOException {
+        // As the folder of a debug adapter of a project has it, when the command and the ready pattern don't give it
+        VirtualFile folder = templateFolder("""
+                {
+                  "id": "socket-dap",
+                  "name": "Socket DAP",
+                  "launch": {"default": "socket-dap --listen 4711"},
+                  "socket": {"mode": "startAndConnect", "port": 4711}
+                }""", null);
+        var socket = UserDefinedDebugAdapterServerDefinition.toDebugAdapterTransport(
+                UserDefinedTransport.Mode.START_AND_CONNECT, 4711);
+        assertSame("the command alone gives another transport", UserDefinedTransport.STDIO,
+                UserDefinedDebugAdapterServerDefinition.inferTransport("socket-dap --listen 4711", 0, null));
+
+        var dialog = NewDebugAdapterServerDialog.createImportedDialog(getProject(), folder, null);
+        assertNotNull(dialog);
+        assertEquals(socket, dialog.getDebugAdapterServerPanel().getTransport());
+        assertEquals(List.of(), dialog.doValidateAll());
+        dialog.doOKAction();
+        var created = dialog.getCreatedServer();
+        assertNotNull(created);
+        try {
+            assertEquals(socket, created.getTransport());
+        } finally {
+            DebugAdapterManager.getInstance().removeDebugAdapterServer(created);
+        }
+    }
+
+    public void testWhatLsp4ijCantUseInATemplateIsAWarningWhichKeepsOkEnabled() throws IOException {
+        VirtualFile folder = templateFolder("""
+                {
+                  "id": "unknown-socket-dap",
+                  "name": "Unknown socket DAP",
+                  "launch": {"default": "unknown-socket-dap"},
+                  "socket": {"mode": "pipe"}
+                }""", null);
+
+        var dialog = NewDebugAdapterServerDialog.createImportedDialog(getProject(), folder, null);
+        assertNotNull(dialog);
+        try {
+            assertSame(UserDefinedTransport.STDIO, dialog.getDebugAdapterServerPanel().getTransport());
+            var validations = dialog.doValidateAll();
+            assertEquals(1, validations.size());
+            assertEquals(LanguageServerBundle.messageHtmlBody("language.server.template.socket.mode", "pipe"),
+                    validations.get(0).message);
+            assertTrue(validations.get(0).warning);
+            assertTrue(validations.get(0).okEnabled);
+
+            // A template which LSP4IJ reads whole, loaded after it, has none
+            dialog.loadFromTemplate(DAPTemplate.NONE);
+            assertEquals(List.of(), dialog.doValidateAll().stream().map(validation -> validation.message).toList());
+        } finally {
+            dialog.close(DialogWrapper.CANCEL_EXIT_CODE);
+        }
     }
 
     public void testATemplateWhichNeedsANewerLsp4ijIsRefusedWithAnError() throws IOException {

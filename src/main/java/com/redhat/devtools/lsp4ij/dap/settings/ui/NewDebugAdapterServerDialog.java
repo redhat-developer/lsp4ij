@@ -76,6 +76,9 @@ public class NewDebugAdapterServerDialog extends DialogWrapper {
     // Why the last OK couldn't store the debug adapter in the project, which the dialog tells among the problems of its
     // fields, which its validation would otherwise replace, until the user changes the name or the choice; null if none
     private @Nullable String storeFailure;
+    // What LSP4IJ couldn't use in the template which the fields were loaded from, as a socket mode which it doesn't
+    // know, which the dialog tells as warnings, as the dialog of a new language server does
+    private @NotNull List<String> templateProblems = List.of();
 
     public NewDebugAdapterServerDialog(@Nullable Project project) {
         super(project);
@@ -345,17 +348,22 @@ public class NewDebugAdapterServerDialog extends DialogWrapper {
         // None for DAPTemplate.NONE, which has no id
         templateId = StringUtils.isNotBlank(template.getId()) ? template.getId() : null;
         templateBase = templateId != null ? DAPTemplateBase.of(template) : null;
+        // Before the name, whose change validates the fields again
+        templateProblems = template.getProblems();
         // Update name
         var serverName = this.debugAdapterServerPanel.getServerNameField();
         serverName.setText(template.getName() != null ? template.getName() : "");
         // Update server Url
         debugAdapterServerPanel.setServerUrl(template.getUrl());
 
-        // Update command, with the transport which it and the ready pattern of the template give, as for a template
-        // without "socket", which no bundled template has: the dialog doesn't take the socket of a template yet (#2563)
+        // Update command, with the transport which the "socket" of the template gives, as the folder of a debug adapter
+        // of a project has it, and without one, which no bundled template has, the transport which the command and the
+        // ready pattern give (#2563)
         String command = getCommandLine(template);
-        this.debugAdapterServerPanel.setTransport(UserDefinedDebugAdapterServerDefinition.inferTransport(command,
-                template.getConnectTimeout(), template.getDebugServerReadyPattern()));
+        this.debugAdapterServerPanel.setTransport(template.getTransport() != null
+                ? template.getTransport()
+                : UserDefinedDebugAdapterServerDefinition.inferTransport(command, template.getConnectTimeout(),
+                template.getDebugServerReadyPattern()));
         this.debugAdapterServerPanel.setCommandLine(command);
         this.debugAdapterServerPanel.setEnvData(template.getEnvData());
 
@@ -393,6 +401,8 @@ public class NewDebugAdapterServerDialog extends DialogWrapper {
         List<ValidationInfo> validations = new ArrayList<>();
         addValidationInfo(validateServerName(), validations);
         addValidationInfo(debugAdapterServerPanel.validateTransport(), validations);
+        // What LSP4IJ couldn't use in the template, without blocking OK
+        templateProblems.forEach(problem -> validations.add(new ValidationInfo(problem).asWarning().withOKEnabled()));
         // A project doesn't share environment variables, which may have secrets of this machine
         if (storeChoice.isProjectChosen() && !debugAdapterServerPanel.getEnvData().getEnvs().isEmpty()) {
             validations.add(new ValidationInfo(LanguageServerBundle.message("new.server.dialog.store.in.project.environment"))
