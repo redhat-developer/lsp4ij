@@ -1,7 +1,7 @@
 {
   "id": "roslyn-language-server",
   "name": "C# Language Server (Roslyn)",
-  "lastChanged": "0.31.0",
+  "lastChanged": "0.31.1",
   "programArgs": {
     "default": "\"$USER_HOME$/.lsp4ij/lsp/roslyn-language-server/roslyn-language-server\" --stdio --autoLoadProjects --telemetryLevel off",
     "windows": "\"$USER_HOME$/.lsp4ij/lsp/roslyn-language-server/roslyn-language-server.exe\" --stdio --autoLoadProjects --telemetryLevel off"
