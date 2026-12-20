@@ -89,11 +89,11 @@ one created again in yours once it was removed (see [Shared run configurations](
   then uses it:
 
   ![Create a new debug adapter](./images/DAP_run_configuration_new.png)
-- `Import…` asks for the folder of a [custom template](#custom-template), and opens the `New Debug Adapter Server`
-  dialog filled from it. Once you confirm it, the debug adapter is created, and the run configuration then uses it.
 
   Its `Store in` stores the debug adapter in the settings of the IDE, or in the project, which shares it (see
   [Debug adapters of the project](#debug-adapters-of-the-project)).
+- `Import…` asks for the folder of a [custom template](#custom-template), and opens the `New Debug Adapter Server`
+  dialog filled from it. Once you confirm it, the debug adapter is created, and the run configuration then uses it.
 
 Choosing another debug adapter keeps the run configuration's own DAP parameters (see [DAP parameters](#dap-parameters)),
 with which the drop-down of the debug configurations stays disabled, unless the debug mode changes with it (see
@@ -695,11 +695,12 @@ starts the DAP server (see [Attach](#attach)) connects to it as a launch does.
 A debug adapter saved by an LSP4IJ before the `Transport` existed gets the one which matches how the client talked to
 it: a socket on an `Auto` port if its command takes `${port}`, or if its `Log pattern before proceeding`, which the
 client waits for, finds `${port}`, and otherwise the standard input and output. A debug adapter created from a
-[template](#templates) gets its transport the same way, and an installer which sets a command which takes `${port}`
-switches the standard input and output to a socket on an `Auto` port. A run configuration with a command of its own,
-as a plugin sets one, or one of an earlier LSP4IJ which isn't [converted](#run-configurations-of-an-earlier-lsp4ij) yet,
-is talked to as before: with a socket when the client knows a port, the one of `${port}` in its command or the one which
-the log pattern finds, and otherwise over the standard input and output.
+[template](#templates) without a `socket` gets its transport the same way (see [Custom template](#custom-template)),
+and an installer which sets a command which takes `${port}` switches the standard input and output to a socket on an
+`Auto` port. A run configuration with a command of its own, as a plugin sets one, or one of an earlier LSP4IJ which
+isn't [converted](#run-configurations-of-an-earlier-lsp4ij) yet, is talked to as before: with a socket when the client
+knows a port, the one of `${port}` in its command or the one which the log pattern finds, and otherwise over the
+standard input and output.
 
 A DAP server whose process exits by itself before it answered the `initialize` request, as vscode-js-debug when its
 `node` is a version manager's shim without a version for the directory, is reported as a DAP server which didn't start,
@@ -1428,8 +1429,8 @@ To create a DAP server from a template, click `Choose template...` in the `New D
 
 As for a [language server](../UserDefinedLanguageServer.md#custom-template), a DAP server can be created from a
 template folder of your own, with the structure of a [template descriptor](#template-descriptor): a `template.json`,
-the `launch*.json` and `attach*.json` debug configurations, and an optional `installer.json`. Choose the folder with
-one of these:
+which is the only file required, the debug configurations, in the files whose names start with `launch.` or `attach.`,
+and an `installer.json`. Choose the folder with one of these:
 
 - `Import template...`, next to `Choose template...`, in the `New Debug Adapter Server` dialog;
 - `Import...` in the toolbar of the [DAP settings](#dap-settings);
@@ -1437,8 +1438,11 @@ one of these:
 
 The `New Debug Adapter Server` dialog shows the values of the template, and creates the DAP server only once you
 confirm it. If a user-defined DAP server has the name of the template already, the dialog proposes the name followed by
-a number, as `Go - Delve (2)`. A folder without a valid `template.json`, or a template which needs a newer LSP4IJ
-(`minLsp4ijVersion`), is refused with an error.
+a number, as `Go - Delve (2)`. A folder without a `template.json`, a folder with a file which isn't valid, as a
+`launch.json` which isn't JSON, which the error names with the place in it, or a template which needs a newer LSP4IJ
+(`minLsp4ijVersion`), is refused with an error which says why. A `socket` in `template.json`, which the folder of a
+[debug adapter of the project](#debug-adapters-of-the-project) has when its command and its log pattern don't give its
+transport, gives the `Transport` of the DAP server; without one, they give it, as for a bundled template.
 
 A DAP server created from a template remembers the id of the template, which the settings store, as a user-defined
 language server does: unlike the id of the DAP server, which is random, the id of a template is the same in every IDE.
