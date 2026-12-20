@@ -320,7 +320,8 @@ public class DebugAdapterServerListConfigurable extends MasterDetailsComponent i
         }
         // By its id: two debug adapters may have the same name
         setDisplayNodeId(created.getId());
-        reloadTree();
+        // The nodes of the other debug adapters stay, with their edits
+        syncTree();
         Notifications.Bus.notify(new Notification(LSPNotificationConstants.LSP4IJ_GENERAL_NOTIFICATIONS_ID,
                 DAPBundle.message("debug.adapter.action.import.success.title"),
                 DAPBundle.message("debug.adapter.action.import.success.message", created.getDisplayName()),

@@ -36,6 +36,7 @@ import com.intellij.openapi.util.io.FileUtil;
 import com.intellij.openapi.vfs.LocalFileOperationsHandler;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
+import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.TestActionEvent;
 import com.intellij.ui.components.ActionLink;
 import com.intellij.ui.components.JBList;
@@ -181,6 +182,24 @@ public class DebugAdapterListProjectGroupsTest extends ProjectDebugAdaptersTestC
         assertEquals("ide-adapter --edited", view.getCommandLine());
         assertTrue(configurable.isModified());
         assertNull(MasterDetailsComponent.findNodeByObject(root(), projectAdapter));
+    }
+
+    public void testAnEditOfAPageStaysWhenAnotherDebugAdapterIsImported() {
+        var ideAdapter = addIdeAdapter(UUID.randomUUID().toString(), "IDE adapter");
+        openSettings();
+        var view = openPage(ideAdapter);
+        view.setCommandLine("ide-adapter --edited");
+        assertTrue(configurable.isModified());
+
+        // As the dialog adds it, which the listener shows
+        var imported = addIdeAdapter(UUID.randomUUID().toString(), "Imported adapter");
+        configurable.onImportedServerConfirmed(imported);
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+
+        assertSame("the page of the debug adapter stays, with its edit", view, pageOf(ideAdapter).getView());
+        assertEquals("ide-adapter --edited", view.getCommandLine());
+        assertTrue(configurable.isModified());
+        assertSame("the imported debug adapter is selected", imported, configurable.getSelectedObject());
     }
 
     public void testAPullShowsInTheOpenPageOfTheDebugAdapterWhereThePageWasntEdited() throws Exception {
