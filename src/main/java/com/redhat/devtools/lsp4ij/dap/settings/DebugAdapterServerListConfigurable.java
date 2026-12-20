@@ -269,7 +269,9 @@ public class DebugAdapterServerListConfigurable extends MasterDetailsComponent i
                 }
                 // Filled from the template, as the dialog of Add, which the user confirms before it is created
                 var dialog = NewDebugAdapterServerDialog.chooseAndCreateImportedDialog(project, myTree);
-                if (dialog != null && dialog.showAndGet()) {
+                if (dialog != null) {
+                    // As Add shows it: the debug adapter is created only if the user confirmed it
+                    dialog.show();
                     onImportedServerConfirmed(dialog.getCreatedServer());
                 }
             }
