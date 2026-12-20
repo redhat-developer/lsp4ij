@@ -146,8 +146,27 @@ public class NewDebugAdapterServerDialog extends DialogWrapper {
     private void importTemplate(@Nullable Component parentComponent) {
         var template = importTemplate(chooseTemplateFolder(project), parentComponent, project);
         if (template != null) {
-            loadFromTemplate(template);
+            loadImportedTemplate(template);
         }
+    }
+
+    /**
+     * Fills the fields of the dialog from the given imported template, with a name which no other user-defined debug
+     * adapter has.
+     *
+     * @param template the imported template.
+     * @return false if the template needs a newer LSP4IJ, and wasn't loaded, else true.
+     */
+    @VisibleForTesting
+    boolean loadImportedTemplate(@NotNull DAPTemplate template) {
+        if (!tryLoadFromTemplate(template)) {
+            return false;
+        }
+        String uniqueName = allocateUniqueServerName(project, template.getName());
+        if (!uniqueName.isEmpty()) {
+            debugAdapterServerPanel.getServerNameField().setText(uniqueName);
+        }
+        return true;
     }
 
     /**
@@ -254,13 +273,9 @@ public class NewDebugAdapterServerDialog extends DialogWrapper {
             return null;
         }
         var dialog = new NewDebugAdapterServerDialog(project);
-        if (!dialog.tryLoadFromTemplate(template)) {
+        if (!dialog.loadImportedTemplate(template)) {
             Disposer.dispose(dialog.getDisposable());
             return null;
-        }
-        String uniqueName = allocateUniqueServerName(project, template.getName());
-        if (!uniqueName.isEmpty()) {
-            dialog.debugAdapterServerPanel.getServerNameField().setText(uniqueName);
         }
         return dialog;
     }

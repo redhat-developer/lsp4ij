@@ -117,6 +117,18 @@ public class NewDebugAdapterServerDialogImportTest extends BasePlatformTestCase 
             } finally {
                 again.close(DialogWrapper.CANCEL_EXIT_CODE);
             }
+
+            // Also with Import template... of a dialog which is open already
+            var open = new NewDebugAdapterServerDialog(getProject());
+            try {
+                var template = NewDebugAdapterServerDialog.importTemplate(folder, null, getProject());
+                assertNotNull(template);
+                assertTrue(open.loadImportedTemplate(template));
+                assertEquals("Imported DAP (2)", open.getDebugAdapterServerPanel().getServerName());
+                assertEquals("imported-dap --listen", open.getDebugAdapterServerPanel().getCommandLine());
+            } finally {
+                open.close(DialogWrapper.CANCEL_EXIT_CODE);
+            }
         } finally {
             DebugAdapterManager.getInstance().removeDebugAdapterServer(created);
         }
