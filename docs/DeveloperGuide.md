@@ -992,6 +992,15 @@ to open `references/implementations` in a popup when  clicking on a `Codelens` :
 
 ![editor.action.showReferences](./images/commands/ShowReferencesAction.png)
 
+#### roslyn.client.peekReferences
+
+[PeekReferencesAction.java](https://github.com/redhat-developer/lsp4ij/blob/main/src/main/java/com/redhat/devtools/lsp4ij/commands/editor/PeekReferencesAction.java) emulates the `roslyn.client.peekReferences` command of the C# extension of Visual Studio Code.
+Its arguments are a URI and a position, without the references: LSP4IJ asks the language servers of the file for the
+references at that position, and shows them as `editor.action.showReferences` does.
+
+The [C# Language Server (Roslyn)](./user-defined-ls/roslyn-language-server.md) uses it for the reference count of its
+`Codelens`.
+
 ### Execute a command
 
 If you need to `execute an LSP org.eclipse.lsp4j.Command` of your language server in e.g a `View` or a regular IntelliJ `AnAction`, you can use `CommandExecutor` like this:
