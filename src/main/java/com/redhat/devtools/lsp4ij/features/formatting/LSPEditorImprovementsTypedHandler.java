@@ -31,8 +31,10 @@ import com.redhat.devtools.lsp4ij.features.semanticTokens.viewProvider.LSPSemant
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.Collections;
 import java.util.Map;
 import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -100,7 +102,11 @@ public class LSPEditorImprovementsTypedHandler extends TypedHandlerDelegate {
         return false;
     }
 
-    private static final Map<VirtualFile, String> TERMINATOR_CHARS_CACHE = ContainerUtil.createConcurrentWeakMap();
+    // The files are weak keys. A synchronized WeakHashMap, as IntelliJ 2027.1 deprecates
+    // ContainerUtil.createConcurrentWeakMap() for ConcurrentCollectionFactory.createConcurrentWeakMap(), which 2025.3
+    // to 2026.2 don't have (#2799)
+    private static final Map<VirtualFile, String> TERMINATOR_CHARS_CACHE =
+            Collections.synchronizedMap(new WeakHashMap<>());
 
     private static boolean isStatementTerminatorCharacter(@NotNull PsiFile file, char charTyped) {
         VirtualFile virtualFile = file.getVirtualFile();
