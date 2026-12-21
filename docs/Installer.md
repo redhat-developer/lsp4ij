@@ -867,7 +867,7 @@ has each request to the GitHub API, with its status, its rate limit and how long
 
 ### Maven artifact download
 
-If the DAP/LSP server is published on [Maven Central](https://search.maven.org), you can use the `maven` object in your installer JSON to download the corresponding artifact:
+If the DAP/LSP server is published on [Maven Central](https://central.sonatype.com), you can use the `maven` object in your installer JSON to download the corresponding artifact:
 
 ```json
 {
@@ -883,11 +883,12 @@ If the DAP/LSP server is published on [Maven Central](https://search.maven.org),
 
 When the download occurs:
 
-1. A request is made to the following Maven Central API endpoint to find the latest artifact:
+1. The `maven-metadata.xml` of the artifact on Maven Central, which Maven itself reads, is requested:
    ```
-   https://search.maven.org/solrsearch/select?q=g:%22com.github.camel-tooling%22%20AND%20a:%22camel-lsp-server%22&rows=20&wt=json
+   https://repo1.maven.org/maven2/com/github/camel-tooling/camel-lsp-server/maven-metadata.xml
    ```
-2. The `latestVersion` of the first result is the version to download.
+2. Its `release` is the version to download, or else the last of its versions which isn't a `-SNAPSHOT`. The search of
+   Maven Central isn't used: its index of an artifact can miss months of releases.
 3. The download URL is then computed as:
    ```
    https://repo1.maven.org/maven2/{groupId with slashes}/{artifactId}/{version}/{artifactId}-{version}.jar
@@ -898,8 +899,8 @@ For example, if the groupId is `com.github.camel-tooling` and the artifactId is 
 https://repo1.maven.org/maven2/com/github/camel-tooling/camel-lsp-server/1.5.0/camel-lsp-server-1.5.0.jar
 ```
 
-LSP4IJ requests the version once per IDE session. When Maven Central gives none, as when it can't be reached, the task
-falls back to `url`.
+LSP4IJ requests the version once per IDE session. When Maven Central gives none, as when it can't be reached or its
+metadata has no release, the task falls back to `url`.
 
 **Fields:**
 
