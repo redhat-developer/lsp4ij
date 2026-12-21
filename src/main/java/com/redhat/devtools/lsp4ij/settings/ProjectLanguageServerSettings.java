@@ -65,7 +65,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import java.util.function.Supplier;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
@@ -97,9 +96,14 @@ import static com.redhat.devtools.lsp4ij.settings.LanguageServerView.isEquals;
 )
 public class ProjectLanguageServerSettings extends LanguageServerSettings implements Disposable {
 
-    // A character which can continue the name of a file or a directory: not a separator, a space, a quote, or the
-    // punctuation which separates paths in a list, a command or JSON
-    private static final String NAME_CHARACTER = "[^/\\\\\\s\"':;,=()\\[\\]{}<>|]";
+    // The characters, besides whitespace and a separator, which can't continue the name of a file or a directory in
+    // the way the others do: quotes, and the punctuation which separates paths in a list, a command or JSON
+    private static final String NOT_NAME_CHARACTERS = "\"':;,=()[]{}<>|";
+    // The characters, besides whitespace, after which a separator starts a path of its own, as in a list of paths or a
+    // command, rather than ends the name of a directory, as in "/x/app copy/lib" or "/Users/me's/cache" (#2776)
+    private static final String BEFORE_A_PATH = "\"'=:;,|([{<>";
+    // A Windows path, as IntelliJ expands its macros there, as C:/Users/me
+    private static final Pattern WINDOWS_DRIVE = Pattern.compile("[A-Za-z]:/");
     private static final String PROJECT_DIR_MACRO = "$PROJECT_DIR$";
     private static final String USER_HOME_MACRO = "$USER_HOME$";
 
@@ -817,8 +821,10 @@ public class ProjectLanguageServerSettings extends LanguageServerSettings implem
     /**
      * Writes back the paths which the storage of the project expands its macros into: the directory of the project
      * as {@code $PROJECT_DIR$}, and the user's home as {@code $USER_HOME$}, as the storage writes them, and only as
-     * whole names, so that {@code /x/app2} isn't taken for {@code /x/app}. The directories above the project and the
-     * user's own path variables stay as they are: another member of the team may have other ones.
+     * whole names, so that {@code /x/app2} isn't taken for {@code /x/app}, nor {@code /x/app copy/lib} (#2776). On
+     * Windows, a path which the user typed with escaped backslashes, as {@code C:\\Users\\me}, is written back
+     * too. The directories above the project and the user's own path variables stay as they are: another member of
+     * the team may have other ones.
      */
     @NotNull String collapsePathMacros(@NotNull String content) {
         var macros = PathMacroManager.getInstance(project);
@@ -832,12 +838,89 @@ public class ProjectLanguageServerSettings extends LanguageServerSettings implem
                 .sorted(Comparator.comparingInt((Map.Entry<String, String> path) -> path.getValue().length()).reversed())
                 .toList();
         for (var path : paths) {
-            collapsed = Pattern.compile("(?<!" + NAME_CHARACTER + ")" + Pattern.quote(path.getValue())
-                            + "(?!" + NAME_CHARACTER + ")")
-                    .matcher(collapsed)
-                    .replaceAll(Matcher.quoteReplacement(path.getKey()));
+            collapsed = collapsePath(collapsed, path.getValue(), path.getKey());
+            if (WINDOWS_DRIVE.matcher(path.getValue()).lookingAt()) {
+                // As the user may type it in JSON, with escaped backslashes, which the storage doesn't expand to: the
+                // macro, which expands to C:/Users/me, followed by \\tools, is the same path (#2776)
+                collapsed = collapsePath(collapsed, path.getValue().replace("/", "\\\\"), path.getKey());
+            }
         }
         return collapsed;
+    }
+
+    /**
+     * Returns the given JSON with the given path, wherever it is a whole path, as the given macro.
+     */
+    private static @NotNull String collapsePath(@NotNull String content, @NotNull String path, @NotNull String macro) {
+        var collapsed = new StringBuilder(content.length());
+        int written = 0;
+        int start = content.indexOf(path);
+        while (start >= 0) {
+            int end = start + path.length();
+            if (!isNameCharacter(content, start - 1) && endsAPath(content, end)) {
+                collapsed.append(content, written, start).append(macro);
+                written = end;
+                start = content.indexOf(path, end);
+            } else {
+                start = content.indexOf(path, start + 1);
+            }
+        }
+        return collapsed.append(content, written, content.length()).toString();
+    }
+
+    /**
+     * Returns true if a path of the given JSON which ends at the given index ends there: at the end of the text, or
+     * before a separator, as the directory which contains what follows; or before a space, a quote or punctuation
+     * which ends it, as in a list of paths or a command. Not if what follows up to the next separator, in the same
+     * JSON string, continues the name of a directory, as in {@code /x/app copy/lib}, {@code /x/app (1)/lib} or
+     * {@code /Users/me's/cache} (#2776): the separator then follows a character of a name, rather than a space or
+     * punctuation which a path of its own starts after, as in {@code --root=/x/app --lib /x/app/lib}.
+     * {@code /x/app copy}, which no separator follows, reads as the path followed by an argument.
+     */
+    private static boolean endsAPath(@NotNull String content, int end) {
+        if (end == content.length() || isSeparator(content, end)) {
+            return true;
+        }
+        if (isNameCharacter(content, end)) {
+            return false;
+        }
+        char last = ' ';
+        int i = end;
+        while (i < content.length()) {
+            char c = content.charAt(i);
+            if (c == '"') {
+                // The end of the JSON string
+                return true;
+            }
+            if (isSeparator(content, i)) {
+                return Character.isWhitespace(last) || BEFORE_A_PATH.indexOf(last) >= 0;
+            }
+            if (c == '\\' && i + 1 < content.length()) {
+                // A JSON escape: \" is a quote of the name, \n, \r, \t, \b and \f are whitespace
+                char escaped = content.charAt(i + 1);
+                last = "nrtbf".indexOf(escaped) >= 0 ? ' ' : escaped;
+                i += 2;
+            } else {
+                last = c;
+                i++;
+            }
+        }
+        return true;
+    }
+
+    // A separator of JSON text: a slash, or a backslash, escaped
+    private static boolean isSeparator(@NotNull String content, int i) {
+        return content.charAt(i) == '/' || content.startsWith("\\\\", i);
+    }
+
+    // A character which can continue the name of a file or a directory: not a separator, whitespace, a quote, or the
+    // punctuation which separates paths in a list, a command or JSON
+    private static boolean isNameCharacter(@NotNull String content, int i) {
+        if (i < 0 || i >= content.length()) {
+            return false;
+        }
+        char c = content.charAt(i);
+        return c != '/' && c != '\\' && !Character.isWhitespace(c) && NOT_NAME_CHARACTERS.indexOf(c) < 0;
     }
 
     /**

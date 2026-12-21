@@ -18,6 +18,7 @@ import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.JDOMUtil;
 import com.intellij.openapi.util.io.FileUtil;
 import com.intellij.testFramework.PlatformTestUtil;
+import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.intellij.util.xmlb.XmlSerializer;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
@@ -106,6 +107,53 @@ public class ProjectLanguageServerSettingsTest extends BasePlatformTestCase {
         assertFalse(loaded, loaded.contains("$PROJECT_DIR$"));
         assertEquals("{\"other\": \"" + withUserHome(projectDir + "2/lib") + "\", \"backup\": \""
                 + withUserHome(projectDir + ".old") + "\"}", loaded);
+    }
+
+    public void testADirectoryBesideTheHomeOfTheUserWhoseNameGoesOnFromItIsNotWrittenBackAsTheHome() {
+        // As /Users/me old/cache: the name of another directory, which goes on after a space, an apostrophe, a quote,
+        // which JSON escapes, or =, and which a separator follows (#2776)
+        String userHome = userHome();
+        String typed = "{\"old\": \"" + userHome + " old/cache\", \"apostrophe\": \"" + userHome + "'s/cache\", "
+                + "\"quote\": \"" + userHome + "\\\"x/cache\", \"equals\": \"" + userHome + "=x/cache\", "
+                + "\"in\": \"" + userHome + "/cache\"}";
+
+        String loaded = loadedAfterExpansion(typed);
+
+        assertEquals("the home itself is written back", typed.replace(userHome + "/cache", "$USER_HOME$/cache"), loaded);
+    }
+
+    public void testADirectoryBesideTheProjectWhoseNameGoesOnFromItIsNotWrittenBackAsTheProject() {
+        // As macOS Finder names a copy of the project, "app copy" or "app (1)" (#2776)
+        String projectDir = projectDir();
+
+        String loaded = loadedAfterExpansion("{\"copy\": \"" + projectDir + " copy/lib\", \"numbered\": \"" + projectDir
+                + " (1)/lib\"}");
+
+        assertFalse(loaded, loaded.contains("$PROJECT_DIR$"));
+        assertEquals("{\"copy\": \"" + withUserHome(projectDir + " copy/lib") + "\", \"numbered\": \""
+                + withUserHome(projectDir + " (1)/lib") + "\"}", loaded);
+    }
+
+    public void testAWindowsPathTypedWithEscapedBackslashesIsWrittenBackAsItsMacro() {
+        // The macros as IntelliJ expands them on Windows, whatever the system of the test: a path which the user typed
+        // with escaped backslashes is as portable as one with slashes (#2776)
+        ServiceContainerUtil.replaceService(getProject(), PathMacroManager.class, new PathMacroManager(null) {
+            @Override
+            public String expandPath(String text) {
+                return text == null ? null
+                        : text.replace("$PROJECT_DIR$", "C:/Users/me/app").replace("$USER_HOME$", "C:/Users/me");
+            }
+        }, getTestRootDisposable());
+        var settings = new ProjectLanguageServerSettings(getProject());
+
+        settings.loadState(state(Map.of(ID, "{\"tools\": \"C:\\\\Users\\\\me\\\\tools\", "
+                + "\"lib\": \"C:\\\\Users\\\\me\\\\app\\\\lib\", \"slash\": \"C:/Users/me/tools\", "
+                + "\"other\": \"C:\\\\Users\\\\meta\\\\x\", \"beside\": \"C:\\\\Users\\\\me old\\\\x\"}")));
+
+        assertEquals("{\"tools\": \"$USER_HOME$\\\\tools\", \"lib\": \"$PROJECT_DIR$\\\\lib\", "
+                        + "\"slash\": \"$USER_HOME$/tools\", \"other\": \"C:\\\\Users\\\\meta\\\\x\", "
+                        + "\"beside\": \"C:\\\\Users\\\\me old\\\\x\"}",
+                settings.getLanguageServerSettings(ID).getConfigurationContent());
     }
 
     public void testAPathOfAPathVariableIsNotWrittenBackAsTheVariable() {
