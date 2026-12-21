@@ -878,7 +878,7 @@ public class ProjectLanguageServerSettings extends LanguageServerSettings implem
      * {@code /x/app copy}, which no separator follows, reads as the path followed by an argument.
      */
     private static boolean endsAPath(@NotNull String content, int end) {
-        if (end == content.length() || isSeparator(content, end)) {
+        if (end == content.length()) {
             return true;
         }
         if (isNameCharacter(content, end)) {
@@ -887,30 +887,57 @@ public class ProjectLanguageServerSettings extends LanguageServerSettings implem
         char last = ' ';
         int i = end;
         while (i < content.length()) {
-            char c = content.charAt(i);
-            if (c == '"') {
+            if (content.charAt(i) == '"') {
                 // The end of the JSON string
                 return true;
             }
-            if (isSeparator(content, i)) {
-                return Character.isWhitespace(last) || BEFORE_A_PATH.indexOf(last) >= 0;
+            // A JSON escape is read as the character which it stands for: an escaped backslash or slash is a separator,
+            // an escaped quote is a quote of the name, and an escaped line break, tab or space, as a unicode escape
+            // gives it, is whitespace (#2776)
+            var character = JsonCharacter.at(content, i);
+            if (character.value() == '/' || character.value() == '\\') {
+                // Right after the path, the directory which contains what follows
+                return i == end || Character.isWhitespace(last) || BEFORE_A_PATH.indexOf(last) >= 0;
             }
-            if (c == '\\' && i + 1 < content.length()) {
-                // A JSON escape: \" is a quote of the name, \n, \r, \t, \b and \f are whitespace
-                char escaped = content.charAt(i + 1);
-                last = "nrtbf".indexOf(escaped) >= 0 ? ' ' : escaped;
-                i += 2;
-            } else {
-                last = c;
-                i++;
-            }
+            last = Character.isWhitespace(character.value()) || Character.isISOControl(character.value())
+                    ? ' '
+                    : character.value();
+            i += character.length();
         }
         return true;
     }
 
-    // A separator of JSON text: a slash, or a backslash, escaped
-    private static boolean isSeparator(@NotNull String content, int i) {
-        return content.charAt(i) == '/' || content.startsWith("\\\\", i);
+    /**
+     * A character of JSON text, as an escape stands for it, and the length of its text.
+     *
+     * @param value  the character.
+     * @param length the length of its text: 1, or that of its escape.
+     */
+    private record JsonCharacter(char value, int length) {
+
+        /**
+         * Returns the character of the given JSON text at the given index, as a unicode escape or another escape
+         * stands for it when it starts there.
+         */
+        static @NotNull JsonCharacter at(@NotNull String content, int i) {
+            char c = content.charAt(i);
+            if (c != '\\' || i + 1 >= content.length()) {
+                return new JsonCharacter(c, 1);
+            }
+            char escaped = content.charAt(i + 1);
+            if (escaped == 'u' && i + 6 <= content.length()
+                    && content.substring(i + 2, i + 6).chars().allMatch(digit -> Character.digit(digit, 16) >= 0)) {
+                return new JsonCharacter((char) Integer.parseInt(content.substring(i + 2, i + 6), 16), 6);
+            }
+            return new JsonCharacter(switch (escaped) {
+                case 'n' -> '\n';
+                case 'r' -> '\r';
+                case 't' -> '\t';
+                case 'b' -> '\b';
+                case 'f' -> '\f';
+                default -> escaped;
+            }, 2);
+        }
     }
 
     // A character which can continue the name of a file or a directory: not a separator, whitespace, a quote, or the
