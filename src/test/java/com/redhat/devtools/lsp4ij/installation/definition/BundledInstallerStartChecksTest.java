@@ -66,6 +66,7 @@ public class BundledInstallerStartChecksTest extends BasePlatformTestCase {
             Map.entry("camel-lsp-server", "Java"),
             Map.entry("lemminx", "Java"),
             Map.entry("sdl-lsp", "Java"),
+            Map.entry("xtc-lsp", "Java"),
             Map.entry("jdt-ls", "Python"),
             Map.entry("omnisharp-roslyn", ".NET"),
             Map.entry("erlang-ls", "Erlang/OTP"),

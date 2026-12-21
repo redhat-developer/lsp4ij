@@ -1,0 +1,18 @@
+{
+  "id": "xtc-lsp",
+  "name": "Ecstasy Language Server",
+  "lastChanged": "0.31.1",
+  "programArgs": {
+    "default": "java --enable-native-access=ALL-UNNAMED -Djava.awt.headless=true -jar \"$USER_HOME$/.lsp4ij/lsp/xtc-lsp/lsp-server-all.jar\""
+  },
+  "fileTypeMappings": [
+    {
+      "fileType": {
+        "patterns": [
+          "*.x"
+        ]
+      },
+      "languageId": "xtc"
+    }
+  ]
+}
