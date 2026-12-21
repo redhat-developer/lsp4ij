@@ -248,11 +248,7 @@ public class DebugAdapterServerView implements Disposable {
      *                                can't keep: the settings page then saves nothing.
      */
     public void checkFields() throws ConfigurationException {
-        var transportProblem = debugAdapterServerPanel.validateTransport();
-        if (transportProblem != null && !transportProblem.warning) {
-            // The message of a ValidationInfo is HTML, as ComponentValidator shows it
-            throw new ConfigurationException(transportProblem.message).withHtmlMessage();
-        }
+        checkTransport();
         if (isProjectAdapter()) {
             // Before the folder is written, which would refuse it: the settings of the IDE keep any text
             var configurations = getLaunchConfigurations();
@@ -264,6 +260,14 @@ public class DebugAdapterServerView implements Disposable {
         }
     }
 
+    private void checkTransport() throws ConfigurationException {
+        var transportProblem = debugAdapterServerPanel.validateTransport();
+        if (transportProblem != null && !transportProblem.warning) {
+            // The message of a ValidationInfo is HTML, as ComponentValidator shows it
+            throw new ConfigurationException(transportProblem.message).withHtmlMessage();
+        }
+    }
+
     /**
      * Update the proper debug adapter server from the UI fields.
      *
@@ -271,7 +275,10 @@ public class DebugAdapterServerView implements Disposable {
      *                                written, in which case nothing is saved, and the page keeps the edits: the
      *                                Settings dialog stays open on OK, for another Apply. Also if the debug adapter
      *                                was removed or replaced since the page was opened, in which case nothing is
-     *                                saved, or while its folder was written, or once it was.
+     *                                saved, or while its folder was written, or once it was; or if the command and the
+     *                                transport which it takes from a load of the folder or from an installer can't be
+     *                                used together, as {@link #checkFields()} says, in which case nothing is saved, and
+     *                                the page shows them.
      */
     public void apply() throws ConfigurationException {
         if (debugAdapterServer instanceof ProjectUserDefinedDebugAdapterServerDefinition projectServer
@@ -285,6 +292,10 @@ public class DebugAdapterServerView implements Disposable {
             // A load of the folder which the page didn't take yet, as by a pull just now, which it keeps
             syncFolderChanges();
             takeCommandLineOfInstallers(projectServer);
+            // As the settings page checked them before the Apply, the command and the transport which these took, as
+            // the command of an installer which doesn't take ${port} for a socket on an Auto port: they aren't written
+            // then, and the page shows them, for the user to change (#2742)
+            checkTransport();
         }
         if (debugAdapterServer instanceof UserDefinedDebugAdapterServerDefinition userDefinedServer) {
             var request = new DebugAdapterManager.UpdateDebugAdapterServerRequest(

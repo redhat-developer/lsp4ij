@@ -43,12 +43,14 @@ import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.dap.DebugMode;
 import com.redhat.devtools.lsp4ij.dap.LaunchConfiguration;
+import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplate;
 import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplateBase;
 import com.redhat.devtools.lsp4ij.dap.settings.DebugAdapterServerConfigurable;
 import com.redhat.devtools.lsp4ij.dap.settings.ui.DebugAdapterServerView;
 import com.redhat.devtools.lsp4ij.dap.settings.ui.UICommandLineUpdater;
 import com.redhat.devtools.lsp4ij.project.ProjectDebugAdapters.WriteResult;
+import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
 import org.jetbrains.annotations.NotNull;
 
 import java.io.IOException;
@@ -561,6 +563,36 @@ public class ProjectDebugAdapterWriteFailureTest extends ProjectDebugAdaptersTes
         assertEquals("the run configuration selects it still", LAUNCH_FILE, usesIt.getDebugConfigurationId());
         assertNotNull(folderOf(projectAdapter).findChild(LAUNCH_FILE));
         assertEquals("Renamed", new DebugAdapterFolderReader().read(folderOf(projectAdapter)).name());
+    }
+
+    public void testAnApplyChecksTheCommandWhichItTakesFromAnInstallerWithTheTransportWhichThePageShows()
+            throws Exception {
+        // A socket on an Auto port, for a command which takes ${port}: an installer sets a command which doesn't take
+        // it, while the page shows the command which it took. The Apply takes the command of the installer, and
+        // checks it, as the settings page checked the fields before the Apply: nothing would give the debug adapter
+        // the port, so nothing is written, and the page shows the command, for the user to change (#2742)
+        var model = model(UUID.randomUUID().toString()).toBuilder()
+                .command("project-adapter --port ${port}")
+                .transport(UserDefinedDebugAdapterServerDefinition.SOCKET_AUTO)
+                .build();
+        var projectAdapter = registerProjectAdapter(new ProjectUserDefinedDebugAdapterServerDefinition(getProject(),
+                model, folder(getProject(), "project-adapter")));
+        var adapters = ProjectDebugAdapters.getInstance(getProject());
+        assertWritten(projectAdapter, adapters.write(projectAdapter, projectAdapter.getModel()));
+        var view = openView(projectAdapter);
+        new UICommandLineUpdater(projectAdapter).setCommandLine("installed-adapter");
+        dispatchTheEventsQueuedSoFar();
+        assertEquals("a socket stays a socket", UserDefinedDebugAdapterServerDefinition.SOCKET_AUTO,
+                projectAdapter.getTransport());
+        var revision = projectAdapter.getRevision();
+        view.setAttachAddress("edited.example.org");
+
+        assertEquals(DAPBundle.message("dap.settings.editor.server.validation.socket.port.macro",
+                UserDefinedTransport.PORT_MACRO), messageOfFailed(view::apply));
+
+        assertEquals("the page shows the command of the installer", "installed-adapter", view.getCommandLine());
+        assertEquals("nothing is written", revision, projectAdapter.getRevision());
+        assertNull(new DebugAdapterFolderReader().read(folderOf(projectAdapter)).attachAddress());
     }
 
     public void testAnApplyWhoseCommandFieldDoesntShowTheCommandWhichAnInstallerJustSetKeepsIt() throws Exception {
