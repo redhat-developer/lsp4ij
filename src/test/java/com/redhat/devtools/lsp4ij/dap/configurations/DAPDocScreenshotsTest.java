@@ -88,6 +88,7 @@ import com.redhat.devtools.lsp4ij.project.ProjectDebugAdapterModel;
 import com.redhat.devtools.lsp4ij.project.ProjectDebugAdapters;
 import com.redhat.devtools.lsp4ij.project.ProjectLanguageServerModel;
 import com.redhat.devtools.lsp4ij.project.ProjectLanguageServers;
+import com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport;
 import com.redhat.devtools.lsp4ij.project.ProjectServersLoader;
 import com.redhat.devtools.lsp4ij.project.ProjectUserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.project.ProjectUserDefinedLanguageServerDefinition;
@@ -907,8 +908,11 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
         cleanups.push(configurable::disposeUIResources);
         JComponent component = configurable.createComponent();
         configurable.reset();
-        // The list selects the server once the events which its reset queued run
-        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        // The list selects the server once the events which its reset queued run, also those which a pending write
+        // action holds back on 2025.3+, which one dispatch of the queue doesn't wait for, as on 2026.1 and 2026.2 for
+        // a list of a project: it would be shown with its first node, the group of the project, selected, whose page
+        // stays, as the list shows the page of a later selection only once the delay of its auto-scroll passes
+        ProjectServerTestSupport.dispatchTheEventsQueuedSoFar();
         if (shot.inProject) {
             // Also where no screenshot is written, as on CI: the list groups the servers, and tells that the server of
             // the project replaces the one of the IDE of its id
