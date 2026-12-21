@@ -241,6 +241,23 @@ public final class ProjectServerTestSupport {
     }
 
     /**
+     * Waits until the IDE has written to disk the files of the documents which it saved, as those of a folder which a
+     * write of LSP4IJ changes while they are open in an editor. Since 2026.3, the IDE writes them in the background,
+     * after the save, and the disk has the new text before the write ends, which {@link #assertRevisionOnDisk} doesn't
+     * wait for: the write then deletes its backup and sets the time of the file. One which goes on while the tear down
+     * of the fixture deletes the folder of the project fails the test with a {@code NoSuchFileException}. A synchronous
+     * refresh of the VFS first waits for the writes of the IDE, of any file, which it would otherwise read as they
+     * were: this one refreshes the directory which holds the folder of the given project, which the fixture deletes
+     * with it, and whose children the tests don't change, so that the VFS sees no change in it.
+     *
+     * @param project a project of a heavy fixture, whose folder is in a directory of its own.
+     */
+    public static void waitForTheWritesOfSavedDocuments(@NotNull Project project) {
+        Path folder = Path.of(Objects.requireNonNull(project.getBasePath()));
+        LocalFileSystem.getInstance().refreshNioFiles(List.of(folder.getParent()));
+    }
+
+    /**
      * Returns the notification of a write of the given folder which changed since it was read.
      */
     static @NotNull String changedSinceRead(@NotNull Path folder) {

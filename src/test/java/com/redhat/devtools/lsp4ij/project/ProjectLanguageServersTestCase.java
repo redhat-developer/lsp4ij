@@ -40,6 +40,7 @@ import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.waitForTheLoadOfItsFolder;
+import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.waitForTheWritesOfSavedDocuments;
 
 /**
  * Two open projects, this one, A, and another one, B, for the language servers which a project shares in
@@ -93,6 +94,12 @@ public abstract class ProjectLanguageServersTestCase extends LSPCodeInsightFixtu
             try {
                 Disposer.dispose(otherProjectLifetime);
             } finally {
+                try {
+                    // The fixture deletes the folder of the project then, whose files the IDE may still be writing
+                    waitForTheWritesOfSavedDocuments(getProject());
+                } catch (Throwable e) {
+                    addSuppressedException(e);
+                }
                 super.tearDown();
             }
         }
