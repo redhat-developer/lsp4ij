@@ -16,18 +16,31 @@ print("Hello, " + user + "!")
 
 ## Configure DAP server
 
-1. Install Swift. Please see the [Getting Started Guide on Swift.org](https://www.swift.org/getting-started/) for details on how to install Swift on your system.
-This installation will install the [lldb-dap](https://github.com/llvm/llvm-project/blob/main/lldb/tools/lldb-dap/README.md) DAP server.
+1. Install the [lldb-dap](https://github.com/llvm/llvm-project/blob/main/lldb/tools/lldb-dap/README.md) DAP server:
+   - on macOS, with [Xcode](https://developer.apple.com/xcode/) 16 or later, or its Command Line Tools
+     (`xcode-select --install`);
+   - elsewhere, with a Swift 6 toolchain: see the [Getting Started Guide on Swift.org](https://www.swift.org/getting-started/)
+     for how to install Swift on your system.
 
-2. After the installation, you should have the `lldb-dap` command available (make sure to close and reopen your IDE to ensure the `lldb-dap` command is properly recognized).
+2. Check that `lldb-dap` runs (close and reopen your IDE after the installation, so that it sees the new `PATH`). If you
+   open a terminal and run the following command, you should see how to start it:
 
-If you open a terminal and run the following command:
+   - on macOS, where Xcode doesn't put `lldb-dap` in the `PATH`, with `xcrun`, which finds it, as the command of the
+     template, `xcrun lldb-dap`, does:
 
-```
-lldb-dap -help
-```
+     ```
+     xcrun lldb-dap --help
+     ```
 
-You should see some instructions how to start lldb-dap server.
+   - elsewhere, where it is in the `PATH`:
+
+     ```
+     lldb-dap --help
+     ```
+
+   The installer of the template checks it too, with `Check Installation` in the `Installer` tab of the debug adapter,
+   and says what to install when it can't start it. On macOS, it gives a debug adapter which has the command `lldb-dap`
+   of an earlier template the command `xcrun lldb-dap`.
 
 3. Create a DAP Run/Debug configuration:
 
