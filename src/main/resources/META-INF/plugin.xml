@@ -468,6 +468,9 @@
     </extensions>
 
     <extensions defaultExtensionNs="com.intellij">
+        <!-- Sends the errors which the IDE attributes to LSP4IJ to JetBrains Marketplace, where the plugin's developers
+             see them, as they see its freezes -->
+        <errorHandler implementation="com.intellij.diagnostic.JetBrainsMarketplaceErrorReportSubmitter"/>
         <!-- $ProjectLocationHash$, for a folder of each project outside it, as the data of the JDT Language Server -->
         <macro implementation="com.redhat.devtools.lsp4ij.server.definition.launching.ProjectLocationHashMacro"/>
         <applicationService
