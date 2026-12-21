@@ -80,7 +80,8 @@ import static com.redhat.devtools.lsp4ij.project.LanguageServerFolderReader.TEMP
  *     <li>mappings of languages and file types which this IDE doesn't have stay;</li>
  *     <li>paths in the project and in the user's home are written with {@code $PROJECT_DIR$} and {@code $USER_HOME$};</li>
  *     <li>an optional file whose content is empty isn't created;</li>
- *     <li>a base which the language server no longer has is deleted, but the files of others in {@code base/}.</li>
+ *     <li>a base which the language server no longer has is deleted, but the files of others in {@code base/}; the
+ *     files of a {@code base/} without {@code base/template.json}, which the reader reads as no base, stay (#2742).</li>
  * </ul>
  * Environment variables aren't written, as the project shares none until #2588 part D.
  */
@@ -241,7 +242,12 @@ public final class LanguageServerFolderWriter {
         var base = model.templateBase();
         String prefix = BASE_FOLDER + "/";
         if (base == null) {
-            // A base which the language server no longer has goes, but the files of others in base/
+            // A base which the language server no longer has goes, but the files of others in base/. The files of a
+            // base/ without base/template.json, which the reader reads as no base, as one which a teammate began by
+            // hand, are no base which the language server had: they stay (#2742)
+            if (!existing.files().containsKey(prefix + TEMPLATE_FILE_NAME)) {
+                return new LanguageServerFolderContent(files);
+            }
             return new LanguageServerFolderContent(files, existing.files().keySet().stream()
                     .filter(path -> path.startsWith(prefix)).collect(Collectors.toCollection(LinkedHashSet::new)));
         }
@@ -261,9 +267,8 @@ public final class LanguageServerFolderWriter {
     /**
      * Returns the given files of the folder of the given language server with its id and its template id in
      * {@code template.json}, and no other change ({@link #putIdentity}): the other files stay as they are, also those
-     * which {@link #write} would change, as the files of a base without {@code base/template.json}, which the reader
-     * reads as no base, and which {@link #write} deletes. A copy of the folder of another language server, which loaded
-     * with the id of its name (G7 of #2588), takes that id so, with nothing else changed.
+     * which {@link #write} would change. A copy of the folder of another language server, which loaded with the id of
+     * its name (G7 of #2588), takes that id so, with nothing else changed.
      *
      * @param model    the language server.
      * @param existing the files of the folder now.
@@ -282,9 +287,8 @@ public final class LanguageServerFolderWriter {
     /**
      * Returns the given files of the folder of the given language server with the version of its template which the
      * team ignores in {@code template.json}, and no other change ({@link #putIgnoredTemplateVersion}): the other files
-     * stay as they are, also those which {@link #write} would change, as the files of a base without
-     * {@code base/template.json}, which the reader reads as no base, and which {@link #write} deletes. Ignore this
-     * version of the update of the language server from its template (#2589) writes it so.
+     * stay as they are, also those which {@link #write} would change. Ignore this version of the update of the
+     * language server from its template (#2589) writes it so.
      *
      * @param model    the language server, with the version which the team ignores.
      * @param existing the files of the folder now.

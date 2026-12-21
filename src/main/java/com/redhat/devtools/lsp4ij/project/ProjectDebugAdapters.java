@@ -1062,11 +1062,10 @@ public final class ProjectDebugAdapters implements Disposable {
      * Writes the id of the given debug adapter to its folder, as a copy of the folder of another debug adapter which
      * loaded with the id of its name (G7 of #2588), and nothing else: only the id and the template id of its
      * {@code template.json} change ({@link DebugAdapterFolderWriter#writeId}), not the other files which a write of its
-     * model would change, as the files of a base without {@code base/template.json}, which that write deletes. As
-     * {@link #write(ProjectUserDefinedDebugAdapterServerDefinition, ProjectDebugAdapterModel)}, nothing is written if
-     * the debug adapter is no longer registered, or if its folder no longer has the revision which its model was made
-     * from, and a notification tells why the folder couldn't be written. The debug adapter keeps its command and its
-     * transport.
+     * model would change. As {@link #write(ProjectUserDefinedDebugAdapterServerDefinition, ProjectDebugAdapterModel)},
+     * nothing is written if the debug adapter is no longer registered, or if its folder no longer has the revision
+     * which its model was made from, and a notification tells why the folder couldn't be written. The debug adapter
+     * keeps its command and its transport.
      *
      * @param definition the debug adapter.
      * @return what the write did.
@@ -1113,10 +1112,9 @@ public final class ProjectDebugAdapters implements Disposable {
      * the given debug adapter, for Ignore this version of its update from its template (#2589), and nothing else: only
      * the value of its {@code ignoredTemplateVersion} changes
      * ({@link DebugAdapterFolderWriter#writeIgnoredTemplateVersion}), not the other files which a write of its model
-     * would change, as the files of a base without {@code base/template.json}, which the reader reads as no base, and
-     * which that write deletes. The write is made against the revision which the model of the debug adapter was made
-     * from, and fails, as {@link #writeFromTemplate} does, if the folder changed since, as by a pull which the IDE
-     * hasn't loaded yet.
+     * would change. The write is made against the revision which the model of the debug adapter was made from, and
+     * fails, as {@link #writeFromTemplate} does, if the folder changed since, as by a pull which the IDE hasn't loaded
+     * yet.
      *
      * @param definition the debug adapter.
      * @param version    the version which the team ignores, or null for none.

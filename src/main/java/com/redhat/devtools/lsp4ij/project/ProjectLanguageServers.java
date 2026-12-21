@@ -1201,11 +1201,10 @@ public final class ProjectLanguageServers implements Disposable {
      * Writes the id of the given language server to its folder, as a copy of the folder of another language server
      * which loaded with the id of its name (G7 of #2588), and nothing else: only the id and the template id of its
      * {@code template.json} change ({@link LanguageServerFolderWriter#writeId}), not the other files which a write of
-     * its model would change, as the files of a base without {@code base/template.json}, which that write deletes. As
-     * {@link #write(ProjectUserDefinedLanguageServerDefinition, ProjectLanguageServerModel)}, nothing is written if the
-     * language server is no longer registered, or if its folder no longer has the revision which its model was made
-     * from, and a notification tells why the folder couldn't be written. The language server keeps its command and its
-     * transport.
+     * its model would change. As {@link #write(ProjectUserDefinedLanguageServerDefinition, ProjectLanguageServerModel)},
+     * nothing is written if the language server is no longer registered, or if its folder no longer has the revision
+     * which its model was made from, and a notification tells why the folder couldn't be written. The language server
+     * keeps its command and its transport.
      *
      * @param definition the language server.
      * @return what the write did.
@@ -1251,10 +1250,9 @@ public final class ProjectLanguageServers implements Disposable {
      * the given language server, for Ignore this version of its update from its template (#2589), and nothing else:
      * only the value of its {@code ignoredTemplateVersion} changes
      * ({@link LanguageServerFolderWriter#writeIgnoredTemplateVersion}), not the other files which a write of its model
-     * would change, as the files of a base without {@code base/template.json}, which the reader reads as no base, and
-     * which that write deletes. The write is made against the revision which the model of the language server was made
-     * from, and fails, as {@link #writeFromTemplate} does, if the folder changed since, as by a pull which the IDE
-     * hasn't loaded yet.
+     * would change. The write is made against the revision which the model of the language server was made from, and
+     * fails, as {@link #writeFromTemplate} does, if the folder changed since, as by a pull which the IDE hasn't loaded
+     * yet.
      *
      * @param definition the language server.
      * @param version    the version which the team ignores, or null for none.

@@ -89,7 +89,8 @@ import static com.redhat.devtools.lsp4ij.templates.ServerTemplate.URL_JSON_PROPE
  *     <li>each debug configuration is in the file whose name is its id, {@code launch*.json} or {@code attach*.json},
  *     with its name in its JSON; one whose id is no such name gets a file of its own, as {@code launch.json};</li>
  *     <li>the file of a debug configuration which the debug adapter no longer has, or whose id changed, is deleted,
- *     and so is a base which it no longer has, but the files of others in {@code base/};</li>
+ *     and so is a base which it no longer has, but the files of others in {@code base/}; the files of a
+ *     {@code base/} without {@code base/template.json}, which the reader reads as no base, stay (#2742);</li>
  *     <li>the mappings and a changed socket are merged into the entries of the file, as those of a language server
  *     ({@link TemplateJsonEntries}), and a changed attach into that of the file;</li>
  *     <li>a debug configuration whose id changes, as one which the migration of the DAP run configurations created,
@@ -217,8 +218,12 @@ public final class DebugAdapterFolderWriter {
         // debug configurations are the names of their files in the template already
         String prefix = BASE_FOLDER + "/";
         if (base == null) {
-            // A base which the debug adapter no longer has goes, but the files of others in base/
-            existing.files().keySet().stream().filter(path -> path.startsWith(prefix)).forEach(deletions::add);
+            // A base which the debug adapter no longer has goes, but the files of others in base/. The files of a base/
+            // without base/template.json, which the reader reads as no base, as one which a teammate began by hand, are
+            // no base which the debug adapter had: they stay (#2742)
+            if (existing.files().containsKey(prefix + TEMPLATE_FILE_NAME)) {
+                existing.files().keySet().stream().filter(path -> path.startsWith(prefix)).forEach(deletions::add);
+            }
         } else {
             JsonObject baseTemplate = jsonObject(current, prefix + TEMPLATE_FILE_NAME);
             Map<String, JsonElement> values = new LinkedHashMap<>();
@@ -238,8 +243,7 @@ public final class DebugAdapterFolderWriter {
      * Returns the given files of the folder of the given debug adapter with its id and its template id in
      * {@code template.json}, which only their values change in its text, as for a language server
      * ({@link LanguageServerFolderWriter#writeId}), and no other change: the other files stay as they are, also
-     * those which {@link #write} would change, as the files of a base without {@code base/template.json}, which the
-     * reader reads as no base, and which {@link #write} deletes, or a debug configuration whose file it would rename.
+     * those which {@link #write} would change, as a debug configuration whose file it would rename.
      * A copy of the folder of another debug adapter, which loaded with the id of its name (G7 of #2588), takes that id
      * so, with nothing else changed.
      *
@@ -263,9 +267,8 @@ public final class DebugAdapterFolderWriter {
      * Returns the given files of the folder of the given debug adapter with the version of its template which the team
      * ignores in {@code template.json}, and no other change, as for a language server
      * ({@link LanguageServerFolderWriter#writeIgnoredTemplateVersion}): the other files stay as they are, also those
-     * which {@link #write} would change, as the files of a base without {@code base/template.json}, which the reader
-     * reads as no base, and which {@link #write} deletes. Ignore this version of the update of the debug adapter from
-     * its template (#2589) writes it so.
+     * which {@link #write} would change, as a debug configuration whose file it would rename. Ignore this version of
+     * the update of the debug adapter from its template (#2589) writes it so.
      *
      * @param model    the debug adapter, with the version which the team ignores, whose debug configurations have the
      *                 names of their files of the given files as their ids, as the reader and {@link #write} give them.
