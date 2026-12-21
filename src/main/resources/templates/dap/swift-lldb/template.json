@@ -1,8 +1,9 @@
 {
   "id": "swift-lldb",
   "name": "Swift lldb-dap",
-  "lastChanged": "0.31.0",
+  "lastChanged": "0.31.1",
   "launch": {
+    "mac": "xcrun lldb-dap",
     "default": "lldb-dap"
   },
   "attach": {
