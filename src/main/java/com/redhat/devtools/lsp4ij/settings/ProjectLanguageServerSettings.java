@@ -857,7 +857,7 @@ public class ProjectLanguageServerSettings extends LanguageServerSettings implem
         int start = content.indexOf(path);
         while (start >= 0) {
             int end = start + path.length();
-            if (!isNameCharacter(content, start - 1) && endsAPath(content, end)) {
+            if (startsAPath(content, start) && endsAPath(content, end)) {
                 collapsed.append(content, written, start).append(macro);
                 written = end;
                 start = content.indexOf(path, end);
@@ -920,6 +920,23 @@ public class ProjectLanguageServerSettings extends LanguageServerSettings implem
          * Returns the character of the given JSON text at the given index, as a unicode escape or another escape
          * stands for it when it starts there.
          */
+        /**
+         * Returns the character of the given JSON text which ends right before the given index, which is not 0, as a
+         * unicode escape or another escape stands for it when it ends there.
+         */
+        static @NotNull JsonCharacter before(@NotNull String content, int end) {
+            if (end >= 6 && content.charAt(end - 5) == 'u' && isEscape(content, end - 6)) {
+                var character = at(content, end - 6);
+                if (character.length() == 6) {
+                    return character;
+                }
+            }
+            if (end >= 2 && isEscape(content, end - 2)) {
+                return at(content, end - 2);
+            }
+            return new JsonCharacter(content.charAt(end - 1), 1);
+        }
+
         static @NotNull JsonCharacter at(@NotNull String content, int i) {
             char c = content.charAt(i);
             if (c != '\\' || i + 1 >= content.length()) {
@@ -943,8 +960,34 @@ public class ProjectLanguageServerSettings extends LanguageServerSettings implem
 
     // A character which can continue the name of a file or a directory: not a separator, whitespace, a quote, or the
     // punctuation which separates paths in a list, a command or JSON
-    private static boolean isNameCharacter(@NotNull String content, int i) {
-        return i >= 0 && i < content.length() && isNameCharacter(content.charAt(i));
+    /**
+     * Returns true if a path of the given JSON which starts at the given index starts there: at the start of the text,
+     * or after a space, a quote or punctuation, also as a JSON escape stands for it, as a space typed as a unicode
+     * escape after {@code --root}. Not after a character of a name, as the {@code A} of {@code A/x/app}, typed as a
+     * letter or as an escape, nor inside an escape, as the escaped slash of {@code \/x/app}, where the macro would
+     * follow a lone backslash (#2776).
+     */
+    private static boolean startsAPath(@NotNull String content, int start) {
+        if (start == 0) {
+            return true;
+        }
+        if (isEscape(content, start - 1)) {
+            return false;
+        }
+        return !isNameCharacter(JsonCharacter.before(content, start).value());
+    }
+
+    // Whether the backslash of the given JSON text at the given index starts an escape, rather than ends the escape of
+    // a backslash: when an even number of backslashes comes before it
+    private static boolean isEscape(@NotNull String content, int i) {
+        if (content.charAt(i) != '\\') {
+            return false;
+        }
+        int backslashes = 0;
+        while (i - backslashes > 0 && content.charAt(i - backslashes - 1) == '\\') {
+            backslashes++;
+        }
+        return backslashes % 2 == 0;
     }
 
     private static boolean isNameCharacter(char c) {

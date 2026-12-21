@@ -108,6 +108,32 @@ public class ProjectLanguageServerSettingsTest extends BasePlatformTestCase {
                 + withUserHome(projectDir + "\\u0041") + "\"}", loaded);
     }
 
+    public void testTheDirectoryOfTheProjectIsWrittenBackAfterAnEscapedSpaceOrTab() {
+        // The JSON escapes of a space and of a tab before the path, which stand for them (#2776)
+        assertLoadedAsTyped("{\"command\": \"--root\\u0020$PROJECT_DIR$/lib\"}");
+        assertLoadedAsTyped("{\"command\": \"--root\\t$PROJECT_DIR$/lib\"}");
+    }
+
+    public void testADirectoryWhichStartsWithAnEscapedLetterOrSlashBeforeTheProjectIsNotWrittenBackAsTheProject() {
+        // A project at /x/app, whatever the system of the test. A/x/app/lib, with the A as a JSON escape, is not in the
+        // project; and the macro can't follow the backslash of an escaped slash, as \/x/app/lib, which would make the
+        // JSON invalid (#2776)
+        ServiceContainerUtil.replaceService(getProject(), PathMacroManager.class, new PathMacroManager(null) {
+            @Override
+            public String expandPath(String text) {
+                return text == null ? null : text.replace("$PROJECT_DIR$", "/x/app").replace("$USER_HOME$", "/home/me");
+            }
+        }, getTestRootDisposable());
+        var settings = new ProjectLanguageServerSettings(getProject());
+        String typed = "{\"lib\": \"\\u0041/x/app/lib\", \"escaped\": \"\\/x/app/lib\", \"spaced\": \"--root\\u0020/x/app/lib\"}";
+
+        settings.loadState(state(Map.of(ID, typed)));
+
+        assertEquals("{\"lib\": \"\\u0041/x/app/lib\", \"escaped\": \"\\/x/app/lib\", "
+                        + "\"spaced\": \"--root\\u0020$PROJECT_DIR$/lib\"}",
+                settings.getLanguageServerSettings(ID).getConfigurationContent());
+    }
+
     public void testTheDirectoriesOfTheProjectInAListOfPathsAreWrittenBack() {
         assertLoadedAsTyped("{\"path\": \"$PROJECT_DIR$;$PROJECT_DIR$/b\"}");
         assertLoadedAsTyped("{\"path\": \"$PROJECT_DIR$:$PROJECT_DIR$/lib\"}");
