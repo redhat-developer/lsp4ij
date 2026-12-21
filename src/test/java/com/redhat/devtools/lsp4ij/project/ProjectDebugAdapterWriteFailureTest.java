@@ -66,6 +66,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import java.util.logging.Level;
 
 import static com.redhat.devtools.lsp4ij.project.LanguageServerFolderContent.BASE_FOLDER;
@@ -556,6 +557,38 @@ public class ProjectDebugAdapterWriteFailureTest extends ProjectDebugAdaptersTes
         view.setCommandLine(projectAdapter.getCommandLine());
 
         name.set("Renamed");
+        view.apply();
+
+        assertEquals("the debug configuration keeps its file", List.of(LAUNCH_FILE),
+                projectAdapter.getLaunchConfigurations().stream().map(LaunchConfiguration::getId).toList());
+        assertEquals("the run configuration selects it still", LAUNCH_FILE, usesIt.getDebugConfigurationId());
+        assertNotNull(folderOf(projectAdapter).findChild(LAUNCH_FILE));
+        assertEquals("Renamed", new DebugAdapterFolderReader().read(folderOf(projectAdapter)).name());
+    }
+
+    public void testAnApplyAgainAfterOneWhichFailedKeepsTheDebugConfigurationWhichTheFirstWriteOfAnInstallerNamed()
+            throws Exception {
+        // As testAnApplyAfterTheFirstWriteOfAnInstallerKeepsTheDebugConfigurationWhichARunConfigurationSelects, but the
+        // first Apply fails, as when the user cancels the checkout of a file: the next one keeps the file of the debug
+        // configuration which the run configuration selects, rather than delete it (#2742)
+        var projectAdapter = registerProjectAdapter(UUID.randomUUID().toString());
+        var usesIt = addRunConfiguration(getProject(), "Uses it", projectAdapter.getId());
+        usesIt.setDebugConfigurationId("project_launch");
+        var name = new AtomicReference<>("Project adapter");
+        var view = new DebugAdapterServerView(projectAdapter, name::get, getProject());
+        Disposer.register(viewsLifetime, view);
+        view.reset();
+        new UICommandLineUpdater(projectAdapter).setCommandLine("installed-adapter");
+        dispatchTheEventsQueuedSoFar();
+        assertEquals(LAUNCH_FILE, usesIt.getDebugConfigurationId());
+        view.setCommandLine(projectAdapter.getCommandLine());
+        name.set("Renamed");
+        var refused = new AtomicBoolean(true);
+        refuseCheckouts(refused::get);
+
+        assertEquals(DAPBundle.message("dap.project.write.failed.apply", projectAdapter.getFolder(),
+                projectAdapter.getDisplayName(), "Not checked out"), messageOfFailed(view::apply));
+        refused.set(false);
         view.apply();
 
         assertEquals("the debug configuration keeps its file", List.of(LAUNCH_FILE),
@@ -1533,9 +1566,20 @@ public class ProjectDebugAdapterWriteFailureTest extends ProjectDebugAdaptersTes
      * Refuses to check out the files of the VCS for the rest of the test, as when the user cancels the dialog.
      */
     private void refuseCheckouts() {
+        refuseCheckouts(() -> true);
+    }
+
+    /**
+     * Refuses to check out the files of the VCS for the rest of the test while the given condition holds, as when the
+     * user cancels the dialog of one Apply, and accepts that of the next.
+     */
+    private void refuseCheckouts(@NotNull BooleanSupplier refused) {
         ServiceContainerUtil.replaceService(getProject(), ReadonlyStatusHandler.class, new ReadonlyStatusHandler() {
             @Override
             public @NotNull OperationStatus ensureFilesWritable(@NotNull Collection<? extends VirtualFile> files) {
+                if (!refused.getAsBoolean()) {
+                    return checkedOut();
+                }
                 VirtualFile[] notCheckedOut = files.toArray(VirtualFile.EMPTY_ARRAY);
                 return new OperationStatus() {
                     @Override
