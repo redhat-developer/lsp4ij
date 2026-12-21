@@ -1124,8 +1124,26 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
      * servers which the page lists, of the IDE, and of the project, which the list shows too (#2588, #2770).
      */
     @NotNull Set<String> takenServerNames() {
-        var taken = new HashSet<>(LanguageServerNames.takenIn(project, null));
-        taken.addAll(LanguageServerNames.takenBy(serverDefinitionsSupplier.get().stream(), null));
+        return takenServerNames(null);
+    }
+
+    /**
+     * Returns the names which a language server other than the one of the given id can't take: those of the
+     * user-defined language servers of the IDE and of the project, and those which their pages have, as a rename of a
+     * language server of the project, which it takes only once the page is applied (#2770).
+     */
+    private @NotNull Set<String> takenServerNames(@Nullable String exceptId) {
+        var taken = new HashSet<>(LanguageServerNames.takenIn(project, exceptId));
+        taken.addAll(LanguageServerNames.takenBy(serverDefinitionsSupplier.get().stream(), exceptId));
+        if (myRoot != null) {
+            serverConfigurables().stream()
+                    .filter(page -> page.getEditableObject() instanceof UserDefinedLanguageServerDefinition definition
+                            && !definition.getId().equals(exceptId))
+                    .map(LanguageServerConfigurable::getDisplayName)
+                    .filter(Objects::nonNull)
+                    .map(String::trim)
+                    .forEach(taken::add);
+        }
         return taken;
     }
 
@@ -1287,7 +1305,12 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
     private @NotNull MyNode nodeOf(@NotNull LanguageServerDefinition definition,
                                    @NotNull Map<LanguageServerDefinition, MyNode> nodes) {
         MyNode node = nodes.remove(definition);
-        return node != null ? node : new ServerNode(new LanguageServerConfigurable(definition, TREE_UPDATER, project));
+        if (node != null) {
+            return node;
+        }
+        var page = new LanguageServerConfigurable(definition, TREE_UPDATER, project);
+        page.setTakenNames(() -> takenServerNames(definition.getId()));
+        return new ServerNode(page);
     }
 
     /**

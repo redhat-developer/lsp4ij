@@ -29,6 +29,7 @@ import com.intellij.openapi.fileEditor.FileDocumentManager;
 import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.fileEditor.ex.FileEditorManagerEx;
 import com.intellij.openapi.fileTypes.PlainTextFileType;
+import com.intellij.openapi.options.ConfigurationException;
 import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.ui.DialogWrapper;
 import com.intellij.openapi.ui.MasterDetailsComponent;
@@ -46,6 +47,7 @@ import com.intellij.ui.EditorNotificationPanel;
 import com.intellij.ui.HyperlinkLabel;
 import com.intellij.ui.components.ActionLink;
 import com.intellij.util.ThrowableConsumer;
+import com.intellij.util.ThrowableRunnable;
 import com.intellij.util.ui.UIUtil;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
@@ -332,6 +334,72 @@ public class LanguageServerListProjectGroupsTest extends ProjectLanguageServersT
         configurable.apply();
         assertEquals("Renamed", read(projectServer).name());
         assertFalse(configurable.isModified());
+    }
+
+    /**
+     * A rename of a language server of the project, which it takes only once the page is applied, is a name which
+     * another language server can't take, nor a language server loaded from a template, while it waits (#2770).
+     */
+    public void testANameTypedOnThePageOfALanguageServerOfTheProjectIsTakenBeforeItIsApplied() throws Exception {
+        var projectServer = create(UUID.randomUUID().toString(), "Project server");
+        var ideServer = addIdeServer(UUID.randomUUID().toString(), "IDE server");
+        openSettings();
+        var projectPage = (LanguageServerConfigurable) nodeOf(projectServer).getConfigurable();
+        var idePage = (LanguageServerConfigurable) nodeOf(ideServer).getConfigurable();
+
+        projectPage.setDisplayName("Renamed");
+        assertEquals("the language server takes the name once the page is applied", "Project server",
+                projectServer.getDisplayName());
+
+        var refused = refusalOf(() -> idePage.checkName("Renamed"));
+        assertEquals(LanguageServerBundle.messagePlain("new.language.server.dialog.validation.serverName.taken",
+                "Renamed"), refused.getMessage());
+        assertTrue("the name which a template loaded in the New Language Server dialog can't keep",
+                configurable.takenServerNames().contains("Renamed"));
+        // Its own page, and the name which the language server of the project has until the page is applied
+        projectPage.checkName("Renamed");
+        refusalOf(() -> idePage.checkName("Project server"));
+    }
+
+    /**
+     * An apply doesn't give a language server of the project a name which it was renamed to on its page when another
+     * language server took that name since, and keeps the name it has.
+     */
+    public void testAnApplyRefusesANameTypedOnThePageWhichAnotherLanguageServerTookSince() throws Exception {
+        var projectServer = create(UUID.randomUUID().toString(), "Project server");
+        var ideServer = addIdeServer(UUID.randomUUID().toString(), "IDE server");
+        openSettings();
+        configurable.selectNodeAndInitializeDetails(projectServer);
+        var projectPage = (LanguageServerConfigurable) nodeOf(projectServer).getConfigurable();
+
+        projectPage.setDisplayName("Renamed");
+        // As a language server which a pull adds, or a rename which doesn't go through the name field
+        ideServer.setName("Renamed");
+
+        var refused = refusalOf(() -> configurable.apply());
+        assertEquals(LanguageServerBundle.messagePlain("new.language.server.dialog.validation.serverName.taken",
+                "Renamed"), refused.getMessage());
+        assertEquals("Project server", read(projectServer).name());
+        assertEquals("Project server", projectServer.getDisplayName());
+    }
+
+    /**
+     * A language server of the project which has the name of another language server, as two could before 0.31.1,
+     * applies its other edits: an apply refuses only a name which the page gives it.
+     */
+    public void testALanguageServerOfTheProjectWithTheNameOfAnotherAppliesItsOtherEdits() throws Exception {
+        var projectServer = create(UUID.randomUUID().toString(), "Same name");
+        addIdeServer(UUID.randomUUID().toString(), "Same name");
+        openSettings();
+        configurable.selectNodeAndInitializeDetails(projectServer);
+        var view = ((LanguageServerConfigurable) nodeOf(projectServer).getConfigurable()).getView();
+        assertNotNull(view);
+
+        view.setCommandLine("server --verbose");
+        configurable.apply();
+
+        assertEquals("server --verbose", read(projectServer).command());
+        assertEquals("Same name", read(projectServer).name());
     }
 
     public void testThePageOfALanguageServerOfTheProjectTellsWhereItIsStoredAndWhatStaysOnThisMachine() {
@@ -1638,6 +1706,18 @@ public class LanguageServerListProjectGroupsTest extends ProjectLanguageServersT
 
     private void openSettings() {
         openSettings(new LanguageServerListConfigurable(getProject()));
+    }
+
+    /**
+     * Returns why the given check, or apply, refused a name, which it must.
+     */
+    private static @NotNull ConfigurationException refusalOf(@NotNull ThrowableRunnable<ConfigurationException> check) {
+        try {
+            check.run();
+        } catch (ConfigurationException e) {
+            return e;
+        }
+        throw new AssertionError("the name wasn't refused");
     }
 
     private void openSettings(@NotNull LanguageServerListConfigurable list) {
