@@ -337,6 +337,9 @@ public class LanguageServerWrapper implements Disposable {
         this.openedDocuments = new ConcurrentHashMap<>();
         this.closedDocuments = new ConcurrentHashMap<>();
         this.fileListener = new LSPFileListener(this);
+        // Deprecated from IntelliJ 2027.1 for addAsyncFileListenerBackgroundable, which is experimental in 2025.3 and
+        // stable in 2026.2, and which runs the listener off the EDT: the workspace/will*Files edits that it applies
+        // before a change would then need a write action of their own (#2799)
         VirtualFileManager.getInstance().addAsyncFileListener(fileListener, this);
 
         String projectName = sanitize(!serverDefinition.isSingleton() ? ("@" + project.getName()) : "");  //$NON-NLS-1$//$NON-NLS-2$

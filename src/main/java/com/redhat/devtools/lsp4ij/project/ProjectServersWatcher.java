@@ -122,6 +122,8 @@ final class ProjectServersWatcher implements AsyncFileListener, Disposable {
                 Alarm.ThreadToUse.POOLED_THREAD);
         // A pull's refreshes come one after the other: its load waits for the last of them
         queue.setRestartTimerOnAdd(true);
+        // Deprecated from IntelliJ 2027.1 for addAsyncFileListenerBackgroundable, which is experimental in 2025.3 and
+        // stable in 2026.2 (#2799)
         VirtualFileManager.getInstance().addAsyncFileListener(this, this);
         // As a project whose base isn't one of its content roots, which the IDE doesn't watch then; released with it
         watchRequest = LocalFileSystem.getInstance().addRootToWatch(rootPath, true);
