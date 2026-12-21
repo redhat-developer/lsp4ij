@@ -52,6 +52,10 @@ or in `Settings | Languages & Frameworks | Language Servers (LSP4IJ)`:
 The `Server tab` requires the `server name` and `command` fields to be set. A language server which runs already, and
 to which LSP4IJ attaches over a socket, needs no command, but its port (see [Transport](#transport)).
 
+The server name can't be one which another user-defined language server, of the IDE or of the project, has: two
+language servers of the same name couldn't be told apart, neither in the settings nor in the LSP Consoles. The New
+Language Server dialog and the name field of the settings page refuse such a name, and say which.
+
 Without a working directory, the language server runs in the project's directory, and with
 [several instances](#several-language-server-instances), each instance in its root, so that it gets the
 [environment of that directory](#directory-specific-environment-variables). The empty `Working Directory` field shows
@@ -563,6 +567,9 @@ merges the ones which this IDE resolves.
 ## Using template
 Template can be used to quickly create user defined language server pre-filled 
 with server name, command, mappings and potential configurations.
+
+When a language server has the name of the template already, as when a template exported from it is imported again,
+the new one gets the name with a number, as `CSS Language Server (2)`.
 
 #### Default template
 The `Choose template...` link, next to `Template` in the New Language Server dialog, lists the default language server
