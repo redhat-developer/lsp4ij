@@ -35,6 +35,7 @@ import com.redhat.devtools.lsp4ij.project.ProjectLanguageServerModel;
 import com.redhat.devtools.lsp4ij.project.ProjectLanguageServers;
 import com.redhat.devtools.lsp4ij.project.ServerStoreChoice;
 import com.redhat.devtools.lsp4ij.project.StoredInRow;
+import com.redhat.devtools.lsp4ij.settings.LanguageServerNames;
 import com.redhat.devtools.lsp4ij.settings.UIConfiguration;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate;
@@ -57,6 +58,7 @@ import java.awt.event.ActionEvent;
 import java.io.IOException;
 import java.util.*;
 import java.util.List;
+import java.util.function.Supplier;
 
 import static com.redhat.devtools.lsp4ij.LSPNotificationConstants.LSP4IJ_GENERAL_NOTIFICATIONS_ID;
 
@@ -93,10 +95,14 @@ public class NewLanguageServerDialog extends DialogWrapper {
     // its fields, which its validation would otherwise replace, until the user changes the name or the choice; null if
     // none
     private @Nullable String storeFailure;
+    // The names which the new language server can't take: a template's name gets a number when one has it, and the
+    // name field refuses one which the user types (#2770)
+    private @NotNull Supplier<? extends @NotNull Set<String>> takenNames;
 
     public NewLanguageServerDialog(@NotNull Project project) {
         super(project);
         this.project = project;
+        this.takenNames = () -> LanguageServerNames.takenIn(project, null);
         super.setTitle(LanguageServerBundle.message("new.language.server.dialog.title"));
         init();
         initValidation();
@@ -143,6 +149,7 @@ public class NewLanguageServerDialog extends DialogWrapper {
             }
         });
 
+        languageServerPanel.setNameTaken(name -> takenNames.get().contains(name));
         // Add validation
         addValidator(this.languageServerPanel.getServerName());
         // The name of the folder of the language server in the project, which the choice shows, follows its name
@@ -407,9 +414,9 @@ public class NewLanguageServerDialog extends DialogWrapper {
         }
         this.currentTemplate = template;
         templateBase = template != LanguageServerTemplate.NEW_TEMPLATE ? LanguageServerTemplateBase.of(template) : null;
-        // Update name
+        // Update name, with a number when a language server has it already (#2770)
         var serverName = this.languageServerPanel.getServerName();
-        serverName.setText(template.getName() != null ? template.getName() : "");
+        serverName.setText(LanguageServerNames.unique(template.getName(), takenNames.get()));
 
         // Update server Url
         languageServerPanel.setServerUrl(template.getUrl());
@@ -452,6 +459,19 @@ public class NewLanguageServerDialog extends DialogWrapper {
 
         updateHelpButton();
         return true;
+    }
+
+    /**
+     * Sets the names which the new language server can't take, as those of the language servers which the settings
+     * page lists, before a template is loaded: a template's name gets a number when one of them is it, and the name
+     * field refuses one which the user types (#2770). By default, those of the user-defined language servers of the
+     * IDE and of the project.
+     *
+     * @param takenNames the names, trimmed.
+     */
+    @ApiStatus.Internal
+    public void setTakenNames(@NotNull Supplier<? extends @NotNull Set<String>> takenNames) {
+        this.takenNames = takenNames;
     }
 
     @ApiStatus.Internal

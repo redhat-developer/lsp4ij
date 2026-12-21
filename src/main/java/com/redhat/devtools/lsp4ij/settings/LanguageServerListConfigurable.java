@@ -268,6 +268,7 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
                     return;
                 }
                 NewLanguageServerDialog dialog = new NewLanguageServerDialog(project);
+                dialog.setTakenNames(() -> takenServerNames());
                 dialog.show();
             }
 
@@ -1108,48 +1109,24 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
             return null;
         }
         NewLanguageServerDialog dialog = new NewLanguageServerDialog(project);
+        // The template's name, unless a language server has it, as the export of one which comes back: then the name
+        // with a number, as CSS Language Server (2)
+        dialog.setTakenNames(this::takenServerNames);
         if (!dialog.tryLoadFromTemplate(template)) {
             Disposer.dispose(dialog.getDisposable());
             return null;
         }
-        String uniqueName = allocateUniqueImportedServerName(template.getName());
-        if (!uniqueName.isEmpty()) {
-            dialog.setServerName(uniqueName);
-        }
         return dialog;
     }
 
-    @NotNull String allocateUniqueImportedServerName(@Nullable String baseName) {
-        String trimmed = baseName != null ? baseName.trim() : "";
-        if (trimmed.isEmpty()) {
-            return "";
-        }
-        Set<String> existingNames = new HashSet<>();
-        for (LanguageServerDefinition def : serverDefinitionsSupplier.get()) {
-            if (def instanceof UserDefinedLanguageServerDefinition) {
-                existingNames.add(def.getDisplayName());
-            }
-        }
-        for (LanguageServerDefinition def : LanguageServersRegistry.getInstance().getServerDefinitions()) {
-            if (def instanceof UserDefinedLanguageServerDefinition) {
-                existingNames.add(def.getDisplayName());
-            }
-        }
-        // And those of the project, which the list shows too (#2588), as the export of one which Export All exports
-        // comes back
-        for (var def : ProjectLanguageServers.getSnapshot(project).getServerDefinitions()) {
-            existingNames.add(def.getDisplayName());
-        }
-        if (!existingNames.contains(trimmed)) {
-            return trimmed;
-        }
-        int suffix = 2;
-        String candidate;
-        do {
-            candidate = trimmed + " (" + suffix + ")";
-            suffix++;
-        } while (existingNames.contains(candidate));
-        return candidate;
+    /**
+     * Returns the names which a new language server of this page can't take: those of the user-defined language
+     * servers which the page lists, of the IDE, and of the project, which the list shows too (#2588, #2770).
+     */
+    @NotNull Set<String> takenServerNames() {
+        var taken = new HashSet<>(LanguageServerNames.takenIn(project, null));
+        taken.addAll(LanguageServerNames.takenBy(serverDefinitionsSupplier.get().stream(), null));
+        return taken;
     }
 
     void onImportedServerConfirmed(@Nullable AnActionEvent e,
