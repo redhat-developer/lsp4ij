@@ -97,6 +97,20 @@ public class ProjectLanguageServerViewTest extends ProjectLanguageServersTestCas
         assertFalse(view.isModified());
     }
 
+    public void testAFolderWithoutANameIsntEditedAfterReset() {
+        // A template.json without a name: the page shows the name of the folder, which the server goes by, and isn't
+        // edited after a Reset, as the page of a debug adapter (#2742)
+        var unnamed = model(UUID.randomUUID().toString(), PATTERN).toBuilder().name(null).build();
+        var projectServer = registerProjectServer(newProjectServer(getProject(), unnamed,
+                folder(getProject(), "unnamed-server"), newMockServer()));
+        var view = newView(projectServer, getProject());
+
+        assertEquals("unnamed-server", projectServer.getDisplayName());
+        assertFalse(view.isModified());
+        view.reset();
+        assertFalse(view.isModified());
+    }
+
     public void testALanguageServerOfTheIdeHasItsEnvironmentVariables() {
         var ideServer = addIdeServer(UUID.randomUUID().toString(), "IDE server");
         var view = newView(ideServer, getProject());
