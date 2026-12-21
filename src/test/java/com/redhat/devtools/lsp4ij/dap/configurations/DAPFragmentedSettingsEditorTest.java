@@ -308,6 +308,9 @@ public class DAPFragmentedSettingsEditorTest extends BasePlatformTestCase {
 
         // As the dialog showed its check box above an editor which isn't fragmented
         assertDoesntContain(editor.modifyOptions().stream().map(Option::name).toList(), allowMultipleInstances());
+        // The working directory is in a group of the operating system all the same
+        assertContainsElements(editor.modifyOptions(), new Option(
+                DAPBundle.message("dap.settings.editor.fragment.group.operatingSystem"), workingDirectory(), false));
     }
 
     // Stored as DAPSettingsEditor stores it

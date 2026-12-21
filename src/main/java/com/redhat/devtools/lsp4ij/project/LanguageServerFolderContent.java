@@ -15,7 +15,6 @@ package com.redhat.devtools.lsp4ij.project;
 
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.fileEditor.FileDocumentManager;
-import com.intellij.openapi.vfs.CharsetToolkit;
 import com.intellij.openapi.vfs.VfsUtil;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.util.ThrowableRunnable;
@@ -68,6 +67,8 @@ import static com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTempl
 public record LanguageServerFolderContent(@NotNull Map<String, String> files, @NotNull Set<String> deletions) {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(LanguageServerFolderContent.class);
+
+    private static final byte[] UTF8_BOM = {(byte) 0xEF, (byte) 0xBB, (byte) 0xBF};
 
     /**
      * The folder of the base of the language server (#2589), in the format of a template (G14 of #2588).
@@ -646,9 +647,15 @@ public record LanguageServerFolderContent(@NotNull Map<String, String> files, @N
      * {@code VfsUtilCore.loadText} reads it.
      */
     private static byte @NotNull [] withoutBom(byte @NotNull [] content) {
-        return CharsetToolkit.hasUTF8Bom(content)
-                ? Arrays.copyOfRange(content, CharsetToolkit.UTF8_BOM.length, content.length)
-                : content;
+        return hasUtf8Bom(content) ? Arrays.copyOfRange(content, UTF8_BOM.length, content.length) : content;
+    }
+
+    /**
+     * Returns whether the given content starts with the UTF-8 BOM, as {@code CharsetToolkit.hasUTF8Bom} says, which
+     * is internal.
+     */
+    private static boolean hasUtf8Bom(byte @NotNull [] content) {
+        return Arrays.equals(content, 0, Math.min(UTF8_BOM.length, content.length), UTF8_BOM, 0, UTF8_BOM.length);
     }
 
     /**
