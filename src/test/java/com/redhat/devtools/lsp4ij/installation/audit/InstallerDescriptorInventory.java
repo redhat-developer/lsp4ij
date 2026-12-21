@@ -16,7 +16,6 @@ import com.google.gson.JsonParser;
 import com.intellij.util.system.CpuArch;
 import com.redhat.devtools.lsp4ij.JSONUtils;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerTaskFactoryBase;
-import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -27,10 +26,8 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.stream.Stream;
 
 /**
@@ -38,7 +35,6 @@ import java.util.stream.Stream;
  * {@code download} configurations across all applicable OS and architecture combinations
  * using {@link InstallerTaskFactoryBase#getStringFromOs}.
  */
-@ApiStatus.Internal
 public final class InstallerDescriptorInventory {
 
     public enum ServerKind {
@@ -81,6 +77,7 @@ public final class InstallerDescriptorInventory {
                                @NotNull Path descriptorPath,
                                @Nullable GitHubConfig github,
                                @Nullable MavenConfig maven,
+                               @Nullable String descriptorError,
                                boolean hasFallbackUrl,
                                @NotNull JsonObject downloadJson,
                                @NotNull List<PlatformTarget> targets) {
@@ -92,14 +89,13 @@ public final class InstallerDescriptorInventory {
                             int dapDescriptors) {
     }
 
+    private static final List<String> SUPPORTED_OS = List.of("windows", "unix", "mac");
+
     private static final List<PlatformTarget> STANDARD_PLATFORMS = List.of(
             new PlatformTarget("windows", "x86_64", CpuArch.X86_64, "amd64"),
-            new PlatformTarget("windows", "x86", CpuArch.X86, "x86"),
             new PlatformTarget("windows", "arm64", CpuArch.ARM64, "aarch64"),
             new PlatformTarget("unix", "x86_64", CpuArch.X86_64, "amd64"),
-            new PlatformTarget("unix", "x86", CpuArch.X86, "x86"),
             new PlatformTarget("unix", "arm64", CpuArch.ARM64, "aarch64"),
-            new PlatformTarget("unix", "arm32", CpuArch.ARM32, "arm"),
             new PlatformTarget("mac", "x86_64", CpuArch.X86_64, "x86_64"),
             new PlatformTarget("mac", "arm64", CpuArch.ARM64, "aarch64")
     );
@@ -114,6 +110,10 @@ public final class InstallerDescriptorInventory {
      * Discovers all {@code installer.json} descriptors under {@code templatesRoot/{lsp,dap}/.../installer.json}.
      */
     public static @NotNull Inventory discover(@NotNull Path templatesRoot) throws IOException {
+        if (!Files.isDirectory(templatesRoot)) {
+            throw new IllegalArgumentException("Templates root does not exist or is not a directory: " + templatesRoot);
+        }
+
         List<DownloadSpec> specs = new ArrayList<>();
         int lspCount = 0;
         int dapCount = 0;
@@ -152,7 +152,15 @@ public final class InstallerDescriptorInventory {
                 }
             }
         }
-        return new Inventory(List.copyOf(specs), lspCount + dapCount, lspCount, dapCount);
+
+        int totalDescriptors = lspCount + dapCount;
+        if (totalDescriptors == 0) {
+            throw new IllegalStateException("No installer.json descriptors found under: " + templatesRoot);
+        }
+        if (specs.isEmpty()) {
+            throw new IllegalStateException("No download-backed installer descriptors found under: " + templatesRoot);
+        }
+        return new Inventory(List.copyOf(specs), totalDescriptors, lspCount, dapCount);
     }
 
     private static void collectDownloadTasks(@NotNull JsonElement element,
@@ -174,36 +182,52 @@ public final class InstallerDescriptorInventory {
                                                            @NotNull ServerKind kind,
                                                            @NotNull Path descriptorPath,
                                                            @NotNull JsonObject downloadJson) {
-        GitHubConfig github = parseGitHubConfig(downloadJson);
-        MavenConfig maven = parseMavenConfig(downloadJson);
+        List<String> errors = new ArrayList<>();
+        GitHubConfig github = parseGitHubConfig(downloadJson, errors);
+        MavenConfig maven = parseMavenConfig(downloadJson, errors);
+        String descriptorError = errors.isEmpty() ? null : String.join("; ", errors);
         boolean hasFallbackUrl = downloadJson.has("url") && !downloadJson.get("url").isJsonNull();
         List<PlatformTarget> targets = resolveTargets(downloadJson, github);
         return new DownloadSpec(installerId, installerName, kind, descriptorPath, github, maven,
-                hasFallbackUrl, downloadJson, targets);
+                descriptorError, hasFallbackUrl, downloadJson, targets);
     }
 
-    private static @Nullable GitHubConfig parseGitHubConfig(@NotNull JsonObject downloadJson) {
-        JsonObject githubObj = JSONUtils.getJsonObject(downloadJson, "github");
-        if (githubObj == null) {
+    private static @Nullable GitHubConfig parseGitHubConfig(@NotNull JsonObject downloadJson,
+                                                            @NotNull List<String> errors) {
+        if (!downloadJson.has("github") || downloadJson.get("github").isJsonNull()) {
             return null;
         }
+        JsonElement githubElem = downloadJson.get("github");
+        if (!githubElem.isJsonObject()) {
+            errors.add("Invalid 'github' block: expected JSON object");
+            return null;
+        }
+        JsonObject githubObj = githubElem.getAsJsonObject();
         String owner = JSONUtils.getString(githubObj, "owner");
         String repository = JSONUtils.getString(githubObj, "repository");
-        if (owner == null || repository == null) {
+        if (owner == null || owner.isBlank() || repository == null || repository.isBlank()) {
+            errors.add("Incomplete 'github' block: 'owner' and 'repository' are required");
             return null;
         }
         boolean prerelease = JSONUtils.getBoolean(githubObj, "prerelease");
         return new GitHubConfig(owner, repository, prerelease, githubObj);
     }
 
-    private static @Nullable MavenConfig parseMavenConfig(@NotNull JsonObject downloadJson) {
-        JsonObject mavenObj = JSONUtils.getJsonObject(downloadJson, "maven");
-        if (mavenObj == null) {
+    private static @Nullable MavenConfig parseMavenConfig(@NotNull JsonObject downloadJson,
+                                                          @NotNull List<String> errors) {
+        if (!downloadJson.has("maven") || downloadJson.get("maven").isJsonNull()) {
             return null;
         }
+        JsonElement mavenElem = downloadJson.get("maven");
+        if (!mavenElem.isJsonObject()) {
+            errors.add("Invalid 'maven' block: expected JSON object");
+            return null;
+        }
+        JsonObject mavenObj = mavenElem.getAsJsonObject();
         String groupId = JSONUtils.getString(mavenObj, "groupId");
         String artifactId = JSONUtils.getString(mavenObj, "artifactId");
-        if (groupId == null || artifactId == null) {
+        if (groupId == null || groupId.isBlank() || artifactId == null || artifactId.isBlank()) {
+            errors.add("Incomplete 'maven' block: 'groupId' and 'artifactId' are required");
             return null;
         }
         return new MavenConfig(groupId, artifactId);
@@ -223,7 +247,7 @@ public final class InstallerDescriptorInventory {
         for (PlatformTarget target : STANDARD_PLATFORMS) {
             candidates.put(target.id(), target);
         }
-        // Include any additional explicit OS/arch keys declared in url or github.asset (e.g. unix/riscv64)
+        // Include any additional explicit OS/arch keys declared in url or github.asset (e.g. unix/riscv64 or default/riscv64)
         collectExplicitTargets(downloadJson.get("url"), candidates);
         if (github != null && github.githubJson() != null) {
             collectExplicitTargets(github.githubJson().get("asset"), candidates);
@@ -256,16 +280,19 @@ public final class InstallerDescriptorInventory {
         JsonObject osObj = element.getAsJsonObject();
         for (Map.Entry<String, JsonElement> osEntry : osObj.entrySet()) {
             String os = osEntry.getKey();
-            if ("default".equals(os) || !osEntry.getValue().isJsonObject()) {
+            if (!osEntry.getValue().isJsonObject()) {
                 continue;
             }
             JsonObject archObj = osEntry.getValue().getAsJsonObject();
+            List<String> targetOsList = "default".equals(os) ? SUPPORTED_OS : List.of(os);
             for (String archKey : archObj.keySet()) {
                 if ("default".equals(archKey)) {
                     continue;
                 }
-                PlatformTarget target = toPlatformTarget(os, archKey);
-                candidates.putIfAbsent(target.id(), target);
+                for (String targetOs : targetOsList) {
+                    PlatformTarget target = toPlatformTarget(targetOs, archKey);
+                    candidates.putIfAbsent(target.id(), target);
+                }
             }
         }
     }

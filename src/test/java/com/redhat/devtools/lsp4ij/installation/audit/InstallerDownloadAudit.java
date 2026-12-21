@@ -12,6 +12,7 @@ package com.redhat.devtools.lsp4ij.installation.audit;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonArray;
 import com.redhat.devtools.lsp4ij.installation.audit.InstallerDescriptorInventory.DownloadSpec;
 import com.redhat.devtools.lsp4ij.installation.audit.InstallerDescriptorInventory.GitHubConfig;
 import com.redhat.devtools.lsp4ij.installation.audit.InstallerDescriptorInventory.Inventory;
@@ -20,10 +21,14 @@ import com.redhat.devtools.lsp4ij.installation.audit.InstallerDescriptorInventor
 import com.redhat.devtools.lsp4ij.installation.audit.InstallerDescriptorInventory.ServerKind;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerTaskFactoryBase;
 import com.redhat.devtools.lsp4ij.installation.definition.SecretRedactor;
-import com.redhat.devtools.lsp4ij.installation.download.GitHubAssetFetcher;
-import com.redhat.devtools.lsp4ij.installation.download.MavenArtifactFetcher;
+import com.redhat.devtools.lsp4ij.installation.download.AuditFetcherAdapter;
+import com.redhat.devtools.lsp4ij.installation.download.AuditFetcherAdapter.GitHubMatch;
+import com.redhat.devtools.lsp4ij.installation.download.AuditFetcherAdapter.GitHubReleases;
+import com.redhat.devtools.lsp4ij.installation.download.AuditFetcherAdapter.GitHubStatus;
+import com.redhat.devtools.lsp4ij.installation.download.AuditFetcherAdapter.MavenDocs;
+import com.redhat.devtools.lsp4ij.installation.download.AuditFetcherAdapter.MavenMatch;
+import com.redhat.devtools.lsp4ij.installation.download.AuditFetcherAdapter.MavenStatus;
 import com.redhat.devtools.lsp4ij.installation.download.Reporter;
-import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -38,6 +43,8 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -45,10 +52,11 @@ import java.util.regex.Pattern;
 /**
  * Audits all bundled LSP and DAP installer download configurations without installing or executing any server.
  */
-@ApiStatus.Internal
 public class InstallerDownloadAudit {
 
-    private static final int DEFAULT_TIMEOUT_MILLIS = 15_000;
+    private static final int DEFAULT_TIMEOUT_MILLIS = 10_000;
+    private static final int DEFAULT_MAX_RETRIES = 1;
+    private static final long DEFAULT_MAX_RUN_MILLIS = 15 * 60_000L;
     private static final String DEFAULT_GITHUB_API_URL = "https://api.github.com";
     private static final String DEFAULT_MAVEN_SEARCH_URL = "https://search.maven.org";
     private static final String DEFAULT_MAVEN_REPO_URL = "https://repo1.maven.org/maven2";
@@ -57,12 +65,14 @@ public class InstallerDownloadAudit {
 
     public enum Outcome {
         PASS,
+        DEGRADED,
         CONFIRMED_FAILURE,
         INCONCLUSIVE
     }
 
     public enum FailureKind {
         NONE,
+        INVALID_DESCRIPTOR,
         ASSET_NOT_FOUND,
         NO_MATCHING_RELEASE,
         REPO_NOT_FOUND,
@@ -74,9 +84,11 @@ public class InstallerDownloadAudit {
         MISSING_ASSET_PATTERN,
         RATE_LIMITED,
         AUTH_ERROR,
+        PARSE_ERROR,
         NETWORK_ERROR,
         HTTP_ERROR,
-        URL_CHECK_INCONCLUSIVE
+        URL_CHECK_INCONCLUSIVE,
+        UNEXPECTED_ERROR
     }
 
     public enum FreshnessStatus {
@@ -112,18 +124,18 @@ public class InstallerDownloadAudit {
                               @Nullable String message) {
 
         public boolean isDynamicLookupFailure() {
-            return outcome == Outcome.CONFIRMED_FAILURE && switch (failureKind) {
+            return switch (failureKind) {
                 case ASSET_NOT_FOUND, NO_MATCHING_RELEASE, REPO_NOT_FOUND, ASSET_URL_UNREACHABLE,
-                        MAVEN_NOT_FOUND, MAVEN_ARTIFACT_UNREACHABLE, MISSING_ASSET_PATTERN -> true;
+                        MAVEN_NOT_FOUND, MAVEN_ARTIFACT_UNREACHABLE, MISSING_ASSET_PATTERN,
+                        PARSE_ERROR -> true;
                 default -> false;
             };
         }
 
         public boolean isFallbackFailure() {
             return fallbackFailed
-                    || (outcome == Outcome.CONFIRMED_FAILURE
-                    && (failureKind == FailureKind.FALLBACK_URL_UNREACHABLE
-                    || failureKind == FailureKind.MISSING_FALLBACK_URL));
+                    || failureKind == FailureKind.FALLBACK_URL_UNREACHABLE
+                    || failureKind == FailureKind.MISSING_FALLBACK_URL;
         }
 
         public boolean hasReachableFallback() {
@@ -139,6 +151,8 @@ public class InstallerDownloadAudit {
                               int uniqueFallbackUrls,
                               int totalChecks,
                               int passedChecks,
+                              int degradedChecks,
+                              int degradedInstallers,
                               int confirmedFailures,
                               int dynamicLookupFailureChecks,
                               int dynamicLookupFailureInstallers,
@@ -158,11 +172,11 @@ public class InstallerDownloadAudit {
                               @NotNull List<CheckResult> results) {
 
         public int exitCode(boolean failOnOutdated) {
-            if (confirmedFailures > 0) {
+            if (totalChecks <= 0 || downloadInstallers <= 0) {
                 return 1;
             }
-            if (inconclusiveChecks > 0) {
-                return 2;
+            if (confirmedFailures > 0) {
+                return 1;
             }
             if (failOnOutdated && outdatedFallbackChecks > 0) {
                 return 1;
@@ -186,7 +200,8 @@ public class InstallerDownloadAudit {
                     .append(" (").append(uniqueFallbackUrls).append(" unique fallback URLs)\n");
             md.append("- **Platform checks:** ").append(totalChecks)
                     .append(" (").append(passedChecks).append(" passed, ")
-                    .append(confirmedFailures).append(" confirmed failures, ")
+                    .append(degradedChecks).append(" degraded, ")
+                    .append(confirmedFailures).append(" confirmed broken, ")
                     .append(inconclusiveChecks).append(" inconclusive)\n");
             md.append("- **Category breakdown:** ")
                     .append(dynamicLookupFailureInstallers).append(" installer(s) / ")
@@ -204,6 +219,26 @@ public class InstallerDownloadAudit {
                     .append(discrepancyChecks).append(" check(s) with lookup/fallback version disagreements; ")
                     .append(inconclusiveInstallers).append(" installer(s) / ")
                     .append(inconclusiveChecks).append(" check(s) inconclusive\n\n");
+
+            List<CheckResult> broken = results.stream()
+                    .filter(r -> r.outcome() == Outcome.CONFIRMED_FAILURE)
+                    .toList();
+            if (!broken.isEmpty()) {
+                md.append("### Confirmed Broken Platforms\n\n");
+                md.append("| Kind | Installer | Platform | Coordinate | Classification | Fallback Status | Details |\n");
+                md.append("|---|---|---|---|---|---|---|\n");
+                for (CheckResult r : broken) {
+                    md.append("| ").append(r.kind().getFolder())
+                            .append(" | `").append(r.installerId()).append('`')
+                            .append(" | `").append(r.platform()).append('`')
+                            .append(" | ").append(nullToDash(r.coordinate()))
+                            .append(" | `").append(r.failureKind()).append('`')
+                            .append(" | ").append(nullToDash(r.fallbackUrlStatus()))
+                            .append(" | ").append(sanitizeMarkdownCell(r.message()))
+                            .append(" |\n");
+                }
+                md.append('\n');
+            }
 
             List<CheckResult> dynamicFailures = results.stream()
                     .filter(CheckResult::isDynamicLookupFailure)
@@ -245,14 +280,15 @@ public class InstallerDownloadAudit {
                     .toList();
             if (!fallbackFailures.isEmpty()) {
                 md.append("### Fallback URL Failures\n\n");
-                md.append("| Kind | Installer | Platform | Fallback URL | Fallback Status | Details |\n");
-                md.append("|---|---|---|---|---|---|\n");
+                md.append("| Kind | Installer | Platform | Fallback URL | Fallback Status | Outcome | Details |\n");
+                md.append("|---|---|---|---|---|---|---|\n");
                 for (CheckResult r : fallbackFailures) {
                     md.append("| ").append(r.kind().getFolder())
                             .append(" | `").append(r.installerId()).append('`')
                             .append(" | `").append(r.platform()).append('`')
                             .append(" | ").append(nullToDash(r.fallbackUrl()))
                             .append(" | ").append(nullToDash(r.fallbackUrlStatus()))
+                            .append(" | `").append(r.outcome()).append('`')
                             .append(" | ").append(sanitizeMarkdownCell(r.message()))
                             .append(" |\n");
                 }
@@ -264,14 +300,15 @@ public class InstallerDownloadAudit {
                     .toList();
             if (!inconclusive.isEmpty()) {
                 md.append("### Inconclusive Network / API Failures\n\n");
-                md.append("| Kind | Installer | Platform | Coordinate | Classification | Details |\n");
-                md.append("|---|---|---|---|---|---|\n");
+                md.append("| Kind | Installer | Platform | Coordinate | Classification | Fallback Status | Details |\n");
+                md.append("|---|---|---|---|---|---|---|\n");
                 for (CheckResult r : inconclusive) {
                     md.append("| ").append(r.kind().getFolder())
                             .append(" | `").append(r.installerId()).append('`')
                             .append(" | `").append(r.platform()).append('`')
                             .append(" | ").append(nullToDash(r.coordinate()))
                             .append(" | `").append(r.failureKind()).append('`')
+                            .append(" | ").append(nullToDash(r.fallbackUrlStatus()))
                             .append(" | ").append(sanitizeMarkdownCell(r.message()))
                             .append(" |\n");
                 }
@@ -304,8 +341,9 @@ public class InstallerDownloadAudit {
                 appendGroupedFreshnessTable(md, unavailable, false);
             }
 
-            if (dynamicFailures.isEmpty() && fallbackFailures.isEmpty() && inconclusive.isEmpty()
-                    && outdated.isEmpty() && discrepancies.isEmpty() && unavailable.isEmpty()) {
+            if (degradedChecks == 0 && broken.isEmpty() && dynamicFailures.isEmpty() && fallbackFailures.isEmpty()
+                    && inconclusive.isEmpty() && outdated.isEmpty() && discrepancies.isEmpty()
+                    && unavailable.isEmpty()) {
                 md.append("All installer download checks passed and all tracked fallbacks are current.\n");
             }
             return md.toString();
@@ -380,20 +418,24 @@ public class InstallerDownloadAudit {
         }
     };
 
+    private static final class RunContext {
+        private final Map<String, GitHubReleases> githubCache = new HashMap<>();
+        private final Map<String, MavenDocs> mavenCache = new HashMap<>();
+        private final Map<String, UrlReachabilityChecker.Result> urlCache = new HashMap<>();
+    }
+
     private final @NotNull String githubApiUrl;
     private final @NotNull String mavenSearchUrl;
     private final @NotNull String mavenRepoUrl;
     private final @NotNull Function<String, String> environment;
     private final int timeoutMillis;
+    private final int maxRetries;
+    private final long maxRunDurationMillis;
     private final @NotNull UrlReachabilityChecker urlChecker;
-
-    private final Map<String, GitHubAssetFetcher> githubCache = new HashMap<>();
-    private final Map<String, MavenArtifactFetcher> mavenCache = new HashMap<>();
-    private final Map<String, UrlReachabilityChecker.Result> urlCache = new HashMap<>();
 
     public InstallerDownloadAudit() {
         this(DEFAULT_GITHUB_API_URL, DEFAULT_MAVEN_SEARCH_URL, DEFAULT_MAVEN_REPO_URL,
-                System::getenv, DEFAULT_TIMEOUT_MILLIS);
+                System::getenv, DEFAULT_TIMEOUT_MILLIS, DEFAULT_MAX_RETRIES, DEFAULT_MAX_RUN_MILLIS);
     }
 
     public InstallerDownloadAudit(@NotNull String githubApiUrl,
@@ -401,24 +443,54 @@ public class InstallerDownloadAudit {
                                   @NotNull String mavenRepoUrl,
                                   @NotNull Function<String, String> environment,
                                   int timeoutMillis) {
+        this(githubApiUrl, mavenSearchUrl, mavenRepoUrl, environment, timeoutMillis, DEFAULT_MAX_RETRIES, DEFAULT_MAX_RUN_MILLIS);
+    }
+
+    public InstallerDownloadAudit(@NotNull String githubApiUrl,
+                                  @NotNull String mavenSearchUrl,
+                                  @NotNull String mavenRepoUrl,
+                                  @NotNull Function<String, String> environment,
+                                  int timeoutMillis,
+                                  int maxRetries) {
+        this(githubApiUrl, mavenSearchUrl, mavenRepoUrl, environment, timeoutMillis, maxRetries, DEFAULT_MAX_RUN_MILLIS);
+    }
+
+    public InstallerDownloadAudit(@NotNull String githubApiUrl,
+                                  @NotNull String mavenSearchUrl,
+                                  @NotNull String mavenRepoUrl,
+                                  @NotNull Function<String, String> environment,
+                                  int timeoutMillis,
+                                  int maxRetries,
+                                  long maxRunDurationMillis) {
         this.githubApiUrl = trimTrailingSlash(githubApiUrl);
         this.mavenSearchUrl = trimTrailingSlash(mavenSearchUrl);
         this.mavenRepoUrl = trimTrailingSlash(mavenRepoUrl);
         this.environment = environment;
         this.timeoutMillis = timeoutMillis;
-        this.urlChecker = new UrlReachabilityChecker(timeoutMillis);
+        this.maxRetries = Math.max(0, maxRetries);
+        this.maxRunDurationMillis = maxRunDurationMillis;
+        this.urlChecker = new UrlReachabilityChecker(timeoutMillis, 10, this.maxRetries);
     }
 
     public @NotNull AuditReport run(@NotNull Path templatesRoot) throws IOException {
         Inventory inventory = InstallerDescriptorInventory.discover(templatesRoot);
+        RunContext context = new RunContext();
+        long deadlineNanos = maxRunDurationMillis >= 0
+                ? System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(maxRunDurationMillis)
+                : Long.MAX_VALUE;
         List<CheckResult> results = new ArrayList<>();
         for (DownloadSpec spec : inventory.downloadSpecs()) {
             for (PlatformTarget target : spec.targets()) {
-                results.add(auditTarget(spec, target));
+                if (System.nanoTime() >= deadlineNanos) {
+                    results.add(budgetExceededResult(spec, target));
+                } else {
+                    results.add(auditTargetSafely(spec, target, context));
+                }
             }
         }
 
         Set<String> uniqueFallbacks = new LinkedHashSet<>();
+        Set<String> degradedInstallers = new LinkedHashSet<>();
         Set<String> dynamicFailureInstallers = new LinkedHashSet<>();
         Set<String> fallbackFailureInstallers = new LinkedHashSet<>();
         Set<String> inconclusiveInstallers = new LinkedHashSet<>();
@@ -429,6 +501,7 @@ public class InstallerDownloadAudit {
         Set<String> discrepancyInstallers = new LinkedHashSet<>();
 
         int passed = 0;
+        int degradedChecks = 0;
         int confirmedFailures = 0;
         int dynamicFailureChecks = 0;
         int fallbackFailureChecks = 0;
@@ -442,41 +515,46 @@ public class InstallerDownloadAudit {
             if (r.fallbackUrl() != null) {
                 uniqueFallbacks.add(r.fallbackUrl());
             }
+            String installerKey = r.kind().getFolder() + "/" + r.installerId();
             switch (r.outcome()) {
                 case PASS -> passed++;
+                case DEGRADED -> {
+                    degradedChecks++;
+                    degradedInstallers.add(installerKey);
+                }
                 case CONFIRMED_FAILURE -> confirmedFailures++;
                 case INCONCLUSIVE -> {
                     inconclusiveChecks++;
-                    inconclusiveInstallers.add(r.kind().getFolder() + "/" + r.installerId());
+                    inconclusiveInstallers.add(installerKey);
                 }
             }
             if (r.isDynamicLookupFailure()) {
                 dynamicFailureChecks++;
-                dynamicFailureInstallers.add(r.kind().getFolder() + "/" + r.installerId());
+                dynamicFailureInstallers.add(installerKey);
             }
             if (r.isFallbackFailure()) {
                 fallbackFailureChecks++;
-                fallbackFailureInstallers.add(r.kind().getFolder() + "/" + r.installerId());
+                fallbackFailureInstallers.add(installerKey);
             }
             switch (r.freshness()) {
                 case OUTDATED -> {
                     outdatedChecks++;
-                    outdatedInstallers.add(r.kind().getFolder() + "/" + r.installerId());
+                    outdatedInstallers.add(installerKey);
                     if (r.fallbackUrl() != null) {
                         outdatedUrls.add(r.fallbackUrl());
                     }
                 }
                 case LATEST_COMPATIBLE -> {
                     latestCompatibleChecks++;
-                    latestCompatibleInstallers.add(r.kind().getFolder() + "/" + r.installerId());
+                    latestCompatibleInstallers.add(installerKey);
                 }
                 case UNAVAILABLE -> {
                     unavailableFreshnessChecks++;
-                    unavailableFreshnessInstallers.add(r.kind().getFolder() + "/" + r.installerId());
+                    unavailableFreshnessInstallers.add(installerKey);
                 }
                 case DISCREPANCY -> {
                     discrepancyChecks++;
-                    discrepancyInstallers.add(r.kind().getFolder() + "/" + r.installerId());
+                    discrepancyInstallers.add(installerKey);
                 }
                 default -> {
                 }
@@ -492,6 +570,8 @@ public class InstallerDownloadAudit {
                 uniqueFallbacks.size(),
                 results.size(),
                 passed,
+                degradedChecks,
+                degradedInstallers.size(),
                 confirmedFailures,
                 dynamicFailureChecks,
                 dynamicFailureInstallers.size(),
@@ -512,24 +592,96 @@ public class InstallerDownloadAudit {
         );
     }
 
-    private @NotNull CheckResult auditTarget(@NotNull DownloadSpec spec, @NotNull PlatformTarget target) {
+    private @NotNull CheckResult auditTargetSafely(@NotNull DownloadSpec spec,
+                                                   @NotNull PlatformTarget target,
+                                                   @NotNull RunContext context) {
+        try {
+            return auditTarget(spec, target, context);
+        } catch (CancellationException e) {
+            throw e;
+        } catch (Exception e) {
+            return new CheckResult(
+                    spec.installerId(),
+                    spec.installerName(),
+                    spec.kind(),
+                    target.id(),
+                    spec.github() != null ? "github" : (spec.maven() != null ? "maven" : "url"),
+                    null,
+                    false,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    FreshnessStatus.NOT_APPLICABLE,
+                    null,
+                    Outcome.CONFIRMED_FAILURE,
+                    FailureKind.UNEXPECTED_ERROR,
+                    false,
+                    redact(e.getClass().getSimpleName() + ": " + e.getMessage())
+            );
+        }
+    }
+
+    private @NotNull CheckResult auditTarget(@NotNull DownloadSpec spec,
+                                             @NotNull PlatformTarget target,
+                                             @NotNull RunContext context) {
         String rawFallbackUrl = InstallerTaskFactoryBase.getStringFromOs(
                 spec.downloadJson(), "url", target.os(), target.cpuArch(), target.osArch());
         String fallbackUrl = (rawFallbackUrl != null && !rawFallbackUrl.isBlank()) ? rawFallbackUrl : null;
 
+        if (spec.descriptorError() != null) {
+            UrlReachabilityChecker.Result fallbackReachability = checkUrlCached(fallbackUrl, context);
+            boolean fallbackFailed = (spec.hasFallbackUrl() && fallbackUrl == null)
+                    || (fallbackReachability != null && fallbackReachability.status() == UrlReachabilityChecker.Status.HTTP_ERROR);
+            String message = spec.descriptorError();
+            if (fallbackReachability != null && fallbackReachability.status() != UrlReachabilityChecker.Status.REACHABLE) {
+                message += "; fallback: " + fallbackReachability.errorMessage();
+            }
+            return new CheckResult(
+                    spec.installerId(),
+                    spec.installerName(),
+                    spec.kind(),
+                    target.id(),
+                    spec.downloadJson().has("github") ? "github" : "maven",
+                    null,
+                    false,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    redact(fallbackUrl),
+                    urlStatusLabel(fallbackReachability),
+                    null,
+                    FreshnessStatus.NOT_APPLICABLE,
+                    null,
+                    Outcome.CONFIRMED_FAILURE,
+                    FailureKind.INVALID_DESCRIPTOR,
+                    fallbackFailed,
+                    redact(message)
+            );
+        }
+
         if (spec.github() != null) {
-            return auditGitHubTarget(spec, spec.github(), target, fallbackUrl);
+            return auditGitHubTarget(spec, spec.github(), target, fallbackUrl, context);
         }
         if (spec.maven() != null) {
-            return auditMavenTarget(spec, spec.maven(), target, fallbackUrl);
+            return auditMavenTarget(spec, spec.maven(), target, fallbackUrl, context);
         }
-        return auditFixedUrlTarget(spec, target, fallbackUrl);
+        return auditFixedUrlTarget(spec, target, fallbackUrl, context);
     }
 
     private @NotNull CheckResult auditGitHubTarget(@NotNull DownloadSpec spec,
                                                    @NotNull GitHubConfig github,
                                                    @NotNull PlatformTarget target,
-                                                   @Nullable String fallbackUrl) {
+                                                   @Nullable String fallbackUrl,
+                                                   @NotNull RunContext context) {
         String coordinate = github.owner() + "/" + github.repository();
         String rawAssetPattern = github.githubJson() != null
                 ? InstallerTaskFactoryBase.getStringFromOs(
@@ -537,48 +689,48 @@ public class InstallerDownloadAudit {
                 : null;
         String assetPattern = (rawAssetPattern != null && !rawAssetPattern.isBlank()) ? rawAssetPattern : null;
 
-        UrlReachabilityChecker.Result fallbackReachability = checkUrlCached(fallbackUrl);
+        // If no GitHub asset pattern applies to this platform but a fixed fallback URL is configured,
+        // DownloadTaskFactory falls back to the fixed URL; audit it as a fixed URL.
+        if (assetPattern == null && fallbackUrl != null) {
+            return auditFixedUrlTarget(spec, target, fallbackUrl, context);
+        }
+
+        UrlReachabilityChecker.Result fallbackReachability = checkUrlCached(fallbackUrl, context);
 
         if (assetPattern == null) {
-            Outcome outcome = fallbackReachability != null && fallbackReachability.status() == UrlReachabilityChecker.Status.INCONCLUSIVE
-                    ? Outcome.INCONCLUSIVE
-                    : Outcome.CONFIRMED_FAILURE;
-            FailureKind kind = FailureKind.MISSING_ASSET_PATTERN;
-            boolean fallbackFailed = (spec.hasFallbackUrl() && fallbackUrl == null)
-                    || (fallbackReachability != null && fallbackReachability.status() == UrlReachabilityChecker.Status.HTTP_ERROR);
-            String msg = "Missing github.asset pattern for " + target.id();
-            FreshnessStatus freshness = fallbackUrl != null
-                    ? FreshnessStatus.UNAVAILABLE
-                    : FreshnessStatus.NOT_APPLICABLE;
+            boolean fallbackMissing = spec.hasFallbackUrl();
             return new CheckResult(spec.installerId(), spec.installerName(), spec.kind(), target.id(),
                     "github", coordinate, github.prerelease(), null, null, null,
                     null, null, null,
-                    redact(fallbackUrl), urlStatusLabel(fallbackReachability), extractGitHubTag(fallbackUrl),
-                    freshness, null, outcome, kind, fallbackFailed, msg);
+                    null, null, null,
+                    FreshnessStatus.NOT_APPLICABLE, null,
+                    Outcome.CONFIRMED_FAILURE, FailureKind.MISSING_ASSET_PATTERN, fallbackMissing,
+                    "Missing github.asset pattern and fallback URL for " + target.id());
         }
 
-        GitHubAssetFetcher fetcher = githubCache.computeIfAbsent(coordinate,
-                k -> new GitHubAssetFetcher(github.owner(), github.repository(), githubApiUrl,
-                        environment, () -> null, timeoutMillis));
-        var releaseMatcher = new GitHubAssetFetcher.ReleaseMatcher(github.prerelease());
-        var assetMatcher = new GitHubAssetFetcher.AssetMatcher(assetPattern);
-        GitHubAssetFetcher.LookupResult lookup = fetcher.auditLookup(releaseMatcher, assetMatcher, NO_OP_REPORTER);
+        GitHubReleases releases = fetchGitHubReleasesCached(github, context);
+        GitHubMatch match = releases.releases() != null
+                ? AuditFetcherAdapter.matchGitHubAsset(releases.releases(), github.prerelease(), assetPattern)
+                : new GitHubMatch(
+                        releases.errorStatus() != null ? releases.errorStatus() : GitHubStatus.NETWORK_ERROR,
+                        null, null, null, null, releases.errorMessage());
 
-        String latestTag = lookup.releaseTag();
-        String fallbackTag = extractGitHubTag(fallbackUrl);
+        String latestTag = match.releaseTag();
+        String fallbackTag = extractGitHubTagForRepo(fallbackUrl, github.owner(), github.repository());
         FreshnessStatus freshness = FreshnessStatus.NOT_APPLICABLE;
         Integer releasesBehind = null;
         if (fallbackUrl != null) {
             if (latestTag != null && fallbackTag != null) {
                 if (fallbackTag.equals(latestTag)) {
-                    if (lookup.status() == GitHubAssetFetcher.LookupStatus.FOUND) {
+                    if (match.status() == GitHubStatus.FOUND) {
                         freshness = FreshnessStatus.CURRENT;
                         releasesBehind = 0;
                     } else {
                         freshness = FreshnessStatus.UNAVAILABLE;
                     }
                 } else {
-                    releasesBehind = fetcher.countReleasesBehind(releaseMatcher, assetMatcher, fallbackTag);
+                    releasesBehind = AuditFetcherAdapter.countGitHubReleasesBehind(
+                            releases.releases(), github.prerelease(), assetPattern, fallbackTag);
                     if (releasesBehind != null) {
                         freshness = releasesBehind == 0
                                 ? FreshnessStatus.LATEST_COMPATIBLE
@@ -595,88 +747,75 @@ public class InstallerDownloadAudit {
             }
         }
 
-        UrlReachabilityChecker.Result assetReachability = lookup.status() == GitHubAssetFetcher.LookupStatus.FOUND
-                ? checkUrlCached(lookup.downloadUrl())
+        UrlReachabilityChecker.Result assetReachability = match.status() == GitHubStatus.FOUND
+                ? checkUrlCached(match.downloadUrl(), context)
                 : null;
 
-        Outcome outcome = Outcome.PASS;
+        Outcome lookupOutcome = Outcome.PASS;
         FailureKind failureKind = FailureKind.NONE;
-        String message = null;
+        String lookupMessage = null;
 
-        switch (lookup.status()) {
+        switch (match.status()) {
             case FOUND -> {
-                if (assetReachability == null || lookup.downloadUrl() == null) {
-                    outcome = Outcome.CONFIRMED_FAILURE;
+                if (assetReachability == null || match.downloadUrl() == null) {
+                    lookupOutcome = Outcome.CONFIRMED_FAILURE;
                     failureKind = FailureKind.ASSET_URL_UNREACHABLE;
-                    message = "Matched asset had no download URL";
+                    lookupMessage = "Matched asset had no download URL";
                 } else if (assetReachability.status() == UrlReachabilityChecker.Status.HTTP_ERROR) {
-                    outcome = Outcome.CONFIRMED_FAILURE;
+                    lookupOutcome = Outcome.CONFIRMED_FAILURE;
                     failureKind = FailureKind.ASSET_URL_UNREACHABLE;
-                    message = "Resolved asset URL failed: " + assetReachability.errorMessage();
+                    lookupMessage = "Resolved asset URL failed: " + assetReachability.errorMessage();
                 } else if (assetReachability.status() == UrlReachabilityChecker.Status.INCONCLUSIVE) {
-                    outcome = Outcome.INCONCLUSIVE;
+                    lookupOutcome = Outcome.INCONCLUSIVE;
                     failureKind = FailureKind.URL_CHECK_INCONCLUSIVE;
-                    message = "Resolved asset URL check inconclusive: " + assetReachability.errorMessage();
+                    lookupMessage = "Resolved asset URL check inconclusive: " + assetReachability.errorMessage();
                 }
             }
             case ASSET_NOT_FOUND -> {
-                outcome = Outcome.CONFIRMED_FAILURE;
+                lookupOutcome = Outcome.CONFIRMED_FAILURE;
                 failureKind = FailureKind.ASSET_NOT_FOUND;
-                message = lookup.errorMessage();
+                lookupMessage = match.errorMessage();
             }
             case NO_MATCHING_RELEASE -> {
-                outcome = Outcome.CONFIRMED_FAILURE;
+                lookupOutcome = Outcome.CONFIRMED_FAILURE;
                 failureKind = FailureKind.NO_MATCHING_RELEASE;
-                message = lookup.errorMessage();
+                lookupMessage = match.errorMessage();
             }
             case NOT_FOUND -> {
-                outcome = Outcome.CONFIRMED_FAILURE;
+                lookupOutcome = Outcome.CONFIRMED_FAILURE;
                 failureKind = FailureKind.REPO_NOT_FOUND;
-                message = lookup.errorMessage();
+                lookupMessage = match.errorMessage();
             }
             case RATE_LIMITED -> {
-                outcome = Outcome.INCONCLUSIVE;
+                lookupOutcome = Outcome.INCONCLUSIVE;
                 failureKind = FailureKind.RATE_LIMITED;
-                message = lookup.errorMessage();
+                lookupMessage = match.errorMessage();
             }
             case AUTH_ERROR -> {
-                outcome = Outcome.INCONCLUSIVE;
+                lookupOutcome = Outcome.INCONCLUSIVE;
                 failureKind = FailureKind.AUTH_ERROR;
-                message = lookup.errorMessage();
+                lookupMessage = match.errorMessage();
+            }
+            case PARSE_ERROR -> {
+                lookupOutcome = Outcome.CONFIRMED_FAILURE;
+                failureKind = FailureKind.PARSE_ERROR;
+                lookupMessage = match.errorMessage();
             }
             case HTTP_ERROR -> {
-                outcome = Outcome.INCONCLUSIVE;
+                lookupOutcome = Outcome.INCONCLUSIVE;
                 failureKind = FailureKind.HTTP_ERROR;
-                message = lookup.errorMessage();
+                lookupMessage = match.errorMessage();
             }
             case NETWORK_ERROR -> {
-                outcome = Outcome.INCONCLUSIVE;
+                lookupOutcome = Outcome.INCONCLUSIVE;
                 failureKind = FailureKind.NETWORK_ERROR;
-                message = lookup.errorMessage();
+                lookupMessage = match.errorMessage();
             }
         }
 
-        boolean fallbackMissing = spec.hasFallbackUrl() && fallbackUrl == null;
-        boolean fallbackHttpError = fallbackReachability != null
-                && fallbackReachability.status() == UrlReachabilityChecker.Status.HTTP_ERROR;
-        boolean fallbackFailed = fallbackMissing || fallbackHttpError;
-
-        if (outcome == Outcome.PASS) {
-            if (fallbackMissing) {
-                outcome = Outcome.CONFIRMED_FAILURE;
-                failureKind = FailureKind.MISSING_FALLBACK_URL;
-                message = "Descriptor defines fallback url for other platforms, but none for " + target.id();
-            } else if (fallbackHttpError) {
-                outcome = Outcome.CONFIRMED_FAILURE;
-                failureKind = FailureKind.FALLBACK_URL_UNREACHABLE;
-                message = "Fallback URL failed: " + fallbackReachability.errorMessage();
-            } else if (fallbackReachability != null
-                    && fallbackReachability.status() == UrlReachabilityChecker.Status.INCONCLUSIVE) {
-                outcome = Outcome.INCONCLUSIVE;
-                failureKind = FailureKind.URL_CHECK_INCONCLUSIVE;
-                message = "Fallback URL check inconclusive: " + fallbackReachability.errorMessage();
-            }
-        }
+        CombinedOutcome combined = combineOutcomes(
+                lookupOutcome, failureKind, lookupMessage,
+                spec.hasFallbackUrl(), fallbackUrl, fallbackReachability, target.id());
 
         return new CheckResult(
                 spec.installerId(),
@@ -688,41 +827,45 @@ public class InstallerDownloadAudit {
                 github.prerelease(),
                 assetPattern,
                 latestTag,
-                lookup.publishedAt(),
-                lookup.assetName(),
-                redact(lookup.downloadUrl()),
+                match.publishedAt(),
+                match.assetName(),
+                redact(match.downloadUrl()),
                 urlStatusLabel(assetReachability),
                 redact(fallbackUrl),
                 urlStatusLabel(fallbackReachability),
                 fallbackTag,
                 freshness,
                 releasesBehind,
-                outcome,
-                failureKind,
-                fallbackFailed,
-                redact(message)
+                combined.outcome(),
+                combined.failureKind(),
+                combined.fallbackFailed(),
+                redact(combined.message())
         );
     }
 
     private @NotNull CheckResult auditMavenTarget(@NotNull DownloadSpec spec,
                                                   @NotNull MavenConfig maven,
                                                   @NotNull PlatformTarget target,
-                                                  @Nullable String fallbackUrl) {
+                                                  @Nullable String fallbackUrl,
+                                                  @NotNull RunContext context) {
         String coordinate = maven.groupId() + ":" + maven.artifactId();
-        MavenArtifactFetcher fetcher = mavenCache.computeIfAbsent(coordinate,
-                k -> new MavenArtifactFetcher(maven.groupId(), maven.artifactId(),
-                        mavenSearchUrl, mavenRepoUrl, timeoutMillis));
-        MavenArtifactFetcher.LookupResult lookup = fetcher.auditLookup(NO_OP_REPORTER);
-        UrlReachabilityChecker.Result assetReachability = lookup.status() == MavenArtifactFetcher.LookupStatus.FOUND
-                ? checkUrlCached(lookup.downloadUrl())
+        MavenDocs docs = fetchMavenDocsCached(maven, context);
+        MavenMatch match = docs.docs() != null
+                ? AuditFetcherAdapter.matchMavenDoc(maven.groupId(), maven.artifactId(), mavenRepoUrl, docs.docs(), obj -> true)
+                : new MavenMatch(
+                        docs.errorStatus() != null ? docs.errorStatus() : MavenStatus.NETWORK_ERROR,
+                        null, null, docs.errorMessage());
+
+        UrlReachabilityChecker.Result assetReachability = match.status() == MavenStatus.FOUND
+                ? checkUrlCached(match.downloadUrl(), context)
                 : null;
-        UrlReachabilityChecker.Result fallbackReachability = checkUrlCached(fallbackUrl);
+        UrlReachabilityChecker.Result fallbackReachability = checkUrlCached(fallbackUrl, context);
 
         String fallbackVersion = extractMavenVersion(fallbackUrl, maven.artifactId());
         FreshnessStatus freshness = FreshnessStatus.NOT_APPLICABLE;
         if (fallbackUrl != null) {
-            if (lookup.version() != null && fallbackVersion != null) {
-                Integer cmp = compareVersions(lookup.version(), fallbackVersion);
+            if (match.version() != null && fallbackVersion != null) {
+                Integer cmp = compareVersions(match.version(), fallbackVersion);
                 if (cmp == null) {
                     freshness = FreshnessStatus.UNAVAILABLE;
                 } else if (cmp == 0) {
@@ -737,60 +880,48 @@ public class InstallerDownloadAudit {
             }
         }
 
-        Outcome outcome = Outcome.PASS;
+        Outcome lookupOutcome = Outcome.PASS;
         FailureKind failureKind = FailureKind.NONE;
-        String message = null;
+        String lookupMessage = null;
 
-        switch (lookup.status()) {
+        switch (match.status()) {
             case FOUND -> {
                 if (assetReachability == null || assetReachability.status() == UrlReachabilityChecker.Status.HTTP_ERROR) {
-                    outcome = Outcome.CONFIRMED_FAILURE;
+                    lookupOutcome = Outcome.CONFIRMED_FAILURE;
                     failureKind = FailureKind.MAVEN_ARTIFACT_UNREACHABLE;
-                    message = "Maven artifact URL failed: " + (assetReachability != null ? assetReachability.errorMessage() : "no URL");
+                    lookupMessage = "Maven artifact URL failed: "
+                            + (assetReachability != null ? assetReachability.errorMessage() : "no URL");
                 } else if (assetReachability.status() == UrlReachabilityChecker.Status.INCONCLUSIVE) {
-                    outcome = Outcome.INCONCLUSIVE;
+                    lookupOutcome = Outcome.INCONCLUSIVE;
                     failureKind = FailureKind.URL_CHECK_INCONCLUSIVE;
-                    message = "Maven artifact URL check inconclusive: " + assetReachability.errorMessage();
+                    lookupMessage = "Maven artifact URL check inconclusive: " + assetReachability.errorMessage();
                 }
             }
             case NOT_FOUND -> {
-                outcome = Outcome.CONFIRMED_FAILURE;
+                lookupOutcome = Outcome.CONFIRMED_FAILURE;
                 failureKind = FailureKind.MAVEN_NOT_FOUND;
-                message = lookup.errorMessage();
+                lookupMessage = match.errorMessage();
+            }
+            case PARSE_ERROR -> {
+                lookupOutcome = Outcome.CONFIRMED_FAILURE;
+                failureKind = FailureKind.PARSE_ERROR;
+                lookupMessage = match.errorMessage();
             }
             case HTTP_ERROR -> {
-                outcome = Outcome.INCONCLUSIVE;
+                lookupOutcome = Outcome.INCONCLUSIVE;
                 failureKind = FailureKind.HTTP_ERROR;
-                message = lookup.errorMessage();
+                lookupMessage = match.errorMessage();
             }
             case NETWORK_ERROR -> {
-                outcome = Outcome.INCONCLUSIVE;
+                lookupOutcome = Outcome.INCONCLUSIVE;
                 failureKind = FailureKind.NETWORK_ERROR;
-                message = lookup.errorMessage();
+                lookupMessage = match.errorMessage();
             }
         }
 
-        boolean fallbackMissing = spec.hasFallbackUrl() && fallbackUrl == null;
-        boolean fallbackHttpError = fallbackReachability != null
-                && fallbackReachability.status() == UrlReachabilityChecker.Status.HTTP_ERROR;
-        boolean fallbackFailed = fallbackMissing || fallbackHttpError;
-
-        if (outcome == Outcome.PASS) {
-            if (fallbackMissing) {
-                outcome = Outcome.CONFIRMED_FAILURE;
-                failureKind = FailureKind.MISSING_FALLBACK_URL;
-                message = "Descriptor defines fallback url for other platforms, but resolved fallback URL is missing or blank for " + target.id();
-            } else if (fallbackHttpError) {
-                outcome = Outcome.CONFIRMED_FAILURE;
-                failureKind = FailureKind.FALLBACK_URL_UNREACHABLE;
-                message = "Fallback URL failed: " + fallbackReachability.errorMessage();
-            } else if (fallbackReachability != null
-                    && fallbackReachability.status() == UrlReachabilityChecker.Status.INCONCLUSIVE) {
-                outcome = Outcome.INCONCLUSIVE;
-                failureKind = FailureKind.URL_CHECK_INCONCLUSIVE;
-                message = "Fallback URL check inconclusive: " + fallbackReachability.errorMessage();
-            }
-        }
+        CombinedOutcome combined = combineOutcomes(
+                lookupOutcome, failureKind, lookupMessage,
+                spec.hasFallbackUrl(), fallbackUrl, fallbackReachability, target.id());
 
         return new CheckResult(
                 spec.installerId(),
@@ -801,27 +932,28 @@ public class InstallerDownloadAudit {
                 coordinate,
                 false,
                 null,
-                lookup.version(),
+                match.version(),
                 null,
                 null,
-                redact(lookup.downloadUrl()),
+                redact(match.downloadUrl()),
                 urlStatusLabel(assetReachability),
                 redact(fallbackUrl),
                 urlStatusLabel(fallbackReachability),
                 fallbackVersion,
                 freshness,
                 null,
-                outcome,
-                failureKind,
-                fallbackFailed,
-                redact(message)
+                combined.outcome(),
+                combined.failureKind(),
+                combined.fallbackFailed(),
+                redact(combined.message())
         );
     }
 
     private @NotNull CheckResult auditFixedUrlTarget(@NotNull DownloadSpec spec,
                                                      @NotNull PlatformTarget target,
-                                                     @Nullable String fallbackUrl) {
-        UrlReachabilityChecker.Result reachability = checkUrlCached(fallbackUrl);
+                                                     @Nullable String fallbackUrl,
+                                                     @NotNull RunContext context) {
+        UrlReachabilityChecker.Result reachability = checkUrlCached(fallbackUrl, context);
         Outcome outcome;
         FailureKind failureKind;
         String message = null;
@@ -872,11 +1004,138 @@ public class InstallerDownloadAudit {
         );
     }
 
-    private UrlReachabilityChecker.@Nullable Result checkUrlCached(@Nullable String url) {
+    private record CombinedOutcome(@NotNull Outcome outcome,
+                                   @NotNull FailureKind failureKind,
+                                   boolean fallbackFailed,
+                                   @Nullable String message) {
+    }
+
+    private static @NotNull CombinedOutcome combineOutcomes(@NotNull Outcome lookupOutcome,
+                                                            @NotNull FailureKind lookupFailureKind,
+                                                            @Nullable String lookupMessage,
+                                                            boolean hasFallbackConfig,
+                                                            @Nullable String fallbackUrl,
+                                                            UrlReachabilityChecker.@Nullable Result fallbackReachability,
+                                                            @NotNull String targetId) {
+        boolean fallbackMissing = hasFallbackConfig && fallbackUrl == null;
+        boolean fallbackHttpError = fallbackReachability != null
+                && fallbackReachability.status() == UrlReachabilityChecker.Status.HTTP_ERROR;
+        boolean fallbackFailed = fallbackMissing || fallbackHttpError;
+        boolean fallbackReachable = fallbackReachability != null
+                && fallbackReachability.status() == UrlReachabilityChecker.Status.REACHABLE;
+        boolean fallbackInconclusive = fallbackReachability != null
+                && fallbackReachability.status() == UrlReachabilityChecker.Status.INCONCLUSIVE;
+
+        if (lookupOutcome == Outcome.PASS) {
+            // Primary dynamic route works; preserve any fallback failure diagnostics without failing the platform.
+            if (fallbackMissing) {
+                return new CombinedOutcome(Outcome.PASS, FailureKind.MISSING_FALLBACK_URL, true,
+                        "Dynamic lookup succeeded, but configured fallback URL is missing or blank for " + targetId);
+            }
+            if (fallbackHttpError) {
+                return new CombinedOutcome(Outcome.PASS, FailureKind.FALLBACK_URL_UNREACHABLE, true,
+                        "Dynamic lookup succeeded, but fallback URL failed: " + fallbackReachability.errorMessage());
+            }
+            if (fallbackInconclusive) {
+                return new CombinedOutcome(Outcome.PASS, FailureKind.NONE, false,
+                        "Dynamic lookup succeeded, but fallback URL check inconclusive: " + fallbackReachability.errorMessage());
+            }
+            return new CombinedOutcome(Outcome.PASS, FailureKind.NONE, false, null);
+        }
+
+        if (lookupOutcome == Outcome.CONFIRMED_FAILURE) {
+            if (fallbackReachable) {
+                return new CombinedOutcome(Outcome.DEGRADED, lookupFailureKind, false, lookupMessage);
+            }
+            String combinedMsg = lookupMessage;
+            if (fallbackMissing) {
+                combinedMsg = appendDetail(combinedMsg, "Fallback URL missing or blank for " + targetId);
+            } else if (fallbackHttpError) {
+                combinedMsg = appendDetail(combinedMsg, "Fallback URL failed: " + fallbackReachability.errorMessage());
+            } else if (fallbackInconclusive) {
+                combinedMsg = appendDetail(combinedMsg, "Fallback URL check inconclusive: " + fallbackReachability.errorMessage());
+            }
+            return new CombinedOutcome(Outcome.CONFIRMED_FAILURE, lookupFailureKind, fallbackFailed, combinedMsg);
+        }
+
+        // lookupOutcome == Outcome.INCONCLUSIVE
+        if (fallbackMissing) {
+            return new CombinedOutcome(Outcome.CONFIRMED_FAILURE, FailureKind.MISSING_FALLBACK_URL, true,
+                    appendDetail(lookupMessage, "Fallback URL missing or blank for " + targetId));
+        }
+        if (fallbackHttpError) {
+            return new CombinedOutcome(Outcome.CONFIRMED_FAILURE, FailureKind.FALLBACK_URL_UNREACHABLE, true,
+                    appendDetail(lookupMessage, "Fallback URL failed: " + fallbackReachability.errorMessage()));
+        }
+        if (fallbackReachable) {
+            return new CombinedOutcome(Outcome.DEGRADED, lookupFailureKind, false, lookupMessage);
+        }
+        String combinedMsg = lookupMessage;
+        if (fallbackInconclusive) {
+            combinedMsg = appendDetail(combinedMsg, "Fallback URL check inconclusive: " + fallbackReachability.errorMessage());
+        }
+        return new CombinedOutcome(Outcome.INCONCLUSIVE, lookupFailureKind, false, combinedMsg);
+    }
+
+    private static @NotNull String appendDetail(@Nullable String base, @NotNull String extra) {
+        if (base == null || base.isBlank()) {
+            return extra;
+        }
+        return base + "; " + extra;
+    }
+
+    private @NotNull GitHubReleases fetchGitHubReleasesCached(@NotNull GitHubConfig github,
+                                                             @NotNull RunContext context) {
+        String key = github.owner() + "/" + github.repository();
+        GitHubReleases cached = context.githubCache.get(key);
+        if (cached != null) {
+            return cached;
+        }
+        GitHubReleases result = AuditFetcherAdapter.fetchGitHubReleases(
+                github.owner(), github.repository(), githubApiUrl, environment, timeoutMillis, NO_OP_REPORTER);
+        for (int attempt = 0; attempt < maxRetries && isTransientGitHubError(result); attempt++) {
+            result = AuditFetcherAdapter.fetchGitHubReleases(
+                    github.owner(), github.repository(), githubApiUrl, environment, timeoutMillis, NO_OP_REPORTER);
+        }
+        context.githubCache.put(key, result);
+        return result;
+    }
+
+    private static boolean isTransientGitHubError(@NotNull GitHubReleases result) {
+        return result.releases() == null
+                && (result.errorStatus() == GitHubStatus.HTTP_ERROR
+                || result.errorStatus() == GitHubStatus.NETWORK_ERROR);
+    }
+
+    private @NotNull MavenDocs fetchMavenDocsCached(@NotNull MavenConfig maven,
+                                                      @NotNull RunContext context) {
+        String key = maven.groupId() + ":" + maven.artifactId();
+        MavenDocs cached = context.mavenCache.get(key);
+        if (cached != null) {
+            return cached;
+        }
+        MavenDocs result = AuditFetcherAdapter.fetchMavenDocs(
+                maven.groupId(), maven.artifactId(), mavenSearchUrl, mavenRepoUrl, timeoutMillis, NO_OP_REPORTER);
+        for (int attempt = 0; attempt < maxRetries && isTransientMavenError(result); attempt++) {
+            result = AuditFetcherAdapter.fetchMavenDocs(
+                    maven.groupId(), maven.artifactId(), mavenSearchUrl, mavenRepoUrl, timeoutMillis, NO_OP_REPORTER);
+        }
+        context.mavenCache.put(key, result);
+        return result;
+    }
+
+    private static boolean isTransientMavenError(@NotNull MavenDocs result) {
+        return result.docs() == null
+                && (result.errorStatus() == MavenStatus.HTTP_ERROR
+                || result.errorStatus() == MavenStatus.NETWORK_ERROR);
+    }
+
+    private UrlReachabilityChecker.@Nullable Result checkUrlCached(@Nullable String url,
+                                                                   @NotNull RunContext context) {
         if (url == null || url.isBlank()) {
             return null;
         }
-        return urlCache.computeIfAbsent(url, urlChecker::check);
+        return context.urlCache.computeIfAbsent(url, urlChecker::check);
     }
 
     /**
@@ -912,8 +1171,17 @@ public class InstallerDownloadAudit {
         return 0;
     }
 
-    static @Nullable String extractGitHubTag(@Nullable String url) {
+    @Nullable String extractGitHubTagForRepo(@Nullable String url,
+                                             @NotNull String owner,
+                                             @NotNull String repository) {
         if (url == null) {
+            return null;
+        }
+        String expectedGitHubPrefix = "https://github.com/" + owner + "/" + repository + "/releases/download/";
+        boolean matchesGitHubHost = url.startsWith(expectedGitHubPrefix);
+        boolean matchesCustomTestHost = !DEFAULT_GITHUB_API_URL.equals(githubApiUrl)
+                && url.startsWith(githubApiUrl + "/" + owner + "/" + repository + "/releases/download/");
+        if (!matchesGitHubHost && !matchesCustomTestHost) {
             return null;
         }
         Matcher matcher = GITHUB_RELEASE_TAG_PATTERN.matcher(url);
@@ -930,13 +1198,50 @@ public class InstallerDownloadAudit {
         return matcher.find() ? matcher.group(1) : null;
     }
 
+    private static @NotNull CheckResult budgetExceededResult(@NotNull DownloadSpec spec,
+                                                               @NotNull PlatformTarget target) {
+        return new CheckResult(
+                spec.installerId(),
+                spec.installerName(),
+                spec.kind(),
+                target.id(),
+                spec.github() != null ? "github" : (spec.maven() != null ? "maven" : "url"),
+                null,
+                false,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                FreshnessStatus.NOT_APPLICABLE,
+                null,
+                Outcome.INCONCLUSIVE,
+                FailureKind.NETWORK_ERROR,
+                false,
+                "Audit time budget exceeded"
+        );
+    }
+
     private static @Nullable String urlStatusLabel(UrlReachabilityChecker.@Nullable Result result) {
         if (result == null) {
             return null;
         }
         return switch (result.status()) {
             case REACHABLE -> "OK (" + result.httpStatus() + ")";
-            case HTTP_ERROR -> result.httpStatus() > 0 ? "HTTP " + result.httpStatus() : "INVALID URL";
+            case HTTP_ERROR -> {
+                if (result.httpStatus() > 0) {
+                    yield "HTTP " + result.httpStatus();
+                }
+                String err = result.errorMessage();
+                if (err != null && (err.startsWith("Unsupported URL") || err.startsWith("Invalid URL"))) {
+                    yield "INVALID URL";
+                }
+                yield "CONNECTION ERROR";
+            }
             case INCONCLUSIVE -> "INCONCLUSIVE" + (result.httpStatus() > 0 ? " (" + result.httpStatus() + ")" : "");
         };
     }

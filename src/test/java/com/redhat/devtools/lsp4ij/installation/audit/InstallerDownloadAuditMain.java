@@ -11,7 +11,6 @@
 package com.redhat.devtools.lsp4ij.installation.audit;
 
 import com.redhat.devtools.lsp4ij.installation.audit.InstallerDownloadAudit.AuditReport;
-import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 
 import java.io.IOException;
@@ -22,7 +21,6 @@ import java.nio.file.Path;
 /**
  * CLI entry point for running the bundled installer download audit from Gradle or CI.
  */
-@ApiStatus.Internal
 public final class InstallerDownloadAuditMain {
 
     private InstallerDownloadAuditMain() {

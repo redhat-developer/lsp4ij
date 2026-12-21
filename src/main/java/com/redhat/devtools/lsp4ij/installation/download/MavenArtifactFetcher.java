@@ -14,7 +14,6 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
@@ -46,28 +45,28 @@ public class MavenArtifactFetcher implements AssetFetcher {
     private final @NotNull String repoBaseUrl;
     private final int timeoutMillis;
     private @Nullable JsonArray docs;
-    private boolean docsFetchAttempted;
-    private @Nullable LookupStatus lastFetchStatus;
-    private @Nullable String lastFetchError;
 
-    /**
-     * Status of a structured Maven Central lookup for auditing.
-     */
-    @ApiStatus.Internal
-    public enum LookupStatus {
+    enum LookupStatus {
         FOUND,
         NOT_FOUND,
         HTTP_ERROR,
+        PARSE_ERROR,
         NETWORK_ERROR
     }
 
-    /**
-     * Structured result of a Maven Central lookup for auditing.
-     */
-    @ApiStatus.Internal
-    public record LookupResult(@NotNull LookupStatus status,
-                               @Nullable String version,
-                               @Nullable String downloadUrl,
+    record LookupResult(@NotNull LookupStatus status,
+                        @Nullable String version,
+                        @Nullable String downloadUrl,
+                        @Nullable String errorMessage) {
+    }
+
+    record DocsResponse(@Nullable JsonArray docs,
+                         @Nullable LookupStatus errorStatus,
+                         @Nullable String errorMessage) {
+    }
+
+    private record FetchResult(@Nullable String json,
+                               @Nullable LookupStatus errorStatus,
                                @Nullable String errorMessage) {
     }
 
@@ -75,12 +74,11 @@ public class MavenArtifactFetcher implements AssetFetcher {
         this(groupId, artifactId, DEFAULT_SEARCH_BASE_URL, DEFAULT_REPO_BASE_URL, 0);
     }
 
-    @ApiStatus.Internal
-    public MavenArtifactFetcher(@NotNull String groupId,
-                                @NotNull String artifactId,
-                                @NotNull String searchBaseUrl,
-                                @NotNull String repoBaseUrl,
-                                int timeoutMillis) {
+    MavenArtifactFetcher(@NotNull String groupId,
+                         @NotNull String artifactId,
+                         @NotNull String searchBaseUrl,
+                         @NotNull String repoBaseUrl,
+                         int timeoutMillis) {
         this.groupId = groupId;
         this.artifactId = artifactId;
         this.searchBaseUrl = searchBaseUrl;
@@ -107,16 +105,14 @@ public class MavenArtifactFetcher implements AssetFetcher {
                 return null;
             }
             reporter.setText("> Searching Maven artifact to download....");
-            for (JsonElement docElem : docs) {
-                JsonObject doc = docElem.getAsJsonObject();
-                if (docMatcher.apply(doc)) {
-                    String version = doc.get("latestVersion").getAsString();
-                    String url = buildArtifactUrl(version);
-                    reporter.setText("Artifact found " + url);
-                    return url;
-                }
+            LookupResult result = findMatchingDoc(docs, docMatcher);
+            if (result.status() == LookupStatus.FOUND && result.downloadUrl() != null) {
+                reporter.setText("Artifact found " + result.downloadUrl());
+                return result.downloadUrl();
             }
             reporter.setText("No matching artifact found....");
+        } catch (CancellationException e) {
+            throw e;
         } catch (Exception e) {
             reporter.setText("Error while searching Maven artifacts: ", e);
             LOGGER.warn("Cannot find the Maven artifact {}:{}", groupId, artifactId, e);
@@ -124,50 +120,68 @@ public class MavenArtifactFetcher implements AssetFetcher {
         return null;
     }
 
-    /**
-     * Performs a structured lookup of the latest Maven artifact version, reusing the same
-     * Maven Central query and URL construction logic as {@link #getDownloadUrl}.
-     *
-     * @param reporter an object to report progress or status messages
-     * @return the structured lookup result
-     */
-    @ApiStatus.Internal
-    public @NotNull LookupResult auditLookup(@NotNull Reporter reporter) {
-        try {
-            if (!docsFetchAttempted) {
-                try {
-                    getOrLoadDocs(reporter);
-                    docsFetchAttempted = true;
-                } catch (CancellationException e) {
-                    throw e;
-                } catch (Exception e) {
-                    docsFetchAttempted = true;
-                    if (lastFetchStatus == null) {
-                        lastFetchStatus = LookupStatus.NETWORK_ERROR;
-                    }
-                    if (lastFetchError == null) {
-                        lastFetchError = e.getMessage();
-                    }
-                    return new LookupResult(lastFetchStatus, null, null, lastFetchError);
-                }
-            }
-            JsonArray loadedDocs = docs;
-            if (loadedDocs == null) {
-                LookupStatus status = lastFetchStatus != null ? lastFetchStatus : LookupStatus.NETWORK_ERROR;
-                return new LookupResult(status, null, null, lastFetchError);
-            }
-            for (JsonElement docElem : loadedDocs) {
-                JsonObject doc = docElem.getAsJsonObject();
-                if (doc.has("latestVersion") && !doc.get("latestVersion").isJsonNull()) {
-                    String version = doc.get("latestVersion").getAsString();
-                    return new LookupResult(LookupStatus.FOUND, version, buildArtifactUrl(version), null);
-                }
-            }
-            return new LookupResult(LookupStatus.NOT_FOUND, null, null,
-                    "No matching artifact found for " + groupId + ":" + artifactId);
-        } catch (Exception e) {
-            return new LookupResult(LookupStatus.NETWORK_ERROR, null, null, e.getMessage());
+    @NotNull DocsResponse fetchDocsForAudit(@NotNull Reporter reporter) {
+        if (docs != null) {
+            return new DocsResponse(docs, null, null);
         }
+        FetchResult fetched = fetchDocsFromMavenCentralLocal(reporter);
+        if (fetched.json() == null) {
+            return new DocsResponse(null,
+                    fetched.errorStatus() != null ? fetched.errorStatus() : LookupStatus.NETWORK_ERROR,
+                    fetched.errorMessage());
+        }
+        try {
+            JsonElement parsed = JsonParser.parseString(fetched.json());
+            if (!parsed.isJsonObject()) {
+                return new DocsResponse(null, LookupStatus.PARSE_ERROR,
+                        "Expected JSON object from Maven Central search API");
+            }
+            JsonObject root = parsed.getAsJsonObject();
+            JsonElement responseElem = root.get("response");
+            if (responseElem == null || !responseElem.isJsonObject()) {
+                return new DocsResponse(null, LookupStatus.PARSE_ERROR,
+                        "Missing 'response' object in Maven Central search API JSON");
+            }
+            JsonElement docsElem = responseElem.getAsJsonObject().get("docs");
+            if (docsElem == null || !docsElem.isJsonArray()) {
+                return new DocsResponse(null, LookupStatus.PARSE_ERROR,
+                        "Missing 'docs' array in Maven Central search API JSON");
+            }
+            JsonArray array = docsElem.getAsJsonArray();
+            docs = array;
+            return new DocsResponse(array, null, null);
+        } catch (CancellationException e) {
+            throw e;
+        } catch (Exception e) {
+            return new DocsResponse(null, LookupStatus.PARSE_ERROR,
+                    e.getClass().getSimpleName() + ": " + e.getMessage());
+        }
+    }
+
+    @NotNull LookupResult findMatchingDoc(@NotNull JsonArray docs,
+                                          @NotNull Function<JsonObject, Boolean> docMatcher) {
+        for (JsonElement docElem : docs) {
+            if (!docElem.isJsonObject()) {
+                return new LookupResult(LookupStatus.PARSE_ERROR, null, null,
+                        "Malformed doc entry in Maven Central search API JSON for " + groupId + ":" + artifactId);
+            }
+            JsonObject doc = docElem.getAsJsonObject();
+            if (docMatcher.apply(doc)) {
+                JsonElement versionElem = doc.get("latestVersion");
+                if (versionElem == null || versionElem.isJsonNull() || !versionElem.isJsonPrimitive()) {
+                    return new LookupResult(LookupStatus.PARSE_ERROR, null, null,
+                            "Missing 'latestVersion' in Maven Central doc for " + groupId + ":" + artifactId);
+                }
+                String version = versionElem.getAsString();
+                if (version.isBlank()) {
+                    return new LookupResult(LookupStatus.PARSE_ERROR, null, null,
+                            "Blank 'latestVersion' in Maven Central doc for " + groupId + ":" + artifactId);
+                }
+                return new LookupResult(LookupStatus.FOUND, version, buildArtifactUrl(version), null);
+            }
+        }
+        return new LookupResult(LookupStatus.NOT_FOUND, null, null,
+                "No matching artifact found for " + groupId + ":" + artifactId);
     }
 
     private @NotNull String buildArtifactUrl(@NotNull String version) {
@@ -185,7 +199,7 @@ public class MavenArtifactFetcher implements AssetFetcher {
         if (docs != null) {
             return docs;
         }
-        String json = fetchDocsFromMavenCentral(reporter);
+        String json = fetchDocsFromMavenCentralLocal(reporter).json();
         if (json == null) {
             return null;
         }
@@ -193,14 +207,14 @@ public class MavenArtifactFetcher implements AssetFetcher {
         return docs = root.getAsJsonObject("response").getAsJsonArray("docs");
     }
 
-    private @Nullable String fetchDocsFromMavenCentral(@NotNull Reporter reporter) {
-        lastFetchStatus = null;
-        lastFetchError = null;
+    private @NotNull FetchResult fetchDocsFromMavenCentralLocal(@NotNull Reporter reporter) {
         String query = String.format("g:\"%s\" AND a:\"%s\"", groupId, artifactId);
         String encodedQuery = URLEncoder.encode(query, StandardCharsets.UTF_8);
         String urlStr = searchBaseUrl + "/solrsearch/select?q=" + encodedQuery + "&rows=20&wt=json";
         reporter.setText("> Loading Maven docs: " + urlStr);
 
+        LookupStatus errorStatus = null;
+        String errorMessage = null;
         try {
             URL url = URI.create(urlStr).toURL();
             HttpURLConnection conn = (HttpURLConnection) url.openConnection();
@@ -211,9 +225,9 @@ public class MavenArtifactFetcher implements AssetFetcher {
             }
             int responseCode = conn.getResponseCode();
             if (responseCode != 200) {
-                lastFetchStatus = LookupStatus.HTTP_ERROR;
-                lastFetchError = "Maven Central API returned HTTP " + responseCode;
-                throw new RuntimeException(lastFetchError);
+                errorStatus = LookupStatus.HTTP_ERROR;
+                errorMessage = "Maven Central API returned HTTP " + responseCode;
+                throw new RuntimeException(errorMessage);
             }
             try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream()))) {
                 StringBuilder sb = new StringBuilder();
@@ -221,18 +235,20 @@ public class MavenArtifactFetcher implements AssetFetcher {
                 while ((line = br.readLine()) != null) {
                     sb.append(line);
                 }
-                return sb.toString();
+                return new FetchResult(sb.toString(), null, null);
             }
+        } catch (CancellationException e) {
+            throw e;
         } catch (Exception e) {
-            if (lastFetchStatus == null) {
-                lastFetchStatus = LookupStatus.NETWORK_ERROR;
+            if (errorStatus == null) {
+                errorStatus = LookupStatus.NETWORK_ERROR;
             }
-            if (lastFetchError == null) {
-                lastFetchError = e.getMessage();
+            if (errorMessage == null) {
+                errorMessage = e.getClass().getSimpleName() + ": " + e.getMessage();
             }
             reporter.setText("Error while loading Maven docs: ", e);
             LOGGER.warn("Cannot search Maven Central for the artifact {}:{}", groupId, artifactId, e);
         }
-        return null;
+        return new FetchResult(null, errorStatus, errorMessage);
     }
 }

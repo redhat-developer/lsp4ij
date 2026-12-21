@@ -2,7 +2,7 @@
  * Copyright (c) 2026 Red Hat, Inc.
  * Distributed under license by Red Hat, Inc. All rights reserved.
  * This program is made available under the terms of the
- * Eclipse Public License v2.0 which accompanies this distribution,
+ * Eclipse Public License v. 2.0 which accompanies this distribution,
  * and is available at http://www.eclipse.org/legal/epl-v20.html
  *
  * Contributors:
@@ -11,10 +11,10 @@
 package com.redhat.devtools.lsp4ij.installation.audit;
 
 import com.redhat.devtools.lsp4ij.installation.definition.SecretRedactor;
-import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import javax.net.ssl.SSLException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
@@ -22,19 +22,23 @@ import java.net.ProtocolException;
 import java.net.URI;
 import java.net.URL;
 import java.net.URLConnection;
+import java.net.UnknownHostException;
+import java.util.HashSet;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Verifies whether a download URL is reachable without downloading the full archive.
  *
  * <p>Uses {@code HEAD} first and falls back to a bounded {@code GET} ({@code Range: bytes=0-0})
- * when servers reject {@code HEAD}. Follows HTTP redirects manually (including cross-protocol
- * redirects) and distinguishes genuine 4xx HTTP errors from temporary 5xx or network failures.</p>
+ * when servers reject {@code HEAD} or {@code HEAD} is inconclusive. Follows HTTP redirects manually
+ * (including cross-protocol redirects) and distinguishes permanent failures (4xx, unknown host,
+ * TLS certificate errors, invalid URLs) from transient 5xx/timeout failures.</p>
  */
-@ApiStatus.Internal
 public class UrlReachabilityChecker {
 
     private static final int DEFAULT_MAX_REDIRECTS = 10;
+    private static final int DEFAULT_MAX_RETRIES = 1;
     private static final Set<Integer> REDIRECT_CODES = Set.of(
             HttpURLConnection.HTTP_MOVED_PERM,
             HttpURLConnection.HTTP_MOVED_TEMP,
@@ -57,35 +61,56 @@ public class UrlReachabilityChecker {
 
     private final int timeoutMillis;
     private final int maxRedirects;
+    private final int maxRetries;
 
     public UrlReachabilityChecker(int timeoutMillis) {
-        this(timeoutMillis, DEFAULT_MAX_REDIRECTS);
+        this(timeoutMillis, DEFAULT_MAX_REDIRECTS, DEFAULT_MAX_RETRIES);
     }
 
-    public UrlReachabilityChecker(int timeoutMillis, int maxRedirects) {
+    public UrlReachabilityChecker(int timeoutMillis, int maxRedirects, int maxRetries) {
         this.timeoutMillis = timeoutMillis;
         this.maxRedirects = maxRedirects;
+        this.maxRetries = Math.max(0, maxRetries);
     }
 
     /**
-     * Checks whether {@code urlString} responds with a 2xx status.
+     * Checks whether {@code urlString} responds with a 2xx status, retrying transient inconclusive
+     * outcomes up to {@code maxRetries} times.
      *
      * @param urlString the URL to verify
      * @return the reachability result
      */
     public @NotNull Result check(@NotNull String urlString) {
+        long startNanos = System.nanoTime();
+        long maxBudgetNanos = timeoutMillis > 0 ? TimeUnit.MILLISECONDS.toNanos(timeoutMillis * 3L) : Long.MAX_VALUE;
+        Result result = checkOnce(urlString);
+        for (int attempt = 0; attempt < maxRetries && result.status() == Status.INCONCLUSIVE; attempt++) {
+            if (System.nanoTime() - startNanos >= maxBudgetNanos) {
+                break;
+            }
+            result = checkOnce(urlString);
+        }
+        return result;
+    }
+
+    private @NotNull Result checkOnce(@NotNull String urlString) {
         Result headResult = checkWithMethod(urlString, "HEAD");
         if (headResult.status() == Status.REACHABLE) {
             return headResult;
         }
         // Many CDNs, S3 presigned URLs, and GitHub release endpoints reject HEAD (400/403/405/501)
+        // or time out on HEAD while GET succeeds or returns a definitive 404.
         if (headResult.httpStatus() == HttpURLConnection.HTTP_BAD_METHOD
                 || headResult.httpStatus() == HttpURLConnection.HTTP_NOT_IMPLEMENTED
                 || headResult.httpStatus() == HttpURLConnection.HTTP_FORBIDDEN
                 || headResult.httpStatus() == HttpURLConnection.HTTP_BAD_REQUEST
                 || headResult.status() == Status.INCONCLUSIVE) {
             Result getResult = checkWithMethod(urlString, "GET");
-            if (getResult.status() == Status.REACHABLE || headResult.httpStatus() != 0) {
+            if (getResult.status() != Status.INCONCLUSIVE) {
+                return getResult;
+            }
+            // Both HEAD and GET were inconclusive; keep the most informative diagnostic.
+            if (getResult.errorMessage() != null && (headResult.errorMessage() == null || getResult.httpStatus() > 0)) {
                 return getResult;
             }
         }
@@ -94,7 +119,12 @@ public class UrlReachabilityChecker {
 
     private @NotNull Result checkWithMethod(@NotNull String startUrl, @NotNull String method) {
         String currentUrl = startUrl;
+        Set<String> visited = new HashSet<>();
         for (int redirect = 0; redirect <= maxRedirects; redirect++) {
+            if (!visited.add(currentUrl)) {
+                return new Result(Status.INCONCLUSIVE, 0, SecretRedactor.redact(currentUrl),
+                        "Redirect loop detected");
+            }
             HttpURLConnection conn = null;
             try {
                 URI uri = URI.create(currentUrl);
@@ -140,9 +170,12 @@ public class UrlReachabilityChecker {
                 }
                 return new Result(Status.HTTP_ERROR, code, SecretRedactor.redact(currentUrl),
                         "HTTP " + code + " (" + method + ")");
+            } catch (UnknownHostException | SSLException e) {
+                return new Result(Status.HTTP_ERROR, 0, SecretRedactor.redact(currentUrl),
+                        e.getClass().getSimpleName() + ": " + e.getMessage());
             } catch (ProtocolException e) {
                 return new Result(Status.INCONCLUSIVE, 0, SecretRedactor.redact(currentUrl),
-                        e.getMessage());
+                        e.getClass().getSimpleName() + ": " + e.getMessage());
             } catch (IOException e) {
                 return new Result(Status.INCONCLUSIVE, 0, SecretRedactor.redact(currentUrl),
                         e.getClass().getSimpleName() + ": " + e.getMessage());

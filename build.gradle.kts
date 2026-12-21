@@ -645,8 +645,8 @@ tasks {
     register<JavaExec>("auditInstallerDownloads") {
         description = "Audits bundled LSP and DAP installer download lookups and fallback URLs without installing servers."
         group = LifecycleBasePlugin.VERIFICATION_GROUP
-        dependsOn(classes)
-        classpath = sourceSets.main.get().output + sourceSets.main.get().compileClasspath
+        dependsOn(testClasses)
+        classpath = sourceSets.test.get().runtimeClasspath + sourceSets.test.get().compileClasspath
         mainClass = "com.redhat.devtools.lsp4ij.installation.audit.InstallerDownloadAuditMain"
         val jsonReport = layout.buildDirectory.file("reports/installer-download-audit/report.json")
         val markdownReport = layout.buildDirectory.file("reports/installer-download-audit/summary.md")

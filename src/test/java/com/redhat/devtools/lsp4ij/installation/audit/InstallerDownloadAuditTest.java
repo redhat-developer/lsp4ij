@@ -12,15 +12,16 @@ package com.redhat.devtools.lsp4ij.installation.audit;
 
 import com.google.gson.JsonParser;
 import com.redhat.devtools.lsp4ij.installation.audit.InstallerDescriptorInventory.Inventory;
+import com.redhat.devtools.lsp4ij.installation.audit.InstallerDescriptorInventory.ServerKind;
 import com.redhat.devtools.lsp4ij.installation.audit.InstallerDownloadAudit.AuditReport;
 import com.redhat.devtools.lsp4ij.installation.audit.InstallerDownloadAudit.CheckResult;
 import com.redhat.devtools.lsp4ij.installation.audit.InstallerDownloadAudit.FailureKind;
 import com.redhat.devtools.lsp4ij.installation.audit.InstallerDownloadAudit.FreshnessStatus;
 import com.redhat.devtools.lsp4ij.installation.audit.InstallerDownloadAudit.Outcome;
+import com.redhat.devtools.lsp4ij.installation.download.GitHubAssetFetcher;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import org.jetbrains.annotations.NotNull;
-import org.jetbrains.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -34,13 +35,18 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -69,14 +75,23 @@ public class InstallerDownloadAuditTest {
     }
 
     @Test
-    void discoversAllBundledLspAndDapDescriptors() throws IOException {
+    void discoversAllBundledLspAndDapDescriptorsWithoutHardcodedTotals() throws IOException {
         Path templatesDir = Path.of("src/main/resources/templates");
         Inventory inventory = InstallerDescriptorInventory.discover(templatesDir);
 
-        assertEquals(49, inventory.totalDescriptors());
-        assertEquals(39, inventory.lspDescriptors());
-        assertEquals(10, inventory.dapDescriptors());
-        assertEquals(28, inventory.downloadSpecs().size());
+        Set<String> expectedLsp = enumerateBundledIds(templatesDir.resolve("lsp"));
+        Set<String> expectedDap = enumerateBundledIds(templatesDir.resolve("dap"));
+        assertEquals(expectedLsp.size(), inventory.lspDescriptors());
+        assertEquals(expectedDap.size(), inventory.dapDescriptors());
+        assertEquals(expectedLsp.size() + expectedDap.size(), inventory.totalDescriptors());
+
+        Set<String> discoveredDownloadIds = inventory.downloadSpecs().stream()
+                .map(s -> s.kind().getFolder() + "/" + s.installerId())
+                .collect(Collectors.toSet());
+        assertTrue(discoveredDownloadIds.contains("lsp/rust-analyzer"));
+        assertTrue(discoveredDownloadIds.contains("lsp/camel-lsp-server"));
+        assertTrue(discoveredDownloadIds.contains("lsp/terraform-ls"));
+
         assertTrue(inventory.downloadSpecs().stream()
                 .anyMatch(s -> "rust-analyzer".equals(s.installerId()) && s.github() != null));
         assertTrue(inventory.downloadSpecs().stream()
@@ -86,7 +101,60 @@ public class InstallerDownloadAuditTest {
     }
 
     @Test
-    void resolvesOsArchAliasesAndDefaults() throws IOException {
+    void fixedFixtureCountsExactDownloadTasks() throws IOException {
+        writeInstaller("lsp", "gh-srv", """
+                { "id": "gh-srv", "run": { "download": { "github": { "owner": "a", "repository": "b", "asset": "c.zip" } } } }
+                """);
+        writeInstaller("dap", "url-srv", """
+                { "id": "url-srv", "run": { "download": { "url": "https://example.com/d.zip" } } }
+                """);
+        writeInstaller("lsp", "exec-only", """
+                { "id": "exec-only", "run": { "exec": { "command": "npm install -g foo" } } }
+                """);
+
+        Inventory inventory = InstallerDescriptorInventory.discover(tempDir);
+
+        assertEquals(3, inventory.totalDescriptors());
+        assertEquals(2, inventory.lspDescriptors());
+        assertEquals(1, inventory.dapDescriptors());
+        assertEquals(2, inventory.downloadSpecs().size());
+    }
+
+    @Test
+    void rejectsMissingRootAndEmptyOrNoDownloadInventoryAndAllowsSingleKind() throws IOException {
+        Path missing = tempDir.resolve("does-not-exist");
+        assertThrows(IllegalArgumentException.class, () -> InstallerDescriptorInventory.discover(missing));
+
+        Path emptyRoot = tempDir.resolve("empty-root");
+        Files.createDirectories(emptyRoot);
+        assertThrows(IllegalStateException.class, () -> InstallerDescriptorInventory.discover(emptyRoot));
+
+        Path noDownloads = tempDir.resolve("no-downloads");
+        Path execDir = noDownloads.resolve("lsp").resolve("exec-only");
+        Files.createDirectories(execDir);
+        Files.writeString(execDir.resolve("installer.json"),
+                """
+                { "id": "exec-only", "run": { "exec": { "command": "echo hi" } } }
+                """, StandardCharsets.UTF_8);
+        assertThrows(IllegalStateException.class, () -> InstallerDescriptorInventory.discover(noDownloads));
+
+        // Valid root with only DAP kind
+        Path dapOnly = tempDir.resolve("dap-only");
+        Path dapDir = dapOnly.resolve("dap").resolve("only-dap");
+        Files.createDirectories(dapDir);
+        Files.writeString(dapDir.resolve("installer.json"),
+                """
+                { "id": "only-dap", "run": { "download": { "url": "https://example.com/dap.zip" } } }
+                """, StandardCharsets.UTF_8);
+        Inventory dapInventory = InstallerDescriptorInventory.discover(dapOnly);
+        assertEquals(1, dapInventory.totalDescriptors());
+        assertEquals(0, dapInventory.lspDescriptors());
+        assertEquals(1, dapInventory.dapDescriptors());
+        assertEquals(1, dapInventory.downloadSpecs().size());
+    }
+
+    @Test
+    void resolvesOsArchAliasesDefaultsAndExplicitDefaultArchitecturesWithOsOverrides() throws IOException {
         server.answer("/files/win-x64.zip", TestResponse.ok("win64"));
         server.answer("/files/win-default.zip", TestResponse.ok("windef"));
         server.answer("/files/linux-amd64.tar.gz", TestResponse.ok("lin64"));
@@ -120,14 +188,172 @@ public class InstallerDownloadAuditTest {
                 """.formatted(server.url(), server.url(), server.url(), server.url(),
                 server.url(), server.url(), server.url()));
 
+        // Explicit architecture under "default" map with an explicit OS override
+        server.answer("/default-riscv.tar.gz", TestResponse.ok("riscv"));
+        server.answer("/win-override.zip", TestResponse.ok("win-override"));
+        writeInstaller("lsp", "default-arch-server", """
+                {
+                  "id": "default-arch-server",
+                  "run": {
+                    "download": {
+                      "url": {
+                        "windows": "%s/win-override.zip",
+                        "default": {
+                          "riscv64": "%s/default-riscv.tar.gz"
+                        }
+                      }
+                    }
+                  }
+                }
+                """.formatted(server.url(), server.url()));
+
         AuditReport report = createAudit(Map.of()).run(tempDir);
 
         assertEquals(0, report.confirmedFailures());
         assertEquals(0, report.inconclusiveChecks());
-        assertTrue(report.results().stream().anyMatch(r -> "unix/riscv64".equals(r.platform()) && r.outcome() == Outcome.PASS));
-        assertTrue(report.results().stream().anyMatch(r -> "unix/arm32".equals(r.platform()) && r.outcome() == Outcome.PASS));
-        assertTrue(report.results().stream().anyMatch(r -> "mac/arm64".equals(r.platform()) && r.outcome() == Outcome.PASS));
-        assertTrue(report.results().stream().allMatch(r -> r.freshness() == FreshnessStatus.NOT_APPLICABLE));
+        assertEquals(0, report.exitCode(false));
+
+        // 32-bit platforms are NOT probed unless explicitly declared; unix/arm32 IS declared here
+        assertFalse(report.results().stream().anyMatch(r -> "alias-server".equals(r.installerId()) && "windows/x86".equals(r.platform())));
+        assertFalse(report.results().stream().anyMatch(r -> "alias-server".equals(r.installerId()) && "unix/x86".equals(r.platform())));
+        assertTrue(report.results().stream().anyMatch(r -> "alias-server".equals(r.installerId()) && "unix/arm32".equals(r.platform()) && r.outcome() == Outcome.PASS));
+        assertTrue(report.results().stream().anyMatch(r -> "alias-server".equals(r.installerId()) && "unix/riscv64".equals(r.platform()) && r.outcome() == Outcome.PASS));
+        assertTrue(report.results().stream().anyMatch(r -> "alias-server".equals(r.installerId()) && "mac/arm64".equals(r.platform()) && r.outcome() == Outcome.PASS));
+
+        // default-arch-server expands riscv64 to unix/riscv64 and mac/riscv64, while windows uses its explicit override
+        assertTrue(report.results().stream().anyMatch(r -> "default-arch-server".equals(r.installerId())
+                && "unix/riscv64".equals(r.platform())
+                && (server.url() + "/default-riscv.tar.gz").equals(r.fallbackUrl())
+                && r.outcome() == Outcome.PASS));
+        assertTrue(report.results().stream().anyMatch(r -> "default-arch-server".equals(r.installerId())
+                && "windows/x86_64".equals(r.platform())
+                && (server.url() + "/win-override.zip").equals(r.fallbackUrl())
+                && r.outcome() == Outcome.PASS));
+    }
+
+    @Test
+    void fixedUrlWithoutGitHubAssetIsAuditedAsFixedUrlNotMissingAssetPattern() throws IOException {
+        server.answer("/repos/acme/mixed/releases", TestResponse.ok("""
+                [
+                  {
+                    "tag_name": "v1.0.0",
+                    "prerelease": false,
+                    "assets": [
+                      { "name": "srv-win.zip", "browser_download_url": "%s/dl/v1.0.0/srv-win.zip" }
+                    ]
+                  }
+                ]
+                """.formatted(server.url())));
+        server.answer("/dl/v1.0.0/srv-win.zip", TestResponse.ok("ok"));
+        server.answer("/fixed/mac.tar.gz", TestResponse.ok("ok"));
+        server.answer("/fixed/broken.tar.gz", new TestResponse(404, Map.of(), ""));
+
+        // GitHub block has asset for windows only, and url has a fixed fallback for mac
+        writeInstaller("lsp", "mixed-gh-and-fixed", """
+                {
+                  "id": "mixed-gh-and-fixed",
+                  "run": {
+                    "download": {
+                      "github": {
+                        "owner": "acme",
+                        "repository": "mixed",
+                        "asset": {
+                          "windows": "srv-win.zip"
+                        }
+                      },
+                      "url": {
+                        "mac": "%s/fixed/mac.tar.gz"
+                      }
+                    }
+                  }
+                }
+                """.formatted(server.url()));
+
+        // GitHub block has no asset for any platform, only a broken fixed url for unix
+        writeInstaller("lsp", "broken-fixed-only", """
+                {
+                  "id": "broken-fixed-only",
+                  "run": {
+                    "download": {
+                      "github": {
+                        "owner": "acme",
+                        "repository": "mixed",
+                        "asset": {
+                          "windows": "srv-win.zip"
+                        }
+                      },
+                      "url": {
+                        "unix": "%s/fixed/broken.tar.gz"
+                      }
+                    }
+                  }
+                }
+                """.formatted(server.url()));
+
+        AuditReport report = createAudit(Map.of()).run(tempDir);
+
+        CheckResult macFixed = report.results().stream()
+                .filter(r -> "mixed-gh-and-fixed".equals(r.installerId()) && "mac/x86_64".equals(r.platform()))
+                .findFirst().orElseThrow();
+        assertEquals("url", macFixed.sourceType());
+        assertEquals(Outcome.PASS, macFixed.outcome());
+        assertEquals(FailureKind.NONE, macFixed.failureKind());
+
+        CheckResult unixBroken = report.results().stream()
+                .filter(r -> "broken-fixed-only".equals(r.installerId()) && "unix/x86_64".equals(r.platform()))
+                .findFirst().orElseThrow();
+        assertEquals("url", unixBroken.sourceType());
+        assertEquals(Outcome.CONFIRMED_FAILURE, unixBroken.outcome());
+        assertEquals(FailureKind.FALLBACK_URL_UNREACHABLE, unixBroken.failureKind());
+    }
+
+    @Test
+    void detectsInvalidGitHubAndMavenDescriptorBlocksEvenWhenFallbackUrlWorks() throws IOException {
+        server.answer("/ok.zip", TestResponse.ok("ok"));
+
+        writeInstaller("lsp", "gh-typo-repo", """
+                {
+                  "id": "gh-typo-repo",
+                  "run": {
+                    "download": {
+                      "github": { "owner": "acme", "repo": "wrong-key", "asset": "a.zip" },
+                      "url": "%s/ok.zip"
+                    }
+                  }
+                }
+                """.formatted(server.url()));
+        writeInstaller("lsp", "gh-non-object", """
+                {
+                  "id": "gh-non-object",
+                  "run": {
+                    "download": {
+                      "github": "acme/repo",
+                      "url": "%s/ok.zip"
+                    }
+                  }
+                }
+                """.formatted(server.url()));
+        writeInstaller("lsp", "maven-blank-artifact", """
+                {
+                  "id": "maven-blank-artifact",
+                  "run": {
+                    "download": {
+                      "maven": { "groupId": "com.example", "artifactId": " " },
+                      "url": "%s/ok.zip"
+                    }
+                  }
+                }
+                """.formatted(server.url()));
+
+        AuditReport report = createAudit(Map.of()).run(tempDir);
+
+        assertEquals(3, report.confirmedFailures());
+        assertEquals(1, report.exitCode(false));
+        for (String id : List.of("gh-typo-repo", "gh-non-object", "maven-blank-artifact")) {
+            CheckResult r = find(report, id);
+            assertEquals(Outcome.CONFIRMED_FAILURE, r.outcome());
+            assertEquals(FailureKind.INVALID_DESCRIPTOR, r.failureKind());
+        }
     }
 
     @Test
@@ -178,7 +404,6 @@ public class InstallerDownloadAuditTest {
         server.answer("/dl/pre/tool-linux-20261218.zip", TestResponse.ok("ok"));
         server.answer("/acme/pre-repo/releases/download/snapshot_20261218/tool-linux-20261218.zip", TestResponse.ok("ok"));
 
-        // Substring match, normal release, outdated fallback by 1 release
         writeInstaller("lsp", "normal-srv", """
                 {
                   "id": "normal-srv",
@@ -197,7 +422,6 @@ public class InstallerDownloadAuditTest {
                 }
                 """.formatted(server.url()));
 
-        // Wildcard match, prerelease, current fallback
         writeInstaller("dap", "pre-srv", """
                 {
                   "id": "pre-srv",
@@ -222,18 +446,19 @@ public class InstallerDownloadAuditTest {
         assertEquals(0, report.inconclusiveChecks());
         assertEquals(1, report.outdatedFallbackChecks());
         assertEquals(1, report.outdatedFallbackInstallers());
+        assertEquals(0, report.exitCode(false));
+        assertEquals(1, report.exitCode(true));
 
-        CheckResult normal = report.results().stream().filter(r -> "normal-srv".equals(r.installerId())).findFirst().orElseThrow();
+        CheckResult normal = find(report, "normal-srv");
         assertEquals("v1.5.0", normal.latestVersionOrTag());
         assertEquals(FreshnessStatus.OUTDATED, normal.freshness());
         assertEquals(1, normal.releasesBehind());
 
-        CheckResult pre = report.results().stream().filter(r -> "pre-srv".equals(r.installerId())).findFirst().orElseThrow();
+        CheckResult pre = find(report, "pre-srv");
         assertEquals("snapshot_20261218", pre.latestVersionOrTag());
         assertEquals(FreshnessStatus.CURRENT, pre.freshness());
         assertEquals(0, pre.releasesBehind());
 
-        // Token must never appear in JSON or Markdown
         assertFalse(report.toJson().contains(SECRET_TOKEN));
         assertFalse(report.toMarkdown().contains(SECRET_TOKEN));
     }
@@ -290,16 +515,16 @@ public class InstallerDownloadAuditTest {
         assertEquals(2, report.dynamicLookupFailureChecks());
         assertEquals(0, report.fallbackFailureChecks());
         assertEquals(1, report.exitCode(false));
-        CheckResult missing = report.results().stream().filter(r -> "missing-asset".equals(r.installerId())).findFirst().orElseThrow();
+        CheckResult missing = find(report, "missing-asset");
         assertEquals(FailureKind.ASSET_NOT_FOUND, missing.failureKind());
         assertTrue(missing.isDynamicLookupFailure());
         assertFalse(missing.isFallbackFailure());
-        CheckResult dead = report.results().stream().filter(r -> "dead-asset".equals(r.installerId())).findFirst().orElseThrow();
+        CheckResult dead = find(report, "dead-asset");
         assertEquals(FailureKind.ASSET_URL_UNREACHABLE, dead.failureKind());
     }
 
     @Test
-    void classifiesRateLimitAuthAndRepoNotFoundDistinctly() throws IOException {
+    void classifiesRateLimitAuthAndRepoNotFoundDistinctlyIncludingWithToken() throws IOException {
         server.answer("/repos/acme/ratelimited/releases", new TestResponse(403,
                 Map.of("X-RateLimit-Remaining", "0", "X-RateLimit-Limit", "60", "X-RateLimit-Reset", "1795444507"),
                 "{\"message\":\"API rate limit exceeded\"}"));
@@ -318,34 +543,118 @@ public class InstallerDownloadAuditTest {
                 { "id": "notfound-srv", "run": { "download": { "github": { "owner": "acme", "repository": "notfound", "asset": "a.zip" } } } }
                 """);
 
+        // Without token
         AuditReport report = createAudit(Map.of()).run(tempDir);
 
-        CheckResult rate = report.results().stream().filter(r -> "rate-srv".equals(r.installerId())).findFirst().orElseThrow();
+        CheckResult rate = find(report, "rate-srv");
         assertEquals(Outcome.INCONCLUSIVE, rate.outcome());
         assertEquals(FailureKind.RATE_LIMITED, rate.failureKind());
 
-        CheckResult auth = report.results().stream().filter(r -> "auth-srv".equals(r.installerId())).findFirst().orElseThrow();
+        CheckResult auth = find(report, "auth-srv");
         assertEquals(Outcome.INCONCLUSIVE, auth.outcome());
         assertEquals(FailureKind.AUTH_ERROR, auth.failureKind());
 
-        CheckResult nf = report.results().stream().filter(r -> "notfound-srv".equals(r.installerId())).findFirst().orElseThrow();
+        CheckResult nf = find(report, "notfound-srv");
         assertEquals(Outcome.CONFIRMED_FAILURE, nf.outcome());
         assertEquals(FailureKind.REPO_NOT_FOUND, nf.failureKind());
+
+        // With GITHUB_TOKEN: 404 followed by anonymous 404 must ALSO classify as REPO_NOT_FOUND
+        AuditReport tokenReport = createAudit(Map.of("GITHUB_TOKEN", SECRET_TOKEN)).run(tempDir);
+        CheckResult tokenNf = find(tokenReport, "notfound-srv");
+        assertEquals(Outcome.CONFIRMED_FAILURE, tokenNf.outcome());
+        assertEquals(FailureKind.REPO_NOT_FOUND, tokenNf.failureKind());
     }
 
     @Test
-    void rateLimitOnlyCausesExitCode2InsteadOfGreen() throws IOException {
+    void inconclusiveChecksAloneDoNotFailExitCodeWhileInconclusivePlusBrokenFallbackFails() throws IOException {
         server.answer("/repos/acme/ratelimited/releases", new TestResponse(429,
                 Map.of("Retry-After", "60"), "{\"message\":\"Too many requests\"}"));
-        writeInstaller("lsp", "rate-srv", """
-                { "id": "rate-srv", "run": { "download": { "github": { "owner": "acme", "repository": "ratelimited", "asset": "a.zip" } } } }
-                """);
+        server.answer("/ok-fallback.zip", TestResponse.ok("ok"));
+        server.answer("/dead-fallback.zip", new TestResponse(404, Map.of(), ""));
+
+        writeInstaller("lsp", "rate-only", """
+                { "id": "rate-only", "run": { "download": { "github": { "owner": "acme", "repository": "ratelimited", "asset": "a.zip" }, "url": "%s/ok-fallback.zip" } } }
+                """.formatted(server.url()));
+
+        AuditReport usableReport = createAudit(Map.of()).run(tempDir);
+        assertEquals(0, usableReport.confirmedFailures());
+        assertEquals(1, usableReport.degradedChecks());
+        assertEquals(0, usableReport.exitCode(false));
+
+        writeInstaller("lsp", "rate-dead-fallback", """
+                { "id": "rate-dead-fallback", "run": { "download": { "github": { "owner": "acme", "repository": "ratelimited", "asset": "a.zip" }, "url": "%s/dead-fallback.zip" } } }
+                """.formatted(server.url()));
+
+        AuditReport brokenReport = createAudit(Map.of()).run(tempDir);
+        CheckResult broken = find(brokenReport, "rate-dead-fallback");
+        assertEquals(Outcome.CONFIRMED_FAILURE, broken.outcome());
+        assertEquals(FailureKind.FALLBACK_URL_UNREACHABLE, broken.failureKind());
+        assertTrue(broken.isFallbackFailure());
+        assertEquals(1, brokenReport.exitCode(false));
+    }
+
+    @Test
+    void missingAssetWithInconclusiveFallbackIsConfirmedFailureNotDowngradedToInconclusive() throws IOException {
+        server.answer("/repos/acme/missing/releases", TestResponse.ok("""
+                [ { "tag_name": "v1.0.0", "prerelease": false, "assets": [] } ]
+                """));
+        server.answer("/slow-fallback.zip", new TestResponse(503, Map.of(), ""));
+
+        writeInstaller("lsp", "missing-plus-503", """
+                {
+                  "id": "missing-plus-503",
+                  "run": {
+                    "download": {
+                      "github": { "owner": "acme", "repository": "missing", "asset": "srv.zip" },
+                      "url": "%s/slow-fallback.zip"
+                    }
+                  }
+                }
+                """.formatted(server.url()));
 
         AuditReport report = createAudit(Map.of()).run(tempDir);
 
-        assertEquals(0, report.confirmedFailures());
-        assertEquals(1, report.inconclusiveChecks());
-        assertEquals(2, report.exitCode(false));
+        CheckResult result = find(report, "missing-plus-503");
+        assertEquals(Outcome.CONFIRMED_FAILURE, result.outcome());
+        assertEquals(FailureKind.ASSET_NOT_FOUND, result.failureKind());
+        assertTrue(result.message().contains("Fallback URL check inconclusive"));
+        assertEquals(1, report.exitCode(false));
+    }
+
+    @Test
+    void retriesTransientFailuresAndDoesNotLeakCachesAcrossRunsOnSameAuditInstance() throws IOException {
+        // First response 503, retry succeeds with 200
+        server.answer("/repos/acme/flaky/releases",
+                new TestResponse(503, Map.of(), "Service Unavailable"),
+                TestResponse.ok("""
+                        [ { "tag_name": "v1.0.0", "prerelease": false, "assets": [
+                          { "name": "srv.zip", "browser_download_url": "%s/dl/srv.zip" }
+                        ] } ]
+                        """.formatted(server.url())));
+        server.answer("/dl/srv.zip", new TestResponse(503, Map.of(), ""), TestResponse.ok("ok"));
+
+        // Second run test: initially 404, then repaired to 200 before second run on same audit instance
+        server.answer("/repaired.zip", new TestResponse(404, Map.of(), ""));
+
+        writeInstaller("lsp", "flaky-gh", """
+                { "id": "flaky-gh", "run": { "download": { "github": { "owner": "acme", "repository": "flaky", "asset": "srv.zip" } } } }
+                """);
+        writeInstaller("lsp", "repaired-url", """
+                { "id": "repaired-url", "run": { "download": { "url": "%s/repaired.zip" } } }
+                """.formatted(server.url()));
+
+        InstallerDownloadAudit audit = new InstallerDownloadAudit(
+                server.url(), server.url(), server.url(), Map.<String, String>of()::get, 5_000, 1);
+
+        AuditReport firstRun = audit.run(tempDir);
+        assertEquals(Outcome.PASS, find(firstRun, "flaky-gh").outcome());
+        assertEquals(Outcome.CONFIRMED_FAILURE, find(firstRun, "repaired-url").outcome());
+
+        // Repair the URL and rerun using the SAME InstallerDownloadAudit instance
+        server.answer("/repaired.zip", TestResponse.ok("fixed"));
+        AuditReport secondRun = audit.run(tempDir);
+        assertEquals(Outcome.PASS, find(secondRun, "repaired-url").outcome());
+        assertEquals(0, secondRun.exitCode(false));
     }
 
     @Test
@@ -381,13 +690,13 @@ public class InstallerDownloadAuditTest {
 
         AuditReport report = createAudit(Map.of()).run(tempDir);
 
-        CheckResult good = report.results().stream().filter(r -> "good-maven".equals(r.installerId())).findFirst().orElseThrow();
+        CheckResult good = find(report, "good-maven");
         assertEquals(Outcome.PASS, good.outcome());
         assertEquals("2.0.0", good.latestVersionOrTag());
         assertEquals("1.9.0", good.fallbackVersionOrTag());
         assertEquals(FreshnessStatus.OUTDATED, good.freshness());
 
-        CheckResult bad = report.results().stream().filter(r -> "bad-maven".equals(r.installerId())).findFirst().orElseThrow();
+        CheckResult bad = find(report, "bad-maven");
         assertEquals(Outcome.CONFIRMED_FAILURE, bad.outcome());
         assertEquals(FailureKind.MAVEN_ARTIFACT_UNREACHABLE, bad.failureKind());
     }
@@ -465,14 +774,19 @@ public class InstallerDownloadAuditTest {
         AuditReport report = createAudit(Map.of()).run(tempDir);
 
         assertEquals(2, report.dynamicLookupFailureChecks());
+        assertEquals(1, report.degradedChecks());
+        assertEquals(1, report.confirmedFailures());
         assertEquals(1, report.fallbackFailureChecks());
+        assertEquals(1, report.exitCode(false));
 
         CheckResult degraded = find(report, "degraded-srv");
+        assertEquals(Outcome.DEGRADED, degraded.outcome());
         assertTrue(degraded.isDynamicLookupFailure());
         assertFalse(degraded.isFallbackFailure());
         assertTrue(degraded.hasReachableFallback());
 
         CheckResult broken = find(report, "broken-srv");
+        assertEquals(Outcome.CONFIRMED_FAILURE, broken.outcome());
         assertTrue(broken.isDynamicLookupFailure());
         assertTrue(broken.isFallbackFailure());
         assertFalse(broken.hasReachableFallback());
@@ -487,43 +801,23 @@ public class InstallerDownloadAuditTest {
     void fallbackUsingLatestCompatibleAssetIsNotMarkedOutdatedWhenNewerReleaseLacksAsset() throws IOException {
         server.answer("/repos/acme/compat/releases", TestResponse.ok("""
                 [
-                  {
-                    "tag_name": "v2.0.0",
-                    "prerelease": false,
-                    "assets": []
-                  },
-                  {
-                    "tag_name": "v1.0.0",
-                    "prerelease": false,
-                    "assets": [
-                      { "name": "srv.zip", "browser_download_url": "%s/dl/v1.0.0/srv.zip" }
-                    ]
-                  }
+                  { "tag_name": "v2.0.0", "prerelease": false, "assets": [] },
+                  { "tag_name": "v1.0.0", "prerelease": false, "assets": [
+                    { "name": "srv.zip", "browser_download_url": "%s/dl/v1.0.0/srv.zip" }
+                  ] }
                 ]
                 """.formatted(server.url())));
         server.answer("/acme/compat/releases/download/v1.0.0/srv.zip", TestResponse.ok("ok"));
 
         server.answer("/repos/acme/compat-behind/releases", TestResponse.ok("""
                 [
-                  {
-                    "tag_name": "v3.0.0",
-                    "prerelease": false,
-                    "assets": []
-                  },
-                  {
-                    "tag_name": "v2.0.0",
-                    "prerelease": false,
-                    "assets": [
-                      { "name": "srv.zip", "browser_download_url": "%s/dl/v2.0.0/srv.zip" }
-                    ]
-                  },
-                  {
-                    "tag_name": "v1.0.0",
-                    "prerelease": false,
-                    "assets": [
-                      { "name": "srv.zip", "browser_download_url": "%s/dl/v1.0.0/srv.zip" }
-                    ]
-                  }
+                  { "tag_name": "v3.0.0", "prerelease": false, "assets": [] },
+                  { "tag_name": "v2.0.0", "prerelease": false, "assets": [
+                    { "name": "srv.zip", "browser_download_url": "%s/dl/v2.0.0/srv.zip" }
+                  ] },
+                  { "tag_name": "v1.0.0", "prerelease": false, "assets": [
+                    { "name": "srv.zip", "browser_download_url": "%s/dl/v1.0.0/srv.zip" }
+                  ] }
                 ]
                 """.formatted(server.url(), server.url())));
         server.answer("/acme/compat-behind/releases/download/v1.0.0/srv.zip", TestResponse.ok("ok"));
@@ -555,27 +849,59 @@ public class InstallerDownloadAuditTest {
         AuditReport report = createAudit(Map.of()).run(tempDir);
 
         assertEquals(2, report.dynamicLookupFailureChecks());
+        assertEquals(2, report.degradedChecks());
+        assertEquals(0, report.confirmedFailures());
+        assertEquals(0, report.exitCode(false));
         assertEquals(1, report.latestCompatibleChecks());
         assertEquals(1, report.outdatedFallbackChecks());
 
         CheckResult compat = find(report, "latest-compat");
+        assertEquals(Outcome.DEGRADED, compat.outcome());
         assertEquals(FailureKind.ASSET_NOT_FOUND, compat.failureKind());
         assertEquals(FreshnessStatus.LATEST_COMPATIBLE, compat.freshness());
         assertEquals(0, compat.releasesBehind());
 
         CheckResult behind = find(report, "newer-compat-exists");
+        assertEquals(Outcome.DEGRADED, behind.outcome());
         assertEquals(FailureKind.ASSET_NOT_FOUND, behind.failureKind());
         assertEquals(FreshnessStatus.OUTDATED, behind.freshness());
         assertEquals(1, behind.releasesBehind());
-
-        String md = report.toMarkdown();
-        assertTrue(md.contains("Latest compatible asset (v1.0.0)"));
-        assertFalse(md.contains("`latest-compat` | acme/compat"));
     }
 
     @Test
-    void fallbackTagAbsentFromReleasesYieldsUnavailableFreshness() throws IOException {
-        server.answer("/repos/acme/history/releases", TestResponse.ok("""
+    void fallbackHostOwnerRepoMismatchYieldsUnavailableFreshness() throws IOException {
+        server.answer("/repos/acme/real-repo/releases", TestResponse.ok("""
+                [
+                  { "tag_name": "v1.0.0", "prerelease": false, "assets": [
+                    { "name": "srv.zip", "browser_download_url": "%s/dl/v1.0.0/srv.zip" }
+                  ] }
+                ]
+                """.formatted(server.url())));
+        server.answer("/dl/v1.0.0/srv.zip", TestResponse.ok("ok"));
+        server.answer("/other-owner/other-repo/releases/download/v1.0.0/srv.zip", TestResponse.ok("ok"));
+
+        writeInstaller("lsp", "wrong-repo-fallback", """
+                {
+                  "id": "wrong-repo-fallback",
+                  "run": {
+                    "download": {
+                      "github": { "owner": "acme", "repository": "real-repo", "asset": "srv.zip" },
+                      "url": "%s/other-owner/other-repo/releases/download/v1.0.0/srv.zip"
+                    }
+                  }
+                }
+                """.formatted(server.url()));
+
+        AuditReport report = createAudit(Map.of()).run(tempDir);
+
+        CheckResult r = find(report, "wrong-repo-fallback");
+        assertEquals(Outcome.PASS, r.outcome());
+        assertEquals(FreshnessStatus.UNAVAILABLE, r.freshness());
+    }
+
+    @Test
+    void malformedReleaseHistoryDoesNotAbortAuditAndYieldsUnavailableFreshness() throws IOException {
+        server.answer("/repos/acme/malformed-history/releases", TestResponse.ok("""
                 [
                   {
                     "tag_name": "v2.0.0",
@@ -583,7 +909,58 @@ public class InstallerDownloadAuditTest {
                     "assets": [
                       { "name": "srv.zip", "browser_download_url": "%s/dl/v2.0.0/srv.zip" }
                     ]
+                  },
+                  null,
+                  {
+                    "tag_name": "v1.0.0",
+                    "prerelease": false,
+                    "assets": [
+                      { "name": "srv.zip", "browser_download_url": "%s/dl/v1.0.0/srv.zip" }
+                    ]
                   }
+                ]
+                """.formatted(server.url(), server.url())));
+        server.answer("/dl/v2.0.0/srv.zip", TestResponse.ok("ok"));
+        server.answer("/acme/malformed-history/releases/download/v1.0.0/srv.zip", TestResponse.ok("ok"));
+
+        writeInstaller("lsp", "malformed-hist", """
+                {
+                  "id": "malformed-hist",
+                  "run": {
+                    "download": {
+                      "github": { "owner": "acme", "repository": "malformed-history", "asset": "srv.zip" },
+                      "url": "%s/acme/malformed-history/releases/download/v1.0.0/srv.zip"
+                    }
+                  }
+                }
+                """.formatted(server.url()));
+
+        AuditReport report = createAudit(Map.of()).run(tempDir);
+
+        CheckResult r = find(report, "malformed-hist");
+        assertEquals(Outcome.PASS, r.outcome());
+        assertEquals(FreshnessStatus.UNAVAILABLE, r.freshness());
+        assertNull(r.releasesBehind());
+    }
+
+    @Test
+    void assetMatcherEscapesRegexMetacharactersExceptStar() {
+        var matcher = new GitHubAssetFetcher.AssetMatcher("tool[1]+(x)?\\*.zip");
+        assertTrue(matcher.apply(JsonParser.parseString("{\"name\":\"tool[1]+(x)?\\\\v1.zip\"}").getAsJsonObject()));
+        assertFalse(matcher.apply(JsonParser.parseString("{\"name\":\"tool1xxxv1.zip\"}").getAsJsonObject()));
+
+        // Unclosed '[' must not throw PatternSyntaxException
+        var bracketMatcher = new GitHubAssetFetcher.AssetMatcher("tool[*.zip");
+        assertTrue(bracketMatcher.apply(JsonParser.parseString("{\"name\":\"tool[1.zip\"}").getAsJsonObject()));
+    }
+
+    @Test
+    void fallbackTagAbsentFromReleasesYieldsUnavailableFreshness() throws IOException {
+        server.answer("/repos/acme/history/releases", TestResponse.ok("""
+                [
+                  { "tag_name": "v2.0.0", "prerelease": false, "assets": [
+                    { "name": "srv.zip", "browser_download_url": "%s/dl/v2.0.0/srv.zip" }
+                  ] }
                 ]
                 """.formatted(server.url())));
         server.answer("/dl/v2.0.0/srv.zip", TestResponse.ok("ok"));
@@ -618,9 +995,6 @@ public class InstallerDownloadAuditTest {
 
     @Test
     void mavenVersionComparisonHandlesQualifiersEquivalenceAndIncomparableVersions() throws IOException {
-        // 1. 1.0.0.Final fallback vs 2.0.0.Final lookup -> OUTDATED
-        // 2. 1.0 fallback vs 1.0.0 lookup -> CURRENT
-        // 3. 1.0.0-alpha fallback vs 1.0.0-beta lookup -> UNAVAILABLE (incomparable)
         server.answer("/solrsearch/select",
                 TestResponse.ok("{\"response\":{\"docs\":[{\"latestVersion\":\"2.0.0.Final\"}]}}"),
                 TestResponse.ok("{\"response\":{\"docs\":[{\"latestVersion\":\"1.0.0\"}]}}"),
@@ -676,82 +1050,80 @@ public class InstallerDownloadAuditTest {
     }
 
     @Test
-    void refusedTokenFollowedByAnonymous404ReportsAuthErrorRatherThanMissingRepo() throws IOException {
+    void refusedTokenFollowedByAnonymous404ReportsAuthErrorAndRateLimitPreservesRateLimited() throws IOException {
         server.answer("/repos/acme/private-or-bad/releases",
                 new TestResponse(401, Map.of(), "{\"message\":\"Bad credentials\"}"),
                 new TestResponse(404, Map.of(), "{\"message\":\"Not Found\"}"));
-
-        writeInstaller("lsp", "auth-404", """
-                { "id": "auth-404", "run": { "download": { "github": { "owner": "acme", "repository": "private-or-bad", "asset": "a.zip" } } } }
-                """);
-
-        AuditReport report = createAudit(Map.of("GITHUB_TOKEN", SECRET_TOKEN)).run(tempDir);
-
-        CheckResult result = find(report, "auth-404");
-        assertEquals(Outcome.INCONCLUSIVE, result.outcome());
-        assertEquals(FailureKind.AUTH_ERROR, result.failureKind());
-        assertFalse(report.toJson().contains(SECRET_TOKEN));
-        assertFalse(report.toMarkdown().contains(SECRET_TOKEN));
-    }
-
-    @Test
-    void refusedTokenRateLimitFollowedByAnonymous404PreservesRateLimited() throws IOException {
         server.answer("/repos/acme/rate-404/releases",
                 new TestResponse(403,
                         Map.of("X-RateLimit-Remaining", "0", "X-RateLimit-Limit", "5000", "X-RateLimit-Reset", "1795444507"),
                         "{\"message\":\"API rate limit exceeded\"}"),
                 new TestResponse(404, Map.of(), "{\"message\":\"Not Found\"}"));
-
-        writeInstaller("lsp", "rate-404", """
-                { "id": "rate-404", "run": { "download": { "github": { "owner": "acme", "repository": "rate-404", "asset": "a.zip" } } } }
-                """);
-
-        AuditReport report = createAudit(Map.of("GITHUB_TOKEN", SECRET_TOKEN)).run(tempDir);
-
-        CheckResult result = find(report, "rate-404");
-        assertEquals(Outcome.INCONCLUSIVE, result.outcome());
-        assertEquals(FailureKind.RATE_LIMITED, result.failureKind());
-        assertFalse(report.toJson().contains(SECRET_TOKEN));
-        assertFalse(report.toMarkdown().contains(SECRET_TOKEN));
-    }
-
-    @Test
-    void refusedTokenFollowedBySuccessfulAnonymousRetrySucceeds() throws IOException {
         server.answer("/repos/acme/retry-ok/releases",
                 new TestResponse(401, Map.of(), "{\"message\":\"Bad credentials\"}"),
                 TestResponse.ok("""
-                        [
-                          {
-                            "tag_name": "v1.0.0",
-                            "prerelease": false,
-                            "assets": [
-                              { "name": "a.zip", "browser_download_url": "%s/dl/v1.0.0/a.zip" }
-                            ]
-                          }
-                        ]
+                        [ { "tag_name": "v1.0.0", "prerelease": false, "assets": [
+                          { "name": "a.zip", "browser_download_url": "%s/dl/v1.0.0/a.zip" }
+                        ] } ]
                         """.formatted(server.url())));
         server.answer("/dl/v1.0.0/a.zip", TestResponse.ok("ok"));
 
+        writeInstaller("lsp", "auth-404", """
+                { "id": "auth-404", "run": { "download": { "github": { "owner": "acme", "repository": "private-or-bad", "asset": "a.zip" } } } }
+                """);
+        writeInstaller("lsp", "rate-404", """
+                { "id": "rate-404", "run": { "download": { "github": { "owner": "acme", "repository": "rate-404", "asset": "a.zip" } } } }
+                """);
         writeInstaller("lsp", "retry-ok", """
                 { "id": "retry-ok", "run": { "download": { "github": { "owner": "acme", "repository": "retry-ok", "asset": "a.zip" } } } }
                 """);
 
         AuditReport report = createAudit(Map.of("GITHUB_TOKEN", SECRET_TOKEN)).run(tempDir);
 
-        CheckResult result = find(report, "retry-ok");
-        assertEquals(Outcome.PASS, result.outcome());
-        assertEquals(FailureKind.NONE, result.failureKind());
-        assertEquals("v1.0.0", result.latestVersionOrTag());
+        CheckResult authResult = find(report, "auth-404");
+        assertEquals(Outcome.INCONCLUSIVE, authResult.outcome());
+        assertEquals(FailureKind.AUTH_ERROR, authResult.failureKind());
+
+        CheckResult rateResult = find(report, "rate-404");
+        assertEquals(Outcome.INCONCLUSIVE, rateResult.outcome());
+        assertEquals(FailureKind.RATE_LIMITED, rateResult.failureKind());
+
+        CheckResult retryOk = find(report, "retry-ok");
+        assertEquals(Outcome.PASS, retryOk.outcome());
+        assertEquals("v1.0.0", retryOk.latestVersionOrTag());
+
         assertFalse(report.toJson().contains(SECRET_TOKEN));
         assertFalse(report.toMarkdown().contains(SECRET_TOKEN));
     }
 
     @Test
-    void cachesFailedMavenLookupAcrossPlatformsInSameAuditRun() throws IOException {
+    void cachesFailedGitHubAndMavenLookupsAcrossPlatformsInSameAuditRun() throws IOException {
+        server.answer("/repos/acme/cached-fail/releases", new TestResponse(403,
+                Map.of("X-RateLimit-Remaining", "0", "X-RateLimit-Limit", "60", "X-RateLimit-Reset", "1795444507"),
+                "{\"message\":\"API rate limit exceeded\"}"));
         server.answer("/solrsearch/select", new TestResponse(503, Map.of(), "Service Unavailable"));
         server.answer("/win.jar", TestResponse.ok("jar"));
         server.answer("/lin.jar", TestResponse.ok("jar"));
         server.answer("/mac.jar", TestResponse.ok("jar"));
+
+        writeInstaller("lsp", "multi-platform-rate", """
+                {
+                  "id": "multi-platform-rate",
+                  "run": {
+                    "download": {
+                      "github": {
+                        "owner": "acme",
+                        "repository": "cached-fail",
+                        "asset": {
+                          "windows": "srv-win.zip",
+                          "unix": "srv-linux.zip",
+                          "mac": "srv-mac.zip"
+                        }
+                      }
+                    }
+                  }
+                }
+                """);
 
         writeInstaller("lsp", "multi-maven-fail", """
                 {
@@ -771,8 +1143,64 @@ public class InstallerDownloadAuditTest {
 
         AuditReport report = createAudit(Map.of()).run(tempDir);
 
-        assertEquals(9, report.inconclusiveChecks());
-        assertTrue(report.results().stream().allMatch(r -> r.failureKind() == FailureKind.HTTP_ERROR));
+        assertEquals(6, report.inconclusiveChecks());
+        assertEquals(6, report.degradedChecks());
+        assertEquals(1, server.requestCount("/repos/acme/cached-fail/releases"));
+        assertEquals(1, server.requestCount("/solrsearch/select"));
+    }
+
+    @Test
+    void malformedGitHubAndMavenJsonWith200CachesFailureAsParseError() throws IOException {
+        server.answer("/repos/acme/bad-json/releases", TestResponse.ok("{not-valid-json"));
+        server.answer("/solrsearch/select", TestResponse.ok("{not-valid-json"));
+        server.answer("/win.jar", TestResponse.ok("jar"));
+        server.answer("/lin.jar", TestResponse.ok("jar"));
+        server.answer("/mac.jar", TestResponse.ok("jar"));
+
+        writeInstaller("lsp", "gh-bad-json", """
+                {
+                  "id": "gh-bad-json",
+                  "run": {
+                    "download": {
+                      "github": {
+                        "owner": "acme",
+                        "repository": "bad-json",
+                        "asset": {
+                          "windows": "srv-win.zip",
+                          "unix": "srv-linux.zip",
+                          "mac": "srv-mac.zip"
+                        }
+                      }
+                    }
+                  }
+                }
+                """);
+
+        writeInstaller("lsp", "maven-bad-json", """
+                {
+                  "id": "maven-bad-json",
+                  "run": {
+                    "download": {
+                      "maven": { "groupId": "com.example", "artifactId": "bad-json" },
+                      "url": {
+                        "windows": "%s/win.jar",
+                        "unix": "%s/lin.jar",
+                        "mac": "%s/mac.jar"
+                      }
+                    }
+                  }
+                }
+                """.formatted(server.url(), server.url(), server.url()));
+
+        AuditReport report = createAudit(Map.of()).run(tempDir);
+
+        assertTrue(report.results().stream()
+                .filter(r -> "gh-bad-json".equals(r.installerId()))
+                .allMatch(r -> r.failureKind() == FailureKind.PARSE_ERROR));
+        assertTrue(report.results().stream()
+                .filter(r -> "maven-bad-json".equals(r.installerId()))
+                .allMatch(r -> r.failureKind() == FailureKind.PARSE_ERROR));
+        assertEquals(1, server.requestCount("/repos/acme/bad-json/releases"));
         assertEquals(1, server.requestCount("/solrsearch/select"));
     }
 
@@ -780,16 +1208,8 @@ public class InstallerDownloadAuditTest {
     void fallbackWhoseOwnReleaseLacksMatchingAssetIsNotMarkedLatestCompatible() throws IOException {
         server.answer("/repos/acme/no-compat/releases", TestResponse.ok("""
                 [
-                  {
-                    "tag_name": "v2.0.0",
-                    "prerelease": false,
-                    "assets": []
-                  },
-                  {
-                    "tag_name": "v1.0.0",
-                    "prerelease": false,
-                    "assets": []
-                  }
+                  { "tag_name": "v2.0.0", "prerelease": false, "assets": [] },
+                  { "tag_name": "v1.0.0", "prerelease": false, "assets": [] }
                 ]
                 """));
         server.answer("/acme/no-compat/releases/download/v1.0.0/srv.zip", TestResponse.ok("ok"));
@@ -809,7 +1229,7 @@ public class InstallerDownloadAuditTest {
         AuditReport report = createAudit(Map.of()).run(tempDir);
 
         CheckResult result = find(report, "incompatible-fallback-release");
-        assertEquals(Outcome.CONFIRMED_FAILURE, result.outcome());
+        assertEquals(Outcome.DEGRADED, result.outcome());
         assertEquals(FailureKind.ASSET_NOT_FOUND, result.failureKind());
         assertEquals(FreshnessStatus.UNAVAILABLE, result.freshness());
         assertEquals(0, report.latestCompatibleChecks());
@@ -819,26 +1239,14 @@ public class InstallerDownloadAuditTest {
     @Test
     void sameTagWithAssetNotFoundYieldsUnavailableWhileFoundYieldsCurrent() throws IOException {
         server.answer("/repos/acme/same-tag-miss/releases", TestResponse.ok("""
-                [
-                  {
-                    "tag_name": "v1.0.0",
-                    "prerelease": false,
-                    "assets": []
-                  }
-                ]
+                [ { "tag_name": "v1.0.0", "prerelease": false, "assets": [] } ]
                 """));
         server.answer("/acme/same-tag-miss/releases/download/v1.0.0/srv.zip", TestResponse.ok("ok"));
 
         server.answer("/repos/acme/same-tag-hit/releases", TestResponse.ok("""
-                [
-                  {
-                    "tag_name": "v1.0.0",
-                    "prerelease": false,
-                    "assets": [
-                      { "name": "srv.zip", "browser_download_url": "%s/dl/v1.0.0/srv.zip" }
-                    ]
-                  }
-                ]
+                [ { "tag_name": "v1.0.0", "prerelease": false, "assets": [
+                  { "name": "srv.zip", "browser_download_url": "%s/dl/v1.0.0/srv.zip" }
+                ] } ]
                 """.formatted(server.url())));
         server.answer("/dl/v1.0.0/srv.zip", TestResponse.ok("ok"));
         server.answer("/acme/same-tag-hit/releases/download/v1.0.0/srv.zip", TestResponse.ok("ok"));
@@ -881,120 +1289,6 @@ public class InstallerDownloadAuditTest {
     }
 
     @Test
-    void malformedGitHubJsonWith200CachesFailureAcrossPlatformsInSameAuditRun() throws IOException {
-        server.answer("/repos/acme/bad-json/releases", TestResponse.ok("{not-valid-json"));
-
-        writeInstaller("lsp", "gh-bad-json", """
-                {
-                  "id": "gh-bad-json",
-                  "run": {
-                    "download": {
-                      "github": {
-                        "owner": "acme",
-                        "repository": "bad-json",
-                        "asset": {
-                          "windows": "srv-win.zip",
-                          "unix": "srv-linux.zip",
-                          "mac": "srv-mac.zip"
-                        }
-                      }
-                    }
-                  }
-                }
-                """);
-
-        AuditReport report = createAudit(Map.of()).run(tempDir);
-
-        assertEquals(9, report.inconclusiveChecks());
-        assertTrue(report.results().stream().allMatch(r -> r.failureKind() == FailureKind.NETWORK_ERROR));
-        assertEquals(1, server.requestCount("/repos/acme/bad-json/releases"));
-    }
-
-    @Test
-    void malformedMavenJsonWith200CachesFailureAcrossPlatformsInSameAuditRun() throws IOException {
-        server.answer("/solrsearch/select", TestResponse.ok("{not-valid-json"));
-        server.answer("/win.jar", TestResponse.ok("jar"));
-        server.answer("/lin.jar", TestResponse.ok("jar"));
-        server.answer("/mac.jar", TestResponse.ok("jar"));
-
-        writeInstaller("lsp", "maven-bad-json", """
-                {
-                  "id": "maven-bad-json",
-                  "run": {
-                    "download": {
-                      "maven": { "groupId": "com.example", "artifactId": "bad-json" },
-                      "url": {
-                        "windows": "%s/win.jar",
-                        "unix": "%s/lin.jar",
-                        "mac": "%s/mac.jar"
-                      }
-                    }
-                  }
-                }
-                """.formatted(server.url(), server.url(), server.url()));
-
-        AuditReport report = createAudit(Map.of()).run(tempDir);
-
-        assertEquals(9, report.inconclusiveChecks());
-        assertTrue(report.results().stream().allMatch(r -> r.failureKind() == FailureKind.NETWORK_ERROR));
-        assertEquals(1, server.requestCount("/solrsearch/select"));
-    }
-
-    @Test
-    void missingAssetPatternWithNoFallbackIsNotApplicableWhileWithFallbackIsUnavailable() throws IOException {
-        server.answer("/fallback/ok.zip", TestResponse.ok("ok"));
-
-        writeInstaller("lsp", "missing-pattern-no-url", """
-                {
-                  "id": "missing-pattern-no-url",
-                  "run": {
-                    "download": {
-                      "github": {
-                        "owner": "acme",
-                        "repository": "missing-pattern",
-                        "asset": {
-                          "windows": "   "
-                        }
-                      }
-                    }
-                  }
-                }
-                """);
-
-        writeInstaller("lsp", "missing-pattern-with-url", """
-                {
-                  "id": "missing-pattern-with-url",
-                  "run": {
-                    "download": {
-                      "github": {
-                        "owner": "acme",
-                        "repository": "missing-pattern",
-                        "asset": {
-                          "windows": "   "
-                        }
-                      },
-                      "url": {
-                        "windows": "%s/fallback/ok.zip"
-                      }
-                    }
-                  }
-                }
-                """.formatted(server.url()));
-
-        AuditReport report = createAudit(Map.of()).run(tempDir);
-
-        CheckResult noUrl = find(report, "missing-pattern-no-url");
-        assertEquals(FailureKind.MISSING_ASSET_PATTERN, noUrl.failureKind());
-        assertEquals(FreshnessStatus.NOT_APPLICABLE, noUrl.freshness());
-
-        CheckResult withUrl = find(report, "missing-pattern-with-url");
-        assertEquals(FailureKind.MISSING_ASSET_PATTERN, withUrl.failureKind());
-        assertEquals(FreshnessStatus.UNAVAILABLE, withUrl.freshness());
-        assertEquals(3, report.unavailableFreshnessChecks());
-        assertEquals(1, report.unavailableFreshnessInstallers());
-    }
-
-    @Test
     void largeNumericVersionSegmentsCompareWithoutOverflow() {
         assertEquals(1, InstallerDownloadAudit.compareVersions("20261219999999999999.1.0", "20261219999999999998.1.0"));
         assertEquals(-1, InstallerDownloadAudit.compareVersions("20261219999999999998.1.0", "20261219999999999999.1.0"));
@@ -1004,48 +1298,11 @@ public class InstallerDownloadAuditTest {
     }
 
     @Test
-    void cachesFailedGitHubLookupAcrossPlatformsInSameAuditRun() throws IOException {
-        server.answer("/repos/acme/cached-fail/releases", new TestResponse(403,
-                Map.of("X-RateLimit-Remaining", "0", "X-RateLimit-Limit", "60", "X-RateLimit-Reset", "1795444507"),
-                "{\"message\":\"API rate limit exceeded\"}"));
-
-        writeInstaller("lsp", "multi-platform-rate", """
-                {
-                  "id": "multi-platform-rate",
-                  "run": {
-                    "download": {
-                      "github": {
-                        "owner": "acme",
-                        "repository": "cached-fail",
-                        "asset": {
-                          "windows": "srv-win.zip",
-                          "unix": "srv-linux.zip",
-                          "mac": "srv-mac.zip"
-                        }
-                      }
-                    }
-                  }
-                }
-                """);
-
-        AuditReport report = createAudit(Map.of()).run(tempDir);
-
-        assertEquals(9, report.inconclusiveChecks());
-        assertEquals(1, server.requestCount("/repos/acme/cached-fail/releases"));
-    }
-
-    @Test
     void handlesBlankFixedUrlBlankGitHubAssetAndBlankFallbacksWithoutThrowing() throws IOException {
         server.answer("/repos/acme/blank-test/releases", TestResponse.ok("""
-                [
-                  {
-                    "tag_name": "v1.0.0",
-                    "prerelease": false,
-                    "assets": [
-                      { "name": "srv.zip", "browser_download_url": "%s/dl/v1.0.0/srv.zip" }
-                    ]
-                  }
-                ]
+                [ { "tag_name": "v1.0.0", "prerelease": false, "assets": [
+                  { "name": "srv.zip", "browser_download_url": "%s/dl/v1.0.0/srv.zip" }
+                ] } ]
                 """.formatted(server.url())));
         server.answer("/dl/v1.0.0/srv.zip", TestResponse.ok("ok"));
         server.answer("/fallback/ok.zip", TestResponse.ok("ok"));
@@ -1054,12 +1311,10 @@ public class InstallerDownloadAuditTest {
                 TestResponse.ok("{\"response\":{\"docs\":[{\"latestVersion\":\"1.0.0\"}]}}"));
         server.answer("/com/example/maven-blank/1.0.0/maven-blank-1.0.0.jar", TestResponse.ok("jar"));
 
-        // 1. Blank fixed URL
         writeInstaller("lsp", "blank-fixed-url", """
                 { "id": "blank-fixed-url", "run": { "download": { "url": "   " } } }
                 """);
 
-        // 2. Blank GitHub asset pattern with reachable fallback (must not match every asset)
         writeInstaller("lsp", "blank-gh-asset", """
                 {
                   "id": "blank-gh-asset",
@@ -1072,7 +1327,6 @@ public class InstallerDownloadAuditTest {
                 }
                 """.formatted(server.url()));
 
-        // 3. Valid GitHub asset with blank fallback URL
         writeInstaller("lsp", "blank-gh-fallback", """
                 {
                   "id": "blank-gh-fallback",
@@ -1085,7 +1339,6 @@ public class InstallerDownloadAuditTest {
                 }
                 """);
 
-        // 4. Valid Maven lookup with blank fallback URL
         writeInstaller("lsp", "blank-maven-fallback", """
                 {
                   "id": "blank-maven-fallback",
@@ -1105,25 +1358,67 @@ public class InstallerDownloadAuditTest {
         assertEquals(FailureKind.MISSING_FALLBACK_URL, blankFixed.failureKind());
         assertTrue(blankFixed.isFallbackFailure());
 
+        // Blank asset with reachable fallback is audited as a fixed URL and passes
         CheckResult blankAsset = find(report, "blank-gh-asset");
-        assertEquals(Outcome.CONFIRMED_FAILURE, blankAsset.outcome());
-        assertEquals(FailureKind.MISSING_ASSET_PATTERN, blankAsset.failureKind());
-        assertTrue(blankAsset.isDynamicLookupFailure());
-        assertFalse(blankAsset.isFallbackFailure());
-        assertTrue(blankAsset.hasReachableFallback());
+        assertEquals(Outcome.PASS, blankAsset.outcome());
+        assertEquals("url", blankAsset.sourceType());
 
+        // Valid GitHub lookup + blank fallback: platform is usable (PASS), fallback failure is still recorded
         CheckResult blankGhFallback = find(report, "blank-gh-fallback");
-        assertEquals(Outcome.CONFIRMED_FAILURE, blankGhFallback.outcome());
+        assertEquals(Outcome.PASS, blankGhFallback.outcome());
         assertEquals(FailureKind.MISSING_FALLBACK_URL, blankGhFallback.failureKind());
-        assertFalse(blankGhFallback.isDynamicLookupFailure());
         assertTrue(blankGhFallback.isFallbackFailure());
 
+        // Valid Maven lookup + blank fallback: platform is usable (PASS), fallback failure is still recorded
         CheckResult blankMavenFallback = find(report, "blank-maven-fallback");
-        assertEquals(Outcome.CONFIRMED_FAILURE, blankMavenFallback.outcome());
+        assertEquals(Outcome.PASS, blankMavenFallback.outcome());
         assertEquals(FailureKind.MISSING_FALLBACK_URL, blankMavenFallback.failureKind());
-        assertFalse(blankMavenFallback.isDynamicLookupFailure());
         assertTrue(blankMavenFallback.isFallbackFailure());
         assertEquals("1.0.0", blankMavenFallback.latestVersionOrTag());
+    }
+
+    @Test
+    void headTimeoutFollowedByGet404OrGet200UsesDefinitiveGetResult() throws IOException {
+        server.answer("/head-503-get-404.zip", TestResponse.headStatusGetStatus(503, 404, ""));
+        server.answer("/head-503-get-200.zip", TestResponse.headStatusGetStatus(503, 200, "ok"));
+
+        UrlReachabilityChecker checker = new UrlReachabilityChecker(2_000, 5, 0);
+
+        UrlReachabilityChecker.Result r404 = checker.check(server.url() + "/head-503-get-404.zip");
+        assertEquals(UrlReachabilityChecker.Status.HTTP_ERROR, r404.status());
+        assertEquals(404, r404.httpStatus());
+
+        UrlReachabilityChecker.Result r200 = checker.check(server.url() + "/head-503-get-200.zip");
+        assertEquals(UrlReachabilityChecker.Status.REACHABLE, r200.status());
+        assertEquals(200, r200.httpStatus());
+    }
+
+    @Test
+    void unknownHostIsClassifiedAsPermanentFailureWithExceptionClassName() throws IOException {
+        UrlReachabilityChecker checker = new UrlReachabilityChecker(2_000, 5, 0);
+        UrlReachabilityChecker.Result result = checker.check("https://nonexistent.invalid/server.zip");
+        assertEquals(UrlReachabilityChecker.Status.HTTP_ERROR, result.status());
+        assertNotNull(result.errorMessage());
+        assertTrue(result.errorMessage().contains("UnknownHostException"));
+    }
+
+    @Test
+    void redactsCredentialsEmbeddedInFallbackUrlsFromJsonAndMarkdown() throws IOException {
+        server.answer("/secret/server.zip", TestResponse.ok("ok"));
+        String credUrl = server.url().replace("http://", "http://alice:supersecretpass@") + "/secret/server.zip?token=myquerysecret";
+
+        writeInstaller("lsp", "cred-url", """
+                { "id": "cred-url", "run": { "download": { "url": "%s" } } }
+                """.formatted(credUrl));
+
+        AuditReport report = createAudit(Map.of()).run(tempDir);
+        String json = report.toJson();
+        String md = report.toMarkdown();
+
+        assertFalse(json.contains("supersecretpass"));
+        assertFalse(json.contains("myquerysecret"));
+        assertFalse(md.contains("supersecretpass"));
+        assertFalse(md.contains("myquerysecret"));
     }
 
     @Test
@@ -1243,14 +1538,12 @@ public class InstallerDownloadAuditTest {
 
         assertFalse(Files.exists(sentinel), "Audit must never execute installer commands");
         assertTrue(report.results().stream()
-                .anyMatch(r -> r.platform().startsWith("mac/") && r.failureKind() == FailureKind.MISSING_FALLBACK_URL));
+                .anyMatch(r -> r.platform().startsWith("mac/") && r.failureKind() == FailureKind.MISSING_FALLBACK_URL && r.outcome() == Outcome.PASS));
         assertTrue(report.results().stream()
                 .anyMatch(r -> r.platform().startsWith("windows/") && r.outcome() == Outcome.PASS));
 
-        // Verify JSON report parses cleanly
         var jsonObj = JsonParser.parseString(report.toJson()).getAsJsonObject();
         assertNotNull(jsonObj.get("results"));
-        assertNull(find(report, "partial-fallback").resolvedAssetUrl() == null ? "" : null);
     }
 
     @Test
@@ -1267,18 +1560,256 @@ public class InstallerDownloadAuditTest {
 
         assertEquals(0, report.confirmedFailures());
         assertEquals(1, report.inconclusiveChecks());
-        assertEquals(2, report.exitCode(false));
+        assertEquals(0, report.exitCode(false));
         assertEquals(FailureKind.URL_CHECK_INCONCLUSIVE, find(report, "unreachable-port").failureKind());
     }
 
+    @Test
+    void inconclusiveLookupWithReachableFallbackIsDegradedAndExitsZero() throws IOException {
+        server.answer("/repos/acme/inconc-fb/releases", new TestResponse(503, Map.of(), "busy"));
+        server.answer("/acme/inconc-fb/releases/download/v1.0.0/srv.zip", TestResponse.ok("ok"));
+        writeInstaller("lsp", "inconc-fb", """
+                {
+                  "id": "inconc-fb",
+                  "run": {
+                    "download": {
+                      "github": { "owner": "acme", "repository": "inconc-fb", "asset": "srv.zip" },
+                      "url": "%s/acme/inconc-fb/releases/download/v1.0.0/srv.zip"
+                    }
+                  }
+                }
+                """.formatted(server.url()));
+
+        AuditReport report = createAudit(Map.of()).run(tempDir);
+
+        CheckResult result = find(report, "inconc-fb");
+        assertEquals(Outcome.DEGRADED, result.outcome());
+        assertEquals(FailureKind.HTTP_ERROR, result.failureKind());
+        assertFalse(result.fallbackFailed());
+        assertEquals(1, report.degradedChecks());
+        assertEquals(0, report.confirmedFailures());
+        assertEquals(0, report.exitCode(false));
+        assertFalse(report.toMarkdown().contains("All installer download checks passed"));
+    }
+
+    @Test
+    void redirectLoopIsDetectedImmediatelyWithoutExhaustingMaxRedirects() throws IOException {
+        server.answer("/loop-a", new TestResponse(302, Map.of("Location", server.url() + "/loop-b"), ""));
+        server.answer("/loop-b", new TestResponse(302, Map.of("Location", server.url() + "/loop-a"), ""));
+
+        UrlReachabilityChecker checker = new UrlReachabilityChecker(2_000, 10, 0);
+        UrlReachabilityChecker.Result result = checker.check(server.url() + "/loop-a");
+
+        assertEquals(UrlReachabilityChecker.Status.INCONCLUSIVE, result.status());
+        assertNotNull(result.errorMessage());
+        assertTrue(result.errorMessage().contains("Redirect loop"));
+        assertTrue(server.requestCount("/loop-a") <= 4);
+    }
+
+    @Test
+    void malformedAssetObjectDoesNotAbortAuditAndYieldsUnavailableFreshness() throws IOException {
+        server.answer("/repos/acme/bad-asset/releases", TestResponse.ok("""
+                [
+                  { "tag_name": "v2.0.0", "prerelease": false, "assets": [ {} ] },
+                  { "tag_name": "v1.0.0", "prerelease": false, "assets": [
+                    { "name": "srv.zip", "browser_download_url": "%s/dl/v1.0.0/srv.zip" }
+                  ] }
+                ]
+                """.formatted(server.url())));
+        server.answer("/acme/bad-asset/releases/download/v1.0.0/srv.zip", TestResponse.ok("ok"));
+        server.answer("/ok.zip", TestResponse.ok("ok"));
+
+        writeInstaller("lsp", "bad-asset", """
+                {
+                  "id": "bad-asset",
+                  "run": {
+                    "download": {
+                      "github": { "owner": "acme", "repository": "bad-asset", "asset": "srv.zip" },
+                      "url": "%s/acme/bad-asset/releases/download/v1.0.0/srv.zip"
+                    }
+                  }
+                }
+                """.formatted(server.url()));
+        writeInstaller("lsp", "healthy-after-bad-asset", """
+                { "id": "healthy-after-bad-asset", "run": { "download": { "url": "%s/ok.zip" } } }
+                """.formatted(server.url()));
+
+        AuditReport report = createAudit(Map.of()).run(tempDir);
+
+        CheckResult bad = find(report, "bad-asset");
+        assertEquals(Outcome.DEGRADED, bad.outcome());
+        assertEquals(FailureKind.PARSE_ERROR, bad.failureKind());
+        assertEquals(FreshnessStatus.UNAVAILABLE, bad.freshness());
+        assertEquals(Outcome.PASS, find(report, "healthy-after-bad-asset").outcome());
+    }
+
+    @Test
+    void auditTimeBudgetExceededMarksRemainingTargetsInconclusive() throws IOException {
+        writeInstaller("lsp", "budget-target", """
+                { "id": "budget-target", "run": { "download": { "url": "%s/never-called.zip" } } }
+                """.formatted(server.url()));
+
+        InstallerDownloadAudit audit = new InstallerDownloadAudit(
+                server.url(), server.url(), server.url(), Map.<String, String>of()::get, 1_000, 0, 0L);
+        AuditReport report = audit.run(tempDir);
+
+        CheckResult result = find(report, "budget-target");
+        assertEquals(Outcome.INCONCLUSIVE, result.outcome());
+        assertEquals(FailureKind.NETWORK_ERROR, result.failureKind());
+        assertTrue(result.message() != null && result.message().contains("budget"));
+        assertEquals(0, report.exitCode(false));
+    }
+
+    @Test
+    void connectionErrorsUseConnectionErrorLabelRatherThanInvalidUrl() throws IOException {
+        writeInstaller("lsp", "dns-fail", """
+                { "id": "dns-fail", "run": { "download": { "url": "https://nonexistent.invalid/server.zip" } } }
+                """);
+
+        AuditReport report = createAudit(Map.of()).run(tempDir);
+        CheckResult result = find(report, "dns-fail");
+        assertEquals(Outcome.CONFIRMED_FAILURE, result.outcome());
+        assertEquals("CONNECTION ERROR", result.fallbackUrlStatus());
+    }
+
+    @Test
+    void malformedReleaseHistoryVariantsYieldUnavailableWithoutAborting() throws IOException {
+        server.answer("/repos/acme/hist-nonobj/releases", TestResponse.ok("""
+                [
+                  { "tag_name": "v2.0.0", "prerelease": false, "assets": [
+                    { "name": "srv.zip", "browser_download_url": "%s/dl/v2.0.0/srv.zip" }
+                  ] },
+                  "not-an-object",
+                  { "tag_name": "v1.0.0", "prerelease": false, "assets": [
+                    { "name": "srv.zip", "browser_download_url": "%s/dl/v1.0.0/srv.zip" }
+                  ] }
+                ]
+                """.formatted(server.url(), server.url())));
+        server.answer("/repos/acme/hist-bad-assets/releases", TestResponse.ok("""
+                [
+                  { "tag_name": "v2.0.0", "prerelease": false, "assets": [
+                    { "name": "srv.zip", "browser_download_url": "%s/dl/v2.0.0/srv.zip" }
+                  ] },
+                  { "tag_name": "v1.5.0", "prerelease": false, "assets": "not-an-array" },
+                  { "tag_name": "v1.0.0", "prerelease": false, "assets": [
+                    { "name": "srv.zip", "browser_download_url": "%s/dl/v1.0.0/srv.zip" }
+                  ] }
+                ]
+                """.formatted(server.url(), server.url())));
+        server.answer("/repos/acme/hist-null-asset/releases", TestResponse.ok("""
+                [
+                  { "tag_name": "v2.0.0", "prerelease": false, "assets": [
+                    { "name": "srv.zip", "browser_download_url": "%s/dl/v2.0.0/srv.zip" }
+                  ] },
+                  { "tag_name": "v1.5.0", "prerelease": false, "assets": [ null, {} ] },
+                  { "tag_name": "v1.0.0", "prerelease": false, "assets": [
+                    { "name": "srv.zip", "browser_download_url": "%s/dl/v1.0.0/srv.zip" }
+                  ] }
+                ]
+                """.formatted(server.url(), server.url())));
+        server.answer("/dl/v2.0.0/srv.zip", TestResponse.ok("ok"));
+        server.answer("/fb/v1.0.0/srv.zip", TestResponse.ok("ok"));
+
+        for (String id : List.of("hist-nonobj", "hist-bad-assets", "hist-null-asset")) {
+            writeInstaller("lsp", id, """
+                    {
+                      "id": "%s",
+                      "run": {
+                        "download": {
+                          "github": { "owner": "acme", "repository": "%s", "asset": "srv.zip" },
+                          "url": "%s/acme/%s/releases/download/v1.0.0/srv.zip"
+                        }
+                      }
+                    }
+                    """.formatted(id, id, server.url(), id));
+            server.answer("/acme/" + id + "/releases/download/v1.0.0/srv.zip", TestResponse.ok("ok"));
+        }
+
+        AuditReport report = createAudit(Map.of()).run(tempDir);
+        assertEquals(0, report.confirmedFailures());
+        for (String id : List.of("hist-nonobj", "hist-bad-assets", "hist-null-asset")) {
+            CheckResult r = find(report, id);
+            assertEquals(Outcome.PASS, r.outcome(), id);
+            assertEquals(FreshnessStatus.UNAVAILABLE, r.freshness(), id);
+            assertNull(r.releasesBehind(), id);
+        }
+    }
+
+    @Test
+    void outcomeCombinationsPreserveDiagnosticsAndExitCodes() throws IOException {
+        server.answer("/repos/acme/pass-dead-fb/releases", TestResponse.ok("""
+                [ { "tag_name": "v2.0.0", "prerelease": false, "assets": [
+                  { "name": "srv.zip", "browser_download_url": "%s/dl/v2.0.0/srv.zip" }
+                ] } ]
+                """.formatted(server.url())));
+        server.answer("/dl/v2.0.0/srv.zip", TestResponse.ok("ok"));
+        server.answer("/dead-fb.zip", new TestResponse(404, Map.of(), ""));
+
+        server.answer("/repos/acme/both-inconc/releases", new TestResponse(503, Map.of(), "busy"));
+        server.answer("/inconc-fb.zip", new TestResponse(503, Map.of(), "busy"));
+
+        writeInstaller("lsp", "pass-dead-fb", """
+                {
+                  "id": "pass-dead-fb",
+                  "run": {
+                    "download": {
+                      "github": { "owner": "acme", "repository": "pass-dead-fb", "asset": "srv.zip" },
+                      "url": "%s/dead-fb.zip"
+                    }
+                  }
+                }
+                """.formatted(server.url()));
+        writeInstaller("lsp", "both-inconc", """
+                {
+                  "id": "both-inconc",
+                  "run": {
+                    "download": {
+                      "github": { "owner": "acme", "repository": "both-inconc", "asset": "srv.zip" },
+                      "url": "%s/inconc-fb.zip"
+                    }
+                  }
+                }
+                """.formatted(server.url()));
+
+        AuditReport report = createAudit(Map.of()).run(tempDir);
+
+        CheckResult passDeadFb = find(report, "pass-dead-fb");
+        assertEquals(Outcome.PASS, passDeadFb.outcome());
+        assertTrue(passDeadFb.isFallbackFailure());
+        assertEquals(FailureKind.FALLBACK_URL_UNREACHABLE, passDeadFb.failureKind());
+        assertNotNull(passDeadFb.message());
+        assertTrue(passDeadFb.message().contains("404"));
+
+        CheckResult bothInconc = find(report, "both-inconc");
+        assertEquals(Outcome.INCONCLUSIVE, bothInconc.outcome());
+        assertNotNull(bothInconc.message());
+        assertTrue(bothInconc.message().contains("503"));
+        assertTrue(bothInconc.message().contains("Fallback URL check inconclusive"));
+
+        assertEquals(0, report.confirmedFailures());
+        assertEquals(0, report.exitCode(false));
+    }
+
     private @NotNull InstallerDownloadAudit createAudit(@NotNull Map<String, String> env) {
-        return new InstallerDownloadAudit(server.url(), server.url(), server.url(), env::get, 5_000);
+        return new InstallerDownloadAudit(server.url(), server.url(), server.url(), env::get, 5_000, 0);
     }
 
     private void writeInstaller(@NotNull String kind, @NotNull String id, @NotNull String json) throws IOException {
         Path dir = tempDir.resolve(kind).resolve(id);
         Files.createDirectories(dir);
         Files.writeString(dir.resolve("installer.json"), json, StandardCharsets.UTF_8);
+    }
+
+    private static @NotNull Set<String> enumerateBundledIds(@NotNull Path kindDir) throws IOException {
+        Set<String> ids = new TreeSet<>();
+        try (Stream<Path> dirs = Files.list(kindDir)) {
+            for (Path dir : dirs.filter(Files::isDirectory).toList()) {
+                if (Files.isRegularFile(dir.resolve("installer.json"))) {
+                    ids.add(dir.getFileName().toString());
+                }
+            }
+        }
+        return ids;
     }
 
     private static @NotNull CheckResult find(@NotNull AuditReport report, @NotNull String installerId) {
@@ -1289,19 +1820,24 @@ public class InstallerDownloadAuditTest {
     }
 
     private record TestResponse(int code,
+                                int headCode,
                                 @NotNull Map<String, String> headers,
                                 @NotNull String body,
                                 boolean rejectHead) {
         TestResponse(int code, @NotNull Map<String, String> headers, @NotNull String body) {
-            this(code, headers, body, false);
+            this(code, code, headers, body, false);
         }
 
         static @NotNull TestResponse ok(@NotNull String body) {
-            return new TestResponse(200, Map.of(), body, false);
+            return new TestResponse(200, 200, Map.of(), body, false);
         }
 
         static @NotNull TestResponse headRejectedGetOk(@NotNull String body) {
-            return new TestResponse(200, Map.of(), body, true);
+            return new TestResponse(200, 405, Map.of(), body, true);
+        }
+
+        static @NotNull TestResponse headStatusGetStatus(int headCode, int getCode, @NotNull String body) {
+            return new TestResponse(getCode, headCode, Map.of(), body, false);
         }
     }
 
@@ -1340,11 +1876,10 @@ public class InstallerDownloadAuditTest {
                 }
                 resp.headers().forEach((k, v) -> exchange.getResponseHeaders().add(k, v));
                 byte[] bytes = resp.body().getBytes(StandardCharsets.UTF_8);
-                int status = resp.code();
                 if ("HEAD".equalsIgnoreCase(exchange.getRequestMethod())) {
-                    exchange.sendResponseHeaders(status, -1);
+                    exchange.sendResponseHeaders(resp.headCode(), -1);
                 } else {
-                    exchange.sendResponseHeaders(status, bytes.length > 0 ? bytes.length : -1);
+                    exchange.sendResponseHeaders(resp.code(), bytes.length > 0 ? bytes.length : -1);
                     if (bytes.length > 0) {
                         try (OutputStream out = exchange.getResponseBody()) {
                             out.write(bytes);
