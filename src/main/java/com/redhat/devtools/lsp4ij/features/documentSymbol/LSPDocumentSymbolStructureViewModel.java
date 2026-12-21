@@ -244,6 +244,12 @@ public class LSPDocumentSymbolStructureViewModel extends StructureViewModelBase 
             return documentSymbolData != null ? documentSymbolData.getPresentableText() : null;
         }
 
+        @Override
+        public @Nullable String getLocationString() {
+            DocumentSymbolData documentSymbolData = getElement();
+            return documentSymbolData != null ? documentSymbolData.getLocationString() : null;
+        }
+
         /**
          * Returns the attributes of a deprecated symbol, which strike it out, as the Structure view of Java strikes out
          * a deprecated member, and null for the others.
