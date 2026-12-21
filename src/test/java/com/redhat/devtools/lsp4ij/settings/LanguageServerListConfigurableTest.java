@@ -17,6 +17,7 @@ import com.intellij.openapi.actionSystem.ActionManager;
 import com.intellij.openapi.actionSystem.ActionToolbar;
 import com.intellij.openapi.actionSystem.ActionUpdateThread;
 import com.intellij.openapi.actionSystem.AnAction;
+import com.intellij.openapi.actionSystem.CommonDataKeys;
 import com.intellij.openapi.actionSystem.DataContext;
 import com.intellij.openapi.actionSystem.PlatformDataKeys;
 import com.intellij.openapi.actionSystem.Presentation;
@@ -37,6 +38,7 @@ import com.intellij.openapi.ide.CopyPasteManager;
 import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.project.ProjectUtil;
 import com.intellij.openapi.ui.DialogWrapper;
 import com.intellij.openapi.ui.MasterDetailsComponent;
 import com.intellij.openapi.ui.Messages;
@@ -118,7 +120,9 @@ import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.List;
@@ -313,6 +317,47 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
         Set<String> allZipEntries = assertExportActionZipEntries(exportAll, expectedUserCount,
                 Set.of("Export User 1/template.json", "Export User 2/template.json"));
         assertFalse(allZipEntries.stream().anyMatch(name -> name.startsWith(builtIn.getDisplayName() + "/")));
+    }
+
+    public void testTheSaveDialogOfAnExportStartsInTheFolderOfTheProjectWithTheDateOfTheExportInTheName() {
+        // Rather than where the save dialog of the system was last, as in another project (#2764)
+        var user = addUserDefined("Export Folder", "export-folder-ls --stdio", null);
+        configurable.reset();
+        selectDefinitions(user);
+        ExportServerAction exportAll = (ExportServerAction) actionByText(toolbarActions, "language.server.action.export.all");
+        List<VirtualFile> baseDirs = new CopyOnWriteArrayList<>();
+        List<String> filenames = new CopyOnWriteArrayList<>();
+        replaceFileChooserFactory(new FakeChooserConfig() {
+            @Override
+            @Nullable VirtualFileWrapper save(@NotNull FileSaverDescriptor descriptor, @Nullable VirtualFile baseDir,
+                                              @Nullable String filename) {
+                baseDirs.add(baseDir);
+                filenames.add(filename);
+                // Cancelled
+                return null;
+            }
+        });
+        LocalDate before = LocalDate.now();
+        var anchor = new JButton("Export");
+        // The Settings of a project, whose dialog gives its project, and then those of the Welcome screen, without one
+        var inProject = SimpleDataContext.builder()
+                .add(PlatformDataKeys.CONTEXT_COMPONENT, anchor)
+                .add(CommonDataKeys.PROJECT, getProject())
+                .build();
+
+        exportAll.actionPerformed(TestActionEvent.createTestEvent(exportAll, inProject,
+                new MouseEvent(anchor, MouseEvent.MOUSE_CLICKED, System.currentTimeMillis(), 0, 1, 1, 1, false)));
+        performWithComponent(exportAll, anchor);
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+
+        VirtualFile projectDir = ProjectUtil.guessProjectDir(getProject());
+        assertNotNull(projectDir);
+        assertEquals(Arrays.asList(projectDir, null), baseDirs);
+        // The date as ISO 8601 writes it, also if the day changed during the export
+        assertEquals(2, filenames.size());
+        var names = new HashSet<>(List.of("lsp4ij-export-" + before + ".zip", "lsp4ij-export-" + LocalDate.now() + ".zip"));
+        assertTrue(filenames.toString(), names.containsAll(filenames));
+        assertEquals("lsp4ij-export-2026-12-17.zip", ExportServerAction.getSuggestedFileName(LocalDate.of(2026, 12, 17)));
     }
 
     public void testExportHandlesDuplicateNamesNullFileCreationAndFailureCleanupViaActionPerformed() throws Exception {
@@ -3624,7 +3669,7 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
                 return new FileSaverDialog() {
                     @Override
                     public @Nullable VirtualFileWrapper save(@Nullable VirtualFile baseDir, @Nullable String filename) {
-                        return config.save(descriptor);
+                        return config.save(descriptor, baseDir, filename);
                     }
 
                     @Override
@@ -3734,6 +3779,12 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
     private static class FakeChooserConfig {
         @Nullable VirtualFileWrapper save(@NotNull FileSaverDescriptor descriptor) {
             return null;
+        }
+
+        // The folder which the save dialog starts in, and the name which it suggests
+        @Nullable VirtualFileWrapper save(@NotNull FileSaverDescriptor descriptor, @Nullable VirtualFile baseDir,
+                                          @Nullable String filename) {
+            return save(descriptor);
         }
 
         VirtualFile @NotNull [] choose(@NotNull FileChooserDescriptor descriptor) {

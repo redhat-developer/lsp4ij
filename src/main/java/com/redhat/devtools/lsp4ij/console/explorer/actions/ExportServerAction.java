@@ -21,6 +21,7 @@ import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.fileChooser.*;
 import com.intellij.openapi.project.DumbAware;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.project.ProjectUtil;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.openapi.vfs.VirtualFileWrapper;
@@ -167,8 +168,10 @@ public class ExportServerAction extends AnAction implements DumbAware {
                 LanguageServerBundle.message("action.lsp.console.explorer.export.servers.zip.save.title"), LanguageServerBundle.message("action.lsp.console.explorer.export.servers.zip.save.description"), "zip");
         FileSaverDialog fileSaverDialog = fileChooserFactory.createSaveFileDialog(fileSaverDescriptor, project);
 
-        String currentDate = getCurrentDate();
-        VirtualFileWrapper fileWrapper = fileSaverDialog.save("lsp4ij-export" + currentDate + ".zip");
+        // In the folder of the project, rather than where the save dialog of the system was last, as in another
+        // project; and where the dialog chooses without a project, as in the Settings of the Welcome screen (#2764)
+        VirtualFile projectDir = project != null && !project.isDefault() ? ProjectUtil.guessProjectDir(project) : null;
+        VirtualFileWrapper fileWrapper = fileSaverDialog.save(projectDir, getSuggestedFileName(LocalDate.now()));
         if (fileWrapper == null) {
             return;
         }
@@ -325,10 +328,16 @@ public class ExportServerAction extends AnAction implements DumbAware {
         return new Notification(LSP4IJ_GENERAL_NOTIFICATIONS_ID, title, content, type);
     }
 
-    private String getCurrentDate() {
-        LocalDate currentDate = LocalDate.now();
-        DateTimeFormatter formatter = DateTimeFormatter.ofPattern("yyyyMMdd");
-        return currentDate.format(formatter);
+    /**
+     * Returns the name of the ZIP which the save dialog suggests, with the given date as ISO 8601 writes it, as the LSP
+     * Consoles show dates: {@code lsp4ij-export-2026-12-17.zip} (#2764).
+     *
+     * @param date the date of the export.
+     * @return the name of the ZIP.
+     */
+    @ApiStatus.Internal
+    public static @NotNull String getSuggestedFileName(@NotNull LocalDate date) {
+        return "lsp4ij-export-" + date.format(DateTimeFormatter.ISO_LOCAL_DATE) + ".zip";
     }
 
     @Override
