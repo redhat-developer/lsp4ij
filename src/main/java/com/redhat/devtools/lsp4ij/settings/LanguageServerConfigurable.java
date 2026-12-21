@@ -18,6 +18,7 @@ import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.NamedConfigurable;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.NlsContexts;
+import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.project.ProjectUserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
@@ -66,6 +67,22 @@ public class LanguageServerConfigurable extends NamedConfigurable<LanguageServer
         // Do nothing: the language server name is not editable.
         if (languageServerDefinition instanceof UserDefinedLanguageServerDefinition launchConfiguration) {
             launchConfiguration.setName(name);
+        }
+    }
+
+    /**
+     * Refuses a name which another user-defined language server of the IDE or of the project has, as the name field
+     * then tells, rather than the language server taking it: two language servers of the same name can't be told apart,
+     * neither on this page nor in the LSP Consoles (#2770). Not the name of this language server, nor of its copy in the
+     * project, which has its id (#2588).
+     */
+    @Override
+    protected void checkName(@NotNull String name) throws ConfigurationException {
+        super.checkName(name);
+        if (languageServerDefinition instanceof UserDefinedLanguageServerDefinition
+                && LanguageServerNames.takenIn(project, languageServerDefinition.getId()).contains(name)) {
+            throw new ConfigurationException(
+                    LanguageServerBundle.messagePlain("new.language.server.dialog.validation.serverName.taken", name));
         }
     }
 

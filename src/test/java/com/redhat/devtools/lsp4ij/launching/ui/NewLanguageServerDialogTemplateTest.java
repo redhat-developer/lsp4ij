@@ -9,6 +9,7 @@ package com.redhat.devtools.lsp4ij.launching.ui;
 
 import com.intellij.openapi.ui.DialogWrapper;
 import com.intellij.openapi.ui.TextFieldWithBrowseButton;
+import com.intellij.openapi.util.Disposer;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.intellij.ui.components.JBTextField;
 import com.intellij.util.ui.UIUtil;
@@ -47,6 +48,31 @@ public class NewLanguageServerDialogTemplateTest extends BasePlatformTestCase {
         try {
             assertEquals("$USER_HOME$/.lsp4ij/server", added.getWorkingDir());
         } finally {
+            remove(added);
+        }
+    }
+
+    public void testATemplateWhoseNameALanguageServerHasIsLoadedWithANumber() {
+        // As a template exported from a language server, imported again (#2770)
+        var added = add(template -> {});
+        var dialog = new NewLanguageServerDialog(getProject());
+        try {
+            dialog.loadFromTemplate(template(template -> {}));
+
+            var name = (JBTextField) dialog.getPreferredFocusedComponent();
+            assertEquals(NAME + " (2)", name.getText());
+            String taken = LanguageServerBundle.messageHtmlBody(
+                    "new.language.server.dialog.validation.serverName.taken", NAME);
+            assertFalse(dialog.doValidateAll().stream().anyMatch(problem -> taken.equals(problem.message)));
+
+            // A name of another language server, typed, is refused, as the settings page refuses it
+            name.setText(NAME);
+            assertTrue(dialog.doValidateAll().stream()
+                    .anyMatch(problem -> taken.equals(problem.message) && !problem.warning && problem.component == name));
+            name.setText(NAME + " (3)");
+            assertFalse(dialog.doValidateAll().stream().anyMatch(problem -> taken.equals(problem.message)));
+        } finally {
+            Disposer.dispose(dialog.getDisposable());
             remove(added);
         }
     }

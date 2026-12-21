@@ -73,6 +73,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -136,6 +137,8 @@ public class LanguageServerPanel implements Disposable {
     // Server dialog, which has no such tab
     private @Nullable String workspaceFolderStrategyConfiguration;
     private final List<Runnable> validationListeners = new ArrayList<>();
+    // Whether another language server has the given name, trimmed, which the name field refuses (#2770)
+    private @NotNull Predicate<String> nameTaken = name -> false;
 
     public LanguageServerPanel(@NotNull FormBuilder builder,
                                @Nullable JComponent description,
@@ -1101,6 +1104,16 @@ public class LanguageServerPanel implements Disposable {
     }
 
     /**
+     * Sets whether another language server has a name, which the name field then refuses: two language servers of the
+     * same name can't be told apart, neither in the settings nor in the LSP Consoles (#2770). By default, none has.
+     *
+     * @param nameTaken whether another language server has the given name, trimmed.
+     */
+    public void setNameTaken(@NotNull Predicate<String> nameTaken) {
+        this.nameTaken = nameTaken;
+    }
+
+    /**
      * Adds a listener which runs when a field checked by {@link #validateFields()} changes.
      *
      * @param listener the listener.
@@ -1126,8 +1139,9 @@ public class LanguageServerPanel implements Disposable {
      * Returns every problem of the fields this panel shows, each on its field: an empty server name, no command for a
      * language server which LSP4IJ starts, an empty required input of the command, a port which can't be used, and
      * content which isn't valid JSON. A socket for a language server whose template lists only the standard input and
-     * output is a warning, and so is the standard input and output for one whose template lists only socket modes. The
-     * New Language Server dialog and the settings page both check with it.
+     * output is a warning, and so is the standard input and output for one whose template lists only socket modes. A
+     * name which another language server has, as {@link #setNameTaken(Predicate)} tells, is an error. The New Language
+     * Server dialog and the settings page both check with it.
      *
      * @return every problem of the shown fields, empty if there is none.
      */
@@ -1136,6 +1150,10 @@ public class LanguageServerPanel implements Disposable {
         if (serverName != null && serverName.getText().isBlank()) {
             problems.add(new ValidationInfo(
                     LanguageServerBundle.message("new.language.server.dialog.validation.serverName.must.be.set"), serverName));
+        } else if (serverName != null && nameTaken.test(serverName.getText().trim())) {
+            // As the settings page refuses it as the name of a language server (#2770)
+            problems.add(new ValidationInfo(LanguageServerBundle.messageHtmlBody(
+                    "new.language.server.dialog.validation.serverName.taken", serverName.getText().trim()), serverName));
         }
         // A language server which runs already is not started, so it needs no command
         if (commandLine != null && commandLine.getText().isBlank() && getTransport().startsLanguageServer()) {
