@@ -14,7 +14,6 @@ import com.intellij.openapi.Disposable;
 import com.intellij.openapi.command.WriteCommandAction;
 import com.intellij.openapi.util.CheckedDisposable;
 import com.intellij.openapi.util.Disposer;
-import com.intellij.util.ui.UIUtil;
 import com.intellij.lang.parameterInfo.ParameterInfoUIContext;
 import com.intellij.openapi.util.TextRange;
 import com.intellij.psi.PsiElement;
@@ -32,6 +31,10 @@ import org.jetbrains.annotations.NotNull;
 import java.awt.Color;
 import java.lang.reflect.Proxy;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Stream;
+
+import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.dispatchTheEventsQueuedSoFar;
 
 /** Exercises parameter popup rendering and overload refreshes. */
 public class LSPParameterInfoHandlerTest extends BasePlatformTestCase {
@@ -222,7 +225,7 @@ public class LSPParameterInfoHandlerTest extends BasePlatformTestCase {
         assertFalse(popup.enabled[0]);
         assertTrue(popup.enabled[1]);
         assertEquals(1, popup.parameter);
-        UIUtil.dispatchAllInvocationEvents();
+        dispatchTheEventsQueuedSoFar();
         assertSame(popup.controller, popup.current());
         assertSame(reply, popup.owner.getActiveSignatureHelp());
     }
@@ -249,7 +252,7 @@ public class LSPParameterInfoHandlerTest extends BasePlatformTestCase {
     public void testUnchangedDuplicateLabelsKeepTheController() {
         var popup = new Popup(List.of(signature(), signature()));
         popup.update(new SignatureHelp(List.of(signature(), signature()), 1, 1));
-        UIUtil.dispatchAllInvocationEvents();
+        dispatchTheEventsQueuedSoFar();
         assertSame(popup.controller, popup.current());
         assertFalse(popup.enabled[0]);
         assertTrue(popup.enabled[1]);
@@ -259,7 +262,7 @@ public class LSPParameterInfoHandlerTest extends BasePlatformTestCase {
         var withoutParameters = new SignatureInformation(signature().getLabel());
         var popup = new Popup(List.of(withoutParameters));
         popup.update(new SignatureHelp(List.of(signature()), 0, 1));
-        UIUtil.dispatchAllInvocationEvents();
+        dispatchTheEventsQueuedSoFar();
         assertSame(popup.controller, popup.current());
         var ui = render(withoutParameters, -1, false, popup.owner);
         assertEquals(" first,  second", ui.text);
@@ -274,36 +277,39 @@ public class LSPParameterInfoHandlerTest extends BasePlatformTestCase {
 
     public void testQueuedRefreshDoesNotReopenADismissedPopup() {
         var popup = new Popup(List.of(signature()));
-        popup.update(new SignatureHelp(List.of(signature(), otherSignature()), 1, 0));
-        Disposer.dispose(popup.controller);
-        UIUtil.dispatchAllInvocationEvents();
+        updateThen(popup, new SignatureHelp(List.of(signature(), otherSignature()), 1, 0),
+                () -> Disposer.dispose(popup.controller));
+        dispatchTheEventsQueuedSoFar();
         assertNull(popup.current());
     }
 
     public void testQueuedRefreshDoesNotReplaceANewerPopup() {
         var popup = new Popup(List.of(signature()));
-        popup.update(new SignatureHelp(List.of(signature(), otherSignature()), 1, 0));
-        Disposer.dispose(popup.controller);
-        var newer = popup.create(List.of(otherSignature()));
-        UIUtil.dispatchAllInvocationEvents();
-        assertSame(newer, popup.current());
+        var newer = new AtomicReference<ParameterInfoControllerBase>();
+        updateThen(popup, new SignatureHelp(List.of(signature(), otherSignature()), 1, 0), () -> {
+            Disposer.dispose(popup.controller);
+            newer.set(popup.create(List.of(otherSignature())));
+        });
+        dispatchTheEventsQueuedSoFar();
+        assertNotReplaced(popup, newer.get());
     }
 
     public void testQueuedRefreshIsDiscardedAfterAnEdit() {
         var popup = new Popup(List.of(signature()));
-        var disposed = disposalOf(popup.controller);
-        popup.update(new SignatureHelp(List.of(signature(), otherSignature()), 1, 0));
-        WriteCommandAction.runWriteCommandAction(getProject(), () -> myFixture.getEditor().getDocument().insertString(0, " "));
-        UIUtil.dispatchAllInvocationEvents();
-        assertFalse(disposed.isDisposed());
+        var document = myFixture.getEditor().getDocument();
+        // After the parameter list, so that the caret and the popup stay where they are: only the document changes
+        updateThen(popup, new SignatureHelp(List.of(signature(), otherSignature()), 1, 0),
+                () -> document.insertString(document.getTextLength(), " "));
+        dispatchTheEventsQueuedSoFar();
+        assertNotReplaced(popup, popup.controller);
     }
 
     public void testQueuedRefreshIsDiscardedAfterTheCaretMoves() {
         var popup = new Popup(List.of(signature()));
-        popup.update(new SignatureHelp(List.of(signature(), otherSignature()), 1, 0));
-        myFixture.getEditor().getCaretModel().moveToOffset(1);
-        UIUtil.dispatchAllInvocationEvents();
-        assertSame(popup.controller, popup.current());
+        updateThen(popup, new SignatureHelp(List.of(signature(), otherSignature()), 1, 0),
+                () -> myFixture.getEditor().getCaretModel().moveToOffset(1));
+        dispatchTheEventsQueuedSoFar();
+        assertNotReplaced(popup, popup.controller);
     }
 
     public void testOnlyTheLatestQueuedReplyReplacesThePopup() {
@@ -311,19 +317,43 @@ public class LSPParameterInfoHandlerTest extends BasePlatformTestCase {
         popup.update(new SignatureHelp(List.of(signature(), otherSignature()), 0, 0));
         var latest = new SignatureHelp(List.of(otherSignature()), 0, 0);
         popup.update(latest);
-        UIUtil.dispatchAllInvocationEvents();
+        dispatchTheEventsQueuedSoFar();
         assertEquals(List.of(otherSignature()), List.of(popup.current().getObjects()));
         assertSame(latest, popup.owner.getActiveSignatureHelp());
     }
 
     public void testEmptyReplyCancelsAPendingOverloadRefresh() {
         var popup = new Popup(List.of(signature()));
-        var disposed = disposalOf(popup.controller);
         popup.update(new SignatureHelp(List.of(signature(), otherSignature()), 0, 0));
         popup.update(new SignatureHelp(List.of(), null, null));
         assertTrue(popup.removed);
-        UIUtil.dispatchAllInvocationEvents();
-        assertFalse(disposed.isDisposed());
+        dispatchTheEventsQueuedSoFar();
+        assertNotReplaced(popup, popup.controller);
+    }
+
+    /**
+     * Applies the reply and then makes the change, in one write action, so that the refresh which the reply queues
+     * runs after the change: nothing queued with invokeLater runs during a write action. Otherwise whatever runs the
+     * queued events between the reply and the change, as something did on a Windows runner before the write action
+     * of an edit started, runs the refresh first, and it rightly replaces the popup.
+     */
+    private void updateThen(@NotNull Popup popup, @NotNull SignatureHelp reply, @NotNull Runnable change) {
+        WriteCommandAction.runWriteCommandAction(getProject(), () -> {
+            popup.update(reply);
+            change.run();
+        });
+    }
+
+    /**
+     * Asserts that no queued refresh replaced the given controller: the controller at the popup's offset is still
+     * that one, or there is none if the platform closed the popup on its own.
+     */
+    private static void assertNotReplaced(@NotNull Popup popup, @NotNull ParameterInfoControllerBase controller) {
+        var current = popup.current();
+        if (current != null && current != controller) {
+            fail("A queued refresh replaced the controller with one that shows " + Stream.of(current.getObjects())
+                    .map(signature -> ((SignatureInformation) signature).getLabel()).toList());
+        }
     }
 
     /**
@@ -340,7 +370,7 @@ public class LSPParameterInfoHandlerTest extends BasePlatformTestCase {
         var reply = new SignatureHelp(after, after.size() - 1, 1);
         popup.update(reply);
         assertEquals("No writes to the obsolete update context", 0, popup.enableWrites);
-        UIUtil.dispatchAllInvocationEvents();
+        dispatchTheEventsQueuedSoFar();
         assertTrue(disposed.isDisposed());
         assertNotNull(popup.current());
         assertEquals(after, List.of(popup.current().getObjects()));
