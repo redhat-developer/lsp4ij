@@ -881,7 +881,8 @@ public class ProjectLanguageServerSettings extends LanguageServerSettings implem
         if (end == content.length()) {
             return true;
         }
-        if (isNameCharacter(content, end)) {
+        if (isNameCharacter(JsonCharacter.at(content, end).value())) {
+            // Also as an escape gives it, as a letter of the name of /x/appA, typed with a unicode escape (#2776)
             return false;
         }
         char last = ' ';
@@ -943,11 +944,12 @@ public class ProjectLanguageServerSettings extends LanguageServerSettings implem
     // A character which can continue the name of a file or a directory: not a separator, whitespace, a quote, or the
     // punctuation which separates paths in a list, a command or JSON
     private static boolean isNameCharacter(@NotNull String content, int i) {
-        if (i < 0 || i >= content.length()) {
-            return false;
-        }
-        char c = content.charAt(i);
-        return c != '/' && c != '\\' && !Character.isWhitespace(c) && NOT_NAME_CHARACTERS.indexOf(c) < 0;
+        return i >= 0 && i < content.length() && isNameCharacter(content.charAt(i));
+    }
+
+    private static boolean isNameCharacter(char c) {
+        return c != '/' && c != '\\' && !Character.isWhitespace(c) && !Character.isISOControl(c)
+                && NOT_NAME_CHARACTERS.indexOf(c) < 0;
     }
 
     /**
