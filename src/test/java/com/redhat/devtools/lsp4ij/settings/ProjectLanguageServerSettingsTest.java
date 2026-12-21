@@ -96,6 +96,18 @@ public class ProjectLanguageServerSettingsTest extends BasePlatformTestCase {
         assertEquals("{\"copy\": \"" + withUserHome(projectDir + "\\u0020copy/lib") + "\"}", loaded);
     }
 
+    public void testADirectoryWhoseNameGoesOnFromTheProjectWithAnEscapedLetterIsNotWrittenBackAsTheProject() {
+        // As /x/appA, with the A as a JSON escape (#2776)
+        String projectDir = projectDir();
+
+        String loaded = loadedAfterExpansion("{\"lib\": \"" + projectDir + "\\u0041/lib\", \"dir\": \"" + projectDir
+                + "\\u0041\"}");
+
+        assertFalse(loaded, loaded.contains("$PROJECT_DIR$"));
+        assertEquals("{\"lib\": \"" + withUserHome(projectDir + "\\u0041/lib") + "\", \"dir\": \""
+                + withUserHome(projectDir + "\\u0041") + "\"}", loaded);
+    }
+
     public void testTheDirectoriesOfTheProjectInAListOfPathsAreWrittenBack() {
         assertLoadedAsTyped("{\"path\": \"$PROJECT_DIR$;$PROJECT_DIR$/b\"}");
         assertLoadedAsTyped("{\"path\": \"$PROJECT_DIR$:$PROJECT_DIR$/lib\"}");
