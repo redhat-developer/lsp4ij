@@ -54,7 +54,8 @@ to which LSP4IJ attaches over a socket, needs no command, but its port (see [Tra
 
 The server name can't be one which another user-defined language server, of the IDE or of the project, has: two
 language servers of the same name couldn't be told apart, neither in the settings nor in the LSP Consoles. The New
-Language Server dialog and the name field of the settings page refuse such a name, and say which.
+Language Server dialog and the name field of the settings page refuse such a name, and say which, also one which is
+typed on the page of another language server and isn't applied yet.
 
 Without a working directory, the language server runs in the project's directory, and with
 [several instances](#several-language-server-instances), each instance in its root, so that it gets the

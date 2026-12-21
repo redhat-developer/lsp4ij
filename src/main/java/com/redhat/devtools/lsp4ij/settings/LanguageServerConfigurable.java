@@ -28,6 +28,8 @@ import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.TestOnly;
 
 import javax.swing.*;
+import java.util.Set;
+import java.util.function.Supplier;
 
 /**
  * UI settings to configure a given language server:
@@ -48,6 +50,9 @@ public class LanguageServerConfigurable extends NamedConfigurable<LanguageServer
     // a load of its folder, as by a pull, gives it the name of the folder, which the page takes then where the user
     // didn't type one. Null for another language server, which takes the name as it is typed
     private @Nullable String pageName;
+    // The names which this language server can't take: those of the other user-defined language servers, also as the
+    // pages of the list have them, with a rename of a language server of the project which isn't applied yet (#2770)
+    private Supplier<? extends Set<String>> takenNames;
 
     public LanguageServerConfigurable(LanguageServerDefinition languageServerDefinition, Runnable updater, Project project) {
         super(languageServerDefinition instanceof UserDefinedLanguageServerDefinition, updater);
@@ -56,6 +61,16 @@ public class LanguageServerConfigurable extends NamedConfigurable<LanguageServer
         this.pageName = languageServerDefinition instanceof ProjectUserDefinedLanguageServerDefinition
                 ? languageServerDefinition.getDisplayName()
                 : null;
+        this.takenNames = () -> LanguageServerNames.takenIn(project, languageServerDefinition.getId());
+    }
+
+    /**
+     * Sets the names which this language server can't take, as the list of the settings gives them, which has the
+     * names of its other pages too.
+     */
+    @ApiStatus.Internal
+    void setTakenNames(@NotNull Supplier<? extends Set<String>> takenNames) {
+        this.takenNames = takenNames;
     }
 
     @Override
@@ -74,13 +89,13 @@ public class LanguageServerConfigurable extends NamedConfigurable<LanguageServer
      * Refuses a name which another user-defined language server of the IDE or of the project has, as the name field
      * then tells, rather than the language server taking it: two language servers of the same name can't be told apart,
      * neither on this page nor in the LSP Consoles (#2770). Not the name of this language server, nor of its copy in the
-     * project, which has its id (#2588).
+     * project, which has its id (#2588). A name which another page has, which isn't applied yet, is taken too.
      */
     @Override
     protected void checkName(@NotNull String name) throws ConfigurationException {
         super.checkName(name);
         if (languageServerDefinition instanceof UserDefinedLanguageServerDefinition
-                && LanguageServerNames.takenIn(project, languageServerDefinition.getId()).contains(name)) {
+                && takenNames.get().contains(name.trim())) {
             throw new ConfigurationException(
                     LanguageServerBundle.messagePlain("new.language.server.dialog.validation.serverName.taken", name));
         }
@@ -130,6 +145,12 @@ public class LanguageServerConfigurable extends NamedConfigurable<LanguageServer
 
     @Override
     public void apply() throws ConfigurationException {
+        // A rename of a language server of the project, which it takes only now: another language server may have
+        // taken the name since it was typed, as by a pull. A name which it has already, as one which another language
+        // server had before 0.31.1 too, doesn't keep its other edits from being applied
+        if (pageName != null && !pageName.equals(languageServerDefinition.getDisplayName())) {
+            checkName(pageName);
+        }
         if (myView != null) {
             myView.apply();
         }

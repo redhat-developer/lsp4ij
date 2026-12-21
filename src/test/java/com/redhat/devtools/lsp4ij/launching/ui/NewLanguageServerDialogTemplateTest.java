@@ -63,14 +63,16 @@ public class NewLanguageServerDialogTemplateTest extends BasePlatformTestCase {
             assertEquals(NAME + " (2)", name.getText());
             String taken = LanguageServerBundle.messageHtmlBody(
                     "new.language.server.dialog.validation.serverName.taken", NAME);
-            assertFalse(dialog.doValidateAll().stream().anyMatch(problem -> taken.equals(problem.message)));
+            assertFalse(dialog.doValidateAll().stream()
+                    .anyMatch(problem -> problem.component == name && !problem.warning));
 
             // A name of another language server, typed, is refused, as the settings page refuses it
             name.setText(NAME);
             assertTrue(dialog.doValidateAll().stream()
                     .anyMatch(problem -> taken.equals(problem.message) && !problem.warning && problem.component == name));
             name.setText(NAME + " (3)");
-            assertFalse(dialog.doValidateAll().stream().anyMatch(problem -> taken.equals(problem.message)));
+            assertFalse(dialog.doValidateAll().stream()
+                    .anyMatch(problem -> problem.component == name && !problem.warning));
         } finally {
             Disposer.dispose(dialog.getDisposable());
             remove(added);
