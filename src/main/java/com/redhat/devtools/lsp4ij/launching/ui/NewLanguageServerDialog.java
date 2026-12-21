@@ -25,6 +25,7 @@ import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.ui.DocumentAdapter;
 import com.intellij.ui.HyperlinkLabel;
 import com.intellij.util.ui.FormBuilder;
+import com.intellij.util.ui.JBUI;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
@@ -162,7 +163,10 @@ public class NewLanguageServerDialog extends DialogWrapper {
 
         JPanel panel = new JPanel(new BorderLayout());
         panel.add(builder.getPanel(), BorderLayout.CENTER);
-        panel.setPreferredSize(new Dimension(300, 500));
+        // As wide as the fields, as they are without a template, and high enough for the first fields of a tab, which
+        // scrolls the others: a template loaded before the dialog is shown, as by Import... in the settings, gives it the
+        // size which it has when one is loaded in the open dialog, as by Import template... (#2766)
+        panel.setPreferredSize(new Dimension(panel.getPreferredSize().width, JBUI.scale(500)));
         return panel;
     }
 
