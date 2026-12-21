@@ -80,6 +80,22 @@ public class ProjectLanguageServerSettingsTest extends BasePlatformTestCase {
         assertLoadedAsTyped("{\"lib\": \"$PROJECT_DIR$\\\\lib\"}");
     }
 
+    public void testTheDirectoryOfTheProjectIsWrittenBackBeforeAnEscapedSlashOrSpace() {
+        // The JSON escapes of a slash and of a space, which stand for them (#2776)
+        assertLoadedAsTyped("{\"lib\": \"$PROJECT_DIR$\\/lib/a\"}");
+        assertLoadedAsTyped("{\"command\": \"--root $PROJECT_DIR$\\u0020/lib\"}");
+    }
+
+    public void testADirectoryBesideTheProjectWhoseNameGoesOnAfterAnEscapedSpaceIsNotWrittenBackAsTheProject() {
+        // As "app copy", with the space as a JSON escape (#2776)
+        String projectDir = projectDir();
+
+        String loaded = loadedAfterExpansion("{\"copy\": \"" + projectDir + "\\u0020copy/lib\"}");
+
+        assertFalse(loaded, loaded.contains("$PROJECT_DIR$"));
+        assertEquals("{\"copy\": \"" + withUserHome(projectDir + "\\u0020copy/lib") + "\"}", loaded);
+    }
+
     public void testTheDirectoriesOfTheProjectInAListOfPathsAreWrittenBack() {
         assertLoadedAsTyped("{\"path\": \"$PROJECT_DIR$;$PROJECT_DIR$/b\"}");
         assertLoadedAsTyped("{\"path\": \"$PROJECT_DIR$:$PROJECT_DIR$/lib\"}");
