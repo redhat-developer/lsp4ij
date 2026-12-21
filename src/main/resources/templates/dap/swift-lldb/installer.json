@@ -1,0 +1,54 @@
+{
+  "id": "swift-lldb",
+  "name": "Swift lldb-dap",
+  "executeOnStartServer": false,
+  "check": {
+    "exec": {
+      "name": "Trying current command",
+      "command": "${server.command}",
+      "timeout": 2000,
+      "onSuccess": {
+        "initialize": {
+          "name": "Check that lldb-dap starts"
+        }
+      },
+      "onFail": {
+        "exec": {
+          "name": "Trying xcrun lldb-dap",
+          "command": "xcrun lldb-dap --help",
+          "timeout": 2000,
+          "onSuccess": {
+            "replaceTemplateCommand": {
+              "name": "Configure Swift lldb-dap command",
+              "templateCommand": {
+                "mac": "lldb-dap"
+              },
+              "command": {
+                "mac": "xcrun lldb-dap"
+              }
+            }
+          },
+          "onFail": {
+            "showMessage": {
+              "name": "lldb-dap not found",
+              "content": [
+                "On macOS, install <a href=\"https://developer.apple.com/xcode/\">Xcode</a> 16 or later, or its Command Line Tools, which have <a href=\"https://github.com/llvm/llvm-project/blob/main/lldb/tools/lldb-dap/README.md\">lldb-dap</a>. It isn't in your PATH there: the command is <code>xcrun lldb-dap</code>.",
+                "Elsewhere, install a <a href=\"https://www.swift.org/install/\">Swift</a> 6 toolchain, or LLVM, which have <code>lldb-dap</code>, and make sure it is in your PATH. Then restart your IDE."
+              ]
+            }
+          }
+        }
+      }
+    }
+  },
+  "run": {
+    "configureServer": {
+      "name": "Configure Swift lldb-dap command",
+      "command": {
+        "mac": "xcrun lldb-dap",
+        "default": "lldb-dap"
+      },
+      "update": true
+    }
+  }
+}

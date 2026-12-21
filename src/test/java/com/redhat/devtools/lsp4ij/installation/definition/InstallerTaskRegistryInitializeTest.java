@@ -182,7 +182,7 @@ public class InstallerTaskRegistryInitializeTest {
                 "lsp/sourcekit-lsp", "lsp/stylelint-lsp", "lsp/svelte-language-server", "lsp/sysml-lsp",
                 "lsp/typescript-language-server",
                 "lsp/vscode-css-language-server", "lsp/vscode-eslint-language-server", "lsp/vue-js-language-server",
-                "lsp/zls", "dap/gdb", "dap/go-delve")) {
+                "lsp/zls", "dap/gdb", "dap/go-delve", "dap/swift-lldb")) {
             expected.put(template, List.of(EXEC_THEN_INITIALIZE));
         }
         expected.put("lsp/gopls", List.of(EXEC_THEN_INITIALIZE, EXEC_THEN_INITIALIZE));
