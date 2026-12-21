@@ -221,7 +221,8 @@ intellijPlatform {
 
     pluginVerification {
         // MISSING_DEPENDENCIES also fails for unavailable optional="true" dependencies; see https://youtrack.jetbrains.com/issue/MP-2974.
-        failureLevel = listOf(INVALID_PLUGIN, COMPATIBILITY_PROBLEMS)
+        // INTERNAL_API_USAGES, which the Marketplace reports as problems, fails here before a release does (#2792).
+        failureLevel = listOf(INVALID_PLUGIN, COMPATIBILITY_PROBLEMS, INTERNAL_API_USAGES)
         verificationReportsFormats = listOf(MARKDOWN, PLAIN)
         // The references of the notebook module to the Notebook Files plugin, which some IDEs don't bundle
         ignoredProblemsFile = layout.projectDirectory.file("verifier-ignored-problems.txt")
