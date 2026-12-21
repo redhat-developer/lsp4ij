@@ -7,6 +7,11 @@ The [Ecstasy Language Support](https://plugins.jetbrains.com/plugin/31202-ecstas
 same language server, and adds what a language server doesn't, as run configurations for Ecstasy modules. Use the
 template in an IDE without that plugin: with both, two language servers would answer for each `.x` file.
 
+![Ecstasy Language Server in IntelliJ IDEA](../images/user-defined-ls/xtc-lsp/demo_ls.png)
+
+The language server colors the code, shows the names of parameters as inlay hints, and runs a module or counts the
+references of a method with code lenses. The LSP console shows it while it runs.
+
 ## Install the language server
 
 1. [Install Java](https://adoptium.net/) 25 or later, and make sure that `java` is on your PATH: the command starts the
@@ -20,6 +25,8 @@ template in an IDE without that plugin: with both, two language servers would an
    with
    `java --enable-native-access=ALL-UNNAMED -Djava.awt.headless=true -jar "$USER_HOME$/.lsp4ij/lsp/xtc-lsp/lsp-server-all.jar"`,
    where the installer puts the server, and the mappings, which map `*.x` files to the `xtc` language id.
+
+   ![Ecstasy Language Server template](../images/user-defined-ls/xtc-lsp/select_template.png)
 
 4. **Click OK** to apply the changes, and you should see the language server in the
    [LSP console](../UserGuide.md#lsp-console).
@@ -45,6 +52,19 @@ To install the server yourself, download `lsp-server-<version>-all.jar` from an
 the command, as
 `java --enable-native-access=ALL-UNNAMED -Djava.awt.headless=true -jar "/path/to/lsp-server-<version>-all.jar"`, and
 empty the `Installer` tab before you click **OK**, so that LSP4IJ doesn't install the server.
+
+## In the editor
+
+The language server answers for hover and Quick Documentation:
+
+![Hover over an Ecstasy type](../images/user-defined-ls/xtc-lsp/hover.png)
+
+and completes code:
+
+![Completion of an Ecstasy method](../images/user-defined-ls/xtc-lsp/completion.png)
+
+It also goes to definitions and implementations, finds references, formats code, shows signature help, the outline in
+the Structure view and the breadcrumbs, and folds code.
 
 ## Syntax coloring
 
