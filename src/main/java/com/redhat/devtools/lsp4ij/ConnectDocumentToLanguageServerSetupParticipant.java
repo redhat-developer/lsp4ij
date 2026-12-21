@@ -21,13 +21,14 @@ import com.intellij.openapi.util.Key;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiFile;
 import com.intellij.util.concurrency.AppExecutorUtil;
-import com.intellij.util.containers.ContainerUtil;
 import com.redhat.devtools.lsp4ij.client.indexing.ProjectIndexingManager;
 import com.redhat.devtools.lsp4ij.lifecycle.LanguageServerLifecycleManager;
 import org.jetbrains.annotations.NotNull;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.WeakHashMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -45,7 +46,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class ConnectDocumentToLanguageServerSetupParticipant implements FileEditorManagerListener {
 
     // Per project, which has language servers of its own: a close in one project disconnects the file from those of
-    // that project only. The projects are weak keys, so that a closed project isn't kept.
+    // that project only. The projects are weak keys, so that a closed project isn't kept. A synchronized WeakHashMap, as
+    // IntelliJ 2027.1 deprecates ContainerUtil.createConcurrentWeakMap() for
+    // ConcurrentCollectionFactory.createConcurrentWeakMap(), which 2025.3 to 2026.2 don't have (#2799)
     private static final Key<Map<Project, AtomicInteger>> EDITOR_CLOSES = Key.create("lsp4ij.editorCloses");
 
     // Coalesces the disposals of the LSP support of a file
@@ -67,7 +70,7 @@ public class ConnectDocumentToLanguageServerSetupParticipant implements FileEdit
      * the language servers of the project.
      */
     static void countEditorClose(@NotNull VirtualFile file, @NotNull Project project) {
-        file.putUserDataIfAbsent(EDITOR_CLOSES, ContainerUtil.createConcurrentWeakMap())
+        file.putUserDataIfAbsent(EDITOR_CLOSES, Collections.synchronizedMap(new WeakHashMap<>()))
                 .computeIfAbsent(project, ignored -> new AtomicInteger())
                 .incrementAndGet();
     }
