@@ -894,6 +894,24 @@ public class LanguageServerFolderTest extends BasePlatformTestCase {
         assertNull(read(withoutReadme).templateBase());
     }
 
+    public void testTheFilesOfABaseWithoutItsTemplateStay() throws IOException {
+        // A base/ without base/template.json, as one which a teammate began by hand, which the reader reads as no base:
+        // a write of the language server, as an Apply of its page, keeps its files rather than deleting them (#2742)
+        Files.createDirectories(root.resolve("base-without-template/base"));
+        var folder = folder("base-without-template", Map.of("template.json", """
+                {"id": "%s", "name": "Hand-made"}""".formatted(ID),
+                "base/settings.json", "{\"a\": 1}", "base/initializationOptions.json", "{\"b\": 2}"));
+        var model = read(folder);
+        assertNull(model.templateBase());
+
+        var written = write(WRITER, model.toBuilder().name("Hand-made 2").build(), folder);
+
+        assertEquals(List.of("template.json"), written);
+        assertEquals("{\"a\": 1}", text("base-without-template/base/settings.json"));
+        assertEquals("{\"b\": 2}", text("base-without-template/base/initializationOptions.json"));
+        assertNull(read(folder).templateBase());
+    }
+
     public void testAFileWhereTheFolderWouldBeIsntTakenAsAMissingFolder() throws IOException {
         Path file = root.resolve("file");
         Files.writeString(file, "not a folder");

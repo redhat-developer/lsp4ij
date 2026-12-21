@@ -565,6 +565,21 @@ public class DebugAdapterFolderTest extends BasePlatformTestCase {
         assertFalse("an empty base/ goes too", Files.exists(root.resolve("base-only/base")));
     }
 
+    public void testTheFilesOfABaseWithoutItsTemplateStay() throws IOException {
+        // A base/ without base/template.json, as one which a teammate began by hand, which the reader reads as no base:
+        // a write of the debug adapter, as an Apply of its page, keeps its files rather than deleting them (#2742)
+        var folder = folder("base-without-template", Map.of("template.json", """
+                {"id": "%s", "name": "Hand-made"}""".formatted(ID), "base/launch.json", "{\"name\": \"Base launch\"}"));
+        var model = read(folder);
+        assertNull(model.templateBase());
+
+        var written = write(model.toBuilder().name("Hand-made 2").build(), folder);
+
+        assertEquals(List.of("template.json"), written);
+        assertEquals("{\"name\": \"Base launch\"}", text("base-without-template/base/launch.json"));
+        assertNull(read(folder).templateBase());
+    }
+
     public void testABaseWithoutVersionStaysWithout() throws IOException {
         var folder = folder("implicit", Map.of("template.json", """
                 {"id": "%s", "name": "Implicit"}""".formatted(ID),
