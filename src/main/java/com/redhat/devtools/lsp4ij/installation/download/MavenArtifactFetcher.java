@@ -10,22 +10,18 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.installation.download;
 
-import com.google.gson.JsonArray;
-import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
+import com.intellij.openapi.util.JDOMUtil;
+import com.intellij.util.io.HttpRequests;
+import org.jdom.Element;
+import org.jdom.JDOMException;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.io.BufferedReader;
-import java.io.InputStreamReader;
-import java.net.HttpURLConnection;
-import java.net.URI;
-import java.net.URL;
-import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
+import java.io.IOException;
+import java.util.List;
 import java.util.function.Function;
 
 /**
@@ -35,50 +31,60 @@ public class MavenArtifactFetcher implements AssetFetcher {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(MavenArtifactFetcher.class);
 
+    private static final String REPOSITORY_URL = "https://repo1.maven.org/maven2/";
+
     private final @NotNull String groupId;
     private final @NotNull String artifactId;
-    private @Nullable JsonArray docs;
+    private final @NotNull String repositoryUrl;
+    private @Nullable String release;
 
     public MavenArtifactFetcher(@NotNull String groupId, @NotNull String artifactId) {
-        this.groupId = groupId;
-        this.artifactId = artifactId;
+        this(groupId, artifactId, REPOSITORY_URL);
     }
 
     /**
-     * Finds the download URL for an asset in the latest release matching the given release filter
-     * and asset filter.
+     * For the tests: the artifact of the given repository.
      *
-     * @param releaseMatcher the filter to select the desired release (e.g. prerelease or not)
-     * @param docMatcher     the filter to select the desired asset within the release
+     * @param repositoryUrl the URL of the repository, which ends with a slash.
+     */
+    MavenArtifactFetcher(@NotNull String groupId, @NotNull String artifactId, @NotNull String repositoryUrl) {
+        this.groupId = groupId;
+        this.artifactId = artifactId;
+        this.repositoryUrl = repositoryUrl;
+    }
+
+    /**
+     * Finds the download URL of the jar of the latest release of the artifact, as the {@code maven-metadata.xml} of
+     * the artifact on Maven Central gives it, which Maven itself reads, and which has a release once it is published.
+     * Not the search of Maven Central, whose index of an artifact may miss its releases of months (#2795).
+     *
+     * @param releaseMatcher the filter to select the desired release (e.g. prerelease or not), which the artifact
+     *                       doesn't use.
+     * @param docMatcher     the filter to select the artifact, given its {@code g}, {@code a} and
+     *                       {@code latestVersion}, as the search of Maven Central gives them.
      * @param reporter       an object to report progress or status messages
-     * @return the download URL of the matching asset, or null if none found
+     * @return the download URL of the matching artifact, or null if none found, as when the metadata can't be read:
+     * the download then takes its {@code url}.
      */
     @Override
     public @Nullable String getDownloadUrl(@NotNull Function<JsonObject, Boolean> releaseMatcher,
                                            @NotNull Function<JsonObject, Boolean> docMatcher,
                                            @NotNull Reporter reporter) {
-        try {
-            JsonArray docs = getOrLoadDocs(reporter);
-            if (docs == null) {
-                return null;
-            }
-            reporter.setText("> Searching Maven artifact to download....");
-            for (JsonElement docElem : docs) {
-                JsonObject doc = docElem.getAsJsonObject();
-                if (docMatcher.apply(doc)) {
-                    String version = doc.get("latestVersion").getAsString();
-                    String groupPath = groupId.replace('.', '/');
-                    String url = "https://repo1.maven.org/maven2/" + groupPath + "/" + artifactId + "/" + version + "/" +
-                            artifactId + "-" + version + ".jar";
-                    reporter.setText("Artifact found " + url);
-                    return url;
-                }
-            }
-            reporter.setText("No matching artifact found....");
-        } catch (Exception e) {
-            reporter.setText("Error while searching Maven artifacts: ", e);
-            LOGGER.warn("Cannot find the Maven artifact {}:{}", groupId, artifactId, e);
+        String version = getOrLoadRelease(reporter);
+        if (version == null) {
+            return null;
         }
+        reporter.setText("> Searching Maven artifact to download....");
+        var doc = new JsonObject();
+        doc.addProperty("g", groupId);
+        doc.addProperty("a", artifactId);
+        doc.addProperty("latestVersion", version);
+        if (docMatcher.apply(doc)) {
+            String url = getArtifactUrl() + version + "/" + artifactId + "-" + version + ".jar";
+            reporter.setText("Artifact found " + url);
+            return url;
+        }
+        reporter.setText("No matching artifact found....");
         return null;
     }
 
@@ -87,44 +93,55 @@ public class MavenArtifactFetcher implements AssetFetcher {
         return "Maven Central";
     }
 
-    private @Nullable JsonArray getOrLoadDocs(@NotNull Reporter reporter) throws Exception {
-        if (docs != null) {
-            return docs;
-        }
-        String json = fetchDocsFromMavenCentral(reporter);
-        if (json == null) {
-            return null;
-        }
-        JsonObject root = JsonParser.parseString(json).getAsJsonObject();
-        return docs = root.getAsJsonObject("response").getAsJsonArray("docs");
+    private @NotNull String getArtifactUrl() {
+        return repositoryUrl + groupId.replace('.', '/') + "/" + artifactId + "/";
     }
 
-    private @Nullable String fetchDocsFromMavenCentral(@NotNull Reporter reporter) {
-        String query = String.format("g:\"%s\" AND a:\"%s\"", groupId, artifactId);
-        String encodedQuery = URLEncoder.encode(query, StandardCharsets.UTF_8);
-        String urlStr = "https://search.maven.org/solrsearch/select?q=" + encodedQuery + "&rows=20&wt=json";
-        reporter.setText("> Loading Maven docs: " + urlStr);
-
-        try {
-            URL url = URI.create(urlStr).toURL();
-            HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-            conn.setRequestMethod("GET");
-            int responseCode = conn.getResponseCode();
-            if (responseCode != 200) {
-                throw new RuntimeException("Maven Central API returned HTTP " + responseCode);
-            }
-            try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream()))) {
-                StringBuilder sb = new StringBuilder();
-                String line;
-                while ((line = br.readLine()) != null) {
-                    sb.append(line);
-                }
-                return sb.toString();
-            }
-        } catch (Exception e) {
-            reporter.setText("Error while loading Maven docs: ", e);
-            LOGGER.warn("Cannot search Maven Central for the artifact {}:{}", groupId, artifactId, e);
+    private @Nullable String getOrLoadRelease(@NotNull Reporter reporter) {
+        if (release != null) {
+            return release;
         }
-        return null;
+        String url = getArtifactUrl() + "maven-metadata.xml";
+        reporter.setText("> Loading Maven metadata: " + url);
+        try {
+            release = releaseOf(HttpRequests.request(url).readString());
+            if (release == null) {
+                reporter.setText("No release in " + url);
+            }
+            return release;
+        } catch (IOException | JDOMException e) {
+            reporter.setText("Error while loading Maven metadata: ", e);
+            LOGGER.warn("Cannot load the Maven metadata of the artifact {}:{}", groupId, artifactId, e);
+            return null;
+        }
+    }
+
+    /**
+     * Returns the latest release of the given {@code maven-metadata.xml} of an artifact: its {@code release}, or else
+     * the last of its versions which isn't a snapshot, as Maven lists them in the order they were published.
+     *
+     * @param metadata the text of the {@code maven-metadata.xml} of an artifact.
+     * @return the latest release, or null if the artifact has none.
+     * @throws JDOMException if the metadata isn't XML.
+     * @throws IOException   if the metadata can't be read.
+     */
+    static @Nullable String releaseOf(@NotNull String metadata) throws JDOMException, IOException {
+        Element root = JDOMUtil.load(metadata);
+        Element versioning = root.getChild("versioning", root.getNamespace());
+        if (versioning == null) {
+            return null;
+        }
+        String release = versioning.getChildTextTrim("release", root.getNamespace());
+        if (release != null && !release.isEmpty()) {
+            return release;
+        }
+        Element versions = versioning.getChild("versions", root.getNamespace());
+        List<String> released = versions == null
+                ? List.of()
+                : versions.getChildren("version", root.getNamespace()).stream()
+                .map(Element::getTextTrim)
+                .filter(version -> !version.isEmpty() && !version.endsWith("-SNAPSHOT"))
+                .toList();
+        return released.isEmpty() ? null : released.getLast();
     }
 }
