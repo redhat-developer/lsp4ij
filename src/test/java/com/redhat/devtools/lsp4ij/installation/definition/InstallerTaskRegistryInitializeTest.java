@@ -160,8 +160,8 @@ public class InstallerTaskRegistryInitializeTest {
     /**
      * The bundled installers which checked with an {@code exec} of {@code ${server.command}}, which a server that hangs
      * passes, still do, and then check with {@code initialize}, as its {@code onSuccess}. {@code initialize} is nowhere
-     * else: the debug adapters which LSP4IJ attaches to, as debugpy and rdbg, check that their debugger is installed
-     * with its own {@code --version}.
+     * else, but after the {@code replaceTemplateCommand} of swift-lldb: the debug adapters which LSP4IJ attaches to, as
+     * debugpy and rdbg, check that their debugger is installed with its own {@code --version}.
      */
     @Test
     public void testTheBundledInstallersCheckWithInitializeOnceTheServerCommandRuns() throws IOException {
@@ -182,11 +182,15 @@ public class InstallerTaskRegistryInitializeTest {
                 "lsp/sourcekit-lsp", "lsp/stylelint-lsp", "lsp/svelte-language-server", "lsp/sysml-lsp",
                 "lsp/typescript-language-server",
                 "lsp/vscode-css-language-server", "lsp/vscode-eslint-language-server", "lsp/vue-js-language-server",
-                "lsp/zls", "dap/gdb", "dap/go-delve", "dap/swift-lldb")) {
+                "lsp/zls", "dap/gdb", "dap/go-delve")) {
             expected.put(template, List.of(EXEC_THEN_INITIALIZE));
         }
         expected.put("lsp/gopls", List.of(EXEC_THEN_INITIALIZE, EXEC_THEN_INITIALIZE));
         expected.put("lsp/jq-lsp", List.of(EXEC_THEN_INITIALIZE, EXEC_THEN_INITIALIZE));
+        // And once xcrun found lldb-dap, initialize alone, which starts the command which the debug adapter has then:
+        // the one with xcrun, or one which the user typed, which replaceTemplateCommand keeps, and which may still not
+        // start. An exec of ${server.command} would run the command from before the replacement (#2760)
+        expected.put("dap/swift-lldb", List.of(EXEC_THEN_INITIALIZE, "initialize"));
         assertEquals(expected, checks);
     }
 

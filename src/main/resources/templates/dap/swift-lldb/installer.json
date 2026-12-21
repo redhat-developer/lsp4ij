@@ -25,6 +25,11 @@
               },
               "command": {
                 "mac": "xcrun lldb-dap"
+              },
+              "onSuccess": {
+                "initialize": {
+                  "name": "Check that lldb-dap starts"
+                }
               }
             }
           },
