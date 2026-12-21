@@ -10,7 +10,6 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.dap.configurations;
 
-import com.intellij.execution.ExecutionBundle;
 import com.intellij.execution.ui.BeforeRunComponent;
 import com.intellij.execution.ui.BeforeRunFragment;
 import com.intellij.execution.ui.CommonTags;
@@ -32,6 +31,7 @@ import org.jetbrains.annotations.VisibleForTesting;
 import javax.swing.JComponent;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.Predicate;
 
 /**
@@ -85,9 +85,14 @@ public final class DAPFragmentedSettingsEditor extends RunConfigurationFragmente
         fragments.addAll(BeforeRunFragment.createGroup());
         // Allow multiple instances, which the dialog shows only above an editor which isn't fragmented too, and only
         // when the factory of the run configuration lets the user choose it
+        // The working directory goes in the group of IntelliJ's options of the operating system, under the name which
+        // that option gives it in the language of the IDE, as ExecutionBundle, which names it, is internal
+        String operatingSystem = DAPBundle.message("dap.settings.editor.fragment.group.operatingSystem");
         var factory = mySettings.getFactory();
         if (factory != null && factory.getSingletonPolicy().isPolicyConfigurable()) {
-            fragments.add(CommonTags.parallelRun());
+            SettingsEditorFragment<DAPRunConfiguration, ?> parallelRun = CommonTags.parallelRun();
+            fragments.add(parallelRun);
+            operatingSystem = Objects.requireNonNullElse(parallelRun.getGroup(), operatingSystem);
         }
 
         String debug = DAPBundle.message("dap.settings.editor.fragment.group.debug");
@@ -96,7 +101,7 @@ public final class DAPFragmentedSettingsEditor extends RunConfigurationFragmente
         fragments.add(new PartFragment("dap.debugMode", Part.DEBUG_MODE));
         fragments.add(new PartFragment("dap.workingDirectory", Part.WORKING_DIRECTORY,
                 DAPBundle.message("dap.settings.editor.fragment.workingDirectory"),
-                ExecutionBundle.message("group.operating.system"),
+                operatingSystem,
                 DAPBundle.message("dap.settings.editor.fragment.workingDirectory.hint"),
                 configuration -> StringUtils.isNotBlank(configuration.getWorkingDirectory())));
         fragments.add(new PartFragment("dap.file", Part.FILE,
