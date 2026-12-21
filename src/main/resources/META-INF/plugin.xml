@@ -1135,6 +1135,10 @@
                 class="com.redhat.devtools.lsp4ij.commands.editor.TriggerParameterHintsAction"/>
         <action id="editor.action.goToLocations"
                 class="com.redhat.devtools.lsp4ij.commands.editor.GoToLocationsAction"/>
+        <!-- The command of the reference count of the code lenses of the C# Language Server (Roslyn), which the C#
+             extension of VS Code implements: the URI and the position of the symbol, without its references (#2779) -->
+        <action id="roslyn.client.peekReferences"
+                class="com.redhat.devtools.lsp4ij.commands.editor.PeekReferencesAction"/>
     </actions>
 
     <!-- LSP consoles -->
