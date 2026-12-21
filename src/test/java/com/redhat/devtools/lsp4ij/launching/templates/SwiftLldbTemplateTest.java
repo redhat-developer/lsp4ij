@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Test;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -50,6 +51,10 @@ class SwiftLldbTemplateTest {
                 "the command which the template had on macOS before");
         assertEquals(launch.get("mac").getAsString(), replace.getAsJsonObject("command").get("mac").getAsString());
         assertEquals(1, replace.getAsJsonObject("templateCommand").size(), "the command elsewhere stays as it is");
+
+        // A command which the user typed stays as it is: the check starts the command which the debug adapter has
+        // then, which may still not start, rather than passing as xcrun found lldb-dap
+        assertEquals(Set.of("initialize"), replace.getAsJsonObject("onSuccess").keySet());
     }
 
     @Test
