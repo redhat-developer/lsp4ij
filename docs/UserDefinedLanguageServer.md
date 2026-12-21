@@ -584,6 +584,7 @@ and potential configuration.
 * [Cpp Language Server](./user-defined-ls/cpp-ls.md)
 * [Dart LSP server](./user-defined-ls/dart-lsp.md) 
 * [Docker Language Server](./user-defined-ls/docker-language-server.md)
+* [Ecstasy Language Server](./user-defined-ls/xtc-lsp.md)
 * [ESLint Language Server](./user-defined-ls/vscode-eslint-language-server.md) 
 * [Erlang Language Platform (ELP)](./user-defined-ls/erlang-elp.md)
 * [Erlang Language Server (erlang_ls, discontinued October 2024)](./user-defined-ls/erlang-ls.md)

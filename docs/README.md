@@ -60,6 +60,7 @@ it up. Most templates install their language server the first time it starts.
 | [Cpp Language Server](./user-defined-ls/cpp-ls.md)                                             | C, C++ and CUDA                                            |
 | [Dart LSP server](./user-defined-ls/dart-lsp.md)                                               | Dart                                                       |
 | [Docker Language Server](./user-defined-ls/docker-language-server.md)                          | Dockerfiles, Compose files and Bake files                  |
+| [Ecstasy Language Server](./user-defined-ls/xtc-lsp.md)                                        | Ecstasy                                                    |
 | [ESLint Language Server](./user-defined-ls/vscode-eslint-language-server.md)                   | JavaScript and TypeScript, with ESLint                     |
 | [Erlang Language Platform (ELP)](./user-defined-ls/erlang-elp.md)                              | Erlang                                                     |
 | [Erlang Language Server (erlang_ls, discontinued October 2024)](./user-defined-ls/erlang-ls.md) | Erlang                                                     |
