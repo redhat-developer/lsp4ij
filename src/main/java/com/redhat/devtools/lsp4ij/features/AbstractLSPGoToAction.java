@@ -31,6 +31,7 @@ import com.redhat.devtools.lsp4ij.usages.LSPUsageType;
 import com.redhat.devtools.lsp4ij.usages.LSPUsagesManager;
 import com.redhat.devtools.lsp4ij.usages.LocationData;
 import org.eclipse.lsp4j.Location;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.Collections;
@@ -79,7 +80,29 @@ public abstract class AbstractLSPGoToAction extends AnAction {
         }
         // Consume LSP 'textDocument/implementation' request
         int offset = TargetElementUtil.adjustOffset(psiFile, document, editor.getCaretModel().getOffset());
+        goTo(project, psiFile, document, editor, offset, e.getDataContext());
+    }
 
+    /**
+     * Requests the locations at the given offset of the given file, in a background task, and shows them as the action
+     * does: the location itself if there is one, in a popup if there are more, or a hint if there is none. Also for
+     * the offset of a command of a language server, rather than the caret, as {@code roslyn.client.peekReferences}
+     * (#2779).
+     *
+     * @param project     the project.
+     * @param psiFile     the Psi file.
+     * @param document    the document of the file.
+     * @param editor      the editor of the file.
+     * @param offset      the offset in the file.
+     * @param dataContext the data context in which the locations are shown.
+     */
+    @ApiStatus.Internal
+    public void goTo(@NotNull Project project,
+                     @NotNull PsiFile psiFile,
+                     @NotNull Document document,
+                     @NotNull Editor editor,
+                     int offset,
+                     @NotNull DataContext dataContext) {
         ProgressManager.getInstance().run(new Task.Backgroundable(project, getProgressTitle(psiFile, offset), true) {
             @Override
             public void run(@NotNull ProgressIndicator indicator) {
@@ -94,7 +117,6 @@ public abstract class AbstractLSPGoToAction extends AnAction {
                 // textDocument/(declaration|implementation|references|typeDefinition) has been collected correctly
                 List<LocationData> locations = locationsFuture.getNow(null);
                 final List<LocationData> resultLocations = locations != null ? locations : Collections.emptyList();
-                DataContext dataContext = e.getDataContext();
                 // Call "Find Usages" in popup mode.
                 ApplicationManager.getApplication()
                         .invokeLater(() ->
