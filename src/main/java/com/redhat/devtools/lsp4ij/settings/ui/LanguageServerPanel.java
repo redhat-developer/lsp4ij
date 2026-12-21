@@ -277,6 +277,28 @@ public class LanguageServerPanel implements Disposable {
         return label;
     }
 
+    /**
+     * Creates the label below the given field which shows its value resolved, as the command with its macros and
+     * inputs: shortened with an ellipsis to the width of the form, with the whole value in its tooltip, rather than
+     * widening the form. The scroll pane of a tab lays its fields out at their preferred width, so the label has none of
+     * its own (#2766).
+     */
+    private static @NotNull JLabel createPreviewLabelForComponent(@NotNull JComponent component) {
+        JLabel label = new JLabel() {
+            @Override
+            public Dimension getPreferredSize() {
+                return new Dimension(0, super.getPreferredSize().height);
+            }
+
+            @Override
+            public Dimension getMinimumSize() {
+                return getPreferredSize();
+            }
+        };
+        label.setLabelFor(component);
+        return label;
+    }
+
     private void createUI(@NotNull FormBuilder builder,
                           @Nullable JComponent description,
                           @NotNull UIConfiguration uiConfiguration) {
@@ -493,7 +515,9 @@ public class LanguageServerPanel implements Disposable {
         commandLine.getDocument().addDocumentListener(createValidationDocumentListener());
         JBScrollPane scrollPane = new JBScrollPane(commandLine);
         scrollPane.setMinimumSize(new Dimension(JBUIScale.scale(600), JBUIScale.scale(100)));
-        previewCommandLabel = createLabelForComponent("", scrollPane);
+        // As wide as that, whatever the length of the command, which wraps: the form isn't wider with a long one (#2766)
+        scrollPane.setPreferredSize(scrollPane.getMinimumSize());
+        previewCommandLabel = createPreviewLabelForComponent(scrollPane);
         commandLine.getDocument().addDocumentListener(new DocumentAdapter() {
             @Override
             protected void textChanged(@NotNull DocumentEvent e) {
@@ -522,7 +546,7 @@ public class LanguageServerPanel implements Disposable {
         workingDirTextField = new ExtendableTextField(10);
         workingDir = new TextFieldWithBrowseButton(workingDirTextField);
         workingDir.addBrowseFolderListener(new TextBrowseFolderListener(FileChooserDescriptorFactory.createSingleFolderDescriptor(), project));
-        JLabel previewWorkingDirLabel = createLabelForComponent("", workingDir);
+        JLabel previewWorkingDirLabel = createPreviewLabelForComponent(workingDir);
         updatePreviewWorkingDir(workingDir, previewWorkingDirLabel, project);
         var workingDirLabel = new JBLabel(LanguageServerBundle.message("language.server.workingDir"));
         builder.addLabeledComponent(workingDirLabel, workingDir);
