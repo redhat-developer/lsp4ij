@@ -1,7 +1,7 @@
 {
   "id": "buildx-dockerfile",
   "name": "Docker: Dockerfile Build Debugging",
-  "lastChanged": "0.31.0",
+  "lastChanged": "0.31.1",
   "launch": {
     "windows": "docker.exe buildx dap build",
     "default": "docker buildx dap build"
