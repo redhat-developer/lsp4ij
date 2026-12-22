@@ -1,4 +1,5 @@
 {
+  "name": "Build Dockerfile",
   "request": "launch",
   "dockerfile": "${file}",
   "contextPath": "${workspaceFolder}"
