@@ -15,13 +15,14 @@ import com.intellij.openapi.ui.DialogWrapper;
 import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.ui.components.JBCheckBox;
 import com.intellij.ui.components.JBLabel;
-import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.JBUI;
 import com.intellij.util.ui.UIUtil;
 import com.redhat.devtools.lsp4ij.ChangeAnnotations;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
+import com.redhat.devtools.lsp4ij.ui.FormPanelBuilder;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.VisibleForTesting;
 
 import javax.swing.JComponent;
 import java.util.LinkedHashMap;
@@ -44,9 +45,10 @@ public class ChangeAnnotationsDialog extends DialogWrapper {
     private final @NotNull Map<String, JBCheckBox> checkBoxes = new LinkedHashMap<>();
     private final @NotNull List<ChangeAnnotations.Group> groups;
 
-    private ChangeAnnotationsDialog(@NotNull Project project,
-                                    @Nullable String title,
-                                    @NotNull List<ChangeAnnotations.Group> groups) {
+    @VisibleForTesting
+    ChangeAnnotationsDialog(@NotNull Project project,
+                            @Nullable String title,
+                            @NotNull List<ChangeAnnotations.Group> groups) {
         super(project);
         this.title = title;
         this.groups = groups;
@@ -69,7 +71,7 @@ public class ChangeAnnotationsDialog extends DialogWrapper {
 
     @Override
     protected @NotNull JComponent createCenterPanel() {
-        var builder = FormBuilder.createFormBuilder();
+        var builder = new FormPanelBuilder();
         builder.addComponent(new JBLabel(title != null
                 ? LanguageServerBundle.message("lsp.change.annotations.dialog.header.of", title)
                 : LanguageServerBundle.message("lsp.change.annotations.dialog.header")));
@@ -77,7 +79,7 @@ public class ChangeAnnotationsDialog extends DialogWrapper {
             var checkBox = new JBCheckBox(group.label(), true);
             checkBox.setToolTipText(group.description());
             checkBoxes.put(group.label(), checkBox);
-            builder.addVerticalGap(JBUI.scale(4));
+            builder.addVerticalGap(4);
             builder.addComponent(checkBox);
             var files = group.files().size() > MAX_FILES
                     ? String.join(", ", group.files().subList(0, MAX_FILES)) + ", …"
@@ -90,7 +92,8 @@ public class ChangeAnnotationsDialog extends DialogWrapper {
         return builder.getPanel();
     }
 
-    private @NotNull Set<String> getCheckedLabels() {
+    @VisibleForTesting
+    @NotNull Set<String> getCheckedLabels() {
         return checkBoxes.entrySet().stream()
                 .filter(entry -> entry.getValue().isSelected())
                 .map(Map.Entry::getKey)
