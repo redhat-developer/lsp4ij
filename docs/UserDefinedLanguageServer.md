@@ -511,6 +511,8 @@ configurations still find them:
  * `Move to IDE` stores a language server of the project in the settings of the IDE, and removes its folder from the
    project.
 
+The environment variables and the values of the inputs go along on this machine, as the folder doesn't have them.
+
 `Remove` of a language server of the project deletes its folder, which the local history keeps, for everybody who uses
 the project once the change is committed.
 
@@ -529,7 +531,11 @@ template when the language server took them, in the `base/` folder of its folder
 update](./UserGuide.md#template-updates) merges. The command and the working directory have the paths of your home and
 of the project as `$USER_HOME$` and `$PROJECT_DIR$`, which each machine reads as its own. The values of the inputs, a
 command which an installer set and which the folder couldn't take, the environment variables, and the debug and trace
-preferences stay on each machine.
+preferences stay on each machine. The settings page of a language server of the project edits its environment variables,
+and says which of these values it has. LSP4IJ keeps the values of the inputs, the environment variables, and the command
+and the installed state of the installer in the workspace file of the project, `.idea/workspace.xml`, which isn't
+committed. So they come back when the project opens again, and when a checkout brings back a folder that another branch
+didn't have. `Remove` forgets them.
 
 A pull which adds, changes or removes a folder of `.lsp4ij/lsp` loads once the IDE sees the change: a new language
 server starts for the open files which it serves, a removed one stops, and a changed one takes its new values in place,
