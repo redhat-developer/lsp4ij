@@ -588,7 +588,8 @@ a debug adapter of the project replaces the debug adapter of the IDE with the sa
 `Store in` of the `New Debug Adapter Server` dialog chooses where a new debug adapter goes: `This IDE`, the default,
 stores it in the settings of the IDE, for all your projects, and `This project` stores it in `.lsp4ij/dap`. LSP4IJ
 starts the debug adapters of a project only once the project is trusted, as they run programs: `This project` is
-unavailable in a project which isn't trusted. The project doesn't share environment variables.
+unavailable in a project which isn't trusted. The project doesn't share environment variables: those of the dialog stay
+on this machine, in the workspace file of the project.
 
 ![Store in This project](./images/DAP_new_store_in_project.png)
 
@@ -620,6 +621,8 @@ still find them, and their debug configurations, which the run configurations of
    the IDE, the debug configurations take back the ids of the IDE, which the run configurations of the other projects
    select. After a restart of the IDE, they keep the ids of the project.
 
+The environment variables go along on this machine, as the folder doesn't have them.
+
 `-` of a debug adapter of the project deletes its folder, which the local history keeps, for everybody who uses the
 project once the change is committed.
 
@@ -634,9 +637,12 @@ What the project shares is what the folders of `.lsp4ij/dap` have: the name, the
 transport, how LSP4IJ waits for the debug adapter to be ready, the mappings, the debug configurations, one file each,
 the attach settings, the installer, the template which the debug adapter was created from, and its base, in the `base/`
 folder of its folder, against which a [template update](#template-updates) merges. A command which an installer set and
-which the folder can't take, and the environment variables, stay on each machine. A pull which adds, changes or removes
-a folder of `.lsp4ij/dap` loads once the IDE sees the change, and the run configurations which use a debug adapter
-follow its debug configurations.
+which the folder can't take, and the environment variables, stay on each machine. The `Server` tab of a debug adapter of
+the project edits its environment variables, which LSP4IJ keeps in the workspace file of the project,
+`.idea/workspace.xml`, which isn't committed. So they come back when the project opens again, and when a checkout
+brings back a folder that another branch didn't have. `-` forgets them. A pull which adds, changes or removes a folder of
+`.lsp4ij/dap` loads once the IDE sees the change, and the run configurations which use a debug adapter follow its debug
+configurations.
 
 ### Compare with template
 
