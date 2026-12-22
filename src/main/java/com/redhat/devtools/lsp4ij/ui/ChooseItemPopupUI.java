@@ -19,6 +19,7 @@ import com.intellij.openapi.ui.popup.JBPopupFactory;
 import com.intellij.ui.ColoredListCellRenderer;
 import com.intellij.ui.SimpleTextAttributes;
 import com.intellij.ui.speedSearch.SpeedSearchUtil;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 
 import javax.swing.*;
@@ -60,6 +61,25 @@ public class ChooseItemPopupUI<T> {
     }
 
     public void show(@NotNull Component parent) {
+        createPopup();
+
+        // Get the button's location on screen
+        Point location = parent.getLocationOnScreen();
+        // Calculate position just to the right of the button
+        int x = location.x + parent.getWidth();
+        int y = location.y;
+        // Show the popup at the calculated screen coordinates
+        popup.showInScreenCoordinates(parent, new Point(x, y));
+    }
+
+    /**
+     * Creates the popup which {@link #show(Component)} shows, without showing it, as the screenshots of the
+     * documentation render it.
+     *
+     * @return the popup, which a choice of an item closes.
+     */
+    @ApiStatus.Internal
+    public @NotNull JBPopup createPopup() {
         IPopupChooserBuilder<T> builder = JBPopupFactory.getInstance()
                 .createPopupChooserBuilder(items)
                 .setRenderer(new ColoredListCellRenderer<>() {
@@ -85,13 +105,6 @@ public class ChooseItemPopupUI<T> {
                 });
 
         popup = builder.createPopup();
-
-        // Get the button's location on screen
-        Point location = parent.getLocationOnScreen();
-        // Calculate position just to the right of the button
-        int x = location.x + parent.getWidth();
-        int y = location.y;
-        // Show the popup at the calculated screen coordinates
-        popup.showInScreenCoordinates(parent, new Point(x, y));
+        return popup;
     }
 }

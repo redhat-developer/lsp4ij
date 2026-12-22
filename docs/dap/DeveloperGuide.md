@@ -882,7 +882,9 @@ templates, so that they can be made again whenever the UI changes. These are the
   `DAP_settings_installer.png`;
 - in `developer-guide`: `DAP_generic_interface_server.png` and `DAP_test_step1.png`;
 - in the folder of each template page, `codelldb`, `go-delve`, `julia`, `swift-lldb`, `vscode-js-debug`,
-  `python-debugpy` and `ruby-rdbg`: `select_new_server.png`, `run_configuration.png`, `set_traces.png`,
+  `python-debugpy` and `ruby-rdbg`: `select_new_server.png`, `select_template.png` (the `New Debug Adapter Server`
+  dialog with the popup of `Choose template...`, which the test lays out at the right of its link, with the template
+  of the page selected), `run_configuration.png`, `set_traces.png`,
   `server_tab.png` and the screenshot of the `Mappings` tab (`file_mappings.png` or
   `file_mappings_tab.png`);
 - `python-debugpy/attach_fields_preview.png` and `attach_fields_forced.png`, the same two of `ruby-rdbg`,
@@ -896,16 +898,20 @@ templates, so that they can be made again whenever the UI changes. These are the
   chosen, in the folder of the page in `user-defined-ls`: `select_template.png` of `clojure-lsp`, `erlang-ls`, `gopls`,
   `julia`, `metals`, `rust-analyzer`, `sourcekit-lsp`, `typescript-language-server` and `vscode-css-language-server`,
   and `new_language_server_dialog.png` of `ada-language-server`, `astro-ls`, `eo-lsp-server`, `jq-lsp`, `perl-lsp`,
-  `stylelint-lsp`, `terraform-ls`, `vscode-eslint-language-server` and `wgsl-analyzer`, and
+  `stylelint-lsp`, `terraform-ls`, `vscode-eslint-language-server` and `wgsl-analyzer`, the dialog with the popup of
+  `Choose template...`, with the template of the page selected: `select_template.png` of `clangd`, `ruby-lsp` and
+  `svelte-language-server`, `harper-ls/new_language_server_dialog.png` and
+  `user-defined-ls/NewLanguageServerWithDefaultTemplate.png`, the dialog as it opens, without a template:
+  `user-defined-ls/NewLanguageServerDialogEmpty.png` and `user-defined-ls/NewLanguageServerWithCustomTemplate.png`, and
   `lsp-support/window_showMessage.png`, the balloon of the
   notification of a `window/showMessage`, expanded, with the border and the shadow which the balloon paints around it,
   as a test can't show the window of a balloon.
 
-The others are made by hand, and must be made again by hand when what they show changes: the `New Debug Adapter Server`
-dialog (`*/select_template.png`), the types of run configurations (`DAP_config_type.png`), the other steps of the
-Docker Buildx page (`buildx-dockerfile/setup-01-create-config.png`, `setup-03-template-selection.png`,
-`setup-04-env-var.png` and `setup-06-start-debug.png`), and the screenshots of debug sessions, as
-`codelldb/installer_tab.png` or `*/traces_in_console.png`.
+The others are made by hand, and must be made again by hand when what they show changes: the types of run
+configurations (`DAP_config_type.png`), the other steps of the Docker Buildx page
+(`buildx-dockerfile/setup-01-create-config.png`, `setup-03-template-selection.png`, `setup-04-env-var.png` and
+`setup-06-start-debug.png`), and the screenshots of debug sessions, as `codelldb/installer_tab.png` or
+`*/traces_in_console.png`.
 
 To make the screenshots of the test, run it alone, with `--tests`, and with the environment variable
 `LSP4IJ_DOC_SCREENSHOTS` set to the images directory of the DAP guides:
