@@ -34,6 +34,7 @@ import com.intellij.openapi.ui.DialogWrapper;
 import com.intellij.openapi.ui.MasterDetailsComponent;
 import com.intellij.openapi.ui.Painter;
 import com.intellij.openapi.ui.Splitter;
+import com.intellij.openapi.ui.popup.JBPopup;
 import com.intellij.openapi.ui.popup.ListPopup;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.DummyIcon;
@@ -68,6 +69,7 @@ import com.intellij.util.ui.tree.TreeUtil;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.ServerMessageHandler;
+import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager;
 import com.redhat.devtools.lsp4ij.dap.DebugMode;
 import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
@@ -78,11 +80,13 @@ import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplateBase;
 import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplateManager;
 import com.redhat.devtools.lsp4ij.dap.settings.DebugAdapterServerConfigurable;
 import com.redhat.devtools.lsp4ij.dap.settings.DebugAdapterServerListConfigurable;
+import com.redhat.devtools.lsp4ij.dap.settings.ui.ChooseDebugServerTemplatePopupUI;
 import com.redhat.devtools.lsp4ij.dap.settings.ui.NewDebugAdapterServerDialog;
 import com.redhat.devtools.lsp4ij.dap.settings.ui.NewDebugAdapterServerDialogs;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateBase;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateManager;
+import com.redhat.devtools.lsp4ij.launching.ui.ChooseLanguageServerTemplatePopupUI;
 import com.redhat.devtools.lsp4ij.launching.ui.NewLanguageServerDialog;
 import com.redhat.devtools.lsp4ij.project.ProjectDebugAdapterModel;
 import com.redhat.devtools.lsp4ij.project.ProjectDebugAdapters;
@@ -449,6 +453,24 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
             shots.add(newLanguageServer("../../images/user-defined-ls/" + template + "/new_language_server_dialog.png",
                     template));
         }
+        // The New Language Server dialog as it opens, with the popup of Choose template..., with the template of the
+        // page selected, and without a template, as the user guide shows it (#2797)
+        String chooseTemplate = LanguageServerBundle.message("new.language.server.dialog.choose.template");
+        for (String template : List.of("clangd", "ruby-lsp", "svelte-language-server")) {
+            shots.add(newLanguageServer("../../images/user-defined-ls/" + template + "/select_template.png", template)
+                    .chooseTemplate()
+                    .callout(ui -> ui.link(chooseTemplate)));
+        }
+        shots.add(newLanguageServer("../../images/user-defined-ls/harper-ls/new_language_server_dialog.png", "harper-ls")
+                .chooseTemplate()
+                .callout(ui -> ui.link(chooseTemplate)));
+        shots.add(newLanguageServer("../../images/user-defined-ls/NewLanguageServerWithDefaultTemplate.png",
+                "ada_language_server")
+                .chooseTemplate()
+                .callout(ui -> ui.link(chooseTemplate)));
+        shots.add(newLanguageServer("../../images/user-defined-ls/NewLanguageServerDialogEmpty.png"));
+        shots.add(newLanguageServer("../../images/user-defined-ls/NewLanguageServerWithCustomTemplate.png")
+                .callout(ui -> ui.link(LanguageServerBundle.message("new.language.server.dialog.import.template"))));
         // A language server which the project shares in .lsp4ij/lsp, in the group of the project, over the one of the IDE
         // of its id, which it replaces in this project, and the choice of the New Language Server dialog which stores
         // one there (#2588)
@@ -479,6 +501,11 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
                                  @NotNull String name, @NotNull String file, @NotNull String mappings) {
         shots.add(runConfiguration(page + "/select_new_server.png", name, template)
                 .callout(ui -> ui.labelled("Debug adapter:")));
+        // The New Debug Adapter Server dialog as it opens, with the popup of Choose template... (#2797)
+        shots.add(newDebugAdapter(page + "/select_template.png", template)
+                .chooseTemplate()
+                .cropBelow(ui -> ui.label("Name:"))
+                .callout(ui -> ui.link(DAPBundle.message("new.debug.adapter.dialog.choose.template"))));
         if (!page.equals("python-debugpy") && !page.equals("ruby-rdbg")) {
             // Python and Ruby show an attach
             shots.add(runConfiguration(page + "/run_configuration.png", name, template)
@@ -550,6 +577,13 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
     }
 
     /**
+     * Returns a screenshot of the Server tab of the New Language Server dialog, as it opens, without a template.
+     */
+    private static @NotNull Shot newLanguageServer(@NotNull String path) {
+        return new Shot(path, Kind.NEW_LANGUAGE_SERVER, null, null, "Server");
+    }
+
+    /**
      * Returns a screenshot of the Server tab of the New Debug Adapter Server dialog, with the given template chosen.
      */
     private static @NotNull Shot newDebugAdapter(@NotNull String path, @NotNull String template) {
@@ -607,6 +641,9 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
         private @Nullable Function<Ui, Rectangle> cropBelow;
         // The option of Modify options which is selected in its popup, which the screenshot shows open, or null
         private @Nullable String modifyOptions;
+        // The New dialog shows the popup of Choose template... open, with the template of the shot selected, rather
+        // than the template chosen
+        private boolean chooseTemplate;
 
         private Shot(@NotNull String path, @NotNull Kind kind, @Nullable String template, @Nullable String name,
                      @Nullable String tab) {
@@ -679,6 +716,15 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
          */
         Shot modifyOptions(@NotNull String selected) {
             this.modifyOptions = selected;
+            return this;
+        }
+
+        /**
+         * Shows the New dialog as it opens, with the popup of Choose template... open at the right of its link, and the
+         * template of the shot selected in it, as before a click on it.
+         */
+        Shot chooseTemplate() {
+            this.chooseTemplate = true;
             return this;
         }
     }
@@ -827,7 +873,20 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
                 .orElseThrow(() -> new AssertionError(selected + " is in Modify options"));
         // Which shows the hint of the option at the bottom of the popup
         list.setSelectedIndex(index);
-        // In a parent with a peer, as its window, so that it is laid out and painted as it shows
+        JPanel window = layOutPopup(content);
+        // Below the link, as the link shows it, and left of the edge of the editor, as the IDE keeps it on the screen
+        Rectangle linkBounds = ui.bounds(link);
+        Rectangle bounds = new Rectangle(linkBounds.x, linkBounds.y + linkBounds.height + JBUI.scale(4),
+                window.getWidth(), window.getHeight());
+        bounds.x = Math.max(MARGIN, Math.min(bounds.x, ui.root().getWidth() - MARGIN - bounds.width));
+        return new Popup(window, bounds);
+    }
+
+    /**
+     * Lays out the given content of a popup in a parent with a peer, as its window, so that it is laid out and painted
+     * as it shows, and returns that parent.
+     */
+    private @NotNull JPanel layOutPopup(@NotNull JComponent content) {
         JPanel window = new JPanel(new BorderLayout());
         window.add(content, BorderLayout.CENTER);
         window.addNotify();
@@ -837,10 +896,37 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
         layOut(window);
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
         layOut(window);
-        // Below the link, as the link shows it, and left of the edge of the editor, as the IDE keeps it on the screen
-        Rectangle linkBounds = ui.bounds(link);
-        Rectangle bounds = new Rectangle(linkBounds.x, linkBounds.y + linkBounds.height + JBUI.scale(4),
-                window.getWidth(), window.getHeight());
+        return window;
+    }
+
+    /**
+     * Opens the popup of Choose template... of the given New dialog, as a click on its link does, with the template of
+     * the given id selected, and lays it out at the right of the link, where the popup shows, rather than in a window of
+     * its own, which a test can't show.
+     */
+    private @NotNull Popup showChooseTemplate(@NotNull Ui ui, @NotNull String templateId, boolean debugAdapter) {
+        JBPopup popup = debugAdapter
+                ? new ChooseDebugServerTemplatePopupUI(template -> {}).createPopup()
+                : new ChooseLanguageServerTemplatePopupUI(template -> {}).createPopup();
+        cleanups.push(() -> Disposer.dispose(popup));
+        JComponent content = popup.getContent();
+        JList<?> list = UIUtil.findComponentOfType(content, JList.class);
+        assertNotNull("The popup of Choose template... has a list", list);
+        int index = IntStream.range(0, list.getModel().getSize())
+                .filter(i -> templateId.equals(list.getModel().getElementAt(i) instanceof DAPTemplate template
+                        ? template.getId()
+                        : ((LanguageServerTemplate) list.getModel().getElementAt(i)).getId()))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError(templateId + " is in Choose template..."));
+        list.setSelectedIndex(index);
+        JPanel window = layOutPopup(content);
+        list.ensureIndexIsVisible(index);
+        // At the right of the link, at its top, as ChooseItemPopupUI shows it, and left of the edge of the dialog
+        Rectangle linkBounds = ui.link(debugAdapter
+                ? DAPBundle.message("new.debug.adapter.dialog.choose.template")
+                : LanguageServerBundle.message("new.language.server.dialog.choose.template"));
+        Rectangle bounds = new Rectangle(linkBounds.x + linkBounds.width, linkBounds.y, window.getWidth(),
+                window.getHeight());
         bounds.x = Math.max(MARGIN, Math.min(bounds.x, ui.root().getWidth() - MARGIN - bounds.width));
         return new Popup(window, bounds);
     }
@@ -990,26 +1076,32 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
      * of the shot chosen, without its window and its buttons.
      */
     private @NotNull Picture showNewServer(@NotNull Shot shot) {
-        String templateId = Objects.requireNonNull(shot.template);
+        String templateId = shot.template;
         boolean debugAdapter = shot.kind == Kind.NEW_DEBUG_ADAPTER;
+        // As the dialog opens, without a template, when the popup of Choose template... shows the template
+        boolean loadTemplate = templateId != null && !shot.chooseTemplate;
         DialogWrapper dialog;
         if (debugAdapter) {
-            DAPTemplate template = DAPTemplateManager.getInstance().findTemplateById(templateId);
-            assertNotNull("The " + templateId + " template is bundled", template);
             var newDebugAdapter = new NewDebugAdapterServerDialog(getProject());
-            NewDebugAdapterServerDialogs.loadFromTemplate(newDebugAdapter, template);
+            if (loadTemplate) {
+                DAPTemplate template = DAPTemplateManager.getInstance().findTemplateById(templateId);
+                assertNotNull("The " + templateId + " template is bundled", template);
+                NewDebugAdapterServerDialogs.loadFromTemplate(newDebugAdapter, template);
+            }
             dialog = newDebugAdapter;
         } else {
-            LanguageServerTemplate template = LanguageServerTemplateManager.getInstance().findTemplateById(templateId);
-            assertNotNull("The " + templateId + " template is bundled", template);
             var newLanguageServer = new NewLanguageServerDialog(getProject());
-            newLanguageServer.loadFromTemplate(template);
+            if (loadTemplate) {
+                LanguageServerTemplate template = LanguageServerTemplateManager.getInstance().findTemplateById(templateId);
+                assertNotNull("The " + templateId + " template is bundled", template);
+                newLanguageServer.loadFromTemplate(template);
+            }
             dialog = newLanguageServer;
         }
         cleanups.push(() -> dialog.close(DialogWrapper.CANCEL_EXIT_CODE));
         // Without a window, the form is the topmost parent of the server name field
         Component form = dialog.getPreferredFocusedComponent();
-        assertNotNull(templateId + ": the server name field", form);
+        assertNotNull(shot.path() + ": the server name field", form);
         while (form.getParent() != null) {
             form = form.getParent();
         }
@@ -1029,7 +1121,16 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
             Rectangle part = shot.cropBelow.apply(ui);
             crop.height = part.y + part.height + MARGIN;
         }
-        return new Picture(root, crop, shot.callouts.stream().map(callout -> callout.apply(ui)).toList(), ui);
+        Popup popup = null;
+        if (shot.chooseTemplate) {
+            popup = showChooseTemplate(ui, Objects.requireNonNull(templateId), debugAdapter);
+            // With the popup, which may reach below the crop, as its window does
+            Rectangle bounds = new Rectangle(popup.bounds());
+            bounds.grow(MARGIN, MARGIN);
+            crop = crop.union(bounds).intersection(new Rectangle(0, 0, root.getWidth(),
+                    Math.max(root.getHeight(), bounds.y + bounds.height)));
+        }
+        return new Picture(root, crop, shot.callouts.stream().map(callout -> callout.apply(ui)).toList(), ui, popup);
     }
 
     /**
