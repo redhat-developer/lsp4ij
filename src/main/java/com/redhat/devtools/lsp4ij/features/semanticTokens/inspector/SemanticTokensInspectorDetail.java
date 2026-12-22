@@ -16,9 +16,9 @@ import com.intellij.ui.components.JBCheckBox;
 import com.intellij.ui.components.JBLabel;
 import com.intellij.ui.components.JBScrollPane;
 import com.intellij.ui.components.JBTextArea;
-import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.JBFont;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
+import com.redhat.devtools.lsp4ij.ui.FormPanelBuilder;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.TestOnly;
@@ -54,8 +54,7 @@ public class SemanticTokensInspectorDetail extends SimpleToolWindowPanel impleme
     }
 
     private JPanel createUI() {
-        FormBuilder builder = FormBuilder
-                .createFormBuilder()
+        FormPanelBuilder builder = new FormPanelBuilder()
                 .setFormLeftIndent(10);
         builder.addComponent(showTextAttributesCheckBox);
         builder.addComponent(showTokenTypeCheckBox);
