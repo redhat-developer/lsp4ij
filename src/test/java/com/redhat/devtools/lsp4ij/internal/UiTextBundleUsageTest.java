@@ -44,7 +44,8 @@ class UiTextBundleUsageTest {
             "LanguageServerBundle:server.installer.global.question.content", "Embeds separately rendered command fragments",
             "LanguageServerBundle:language.server.template.input.not.object", "Escapes a diagnostic without a code expression",
             "DAPBundle:dap.settings.editor.configuration.attach.port.missing", "Shares the HTML exception path of the other port errors",
-            "DAPBundle:dap.settings.editor.configuration.parameters.own", "Shares the HTML comment helper with the inherited parameters",
+            "DAPBundle:dap.settings.editor.configuration.parameters.own", "Shares the HTML comment of the own parameters with the named one",
+            "DAPBundle:dap.settings.editor.configuration.parameters.own.named", "Escapes the names of the debug configuration and of its debug adapter",
             "DAPBundle:dap.session.adapter.closed", "Escapes the adapter name in the shared startup-failure renderer",
             "DAPBundle:dap.session.adapter.closed.unnamed", "Shares the startup-failure renderer, without a code expression");
 

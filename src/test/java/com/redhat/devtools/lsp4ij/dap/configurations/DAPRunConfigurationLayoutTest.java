@@ -354,13 +354,17 @@ public class DAPRunConfigurationLayoutTest extends BasePlatformTestCase {
     }
 
     /**
-     * Returns "Reset to the debug configuration", below the own DAP parameters.
+     * Returns the link which resets the own DAP parameters to the debug configuration, which it names, or, with a
+     * debug adapter which is missing, says "the debug configuration" (#2756).
      */
     private static @NotNull HyperlinkLabel resetLink(@NotNull JComponent page) {
-        String text = DAPBundle.message("dap.settings.editor.configuration.parameters.reset");
+        var texts = List.of(
+                DAPBundle.message("dap.settings.editor.configuration.parameters.reset.named", "Attach with rdbg",
+                        "Ruby Debug"),
+                DAPBundle.message("dap.settings.editor.configuration.parameters.reset"));
         return UIUtil.findComponentsOfType((JComponent) parameters(page).getParent(), HyperlinkLabel.class).stream()
-                .filter(link -> text.equals(link.getText()))
+                .filter(link -> texts.contains(link.getText()))
                 .findFirst()
-                .orElseThrow(() -> new AssertionError("No link " + text));
+                .orElseThrow(() -> new AssertionError("No link " + texts));
     }
 }

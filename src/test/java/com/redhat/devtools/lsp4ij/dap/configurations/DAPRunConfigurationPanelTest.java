@@ -856,7 +856,7 @@ public class DAPRunConfigurationPanelTest extends BasePlatformTestCase {
         assertEquals(LAUNCH_ONE.replace("${file}", FILE).replace("${workspaceFolder}", WORKING_DIRECTORY),
                 launch.getText());
         assertTrue(isShown(link("dap.settings.editor.configuration.parameters.edit")));
-        assertFalse(isShown(link("dap.settings.editor.configuration.parameters.reset")));
+        assertFalse(isShown(link("dap.settings.editor.configuration.parameters.reset.named", "Launch one", "Panel test")));
     }
 
     public void testWithoutAFileTheVariableOfTheFileStays() throws Exception {
@@ -895,7 +895,7 @@ public class DAPRunConfigurationPanelTest extends BasePlatformTestCase {
         var launch = parameters();
         assertFalse("editable", launch.isViewer());
         assertEquals("as the debug configuration writes them", LAUNCH_ONE, launch.getText());
-        assertTrue(isShown(link("dap.settings.editor.configuration.parameters.reset")));
+        assertTrue(isShown(link("dap.settings.editor.configuration.parameters.reset.named", "Launch one", "Panel test")));
         assertFalse(isShown(link("dap.settings.editor.configuration.parameters.edit")));
         assertFalse("the debug configuration isn't used", debugConfigurationCombo().isEnabled());
         editor.applyTo(configuration);
@@ -911,7 +911,7 @@ public class DAPRunConfigurationPanelTest extends BasePlatformTestCase {
         assertEquals("{\"request\": \"launch\", \"own\": true}", parameters().getText());
         assertFalse(parameters().isViewer());
 
-        link("dap.settings.editor.configuration.parameters.reset").doClick();
+        link("dap.settings.editor.configuration.parameters.reset.named", "Launch one", "Panel test").doClick();
 
         assertTrue(parameters().isViewer());
         // Without a working directory, the run takes the project's directory
@@ -1696,8 +1696,8 @@ public class DAPRunConfigurationPanelTest extends BasePlatformTestCase {
     /**
      * Returns the link of the given key under the DAP parameters.
      */
-    private @NotNull HyperlinkLabel link(@NotNull String key) {
-        String text = DAPBundle.message(key);
+    private @NotNull HyperlinkLabel link(@NotNull String key, Object @NotNull ... params) {
+        String text = DAPBundle.message(key, params);
         var links = UIUtil.findComponentsOfType(editor.getComponent(), HyperlinkLabel.class).stream()
                 .filter(link -> text.equals(link.getText()))
                 .toList();
