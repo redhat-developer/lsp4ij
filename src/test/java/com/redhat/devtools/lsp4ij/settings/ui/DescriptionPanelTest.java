@@ -19,7 +19,7 @@ import java.awt.Dimension;
 
 /**
  * The description of a language server or a debug adapter, a comment of the Kotlin UI DSL, can be narrower than its
- * comment, as a form in a narrow dialog makes it: since IntelliJ 2026.3 the DSL keeps a field of a form as wide as its
+ * comment, as a form in a narrow dialog makes it: since IntelliJ 2026.1 the DSL keeps a field of a form as wide as its
  * minimum width (#2798).
  */
 public class DescriptionPanelTest extends LightPlatformTestCase {
