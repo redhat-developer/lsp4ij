@@ -11,10 +11,10 @@
 package com.redhat.devtools.lsp4ij.dap.breakpoints;
 
 import com.intellij.ui.components.JBTextField;
-import com.intellij.util.ui.FormBuilder;
 import com.intellij.xdebugger.breakpoints.XLineBreakpoint;
 import com.intellij.xdebugger.breakpoints.ui.XBreakpointCustomPropertiesPanel;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
+import com.redhat.devtools.lsp4ij.ui.FormPanelBuilder;
 import org.jetbrains.annotations.NotNull;
 
 import javax.swing.*;
@@ -29,7 +29,7 @@ class DAPBreakpointPropertiesPanel extends XBreakpointCustomPropertiesPanel<XLin
 
     DAPBreakpointPropertiesPanel() {
         hitConditionField.getEmptyText().setText(DAPBundle.message("dap.breakpoints.hit.condition.hint"));
-        panel = FormBuilder.createFormBuilder()
+        panel = new FormPanelBuilder()
                 .addLabeledComponent(DAPBundle.message("dap.breakpoints.hit.condition"), hitConditionField)
                 .getPanel();
     }
