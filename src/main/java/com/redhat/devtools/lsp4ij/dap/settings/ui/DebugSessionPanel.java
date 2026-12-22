@@ -17,6 +17,7 @@ import com.intellij.openapi.fileChooser.FileChooserDescriptor;
 import com.intellij.openapi.fileChooser.FileChooserDescriptorFactory;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.ComboBox;
+import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.ui.DocumentAdapter;
 import com.intellij.ui.HyperlinkLabel;
 import com.intellij.ui.SimpleListCellRenderer;
@@ -171,6 +172,9 @@ public final class DebugSessionPanel {
     // their field: so many fit in the Edit Configuration dialog, which opens before a run at 650 x 500, with its page
     // scrolled to them
     private static final int MAX_PARAMETERS_LINES = 15;
+    // The length up to which a link under the own DAP parameters gives the name of the debug configuration and of its
+    // debug adapter, whose comment above gives them whole (#2756)
+    private static final int MAX_LINK_NAME_LENGTH = 40;
 
     // Where an attach without an address connects: the loopback addresses
     private static final String LOOPBACK_ADDRESS = "localhost";
@@ -219,8 +223,13 @@ public final class DebugSessionPanel {
     private final @Nullable JComponent referred;
     // REFER: says that they are the run configuration's own ones, with the link which removes them
     private final @Nullable JComponent ownCopy;
-    // REFER: above the link which removes them, compares them with those of the debug configuration which they were
-    // copied from (#2736)
+    // REFER: the comment and the link of the own DAP parameters, which name the debug configuration which the run
+    // configuration refers to and its debug adapter: in the editor of a run configuration, "the debug configuration"
+    // can be read as the configuration which is edited (#2756)
+    private final @Nullable BorderLayoutPanel ownCopyComment;
+    private final @Nullable HyperlinkLabel resetLink;
+    // REFER: above the link which removes them, compares them with those of the debug configuration which the run
+    // configuration refers to (#2736)
     private final @Nullable ActionLink compareLink;
     // The debug mode which the form shows
     private @NotNull DebugMode debugMode = DebugMode.LAUNCH;
@@ -421,9 +430,11 @@ public final class DebugSessionPanel {
             // Shown disabled, rather than hidden as a disabled link hides itself, so that its tooltip says why there is
             // nothing to compare with
             compareLink.setAutoHideOnDisable(false);
-            // First, as what to look at before resetting them
-            ownCopy = createParametersSource("dap.settings.editor.configuration.parameters.own",
-                    "dap.settings.editor.configuration.parameters.reset", this::resetParameters, compareLink);
+            resetLink = new HyperlinkLabel(DAPBundle.message("dap.settings.editor.configuration.parameters.reset"));
+            resetLink.addHyperlinkListener(e -> resetParameters());
+            ownCopyComment = new BorderLayoutPanel();
+            // The compare link first, as what to look at before resetting them
+            ownCopy = createParametersSource(ownCopyComment, compareLink, resetLink);
             parametersForm.addComponent(referred);
             parametersForm.addComponent(ownCopy);
             // The watcher of the run configuration editor doesn't see the edits of the JSON of an own copy
@@ -441,6 +452,8 @@ public final class DebugSessionPanel {
             parametersForm.addComponentFillVertically(parameters).withoutGapAbove();
             referred = null;
             ownCopy = null;
+            ownCopyComment = null;
+            resetLink = null;
             compareLink = null;
         }
         parameters.addDocumentListener(new DocumentListener() {
@@ -1033,23 +1046,29 @@ public final class DebugSessionPanel {
     }
 
     /**
-     * Creates the line under the DAP parameters which says where they come from, with the link which changes it, below
-     * the given links. The links are one below the other, as those of the hint of the own values: on one row, a dialog
-     * narrower than the page would wrap the second one to a row which the panel, as high as one row, cuts off (#2618).
+     * Creates the line under the DAP parameters which says where they come from, with the link which changes it.
      */
     private static @NotNull JComponent createParametersSource(@NotNull String commentKey,
                                                               @NotNull String linkKey,
-                                                              @NotNull Runnable action,
-                                                              @NotNull JComponent... linksBefore) {
+                                                              @NotNull Runnable action) {
         var link = new HyperlinkLabel(DAPBundle.message(linkKey));
         link.addHyperlinkListener(e -> action.run());
+        return createParametersSource(DescriptionPanel.create(DAPBundle.messageHtmlBody(commentKey)), link);
+    }
+
+    /**
+     * Creates the line under the DAP parameters which says where they come from, the given comment, with the given
+     * links below it. The links are one below the other, as those of the hint of the own values: on one row, a dialog
+     * narrower than the page would wrap the second one to a row which the panel, as high as one row, cuts off (#2618).
+     */
+    private static @NotNull JComponent createParametersSource(@NotNull JComponent comment,
+                                                              @NotNull JComponent... links) {
         var linkPanel = new JPanel(new VerticalLayout(0, SwingConstants.LEFT));
-        for (var linkBefore : linksBefore) {
-            linkPanel.add(linkBefore);
+        for (var link : links) {
+            linkPanel.add(link);
         }
-        linkPanel.add(link);
         var source = new BorderLayoutPanel();
-        source.addToTop(DescriptionPanel.create(DAPBundle.messageHtmlBody(commentKey)));
+        source.addToTop(comment);
         source.addToBottom(linkPanel);
         return source;
     }
@@ -1109,12 +1128,49 @@ public final class DebugSessionPanel {
         parameters.setViewer(!own);
         referred.setVisible(!own);
         ownCopy.setVisible(own);
+        showOwnCopySource(compareLink);
         TemplateComparison.setAvailable(compareLink,
                 DAPBundle.message("dap.settings.editor.configuration.parameters.compare.tooltip"),
                 getNothingToCompareWith());
         if (!own) {
             setParameters(fillVariables(getReferredParameters()));
         }
+    }
+
+    /**
+     * Names, in the comment and the links of the own DAP parameters, the debug configuration which the run configuration
+     * refers to and its debug adapter (#2756), or says "the debug configuration" when the debug adapter isn't found,
+     * when the comparison is disabled, with a tooltip which says why. That is the one the copy was made from, unless
+     * another debug adapter was chosen since, which keeps the copy: Compare and Reset then use the debug configuration
+     * which the run configuration refers to in it, which the texts name. The links shorten a long name, which the
+     * comment above them gives whole.
+     */
+    private void showOwnCopySource(@NotNull ActionLink compareLink) {
+        if (ownCopyComment == null || resetLink == null) {
+            return;
+        }
+        var configuration = findReferredConfiguration();
+        String comment;
+        if (debugAdapter != null && configuration != null) {
+            String name = Objects.requireNonNullElse(configuration.getName(), "");
+            String adapterName = debugAdapter.getDisplayName();
+            comment = DAPBundle.messageHtmlBody("dap.settings.editor.configuration.parameters.own.named", name,
+                    adapterName);
+            String shortName = StringUtil.trimMiddle(name, MAX_LINK_NAME_LENGTH);
+            String shortAdapterName = StringUtil.trimMiddle(adapterName, MAX_LINK_NAME_LENGTH);
+            compareLink.setText(DAPBundle.message("dap.settings.editor.configuration.parameters.compare.named",
+                    shortName, shortAdapterName));
+            resetLink.setHyperlinkText(DAPBundle.message("dap.settings.editor.configuration.parameters.reset.named",
+                    shortName, shortAdapterName));
+        } else {
+            comment = DAPBundle.messageHtmlBody("dap.settings.editor.configuration.parameters.own");
+            compareLink.setText(DAPBundle.message("dap.settings.editor.configuration.parameters.compare"));
+            resetLink.setHyperlinkText(DAPBundle.message("dap.settings.editor.configuration.parameters.reset"));
+        }
+        ownCopyComment.removeAll();
+        ownCopyComment.addToCenter(DescriptionPanel.create(comment));
+        ownCopyComment.revalidate();
+        ownCopyComment.repaint();
     }
 
     /**
@@ -1138,7 +1194,8 @@ public final class DebugSessionPanel {
      * Returns why the own DAP parameters have no debug configuration to compare with (#2736): the run configuration
      * has no debug adapter, or one which isn't found, or its debug adapter doesn't have the debug configuration which
      * it refers to any more. A default debug configuration, which stands in for a debug adapter which has none of the
-     * debug mode, is the one which Edit DAP parameters copied, which they are compared with.
+     * debug mode, is the one which they are compared with: the one which Edit DAP parameters copied, unless another
+     * debug adapter was chosen since, which keeps the copy.
      *
      * @return why there is nothing to compare with, or null if there is a debug configuration.
      */
@@ -1155,8 +1212,8 @@ public final class DebugSessionPanel {
 
     /**
      * Compare with debug configuration (#2736): shows the run configuration's own DAP parameters, as they are edited,
-     * against those of the debug configuration which it refers to, which Edit DAP parameters copied them from, in the
-     * diff viewer of the IDE, as Compare with template shows a server against its template. The debug configuration is
+     * against those of the debug configuration which it refers to, the one which Edit DAP parameters copied them from
+     * unless another debug adapter was chosen since, which keeps the copy, in the diff viewer of the IDE, as Compare with template shows a server against its template. The debug configuration is
      * on the left, read only, as it is written, and the own DAP parameters on the right, which the diff viewer edits
      * through the document of their field: what the user takes over changes the field, which Apply of the editor
      * saves, and Cancel drops. Nothing changes by itself, as a run configuration may be shared. Own DAP parameters

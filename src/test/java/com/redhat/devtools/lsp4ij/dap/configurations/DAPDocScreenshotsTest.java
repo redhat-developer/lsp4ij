@@ -292,9 +292,10 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
                               "args": ["--verbose"]
                             }""");
                 })
-                // Compare with debug configuration, an action link, above Reset to the debug configuration (#2736)
-                .callout(ui -> ui.union(ui.button("Compare with debug configuration"),
-                        ui.link("Reset to the debug configuration"))));
+                // The link which compares, an action link, above the one which resets (#2736), which name the debug
+                // configuration and its debug adapter (#2756)
+                .callout(ui -> ui.union(ui.button("Compare with 'Launch JavaScript file' of 'VSCode JS Debug'"),
+                        ui.link("Reset to 'Launch JavaScript file' of 'VSCode JS Debug'"))));
         Consumer<DAPRunConfiguration> copiedBy030 = c -> {
             // As LSP4IJ 0.30 copied its debug adapter, whose command changed since
             var debugAdapter = (UserDefinedDebugAdapterServerDefinition) c.getOptions().getDebugAdapterServer();

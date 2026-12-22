@@ -28,6 +28,7 @@ import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.ui.TestDialog;
 import com.intellij.openapi.ui.TestDialogManager;
 import com.intellij.openapi.util.Disposer;
+import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.intellij.ui.HyperlinkLabel;
@@ -43,6 +44,7 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import javax.swing.JComponent;
+import javax.swing.JEditorPane;
 import javax.swing.JLabel;
 import java.awt.Component;
 import java.awt.Window;
@@ -131,9 +133,62 @@ public class DAPCompareWithDebugConfigurationTest extends BasePlatformTestCase {
         assertEquals(DAPBundle.message("dap.settings.editor.configuration.parameters.compare.tooltip"),
                 link.getToolTipText());
 
-        link("dap.settings.editor.configuration.parameters.reset").doClick();
+        resetLink("Launch").doClick();
 
         assertFalse(isShown(compareLink()));
+    }
+
+    // What the own DAP parameters say (#2756)
+
+    public void testTheOwnDapParametersNameTheDebugConfigurationAndItsDebugAdapter() {
+        // In the editor of a run configuration, "the debug configuration" could be read as the one which is edited
+        var configuration = launch("other");
+        configuration.setDapParameters(OWN);
+
+        editor.resetFrom(configuration);
+
+        assertEquals(DAPBundle.message("dap.settings.editor.configuration.parameters.compare.named", "Other launch",
+                SERVER_NAME), compareLink().getText());
+        assertEquals(DAPBundle.message("dap.settings.editor.configuration.parameters.reset.named", "Other launch",
+                SERVER_NAME), resetLink("Other launch").getText());
+        assertEquals(List.of("Own copy: debug configuration 'Other launch' of 'Compare test adapter' is not used."),
+                ownCopyComments());
+    }
+
+    public void testTheOwnDapParametersSayTheDebugConfigurationWhenItIsNotFound() {
+        // As a debug configuration which the debug adapter no longer has: the link which compares is disabled then
+        var configuration = launch("removed");
+        configuration.setDapParameters(OWN);
+
+        editor.resetFrom(configuration);
+
+        assertEquals(DAPBundle.message("dap.settings.editor.configuration.parameters.compare"),
+                compareLink().getText());
+        assertEquals(DAPBundle.message("dap.settings.editor.configuration.parameters.reset"),
+                resetLink().getText());
+        assertEquals(List.of(DAPBundle.message("dap.settings.editor.configuration.parameters.own")),
+                ownCopyComments());
+    }
+
+    public void testTheNamesOfALinkAreShortenedAndTheCommentGivesThemWhole() {
+        String longName = "Launch the program with all the arguments which its integration tests need";
+        var server = (UserDefinedDebugAdapterServerDefinition) DebugAdapterManager.getInstance()
+                .getDebugAdapterServerById(SERVER_ID);
+        assertNotNull(server);
+        server.setLaunchConfigurations(List.of(
+                new LaunchConfiguration("long", longName, LAUNCH, DebugMode.LAUNCH)));
+        var configuration = launch("long");
+        configuration.setDapParameters(OWN);
+
+        editor.resetFrom(configuration);
+
+        // To 40 characters, in the middle
+        String shortName = StringUtil.trimMiddle(longName, 40);
+        assertTrue(shortName.length() < longName.length());
+        assertEquals(DAPBundle.message("dap.settings.editor.configuration.parameters.reset.named", shortName,
+                SERVER_NAME), resetLink(shortName).getText());
+        assertEquals(List.of("Own copy: debug configuration '" + longName + "' of 'Compare test adapter' is not used."),
+                ownCopyComments());
     }
 
     public void testARunConfigurationWithOwnDapParametersShowsTheLink() {
@@ -319,12 +374,47 @@ public class DAPCompareWithDebugConfigurationTest extends BasePlatformTestCase {
     }
 
     private @NotNull ActionLink compareLink() {
-        String text = DAPBundle.message("dap.settings.editor.configuration.parameters.compare");
+        var texts = ownCopyLinkTexts("dap.settings.editor.configuration.parameters.compare", "Launch", "Other launch",
+                "Attach");
         var links = UIUtil.findComponentsOfType(editor.getComponent(), ActionLink.class).stream()
-                .filter(link -> text.equals(link.getText()))
+                .filter(link -> texts.contains(link.getText()))
                 .toList();
-        assertEquals("one link " + text, 1, links.size());
+        assertEquals("one link " + texts, 1, links.size());
         return links.get(0);
+    }
+
+    private @NotNull HyperlinkLabel resetLink(@NotNull String @NotNull ... names) {
+        var texts = ownCopyLinkTexts("dap.settings.editor.configuration.parameters.reset", names);
+        var links = UIUtil.findComponentsOfType(editor.getComponent(), HyperlinkLabel.class).stream()
+                .filter(link -> texts.contains(link.getText()))
+                .toList();
+        assertEquals("one link " + texts, 1, links.size());
+        return links.get(0);
+    }
+
+    /**
+     * Returns the texts which the given link of the own DAP parameters can have: the one which names one of the given
+     * debug configurations of the debug adapter of the tests, and the one without a debug configuration to name
+     * (#2756).
+     */
+    private static @NotNull List<String> ownCopyLinkTexts(@NotNull String key, @NotNull String @NotNull ... names) {
+        var texts = new ArrayList<String>();
+        texts.add(DAPBundle.message(key));
+        for (String name : names) {
+            texts.add(DAPBundle.message(key + ".named", name, SERVER_NAME));
+        }
+        return texts;
+    }
+
+    /**
+     * Returns the texts, without their markup, of the comments of the editor which say that the DAP parameters are an
+     * own copy.
+     */
+    private @NotNull List<String> ownCopyComments() {
+        return UIUtil.findComponentsOfType(editor.getComponent(), JEditorPane.class).stream()
+                .map(pane -> StringUtil.unescapeXmlEntities(StringUtil.removeHtmlTags(pane.getText(), true)).trim())
+                .filter(text -> text.startsWith("Own copy"))
+                .toList();
     }
 
     private @NotNull HyperlinkLabel link(@NotNull String key) {
