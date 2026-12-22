@@ -16,6 +16,8 @@ package com.redhat.devtools.lsp4ij.settings;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
+import com.intellij.execution.configuration.EnvironmentVariablesComponent;
+import com.intellij.execution.configuration.EnvironmentVariablesData;
 import com.intellij.ide.trustedProjects.TrustedProjects;
 import com.intellij.notification.Notification;
 import com.intellij.openapi.actionSystem.AnAction;
@@ -63,6 +65,7 @@ import com.redhat.devtools.lsp4ij.project.ProjectLanguageServersTestCase;
 import com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport;
 import com.redhat.devtools.lsp4ij.project.ProjectUserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.project.ServerStoreChoice;
+import com.redhat.devtools.lsp4ij.project.StoredInRow;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinitionListener;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
@@ -76,6 +79,7 @@ import javax.swing.JLabel;
 import javax.swing.JTextField;
 import javax.swing.tree.TreeNode;
 import javax.swing.tree.TreePath;
+import java.awt.Component;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
@@ -85,6 +89,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -419,11 +424,19 @@ public class LanguageServerListProjectGroupsTest extends ProjectLanguageServersT
         // The values of the inputs, and a command which an installer set which the folder couldn't take
         projectServer.getStore().localValuesOf(projectServer).setInputValues(serverId, Map.of("token", "secret"));
         view.syncInstallerUpdates();
-        assertEquals(LanguageServerBundle.message("language.server.project.local.values.inputs"), visibleHint(view));
+        assertEquals(StoredInRow.localValuesText(false, true, false), visibleHint(view));
         projectServer.setCommandLine("installed-server");
         view.syncInstallerUpdates();
-        assertEquals(LanguageServerBundle.message("language.server.project.local.values.command.and.inputs"),
-                visibleHint(view));
+        assertEquals(StoredInRow.localValuesText(true, true, false), visibleHint(view));
+        // And its environment, which the page shows, and which the workspace of the project keeps (#2815)
+        assertTrue("the page shows the environment variables of a language server of the project",
+                UIUtil.uiTraverser(view.getComponent()).filter(EnvironmentVariablesComponent.class)
+                        .filter(Component::isVisible).isNotEmpty());
+        projectServer.setUserEnvironmentVariables(Map.of("TOKEN", "secret"));
+        view.syncInstallerUpdates();
+        assertEquals(StoredInRow.localValuesText(true, true, true), visibleHint(view));
+        assertEquals("Kept on this machine, not in the folder: the command which an installer set, the values of the "
+                + "inputs, and the environment variables.", visibleHint(view));
 
         configurable.selectNodeAndInitializeDetails(ideServer);
         var ideView = ((LanguageServerConfigurable) nodeOf(ideServer).getConfigurable()).getView();
@@ -544,6 +557,9 @@ public class LanguageServerListProjectGroupsTest extends ProjectLanguageServersT
         projectServer.getStore().localValuesOf(projectServer).setInputValues(serverId, Map.of("token", "secret"));
         // A command which an installer set which the folder couldn't take, which stays on this machine
         projectServer.setCommandLine("installed-server");
+        // And the environment of this machine, which the workspace of the project keeps (#2815)
+        projectServer.setUserEnvironmentVariables(Map.of("TOKEN", "secret"));
+        projectServer.setIncludeSystemEnvironmentVariables(false);
         openSettings();
         select(projectServer);
 
@@ -559,6 +575,8 @@ public class LanguageServerListProjectGroupsTest extends ProjectLanguageServersT
                     settings.getCommandLine());
             assertEquals(Map.of("token", "secret"),
                     UserDefinedLanguageServerStore.ide().localValues().getInputValues(serverId));
+            assertEquals(Map.of("TOKEN", "secret"), settings.getUserEnvironmentVariables());
+            assertFalse(settings.isIncludeSystemEnvironmentVariables());
             var configurations = GlobalLanguageServerSettings.getInstance().getLanguageServerSettings(serverId);
             assertNotNull("the configurations of the project go to the IDE", configurations);
             assertEquals(JsonParser.parseString("{\"shared\": 1}"),
@@ -892,6 +910,28 @@ public class LanguageServerListProjectGroupsTest extends ProjectLanguageServersT
 
         assertNull(MasterDetailsComponent.findNodeByObject(root(), projectServer));
         assertEquals("only the language server whose page was edited is told",
+                List.of(LanguageServerBundle.message("language.server.project.gone.edits", "Project server")),
+                feedback.stream().map(Notification::getContent).toList());
+    }
+
+    public void testAPullWhichRemovesALanguageServerWhoseEnvironmentWasEditedTellsThatTheEditIsLost()
+            throws Exception {
+        var projectServer = create(UUID.randomUUID().toString(), "Project server");
+        var applied = create(UUID.randomUUID().toString(), "Applied server");
+        // An environment of this machine which the page shows as it is, which isn't an edit
+        applied.setUserEnvironmentVariables(Map.of("APPLIED", "1"));
+        openSettings();
+        List<Notification> feedback = new ArrayList<>();
+        configurable.setFeedbackObserver((anchor, notification) -> feedback.add(notification));
+        // An edit of the environment of this machine, which the folder doesn't have, and which isn't applied (#2815)
+        viewOf(projectServer).setEnvData(EnvironmentVariablesData.create(Map.of("TOKEN", "secret"), true));
+        viewOf(applied);
+
+        FileUtil.delete(projectServer.getFolder().toFile());
+        FileUtil.delete(applied.getFolder().toFile());
+        loadThePull();
+
+        assertEquals("only the language server whose environment was edited is told",
                 List.of(LanguageServerBundle.message("language.server.project.gone.edits", "Project server")),
                 feedback.stream().map(Notification::getContent).toList());
     }
@@ -1559,43 +1599,53 @@ public class LanguageServerListProjectGroupsTest extends ProjectLanguageServersT
                 feedback.stream().map(Notification::getContent).toList());
     }
 
-    public void testCopyAndMoveToProjectOfALanguageServerWithEnvironmentVariablesAskAndTheirCancelWritesNothing() {
+    public void testCopyToProjectKeepsTheEnvironmentOfTheLanguageServerOnThisMachineWithoutAsking() throws Exception {
         String serverId = UUID.randomUUID().toString();
         var ideServer = addIdeServer(serverId, "IDE server");
         ideServer.setUserEnvironmentVariables(Map.of("TOKEN", "secret"));
-        var messages = answerEach(Messages.CANCEL, Messages.CANCEL);
+        ideServer.setIncludeSystemEnvironmentVariables(false);
+        var messages = answerEach();
 
-        assertNull(LanguageServerStoreActions.copyToProject(getProject(), ideServer));
-        assertNull(LanguageServerStoreActions.moveToProject(getProject(), ideServer));
+        var projectServer = LanguageServerStoreActions.copyToProject(getProject(), ideServer);
 
-        String environment = LanguageServerBundle.message("language.server.action.copy.to.project.environment",
-                "IDE server");
-        assertEquals(List.of(environment, LanguageServerBundle.message(
-                "language.server.action.move.to.project.confirm", "IDE server") + "\n\n" + environment), messages);
-        assertSame("the language server of the IDE stays", ideServer,
-                LanguageServersRegistry.getInstance().getServerDefinition(serverId));
-        assertNull(ProjectLanguageServers.getInstance(getProject()).getServerDefinition(serverId));
-        assertFalse("no folder is written", Files.exists(folder(getProject(), "IDE server")));
+        assertNotNull(projectServer);
+        assertEquals("the copy loses nothing, which nobody is asked about", List.of(), messages);
+        assertEquals(Map.of("TOKEN", "secret"), projectServer.getUserEnvironmentVariables());
+        assertFalse(projectServer.isIncludeSystemEnvironmentVariables());
+        assertNoEnvironmentIn(projectServer);
     }
 
-    public void testCopyAndMoveToProjectOfALanguageServerWhichDoesntIncludeTheSystemEnvironmentAskAndTheirCancelWritesNothing() {
+    public void testMoveToProjectKeepsTheEnvironmentOfTheLanguageServerOnThisMachine() throws Exception {
         String serverId = UUID.randomUUID().toString();
         var ideServer = addIdeServer(serverId, "IDE server");
-        // Without environment variables: a copy in the project would include the system environment variables
-        ideServer.setIncludeSystemEnvironmentVariables(false);
-        var messages = answerEach(Messages.CANCEL, Messages.CANCEL);
+        ideServer.setUserEnvironmentVariables(Map.of("TOKEN", "secret"));
+        var messages = answerEach(Messages.OK);
 
-        assertNull(LanguageServerStoreActions.copyToProject(getProject(), ideServer));
-        assertNull(LanguageServerStoreActions.moveToProject(getProject(), ideServer));
+        var projectServer = LanguageServerStoreActions.moveToProject(getProject(), ideServer);
 
-        String environment = LanguageServerBundle.message(
-                "language.server.action.copy.to.project.system.environment", "IDE server");
-        assertEquals(List.of(environment, LanguageServerBundle.message(
-                "language.server.action.move.to.project.confirm", "IDE server") + "\n\n" + environment), messages);
-        assertSame("the language server of the IDE stays", ideServer,
+        assertNotNull(projectServer);
+        assertEquals(List.of(LanguageServerBundle.message("language.server.action.move.to.project.confirm",
+                "IDE server")), messages);
+        assertNull("the language server of the IDE is removed",
                 LanguageServersRegistry.getInstance().getServerDefinition(serverId));
-        assertNull(ProjectLanguageServers.getInstance(getProject()).getServerDefinition(serverId));
-        assertFalse("no folder is written", Files.exists(folder(getProject(), "IDE server")));
+        assertEquals(Map.of("TOKEN", "secret"), projectServer.getUserEnvironmentVariables());
+        assertTrue(projectServer.isIncludeSystemEnvironmentVariables());
+        assertNoEnvironmentIn(projectServer);
+    }
+
+    /**
+     * Asserts that no file of the folder of the given language server has its environment, which belongs to this
+     * machine (#2815).
+     */
+    private static void assertNoEnvironmentIn(@NotNull ProjectUserDefinedLanguageServerDefinition projectServer)
+            throws IOException {
+        try (var files = Files.walk(projectServer.getFolder())) {
+            for (Path file : files.filter(Files::isRegularFile).toList()) {
+                String content = Files.readString(file);
+                assertFalse(file + " has the environment of this machine", content.contains("TOKEN")
+                        || content.contains("secret") || content.contains("includeSystemEnvironmentVariables"));
+            }
+        }
     }
 
     private @NotNull LanguageServerConfigurable pageOf(@NotNull LanguageServerDefinition definition) {
@@ -1793,9 +1843,10 @@ public class LanguageServerListProjectGroupsTest extends ProjectLanguageServersT
      * Returns the hint of the given page which tells which values stay on this machine, if it shows.
      */
     private static @Nullable String visibleHint(@NotNull LanguageServerView view) {
-        Set<String> hints = Set.of(LanguageServerBundle.message("language.server.project.local.values.inputs"),
-                LanguageServerBundle.message("language.server.project.local.values.command"),
-                LanguageServerBundle.message("language.server.project.local.values.command.and.inputs"));
+        Set<String> hints = new HashSet<>();
+        for (int values = 1; values < 8; values++) {
+            hints.add(StoredInRow.localValuesText((values & 1) != 0, (values & 2) != 0, (values & 4) != 0));
+        }
         return UIUtil.uiTraverser(view.getComponent()).filter(JLabel.class)
                 .filter(label -> label.isVisible() && label.getText() != null && hints.contains(label.getText()))
                 .map(JLabel::getText)

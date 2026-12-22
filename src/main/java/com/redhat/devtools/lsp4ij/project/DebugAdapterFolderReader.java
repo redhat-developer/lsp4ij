@@ -59,7 +59,8 @@ import static com.redhat.devtools.lsp4ij.templates.ServerTemplate.URL_JSON_PROPE
  *     <li>a folder without the id of a debug adapter has an id made from its name, the same on every machine, so
  *     loading never needs to write it;</li>
  *     <li>{@code url} is a link only if the file says one;</li>
- *     <li>{@code env} is ignored, as a project shares no environment variables until #2588 part D;</li>
+ *     <li>{@code env} is ignored, as a project shares no environment variables: each machine keeps its own in the
+ *     workspace of the project (#2815);</li>
  *     <li>{@code socket} says how LSP4IJ talks to the debug adapter, as for a language server; without it, the command
  *     and the ready pattern say it, as for a template;</li>
  *     <li>{@code base/} is the base of the debug adapter (#2589);</li>

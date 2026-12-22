@@ -13,6 +13,7 @@
  *******************************************************************************/
 package com.redhat.devtools.lsp4ij.project;
 
+import com.intellij.execution.configuration.EnvironmentVariablesData;
 import com.intellij.notification.Notification;
 import com.intellij.notification.NotificationType;
 import com.intellij.notification.Notifications;
@@ -24,6 +25,7 @@ import com.redhat.devtools.lsp4ij.launching.UserDefinedInputSettings;
 import com.redhat.devtools.lsp4ij.launching.UserDefinedLanguageServerSettings.UserDefinedLanguageServerItemSettings;
 import com.redhat.devtools.lsp4ij.launching.UserDefinedLanguageServerStore;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateBase;
+import com.redhat.devtools.lsp4ij.project.ProjectServerLocalValues.ServerValues;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition.CommandLineAndTransport;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
@@ -31,7 +33,10 @@ import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
-import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -39,9 +44,10 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * The store of the language servers which a project shares in {@code .lsp4ij/lsp/} (#2588): their folders keep their
  * settings, which {@link ProjectLanguageServers} writes, and {@link ProjectServerConfigurations} their configurations.
- * The values which belong to this machine, the values of the inputs of a command and whether its installer ran, are kept
- * in memory for the session of the IDE, until #2588 part D keeps them in the workspace of the project: the installer of
- * a language server which a teammate shared checks it once in each session, and installs it if the check fails.
+ * The values which belong to this machine, the environment variables of a language server, the values of the inputs of
+ * its command and whether its installer ran, never reach its folder: the workspace of the project keeps them
+ * ({@link ProjectServerLocalValues}, #2815), so that the installer of a language server which a teammate shared checks
+ * it once on this machine, and installs it if the check fails.
  */
 @ApiStatus.Internal
 public final class ProjectLanguageServerStore implements UserDefinedLanguageServerStore {
@@ -51,6 +57,20 @@ public final class ProjectLanguageServerStore implements UserDefinedLanguageServ
 
     ProjectLanguageServerStore(@NotNull ProjectLanguageServers servers) {
         this.servers = servers;
+        // Before a language server registers, which takes the values which the workspace has for its id and folder
+        ProjectServerLocalValues.getInstance(servers.getProject())
+                .attach(ProjectServerLocalValues.Kind.LANGUAGE_SERVER, localValues, localValues::load);
+    }
+
+    /**
+     * Gives the workspace of the project the values of this machine of the given language servers, which are those of
+     * the project as it closes, and of those whose folders were gone, which a save of the workspace after it keeps.
+     *
+     * @param registered the language servers of the project as it closes.
+     */
+    void detachLocalValues(@NotNull Collection<ProjectUserDefinedLanguageServerDefinition> registered) {
+        ProjectServerLocalValues.getInstance(servers.getProject()).detach(ProjectServerLocalValues.Kind.LANGUAGE_SERVER,
+                localValues, localValues.valuesToSave(registered));
     }
 
     /**
@@ -220,13 +240,42 @@ public final class ProjectLanguageServerStore implements UserDefinedLanguageServ
                     definition.getFolder()));
             settings.setCommandLine(definition.getCommandLine());
             settings.setTransport(definition.getTransport());
+            var environment = environmentOf(definition);
+            settings.setUserEnvironmentVariables(environment.getEnvs());
+            settings.setIncludeSystemEnvironmentVariables(environment.isPassParentEnvs());
             return settings;
         }
     }
 
     /**
+     * Returns the environment of the given language server on this machine, which its folder never has.
+     *
+     * @param definition the language server.
+     * @return its environment variables, and whether it includes those of the system.
+     */
+    public static @NotNull EnvironmentVariablesData environmentOf(
+            @NotNull UserDefinedLanguageServerDefinition definition) {
+        var variables = definition.getUserEnvironmentVariables();
+        return EnvironmentVariablesData.create(variables != null ? variables : Map.of(),
+                definition.isIncludeSystemEnvironmentVariables());
+    }
+
+    /**
+     * Sets the environment of the given language server on this machine, which its next start takes.
+     *
+     * @param definition  the language server.
+     * @param environment its environment variables, and whether it includes those of the system.
+     */
+    static void setEnvironment(@NotNull UserDefinedLanguageServerDefinition definition,
+                               @NotNull EnvironmentVariablesData environment) {
+        definition.setUserEnvironmentVariables(Map.copyOf(environment.getEnvs()));
+        definition.setIncludeSystemEnvironmentVariables(environment.isPassParentEnvs());
+    }
+
+    /**
      * Returns the settings of the given model, as the settings of the IDE would store the language server, without
-     * environment variables, which a project doesn't share until #2588 part D.
+     * environment variables, which its folder never has: those of this machine are the ones of the language server
+     * ({@link #toItemSettings(ProjectUserDefinedLanguageServerDefinition)}).
      *
      * @param model the language server, as its folder stores it.
      * @return the settings of the language server.
@@ -253,16 +302,19 @@ public final class ProjectLanguageServerStore implements UserDefinedLanguageServ
     }
 
     /**
-     * The values of the language servers of the project which belong to this machine, in memory for the session of the
-     * IDE (#2588, Q2), which never reach the folders of the project nor the settings of the IDE. A language server which
-     * the project doesn't have gets none, as from the store of the IDE. They are kept by the registration of the
-     * language server, not by its id: one registered with the id of another which was unregistered has none of the
-     * values of that one, also those which a task of that one, as its installer, set after it was unregistered. Those of
-     * a language server which a load of {@code .lsp4ij} unregistered as its folder was gone, as by a checkout of another
-     * branch, are kept for the session, by its id and its folder, until a language server of that id and folder
-     * registers, as once the branch is checked out again, which takes them.
+     * The values of the language servers of the project which belong to this machine, which never reach the folders of
+     * the project nor the settings of the IDE: the values of the inputs and the installed flag, which it has, and the
+     * environment, which each language server has. A language server which the project doesn't have gets none, as from
+     * the store of the IDE. They are kept by the registration of the language server, not by its id: one registered with
+     * the id of another which was unregistered has none of the values of that one, also those which a task of that one,
+     * as its installer, set after it was unregistered. Those of a language server which a load of {@code .lsp4ij}
+     * unregistered as its folder was gone, as by a checkout of another branch, are kept, by its id and the name of its
+     * folder, until a language server of that id and folder registers, as once the branch is checked out again, which
+     * takes them. The workspace of the project saves both, those of the language servers by the folders which they have
+     * then, and gives them back as those of language servers whose folders were gone, which the language servers take
+     * as they register when the project opens again (#2815).
      */
-    private final class InMemoryLocalValues implements ServerLocalValues {
+    private final class InMemoryLocalValues implements ServerLocalValues, ProjectServerLocalValues.Source {
 
         // By the language server, which has the equality of its identity
         private final Map<ProjectUserDefinedLanguageServerDefinition, Map<String, String>> inputValues = new ConcurrentHashMap<>();
@@ -352,17 +404,18 @@ public final class ProjectLanguageServerStore implements UserDefinedLanguageServ
         void keep(@NotNull ProjectUserDefinedLanguageServerDefinition definition) {
             var values = inputValues.remove(definition);
             boolean installDone = installsDone.remove(definition);
-            if (values != null || installDone) {
+            var environment = environmentOf(definition);
+            if (values != null || installDone || !environment.equals(EnvironmentVariablesData.DEFAULT)) {
                 keptOfGone.put(GoneServer.of(definition), new KeptValues(values != null ? values : Map.of(),
-                        installDone ? LocalCommand.of(definition) : null));
+                        installDone ? LocalCommand.of(definition) : null, environment));
             } else {
                 keptOfGone.remove(GoneServer.of(definition));
             }
         }
 
         /**
-         * Gives the given language server, which was just registered, the values kept for its id and its folder: the
-         * values of its inputs, and its installed flag, which goes with the command and the transport which it used,
+         * Gives the given language server, which was just registered, the values kept for its id and its folder: its
+         * environment, the values of its inputs, and its installed flag, which goes with the command and the transport which it used,
          * those of its folder or those which an installer set on this machine only. It takes the flag if its folder has
          * that command and that transport now, or, for those of an installer, still has those which it had then, with
          * which it takes them back. A folder which has others, as one of another branch, doesn't get the flag, and the
@@ -376,6 +429,7 @@ public final class ProjectLanguageServerStore implements UserDefinedLanguageServ
             if (kept == null) {
                 return Map.of();
             }
+            setEnvironment(definition, kept.environment());
             if (!kept.inputValues().isEmpty()) {
                 inputValues.put(definition, kept.inputValues());
             }
@@ -383,6 +437,73 @@ public final class ProjectLanguageServerStore implements UserDefinedLanguageServ
                 installsDone.add(definition);
             }
             return kept.inputValues();
+        }
+
+        /**
+         * Takes the values which the workspace of the project kept, as those of language servers whose folders were
+         * gone, which a language server of their id and folder takes as it registers.
+         *
+         * @param saved the values which the workspace kept.
+         */
+        void load(@NotNull List<ServerValues> saved) {
+            for (var values : saved) {
+                var installed = values.installed();
+                var ofFolder = values.ofFolderWhenInstalled();
+                keptOfGone.put(new GoneServer(values.id, values.folder), new KeptValues(values.inputs(),
+                        installed != null && ofFolder != null ? new LocalCommand(installed, ofFolder) : null,
+                        values.environment()));
+            }
+        }
+
+        @Override
+        public @NotNull List<ServerValues> valuesToSave() {
+            // With the language servers and what was kept of those whose folders are gone as a registration leaves them,
+            // rather than one which a save on another thread would see between the two
+            return servers.withServerDefinitions(this::valuesToSave);
+        }
+
+        /**
+         * Returns the values of this machine of the given language servers, by the folders which they have now, and
+         * those of the language servers whose folders were gone: none of a language server which has none.
+         *
+         * @param registered the language servers of the project.
+         * @return the values to save.
+         */
+        @NotNull List<ServerValues> valuesToSave(
+                @NotNull Collection<ProjectUserDefinedLanguageServerDefinition> registered) {
+            var saved = new ArrayList<ServerValues>();
+            var registeredKeys = new HashSet<GoneServer>();
+            for (var definition : registered) {
+                registeredKeys.add(GoneServer.of(definition));
+                var values = ServerValues.of(definition.getId(), GoneServer.folderNameOf(definition))
+                        .withEnvironment(environmentOf(definition))
+                        .withInputs(getInputValues(definition));
+                if (isInstallAlreadyDone(definition)) {
+                    var command = LocalCommand.of(definition);
+                    values.withInstalled(command.installed(), command.ofFolder());
+                }
+                if (!values.isEmpty()) {
+                    saved.add(values);
+                }
+            }
+            keptOfGone.forEach((gone, kept) -> {
+                if (registeredKeys.contains(gone)) {
+                    // A language server which has this id and folder since, as once a folder which was renamed came
+                    // back under its name in place, has its own values, even none, which these mustn't replace at the
+                    // next load
+                    return;
+                }
+                var values = ServerValues.of(gone.serverId(), gone.folder())
+                        .withEnvironment(kept.environment())
+                        .withInputs(kept.inputValues());
+                if (kept.installedWith() != null) {
+                    values.withInstalled(kept.installedWith().installed(), kept.installedWith().ofFolder());
+                }
+                if (!values.isEmpty()) {
+                    saved.add(values);
+                }
+            });
+            return saved;
         }
 
         /**
@@ -423,12 +544,16 @@ public final class ProjectLanguageServerStore implements UserDefinedLanguageServ
     }
 
     /**
-     * A language server whose folder was gone, by its id and its folder.
+     * A language server whose folder was gone, by its id and the name of its folder in {@code .lsp4ij/lsp}.
      */
-    private record GoneServer(@NotNull String serverId, @NotNull Path folder) {
+    private record GoneServer(@NotNull String serverId, @NotNull String folder) {
 
         static @NotNull GoneServer of(@NotNull ProjectUserDefinedLanguageServerDefinition definition) {
-            return new GoneServer(definition.getId(), definition.getFolder());
+            return new GoneServer(definition.getId(), folderNameOf(definition));
+        }
+
+        static @NotNull String folderNameOf(@NotNull ProjectUserDefinedLanguageServerDefinition definition) {
+            return String.valueOf(definition.getFolder().getFileName());
         }
     }
 
@@ -438,9 +563,11 @@ public final class ProjectLanguageServerStore implements UserDefinedLanguageServ
      * @param inputValues   the values of its inputs.
      * @param installedWith the command and the transport which its installed flag goes with, or null if it hadn't the
      *                      flag.
+     * @param environment   its environment variables, and whether it includes those of the system.
      */
     private record KeptValues(@NotNull Map<String, String> inputValues,
-                              @Nullable LocalCommand installedWith) {
+                              @Nullable LocalCommand installedWith,
+                              @NotNull EnvironmentVariablesData environment) {
     }
 
     /**

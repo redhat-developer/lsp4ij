@@ -35,8 +35,9 @@ import java.util.stream.Stream;
  * the IDE.
  * <p>
  * Its model, the files of its folder, is what it has: a change of the debug adapter writes a new model to the folder
- * first, and then takes it ({@link #setModel}). It has no environment variables until #2588 part D lets each machine
- * keep its own, and the migration of the DAP run configurations never created it.
+ * first, and then takes it ({@link #setModel}). Its environment variables are those of this machine, which the
+ * workspace of the project keeps, and never its folder ({@link ProjectServerLocalValues}, #2815), and the migration of
+ * the DAP run configurations never created it.
  */
 @ApiStatus.Internal
 public class ProjectUserDefinedDebugAdapterServerDefinition extends UserDefinedDebugAdapterServerDefinition {

@@ -83,7 +83,8 @@ import static com.redhat.devtools.lsp4ij.project.LanguageServerFolderReader.TEMP
  *     <li>a base which the language server no longer has is deleted, but the files of others in {@code base/}; the
  *     files of a {@code base/} without {@code base/template.json}, which the reader reads as no base, stay (#2742).</li>
  * </ul>
- * Environment variables aren't written, as the project shares none until #2588 part D.
+ * Environment variables aren't written, as the project shares none: each machine keeps its own in the workspace of
+ * the project ({@link ProjectServerLocalValues}, #2815).
  */
 @ApiStatus.Internal
 public final class LanguageServerFolderWriter {

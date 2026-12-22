@@ -21,6 +21,7 @@ import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.launching.UserDefinedLanguageServerStore;
 import com.redhat.devtools.lsp4ij.project.FolderWriteFailure;
 import com.redhat.devtools.lsp4ij.project.ProjectLanguageServerModel;
+import com.redhat.devtools.lsp4ij.project.ProjectLanguageServerStore;
 import com.redhat.devtools.lsp4ij.project.ProjectLanguageServers;
 import com.redhat.devtools.lsp4ij.project.ProjectServerPathCodec;
 import com.redhat.devtools.lsp4ij.project.ProjectServersLoader;
@@ -37,9 +38,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.stream.Stream;
 
 /**
@@ -58,10 +57,9 @@ final class LanguageServerStoreActions {
 
     /**
      * Copies the given language server of the IDE to the project, with its id, its configurations of all projects,
-     * and the values of its inputs on this machine, but not its environment, which a project doesn't share, which the
-     * user is asked about first if the copy runs with another one: its environment variables, and that it doesn't
-     * include the system environment variables. The language server of the project replaces it in this project, and
-     * the other projects keep it.
+     * and the values of its inputs and its environment on this machine, which the workspace of the project keeps,
+     * rather than its folder (#2815). The language server of the project replaces it in this project, and the other
+     * projects keep it.
      *
      * @return the language server of the project, or null if it wasn't created, as the user cancelled, or its folder
      * couldn't be written, which the user is told.
@@ -69,14 +67,6 @@ final class LanguageServerStoreActions {
     static @Nullable ProjectUserDefinedLanguageServerDefinition copyToProject(
             @NotNull Project project,
             @NotNull UserDefinedLanguageServerDefinition ideServer) {
-        String environment = environmentNotKept(ideServer);
-        if (environment != null
-                && Messages.showOkCancelDialog(project, environment,
-                LanguageServerBundle.message("language.server.action.copy.to.project"),
-                LanguageServerBundle.message("language.server.action.copy.to.project.ok"),
-                Messages.getCancelButton(), Messages.getQuestionIcon()) != Messages.OK) {
-            return null;
-        }
         return createInProject(project, ideServer);
     }
 
@@ -92,10 +82,6 @@ final class LanguageServerStoreActions {
             @NotNull UserDefinedLanguageServerDefinition ideServer) {
         String name = ideServer.getDisplayName();
         String message = LanguageServerBundle.message("language.server.action.move.to.project.confirm", name);
-        String environment = environmentNotKept(ideServer);
-        if (environment != null) {
-            message += "\n\n" + environment;
-        }
         if (Messages.showOkCancelDialog(project, message,
                 LanguageServerBundle.message("language.server.action.move.to.project"),
                 LanguageServerBundle.message("language.server.action.move.to.project.ok"),
@@ -126,25 +112,6 @@ final class LanguageServerStoreActions {
             LanguageServersRegistry.getInstance().removeServerDefinition(project, ideServer);
         }
         return created;
-    }
-
-    /**
-     * Returns what the copy in the project of the given language server of the IDE doesn't keep of its environment,
-     * which a project doesn't share, for the user to confirm: its environment variables, of which the copy has none,
-     * and that it doesn't include the system environment variables, which the copy includes; or null if the copy runs
-     * with the environment of the language server of the IDE.
-     */
-    private static @Nullable String environmentNotKept(@NotNull UserDefinedLanguageServerDefinition ideServer) {
-        String name = ideServer.getDisplayName();
-        List<String> notKept = new ArrayList<>(2);
-        if (!ideServer.getUserEnvironmentVariables().isEmpty()) {
-            notKept.add(LanguageServerBundle.message("language.server.action.copy.to.project.environment", name));
-        }
-        if (!ideServer.isIncludeSystemEnvironmentVariables()) {
-            notKept.add(LanguageServerBundle.message("language.server.action.copy.to.project.system.environment",
-                    name));
-        }
-        return notKept.isEmpty() ? null : String.join(" ", notKept);
     }
 
     /**
@@ -213,8 +180,11 @@ final class LanguageServerStoreActions {
             commandLine = projectServer.getCommandLine();
             transport = projectServer.getTransport();
         }
+        // The one of this machine, which the workspace of the project keeps (#2815)
+        var environment = ProjectLanguageServerStore.environmentOf(projectServer);
         var ideServer = new UserDefinedLanguageServerDefinition(serverId, model.templateId(), name, model.url(), "",
-                StringUtil.notNullize(commandLine), model.workingDir(), Map.of(), true,
+                StringUtil.notNullize(commandLine), model.workingDir(), environment.getEnvs(),
+                environment.isPassParentEnvs(),
                 configurations != null ? configurations.getConfigurationContent() : model.configuration(),
                 configurations != null ? configurations.isExpandConfiguration() : model.expandConfiguration(),
                 configurations != null ? configurations.getConfigurationSchemaContent() : model.configurationSchema(),
@@ -342,14 +312,15 @@ final class LanguageServerStoreActions {
 
     /**
      * Creates the language server of the project which copies the given language server of the IDE, with the values
-     * of its inputs on this machine, or tells the user why it couldn't be created.
+     * of its inputs and its environment on this machine, or tells the user why it couldn't be created.
      */
     private static @Nullable ProjectUserDefinedLanguageServerDefinition createInProject(
             @NotNull Project project,
             @NotNull UserDefinedLanguageServerDefinition ideServer) {
         String serverId = ideServer.getId();
         var result = ProjectLanguageServers.getInstance(project).create(modelOf(project, ideServer),
-                UserDefinedLanguageServerStore.ide().localValues().getInputValues(serverId));
+                UserDefinedLanguageServerStore.ide().localValues().getInputValues(serverId),
+                ProjectLanguageServerStore.environmentOf(ideServer));
         if (result.failure() != null) {
             showFailure(project, LanguageServerBundle.message("language.server.action.copy.to.project.failed",
                     ideServer.getDisplayName(), result.failure().reason(StoredInRow.folderText(project,

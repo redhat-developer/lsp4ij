@@ -14,6 +14,8 @@
 package com.redhat.devtools.lsp4ij.dap.settings.ui;
 
 import com.google.gson.JsonParser;
+import com.intellij.execution.configuration.EnvironmentVariablesComponent;
+import com.intellij.execution.configuration.EnvironmentVariablesData;
 import com.intellij.ide.trustedProjects.TrustedProjects;
 import com.intellij.openapi.application.PathManager;
 import com.intellij.openapi.progress.ProcessCanceledException;
@@ -22,6 +24,7 @@ import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.io.FileUtil;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess;
+import com.intellij.util.ui.UIUtil;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager;
 import com.redhat.devtools.lsp4ij.dap.LaunchConfiguration;
@@ -35,13 +38,16 @@ import com.redhat.devtools.lsp4ij.project.ProjectDebugAdaptersTestCase;
 import com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport;
 import com.redhat.devtools.lsp4ij.project.ProjectUserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.templates.ServerTemplate;
+import javax.swing.JComponent;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.awt.Component;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -110,6 +116,42 @@ public class NewDebugAdapterServerDialogStoreInTest extends ProjectDebugAdapters
         assertEquals("the debug configurations have the names of their files as their ids, as when they are loaded",
                 model.launchConfigurations().stream().map(LaunchConfiguration::getId).toList(),
                 projectAdapter.getLaunchConfigurations().stream().map(LaunchConfiguration::getId).toList());
+    }
+
+    public void testTheEnvironmentOfADebugAdapterStoredInTheProjectStaysOnThisMachine() throws Exception {
+        var dialog = dialog();
+        dialog.getStoreChoice().getProjectButton().doClick();
+        var environment = UIUtil.findComponentOfType((JComponent) top(dialog), EnvironmentVariablesComponent.class);
+        assertNotNull(environment);
+        environment.setEnvData(EnvironmentVariablesData.create(Map.of("TOKEN", "secret"), false));
+        assertTrue("nothing is lost, which the dialog would warn of (#2815)", dialog.doValidateAll().stream()
+                .noneMatch(problem -> problem.message != null && problem.message.contains("environment")));
+
+        dialog.doOKAction();
+
+        assertEquals(DialogWrapper.OK_EXIT_CODE, dialog.getExitCode());
+        var created = (ProjectUserDefinedDebugAdapterServerDefinition) dialog.getCreatedServer();
+        assertNotNull(created);
+        projectAdapters.add(created);
+        assertEquals(Map.of("TOKEN", "secret"), created.getUserEnvironmentVariables());
+        assertFalse(created.isIncludeSystemEnvironmentVariables());
+        try (var files = Files.walk(created.getFolder())) {
+            for (Path file : files.filter(Files::isRegularFile).toList()) {
+                assertFalse(file + " has the environment of this machine", Files.readString(file).contains("TOKEN"));
+            }
+        }
+    }
+
+    /**
+     * Returns the window of the given dialog, which has its fields.
+     */
+    private static @NotNull Component top(@NotNull NewDebugAdapterServerDialog dialog) {
+        Component top = dialog.getPreferredFocusedComponent();
+        assertNotNull(top);
+        while (top.getParent() != null) {
+            top = top.getParent();
+        }
+        return top;
     }
 
     public void testOkWithThisProjectWritesTheInstallerOfTheTemplateWithItsMacros() throws Exception {

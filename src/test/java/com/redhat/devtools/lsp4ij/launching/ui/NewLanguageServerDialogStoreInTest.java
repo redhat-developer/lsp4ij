@@ -333,25 +333,26 @@ public class NewLanguageServerDialogStoreInTest extends ProjectLanguageServersTe
         }
     }
 
-    public void testTheProjectDoesntShareTheEnvironmentVariablesWhichTheDialogWarnsOf() {
+    public void testTheEnvironmentOfALanguageServerStoredInTheProjectStaysOnThisMachine() throws Exception {
         var dialog = dialog("Shared server");
-        try {
-            dialog.getStoreChoice().getProjectButton().doClick();
-            String warning = LanguageServerBundle.message("new.server.dialog.store.in.project.environment");
-            assertFalse(dialog.doValidateAll().stream().anyMatch(problem -> warning.equals(problem.message)));
+        dialog.getStoreChoice().getProjectButton().doClick();
+        var environment = UIUtil.findComponentOfType((JComponent) top(dialog), EnvironmentVariablesComponent.class);
+        assertNotNull(environment);
+        environment.setEnvData(EnvironmentVariablesData.create(Map.of("TOKEN", "secret"), false));
+        assertTrue("nothing is lost, which the dialog would warn of", dialog.doValidateAll().stream()
+                .noneMatch(problem -> problem.message != null && problem.message.contains("environment")));
 
-            var environment = UIUtil.findComponentOfType((JComponent) top(dialog), EnvironmentVariablesComponent.class);
-            assertNotNull(environment);
-            environment.setEnvData(EnvironmentVariablesData.create(Map.of("TOKEN", "secret"), true));
+        dialog.doOKAction();
 
-            var problem = dialog.doValidateAll().stream()
-                    .filter(candidate -> warning.equals(candidate.message))
-                    .findFirst()
-                    .orElseThrow(() -> new AssertionError("the dialog must warn of the environment variables"));
-            assertTrue(problem.warning);
-            assertTrue(problem.okEnabled);
-        } finally {
-            dialog.close(DialogWrapper.CANCEL_EXIT_CODE);
+        var created = (ProjectUserDefinedLanguageServerDefinition) dialog.getCreatedDefinition();
+        assertNotNull(created);
+        projectServers.add(created);
+        assertEquals(Map.of("TOKEN", "secret"), created.getUserEnvironmentVariables());
+        assertFalse(created.isIncludeSystemEnvironmentVariables());
+        try (var files = Files.walk(created.getFolder())) {
+            for (Path file : files.filter(Files::isRegularFile).toList()) {
+                assertFalse(file + " has the environment of this machine", Files.readString(file).contains("TOKEN"));
+            }
         }
     }
 

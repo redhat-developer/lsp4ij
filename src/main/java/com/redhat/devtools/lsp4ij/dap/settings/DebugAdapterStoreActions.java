@@ -25,6 +25,7 @@ import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.project.FolderWriteFailure;
 import com.redhat.devtools.lsp4ij.project.ProjectDebugAdapterModel;
+import com.redhat.devtools.lsp4ij.project.ProjectDebugAdapterStore;
 import com.redhat.devtools.lsp4ij.project.ProjectDebugAdapters;
 import com.redhat.devtools.lsp4ij.project.ProjectServerPathCodec;
 import com.redhat.devtools.lsp4ij.project.ProjectServersLoader;
@@ -38,6 +39,7 @@ import org.jetbrains.annotations.Nullable;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -58,10 +60,9 @@ final class DebugAdapterStoreActions {
     }
 
     /**
-     * Copies the given debug adapter of the IDE to the project, with its id and its debug configurations, but not its
-     * environment, which a project doesn't share, which the user is asked about first if the copy runs with another
-     * one: its environment variables, and that it doesn't include the system environment variables. The debug adapter
-     * of the project replaces it in this project, and the other projects keep it.
+     * Copies the given debug adapter of the IDE to the project, with its id and its debug configurations, and its
+     * environment on this machine, which the workspace of the project keeps, rather than its folder (#2815). The debug
+     * adapter of the project replaces it in this project, and the other projects keep it.
      *
      * @return the debug adapter of the project, or null if it wasn't created, as the user cancelled, or its folder
      * couldn't be written, which the user is told.
@@ -69,14 +70,6 @@ final class DebugAdapterStoreActions {
     static @Nullable ProjectUserDefinedDebugAdapterServerDefinition copyToProject(
             @NotNull Project project,
             @NotNull UserDefinedDebugAdapterServerDefinition ideAdapter) {
-        String environment = environmentNotKept(ideAdapter);
-        if (environment != null
-                && Messages.showOkCancelDialog(project, environment,
-                LanguageServerBundle.message("language.server.action.copy.to.project"),
-                LanguageServerBundle.message("language.server.action.copy.to.project.ok"),
-                Messages.getCancelButton(), Messages.getQuestionIcon()) != Messages.OK) {
-            return null;
-        }
         return createInProject(project, ideAdapter);
     }
 
@@ -92,10 +85,6 @@ final class DebugAdapterStoreActions {
             @NotNull UserDefinedDebugAdapterServerDefinition ideAdapter) {
         String name = ideAdapter.getDisplayName();
         String message = DAPBundle.message("debug.adapter.action.move.to.project.confirm", name);
-        String environment = environmentNotKept(ideAdapter);
-        if (environment != null) {
-            message += "\n\n" + environment;
-        }
         if (Messages.showOkCancelDialog(project, message,
                 LanguageServerBundle.message("language.server.action.move.to.project"),
                 LanguageServerBundle.message("language.server.action.move.to.project.ok"),
@@ -126,25 +115,6 @@ final class DebugAdapterStoreActions {
             DebugAdapterManager.getInstance().removeDebugAdapterServer(ideAdapter);
         }
         return created;
-    }
-
-    /**
-     * Returns what the copy in the project of the given debug adapter of the IDE doesn't keep of its environment, which
-     * a project doesn't share, for the user to confirm: its environment variables, of which the copy has none, and
-     * that it doesn't include the system environment variables, which the copy includes; or null if the copy runs with
-     * the environment of the debug adapter of the IDE.
-     */
-    private static @Nullable String environmentNotKept(@NotNull UserDefinedDebugAdapterServerDefinition ideAdapter) {
-        String name = ideAdapter.getDisplayName();
-        List<String> notKept = new ArrayList<>(2);
-        if (!ideAdapter.getUserEnvironmentVariables().isEmpty()) {
-            notKept.add(LanguageServerBundle.message("language.server.action.copy.to.project.environment", name));
-        }
-        if (!ideAdapter.isIncludeSystemEnvironmentVariables()) {
-            notKept.add(LanguageServerBundle.message("language.server.action.copy.to.project.system.environment",
-                    name));
-        }
-        return notKept.isEmpty() ? null : String.join(" ", notKept);
     }
 
     /**
@@ -316,7 +286,8 @@ final class DebugAdapterStoreActions {
             @NotNull Project project,
             @NotNull UserDefinedDebugAdapterServerDefinition ideAdapter) {
         var result = ProjectDebugAdapters.getInstance(project).create(
-                ProjectDebugAdapterModel.of(ideAdapter).withPathMacros(ProjectServerPathCodec.of(project)));
+                ProjectDebugAdapterModel.of(ideAdapter).withPathMacros(ProjectServerPathCodec.of(project)),
+                ProjectDebugAdapterStore.environmentOf(ideAdapter));
         if (result.failure() != null) {
             showFailure(project, LanguageServerBundle.message("language.server.action.copy.to.project.failed",
                     ideAdapter.getDisplayName(), result.failure().reason(StoredInRow.folderText(project,
@@ -369,6 +340,10 @@ final class DebugAdapterStoreActions {
         ideAdapter.setTemplateId(model.templateId());
         ideAdapter.setTemplateBase(model.templateBase());
         ideAdapter.setIgnoredTemplateVersion(model.ignoredTemplateVersion());
+        // The one of this machine, which the workspace of the project keeps (#2815)
+        var environment = ProjectDebugAdapterStore.environmentOf(projectAdapter);
+        ideAdapter.setUserEnvironmentVariables(new LinkedHashMap<>(environment.getEnvs()));
+        ideAdapter.setIncludeSystemEnvironmentVariables(environment.isPassParentEnvs());
         return ideAdapter;
     }
 

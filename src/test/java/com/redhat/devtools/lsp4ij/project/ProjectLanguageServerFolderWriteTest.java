@@ -140,11 +140,14 @@ public class ProjectLanguageServerFolderWriteTest extends ProjectLanguageServers
         assertNotNull(event);
         assertTrue(event.nameChanged);
         assertTrue(event.commandChanged);
-        assertFalse("a project shares no environment variables", event.userEnvironmentVariablesChanged);
-        assertFalse(event.includeSystemEnvironmentVariablesChanged);
+        assertTrue("the environment of this machine, which the workspace keeps, restarts the language server (#2815)",
+                event.userEnvironmentVariablesChanged);
+        assertTrue(event.includeSystemEnvironmentVariablesChanged);
         assertFalse(event.mappingsChanged);
         assertEquals("Renamed", projectServer.getDisplayName());
         assertEquals("project-server --renamed", projectServer.getCommandLine());
+        assertEquals(Map.of("NOT_SHARED", "1"), projectServer.getUserEnvironmentVariables());
+        assertFalse(projectServer.isIncludeSystemEnvironmentVariables());
         assertEquals(List.of(event), projectEvents);
         assertEquals("the listeners of the registry never hear of a project server", List.of(), applicationEvents);
 
@@ -154,9 +157,9 @@ public class ProjectLanguageServerFolderWriteTest extends ProjectLanguageServers
         assertEquals(serverId, written.id());
         assertEquals("Renamed", written.name());
         assertEquals("project-server --renamed", written.command());
-        assertFalse("the values of the inputs stay on this machine",
+        assertFalse("the values of the inputs and the environment stay on this machine",
                 LanguageServerFolderContent.read(folder).files().values().stream()
-                        .anyMatch(text -> text.contains("/machine/path")));
+                        .anyMatch(text -> text.contains("/machine/path") || text.contains("NOT_SHARED")));
     }
 
     public void testAChangeOfTheConfigurationsOfTheProjectServersSendsDidChangeConfiguration() {

@@ -18,6 +18,7 @@ import com.intellij.ide.trustedProjects.TrustedProjects;
 import com.intellij.notification.Notification;
 import com.intellij.notification.NotificationType;
 import com.intellij.notification.Notifications;
+import com.intellij.execution.configuration.EnvironmentVariablesData;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.components.Service;
@@ -73,6 +74,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -390,6 +392,23 @@ public final class ProjectDebugAdapters implements Disposable {
     }
 
     /**
+     * Returns what the given function makes of the debug adapters of the project, under the lock of their registration,
+     * which also moves the environment of this machine which the store keeps of a debug adapter whose folder is gone
+     * (#2815): the function sees both as one registration leaves them, as a save of the workspace, which can run on
+     * another thread, needs.
+     *
+     * @param function the function, which must not register or unregister a debug adapter.
+     * @param <T>      what it returns.
+     * @return what it returns.
+     */
+    <T> T withDebugAdapterServers(
+            @NotNull Function<Collection<ProjectUserDefinedDebugAdapterServerDefinition>, T> function) {
+        synchronized (lock) {
+            return function.apply(snapshot.getDebugAdapterServers());
+        }
+    }
+
+    /**
      * Registers the debug adapter of the given model, which the given folder stores, as
      * {@link #register(ProjectUserDefinedDebugAdapterServerDefinition)} does.
      *
@@ -469,6 +488,19 @@ public final class ProjectDebugAdapters implements Disposable {
      */
     public boolean register(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition,
                             @NotNull FolderRevision revision) {
+        return register(definition, revision, null);
+    }
+
+    /**
+     * Registers the given debug adapter of this project, as {@link #register(ProjectUserDefinedDebugAdapterServerDefinition,
+     * FolderRevision)} does, with the given environment on this machine, which it has before the listeners are told of
+     * it.
+     *
+     * @param environment its environment, or null to take the one which was kept for its id and its folder.
+     */
+    private boolean register(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition,
+                             @NotNull FolderRevision revision,
+                             @Nullable EnvironmentVariablesData environment) {
         ThreadingAssertions.assertEventDispatchThread();
         if (definition.getProject() != project) {
             throw new IllegalArgumentException("The debug adapter '" + definition.getId() + "' is one of the project '"
@@ -492,6 +524,12 @@ public final class ProjectDebugAdapters implements Disposable {
             }
             definition.setRevision(revision);
             snapshot = snapshot.with(definition);
+            // The one of the debug adapter of its id and folder which went with its folder, as by a checkout of another
+            // branch, which comes back with it, unless it was created with one, as a copy of a debug adapter of the IDE
+            store.giveBackEnvironment(definition);
+            if (environment != null) {
+                ProjectDebugAdapterStore.setEnvironment(definition, environment);
+            }
         }
         // Each one, also once a listener cancelled what it does
         ProjectServersLoader.runEach(
@@ -524,6 +562,23 @@ public final class ProjectDebugAdapters implements Disposable {
      * @param definition the debug adapter.
      */
     public void unregister(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition) {
+        unregister(definition, false);
+    }
+
+    /**
+     * Unregisters the given debug adapter of this project, whose folder is gone, as by a checkout of another branch, a
+     * stash or a rebase, as {@link #unregister(ProjectUserDefinedDebugAdapterServerDefinition)} does, but its
+     * environment on this machine is kept, by its id and its folder, and the workspace of the project saves it: a debug
+     * adapter of that id and folder which registers later, as once the branch is checked out again, takes it. On the
+     * event dispatch thread, as {@link #register}.
+     *
+     * @param definition the debug adapter.
+     */
+    void unregisterGone(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition) {
+        unregister(definition, true);
+    }
+
+    private void unregister(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition, boolean gone) {
         ThreadingAssertions.assertEventDispatchThread();
         String serverId = definition.getId();
         synchronized (lock) {
@@ -535,6 +590,11 @@ public final class ProjectDebugAdapters implements Disposable {
                 return;
             }
             snapshot = snapshot.without(definition);
+            if (gone) {
+                store.keepEnvironment(definition);
+            } else {
+                store.forgetEnvironment(definition);
+            }
         }
         unfinishedSteps.remove(definition);
         var unshadowed = DebugAdapterManager.getInstance().getDebugAdapterServerById(serverId);
@@ -749,6 +809,19 @@ public final class ProjectDebugAdapters implements Disposable {
      * @return the debug adapter, or why it couldn't be created.
      */
     public @NotNull CreateResult create(@NotNull ProjectDebugAdapterModel model) {
+        return create(model, EnvironmentVariablesData.DEFAULT);
+    }
+
+    /**
+     * Creates a debug adapter of this project, as {@link #create(ProjectDebugAdapterModel)} does, with the given
+     * environment on this machine, which its folder doesn't share: the workspace of the project keeps it (#2815).
+     *
+     * @param model       the debug adapter.
+     * @param environment its environment variables on this machine, and whether it includes those of the system.
+     * @return the debug adapter, or why it couldn't be created.
+     */
+    public @NotNull CreateResult create(@NotNull ProjectDebugAdapterModel model,
+                                        @NotNull EnvironmentVariablesData environment) {
         ThreadingAssertions.assertEventDispatchThread();
         Path projectFolder = ProjectServersLoader.getFolder(project);
         if (projectFolder == null) {
@@ -791,7 +864,7 @@ public final class ProjectDebugAdapters implements Disposable {
         copiedConfigurationIds.remove(model.id());
         boolean registered;
         try {
-            registered = register(definition, written);
+            registered = register(definition, written, environment);
         } catch (RuntimeException e) {
             if (getDebugAdapterServer(model.id()) != definition) {
                 deleteCreated(definition);
@@ -942,8 +1015,9 @@ public final class ProjectDebugAdapters implements Disposable {
     /**
      * Updates the given debug adapter with the settings of the given request, as the settings of a debug adapter of the
      * IDE update it ({@link DebugAdapterManager#updateServerDefinition}): its folder is written first, and nothing
-     * changes if it can't be. A project shares no environment variables, so those of the request are left out, and a
-     * request without debug configurations keeps those of the debug adapter. The folder is written against the revision
+     * changes if it can't be. A project shares no environment variables: those of the request are the ones of this
+     * machine, which the debug adapter takes once its folder is written, and the workspace of the project keeps
+     * (#2815). A request without debug configurations keeps those of the debug adapter. The folder is written against the revision
      * which the model of the debug adapter was made from
      * ({@link ProjectUserDefinedDebugAdapterServerDefinition#getRevision}): nothing is written if the folder no longer
      * has it. Once the project is closed, nothing changes. On the event dispatch thread, as {@link #write}, and without
@@ -1027,8 +1101,14 @@ public final class ProjectDebugAdapters implements Disposable {
                 .attachStartServer(request.attachStartServer())
                 .installerConfiguration(request.installerConfiguration())
                 .build();
+        // The environment of this machine, which the workspace of the project keeps, and never the folder (#2815),
+        // which the next debug session takes: a request without environment variables keeps those which it has
+        var environment = request.userEnvironmentVariables() != null
+                ? EnvironmentVariablesData.create(request.userEnvironmentVariables(),
+                request.includeSystemEnvironmentVariables())
+                : null;
         var written = write(definition, newModel, keepsCommandLine ? CommandLine.KEPT : CommandLine.OF_MODEL,
-                baseline);
+                baseline, environment);
         // The change which the debug adapter took, rather than the one which the request asked: a command which an
         // installer set during the write, which the debug adapter keeps, isn't one of the update
         if (written.event() != null && notify) {
@@ -1072,7 +1152,7 @@ public final class ProjectDebugAdapters implements Disposable {
      */
     public @NotNull WriteResult writeId(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition) {
         return notifyIfFailed(definition, write(definition, definition.getModel(), CommandLine.KEPT, null, null,
-                WrittenFiles.ID), false).write();
+                WrittenFiles.ID, null), false).write();
     }
 
     /**
@@ -1126,7 +1206,7 @@ public final class ProjectDebugAdapters implements Disposable {
         ThreadingAssertions.assertEventDispatchThread();
         var result = getDebugAdapterServer(definition.getId()) == definition
                 ? write(definition, definition.getModel().toBuilder().ignoredTemplateVersion(version).build(),
-                CommandLine.KEPT, null, null, WrittenFiles.IGNORED_TEMPLATE_VERSION)
+                CommandLine.KEPT, null, null, WrittenFiles.IGNORED_TEMPLATE_VERSION, null)
                 : new UpdateResult(WriteResult.UNREGISTERED, null);
         tellOrThrowIfNotSaved(definition, result);
     }
@@ -1162,12 +1242,25 @@ public final class ProjectDebugAdapters implements Disposable {
                                        @NotNull ProjectDebugAdapterModel model,
                                        @NotNull CommandLine commandLine,
                                        @Nullable FolderRevision baseline) {
+        return write(definition, model, commandLine, baseline, null);
+    }
+
+    /**
+     * Writes the given model of the given debug adapter, and gives it the given environment of this machine, if any,
+     * once the folder is written, which the change which the write tells has: an environment which isn't written, as
+     * the folder couldn't be, isn't taken either.
+     */
+    private @NotNull UpdateResult write(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition,
+                                       @NotNull ProjectDebugAdapterModel model,
+                                       @NotNull CommandLine commandLine,
+                                       @Nullable FolderRevision baseline,
+                                       @Nullable EnvironmentVariablesData environment) {
         // The command and the transport which the debug adapter uses as the write begins: it takes those of the model
         // only if it uses them still once the folder is written, as an installer which sets others in between, as while
         // a dialog asks to check out a file, writes them next
         return write(definition, model, commandLine,
                 commandLine == CommandLine.KEPT ? null : definition.getCommandLineAndTransport(), baseline,
-                WrittenFiles.OF_MODEL);
+                WrittenFiles.OF_MODEL, environment);
     }
 
     /**
@@ -1193,7 +1286,8 @@ public final class ProjectDebugAdapters implements Disposable {
                                        @NotNull CommandLine commandLine,
                                        @Nullable CommandLineAndTransport replaced,
                                        @Nullable FolderRevision baseline,
-                                       @NotNull WrittenFiles files) {
+                                       @NotNull WrittenFiles files,
+                                       @Nullable EnvironmentVariablesData environment) {
         ThreadingAssertions.assertEventDispatchThread();
         if (isDisposed()) {
             LOGGER.debug("The project '{}' is closed: the folder of '{}' isn't written", project.getName(),
@@ -1267,6 +1361,9 @@ public final class ProjectDebugAdapters implements Disposable {
                 var before = ProjectDebugAdapterStore.toItemSettings(definition);
                 definition.setModel(withConfigurationIds(model, result.configurationFileNames()), replaced, written,
                         commandLine == CommandLine.OF_THIS_OS ? against : null);
+                if (environment != null) {
+                    ProjectDebugAdapterStore.setEnvironment(definition, environment);
+                }
                 event = changeOf(definition, before, ProjectDebugAdapterStore.toItemSettings(definition));
             }
         }
@@ -1432,6 +1529,9 @@ public final class ProjectDebugAdapters implements Disposable {
                 // model, which the next reload, of the same revision, wouldn't tell them either
                 var after = ProjectDebugAdapterStore.toItemSettings(taken);
                 after.setServerName(ProjectUserDefinedDebugAdapterServerDefinition.nameOf(taken, folder));
+                // The environment of this machine, which the folder never has, doesn't change with it (#2815)
+                after.setUserEnvironmentVariables(before.getUserEnvironmentVariables());
+                after.setIncludeSystemEnvironmentVariables(before.isIncludeSystemEnvironmentVariables());
                 if (commandOfFolderChanged) {
                     after.setCommandLine(ProjectUserDefinedDebugAdapterServerDefinition.commandOf(taken));
                 } else {
@@ -1808,7 +1908,7 @@ public final class ProjectDebugAdapters implements Disposable {
             ProjectDebugAdapterStore.notifyTransportKept(definition);
             return;
         }
-        var result = write(definition, model, CommandLine.OF_THIS_OS, installed, null, WrittenFiles.OF_MODEL);
+        var result = write(definition, model, CommandLine.OF_THIS_OS, installed, null, WrittenFiles.OF_MODEL, null);
         if (mayRetry && isRefreshing(result)) {
             writeOnceRefreshed(definition, () -> writeInstalledNow(definition, change, installed, false));
             return;
@@ -2096,10 +2196,14 @@ public final class ProjectDebugAdapters implements Disposable {
 
     @Override
     public void dispose() {
+        Snapshot closed;
         synchronized (lock) {
             disposed = true;
+            closed = snapshot;
             snapshot = Snapshot.EMPTY;
         }
+        // The environments of the debug adapters which the project had, which a save of its workspace after it keeps
+        store.detachLocalValues(closed.getDebugAdapterServers());
         listeners.clear();
     }
 

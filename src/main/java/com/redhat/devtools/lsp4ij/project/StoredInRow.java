@@ -14,6 +14,7 @@
 package com.redhat.devtools.lsp4ij.project;
 
 import com.intellij.openapi.fileEditor.OpenFileDescriptor;
+import com.intellij.ide.nls.NlsMessages;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.vfs.LocalFileSystem;
@@ -37,6 +38,7 @@ import java.awt.FlowLayout;
 import java.awt.event.ActionListener;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.function.Supplier;
 
 /**
@@ -105,6 +107,31 @@ public final class StoredInRow {
     @TestOnly
     public @NotNull ActionLink getFolderLink() {
         return folderLink;
+    }
+
+    /**
+     * Returns the hint which tells which values of a server which a project shares belong to this machine only, which
+     * the workspace of the project keeps and an Apply doesn't write to its folder (#2815), or an empty text if it has
+     * none.
+     *
+     * @param command     true if it has a command which an installer set on this machine, which its folder doesn't have.
+     * @param inputs      true if the inputs of its command have values.
+     * @param environment true if it has environment variables, or doesn't include those of the system.
+     * @return the hint, or an empty text.
+     */
+    public static @NotNull String localValuesText(boolean command, boolean inputs, boolean environment) {
+        var values = new ArrayList<String>(3);
+        if (command) {
+            values.add(LanguageServerBundle.message("language.server.project.local.values.command"));
+        }
+        if (inputs) {
+            values.add(LanguageServerBundle.message("language.server.project.local.values.inputs"));
+        }
+        if (environment) {
+            values.add(LanguageServerBundle.message("language.server.project.local.values.environment"));
+        }
+        return values.isEmpty() ? "" : LanguageServerBundle.message("language.server.project.local.values",
+                values.stream().collect(NlsMessages.joiningAnd()));
     }
 
     /**

@@ -14,6 +14,7 @@
 package com.redhat.devtools.lsp4ij.project;
 
 import com.intellij.execution.configuration.EnvironmentVariablesComponent;
+import com.intellij.execution.configuration.EnvironmentVariablesData;
 import com.intellij.notification.Notification;
 import com.intellij.notification.Notifications;
 import com.intellij.openapi.Disposable;
@@ -22,7 +23,6 @@ import com.intellij.openapi.actionSystem.PlatformDataKeys;
 import com.intellij.openapi.actionSystem.impl.SimpleDataContext;
 import com.intellij.openapi.application.impl.NonBlockingReadActionImpl;
 import com.intellij.openapi.fileEditor.FileEditorManager;
-import com.intellij.openapi.options.ConfigurationException;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.vfs.VirtualFile;
@@ -40,6 +40,7 @@ import com.redhat.devtools.lsp4ij.console.explorer.actions.DisableServerAction;
 import com.redhat.devtools.lsp4ij.lifecycle.LanguageServerLifecycleListener;
 import com.redhat.devtools.lsp4ij.lifecycle.LanguageServerLifecycleManager;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
+import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinitionListener.LanguageServerChangedEvent;
 import com.redhat.devtools.lsp4ij.settings.DisabledLanguageServers;
 import com.redhat.devtools.lsp4ij.settings.LanguageServerEnablement;
 import com.redhat.devtools.lsp4ij.settings.LanguageServerEnablement.Scope;
@@ -51,6 +52,8 @@ import org.jetbrains.annotations.Nullable;
 
 import javax.swing.tree.DefaultTreeModel;
 import javax.swing.tree.TreePath;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -84,17 +87,38 @@ public class ProjectLanguageServerViewTest extends ProjectLanguageServersTestCas
         }
     }
 
-    public void testAProjectServerHasNoEnvironmentVariables() throws ConfigurationException {
+    public void testTheEnvironmentOfAProjectServerStaysOnThisMachineAndRestartsIt() throws Exception {
         var projectServer = registerProjectServer(UUID.randomUUID().toString());
+        List<LanguageServerChangedEvent> changes = new CopyOnWriteArrayList<>();
+        ProjectLanguageServers.getInstance(getProject()).addLanguageServerDefinitionListener(new RecordingListener() {
+            @Override
+            public void handleChanged(@NotNull LanguageServerChangedEvent event) {
+                changes.add(event);
+            }
+        });
         var view = newView(projectServer, getProject());
+        var environmentVariables = UIUtil.findComponentOfType(view.getComponent(), EnvironmentVariablesComponent.class);
+        assertNotNull("the page of a language server of the project has its environment variables (#2815)",
+                environmentVariables);
+        assertTrue(environmentVariables.isVisible());
+        assertFalse(view.isModified());
 
-        assertNull("a project shares no environment variables",
-                UIUtil.findComponentOfType(view.getComponent(), EnvironmentVariablesComponent.class));
-        assertFalse(view.isModified());
-        view.setCommandLine("project-server --edited");
+        environmentVariables.setEnvData(EnvironmentVariablesData.create(Map.of("TOKEN", "secret"), false));
+        assertTrue(view.isModified());
         view.apply();
-        assertEquals("project-server --edited", projectServer.getCommandLine());
+
         assertFalse(view.isModified());
+        assertEquals(Map.of("TOKEN", "secret"), projectServer.getUserEnvironmentVariables());
+        assertFalse(projectServer.isIncludeSystemEnvironmentVariables());
+        assertEquals(1, changes.size());
+        assertTrue("a new environment restarts the language server", changes.get(0).userEnvironmentVariablesChanged);
+        assertTrue(changes.get(0).includeSystemEnvironmentVariablesChanged);
+        assertFalse(changes.get(0).commandChanged);
+        try (var files = Files.walk(projectServer.getFolder())) {
+            for (Path file : files.filter(Files::isRegularFile).toList()) {
+                assertFalse(file + " has the environment of this machine", Files.readString(file).contains("TOKEN"));
+            }
+        }
     }
 
     public void testAFolderWithoutANameIsntEditedAfterReset() {

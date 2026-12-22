@@ -219,6 +219,36 @@ public class ProjectLanguageServersReloadTest extends ProjectLanguageServersTest
         assertTrue(wrappers.get(0).isConnectedTo(wrappers.get(0).toUri(file)));
     }
 
+    public void testAPulledSettingsJsonOfALanguageServerWithAnEnvironmentOfThisMachineDoesntRestartIt()
+            throws Exception {
+        var server = newMockServer();
+        var projectServer = registerWrittenServer(server);
+        // The environment of this machine, which the workspace of the project keeps and the folder never has (#2815)
+        projectServer.setUserEnvironmentVariables(Map.of("TOKEN", "secret"));
+        projectServer.setIncludeSystemEnvironmentVariables(false);
+        VirtualFile file = myFixture.configureByText("a.pls", "").getVirtualFile();
+        waitUntilConnected(getProject(), file, projectServer, "the project server must open its file");
+        var wrappers = getServers(getProject(), projectServer);
+        var events = recordChanges();
+        var statuses = recordStatuses(getProject(), getTestRootDisposable());
+
+        Files.writeString(projectServer.getFolder().resolve(SETTINGS_FILE_NAME), "{\"pulled\": 1}");
+        refreshItsFolder(getProject());
+        loadTheChanges(getProject());
+
+        var expected = JsonParser.parseString("{\"pulled\": 1}");
+        PlatformTestUtil.waitWithEventsDispatching("the configuration of the folder must be sent",
+                () -> server.getWorkspaceService().getConfigurationChanges().stream()
+                        .anyMatch(change -> expected.equals(change.getSettings())), IN_MEMORY_TIMEOUT_SECONDS);
+        assertEquals("the folder, which has no environment, doesn't change the one of this machine", List.of(), events);
+        assertEquals(Map.of("TOKEN", "secret"), projectServer.getUserEnvironmentVariables());
+        assertFalse(projectServer.isIncludeSystemEnvironmentVariables());
+        dispatchTheEventsQueuedSoFar();
+        assertEquals("the language server must not start again", 1, initializations(server));
+        assertEquals("the language server must not stop", List.of(), statuses);
+        assertEquals("the same language server must serve the file", wrappers, getServers(getProject(), projectServer));
+    }
+
     public void testPulledInitializationOptionsRestartTheLanguageServerWithThem() throws Exception {
         var server = newMockServer();
         var projectServer = registerWrittenServer(server);
@@ -2123,6 +2153,9 @@ public class ProjectLanguageServersReloadTest extends ProjectLanguageServersTest
         var localValues = UserDefinedLanguageServerStore.of(projectServer).localValues();
         localValues.setInputValues(serverId, Map.of("home", "/machine/home"));
         localValues.setInstallAlreadyDone(serverId, true);
+        // And its environment, which the workspace of the project keeps too (#2815)
+        projectServer.setUserEnvironmentVariables(Map.of("TOKEN", "secret"));
+        projectServer.setIncludeSystemEnvironmentVariables(false);
         Path folder = projectServer.getFolder();
         Path parked = Path.of(Objects.requireNonNull(getProject().getBasePath())).resolve("parked-server");
 
@@ -2148,6 +2181,8 @@ public class ProjectLanguageServersReloadTest extends ProjectLanguageServersTest
         assertEquals("the values of this machine must come back with it", Map.of("home", "/machine/home"),
                 localValues.getInputValues(serverId));
         assertTrue(localValues.isInstallAlreadyDone(serverId));
+        assertEquals(Map.of("TOKEN", "secret"), back.getUserEnvironmentVariables());
+        assertFalse(back.isIncludeSystemEnvironmentVariables());
 
         // Removed in the settings, which forgets them, and loaded again, as by another change of its folder
         servers.unregister(back);
@@ -2161,6 +2196,81 @@ public class ProjectLanguageServersReloadTest extends ProjectLanguageServersTest
         assertEquals("a language server removed in the settings must forget them", Map.of(),
                 localValues.getInputValues(serverId));
         assertFalse(localValues.isInstallAlreadyDone(serverId));
+        assertEquals(Map.of(), again.getUserEnvironmentVariables());
+        assertTrue(again.isIncludeSystemEnvironmentVariables());
+    }
+
+    public void testAFolderRenamedBackInPlaceSavesTheEnvironmentOfItsLanguageServerRatherThanTheOneKeptForItsName()
+            throws Exception {
+        var servers = ProjectLanguageServers.getInstance(getProject());
+        String serverId = UUID.randomUUID().toString();
+        var projectServer = registerProjectServer(newProjectServer(getProject(), model(serverId, PATTERN),
+                folder(getProject(), "a-server"), newMockServer()));
+        assertEquals(WriteResult.WRITTEN, servers.write(projectServer, projectServer.getModel()));
+        waitForTheDisk(projectServer);
+        projectServer.setUserEnvironmentVariables(Map.of("TOKEN", "old"));
+        Path folder = projectServer.getFolder();
+        Path parked = Path.of(Objects.requireNonNull(getProject().getBasePath())).resolve("parked-server");
+        Path renamed = folder(getProject(), "c-server");
+
+        // Gone, which keeps its environment for a-server, and back under another name, which has none
+        Files.move(folder, parked);
+        refreshItsFolder(getProject());
+        loadTheChanges(getProject());
+        projectServers.remove(projectServer);
+        Files.move(parked, renamed);
+        refreshItsFolder(getProject());
+        loadTheChanges(getProject());
+        var underItsNewName = servers.getServerDefinition(serverId);
+        assertNotNull(underItsNewName);
+        projectServers.add(underItsNewName);
+        assertEquals(Map.of(), underItsNewName.getUserEnvironmentVariables());
+        underItsNewName.setUserEnvironmentVariables(Map.of("TOKEN", "new"));
+
+        // Renamed back in one load, which the language server follows in place, without taking what was kept
+        Files.move(renamed, folder);
+        refreshItsFolder(getProject());
+        loadTheChanges(getProject());
+        assertSame(underItsNewName, servers.getServerDefinition(serverId));
+        assertEquals(folder, underItsNewName.getFolder());
+
+        var saved = ProjectServerLocalValues.getInstance(getProject()).getState().languageServers.stream()
+                .filter(values -> serverId.equals(values.id))
+                .toList();
+        assertEquals("one entry for the id and the folder, which the next load gives the language server", 1,
+                saved.size());
+        assertEquals(Map.of("TOKEN", "new"), saved.get(0).environment().getEnvs());
+    }
+
+    public void testALanguageServerWhoseOnlyValueOfThisMachineIsItsEnvironmentGetsItBackWithItsFolder()
+            throws Exception {
+        var servers = ProjectLanguageServers.getInstance(getProject());
+        String serverId = UUID.randomUUID().toString();
+        var projectServer = registerProjectServer(newProjectServer(getProject(), model(serverId, PATTERN),
+                folder(getProject(), "project-server"), newMockServer()));
+        assertEquals(WriteResult.WRITTEN, servers.write(projectServer, projectServer.getModel()));
+        waitForTheDisk(projectServer);
+        // No variables, but without those of the system: an environment which isn't the default one either (#2815)
+        projectServer.setIncludeSystemEnvironmentVariables(false);
+        Path folder = projectServer.getFolder();
+        Path parked = Path.of(Objects.requireNonNull(getProject().getBasePath())).resolve("parked-server");
+
+        // A checkout of a branch without the folder, and back
+        Files.move(folder, parked);
+        refreshItsFolder(getProject());
+        loadTheChanges(getProject());
+        assertNull(servers.getServerDefinition(serverId));
+        projectServers.remove(projectServer);
+        Files.move(parked, folder);
+        refreshItsFolder(getProject());
+        loadTheChanges(getProject());
+
+        var back = servers.getServerDefinition(serverId);
+        assertNotNull("the folder which came back must load", back);
+        projectServers.add(back);
+        assertEquals(Map.of(), back.getUserEnvironmentVariables());
+        assertFalse("the environment must come back, though the language server has no other value of this machine",
+                back.isIncludeSystemEnvironmentVariables());
     }
 
     public void testALanguageServerWhoseFolderComesBackGetsTheCommandOfItsInstallerOnThisMachineWithItsInstalledFlag()

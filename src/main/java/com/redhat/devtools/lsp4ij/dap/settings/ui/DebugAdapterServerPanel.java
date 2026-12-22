@@ -516,18 +516,6 @@ public class DebugAdapterServerPanel implements Disposable {
         debugServerWaitStrategyPanel.addChangeListener(listener);
     }
 
-    /**
-     * Hides the environment variables, for a debug adapter which a project shares (#2588), which stores none: the page
-     * then gives those of {@link EnvironmentVariablesData#DEFAULT}.
-     */
-    @ApiStatus.Internal
-    public void hideEnvironmentVariables() {
-        if (environmentVariables != null) {
-            environmentVariables.setVisible(false);
-            environmentVariables = null;
-        }
-    }
-
     public void setEnvData(@Nullable EnvironmentVariablesData envData) {
         if (environmentVariables != null) {
             environmentVariables.setEnvData(envData != null ? envData : EnvironmentVariablesData.DEFAULT);
