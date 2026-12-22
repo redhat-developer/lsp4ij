@@ -432,12 +432,17 @@ field, which follows the caret.
 `Edit DAP parameters` gives the run configuration its own copy of these DAP parameters, as the debug configuration has
 them, with `${file}` and `${workspaceFolder}`, to edit, as to add an argument of the program or the `port` of an
 attach. The run configuration then sends its own copy, and `Debug configuration:` is disabled.
-`Reset to the debug configuration` removes the copy: the run configuration uses the debug configuration again. The copy
-belongs to the debug mode: the run configuration stores the one of its debug mode only (see [Debug Mode](#debug-mode)).
+Below the copy, the editor says which debug configuration the run configuration refers to, with its debug adapter, as
+`Own copy: debug configuration 'Launch JavaScript file' of 'VSCode JS Debug' is not used.`, and so do the two links
+below it. `Reset to 'Launch JavaScript file' of 'VSCode JS Debug'` removes the copy: the run configuration uses the debug
+configuration again. That is the debug configuration which the copy was made from, unless you chose another debug
+adapter since, which keeps the copy: the texts, the comparison and the reset then use the debug configuration which the
+run configuration refers to in that debug adapter. The copy belongs to the debug mode: the run configuration stores the
+one of its debug mode only (see [Debug Mode](#debug-mode)).
 
-`Compare with debug configuration`, above it, shows the copy as the editor has it, edits not applied yet included,
-against the DAP parameters of the debug configuration which it was copied from, read only on the left, in the diff
-viewer of the IDE. A change which you take over changes the copy in the editor, which `Apply` saves. The link is
+`Compare with 'Launch JavaScript file' of 'VSCode JS Debug'`, above it, shows the copy as the editor has it, edits not
+applied yet included, against the DAP parameters of the debug configuration which the run configuration refers to, read only on the
+left, in the diff viewer of the IDE. A change which you take over changes the copy in the editor, which `Apply` saves. The link is
 disabled, with a tooltip which says why, without a debug adapter, or when the debug adapter no longer has that debug
 configuration.
 
