@@ -24,10 +24,10 @@ import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.ui.components.JBLabel;
 import com.intellij.ui.components.JBPasswordField;
 import com.intellij.util.concurrency.AppExecutorUtil;
-import com.intellij.util.ui.FormBuilder;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.installation.download.GitHubTokenSettings;
 import com.redhat.devtools.lsp4ij.settings.ui.DescriptionPanel;
+import com.redhat.devtools.lsp4ij.ui.FormPanelBuilder;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
@@ -104,7 +104,7 @@ final class GitHubTokenField implements Disposable {
      * @param form the form of the settings.
      * @return the form.
      */
-    @NotNull FormBuilder addTo(@NotNull FormBuilder form) {
+    @NotNull FormPanelBuilder addTo(@NotNull FormPanelBuilder form) {
         JBLabel label = new JBLabel(LanguageServerBundle.message("language.server.github.token"));
         label.setLabelFor(field);
         JPanel row = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));

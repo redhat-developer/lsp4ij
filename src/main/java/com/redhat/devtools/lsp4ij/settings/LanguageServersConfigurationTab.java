@@ -13,10 +13,10 @@ package com.redhat.devtools.lsp4ij.settings;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.ui.components.ActionLink;
 import com.intellij.ui.components.JBLabel;
-import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.JBUI;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateManager;
+import com.redhat.devtools.lsp4ij.ui.FormPanelBuilder;
 import com.redhat.devtools.lsp4ij.ui.LanguageServerSuggestionEditorNotificationProvider;
 import org.jetbrains.annotations.NotNull;
 
@@ -66,7 +66,7 @@ final class LanguageServersConfigurationTab {
         JPanel dismissedSuggestionsRow = new JPanel(new FlowLayout(FlowLayout.LEFT, JBUI.scale(8), 0));
         dismissedSuggestionsRow.add(dismissedSuggestionsLabel);
         dismissedSuggestionsRow.add(suggestAgainLink);
-        JPanel settingsPanel = gitHubTokenField.addTo(FormBuilder.createFormBuilder()
+        JPanel settingsPanel = gitHubTokenField.addTo(new FormPanelBuilder()
                         .addLabeledComponent(new JLabel(
                                 LanguageServerBundle.message("language.server.fileOperations.timeout")), timeoutRow))
                 .addLabeledComponent(new JLabel(LanguageServerBundle.message("language.server.suggest.dismissed")),
