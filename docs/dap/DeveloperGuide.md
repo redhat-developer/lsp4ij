@@ -892,7 +892,12 @@ templates, so that they can be made again whenever the UI changes. These are the
   `LanguageServerPreferencesMappings.png`, the `Language Servers` page, with its toolbar, and the `Server` and the
   `Mappings` tab of a language server of a template, `user-defined-ls/LanguageServersOfTheProject.png`, the page with
   the groups of a project which shares a language server in `.lsp4ij/lsp`, `user-defined-ls/StoreInProject.png`, the
-  `Store in` row of the `New Language Server` dialog, and `lsp-support/window_showMessage.png`, the balloon of the
+  `Store in` row of the `New Language Server` dialog, the `New Language Server` dialog with the template of a page
+  chosen, in the folder of the page in `user-defined-ls`: `select_template.png` of `clojure-lsp`, `erlang-ls`, `gopls`,
+  `julia`, `metals`, `rust-analyzer`, `sourcekit-lsp`, `typescript-language-server` and `vscode-css-language-server`,
+  and `new_language_server_dialog.png` of `ada-language-server`, `astro-ls`, `eo-lsp-server`, `jq-lsp`, `perl-lsp`,
+  `stylelint-lsp`, `terraform-ls`, `vscode-eslint-language-server` and `wgsl-analyzer`, and
+  `lsp-support/window_showMessage.png`, the balloon of the
   notification of a `window/showMessage`, expanded, with the border and the shadow which the balloon paints around it,
   as a test can't show the window of a balloon.
 
