@@ -18,9 +18,9 @@ import com.intellij.openapi.ui.ComponentValidator;
 import com.intellij.openapi.ui.ValidationInfo;
 import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.ui.DocumentAdapter;
-import com.intellij.util.ui.FormBuilder;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.settings.ServerTrace;
+import com.redhat.devtools.lsp4ij.ui.FormPanelBuilder;
 import org.jetbrains.annotations.NotNull;
 
 import javax.swing.*;
@@ -61,8 +61,7 @@ public class DAPAttachSettingsEditor<Settings extends DAPAttachRunConfiguration<
             }
         });
 
-        FormBuilder builder = FormBuilder
-                .createFormBuilder();
+        FormPanelBuilder builder = new FormPanelBuilder();
 
         builder.addLabeledComponent("Address:", myAddress);
         builder.addLabeledComponent("Port:", myPort);
