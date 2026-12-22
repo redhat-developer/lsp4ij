@@ -10,17 +10,18 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.dap.settings.ui;
 
+import com.intellij.openapi.ui.DialogPanel;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.intellij.ui.EditorTextField;
 import com.intellij.ui.components.JBTabbedPane;
 import com.intellij.ui.scale.JBUIScale;
-import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.UIUtil;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.settings.DebugAdapterServerConfigurable;
+import com.redhat.devtools.lsp4ij.ui.FormPanelBuilder;
 import org.jetbrains.annotations.NotNull;
 
 import javax.swing.JComponent;
@@ -34,7 +35,6 @@ import javax.swing.text.BadLocationException;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
-import java.awt.GridBagLayout;
 import java.util.List;
 
 /**
@@ -75,7 +75,7 @@ public class DebugAdapterSettingsPageScrollTest extends BasePlatformTestCase {
     }
 
     public void testTheTabsScrollButTheInstallerTabWhoseJsonEditorFillsIt() {
-        var builder = FormBuilder.createFormBuilder();
+        var builder = new FormPanelBuilder();
         var newDebugAdapterPanel = new DebugAdapterServerPanel(builder, null,
                 DebugAdapterServerPanel.EditionMode.NEW_USER_DEFINED, getProject());
         Disposer.register(getTestRootDisposable(), newDebugAdapterPanel);
@@ -188,9 +188,18 @@ public class DebugAdapterSettingsPageScrollTest extends BasePlatformTestCase {
                 .filter(pane -> text.equals(textOf(pane).replaceAll("\\s+", " ").trim()))
                 .findFirst()
                 .orElseThrow(() -> new AssertionError("No comment " + text));
+        // The form, the outermost panel which the Kotlin UI DSL lays out in the tab: the comment itself is one too
+        DialogPanel form = null;
+        for (Container parent = comment.getParent(); parent != null && parent != configurationTab;
+             parent = parent.getParent()) {
+            if (parent instanceof DialogPanel panel) {
+                form = panel;
+            }
+        }
+        assertNotNull("The Configuration tab has a form", form);
         // The row which is aligned with the text of the check box, in the form
         Component row = comment;
-        while (!(row.getParent().getLayout() instanceof GridBagLayout)) {
+        while (row.getParent() != form) {
             row = row.getParent();
         }
         return row;

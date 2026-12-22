@@ -11,10 +11,10 @@
 package com.redhat.devtools.lsp4ij.dap.settings.ui;
 
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
-import com.intellij.util.ui.FormBuilder;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.settings.ui.CommandLineWidget;
+import com.redhat.devtools.lsp4ij.ui.FormPanelBuilder;
 
 /**
  * The empty Command field of a debug adapter says that it starts the debug adapter, while it said "the language
@@ -23,7 +23,7 @@ import com.redhat.devtools.lsp4ij.settings.ui.CommandLineWidget;
 public class DebugAdapterCommandPlaceholderTest extends BasePlatformTestCase {
 
     public void testTheEmptyCommandOfADebugAdapterNamesTheDebugAdapter() {
-        var panel = new DebugAdapterServerPanel(FormBuilder.createFormBuilder(), null,
+        var panel = new DebugAdapterServerPanel(new FormPanelBuilder(), null,
                 DebugAdapterServerPanel.EditionMode.NEW_USER_DEFINED, getProject());
 
         assertEquals(DAPBundle.message("dap.settings.editor.server.command.emptyText"),

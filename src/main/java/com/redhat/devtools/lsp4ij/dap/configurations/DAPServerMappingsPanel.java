@@ -10,10 +10,11 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.dap.configurations;
 
-import com.intellij.util.ui.FormBuilder;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.settings.ui.ServerMappingsPanel;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
+import com.redhat.devtools.lsp4ij.ui.FormPanelBuilder;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.ArrayList;
@@ -25,12 +26,13 @@ import java.util.List;
  *
  * @deprecated the settings page of a debug adapter shows its mappings with {@link ServerMappingsPanel}, as the one of a
  * language server does (#2571): use
- * {@link ServerMappingsPanel#ServerMappingsPanel(FormBuilder, boolean, String, boolean)}.
+ * {@link ServerMappingsPanel#ServerMappingsPanel(FormPanelBuilder, boolean, String, boolean)}.
  */
 @Deprecated(since = "0.31.0", forRemoval = true)
 public class DAPServerMappingsPanel extends ServerMappingsPanel {
 
-    public DAPServerMappingsPanel(FormBuilder builder, boolean editable) {
+    @ApiStatus.Internal
+    public DAPServerMappingsPanel(FormPanelBuilder builder, boolean editable) {
         super(builder, editable, DAPBundle.message("dap.settings.editor.mappings.title"), false);
     }
 

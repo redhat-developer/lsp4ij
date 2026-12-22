@@ -24,7 +24,6 @@ import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.ui.DocumentAdapter;
 import com.intellij.ui.HyperlinkLabel;
-import com.intellij.util.ui.FormBuilder;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager;
@@ -38,6 +37,7 @@ import com.redhat.devtools.lsp4ij.project.ProjectDebugAdapters;
 import com.redhat.devtools.lsp4ij.project.ServerStoreChoice;
 import com.redhat.devtools.lsp4ij.project.StoredInRow;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
+import com.redhat.devtools.lsp4ij.ui.FormPanelBuilder;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -102,8 +102,7 @@ public class NewDebugAdapterServerDialog extends DialogWrapper {
 
     @Override
     protected @Nullable JComponent createCenterPanel() {
-        FormBuilder builder = FormBuilder
-                .createFormBuilder();
+        FormPanelBuilder builder = new FormPanelBuilder();
 
         // Template combo
         createTemplateCombo(builder);
@@ -132,7 +131,7 @@ public class NewDebugAdapterServerDialog extends DialogWrapper {
         return panel;
     }
 
-    private void createTemplateCombo(FormBuilder builder) {
+    private void createTemplateCombo(FormPanelBuilder builder) {
         JPanel panel = new JPanel(new FlowLayout(FlowLayout.LEFT));
         // Create "Choose template..." hyperlink
         final var chooseTemplateHyperLink = new HyperlinkLabel(DAPBundle.message("new.debug.adapter.dialog.choose.template"));

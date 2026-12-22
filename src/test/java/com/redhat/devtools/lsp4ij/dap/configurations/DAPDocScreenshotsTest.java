@@ -62,7 +62,6 @@ import com.intellij.ui.components.DropDownLink;
 import com.intellij.ui.components.JBTabbedPane;
 import com.intellij.ui.components.labels.LinkLabel;
 import com.intellij.ui.icons.CoreIconManager;
-import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.JBInsets;
 import com.intellij.util.ui.JBUI;
 import com.intellij.util.ui.UIUtil;
@@ -106,6 +105,7 @@ import com.redhat.devtools.lsp4ij.settings.ui.CommandLineWidget;
 import com.redhat.devtools.lsp4ij.settings.ui.JsonTextField;
 import com.redhat.devtools.lsp4ij.settings.ui.ServerMappingsPanel;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
+import com.redhat.devtools.lsp4ij.ui.FormPanelBuilder;
 import kotlin.coroutines.EmptyCoroutineContext;
 import kotlinx.coroutines.BuildersKt;
 import kotlinx.coroutines.CoroutineScope;
@@ -1454,7 +1454,7 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
      * Returns the mappings of the given template, as the New Language Server dialog takes them.
      */
     private static @NotNull List<ServerMappingSettings> mappingsOf(@NotNull LanguageServerTemplate template) {
-        var mappings = new ServerMappingsPanel(FormBuilder.createFormBuilder(), true);
+        var mappings = new ServerMappingsPanel(new FormPanelBuilder(), true);
         mappings.refreshMappings(template);
         return mappings.getAllMappings();
     }

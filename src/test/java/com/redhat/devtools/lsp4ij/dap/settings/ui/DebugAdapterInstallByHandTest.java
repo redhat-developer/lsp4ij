@@ -14,7 +14,6 @@ import com.intellij.execution.impl.ConsoleViewImpl;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.intellij.ui.HyperlinkLabel;
-import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.UIUtil;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager;
@@ -22,6 +21,7 @@ import com.redhat.devtools.lsp4ij.dap.configurations.DAPFragmentedEditorFixture;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.settings.DebugAdapterServerConfigurable;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
+import com.redhat.devtools.lsp4ij.ui.FormPanelBuilder;
 import org.jetbrains.annotations.NotNull;
 
 import javax.swing.JComponent;
@@ -42,7 +42,7 @@ public class DebugAdapterInstallByHandTest extends BasePlatformTestCase {
             LanguageServerBundle.message("language.server.installer.check.and.run"));
 
     public void testTheSettingsPageOfAUserDefinedDebugAdapterRunsItsInstaller() {
-        var builder = FormBuilder.createFormBuilder();
+        var builder = new FormPanelBuilder();
         var panel = new DebugAdapterServerPanel(builder, null, DebugAdapterServerPanel.EditionMode.EDIT_USER_DEFINED,
                 getProject());
         Disposer.register(getTestRootDisposable(), panel);
@@ -58,7 +58,7 @@ public class DebugAdapterInstallByHandTest extends BasePlatformTestCase {
     }
 
     public void testTheDialogOfANewDebugAdapterDoesNotRunTheInstaller() {
-        var builder = FormBuilder.createFormBuilder();
+        var builder = new FormPanelBuilder();
         var panel = new DebugAdapterServerPanel(builder, null, DebugAdapterServerPanel.EditionMode.NEW_USER_DEFINED,
                 getProject());
         Disposer.register(getTestRootDisposable(), panel);
@@ -67,7 +67,7 @@ public class DebugAdapterInstallByHandTest extends BasePlatformTestCase {
     }
 
     public void testTheConsoleOfTheInstallerIsDisposedWithThePanel() {
-        var builder = FormBuilder.createFormBuilder();
+        var builder = new FormPanelBuilder();
         var panel = new DebugAdapterServerPanel(builder, null, DebugAdapterServerPanel.EditionMode.EDIT_USER_DEFINED,
                 getProject());
         Disposer.register(getTestRootDisposable(), panel);

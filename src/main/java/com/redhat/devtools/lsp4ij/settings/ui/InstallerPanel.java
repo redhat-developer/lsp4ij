@@ -25,7 +25,6 @@ import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.ui.HyperlinkLabel;
 import com.intellij.ui.OnePixelSplitter;
-import com.intellij.util.ui.FormBuilder;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.ServerMessageHandler;
 import com.redhat.devtools.lsp4ij.installation.CommandLineUpdater;
@@ -34,6 +33,8 @@ import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerManager;
 import com.redhat.devtools.lsp4ij.settings.jsonSchema.ServerInstallerJsonSchemaFileProvider;
+import com.redhat.devtools.lsp4ij.ui.FormPanelBuilder;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -61,7 +62,8 @@ public class InstallerPanel implements Disposable {
     private @Nullable Set<Runnable> onPreInstall;
     private @Nullable Set<Runnable> onPostInstall;
 
-    public InstallerPanel(@NotNull FormBuilder builder,
+    @ApiStatus.Internal
+    public InstallerPanel(@NotNull FormPanelBuilder builder,
                           boolean canExecuteInstaller,
                           @NotNull Project project) {
         this(builder, canExecuteInstaller, null, project);
@@ -76,7 +78,8 @@ public class InstallerPanel implements Disposable {
      *                            or null for none.
      * @param project             the project.
      */
-    public InstallerPanel(@NotNull FormBuilder builder,
+    @ApiStatus.Internal
+    public InstallerPanel(@NotNull FormPanelBuilder builder,
                           boolean canExecuteInstaller,
                           @Nullable ServerInstallerDescriptor.ServerKind serverKind,
                           @NotNull Project project) {
@@ -124,10 +127,10 @@ public class InstallerPanel implements Disposable {
             splitter.setHonorComponentsMinimumSize(true);
             splitter.setFirstComponent(installerConfigurationWidget.getComponent());
             splitter.setSecondComponent(console.getComponent());
-            builder.addComponentFillVertically(splitter, 0);
+            builder.addComponentFillVertically(splitter).withoutGapAbove();
         } else {
             console = null;
-            builder.addComponentFillVertically(installerConfigurationWidget.getComponent(), 0);
+            builder.addComponentFillVertically(installerConfigurationWidget.getComponent()).withoutGapAbove();
         }
 
     }

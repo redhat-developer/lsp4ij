@@ -15,11 +15,11 @@ package com.redhat.devtools.lsp4ij.settings.ui;
 
 import com.intellij.openapi.fileTypes.FileTypeManager;
 import com.intellij.ui.components.JBTabbedPane;
-import com.intellij.util.ui.FormBuilder;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate;
+import com.redhat.devtools.lsp4ij.ui.FormPanelBuilder;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Nls;
 import org.jetbrains.annotations.NotNull;
@@ -48,7 +48,8 @@ public class ServerMappingsPanel {
     private FileNamePatternServerMappingTablePanel fileNamePatternMappingsPanel;
     private JBTabbedPane tabbedPane;
 
-    public ServerMappingsPanel(@NotNull FormBuilder builder, boolean editable) {
+    @ApiStatus.Internal
+    public ServerMappingsPanel(@NotNull FormPanelBuilder builder, boolean editable) {
         this(builder, editable, LanguageServerBundle.message("language.server.mappings.title"), true);
     }
 
@@ -62,14 +63,15 @@ public class ServerMappingsPanel {
      * @param title          the title above the mappings.
      * @param withLanguageId true to show the Language Id column.
      */
-    public ServerMappingsPanel(@NotNull FormBuilder builder,
+    @ApiStatus.Internal
+    public ServerMappingsPanel(@NotNull FormPanelBuilder builder,
                                boolean editable,
                                @NotNull @Nls String title,
                                boolean withLanguageId) {
         createContent(builder, editable, title, withLanguageId);
     }
 
-    private void createContent(@NotNull FormBuilder builder,
+    private void createContent(@NotNull FormPanelBuilder builder,
                                boolean editable,
                                @NotNull @Nls String title,
                                boolean withLanguageId) {

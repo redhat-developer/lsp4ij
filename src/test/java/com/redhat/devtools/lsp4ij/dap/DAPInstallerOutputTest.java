@@ -24,7 +24,6 @@ import com.intellij.openapi.util.UserDataHolderBase;
 import com.intellij.testFramework.HeavyPlatformTestCase;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.ui.components.JBLabel;
-import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.UIUtil;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerInstaller;
@@ -35,6 +34,7 @@ import com.redhat.devtools.lsp4ij.installation.ServerInstaller;
 import com.redhat.devtools.lsp4ij.installation.definition.PrintOutput;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerManager;
+import com.redhat.devtools.lsp4ij.ui.FormPanelBuilder;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -107,7 +107,7 @@ public class DAPInstallerOutputTest extends HeavyPlatformTestCase {
         assertNotNull("The start of the session recorded the output of the installer", installerOutput);
 
         // The session starts, and its layout creates its Installer tab, with the installer which ran at its start
-        FormBuilder builder = FormBuilder.createFormBuilder();
+        FormPanelBuilder builder = new FormPanelBuilder();
         var installerPanel = DAPDebugProcess.createInstallerTabPanel(builder, server.getInstallerConfiguration(),
                 NO_COMMAND, getProject(), installerOutput);
         try {
@@ -185,7 +185,7 @@ public class DAPInstallerOutputTest extends HeavyPlatformTestCase {
      * console shows.
      */
     private @NotNull String installerTabText(@Nullable DAPInstallerOutput installerOutput) {
-        FormBuilder builder = FormBuilder.createFormBuilder();
+        FormPanelBuilder builder = new FormPanelBuilder();
         var installerPanel = DAPDebugProcess.createInstallerPanel(builder, null, NO_COMMAND, getProject(), installerOutput);
         Disposer.register(getTestRootDisposable(), installerPanel);
         var console = UIUtil.findComponentOfType(builder.getPanel(), ConsoleViewImpl.class);
