@@ -19,8 +19,8 @@ import com.intellij.openapi.ui.ComponentValidator;
 import com.intellij.openapi.ui.ValidationInfo;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.testFramework.TestApplicationManager;
-import com.intellij.util.ui.FormBuilder;
 import com.redhat.devtools.lsp4ij.installation.download.GitHubTokenSettings;
+import com.redhat.devtools.lsp4ij.ui.FormPanelBuilder;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.junit.After;
@@ -73,7 +73,7 @@ public class GitHubTokenFieldTest {
     @Test
     public void testTheFieldStoresItsTokenInThePasswordSafeAndLoadsItBack() throws Exception {
         var field = newField(GitHubTokenSettings::setToken);
-        field.addTo(FormBuilder.createFormBuilder());
+        field.addTo(new FormPanelBuilder());
         await(field.reset(), "the field must load the empty Password Safe");
         assertEquals("", new String(field.getField().getPassword()));
         assertTrue(field.getField().isEnabled(), "the field must be enabled once loaded");
