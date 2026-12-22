@@ -26,6 +26,7 @@ import com.intellij.notification.Notifications;
 import com.intellij.notification.impl.NotificationsManagerImpl;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.actionSystem.AnActionHolder;
+import com.intellij.openapi.actionSystem.impl.ActionButton;
 import com.intellij.openapi.application.PathManager;
 import com.intellij.openapi.editor.colors.EditorColorsManager;
 import com.intellij.openapi.editor.colors.EditorColorsScheme;
@@ -436,6 +437,16 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
                 "rust-analyzer", "typescript-language-server"));
         shots.add(languageServers("../../images/LanguageServerPreferencesMappings.png", "gopls", "Mappings",
                 "rust-analyzer", "typescript-language-server"));
+        // The Debug tab, its Error reporting, which the README points at, and the + of the toolbar, which creates a
+        // language server (#2797)
+        shots.add(languageServers("../../images/LanguageServerPreferencesDebug.png", "gopls", "Debug",
+                "rust-analyzer", "typescript-language-server"));
+        shots.add(languageServers("../../images/troubleshooting/LanguageServerErrorReportingSetting.png", "gopls",
+                "Debug", "rust-analyzer", "typescript-language-server")
+                .callout(ui -> ui.union(ui.label("Error reporting:"), ui.next(ui.label("Error reporting:")))));
+        shots.add(languageServers("../../images/user-defined-ls/NewLanguageServerFromSettings.png", "gopls", "Server",
+                "rust-analyzer", "typescript-language-server")
+                .callout(ui -> ui.action(LanguageServerBundle.message("language.server.action.add"))));
         // The pages of the templates whose command is the program on the PATH until their installer gives them the one
         // it downloads (#2700)
         shots.add(newLanguageServer("../../images/user-defined-ls/rust-analyzer/select_template.png", "rust-analyzer"));
@@ -1628,6 +1639,14 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
 
         @NotNull Rectangle button(@NotNull String text) {
             return bounds(find(AbstractButton.class, button -> text.equals(button.getText()) && isShown(button)));
+        }
+
+        /**
+         * Returns the bounds of the button of a toolbar whose action has the given text, as the + of a list.
+         */
+        @NotNull Rectangle action(@NotNull String text) {
+            return bounds(find(ActionButton.class, button -> text.equals(button.getAction().getTemplateText())
+                    && isShown(button)));
         }
 
         @NotNull Rectangle link(@NotNull String text) {
