@@ -439,6 +439,16 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
                 "ada_language_server"));
         shots.add(newLanguageServer("../../images/user-defined-ls/wgsl-analyzer/new_language_server_dialog.png",
                 "wgsl-analyzer"));
+        // The pages of the other templates which show the New Language Server dialog with their template chosen (#2797)
+        for (String template : List.of("clojure-lsp", "erlang-ls", "gopls", "julia", "metals", "sourcekit-lsp",
+                "typescript-language-server", "vscode-css-language-server")) {
+            shots.add(newLanguageServer("../../images/user-defined-ls/" + template + "/select_template.png", template));
+        }
+        for (String template : List.of("astro-ls", "eo-lsp-server", "jq-lsp", "perl-lsp", "stylelint-lsp", "terraform-ls",
+                "vscode-eslint-language-server")) {
+            shots.add(newLanguageServer("../../images/user-defined-ls/" + template + "/new_language_server_dialog.png",
+                    template));
+        }
         // A language server which the project shares in .lsp4ij/lsp, in the group of the project, over the one of the IDE
         // of its id, which it replaces in this project, and the choice of the New Language Server dialog which stores
         // one there (#2588)
