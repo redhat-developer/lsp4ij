@@ -407,11 +407,6 @@ public class NewDebugAdapterServerDialog extends DialogWrapper {
         addValidationInfo(debugAdapterServerPanel.validateTransport(), validations);
         // What LSP4IJ couldn't use in the template, without blocking OK
         templateProblems.forEach(problem -> validations.add(new ValidationInfo(problem).asWarning().withOKEnabled()));
-        // A project doesn't share environment variables, which may have secrets of this machine
-        if (storeChoice.isProjectChosen() && !debugAdapterServerPanel.getEnvData().getEnvs().isEmpty()) {
-            validations.add(new ValidationInfo(LanguageServerBundle.message("new.server.dialog.store.in.project.environment"))
-                    .asWarning().withOKEnabled());
-        }
         if (storeChoice.isProjectChosen()) {
             // As the trust may have changed since the dialog opened
             String unavailable = ServerStoreChoice.whyNotIn(project);
@@ -481,7 +476,8 @@ public class NewDebugAdapterServerDialog extends DialogWrapper {
         var model = ProjectDebugAdapterModel.of(createDefinition());
         ProjectDebugAdapters.CreateResult result;
         try {
-            result = projectAdapters.create(model);
+            // The environment belongs to this machine, which the project doesn't share: its workspace keeps it (#2815)
+            result = projectAdapters.create(model, debugAdapterServerPanel.getEnvData());
         } catch (RuntimeException e) {
             // Registered, as a listener cancelled what it does, which goes on up: the debug adapter stays, with its
             // folder, and the dialog closes, as another OK would create another one

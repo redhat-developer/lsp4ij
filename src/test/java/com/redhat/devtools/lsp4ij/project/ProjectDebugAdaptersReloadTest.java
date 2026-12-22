@@ -914,6 +914,81 @@ public class ProjectDebugAdaptersReloadTest extends ProjectDebugAdaptersTestCase
         assertEquals("project-adapter --written", projectAdapter.getCommandLine());
     }
 
+    public void testAPulledChangeOfADebugAdapterWithAnEnvironmentOfThisMachineDoesntChangeIt() throws Exception {
+        var adapters = ProjectDebugAdapters.getInstance(getProject());
+        var projectAdapter = registerProjectAdapter(UUID.randomUUID().toString());
+        assertEquals(WriteResult.WRITTEN, adapters.write(projectAdapter, projectAdapter.getModel()));
+        waitForTheDisk(projectAdapter);
+        // The environment of this machine, which the workspace of the project keeps and the folder never has (#2815)
+        projectAdapter.setUserEnvironmentVariables(Map.of("TOKEN", "secret"));
+        projectAdapter.setIncludeSystemEnvironmentVariables(false);
+        var changes = recordChanges();
+
+        Path template = projectAdapter.getFolder().resolve(TEMPLATE_FILE_NAME);
+        var json = JsonParser.parseString(Files.readString(template)).getAsJsonObject();
+        json.addProperty("name", "Pulled adapter");
+        Files.writeString(template, json.toString());
+        refreshItsFolder(getProject());
+        assertEquals(LoadState.LOADED, loadTheChanges(getProject()));
+
+        assertEquals("Pulled adapter", projectAdapter.getDisplayName());
+        assertEquals(1, changes.size());
+        assertTrue(changes.get(0).nameChanged);
+        assertFalse("the folder, which has no environment, doesn't change the one of this machine",
+                changes.get(0).userEnvironmentVariablesChanged);
+        assertFalse(changes.get(0).includeSystemEnvironmentVariablesChanged);
+        assertEquals(Map.of("TOKEN", "secret"), projectAdapter.getUserEnvironmentVariables());
+        assertFalse(projectAdapter.isIncludeSystemEnvironmentVariables());
+    }
+
+    public void testADebugAdapterWhoseFolderComesBackGetsItsEnvironmentBackUnlessItWasRemoved() throws Exception {
+        var adapters = ProjectDebugAdapters.getInstance(getProject());
+        String serverId = UUID.randomUUID().toString();
+        var projectAdapter = registerProjectAdapter(serverId);
+        assertEquals(WriteResult.WRITTEN, adapters.write(projectAdapter, projectAdapter.getModel()));
+        waitForTheDisk(projectAdapter);
+        // The environment of this machine, which the workspace of the project keeps, and never the folder (#2815)
+        projectAdapter.setUserEnvironmentVariables(Map.of("TOKEN", "secret"));
+        projectAdapter.setIncludeSystemEnvironmentVariables(false);
+        Path folder = projectAdapter.getFolder();
+        Path parked = Path.of(Objects.requireNonNull(getProject().getBasePath())).resolve("parked-adapter");
+
+        // A checkout of a branch without the folder
+        Files.move(folder, parked);
+        refreshItsFolder(getProject());
+        loadTheChanges(getProject());
+        assertNull(adapters.getDebugAdapterServer(serverId));
+        projectAdapters.remove(projectAdapter);
+
+        // And back
+        Files.move(parked, folder);
+        refreshItsFolder(getProject());
+        loadTheChanges(getProject());
+
+        var back = adapters.getDebugAdapterServer(serverId);
+        assertNotNull("the folder which came back must load", back);
+        projectAdapters.add(back);
+        assertNotSame(projectAdapter, back);
+        assertEquals("the environment of this machine must come back with it", Map.of("TOKEN", "secret"),
+                back.getUserEnvironmentVariables());
+        assertFalse(back.isIncludeSystemEnvironmentVariables());
+
+        // Removed in the settings, which forgets it, and loaded again, as by another change of its folder
+        adapters.unregister(back);
+        projectAdapters.remove(back);
+        Path template = folder.resolve(TEMPLATE_FILE_NAME);
+        Files.writeString(template, "\n" + Files.readString(template));
+        refreshItsFolder(getProject());
+        loadTheChanges(getProject());
+
+        var again = adapters.getDebugAdapterServer(serverId);
+        assertNotNull(again);
+        projectAdapters.add(again);
+        assertEquals("a debug adapter removed in the settings must forget it", Map.of(),
+                again.getUserEnvironmentVariables());
+        assertTrue(again.isIncludeSystemEnvironmentVariables());
+    }
+
     /**
      * Waits until the folder of the given debug adapter has on disk the revision which the last write of LSP4IJ gave it:
      * since 2026.3, the IDE writes the files of a write in the background, once the VFS has them, and a read of the

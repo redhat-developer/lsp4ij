@@ -13,6 +13,7 @@
  *******************************************************************************/
 package com.redhat.devtools.lsp4ij.project;
 
+import com.intellij.execution.configuration.EnvironmentVariablesData;
 import com.intellij.notification.Notification;
 import com.intellij.notification.NotificationType;
 import com.intellij.notification.Notifications;
@@ -25,17 +26,24 @@ import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplateBase;
 import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSettings.FilterItemSettings;
 import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSettings.ItemSettings;
 import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterStore;
+import com.redhat.devtools.lsp4ij.project.ProjectServerLocalValues.ServerValues;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * The store of the debug adapters which a project shares in {@code .lsp4ij/dap/} (#2588): their folders keep their
- * settings, which {@link ProjectDebugAdapters} writes. A debug adapter has no value which belongs to this machine: its
+ * settings, which {@link ProjectDebugAdapters} writes. The environment of a debug adapter belongs to this machine,
+ * and never reaches its folder: the workspace of the project keeps it ({@link ProjectServerLocalValues}, #2815). Its
  * installer checks the installation once in each session of the IDE, whatever the store, and the run configurations
  * which use it keep the exception breakpoint filters of their debug sessions (G24 of #2588).
  */
@@ -44,8 +52,79 @@ public final class ProjectDebugAdapterStore implements UserDefinedDebugAdapterSt
 
     private final @NotNull ProjectDebugAdapters adapters;
 
+    private final @NotNull LocalEnvironments localEnvironments = new LocalEnvironments();
+
     ProjectDebugAdapterStore(@NotNull ProjectDebugAdapters adapters) {
         this.adapters = adapters;
+        // Before a debug adapter registers, which takes the environment which the workspace has for its id and folder
+        ProjectServerLocalValues.getInstance(adapters.getProject())
+                .attach(ProjectServerLocalValues.Kind.DEBUG_ADAPTER, localEnvironments, localEnvironments::load);
+    }
+
+    /**
+     * Gives the workspace of the project the environments of the given debug adapters, which are those of the project as
+     * it closes, and of those whose folders were gone, which a save of the workspace after it keeps.
+     *
+     * @param registered the debug adapters of the project as it closes.
+     */
+    void detachLocalValues(@NotNull Collection<ProjectUserDefinedDebugAdapterServerDefinition> registered) {
+        ProjectServerLocalValues.getInstance(adapters.getProject()).detach(ProjectServerLocalValues.Kind.DEBUG_ADAPTER,
+                localEnvironments, localEnvironments.valuesToSave(registered));
+    }
+
+    /**
+     * Keeps the environment of the given debug adapter, which was unregistered as its folder is gone, as by a checkout
+     * of another branch, by its id and the name of its folder: the debug adapter of that id and folder which registers
+     * next takes it ({@link #giveBackEnvironment}).
+     *
+     * @param definition the debug adapter.
+     */
+    void keepEnvironment(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition) {
+        localEnvironments.keep(definition);
+    }
+
+    /**
+     * Forgets the environment which was kept for the id and the folder of the given debug adapter, as it was removed.
+     *
+     * @param definition the debug adapter.
+     */
+    void forgetEnvironment(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition) {
+        localEnvironments.forget(definition);
+    }
+
+    /**
+     * Gives the given debug adapter, which was just registered, the environment which was kept for its id and its
+     * folder ({@link #keepEnvironment}), if any.
+     *
+     * @param definition the debug adapter.
+     */
+    void giveBackEnvironment(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition) {
+        localEnvironments.giveBack(definition);
+    }
+
+    /**
+     * Returns the environment of the given debug adapter on this machine, which its folder never has.
+     *
+     * @param definition the debug adapter.
+     * @return its environment variables, and whether it includes those of the system.
+     */
+    public static @NotNull EnvironmentVariablesData environmentOf(
+            @NotNull UserDefinedDebugAdapterServerDefinition definition) {
+        var variables = definition.getUserEnvironmentVariables();
+        return EnvironmentVariablesData.create(variables != null ? variables : Map.of(),
+                definition.isIncludeSystemEnvironmentVariables());
+    }
+
+    /**
+     * Sets the environment of the given debug adapter on this machine, which its next start takes.
+     *
+     * @param definition  the debug adapter.
+     * @param environment its environment variables, and whether it includes those of the system.
+     */
+    static void setEnvironment(@NotNull UserDefinedDebugAdapterServerDefinition definition,
+                               @NotNull EnvironmentVariablesData environment) {
+        definition.setUserEnvironmentVariables(Map.copyOf(environment.getEnvs()));
+        definition.setIncludeSystemEnvironmentVariables(environment.isPassParentEnvs());
     }
 
     /**
@@ -190,13 +269,17 @@ public final class ProjectDebugAdapterStore implements UserDefinedDebugAdapterSt
                     definition.getFolder()));
             settings.setCommandLine(definition.getCommandLine());
             settings.setTransport(definition.getTransport());
+            var environment = environmentOf(definition);
+            settings.setUserEnvironmentVariables(environment.getEnvs());
+            settings.setIncludeSystemEnvironmentVariables(environment.isPassParentEnvs());
             return settings;
         }
     }
 
     /**
      * Returns the settings of the given model, as the settings of the IDE would store the debug adapter, without
-     * environment variables, which a project doesn't share until #2588 part D.
+     * environment variables, which its folder never has: those of this machine are the ones of the debug adapter
+     * ({@link #toItemSettings(ProjectUserDefinedDebugAdapterServerDefinition)}).
      *
      * @param model the debug adapter, as its folder stores it.
      * @return the settings of the debug adapter.
@@ -222,5 +305,90 @@ public final class ProjectDebugAdapterStore implements UserDefinedDebugAdapterSt
         settings.setAttachStartServer(model.attachStartServer());
         settings.setInstallerConfiguration(model.installerConfiguration());
         return settings;
+    }
+
+    /**
+     * The environments of the debug adapters of the project, which each debug adapter has, and those of the debug
+     * adapters which a load of {@code .lsp4ij} unregistered as their folders were gone, as by a checkout of another
+     * branch, by their ids and the names of their folders, until a debug adapter of that id and folder registers, which
+     * takes it. The workspace of the project saves both, and gives them back as those of debug adapters whose folders
+     * were gone, which the debug adapters take as they register when the project opens again (#2815).
+     */
+    private final class LocalEnvironments implements ProjectServerLocalValues.Source {
+
+        private final Map<GoneAdapter, EnvironmentVariablesData> keptOfGone = new ConcurrentHashMap<>();
+
+        void load(@NotNull List<ServerValues> saved) {
+            for (var values : saved) {
+                keptOfGone.put(new GoneAdapter(values.id, values.folder), values.environment());
+            }
+        }
+
+        void keep(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition) {
+            var environment = environmentOf(definition);
+            if (environment.equals(EnvironmentVariablesData.DEFAULT)) {
+                keptOfGone.remove(GoneAdapter.of(definition));
+            } else {
+                keptOfGone.put(GoneAdapter.of(definition), environment);
+            }
+        }
+
+        void forget(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition) {
+            keptOfGone.remove(GoneAdapter.of(definition));
+        }
+
+        void giveBack(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition) {
+            var kept = keptOfGone.remove(GoneAdapter.of(definition));
+            if (kept != null) {
+                setEnvironment(definition, kept);
+            }
+        }
+
+        @Override
+        public @NotNull List<ServerValues> valuesToSave() {
+            // With the debug adapters and what was kept of those whose folders are gone as a registration leaves them,
+            // rather than one which a save on another thread would see between the two
+            return adapters.withDebugAdapterServers(this::valuesToSave);
+        }
+
+        @NotNull List<ServerValues> valuesToSave(
+                @NotNull Collection<ProjectUserDefinedDebugAdapterServerDefinition> registered) {
+            var saved = new ArrayList<ServerValues>();
+            var registeredKeys = new HashSet<GoneAdapter>();
+            for (var definition : registered) {
+                registeredKeys.add(GoneAdapter.of(definition));
+                var values = ServerValues.of(definition.getId(), GoneAdapter.folderNameOf(definition))
+                        .withEnvironment(environmentOf(definition));
+                if (!values.isEmpty()) {
+                    saved.add(values);
+                }
+            }
+            keptOfGone.forEach((gone, environment) -> {
+                if (registeredKeys.contains(gone)) {
+                    // A debug adapter which has this id and folder since has its own environment, even the default one,
+                    // which this mustn't replace at the next load
+                    return;
+                }
+                var values = ServerValues.of(gone.serverId(), gone.folder()).withEnvironment(environment);
+                if (!values.isEmpty()) {
+                    saved.add(values);
+                }
+            });
+            return saved;
+        }
+    }
+
+    /**
+     * A debug adapter whose folder was gone, by its id and the name of its folder in {@code .lsp4ij/dap}.
+     */
+    private record GoneAdapter(@NotNull String serverId, @NotNull String folder) {
+
+        static @NotNull GoneAdapter of(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition) {
+            return new GoneAdapter(definition.getId(), folderNameOf(definition));
+        }
+
+        static @NotNull String folderNameOf(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition) {
+            return String.valueOf(definition.getFolder().getFileName());
+        }
     }
 }

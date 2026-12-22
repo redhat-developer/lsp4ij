@@ -22,6 +22,7 @@ import com.intellij.ui.IdeBorderFactory;
 import com.intellij.ui.components.ActionLink;
 import com.intellij.util.ui.JBUI;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
+import com.redhat.devtools.lsp4ij.project.ProjectDebugAdapterStore;
 import com.redhat.devtools.lsp4ij.settings.ui.DescriptionPanel;
 import com.redhat.devtools.lsp4ij.settings.ui.ServerMappingsPanel;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
@@ -168,8 +169,8 @@ public class DebugAdapterServerView implements Disposable {
             }
             return !(isEquals(getDisplayName(), settings.getServerName())
                     && isEquals(this.getCommandLine(), settings.getCommandLine())
-                    // A project shares no environment variables: its page, which hides them, gives the default ones,
-                    // which its settings have
+                    // The environment of this machine, also of a debug adapter of the project, whose workspace keeps
+                    // it (#2815)
                     && Objects.equals(this.getEnvData().getEnvs(), settings.getUserEnvironmentVariables())
                     && this.getEnvData().isPassParentEnvs() == settings.isIncludeSystemEnvironmentVariables()
                     && this.getConnectTimeout() == settings.getConnectTimeout()
@@ -497,7 +498,10 @@ public class DebugAdapterServerView implements Disposable {
         var page = pageFolderValues();
         return loadedFolderValues.entrySet().stream()
                 .anyMatch(loaded -> !Objects.equals(page.get(loaded.getKey()), loaded.getValue()))
-                || takenCommandLine != null && !showsCommandLine(takenCommandLine);
+                || takenCommandLine != null && !showsCommandLine(takenCommandLine)
+                // The environment of this machine, which its debug adapter keeps, and the folder doesn't have (#2815)
+                || debugAdapterServer instanceof ProjectUserDefinedDebugAdapterServerDefinition projectServer
+                && !getEnvData().equals(ProjectDebugAdapterStore.environmentOf(projectServer));
     }
 
     /**
@@ -579,7 +583,7 @@ public class DebugAdapterServerView implements Disposable {
     /**
      * Tells which values of a debug adapter which a project shares belong to this machine only, and aren't written to
      * its folder: a command which an installer set here, which the folder doesn't have, as one which needs another
-     * transport than the folder's.
+     * transport than the folder's, and its environment, which the workspace of the project keeps (#2815).
      */
     private void updateLocalValuesHint() {
         if (storedInRow == null || !(debugAdapterServer instanceof ProjectUserDefinedDebugAdapterServerDefinition projectServer)) {
@@ -591,9 +595,9 @@ public class DebugAdapterServerView implements Disposable {
             localCommand = !isEquals(projectServer.getCommandLine(), model.command())
                     || !projectServer.getTransport().equals(model.transport());
         }
-        storedInRow.update(localCommand
-                ? LanguageServerBundle.message("language.server.project.local.values.command")
-                : null);
+        boolean localEnvironment = !EnvironmentVariablesData.DEFAULT.equals(EnvironmentVariablesData.create(
+                projectServer.getUserEnvironmentVariables(), projectServer.isIncludeSystemEnvironmentVariables()));
+        storedInRow.update(StoredInRow.localValuesText(localCommand, false, localEnvironment));
     }
 
     @TestOnly
@@ -781,10 +785,6 @@ public class DebugAdapterServerView implements Disposable {
                 launchingServerDefinition ? DebugAdapterServerPanel.EditionMode.EDIT_USER_DEFINED :
                         DebugAdapterServerPanel.EditionMode.EDIT_EXTENSION, project);
         this.mappingPanel = debugAdapterServerPanel.getMappingsPanel();
-        if (isProjectAdapter()) {
-            // A project shares no environment variables (#2588), which Apply wouldn't save
-            debugAdapterServerPanel.hideEnvironmentVariables();
-        }
         if (debugAdapterServer instanceof UserDefinedDebugAdapterServerDefinition def) {
             debugAdapterServerPanel.setCommandLineUpdater(new UICommandLineUpdater(def));
             debugAdapterServerPanel.addTransportValidationListener(this::updateTransportValidation);

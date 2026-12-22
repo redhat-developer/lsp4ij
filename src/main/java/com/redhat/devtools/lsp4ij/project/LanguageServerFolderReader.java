@@ -72,7 +72,8 @@ import static com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTempl
  *     loading never needs to write it;</li>
  *     <li>{@code url} is a link only if the file says one: the link to the documentation of a bundled template, which a
  *     template without one has, would be wrong for a UUID;</li>
- *     <li>{@code env} is ignored, as a project shares no environment variables until #2588 part D;</li>
+ *     <li>{@code env} is ignored, as a project shares no environment variables: each machine keeps its own in the
+ *     workspace of the project (#2815);</li>
  *     <li>{@code base/} is the base of the language server (#2589).</li>
  * </ul>
  */

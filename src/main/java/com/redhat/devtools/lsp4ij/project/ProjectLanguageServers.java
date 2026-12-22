@@ -17,6 +17,7 @@ import com.intellij.ide.trustedProjects.TrustedProjects;
 import com.intellij.notification.Notification;
 import com.intellij.notification.NotificationType;
 import com.intellij.notification.Notifications;
+import com.intellij.execution.configuration.EnvironmentVariablesData;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.components.Service;
@@ -70,6 +71,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.UnaryOperator;
 
 import static com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate.CLIENT_SETTINGS_FILE_NAME;
@@ -432,6 +434,22 @@ public final class ProjectLanguageServers implements Disposable {
     }
 
     /**
+     * Returns what the given function makes of the language servers of the project, under the lock of their
+     * registration, which also moves the values of this machine which the store keeps of a language server whose folder
+     * is gone (#2815): the function sees both as one registration leaves them, as a save of the workspace, which can run
+     * on another thread, needs.
+     *
+     * @param function the function, which must not register or unregister a language server.
+     * @param <T>      what it returns.
+     * @return what it returns.
+     */
+    <T> T withServerDefinitions(@NotNull Function<Collection<ProjectUserDefinedLanguageServerDefinition>, T> function) {
+        synchronized (lock) {
+            return function.apply(snapshot.getServerDefinitions());
+        }
+    }
+
+    /**
      * Returns the file associations of the language servers of the project, in the order of their registration.
      *
      * @return the file associations.
@@ -533,19 +551,21 @@ public final class ProjectLanguageServers implements Disposable {
      */
     public boolean register(@NotNull ProjectUserDefinedLanguageServerDefinition definition,
                             @NotNull FolderRevision revision) {
-        return register(definition, revision, Map.of());
+        return register(definition, revision, Map.of(), null);
     }
 
     /**
      * Registers the given language server of this project, as {@link #register(ProjectUserDefinedLanguageServerDefinition,
      * FolderRevision)} does, with the given values of its inputs on this machine, which it has before the listeners are
-     * told of it, as one which starts for an open file starts with them.
+     * told of it, as one which starts for an open file starts with them, and with the given environment on this machine.
      *
      * @param inputValues the values of its inputs, or none to take those which were kept for its id and its folder.
+     * @param environment its environment, or null to take the one which was kept for its id and its folder.
      */
     private boolean register(@NotNull ProjectUserDefinedLanguageServerDefinition definition,
                              @NotNull FolderRevision revision,
-                             @NotNull Map<String, String> inputValues) {
+                             @NotNull Map<String, String> inputValues,
+                             @Nullable EnvironmentVariablesData environment) {
         ThreadingAssertions.assertEventDispatchThread();
         if (definition.getProject() != project) {
             throw new IllegalArgumentException("The language server '" + definition.getId() + "' is one of the project '"
@@ -577,6 +597,10 @@ public final class ProjectLanguageServers implements Disposable {
             // Those of the language server of its id and folder which went with its folder, as by a checkout of
             // another branch, which come back with it, and none otherwise
             var keptInputValues = store.giveBackLocalValues(definition);
+            if (environment != null) {
+                // The one which it was created with, as a copy of a language server of the IDE has the one of the IDE
+                ProjectLanguageServerStore.setEnvironment(definition, environment);
+            }
             if (inputValues.isEmpty()) {
                 definition.setInputValues(keptInputValues);
             } else {
@@ -766,6 +790,22 @@ public final class ProjectLanguageServers implements Disposable {
      */
     public @NotNull CreateResult create(@NotNull ProjectLanguageServerModel model,
                                         @NotNull Map<String, String> inputValues) {
+        return create(model, inputValues, EnvironmentVariablesData.DEFAULT);
+    }
+
+    /**
+     * Creates a language server of this project, as {@link #create(ProjectLanguageServerModel, Map)} does, with the
+     * given environment on this machine, which its folder doesn't share either: the workspace of the project keeps it
+     * (#2815).
+     *
+     * @param model       the language server.
+     * @param inputValues the values of its inputs on this machine.
+     * @param environment its environment variables on this machine, and whether it includes those of the system.
+     * @return the language server, or why it wasn't created.
+     */
+    public @NotNull CreateResult create(@NotNull ProjectLanguageServerModel model,
+                                        @NotNull Map<String, String> inputValues,
+                                        @NotNull EnvironmentVariablesData environment) {
         ThreadingAssertions.assertEventDispatchThread();
         Path projectFolder = ProjectServersLoader.getFolder(project);
         if (projectFolder == null) {
@@ -804,7 +844,7 @@ public final class ProjectLanguageServers implements Disposable {
         var definition = new ProjectUserDefinedLanguageServerDefinition(project, model, folderPath);
         FolderWriteFailure notRegistered;
         try {
-            if (register(definition, written, inputValues)) {
+            if (register(definition, written, inputValues, environment)) {
                 return new CreateResult(definition, null, folderPath);
             }
             notRegistered = isDisposed() ? closed().failure() : Objects.requireNonNullElseGet(whyTaken(model.id()),
@@ -935,8 +975,8 @@ public final class ProjectLanguageServers implements Disposable {
     /**
      * Unregisters the given language server of this project, whose folder is gone, as by a checkout of another branch,
      * a stash or a rebase, as {@link #unregister(ProjectUserDefinedLanguageServerDefinition)} does, but its values of
-     * this machine are kept for the session of the IDE, by its id and its folder: a language server of that id and
-     * folder which registers later, as once the branch is checked out again, takes them. On the event dispatch thread,
+     * this machine are kept, by its id and its folder, and the workspace of the project saves them: a language server
+     * of that id and folder which registers later, as once the branch is checked out again, takes them. On the event dispatch thread,
      * as {@link #register}.
      *
      * @param definition the language server.
@@ -1014,8 +1054,9 @@ public final class ProjectLanguageServers implements Disposable {
     /**
      * Updates the given language server with the settings of the given request, as the settings of a language server of
      * the IDE update it ({@link LanguageServersRegistry#updateServerDefinition}): its folder is written first, and
-     * nothing changes if it can't be. A project shares no environment variables, so those of the request are left out.
-     * The values of the inputs of the command stay on this machine. The configurations of the language server are
+     * nothing changes if it can't be. A project shares no environment variables: those of the request are the ones of
+     * this machine, which the language server takes once its folder is written, and the workspace of the project keeps
+     * (#2815), as the values of the inputs of the command. The configurations of the language server are
      * written as {@link #getConfigurations()} has them, which the settings of the language server store there first, as
      * {@code LanguageServerView} does; if the folder can't be written, they go back to those of the folder. Once the
      * project is closed, nothing changes. The folder is written against the revision which the model of the language
@@ -1148,10 +1189,24 @@ public final class ProjectLanguageServers implements Disposable {
             // which the language server keeps, isn't a change of the update
             inputValuesChanged = !liveInputValues.equals(definition.getInputValues());
         }
+        // The environment of this machine, which the workspace of the project keeps, and never the folder (#2815): a
+        // request without environment variables, as one which doesn't show them, keeps those which it has
+        var environmentBefore = ProjectLanguageServerStore.environmentOf(definition);
+        var environment = request.userEnvironmentVariables() != null
+                ? EnvironmentVariablesData.create(request.userEnvironmentVariables(),
+                request.includeSystemEnvironmentVariables())
+                : environmentBefore;
+        ProjectLanguageServerStore.setEnvironment(definition, environment);
+        boolean environmentVariablesChanged = !environmentBefore.getEnvs().equals(environment.getEnvs());
+        boolean includeSystemEnvironmentVariablesChanged =
+                environmentBefore.isPassParentEnvs() != environment.isPassParentEnvs();
         // The strategy reads its configuration from the settings
         definition.resetWorkspaceFolderStrategy();
         // The change which the language server took, rather than the one which the request asked
-        var event = inputValuesChanged ? withCommandChanged(definition, written.event()) : written.event();
+        var event = inputValuesChanged || environmentVariablesChanged || includeSystemEnvironmentVariablesChanged
+                ? withLocalChanges(definition, written.event(), inputValuesChanged, environmentVariablesChanged,
+                includeSystemEnvironmentVariablesChanged)
+                : written.event();
         if (event != null && notify) {
             fireChanged(event);
         }
@@ -1466,11 +1521,26 @@ public final class ProjectLanguageServers implements Disposable {
     private @NotNull LanguageServerChangedEvent withCommandChanged(
             @NotNull ProjectUserDefinedLanguageServerDefinition definition,
             @Nullable LanguageServerChangedEvent event) {
+        return withLocalChanges(definition, event, true, false, false);
+    }
+
+    /**
+     * Returns the given change of the given language server, with the changes of its values of this machine, which its
+     * folder doesn't have: the values of the inputs of its command, as a change of its command, and its environment.
+     */
+    private @NotNull LanguageServerChangedEvent withLocalChanges(
+            @NotNull ProjectUserDefinedLanguageServerDefinition definition,
+            @Nullable LanguageServerChangedEvent event,
+            boolean commandChanged,
+            boolean environmentVariablesChanged,
+            boolean includeSystemEnvironmentVariablesChanged) {
         return new LanguageServerChangedEvent(
                 LanguageServerDefinitionListener.LanguageServerDefinitionEvent.UpdatedBy.USER, project, definition,
-                event != null && event.nameChanged, true, event != null && event.workingDirChanged,
-                event != null && event.userEnvironmentVariablesChanged,
-                event != null && event.includeSystemEnvironmentVariablesChanged,
+                event != null && event.nameChanged, commandChanged || event != null && event.commandChanged,
+                event != null && event.workingDirChanged,
+                environmentVariablesChanged || event != null && event.userEnvironmentVariablesChanged,
+                includeSystemEnvironmentVariablesChanged
+                        || event != null && event.includeSystemEnvironmentVariablesChanged,
                 event != null && event.mappingsChanged,
                 event != null && event.clientConfigurationContentChanged,
                 event != null && event.installerConfigurationContentChanged,
@@ -1565,6 +1635,10 @@ public final class ProjectLanguageServers implements Disposable {
                 // model, which the next reload, of the same revision, wouldn't tell them either
                 var after = ProjectLanguageServerStore.toItemSettings(taken);
                 after.setServerName(ProjectUserDefinedLanguageServerDefinition.nameOf(taken, folder));
+                // The environment of this machine, which the folder never has, doesn't change with it (#2815): a change
+                // which would say so would restart the language server for a change of its configuration alone
+                after.setUserEnvironmentVariables(before.getUserEnvironmentVariables());
+                after.setIncludeSystemEnvironmentVariables(before.isIncludeSystemEnvironmentVariables());
                 if (!commandOfFolderChanged) {
                     after.setCommandLine(definition.getCommandLine());
                     after.setTransport(definition.getTransport());
@@ -2037,6 +2111,9 @@ public final class ProjectLanguageServers implements Disposable {
             closed = snapshot;
             snapshot = Snapshot.EMPTY;
         }
+        // The values of this machine of the language servers which the project had, which a save of its workspace after
+        // it keeps
+        store.detachLocalValues(closed.getServerDefinitions());
         listeners.clear();
         if (closed.isEmpty()) {
             return;

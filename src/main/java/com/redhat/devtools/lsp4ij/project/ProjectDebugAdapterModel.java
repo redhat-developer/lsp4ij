@@ -31,8 +31,9 @@ import java.util.stream.Stream;
  * A debug adapter as the folder of a project stores it in {@code .lsp4ij/dap/<name>/} (#2588), with one file per
  * setting: what the user defined, which the whole team shares.
  * <p>
- * It has no environment variables: those of the user's machine aren't shared until #2588 part D lets each machine keep
- * its own, so the folder has none, and its {@code env} is ignored. Nor has it the marks of the migration of the DAP run
+ * It has no environment variables: those of the user's machine aren't shared, as each machine keeps its own in the
+ * workspace of the project ({@link ProjectServerLocalValues}, #2815), so the folder has none, and its {@code env} is
+ * ignored. Nor has it the marks of the migration of the DAP run
  * configurations of an earlier LSP4IJ, which made debug adapters of the IDE only: a debug adapter of a project is never
  * one which the migration created.
  *

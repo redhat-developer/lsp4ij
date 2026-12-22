@@ -32,6 +32,7 @@ import com.intellij.ui.components.ActionLink;
 import com.intellij.ui.components.JBCheckBox;
 import com.intellij.ui.components.JBLabel;
 import com.intellij.util.ui.JBUI;
+import com.redhat.devtools.lsp4ij.project.ProjectLanguageServerStore;
 import com.redhat.devtools.lsp4ij.settings.ui.DescriptionPanel;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServerManager;
@@ -254,10 +255,8 @@ public class LanguageServerView implements Disposable {
                     && isEquals(this.getCommandLine(), settings.getCommandLine())
                     && isEquals(this.getWorkingDir(), settings.getWorkingDir())
                     && this.getTransport().equals(settings.getTransport())
-                    // A project shares no environment variables, which the page doesn't show then
-                    && (isProjectServer()
-                    || Objects.equals(this.getUserEnvironmentVariables(), settings.getUserEnvironmentVariables())
-                    && this.isIncludeSystemEnvironmentVariables() == settings.isIncludeSystemEnvironmentVariables())
+                    && Objects.equals(this.getUserEnvironmentVariables(), settings.getUserEnvironmentVariables())
+                    && this.isIncludeSystemEnvironmentVariables() == settings.isIncludeSystemEnvironmentVariables()
                     && this.getInputValues().equals(localValues().getInputValues(languageServerId))
                     // In the order of the tables of the page: a file of a project can list a pattern before a file type
                     && Objects.deepEquals(this.getMappings(), ServerMappingsPanel.inTableOrder(settings.getMappings()))
@@ -572,7 +571,21 @@ public class LanguageServerView implements Disposable {
         var page = pageFolderValues();
         return loadedFolderValues.entrySet().stream()
                 .anyMatch(loaded -> !Objects.equals(page.get(loaded.getKey()), loaded.getValue()))
-                || hasEditsKeptOverInstallerUpdates();
+                || hasEditsKeptOverInstallerUpdates()
+                || hasEditsOfItsEnvironment();
+    }
+
+    /**
+     * Tells whether the environment variables of the page aren't those of its language server of the project, which
+     * keeps the environment of this machine (#2815), as an edit which isn't applied: the folder doesn't have them.
+     */
+    private boolean hasEditsOfItsEnvironment() {
+        if (!(languageServerDefinition instanceof ProjectUserDefinedLanguageServerDefinition projectServer)) {
+            return false;
+        }
+        var page = EnvironmentVariablesData.create(Objects.requireNonNullElse(getUserEnvironmentVariables(), Map.of()),
+                isIncludeSystemEnvironmentVariables());
+        return !page.equals(ProjectLanguageServerStore.environmentOf(projectServer));
     }
 
     /**
@@ -669,7 +682,8 @@ public class LanguageServerView implements Disposable {
     /**
      * Tells which values of a language server which a project shares belong to this machine only, and aren't written
      * to its folder: a command which an installer set here, which the folder doesn't have, as one which needs another
-     * transport than the folder's, and the values of its inputs. An edit of one of them doesn't write the other.
+     * transport than the folder's, the values of its inputs and its environment, which the workspace of the project keeps
+     * (#2815). An edit of one of them doesn't write the other.
      */
     private void updateLocalValuesHint() {
         if (storedInRow == null || !(languageServerDefinition instanceof ProjectUserDefinedLanguageServerDefinition projectServer)) {
@@ -682,14 +696,9 @@ public class LanguageServerView implements Disposable {
                     || !projectServer.getTransport().equals(model.transport());
         }
         boolean localInputs = !localValues().getInputValues(projectServer.getId()).isEmpty();
-        String text = localCommand && localInputs
-                ? LanguageServerBundle.message("language.server.project.local.values.command.and.inputs")
-                : localCommand
-                ? LanguageServerBundle.message("language.server.project.local.values.command")
-                : localInputs
-                ? LanguageServerBundle.message("language.server.project.local.values.inputs")
-                : "";
-        storedInRow.update(text);
+        boolean localEnvironment = !EnvironmentVariablesData.DEFAULT.equals(EnvironmentVariablesData.create(
+                projectServer.getUserEnvironmentVariables(), projectServer.isIncludeSystemEnvironmentVariables()));
+        storedInRow.update(StoredInRow.localValuesText(localCommand, localInputs, localEnvironment));
     }
 
     private void syncInstallerValues() {
@@ -1625,14 +1634,6 @@ public class LanguageServerView implements Disposable {
         }
     }
 
-    /**
-     * Returns true for a language server which a project shares in its folder (#2588), which stores no environment
-     * variables.
-     */
-    private boolean isProjectServer() {
-        return languageServerDefinition instanceof ProjectUserDefinedLanguageServerDefinition;
-    }
-
     private UIConfiguration createUIConfiguration() {
         boolean isUserDefined = languageServerDefinition instanceof UserDefinedLanguageServerDefinition;
         var settingsContributor = languageServerDefinition.getLanguageServerSettingsContributor();
@@ -1641,8 +1642,6 @@ public class LanguageServerView implements Disposable {
         // Server tab configuration
         configuration.setShowServerName(false);
         configuration.setShowCommandLine(isUserDefined);
-        // A project shares no environment variables (#2588, Q1), which Apply wouldn't save
-        configuration.setShowEnvironmentVariables(!isProjectServer());
 
         // Mappings tab configuration
         configuration.setServerMappingsEditable(isUserDefined);

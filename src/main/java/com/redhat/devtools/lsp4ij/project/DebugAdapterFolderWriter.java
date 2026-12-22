@@ -96,7 +96,8 @@ import static com.redhat.devtools.lsp4ij.templates.ServerTemplate.URL_JSON_PROPE
  *     <li>a debug configuration whose id changes, as one which the migration of the DAP run configurations created,
  *     reads back with another id, which {@link #write} returns.</li>
  * </ul>
- * Environment variables aren't written, as the project shares none until #2588 part D.
+ * Environment variables aren't written, as the project shares none: each machine keeps its own in the workspace of
+ * the project ({@link ProjectServerLocalValues}, #2815).
  */
 @ApiStatus.Internal
 public final class DebugAdapterFolderWriter {

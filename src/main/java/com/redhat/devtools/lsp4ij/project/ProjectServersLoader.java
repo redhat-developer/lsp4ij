@@ -2534,7 +2534,9 @@ public final class ProjectServersLoader implements Disposable {
 
         @Override
         public void unregister(@NotNull ProjectUserDefinedDebugAdapterServerDefinition definition) {
-            adapters.unregister(definition);
+            // Its environment on this machine comes back with its folder, as once a branch which has it is checked out
+            // again
+            adapters.unregisterGone(definition);
         }
 
         @Override

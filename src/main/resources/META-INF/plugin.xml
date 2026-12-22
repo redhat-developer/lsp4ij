@@ -1024,6 +1024,9 @@
         <!-- The servers which the user chose for the references of shared files which several servers match (#2587) -->
         <projectService
                 serviceImplementation="com.redhat.devtools.lsp4ij.settings.ServerReferenceChoices"/>
+        <!-- The values of this machine of the servers which a project shares in .lsp4ij, in its workspace.xml (#2815) -->
+        <projectService
+                serviceImplementation="com.redhat.devtools.lsp4ij.project.ProjectServerLocalValues"/>
         <applicationService
                 id="com.redhat.devtools.lsp4ij.settings.GlobalLanguageServerSettings"
                 serviceImplementation="com.redhat.devtools.lsp4ij.settings.GlobalLanguageServerSettings"/>

@@ -33,10 +33,10 @@ import java.util.function.UnaryOperator;
  * A language server as the folder of a project stores it in {@code .lsp4ij/lsp/<name>/} (#2588), with one file per
  * setting: what the user defined, which the whole team shares.
  * <p>
- * It has no environment variables: those of the user's machine aren't shared until #2588 part D lets each machine
- * keep its own, so the folder has none, and its {@code env} is ignored. The values of the inputs of the command and
- * whether the installer ran are the machine's own, and the debug and trace preferences the user's own: they aren't in
- * the folder either.
+ * It has no environment variables: those of the user's machine aren't shared, as each machine keeps its own in the
+ * workspace of the project ({@link ProjectServerLocalValues}, #2815), so the folder has none, and its {@code env} is
+ * ignored. The values of the inputs of the command and whether the installer ran are the machine's own too, and the
+ * debug and trace preferences the user's own: they aren't in the folder either.
  *
  * @param id                                   the id of the language server, a UUID, which the project shares.
  * @param name                                 the name of the language server, or null for a folder without one.

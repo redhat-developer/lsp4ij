@@ -56,6 +56,7 @@ import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTranspo
 import com.redhat.devtools.lsp4ij.templates.ServerTemplate;
 import org.jetbrains.annotations.NotNull;
 
+import java.awt.Component;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
@@ -104,13 +105,15 @@ public class ProjectDebugAdapterFolderWriteTest extends ProjectDebugAdaptersTest
         assertNotNull(event);
         assertTrue(event.nameChanged);
         assertTrue(event.commandChanged);
-        assertFalse("a project shares no environment variables", event.userEnvironmentVariablesChanged);
-        assertFalse(event.includeSystemEnvironmentVariablesChanged);
+        assertTrue("the environment of this machine, which the workspace keeps (#2815)",
+                event.userEnvironmentVariablesChanged);
+        assertTrue(event.includeSystemEnvironmentVariablesChanged);
         assertFalse(event.mappingsChanged);
         assertFalse("a request without debug configurations keeps them", event.launchConfigurationsContentChanged);
         assertEquals("Renamed", projectAdapter.getDisplayName());
         assertEquals("project-adapter --renamed", projectAdapter.getCommandLine());
-        assertEquals(Map.of(), projectAdapter.getUserEnvironmentVariables());
+        assertEquals(Map.of("NOT_SHARED", "1"), projectAdapter.getUserEnvironmentVariables());
+        assertFalse(projectAdapter.isIncludeSystemEnvironmentVariables());
         assertEquals(List.of("changed project"), projectEvents);
         assertEquals("the listeners of the manager never hear of a project adapter", List.of(), applicationEvents);
 
@@ -709,21 +712,24 @@ public class ProjectDebugAdapterFolderWriteTest extends ProjectDebugAdaptersTest
         projectAdapters.remove(projectAdapter);
     }
 
-    public void testThePageOfAProjectAdapterHasNoEnvironmentVariables() throws Exception {
+    public void testThePageOfAProjectAdapterEditsTheEnvironmentOfThisMachineWhichTheFolderDoesntHave()
+            throws Exception {
         var projectAdapter = registerProjectAdapter(UUID.randomUUID().toString());
         var view = openView(projectAdapter);
 
         var fields = UIUtil.findComponentsOfType(view.getComponent(), EnvironmentVariablesComponent.class);
-        assertFalse("the page has the field of the environment variables, which it hides", fields.isEmpty());
-        assertTrue("a project shares no environment variables, which the page doesn't show",
-                fields.stream().noneMatch(component -> component.isVisible()));
+        assertTrue("the page shows the environment variables of this machine (#2815)",
+                fields.stream().anyMatch(Component::isVisible));
         view.setEnvData(EnvironmentVariablesData.create(Map.of("NOT_SHARED", "1"), false));
-        assertEquals("the hidden field takes no environment variables", Map.of(), view.getEnvData().getEnvs());
-        assertTrue(view.getEnvData().isPassParentEnvs());
-        assertFalse(view.isModified());
-        view.setCommandLine("project-adapter --edited");
+        assertTrue(view.isModified());
         view.apply();
         assertFalse(view.isModified());
+
+        assertEquals(Map.of("NOT_SHARED", "1"), projectAdapter.getUserEnvironmentVariables());
+        assertFalse(projectAdapter.isIncludeSystemEnvironmentVariables());
+        assertFalse("the environment variables stay out of the folder",
+                DebugAdapterFolderContent.read(folderOf(projectAdapter)).files().values().stream()
+                        .anyMatch(text -> text.contains("NOT_SHARED")));
     }
 
     public void testAModelOfAnotherDebugAdapterChangesNoFile() throws Exception {

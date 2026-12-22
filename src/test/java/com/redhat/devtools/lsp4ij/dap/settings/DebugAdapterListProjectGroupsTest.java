@@ -16,6 +16,8 @@ package com.redhat.devtools.lsp4ij.dap.settings;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
+import com.intellij.execution.configuration.EnvironmentVariablesComponent;
+import com.intellij.execution.configuration.EnvironmentVariablesData;
 import com.intellij.notification.Notification;
 import com.intellij.notification.Notifications;
 import com.intellij.openapi.actionSystem.AnAction;
@@ -65,6 +67,7 @@ import com.redhat.devtools.lsp4ij.project.ProjectDebugAdapters;
 import com.redhat.devtools.lsp4ij.project.ProjectDebugAdaptersTestCase;
 import com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport;
 import com.redhat.devtools.lsp4ij.project.ProjectUserDefinedDebugAdapterServerDefinition;
+import com.redhat.devtools.lsp4ij.project.StoredInRow;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
 import com.redhat.devtools.lsp4ij.settings.ServerGroupConfigurable;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
@@ -85,6 +88,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -346,14 +350,28 @@ public class DebugAdapterListProjectGroupsTest extends ProjectDebugAdaptersTestC
         ProjectServerTestSupport.dispatchTheEventsQueuedSoFar();
 
         assertEquals("installed-adapter --port ${port}", view.getCommandLine());
-        assertEquals(LanguageServerBundle.message("language.server.project.local.values.command"), visibleHint(view));
+        assertEquals(StoredInRow.localValuesText(true, false, false), visibleHint(view));
         view.setAttachPort("5005");
         configurable.apply();
         var read = read(projectAdapter);
         assertEquals("the Apply doesn't write it to the folder, as the hint says", "project-adapter", read.command());
         assertSame(UserDefinedTransport.STDIO, read.transport());
         assertEquals("5005", read.attachPort());
-        assertEquals(LanguageServerBundle.message("language.server.project.local.values.command"), visibleHint(view));
+        assertEquals(StoredInRow.localValuesText(true, false, false), visibleHint(view));
+        // And its environment, which the page shows, and which the workspace of the project keeps (#2815)
+        assertTrue("the page shows the environment variables of a debug adapter of the project",
+                UIUtil.uiTraverser(view.getComponent()).filter(EnvironmentVariablesComponent.class)
+                        .filter(Component::isVisible).isNotEmpty());
+        view.setEnvData(EnvironmentVariablesData.create(Map.of("TOKEN", "secret"), true));
+        configurable.apply();
+        assertEquals(Map.of("TOKEN", "secret"), projectAdapter.getUserEnvironmentVariables());
+        assertEquals(StoredInRow.localValuesText(true, false, true), visibleHint(view));
+        try (var files = Files.walk(projectAdapter.getFolder())) {
+            for (Path file : files.filter(Files::isRegularFile).toList()) {
+                assertFalse(file + " has the environment of this machine", Files.readString(file).contains("TOKEN"));
+            }
+        }
+
         var ideView = openPage(ideAdapter);
         assertTrue("a debug adapter of the IDE is stored in the IDE",
                 UIUtil.uiTraverser(ideView.getComponent()).filter(ActionLink.class)
@@ -1228,6 +1246,32 @@ public class DebugAdapterListProjectGroupsTest extends ProjectDebugAdaptersTestC
                 List.of(DAPBundle.message("dap.project.gone.edits", "Project adapter")), feedback);
     }
 
+    public void testAPullWhichRemovesADebugAdapterWhoseEnvironmentWasEditedTellsThatTheEditIsLost() throws Exception {
+        var projectAdapter = create(UUID.randomUUID().toString(), "Project adapter");
+        var applied = create(UUID.randomUUID().toString(), "Applied adapter");
+        // An environment of this machine which the page shows as it is, which isn't an edit
+        applied.setUserEnvironmentVariables(Map.of("APPLIED", "1"));
+        openSettings();
+        List<String> feedback = new ArrayList<>();
+        getProject().getMessageBus().connect(getTestRootDisposable()).subscribe(Notifications.TOPIC,
+                new Notifications() {
+                    @Override
+                    public void notify(@NotNull Notification notification) {
+                        feedback.add(notification.getContent());
+                    }
+                });
+        // An edit of the environment of this machine, which the folder doesn't have, and which isn't applied (#2815)
+        openPage(projectAdapter).setEnvData(EnvironmentVariablesData.create(Map.of("TOKEN", "secret"), true));
+        openPage(applied);
+
+        FileUtil.delete(projectAdapter.getFolder().toFile());
+        FileUtil.delete(applied.getFolder().toFile());
+        loadThePull();
+
+        assertEquals("only the debug adapter whose environment was edited is told",
+                List.of(DAPBundle.message("dap.project.gone.edits", "Project adapter")), feedback);
+    }
+
     public void testMoveToProjectWhoseCopyFailsKeepsTheDebugAdapterOfTheIde() {
         String serverId = UUID.randomUUID().toString();
         var ideAdapter = addIdeAdapter(serverId, "IDE adapter");
@@ -1683,43 +1727,64 @@ public class DebugAdapterListProjectGroupsTest extends ProjectDebugAdaptersTestC
         assertEquals("the user removed its edits with it", List.of(), feedback);
     }
 
-    public void testCopyAndMoveToProjectOfADebugAdapterWithEnvironmentVariablesAskAndTheirCancelWritesNothing() {
+    public void testCopyToProjectKeepsTheEnvironmentOfTheDebugAdapterOnThisMachineWithoutAsking() throws Exception {
         String serverId = UUID.randomUUID().toString();
         var ideAdapter = addIdeAdapter(serverId, "IDE adapter");
         ideAdapter.setUserEnvironmentVariables(Map.of("TOKEN", "secret"));
-        var messages = answerEach(Messages.CANCEL, Messages.CANCEL);
+        ideAdapter.setIncludeSystemEnvironmentVariables(false);
+        var messages = answerEach();
 
-        assertNull(DebugAdapterStoreActions.copyToProject(getProject(), ideAdapter));
-        assertNull(DebugAdapterStoreActions.moveToProject(getProject(), ideAdapter));
+        var projectAdapter = DebugAdapterStoreActions.copyToProject(getProject(), ideAdapter);
 
-        String environment = LanguageServerBundle.message("language.server.action.copy.to.project.environment",
-                "IDE adapter");
-        assertEquals(List.of(environment, DAPBundle.message(
-                "debug.adapter.action.move.to.project.confirm", "IDE adapter") + "\n\n" + environment), messages);
-        assertSame("the debug adapter of the IDE stays", ideAdapter,
-                DebugAdapterManager.getInstance().getDebugAdapterServerById(serverId));
-        assertNull(ProjectDebugAdapters.getInstance(getProject()).getDebugAdapterServer(serverId));
-        assertFalse("no folder is written", Files.exists(folder(getProject(), "IDE adapter")));
+        assertNotNull(projectAdapter);
+        assertEquals("the copy loses nothing, which nobody is asked about", List.of(), messages);
+        assertEquals(Map.of("TOKEN", "secret"), projectAdapter.getUserEnvironmentVariables());
+        assertFalse(projectAdapter.isIncludeSystemEnvironmentVariables());
+        assertNoEnvironmentIn(projectAdapter.getFolder());
     }
 
-    public void testCopyAndMoveToProjectOfADebugAdapterWhichDoesntIncludeTheSystemEnvironmentAskAndTheirCancelWritesNothing() {
+    public void testMoveToProjectAndBackToTheIdeKeepsTheEnvironmentOfTheDebugAdapterOnThisMachine() throws Exception {
         String serverId = UUID.randomUUID().toString();
         var ideAdapter = addIdeAdapter(serverId, "IDE adapter");
-        // Without environment variables: a copy in the project would include the system environment variables
-        ideAdapter.setIncludeSystemEnvironmentVariables(false);
-        var messages = answerEach(Messages.CANCEL, Messages.CANCEL);
+        ideAdapter.setUserEnvironmentVariables(Map.of("TOKEN", "secret"));
+        var messages = answerEach(Messages.OK);
 
-        assertNull(DebugAdapterStoreActions.copyToProject(getProject(), ideAdapter));
-        assertNull(DebugAdapterStoreActions.moveToProject(getProject(), ideAdapter));
+        var projectAdapter = DebugAdapterStoreActions.moveToProject(getProject(), ideAdapter);
 
-        String environment = LanguageServerBundle.message(
-                "language.server.action.copy.to.project.system.environment", "IDE adapter");
-        assertEquals(List.of(environment, DAPBundle.message(
-                "debug.adapter.action.move.to.project.confirm", "IDE adapter") + "\n\n" + environment), messages);
-        assertSame("the debug adapter of the IDE stays", ideAdapter,
-                DebugAdapterManager.getInstance().getDebugAdapterServerById(serverId));
-        assertNull(ProjectDebugAdapters.getInstance(getProject()).getDebugAdapterServer(serverId));
-        assertFalse("no folder is written", Files.exists(folder(getProject(), "IDE adapter")));
+        assertNotNull(projectAdapter);
+        assertEquals(List.of(DAPBundle.message("debug.adapter.action.move.to.project.confirm", "IDE adapter")),
+                messages);
+        assertEquals(Map.of("TOKEN", "secret"), projectAdapter.getUserEnvironmentVariables());
+        assertTrue(projectAdapter.isIncludeSystemEnvironmentVariables());
+        assertNoEnvironmentIn(projectAdapter.getFolder());
+
+        openSettings();
+        select(projectAdapter);
+        perform(action("language.server.action.move.to.ide"));
+
+        var back = DebugAdapterManager.getInstance().getDebugAdapterServerById(serverId);
+        assertInstanceOf(back, UserDefinedDebugAdapterServerDefinition.class);
+        try {
+            assertFalse(back instanceof ProjectUserDefinedDebugAdapterServerDefinition);
+            assertEquals(Map.of("TOKEN", "secret"),
+                    ((UserDefinedDebugAdapterServerDefinition) back).getUserEnvironmentVariables());
+        } finally {
+            DebugAdapterManager.getInstance().removeDebugAdapterServer(back);
+        }
+    }
+
+    /**
+     * Asserts that no file of the given folder of a debug adapter has its environment, which belongs to this machine
+     * (#2815).
+     */
+    private static void assertNoEnvironmentIn(@NotNull Path folder) throws IOException {
+        try (var files = Files.walk(folder)) {
+            for (Path file : files.filter(Files::isRegularFile).toList()) {
+                String content = Files.readString(file);
+                assertFalse(file + " has the environment of this machine", content.contains("TOKEN")
+                        || content.contains("secret") || content.contains("includeSystemEnvironmentVariables"));
+            }
+        }
     }
 
     public void testARunConfigurationOfADebugConfigurationWhichTookTheFileOfADeletedOneOfACopyKeepsItOnceTheCopyGoes() {
@@ -2121,10 +2186,13 @@ public class DebugAdapterListProjectGroupsTest extends ProjectDebugAdaptersTestC
      * Returns the hint of the given page which tells which values stay on this machine, if it shows.
      */
     private static @Nullable String visibleHint(@NotNull DebugAdapterServerView view) {
-        String hint = LanguageServerBundle.message("language.server.project.local.values.command");
+        Set<String> hints = new HashSet<>();
+        for (int values = 1; values < 8; values++) {
+            hints.add(StoredInRow.localValuesText((values & 1) != 0, (values & 2) != 0, (values & 4) != 0));
+        }
         return UIUtil.uiTraverser(view.getComponent()).filter(JLabel.class)
                 .filter(label -> label.isShowing() || label.isVisible())
-                .filter(label -> hint.equals(label.getText()))
+                .filter(label -> hints.contains(label.getText()))
                 .filter(JLabel::isVisible)
                 .map(JLabel::getText)
                 .first();

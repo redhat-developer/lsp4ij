@@ -10,6 +10,7 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.launching.ui;
 
+import com.intellij.execution.configuration.EnvironmentVariablesData;
 import com.intellij.notification.Notification;
 import com.intellij.notification.NotificationType;
 import com.intellij.notification.Notifications;
@@ -522,12 +523,6 @@ public class NewLanguageServerDialog extends DialogWrapper {
                 .forEach(listed::add);
         // What LSP4IJ couldn't use in the template is told below the fields too, without blocking OK
         templateProblems.forEach(problem -> listed.add(new ValidationInfo(problem).asWarning().withOKEnabled()));
-        // A project doesn't share environment variables, which may have secrets of this machine
-        var environmentVariables = languageServerPanel.getUserEnvironmentVariables();
-        if (storeChoice.isProjectChosen() && environmentVariables != null && !environmentVariables.isEmpty()) {
-            listed.add(new ValidationInfo(LanguageServerBundle.message("new.server.dialog.store.in.project.environment"))
-                    .asWarning().withOKEnabled());
-        }
         if (storeChoice.isProjectChosen()) {
             // As the trust may have changed since the dialog opened
             String unavailable = ServerStoreChoice.whyNotIn(project);
@@ -586,8 +581,10 @@ public class NewLanguageServerDialog extends DialogWrapper {
         var projectServers = ProjectLanguageServers.getInstance(project);
         ProjectLanguageServers.CreateResult result;
         try {
-            // The values of the inputs belong to this machine, which the project doesn't share
-            result = projectServers.create(model, this.languageServerPanel.getInputValues());
+            // The values of the inputs and the environment belong to this machine, which the project doesn't share:
+            // its workspace keeps them (#2815)
+            result = projectServers.create(model, this.languageServerPanel.getInputValues(),
+                    Objects.requireNonNullElse(this.languageServerPanel.getEnvData(), EnvironmentVariablesData.DEFAULT));
         } catch (RuntimeException e) {
             // Registered, as a listener cancelled what it does, which goes on up: the language server stays, with its
             // folder, and the dialog closes, as another OK would create another one
