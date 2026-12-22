@@ -20,7 +20,6 @@ import com.intellij.openapi.ui.ComponentValidator;
 import com.intellij.openapi.ui.ValidationInfo;
 import com.intellij.ui.IdeBorderFactory;
 import com.intellij.ui.components.ActionLink;
-import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.JBUI;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.settings.ui.DescriptionPanel;
@@ -46,6 +45,7 @@ import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import com.redhat.devtools.lsp4ij.templates.TemplateComparison;
 import com.redhat.devtools.lsp4ij.settings.ServerTrace;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
+import com.redhat.devtools.lsp4ij.ui.FormPanelBuilder;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -760,8 +760,7 @@ public class DebugAdapterServerView implements Disposable {
     }
 
     private JPanel createSettings(JComponent description, boolean launchingServerDefinition) {
-        FormBuilder builder = FormBuilder
-                .createFormBuilder()
+        FormPanelBuilder builder = new FormPanelBuilder()
                 .setFormLeftIndent(10);
         if (debugAdapterServer instanceof ProjectUserDefinedDebugAdapterServerDefinition projectServer) {
             // Above the tabs: where it is stored

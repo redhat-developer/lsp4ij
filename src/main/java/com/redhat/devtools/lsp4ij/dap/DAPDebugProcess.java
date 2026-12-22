@@ -57,7 +57,6 @@ import com.intellij.ui.AppUIUtil;
 import com.intellij.ui.components.JBLabel;
 import com.intellij.ui.content.Content;
 import com.intellij.util.concurrency.AppExecutorUtil;
-import com.intellij.util.ui.FormBuilder;
 import com.intellij.xdebugger.XDebugProcess;
 import com.intellij.xdebugger.XDebugSession;
 import com.intellij.xdebugger.XDebuggerManager;
@@ -115,6 +114,7 @@ import com.redhat.devtools.lsp4ij.internal.CompletableFutures;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.settings.ServerTrace;
 import com.redhat.devtools.lsp4ij.settings.ui.InstallerPanel;
+import com.redhat.devtools.lsp4ij.ui.FormPanelBuilder;
 import org.eclipse.lsp4j.debug.BreakpointLocation;
 import org.eclipse.lsp4j.debug.LoadedSourceEventArguments;
 import org.eclipse.lsp4j.debug.Module;
@@ -1387,7 +1387,7 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
      * @param installerOutput        what the installer printed at the start of the session, or null.
      * @return the panel of the "Installer" tab, which the caller disposes.
      */
-    static @NotNull InstallerPanel createInstallerPanel(@NotNull FormBuilder builder,
+    static @NotNull InstallerPanel createInstallerPanel(@NotNull FormPanelBuilder builder,
                                                         @Nullable String installerConfiguration,
                                                         @NotNull CommandLineUpdater commandLineUpdater,
                                                         @NotNull Project project,
@@ -1438,14 +1438,14 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
      * @param installerOutput        what the installer printed at the start of the session, or null.
      * @return the installer panel of the tab, or null without an installer.
      */
-    static @Nullable InstallerPanel createInstallerTabPanel(@NotNull FormBuilder builder,
+    static @Nullable InstallerPanel createInstallerTabPanel(@NotNull FormPanelBuilder builder,
                                                             @Nullable String installerConfiguration,
                                                             @NotNull CommandLineUpdater commandLineUpdater,
                                                             @NotNull Project project,
                                                             @Nullable DAPInstallerOutput installerOutput) {
         if (StringUtils.isBlank(installerConfiguration) && (installerOutput == null || installerOutput.isEmpty())) {
             builder.addComponent(new JBLabel(DAPBundle.message("dap.installer.tab.no.installer")));
-            builder.addComponentFillVertically(new JPanel(), 0);
+            builder.addComponentFillVertically(new JPanel()).withoutGapAbove();
             return null;
         }
         return createInstallerPanel(builder, installerConfiguration, commandLineUpdater, project, installerOutput);
@@ -1514,7 +1514,7 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
                                                                  @NotNull CommandLineUpdater commandLineUpdater,
                                                                  @NotNull Project project,
                                                                  @Nullable DAPInstallerOutput installerOutput) {
-                FormBuilder builder = FormBuilder.createFormBuilder();
+                FormPanelBuilder builder = new FormPanelBuilder();
                 var installerPanel = createInstallerTabPanel(builder, installerConfiguration, commandLineUpdater, project,
                         installerOutput);
                 Content customTab = ui.createContent(

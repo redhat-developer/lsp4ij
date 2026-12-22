@@ -13,13 +13,13 @@ package com.redhat.devtools.lsp4ij.dap.configurations;
 import com.intellij.execution.RunManager;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
-import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.UIUtil;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfigurationOptions.DebugAdapterField;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.settings.ui.DebugAdapterServerPanel;
+import com.redhat.devtools.lsp4ij.ui.FormPanelBuilder;
 import org.jetbrains.annotations.NotNull;
 
 import javax.swing.JComponent;
@@ -67,7 +67,7 @@ public class DAPSettingsEditorInstallerTabTest extends BasePlatformTestCase {
     public void testTheSettingsPageAndTheDialogOfANewDebugAdapterKeepTheirInstallerTab() {
         for (var mode : List.of(DebugAdapterServerPanel.EditionMode.EDIT_USER_DEFINED,
                 DebugAdapterServerPanel.EditionMode.NEW_USER_DEFINED)) {
-            var builder = FormBuilder.createFormBuilder();
+            var builder = new FormPanelBuilder();
             var panel = new DebugAdapterServerPanel(builder, null, mode, getProject());
             Disposer.register(getTestRootDisposable(), panel);
 

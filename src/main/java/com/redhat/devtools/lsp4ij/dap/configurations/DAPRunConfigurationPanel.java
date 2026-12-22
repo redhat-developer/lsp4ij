@@ -23,7 +23,6 @@ import com.intellij.ui.components.JBLabel;
 import com.intellij.ui.components.JBTextField;
 import com.intellij.ui.components.panels.VerticalLayout;
 import com.intellij.ui.dsl.listCellRenderer.BuilderKt;
-import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.JBUI;
 import com.intellij.util.ui.UIUtil;
 import com.intellij.util.ui.components.BorderLayoutPanel;
@@ -39,7 +38,6 @@ import com.redhat.devtools.lsp4ij.dap.settings.DebugAdapterServerListConfigurabl
 import com.redhat.devtools.lsp4ij.dap.settings.ui.DebugAdapterServerPanel;
 import com.redhat.devtools.lsp4ij.dap.settings.ui.DebugSessionPanel;
 import com.redhat.devtools.lsp4ij.dap.settings.ui.NewDebugAdapterServerDialog;
-import com.redhat.devtools.lsp4ij.dap.settings.ui.PreferredHeightGridBagLayout;
 import com.redhat.devtools.lsp4ij.installation.CommandLineUpdater;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.project.ProjectDebugAdapters;
@@ -47,6 +45,7 @@ import com.redhat.devtools.lsp4ij.settings.ServerReference;
 import com.redhat.devtools.lsp4ij.settings.ServerReferenceChoices;
 import com.redhat.devtools.lsp4ij.settings.ServerTrace;
 import com.redhat.devtools.lsp4ij.settings.ui.DescriptionPanel;
+import com.redhat.devtools.lsp4ij.ui.FormPanelBuilder;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Nls;
 import org.jetbrains.annotations.NotNull;
@@ -60,10 +59,8 @@ import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
 import javax.swing.SwingConstants;
-import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
-import java.awt.GridBagLayout;
 import java.awt.event.ItemEvent;
 import java.util.Collection;
 import java.util.Comparator;
@@ -348,11 +345,11 @@ public final class DAPRunConfigurationPanel implements Disposable {
         this.project = project;
         this.changeListener = changeListener;
         // Its rows keep their heights in a dialog which is narrower than the page (#2618)
-        FormBuilder oneForm = fragmented ? null : PreferredHeightGridBagLayout.createFormBuilder();
-        Map<Part, FormBuilder> forms = new EnumMap<>(Part.class);
-        Function<Part, FormBuilder> formOf = part -> forms.computeIfAbsent(part,
-                newPart -> oneForm != null ? oneForm : PreferredHeightGridBagLayout.createFormBuilder());
-        FormBuilder builder = formOf.apply(Part.DEBUG_ADAPTER);
+        FormPanelBuilder oneForm = fragmented ? null : new FormPanelBuilder();
+        Map<Part, FormPanelBuilder> forms = new EnumMap<>(Part.class);
+        Function<Part, FormPanelBuilder> formOf = part -> forms.computeIfAbsent(part,
+                newPart -> oneForm != null ? oneForm : new FormPanelBuilder());
+        FormPanelBuilder builder = formOf.apply(Part.DEBUG_ADAPTER);
 
         // Debug adapter, with Edit… and New…
         debugAdapterCombo.setRenderer(BuilderKt.textListCellRenderer(this::getText));
@@ -374,7 +371,11 @@ public final class DAPRunConfigurationPanel implements Disposable {
                         .addToRight(importButton));
         var debugAdapterRow = JBUI.Panels.simplePanel(UIUtil.DEFAULT_HGAP, 0)
                 .addToCenter(debugAdapterCombo)
-                .addToRight(buttons);
+                .addToRight(buttons)
+                // As narrow as a narrow dialog makes the form, the drop-down narrower than its items: since IntelliJ
+                // 2026.3 the Kotlin UI DSL keeps a field of a form as wide as its minimum width, which a drop-down and
+                // its buttons have as their preferred width, as wide as "Missing: <id>" (#2798)
+                .withMinimumWidth(60);
         var debugAdapterLabel = new JBLabel(DAPBundle.message("dap.settings.editor.server.field"));
         debugAdapterLabel.setLabelFor(debugAdapterCombo);
         builder.addLabeledComponent(debugAdapterLabel, debugAdapterRow);
@@ -410,15 +411,15 @@ public final class DAPRunConfigurationPanel implements Disposable {
         commandLabel.setLabelFor(commandField);
         var commandForm = formOf.apply(Part.COMMAND);
         commandForm.addLabeledComponent(commandLabel, commandRow);
-        // Without a gap above: the form puts an empty label at their left, whose gap would stay while they are hidden
-        commandForm.addComponentToRightColumn(expandedCommandLabel, 0);
+        // Right below the command, as hints of it, which hide without leaving a gap
+        commandForm.addComponentToRightColumn(expandedCommandLabel).withoutGapAbove();
         enterCommandLink.addHyperlinkListener(e -> editDebugAdapter());
         var enterCommandPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
         enterCommandPanel.add(enterCommandLink);
         noCommandHint.addToCenter(
                 DescriptionPanel.create(DAPBundle.message("dap.settings.editor.server.command.none")));
         noCommandHint.addToBottom(enterCommandPanel);
-        commandForm.addComponentToRightColumn(noCommandHint, 0);
+        commandForm.addComponentToRightColumn(noCommandHint).withoutGapAbove();
         sessionPanel.addStartingDebugAdapterListener(this::updateCommand);
 
         // Trace, for one debug session
@@ -554,29 +555,15 @@ public final class DAPRunConfigurationPanel implements Disposable {
      * aligns them: the label of each one as wide as the widest of them, also of a part which isn't shown, so that the
      * fields don't move as the user adds or removes an option.
      */
-    private static void alignLabels(@NotNull Collection<FormBuilder> forms) {
+    private static void alignLabels(@NotNull Collection<FormPanelBuilder> forms) {
         List<JBLabel> labels = forms.stream()
-                .map(FormBuilder::getPanel)
-                .flatMap(form -> Stream.of(form.getComponents())
-                        .filter(component -> isLabelOfARow(form, component))
-                        .map(JBLabel.class::cast))
+                .flatMap(form -> form.getRowLabels().stream())
+                .filter(label -> label instanceof JBLabel && StringUtils.isNotBlank(label.getText()))
+                .map(JBLabel.class::cast)
                 .toList();
         labels.stream()
                 .max(Comparator.comparingInt(label -> label.getPreferredSize().width))
                 .ifPresent(widest -> labels.forEach(label -> label.setAnchor(widest)));
-    }
-
-    /**
-     * Returns true if the given component of a form is the label of a row, at the left of its field, and not a label
-     * above a field, or the empty label which the form puts at the left of a component of the right column.
-     */
-    private static boolean isLabelOfARow(@NotNull JPanel form, @NotNull Component component) {
-        if (!(component instanceof JBLabel label) || StringUtils.isBlank(label.getText())
-                || !(form.getLayout() instanceof GridBagLayout layout)) {
-            return false;
-        }
-        var constraints = layout.getConstraints(component);
-        return constraints.gridx == 0 && constraints.gridwidth == 1;
     }
 
     /**
@@ -1427,7 +1414,7 @@ public final class DAPRunConfigurationPanel implements Disposable {
 
     /**
      * The form of a part, which a fragment of the fragmented editor shows: its minimum height is its preferred height,
-     * as the one form of the parts keeps its rows at their preferred heights ({@link PreferredHeightGridBagLayout}),
+     * as the Kotlin UI DSL keeps the rows of the one form of the parts at their preferred heights (#2798),
      * since the page of the fragments, narrower than its preferred width in a narrow dialog, lays them out at their
      * minimum sizes, which would cut the JSON of the DAP parameters, or a hint, off (#2618). It is hidden while its
      * part has nothing to show, as the command while the run doesn't start the debug adapter.

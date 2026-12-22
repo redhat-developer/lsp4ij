@@ -16,10 +16,10 @@ import com.google.gson.JsonObject;
 import com.intellij.execution.RunManager;
 import com.intellij.openapi.fileTypes.FileTypeManager;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
-import com.intellij.util.ui.FormBuilder;
 import com.redhat.devtools.lsp4ij.dap.settings.ui.DebugAdapterServerPanel;
 import com.redhat.devtools.lsp4ij.settings.ui.ServerMappingsPanel;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
+import com.redhat.devtools.lsp4ij.ui.FormPanelBuilder;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -142,7 +142,7 @@ public class DAPSettingsEditorMappingsTest extends BasePlatformTestCase {
      * Returns the mappings of the settings page of a debug adapter, those of a language server (#2571).
      */
     private @NotNull ServerMappingsPanel mappingsPanel() {
-        return new DebugAdapterServerPanel(FormBuilder.createFormBuilder(), null,
+        return new DebugAdapterServerPanel(new FormPanelBuilder(), null,
                 DebugAdapterServerPanel.EditionMode.NEW_USER_DEFINED, getProject()).getMappingsPanel();
     }
 }

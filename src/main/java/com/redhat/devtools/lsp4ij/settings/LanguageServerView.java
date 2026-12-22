@@ -31,7 +31,6 @@ import com.intellij.openapi.util.text.HtmlChunk;
 import com.intellij.ui.components.ActionLink;
 import com.intellij.ui.components.JBCheckBox;
 import com.intellij.ui.components.JBLabel;
-import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.JBUI;
 import com.redhat.devtools.lsp4ij.settings.ui.DescriptionPanel;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
@@ -63,6 +62,7 @@ import com.redhat.devtools.lsp4ij.settings.ui.ServerMappingsPanel;
 import com.redhat.devtools.lsp4ij.settings.ui.WorkspaceFoldersPanel;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import com.redhat.devtools.lsp4ij.templates.TemplateComparison;
+import com.redhat.devtools.lsp4ij.ui.FormPanelBuilder;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -1455,8 +1455,7 @@ public class LanguageServerView implements Disposable {
     }
 
     private JPanel createSettings(JComponent description, boolean launchingServerDefinition) {
-        FormBuilder builder = FormBuilder
-                .createFormBuilder()
+        FormPanelBuilder builder = new FormPanelBuilder()
                 .setFormLeftIndent(10);
         var uiConfiguration = createUIConfiguration();
 

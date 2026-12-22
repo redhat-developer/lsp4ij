@@ -16,9 +16,9 @@ import com.intellij.notification.Notifications;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.testFramework.LightPlatformTestCase;
 import com.intellij.testFramework.PlatformTestUtil;
-import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.UIUtil;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
+import com.redhat.devtools.lsp4ij.ui.FormPanelBuilder;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.List;
@@ -70,7 +70,7 @@ public class InstallerPanelErrorTest extends LightPlatformTestCase {
                 notifications.add(notification);
             }
         });
-        FormBuilder builder = FormBuilder.createFormBuilder();
+        FormPanelBuilder builder = new FormPanelBuilder();
         var installerPanel = new InstallerPanel(builder, true, getProject());
         try {
             installerPanel.getInstallerConfigurationWidget().setText(installerConfiguration);

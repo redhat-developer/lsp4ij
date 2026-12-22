@@ -16,10 +16,10 @@ import com.intellij.ui.PortField;
 import com.intellij.ui.components.JBLabel;
 import com.intellij.ui.components.JBRadioButton;
 import com.intellij.ui.components.JBTextField;
-import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.JBUI;
 import com.redhat.devtools.lsp4ij.server.definition.launching.TransportSupport;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
+import com.redhat.devtools.lsp4ij.ui.FormPanelBuilder;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Nls;
 import org.jetbrains.annotations.NotNull;
@@ -87,6 +87,11 @@ public final class TransportFields {
     // Auto and Fixed have a row of their own, whose gaps hide with them, so the port lines up with the host without them
     private final JPanel portChoice = row(GAP, autoPort, fixedPort);
     private final JPanel portRow = row(0, portChoice, port);
+    // Each socket mode in a row of its own: the Kotlin UI DSL, which lays out the form, refuses a radio button which is
+    // the field of a row, outside a button group of the DSL (#2798)
+    private final JPanel attachRow = row(0, attach);
+    private final JPanel startAndConnectRow = row(0, startAndConnect);
+    private final JPanel startAndAcceptRow = row(0, startAndAccept);
     private final List<Runnable> changeListeners = new ArrayList<>();
     private List<TransportSupport> supportedTransports = List.of();
     // False for a debug adapter, whose only socket mode is START_AND_CONNECT: its fields have no mode and no host
@@ -150,25 +155,25 @@ public final class TransportFields {
      *
      * @param builder the form of the Server tab.
      */
-    public void addTo(@NotNull FormBuilder builder) {
+    public void addTo(@NotNull FormPanelBuilder builder) {
         if (!hasSocketModes) {
             // Neither the modes, nor the host, nor the hints of a template, which a debug adapter hasn't got
             builder.addLabeledComponent(message("language.server.transport"), transportRow);
             builder.addLabeledComponent(portLabel, portRow);
-            builder.addComponent(portHint, 0);
+            builder.addComponent(portHint).withoutGapAbove();
             return;
         }
         builder.addLabeledComponent(message("language.server.transport"), transportRow);
-        builder.addComponent(stdioOnlyHint, 0);
-        builder.addComponent(socketOnlyHint, 0);
-        builder.addLabeledComponent(socketLabel, attach);
-        builder.addLabeledComponent(startAndConnectLabel, startAndConnect);
-        builder.addLabeledComponent(startAndAcceptLabel, startAndAccept);
-        templateSocketHints.forEach(hint -> builder.addComponent(hint, 0));
+        builder.addComponent(stdioOnlyHint).withoutGapAbove();
+        builder.addComponent(socketOnlyHint).withoutGapAbove();
+        builder.addLabeledComponent(socketLabel, attachRow);
+        builder.addLabeledComponent(startAndConnectLabel, startAndConnectRow);
+        builder.addLabeledComponent(startAndAcceptLabel, startAndAcceptRow);
+        templateSocketHints.forEach(hint -> builder.addComponent(hint).withoutGapAbove());
         builder.addLabeledComponent(hostLabel, host);
         builder.addLabeledComponent(portLabel, portRow);
-        builder.addComponent(portHint, 0);
-        builder.addComponent(attachPortHint, 0);
+        builder.addComponent(portHint).withoutGapAbove();
+        builder.addComponent(attachPortHint).withoutGapAbove();
     }
 
     /**
@@ -349,8 +354,8 @@ public final class TransportFields {
     private void update() {
         boolean isSocket = socket.isSelected();
         boolean isAttach = isSocket && attach.isSelected();
-        for (var component : List.of(socketLabel, attach, startAndConnectLabel, startAndConnect, startAndAcceptLabel,
-                startAndAccept)) {
+        for (var component : List.of(socketLabel, attach, attachRow, startAndConnectLabel, startAndConnect,
+                startAndConnectRow, startAndAcceptLabel, startAndAccept, startAndAcceptRow)) {
             component.setVisible(isSocket && hasSocketModes);
         }
         hostLabel.setVisible(isAttach);

@@ -26,7 +26,6 @@ import com.intellij.ui.components.JBLabel;
 import com.intellij.ui.components.JBTextField;
 import com.intellij.ui.components.fields.ExtendableTextField;
 import com.intellij.ui.components.panels.VerticalLayout;
-import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.JBUI;
 import com.intellij.util.ui.UIUtil;
 import com.intellij.util.ui.components.BorderLayoutPanel;
@@ -41,6 +40,7 @@ import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.settings.ui.DescriptionPanel;
 import com.redhat.devtools.lsp4ij.settings.ui.SchemaBackedJsonTextField;
 import com.redhat.devtools.lsp4ij.templates.TemplateComparison;
+import com.redhat.devtools.lsp4ij.ui.FormPanelBuilder;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Nls;
 import org.jetbrains.annotations.NotNull;
@@ -259,7 +259,7 @@ public final class DebugSessionPanel {
     // REFER: told when whether the run starts the debug adapter may have changed
     private final @NotNull List<Runnable> startingDebugAdapterListeners = new ArrayList<>();
 
-    public DebugSessionPanel(@NotNull FormBuilder builder, @NotNull Mode mode, @NotNull Project project) {
+    public DebugSessionPanel(@NotNull FormPanelBuilder builder, @NotNull Mode mode, @NotNull Project project) {
         this(part -> builder, mode, project);
     }
 
@@ -272,7 +272,7 @@ public final class DebugSessionPanel {
      * @param mode     where the panel is.
      * @param project  the project.
      */
-    public DebugSessionPanel(@NotNull Function<Part, FormBuilder> builders, @NotNull Mode mode,
+    public DebugSessionPanel(@NotNull Function<Part, FormPanelBuilder> builders, @NotNull Mode mode,
                              @NotNull Project project) {
         this.project = project;
         this.mode = mode;
@@ -412,7 +412,7 @@ public final class DebugSessionPanel {
         parametersForm.addComponent(parametersLabel);
         if (mode == Mode.REFER) {
             // At the height of its text, so that what follows it stays next to it
-            parametersForm.addComponent(parameters, 0);
+            parametersForm.addComponent(parameters).withoutGapAbove();
             referred = createParametersSource("dap.settings.editor.configuration.parameters.referred",
                     "dap.settings.editor.configuration.parameters.edit", this::editParameters);
             compareLink = TemplateComparison.createLink(
@@ -438,7 +438,7 @@ public final class DebugSessionPanel {
         } else {
             // The JSON editor of the DAP parameters takes the rest of the Configuration tab of a debug adapter, and
             // scrolls itself, rather than being as high as its text and cut off at the bottom of the tab (#2561)
-            parametersForm.addComponentFillVertically(parameters, 0);
+            parametersForm.addComponentFillVertically(parameters).withoutGapAbove();
             referred = null;
             ownCopy = null;
             compareLink = null;
@@ -465,7 +465,7 @@ public final class DebugSessionPanel {
      * changes (#2558): only the comment of the check box, which says what an attach does, is hidden for a launch. The
      * Address and the Port are on lines of their own too ({@link #createAttachFields()}).
      */
-    private void addDebugMode(@NotNull FormBuilder builder) {
+    private void addDebugMode(@NotNull FormPanelBuilder builder) {
         var debugModeLabel = new JBLabel(DAPBundle.message("dap.settings.editor.configuration.debug.mode"));
         builder.addLabeledComponent(debugModeLabel, atPreferredWidth(launchRadioButton));
         debugModeLabel.setLabelFor(launchRadioButton);
@@ -474,7 +474,7 @@ public final class DebugSessionPanel {
         builder.addComponentToRightColumn(alignedWithTextOf(atPreferredWidth(attachStartServerCheckBox),
                 attachRadioButton));
         // Under the text of the check box, which it is the comment of
-        builder.addComponentToRightColumn(attachStartServerComment, 0);
+        builder.addComponentToRightColumn(attachStartServerComment).withoutGapAbove();
     }
 
     /**

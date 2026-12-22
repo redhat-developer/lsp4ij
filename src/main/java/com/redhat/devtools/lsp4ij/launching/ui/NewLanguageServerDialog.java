@@ -24,7 +24,6 @@ import com.intellij.openapi.ui.ValidationInfo;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.ui.DocumentAdapter;
 import com.intellij.ui.HyperlinkLabel;
-import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.JBUI;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
@@ -45,6 +44,7 @@ import com.redhat.devtools.lsp4ij.server.definition.launching.TransportSupport;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
 import com.redhat.devtools.lsp4ij.settings.ui.LanguageServerPanel;
+import com.redhat.devtools.lsp4ij.ui.FormPanelBuilder;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -122,8 +122,7 @@ public class NewLanguageServerDialog extends DialogWrapper {
 
     @Override
     protected @Nullable JComponent createCenterPanel() {
-        FormBuilder builder = FormBuilder
-                .createFormBuilder();
+        FormPanelBuilder builder = new FormPanelBuilder();
 
         // Template combo
         createTemplatePanel(builder);
@@ -233,7 +232,7 @@ public class NewLanguageServerDialog extends DialogWrapper {
         return configuration;
     }
 
-    private void createTemplatePanel(@NotNull FormBuilder builder) {
+    private void createTemplatePanel(@NotNull FormPanelBuilder builder) {
         JPanel templatePanel = new JPanel(new FlowLayout(FlowLayout.LEFT));
         // Create "Choose template..." hyperlink
         final var selectTemplateHyperLink =  new HyperlinkLabel(LanguageServerBundle.message("new.language.server.dialog.choose.template"));

@@ -12,10 +12,10 @@ import com.intellij.ui.PortField;
 import com.intellij.ui.components.JBLabel;
 import com.intellij.ui.components.JBRadioButton;
 import com.intellij.ui.components.JBTextField;
-import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.UIUtil;
 import com.redhat.devtools.lsp4ij.server.definition.launching.TransportSupport;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
+import com.redhat.devtools.lsp4ij.ui.FormPanelBuilder;
 import org.jetbrains.annotations.NotNull;
 
 import javax.swing.*;
@@ -39,7 +39,7 @@ public class TransportFieldsTest extends LightPlatformTestCase {
     protected void setUp() throws Exception {
         super.setUp();
         fields = new TransportFields();
-        var builder = FormBuilder.createFormBuilder();
+        var builder = new FormPanelBuilder();
         fields.addTo(builder);
         form = builder.getPanel();
     }

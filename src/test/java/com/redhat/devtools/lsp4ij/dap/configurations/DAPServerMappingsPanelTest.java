@@ -12,12 +12,12 @@ package com.redhat.devtools.lsp4ij.dap.configurations;
 
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.intellij.ui.table.TableView;
-import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.UIUtil;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.dap.settings.ui.DebugAdapterServerPanel;
 import com.redhat.devtools.lsp4ij.settings.ui.ServerMappingsPanel;
+import com.redhat.devtools.lsp4ij.ui.FormPanelBuilder;
 import org.jetbrains.annotations.NotNull;
 
 import javax.swing.*;
@@ -38,7 +38,7 @@ public class DAPServerMappingsPanelTest extends BasePlatformTestCase {
     private static final Set<String> MAPPING_COLUMNS = Set.of(LANGUAGE, FILE_TYPE, FILE_NAME_PATTERNS);
 
     public void testTheMappingsOfADapServerHaveNoLanguageIdColumn() {
-        var builder = FormBuilder.createFormBuilder();
+        var builder = new FormPanelBuilder();
         var page = new DebugAdapterServerPanel(builder, null, DebugAdapterServerPanel.EditionMode.NEW_USER_DEFINED,
                 getProject());
 
@@ -57,7 +57,7 @@ public class DAPServerMappingsPanelTest extends BasePlatformTestCase {
     }
 
     public void testTheMappingsOfALanguageServerKeepTheLanguageIdColumn() {
-        var builder = FormBuilder.createFormBuilder();
+        var builder = new FormPanelBuilder();
         new ServerMappingsPanel(builder, true);
 
         assertEquals(List.of(List.of(LANGUAGE, LANGUAGE_ID), List.of(FILE_TYPE, LANGUAGE_ID), List.of(FILE_NAME_PATTERNS, LANGUAGE_ID)),

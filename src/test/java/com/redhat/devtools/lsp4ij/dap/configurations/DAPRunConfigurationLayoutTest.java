@@ -147,6 +147,15 @@ public class DAPRunConfigurationLayoutTest extends BasePlatformTestCase {
         assertTrue("the Port is shown whole", isShownWhole(port, page));
     }
 
+    public void testTheFieldsOfTheFragmentsStartAtTheSameX() {
+        // The debug adapter and the trace are in two fragments, each a form, whose labels are as wide as each other
+        var page = createPage(attach(SERVER_ID, ATTACH));
+        show(page, page.getPreferredSize().width);
+
+        assertEquals("the trace starts where the debug adapter starts",
+                boundsIn(debugAdapterCombo(page), page).x, boundsIn(traceCombo(page), page).x);
+    }
+
     public void testTheDapParametersAreAsHighAsTheirJson() {
         var page = createPage(attach(SERVER_ID, ATTACH));
         show(page, page.getPreferredSize().width);

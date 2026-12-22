@@ -26,7 +26,6 @@ import com.intellij.ui.components.JBScrollPane;
 import com.intellij.ui.components.JBTabbedPane;
 import com.intellij.ui.components.JBTextField;
 import com.intellij.ui.scale.JBUIScale;
-import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.UIUtil;
 import com.intellij.util.ui.components.BorderLayoutPanel;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
@@ -48,6 +47,7 @@ import com.redhat.devtools.lsp4ij.settings.ui.ServerMappingsPanel;
 import com.redhat.devtools.lsp4ij.settings.ui.TransportFields;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
+import com.redhat.devtools.lsp4ij.ui.FormPanelBuilder;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -56,6 +56,7 @@ import javax.swing.*;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import java.awt.*;
+import java.util.ArrayList;
 import java.util.List;
 
 import static com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils.resolveCommandLine;
@@ -88,8 +89,12 @@ public class DebugAdapterServerPanel implements Disposable {
     private ServerMappingsPanel mappingsPanel;
     // Configuration settings
     private DebugSessionPanel sessionPanel;
+    // Puts the panels of the forms of the tabs into the tabs, once their rows are added: the Kotlin UI DSL lays out a
+    // form when its panel is created (#2798); null once they are put, when a tab can no longer be added
+    private @Nullable List<Runnable> tabPanels = new ArrayList<>();
 
-    public DebugAdapterServerPanel(@NotNull FormBuilder builder,
+    @ApiStatus.Internal
+    public DebugAdapterServerPanel(@NotNull FormPanelBuilder builder,
                                    @Nullable JComponent description,
                                    @NotNull EditionMode mode,
                                    @NotNull Project project) {
@@ -106,10 +111,11 @@ public class DebugAdapterServerPanel implements Disposable {
      * @param showFactoryCombo ignored.
      * @param project          the project.
      * @deprecated since 0.31.0, the editor of a run configuration chooses its debug adapter itself, and no longer
-     * uses this panel: use {@link #DebugAdapterServerPanel(FormBuilder, JComponent, EditionMode, Project)}.
+     * uses this panel: use {@link #DebugAdapterServerPanel(FormPanelBuilder, JComponent, EditionMode, Project)}.
      */
     @Deprecated(since = "0.31.0")
-    public DebugAdapterServerPanel(@NotNull FormBuilder builder,
+    @ApiStatus.Internal
+    public DebugAdapterServerPanel(@NotNull FormPanelBuilder builder,
                                    @Nullable JComponent description,
                                    @NotNull EditionMode mode,
                                    boolean showFactoryCombo,
@@ -117,16 +123,23 @@ public class DebugAdapterServerPanel implements Disposable {
         this(builder, description, mode, project);
     }
 
-    private static FormBuilder addTab(JBTabbedPane tabbedPane, String tabTitle) {
+    private @NotNull List<Runnable> tabPanels() {
+        if (tabPanels == null) {
+            throw new IllegalStateException("The panels of the tabs are made: a tab added now would stay empty");
+        }
+        return tabPanels;
+    }
+
+    private FormPanelBuilder addTab(JBTabbedPane tabbedPane, String tabTitle) {
         return addTab(tabbedPane, tabTitle, true);
     }
 
     @NotNull
-    private static FormBuilder addTab(JBTabbedPane tabbedPane, String tabTitle, boolean addToTop) {
-        FormBuilder builder = FormBuilder.createFormBuilder();
+    private FormPanelBuilder addTab(JBTabbedPane tabbedPane, String tabTitle, boolean addToTop) {
+        FormPanelBuilder builder = new FormPanelBuilder();
         var tabPanel = new BorderLayoutPanel();
         if (addToTop) {
-            tabPanel.addToTop(builder.getPanel());
+            tabPanels().add(() -> tabPanel.addToTop(builder.getPanel()));
             // A tab of fields scrolls inside the tab when they don't fit, so that the tab headers stay visible, as the
             // tabs of fields of a language server do: the settings page itself doesn't scroll, and cut off what didn't
             // fit (#2561)
@@ -134,7 +147,7 @@ public class DebugAdapterServerPanel implements Disposable {
         } else {
             // A tab whose content fills it, such as a JSON editor, which scrolls itself, is not put in a scroll pane:
             // a scroll pane around a JSON editor breaks its keyboard navigation (#655)
-            tabPanel.addToCenter(builder.getPanel());
+            tabPanels().add(() -> tabPanel.addToCenter(builder.getPanel()));
             tabbedPane.add(tabTitle, tabPanel);
         }
         return builder;
@@ -146,10 +159,10 @@ public class DebugAdapterServerPanel implements Disposable {
      * stay visible (#2561).
      */
     @NotNull
-    private static FormBuilder addFilledTab(JBTabbedPane tabbedPane, String tabTitle) {
-        FormBuilder builder = FormBuilder.createFormBuilder();
+    private FormPanelBuilder addFilledTab(JBTabbedPane tabbedPane, String tabTitle) {
+        FormPanelBuilder builder = new FormPanelBuilder();
         var tabPanel = new FillOrScrollPanel();
-        tabPanel.addToCenter(builder.getPanel());
+        tabPanels().add(() -> tabPanel.addToCenter(builder.getPanel()));
         tabbedPane.add(tabTitle, ScrollPaneFactory.createScrollPane(tabPanel, true));
         return builder;
     }
@@ -219,9 +232,9 @@ public class DebugAdapterServerPanel implements Disposable {
         return label;
     }
 
-    private void createUI(FormBuilder builder, JComponent description, EditionMode mode) {
+    private void createUI(FormPanelBuilder builder, JComponent description, EditionMode mode) {
         var mainTabbedPane = new JBTabbedPane();
-        builder.addComponentFillVertically(mainTabbedPane, 0);
+        builder.addComponentFillVertically(mainTabbedPane).withoutGapAbove();
 
         // Server tab
         addServerTab(mainTabbedPane, description, mode);
@@ -235,12 +248,14 @@ public class DebugAdapterServerPanel implements Disposable {
             // created yet
             addInstallerTab(mainTabbedPane, mode == EditionMode.EDIT_USER_DEFINED);
         }
+        tabPanels().forEach(Runnable::run);
+        tabPanels = null;
     }
 
     private void addServerTab(JBTabbedPane tabbedPane, JComponent description, EditionMode mode) {
-        FormBuilder serverTab = addTab(tabbedPane, DAPBundle.message("dap.settings.editor.server.tab"));
+        FormPanelBuilder serverTab = addTab(tabbedPane, DAPBundle.message("dap.settings.editor.server.tab"));
         if (description != null) {
-            serverTab.addComponent(description, 0);
+            serverTab.addComponent(description).withoutGapAbove();
         }
         createServerUrl(serverTab);
         if (mode == EditionMode.NEW_USER_DEFINED) {
@@ -267,7 +282,7 @@ public class DebugAdapterServerPanel implements Disposable {
     }
 
     private void addMappingsTab(JBTabbedPane tabbedPane, EditionMode mode) {
-        FormBuilder mappingsTab = addFilledTab(tabbedPane, DAPBundle.message("dap.settings.editor.mappings.tab"));
+        FormPanelBuilder mappingsTab = addFilledTab(tabbedPane, DAPBundle.message("dap.settings.editor.mappings.tab"));
         // The mappings of a language server, without its Language Id column (#2571): its tables fill the tab, and scroll
         // themselves
         this.mappingsPanel = new ServerMappingsPanel(mappingsTab, mode != EditionMode.EDIT_EXTENSION,
@@ -275,13 +290,13 @@ public class DebugAdapterServerPanel implements Disposable {
     }
 
     private void addConfigurationTab(JBTabbedPane tabbedPane) {
-        FormBuilder configurationTab = addFilledTab(tabbedPane,
+        FormPanelBuilder configurationTab = addFilledTab(tabbedPane,
                 DAPBundle.message("dap.settings.editor.configuration.tab"));
         sessionPanel = new DebugSessionPanel(configurationTab, DebugSessionPanel.Mode.EDIT, project);
     }
 
     private void addInstallerTab(@NotNull JBTabbedPane tabbedPane, boolean canExecuteInstaller) {
-        FormBuilder installerTab = addTab(tabbedPane, DAPBundle.message("dap.settings.editor.installer.tab"), false);
+        FormPanelBuilder installerTab = addTab(tabbedPane, DAPBundle.message("dap.settings.editor.installer.tab"), false);
         this.installerPanel = new InstallerPanel(installerTab, canExecuteInstaller,
                 ServerInstallerDescriptor.ServerKind.DEBUG_ADAPTER, project);
     }
@@ -294,27 +309,27 @@ public class DebugAdapterServerPanel implements Disposable {
         sessionPanel.refreshLaunchConfigurations(launchConfigurations);
     }
 
-    private void createServerUrl(@NotNull FormBuilder serverTab) {
+    private void createServerUrl(@NotNull FormPanelBuilder serverTab) {
         // Add hidden server url
         serverUrlHyperlink = new HyperlinkLabel();
         serverUrlHyperlink.setTextWithHyperlink(LanguageServerBundle.message("language.server.url", ""));
         serverUrlHyperlink.setVisible(false);
-        serverTab.addComponent(serverUrlHyperlink, 0);
+        serverTab.addComponent(serverUrlHyperlink).withoutGapAbove();
     }
 
-    private void createServerNameField(FormBuilder builder) {
+    private void createServerNameField(FormPanelBuilder builder) {
         serverNameField = new JBTextField();
         builder.addLabeledComponent(DAPBundle.message("dap.settings.editor.server.name.field"), serverNameField);
     }
 
-    private void createCommandLineField(FormBuilder builder) {
+    private void createCommandLineField(FormPanelBuilder builder) {
         commandLine = new CommandLineWidget(DAPBundle.message("dap.settings.editor.server.command.emptyText"));
         JBScrollPane scrollPane = new JBScrollPane(commandLine);
         scrollPane.setMinimumSize(new Dimension(JBUIScale.scale(600), JBUIScale.scale(100)));
         JLabel previewCommandLabel = createLabelForComponent("", scrollPane);
         updatePreviewCommand(commandLine, previewCommandLabel, project);
         builder.addLabeledComponent(DAPBundle.message("dap.settings.editor.server.command.field"), scrollPane, true);
-        builder.addComponent(previewCommandLabel, 0);
+        builder.addComponent(previewCommandLabel).withoutGapAbove();
     }
 
     public JBTextField getServerNameField() {

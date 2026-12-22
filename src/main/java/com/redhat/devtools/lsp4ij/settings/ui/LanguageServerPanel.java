@@ -36,7 +36,6 @@ import com.intellij.ui.components.JBTextField;
 import com.intellij.ui.components.fields.ExtendableTextField;
 import com.intellij.ui.dsl.listCellRenderer.BuilderKt;
 import com.intellij.ui.scale.JBUIScale;
-import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.JBUI;
 import com.intellij.util.ui.NamedColorUtil;
 import com.intellij.util.ui.UIUtil;
@@ -57,6 +56,8 @@ import com.redhat.devtools.lsp4ij.settings.ProjectLanguageServerSettings;
 import com.redhat.devtools.lsp4ij.settings.ServerTrace;
 import com.redhat.devtools.lsp4ij.settings.UIConfiguration;
 import com.redhat.devtools.lsp4ij.settings.jsonSchema.LSPClientConfigurationJsonSchemaFileProvider;
+import com.redhat.devtools.lsp4ij.ui.FormPanelBuilder;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.PropertyKey;
@@ -137,10 +138,14 @@ public class LanguageServerPanel implements Disposable {
     // Server dialog, which has no such tab
     private @Nullable String workspaceFolderStrategyConfiguration;
     private final List<Runnable> validationListeners = new ArrayList<>();
+    // Puts the panels of the forms of the tabs into the tabs, once their rows are added: the Kotlin UI DSL lays out a
+    // form when its panel is created (#2798); null once they are put, when a tab can no longer be added
+    private @Nullable List<Runnable> tabPanels = new ArrayList<>();
     // Whether another language server has the given name, trimmed, which the name field refuses (#2770)
     private @NotNull Predicate<String> nameTaken = name -> false;
 
-    public LanguageServerPanel(@NotNull FormBuilder builder,
+    @ApiStatus.Internal
+    public LanguageServerPanel(@NotNull FormPanelBuilder builder,
                                @Nullable JComponent description,
                                @NotNull UIConfiguration uiConfiguration,
                                boolean canExecuteInstaller,
@@ -148,7 +153,8 @@ public class LanguageServerPanel implements Disposable {
         this(builder, description, uiConfiguration, canExecuteInstaller, null, project);
     }
 
-    public LanguageServerPanel(@NotNull FormBuilder builder,
+    @ApiStatus.Internal
+    public LanguageServerPanel(@NotNull FormPanelBuilder builder,
                                @Nullable JComponent description,
                                @NotNull UIConfiguration uiConfiguration,
                                boolean canExecuteInstaller,
@@ -160,24 +166,31 @@ public class LanguageServerPanel implements Disposable {
         createUI(builder, description, uiConfiguration);
     }
 
-    private static FormBuilder addTab(@NotNull JBTabbedPane tabbedPane,
-                                      @NotNull String tabTitle) {
+    private @NotNull List<Runnable> tabPanels() {
+        if (tabPanels == null) {
+            throw new IllegalStateException("The panels of the tabs are made: a tab added now would stay empty");
+        }
+        return tabPanels;
+    }
+
+    private FormPanelBuilder addTab(@NotNull JBTabbedPane tabbedPane,
+                                    @NotNull String tabTitle) {
         return addTab(tabbedPane, tabTitle, true);
     }
 
     @NotNull
-    private static FormBuilder addTab(@NotNull JBTabbedPane tabbedPane,
-                                      @NotNull String tabTitle, boolean addToTop) {
-        FormBuilder builder = FormBuilder.createFormBuilder();
+    private FormPanelBuilder addTab(@NotNull JBTabbedPane tabbedPane,
+                                    @NotNull String tabTitle, boolean addToTop) {
+        FormPanelBuilder builder = new FormPanelBuilder();
         var tabPanel = new BorderLayoutPanel();
         if (addToTop) {
-            tabPanel.addToTop(builder.getPanel());
+            tabPanels().add(() -> tabPanel.addToTop(builder.getPanel()));
             // A tab of fields scrolls when they don't fit, at a large font or in a small LSP console
             tabbedPane.add(tabTitle, ScrollPaneFactory.createScrollPane(tabPanel, true));
         } else {
             // A tab whose content fills it, such as a JSON editor, which scrolls itself, is not put in a scroll pane:
             // a scroll pane around a JSON editor breaks its keyboard navigation (#655)
-            tabPanel.addToCenter(builder.getPanel());
+            tabPanels().add(() -> tabPanel.addToCenter(builder.getPanel()));
             tabbedPane.add(tabTitle, tabPanel);
         }
         return builder;
@@ -302,11 +315,11 @@ public class LanguageServerPanel implements Disposable {
         return label;
     }
 
-    private void createUI(@NotNull FormBuilder builder,
+    private void createUI(@NotNull FormPanelBuilder builder,
                           @Nullable JComponent description,
                           @NotNull UIConfiguration uiConfiguration) {
         JBTabbedPane tabbedPane = new JBTabbedPane();
-        builder.addComponentFillVertically(tabbedPane, 0);
+        builder.addComponentFillVertically(tabbedPane).withoutGapAbove();
 
         // Server tab
         addServerTab(tabbedPane, description, uiConfiguration);
@@ -324,6 +337,8 @@ public class LanguageServerPanel implements Disposable {
 
         // Debug tab
         addDebugTab(tabbedPane, uiConfiguration);
+        tabPanels().forEach(Runnable::run);
+        tabPanels = null;
 
         // The Workspace Folders tab decides where a language server without a working directory runs
         updateWorkingDirEmptyText();
@@ -333,10 +348,10 @@ public class LanguageServerPanel implements Disposable {
     private void addServerTab(@NotNull JBTabbedPane tabbedPane,
                               @Nullable JComponent description,
                               @NotNull UIConfiguration uiConfiguration) {
-        FormBuilder serverTab = addTab(tabbedPane, LanguageServerBundle.message("language.server.tab.server"));
+        FormPanelBuilder serverTab = addTab(tabbedPane, LanguageServerBundle.message("language.server.tab.server"));
         createServerUrl(serverTab);
         if (description != null) {
-            serverTab.addComponent(description, 0);
+            serverTab.addComponent(description).withoutGapAbove();
         }
         if (uiConfiguration.isShowServerName()) {
             // Server name
@@ -362,17 +377,17 @@ public class LanguageServerPanel implements Disposable {
         }
     }
 
-    private void createServerUrl(@NotNull FormBuilder serverTab) {
+    private void createServerUrl(@NotNull FormPanelBuilder serverTab) {
         // Add hidden server url
         serverUrlHyperlink = new HyperlinkLabel();
         serverUrlHyperlink.setTextWithHyperlink(LanguageServerBundle.message("language.server.url", ""));
         serverUrlHyperlink.setVisible(false);
-        serverTab.addComponent(serverUrlHyperlink, 0);
+        serverTab.addComponent(serverUrlHyperlink).withoutGapAbove();
     }
 
     private void addMappingsTab(@NotNull JBTabbedPane tabbedPane,
                                 @NotNull UIConfiguration configuration) {
-        FormBuilder mappingsTab = addTab(tabbedPane, LanguageServerBundle.message("language.server.tab.mappings"), false);
+        FormPanelBuilder mappingsTab = addTab(tabbedPane, LanguageServerBundle.message("language.server.tab.mappings"), false);
         this.mappingsPanel = new ServerMappingsPanel(mappingsTab, configuration.isServerMappingsEditable());
     }
 
@@ -390,13 +405,13 @@ public class LanguageServerPanel implements Disposable {
             return;
         }
 
-        FormBuilder configurationTab = addTab(tabbedPane, LanguageServerBundle.message("language.server.tab.configuration"), false);
+        FormPanelBuilder configurationTab = addTab(tabbedPane, LanguageServerBundle.message("language.server.tab.configuration"), false);
 
         JBTabbedPane configurationTabbedPane = new JBTabbedPane();
-        configurationTab.addComponentFillVertically(configurationTabbedPane, 0);
+        configurationTab.addComponentFillVertically(configurationTabbedPane).withoutGapAbove();
 
         if (showServerTab) {
-            FormBuilder serverConfigurationTab = addTab(configurationTabbedPane, LanguageServerBundle.message("language.server.tab.configuration.server"), false);
+            FormPanelBuilder serverConfigurationTab = addTab(configurationTabbedPane, LanguageServerBundle.message("language.server.tab.configuration.server"), false);
             if (showServerConfiguration) {
                 createConfigurationField(serverConfigurationTab, configuration.isShowProjectConfiguration());
             }
@@ -409,7 +424,7 @@ public class LanguageServerPanel implements Disposable {
         }
 
         if (showClientConfiguration) {
-            FormBuilder clientConfigurationTab = addTab(configurationTabbedPane, LanguageServerBundle.message("language.server.tab.configuration.client"), false);
+            FormPanelBuilder clientConfigurationTab = addTab(configurationTabbedPane, LanguageServerBundle.message("language.server.tab.configuration.client"), false);
             createClientConfigurationField(clientConfigurationTab);
         }
     }
@@ -418,7 +433,7 @@ public class LanguageServerPanel implements Disposable {
         if (!uiConfiguration.isShowInstaller()) {
             return;
         }
-        FormBuilder installerTab = addTab(tabbedPane, LanguageServerBundle.message("language.server.tab.installer"), false);
+        FormPanelBuilder installerTab = addTab(tabbedPane, LanguageServerBundle.message("language.server.tab.installer"), false);
         this.installerPanel = new InstallerPanel(installerTab, canExecuteInstaller,
                 ServerInstallerDescriptor.ServerKind.LANGUAGE_SERVER, project);
         Disposer.register(this, installerPanel);
@@ -463,7 +478,7 @@ public class LanguageServerPanel implements Disposable {
         if (!configuration.isShowDebug()) {
             return;
         }
-        FormBuilder debugTab = addTab(tabbedPane, LanguageServerBundle.message("language.server.tab.debug"));
+        FormPanelBuilder debugTab = addTab(tabbedPane, LanguageServerBundle.message("language.server.tab.debug"));
 
         // Error reporting kind
         createErrorReportingCombo(debugTab);
@@ -479,7 +494,7 @@ public class LanguageServerPanel implements Disposable {
         }
     }
 
-    private void createErrorReportingCombo(@NotNull FormBuilder builder) {
+    private void createErrorReportingCombo(@NotNull FormPanelBuilder builder) {
 
         errorReportingKindCombo.setRenderer(BuilderKt.textListCellRenderer(value -> {
             String text = LanguageServerBundle.message("language.server.error.reporting.none");
@@ -504,16 +519,16 @@ public class LanguageServerPanel implements Disposable {
         panel.add(errorReportingKindCombo);
         panel.add(helpLabel);
 
-        builder.addLabeledComponent(LanguageServerBundle.message("language.server.error.reporting"), panel, 0);
+        builder.addLabeledComponent(LanguageServerBundle.message("language.server.error.reporting"), panel).withoutGapAbove();
     }
 
-    private void createServerNameField(@NotNull FormBuilder builder) {
+    private void createServerNameField(@NotNull FormPanelBuilder builder) {
         serverName = new JBTextField();
         serverName.getDocument().addDocumentListener(createValidationDocumentListener());
         builder.addLabeledComponent(LanguageServerBundle.message("language.server.serverName"), serverName);
     }
 
-    private void createCommandLineField(@NotNull FormBuilder builder) {
+    private void createCommandLineField(@NotNull FormPanelBuilder builder) {
         commandLine = new CommandLineWidget();
         commandLine.getDocument().addDocumentListener(createValidationDocumentListener());
         JBScrollPane scrollPane = new JBScrollPane(commandLine);
@@ -529,11 +544,11 @@ public class LanguageServerPanel implements Disposable {
         });
         var commandLabel = new JBLabel(LanguageServerBundle.message("language.server.command"));
         builder.addLabeledComponent(commandLabel, scrollPane, true);
-        builder.addComponent(previewCommandLabel, 0);
+        builder.addComponent(previewCommandLabel).withoutGapAbove();
         startedServerFields.addAll(List.of(commandLabel, scrollPane, previewCommandLabel));
     }
 
-    private void createInputsField(@NotNull FormBuilder builder) {
+    private void createInputsField(@NotNull FormPanelBuilder builder) {
         inputsPanel = new InputsTablePanel();
         inputsPanel.addChangeListener(() -> {
             updatePreviewCommand();
@@ -544,7 +559,7 @@ public class LanguageServerPanel implements Disposable {
         inputFields.addAll(List.of(inputsLabel, inputsPanel));
     }
 
-    private void createWorkingDirField(@NotNull FormBuilder builder) {
+    private void createWorkingDirField(@NotNull FormPanelBuilder builder) {
         // The text field which TextFieldWithBrowseButton creates itself, kept for its placeholder
         workingDirTextField = new ExtendableTextField(10);
         workingDir = new TextFieldWithBrowseButton(workingDirTextField);
@@ -553,7 +568,7 @@ public class LanguageServerPanel implements Disposable {
         updatePreviewWorkingDir(workingDir, previewWorkingDirLabel, project);
         var workingDirLabel = new JBLabel(LanguageServerBundle.message("language.server.workingDir"));
         builder.addLabeledComponent(workingDirLabel, workingDir);
-        builder.addComponent(previewWorkingDirLabel, 0);
+        builder.addComponent(previewWorkingDirLabel).withoutGapAbove();
         startedServerFields.addAll(List.of(workingDirLabel, workingDir, previewWorkingDirLabel));
     }
 
@@ -571,7 +586,7 @@ public class LanguageServerPanel implements Disposable {
         workingDirTextField.repaint();
     }
 
-    private void createTransportFields(@NotNull FormBuilder builder) {
+    private void createTransportFields(@NotNull FormPanelBuilder builder) {
         transportFields = new TransportFields();
         transportFields.addTo(builder);
         transportFields.addChangeListener(this::updateCommandFields);
@@ -651,7 +666,7 @@ public class LanguageServerPanel implements Disposable {
                 .orElse(null);
     }
 
-    private void createConfigurationField(@NotNull FormBuilder builder, boolean showProjectConfiguration) {
+    private void createConfigurationField(@NotNull FormPanelBuilder builder, boolean showProjectConfiguration) {
         // Create the hyperlink "Edit JSON Schema" / "Associate with JSON Schema".
         editJsonSchemaAction = new HyperlinkLabel(LanguageServerBundle.message("language.server.configuration.json.schema.associate"));
         JPanel headerPanel = new JPanel(new FlowLayout(FlowLayout.LEFT));
@@ -671,7 +686,7 @@ public class LanguageServerPanel implements Disposable {
         // Create the Server / Configuration Json editor
         configurationWidget = new SchemaBackedJsonTextField(project);
         if (!showProjectConfiguration) {
-            builder.addComponentFillVertically(configurationWidget, 0);
+            builder.addComponentFillVertically(configurationWidget).withoutGapAbove();
             return;
         }
         createProjectConfigurationField(builder, configurationWidget);
@@ -682,7 +697,7 @@ public class LanguageServerPanel implements Disposable {
      * projects, with a choice above them which shows the one or the other: both take the room which the configuration
      * has, and the expanding and the JSON Schema above them apply to both.
      */
-    private void createProjectConfigurationField(@NotNull FormBuilder builder,
+    private void createProjectConfigurationField(@NotNull FormPanelBuilder builder,
                                                  @NotNull SchemaBackedJsonTextField allProjectsWidget) {
         projectConfigurationWidget = new SchemaBackedJsonTextField(project);
         var cards = new CardLayout();
@@ -732,20 +747,20 @@ public class LanguageServerPanel implements Disposable {
         scopePanel.add(choices, BorderLayout.WEST);
         scopePanel.add(hint, BorderLayout.CENTER);
         builder.addComponent(scopePanel);
-        builder.addComponentFillVertically(editors, 0);
+        builder.addComponentFillVertically(editors).withoutGapAbove();
     }
 
-    private void createInitializationOptionsTabField(@NotNull FormBuilder builder) {
+    private void createInitializationOptionsTabField(@NotNull FormPanelBuilder builder) {
         initializationOptionsWidget = new JsonTextField(project);
         builder.addLabeledComponentFillVertically(LanguageServerBundle.message("language.server.initializationOptions"), initializationOptionsWidget);
     }
 
-    private void createExperimentalTabField(@NotNull FormBuilder builder) {
+    private void createExperimentalTabField(@NotNull FormPanelBuilder builder) {
         experimentalWidget = new JsonTextField(project);
         builder.addLabeledComponentFillVertically(LanguageServerBundle.message("language.server.experimental"), experimentalWidget);
     }
 
-    private void createClientConfigurationField(@NotNull FormBuilder builder) {
+    private void createClientConfigurationField(@NotNull FormPanelBuilder builder) {
         clientConfigurationWidget = new JsonTextField(project);
         clientConfigurationWidget.setJsonFilename(LSPClientConfigurationJsonSchemaFileProvider.CLIENT_SETTINGS_JSON_FILE_NAME);
         builder.addLabeledComponentFillVertically(LanguageServerBundle.message("language.server.configuration"), clientConfigurationWidget);

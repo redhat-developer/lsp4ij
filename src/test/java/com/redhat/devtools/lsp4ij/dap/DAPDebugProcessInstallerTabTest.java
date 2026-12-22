@@ -20,7 +20,6 @@ import com.intellij.openapi.util.Disposer;
 import com.intellij.testFramework.LightPlatformTestCase;
 import com.intellij.ui.HyperlinkLabel;
 import com.intellij.ui.components.JBLabel;
-import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.UIUtil;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPCommandLineState;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfigurationOptions;
@@ -31,6 +30,7 @@ import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSett
 import com.redhat.devtools.lsp4ij.installation.CommandLineUpdater;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerManager;
+import com.redhat.devtools.lsp4ij.ui.FormPanelBuilder;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -176,7 +176,7 @@ public class DAPDebugProcessInstallerTabTest extends LightPlatformTestCase {
     }
 
     public void testWithoutAnInstallerTheInstallerTabSaysSoWithoutItsLinks() {
-        FormBuilder builder = FormBuilder.createFormBuilder();
+        FormPanelBuilder builder = new FormPanelBuilder();
 
         var installerPanel = DAPDebugProcess.createInstallerTabPanel(builder, null, NO_COMMAND, getProject(), null);
 
@@ -189,7 +189,7 @@ public class DAPDebugProcessInstallerTabTest extends LightPlatformTestCase {
     }
 
     public void testWithAnInstallerTheInstallerTabHasItsLinksAndItsConsole() {
-        FormBuilder builder = FormBuilder.createFormBuilder();
+        FormPanelBuilder builder = new FormPanelBuilder();
 
         var installerPanel = DAPDebugProcess.createInstallerTabPanel(builder, INSTALLER, NO_COMMAND, getProject(), null);
 

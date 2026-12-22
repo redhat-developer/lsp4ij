@@ -22,7 +22,6 @@ import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.intellij.ui.components.ActionLink;
-import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.UIUtil;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
@@ -32,6 +31,7 @@ import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateMana
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.settings.ui.ServerMappingsPanel;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
+import com.redhat.devtools.lsp4ij.ui.FormPanelBuilder;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -136,7 +136,7 @@ public class LanguageServerViewCompareWithTemplateTest extends BasePlatformTestC
         template.addFileTypeMapping(ServerMappingSettings.createFileTypeMappingSettings("LSP4IJ Unknown File",
                 "unknown"));
         // The mappings which the New Language Server dialog gives the language server that it creates from the template
-        var mappingsPanel = new ServerMappingsPanel(FormBuilder.createFormBuilder(), true);
+        var mappingsPanel = new ServerMappingsPanel(new FormPanelBuilder(), true);
         mappingsPanel.refreshMappings(template);
         var mappings = mappingsPanel.getAllMappings();
         assertFalse("the IDE doesn't know the file type, so the language server doesn't get its name",

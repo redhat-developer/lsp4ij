@@ -14,13 +14,13 @@ import com.intellij.execution.RunManager;
 import com.intellij.execution.configurations.ConfigurationTypeUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.intellij.ui.components.JBTextField;
-import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.UIUtil;
 import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager;
 import com.redhat.devtools.lsp4ij.dap.DebugMode;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPFragmentedEditorFixture;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfiguration;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
+import com.redhat.devtools.lsp4ij.ui.FormPanelBuilder;
 import org.jetbrains.annotations.NotNull;
 
 import javax.swing.JComponent;
@@ -88,7 +88,7 @@ public class AttachFieldWidthTest extends BasePlatformTestCase {
     }
 
     public void testAnEmptyFieldOfTheSettingsIsAsWideAsOneWithAReference() {
-        var builder = FormBuilder.createFormBuilder();
+        var builder = new FormPanelBuilder();
         var panel = new DebugAdapterServerPanel(builder, null, DebugAdapterServerPanel.EditionMode.NEW_USER_DEFINED,
                 getProject());
         var fields = attachFields(builder.getPanel());
@@ -101,7 +101,7 @@ public class AttachFieldWidthTest extends BasePlatformTestCase {
     }
 
     public void testTheFieldsOfTheSettingsShowTheReferencesWhole() {
-        var builder = FormBuilder.createFormBuilder();
+        var builder = new FormPanelBuilder();
         var panel = new DebugAdapterServerPanel(builder, null, DebugAdapterServerPanel.EditionMode.NEW_USER_DEFINED,
                 getProject());
         panel.setAttachAddress(ADDRESS);
