@@ -26,7 +26,7 @@ import javax.swing.JPanel
  * `ComponentPanelBuilder` did. A blank description gives an empty panel of size 0.
  *
  * The panel can be narrower than the comment, as a form in a narrow dialog makes it: the Kotlin UI DSL keeps a field of
- * its forms as wide as its minimum width since IntelliJ 2026.3, which the comment's own panel gives as the width of the
+ * its forms as wide as its minimum width since IntelliJ 2026.1, which the comment's own panel gives as the width of the
  * comment, which would keep the form wider than the dialog (#2798).
  */
 fun create(description: String?): JComponent {

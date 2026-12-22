@@ -373,7 +373,7 @@ public final class DAPRunConfigurationPanel implements Disposable {
                 .addToCenter(debugAdapterCombo)
                 .addToRight(buttons)
                 // As narrow as a narrow dialog makes the form, the drop-down narrower than its items: since IntelliJ
-                // 2026.3 the Kotlin UI DSL keeps a field of a form as wide as its minimum width, which a drop-down and
+                // 2026.1 the Kotlin UI DSL keeps a field of a form as wide as its minimum width, which a drop-down and
                 // its buttons have as their preferred width, as wide as "Missing: <id>" (#2798)
                 .withMinimumWidth(60);
         var debugAdapterLabel = new JBLabel(DAPBundle.message("dap.settings.editor.server.field"));

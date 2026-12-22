@@ -211,8 +211,8 @@ public class FormPanelBuilderTest extends LightPlatformTestCase {
                 .getPanel();
 
         // The drop-down keeps its width: the column is as wide as the wider of it and of the minimum width of the name.
-        // How the DSL lays the form out at that width differs: 2025.3 makes all the fields narrower, 2026.3 none
-        // narrower than its minimum width
+        // How the DSL lays the form out at that width differs: 2025.3 makes all the fields narrower, 2026.1 and later
+        // none narrower than its minimum width
         int givenUp = JBUIScale.scale(400) - Math.max(JBUIScale.scale(50), comboBox.getPreferredSize().width);
         assertEquals(panel.getPreferredSize().width - givenUp, panel.getMinimumSize().width);
     }
