@@ -890,9 +890,12 @@ templates, so that they can be made again whenever the UI changes. These are the
 - `python-debugpy/attach_fields_preview.png` and `attach_fields_forced.png`, the same two of `ruby-rdbg`,
   `vscode-js-debug/run_configuration_ts.png`, and `buildx-dockerfile/setup-05-file-selection.png` and
   `config-01-dap-parameters.png`;
-- in `docs/images`, for the user guide of LSP4IJ: `LanguageServerPreferences.png` and
-  `LanguageServerPreferencesMappings.png`, the `Language Servers` page, with its toolbar, and the `Server` and the
-  `Mappings` tab of a language server of a template, `user-defined-ls/LanguageServersOfTheProject.png`, the page with
+- in `docs/images`, for the user guide of LSP4IJ: `LanguageServerPreferences.png`,
+  `LanguageServerPreferencesMappings.png` and `LanguageServerPreferencesDebug.png`, the `Language Servers` page, with
+  its toolbar, and the `Server`, the `Mappings` and the `Debug` tab of a language server of a template,
+  `troubleshooting/LanguageServerErrorReportingSetting.png`, its `Error reporting`, which the README points at,
+  `user-defined-ls/NewLanguageServerFromSettings.png`, the `+` of its toolbar,
+  `user-defined-ls/LanguageServersOfTheProject.png`, the page with
   the groups of a project which shares a language server in `.lsp4ij/lsp`, `user-defined-ls/StoreInProject.png`, the
   `Store in` row of the `New Language Server` dialog, the `New Language Server` dialog with the template of a page
   chosen, in the folder of the page in `user-defined-ls`: `select_template.png` of `clojure-lsp`, `erlang-ls`, `gopls`,
