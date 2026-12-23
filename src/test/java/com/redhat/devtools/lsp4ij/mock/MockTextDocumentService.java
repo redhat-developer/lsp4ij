@@ -17,7 +17,9 @@
 package com.redhat.devtools.lsp4ij.mock;
 
 import org.eclipse.lsp4j.*;
+import org.eclipse.lsp4j.jsonrpc.ResponseErrorException;
 import org.eclipse.lsp4j.jsonrpc.messages.Either;
+import org.eclipse.lsp4j.jsonrpc.messages.ResponseError;
 import org.eclipse.lsp4j.jsonrpc.messages.Either3;
 import org.eclipse.lsp4j.services.LanguageClient;
 import org.eclipse.lsp4j.services.TextDocumentService;
@@ -131,6 +133,8 @@ public class MockTextDocumentService implements TextDocumentService {
     public final List<CodeAction> codeActionsToResolve = new CopyOnWriteArrayList<>();
     // Completes when the replies to textDocument/codeAction may be sent
     private volatile CompletableFuture<Void> codeActionGate = CompletableFuture.completedFuture(null);
+    // The errors which the next textDocument/codeAction requests are answered with, one for each, in order
+    private final Queue<ResponseError> codeActionErrors = new ConcurrentLinkedQueue<>();
     private Function<CompletionItem, CompletableFuture<CompletionItem>> resolveCompletionItemProcessor;
 
     public <U> MockTextDocumentService(Function<U, CompletableFuture<U>> futureFactory) {
@@ -252,6 +256,10 @@ public class MockTextDocumentService implements TextDocumentService {
     public CompletableFuture<List<Either<Command, CodeAction>>> codeAction(CodeActionParams params) {
         codeActionRequests.incrementAndGet();
         lastCodeActionParams = params;
+        var error = codeActionErrors.poll();
+        if (error != null) {
+            return CompletableFuture.failedFuture(new ResponseErrorException(error));
+        }
         // Filter code actions by using params.getContext().getOnly()
         var only = (params.getContext() != null && params.getContext().getOnly() != null && !params.getContext().getOnly().isEmpty()) ?
                 params.getContext().getOnly() : null;
@@ -287,6 +295,14 @@ public class MockTextDocumentService implements TextDocumentService {
         CompletableFuture<Void> gate = new CompletableFuture<>();
         codeActionGate = gate;
         return gate;
+    }
+
+    /**
+     * Answers the next textDocument/codeAction requests with the given errors, one for each, in the given order, and
+     * the requests after them with the code actions.
+     */
+    public void answerCodeActionsWith(ResponseError... errors) {
+        codeActionErrors.addAll(List.of(errors));
     }
 
     @Override
@@ -592,6 +608,7 @@ public class MockTextDocumentService implements TextDocumentService {
         this.codeActionsToResolve.clear();
         this.lastCodeActionParams = null;
         this.codeActionGate = CompletableFuture.completedFuture(null);
+        this.codeActionErrors.clear();
         this.semanticTokensRequests.clear();
         this.semanticTokensProcessor = null;
         this.semanticTokensDeltaProcessor = null;

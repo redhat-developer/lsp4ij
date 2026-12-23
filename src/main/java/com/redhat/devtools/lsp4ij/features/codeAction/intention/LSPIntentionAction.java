@@ -10,6 +10,7 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.features.codeAction.intention;
 
+import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.editor.Caret;
 import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.editor.Editor;
@@ -80,6 +81,12 @@ public abstract class LSPIntentionAction extends LSPLazyCodeActionIntentionActio
 
         // Create parameters for the current caret position/selection
         CodeActionParams params = createCodeActionParams(editor, file);
+        if (getIndex() == 0 && !ApplicationManager.getApplication().isDispatchThread()) {
+            // The first intention of a check, as of the intention pass after the highlighting restarts, sends again a
+            // request that a language server didn't answer, as it found its content modified: the others read the
+            // answer of the same check (#2825)
+            intentionCodeActionSupport.forgetUnansweredCodeActions();
+        }
         super.setLazyCodeActions(intentionCodeActionSupport);
         intentionCodeActionSupport.getCodeActions(params);
         if (ProjectIndexingManager.isIndexingAll()) {
