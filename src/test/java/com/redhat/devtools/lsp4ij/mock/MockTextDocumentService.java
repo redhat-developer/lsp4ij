@@ -258,7 +258,8 @@ public class MockTextDocumentService implements TextDocumentService {
         lastCodeActionParams = params;
         var error = codeActionErrors.poll();
         if (error != null) {
-            return CompletableFuture.failedFuture(new ResponseErrorException(error));
+            // Held as the replies with code actions are, by holdCodeActions()
+            return codeActionGate.thenCompose(ignored -> CompletableFuture.failedFuture(new ResponseErrorException(error)));
         }
         // Filter code actions by using params.getContext().getOnly()
         var only = (params.getContext() != null && params.getContext().getOnly() != null && !params.getContext().getOnly().isEmpty()) ?

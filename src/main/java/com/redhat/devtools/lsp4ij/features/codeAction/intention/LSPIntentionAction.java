@@ -25,6 +25,7 @@ import com.redhat.devtools.lsp4ij.client.ExecuteLSPFeatureStatus;
 import com.redhat.devtools.lsp4ij.client.features.FileUriSupport;
 import com.redhat.devtools.lsp4ij.client.indexing.ProjectIndexingManager;
 import com.redhat.devtools.lsp4ij.features.codeAction.CodeActionData;
+import com.redhat.devtools.lsp4ij.features.codeAction.CodeActionInvocation;
 import com.redhat.devtools.lsp4ij.features.codeAction.LSPLazyCodeActionIntentionAction;
 import org.eclipse.lsp4j.*;
 import org.eclipse.lsp4j.jsonrpc.messages.Either;
@@ -79,16 +80,23 @@ public abstract class LSPIntentionAction extends LSPLazyCodeActionIntentionActio
         // Get the code action support for this file
         LSPIntentionCodeActionSupport intentionCodeActionSupport = LSPFileSupport.getSupport(file).getIntentionCodeActionSupport();
 
-        // Create parameters for the current caret position/selection
-        CodeActionParams params = createCodeActionParams(editor, file);
-        if (getIndex() == 0 && !ApplicationManager.getApplication().isDispatchThread()) {
-            // The first intention of a check, as of the intention pass after the highlighting restarts, sends again a
-            // request that a language server didn't answer, as it found its content modified: the others read the
-            // answer of the same check (#2825)
-            intentionCodeActionSupport.forgetUnansweredCodeActions();
+        // Create parameters for the current caret position/selection: with the trigger kind Invoked while the user
+        // asks for the code actions there, with Show Context Actions (#2824)
+        var invocation = CodeActionInvocation.of(editor);
+        CodeActionParams params = createCodeActionParams(editor, file, invocation != null);
+        if (!ApplicationManager.getApplication().isDispatchThread()) {
+            if (getIndex() == 0) {
+                // The first intention of a check, as of the intention pass after the highlighting restarts, sends
+                // again a request that a language server didn't answer, as it found its content modified: the others
+                // read the answer of the same check (#2825)
+                intentionCodeActionSupport.forgetUnansweredCodeActions();
+            }
         }
         super.setLazyCodeActions(intentionCodeActionSupport);
-        intentionCodeActionSupport.getCodeActions(params);
+        // The first check made for the time the user asks sends the request again, also when the answer to the same
+        // request is there: the EDT, which doesn't wait for the answer, keeps the one it has
+        intentionCodeActionSupport.getCodeActions(params,
+                ApplicationManager.getApplication().isDispatchThread() ? null : invocation);
         if (ProjectIndexingManager.isIndexingAll()) {
             // Asked while indexing too, as this action is DumbAware: it loads no code action then
             return false;
@@ -158,7 +166,8 @@ public abstract class LSPIntentionAction extends LSPLazyCodeActionIntentionActio
      * @return the LSP code action parameters with range, context, and document identifier
      */
     private static CodeActionParams createCodeActionParams(@NotNull Editor editor,
-                                                           @NotNull PsiFile file) {
+                                                           @NotNull PsiFile file,
+                                                           boolean invoked) {
         // Get the current document
         Document document = LSPIJUtils.getDocument(file.getVirtualFile());
 
@@ -168,7 +177,7 @@ public abstract class LSPIntentionAction extends LSPLazyCodeActionIntentionActio
 
         // Create the context - empty diagnostics list since this is for intentions, not quick fixes
         CodeActionContext context = new CodeActionContext(Collections.emptyList());
-        context.setTriggerKind(CodeActionTriggerKind.Automatic);
+        context.setTriggerKind(invoked ? CodeActionTriggerKind.Invoked : CodeActionTriggerKind.Automatic);
 
         // Create the text document identifier with the file URI
         // The URI is required for the LSP server to identify which file we're requesting code actions for
