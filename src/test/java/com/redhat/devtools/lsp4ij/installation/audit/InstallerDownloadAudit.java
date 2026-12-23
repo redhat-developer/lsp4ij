@@ -85,7 +85,9 @@ public class InstallerDownloadAudit {
         PARSE_ERROR,
         NETWORK_ERROR,
         HTTP_ERROR,
+        PERMANENT_ERROR,
         URL_CHECK_INCONCLUSIVE,
+        BUDGET_EXCEEDED,
         UNEXPECTED_ERROR
     }
 
@@ -125,7 +127,7 @@ public class InstallerDownloadAudit {
             return switch (failureKind) {
                 case ASSET_NOT_FOUND, NO_MATCHING_RELEASE, REPO_NOT_FOUND, ASSET_URL_UNREACHABLE,
                         MAVEN_NOT_FOUND, MAVEN_ARTIFACT_UNREACHABLE, MISSING_ASSET_PATTERN,
-                        PARSE_ERROR -> true;
+                        PARSE_ERROR, PERMANENT_ERROR -> true;
                 default -> false;
             };
         }
@@ -799,6 +801,11 @@ public class InstallerDownloadAudit {
                 failureKind = FailureKind.HTTP_ERROR;
                 lookupMessage = match.errorMessage();
             }
+            case PERMANENT_ERROR -> {
+                lookupOutcome = Outcome.CONFIRMED_FAILURE;
+                failureKind = FailureKind.PERMANENT_ERROR;
+                lookupMessage = match.errorMessage();
+            }
             case NETWORK_ERROR -> {
                 lookupOutcome = Outcome.INCONCLUSIVE;
                 failureKind = FailureKind.NETWORK_ERROR;
@@ -808,6 +815,7 @@ public class InstallerDownloadAudit {
 
         CombinedOutcome combined = combineOutcomes(
                 lookupOutcome, failureKind, lookupMessage,
+                match.status() == GitHubStatus.FOUND && match.downloadUrl() != null,
                 spec.hasFallbackUrl(), fallbackUrl, fallbackReachability, target.id());
 
         return new CheckResult(
@@ -901,6 +909,11 @@ public class InstallerDownloadAudit {
                 failureKind = FailureKind.HTTP_ERROR;
                 lookupMessage = match.errorMessage();
             }
+            case PERMANENT_ERROR -> {
+                lookupOutcome = Outcome.CONFIRMED_FAILURE;
+                failureKind = FailureKind.PERMANENT_ERROR;
+                lookupMessage = match.errorMessage();
+            }
             case NETWORK_ERROR -> {
                 lookupOutcome = Outcome.INCONCLUSIVE;
                 failureKind = FailureKind.NETWORK_ERROR;
@@ -910,6 +923,7 @@ public class InstallerDownloadAudit {
 
         CombinedOutcome combined = combineOutcomes(
                 lookupOutcome, failureKind, lookupMessage,
+                match.status() == MavenStatus.FOUND && match.downloadUrl() != null,
                 spec.hasFallbackUrl(), fallbackUrl, fallbackReachability, target.id());
 
         return new CheckResult(
@@ -999,9 +1013,16 @@ public class InstallerDownloadAudit {
                                    @Nullable String message) {
     }
 
+    /**
+     * Combines the outcome of the lookup of a platform with the check of its fallback URL. A real install uses the
+     * fallback only when the lookup gives no URL, so a platform is broken only when there is no URL from the lookup and
+     * no fallback which works. A fallback which is missing or dead is reported either way, without deciding the outcome
+     * when the lookup gives a URL or can't be checked.
+     */
     private static @NotNull CombinedOutcome combineOutcomes(@NotNull Outcome lookupOutcome,
                                                             @NotNull FailureKind lookupFailureKind,
                                                             @Nullable String lookupMessage,
+                                                            boolean lookupGaveUrl,
                                                             boolean hasFallbackConfig,
                                                             @Nullable String fallbackUrl,
                                                             UrlReachabilityChecker.@Nullable Result fallbackReachability,
@@ -1032,6 +1053,17 @@ public class InstallerDownloadAudit {
             return new CombinedOutcome(Outcome.PASS, FailureKind.NONE, false, null);
         }
 
+        if (lookupGaveUrl) {
+            // A real install downloads the URL of the lookup, and never the fallback, which can't make up for it
+            String combinedMsg = lookupMessage;
+            if (fallbackMissing) {
+                combinedMsg = appendDetail(combinedMsg, "Fallback URL missing or blank for " + targetId);
+            } else if (fallbackHttpError) {
+                combinedMsg = appendDetail(combinedMsg, "Fallback URL failed: " + fallbackReachability.errorMessage());
+            }
+            return new CombinedOutcome(lookupOutcome, lookupFailureKind, fallbackFailed, combinedMsg);
+        }
+
         if (lookupOutcome == Outcome.CONFIRMED_FAILURE) {
             if (fallbackReachable) {
                 return new CombinedOutcome(Outcome.DEGRADED, lookupFailureKind, false, lookupMessage);
@@ -1047,13 +1079,13 @@ public class InstallerDownloadAudit {
             return new CombinedOutcome(Outcome.CONFIRMED_FAILURE, lookupFailureKind, fallbackFailed, combinedMsg);
         }
 
-        // lookupOutcome == Outcome.INCONCLUSIVE
+        // lookupOutcome == Outcome.INCONCLUSIVE: whether a real install needs the fallback isn't known
         if (fallbackMissing) {
-            return new CombinedOutcome(Outcome.CONFIRMED_FAILURE, FailureKind.MISSING_FALLBACK_URL, true,
+            return new CombinedOutcome(Outcome.INCONCLUSIVE, lookupFailureKind, true,
                     appendDetail(lookupMessage, "Fallback URL missing or blank for " + targetId));
         }
         if (fallbackHttpError) {
-            return new CombinedOutcome(Outcome.CONFIRMED_FAILURE, FailureKind.FALLBACK_URL_UNREACHABLE, true,
+            return new CombinedOutcome(Outcome.INCONCLUSIVE, lookupFailureKind, true,
                     appendDetail(lookupMessage, "Fallback URL failed: " + fallbackReachability.errorMessage()));
         }
         if (fallbackReachable) {
@@ -1207,7 +1239,7 @@ public class InstallerDownloadAudit {
                 FreshnessStatus.NOT_APPLICABLE,
                 null,
                 Outcome.INCONCLUSIVE,
-                FailureKind.NETWORK_ERROR,
+                FailureKind.BUDGET_EXCEEDED,
                 false,
                 "Audit time budget exceeded"
         );

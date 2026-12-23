@@ -31,6 +31,7 @@ public final class AuditFetcherAdapter {
         AUTH_ERROR,
         NOT_FOUND,
         HTTP_ERROR,
+        PERMANENT_ERROR,
         PARSE_ERROR,
         NETWORK_ERROR
     }
@@ -53,6 +54,7 @@ public final class AuditFetcherAdapter {
         FOUND,
         NOT_FOUND,
         HTTP_ERROR,
+        PERMANENT_ERROR,
         PARSE_ERROR,
         NETWORK_ERROR
     }

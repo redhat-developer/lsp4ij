@@ -18,7 +18,12 @@ import org.junit.Before;
 import org.junit.BeforeClass;
 import org.junit.Test;
 
+import java.net.ServerSocket;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -30,6 +35,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 public class MavenArtifactFetcherTest {
 
     private static final String ARTIFACT_PATH = "/maven2/com/github/camel-tooling/camel-lsp-server/";
+    private static final String METADATA_PATH = ARTIFACT_PATH + "maven-metadata.xml";
 
     // As the repository has it for camel-lsp-server, shortened
     private static final String CAMEL_METADATA = """
@@ -138,6 +144,63 @@ public class MavenArtifactFetcherTest {
                 </metadata>
                 """));
         assertNull(MavenArtifactFetcher.releaseOf("<metadata/>"));
+    }
+
+    @Test
+    public void testTheLookupOfTheAuditFindsTheJarOfTheRelease() {
+        repository.answer(METADATA_PATH, Response.ok(CAMEL_METADATA));
+
+        var result = fetcher().lookUpLatestRelease(2_000);
+
+        assertEquals(MavenArtifactFetcher.LookupStatus.FOUND, result.status());
+        assertEquals("1.38.0", result.version());
+        assertEquals(repository.url() + ARTIFACT_PATH + "1.38.0/camel-lsp-server-1.38.0.jar", result.downloadUrl());
+    }
+
+    @Test
+    public void testTheLookupOfTheAuditSaysWhyThereIsNoRelease() {
+        // The answer of the repository, and the status of the lookup
+        Map<Response, MavenArtifactFetcher.LookupStatus> expected = new LinkedHashMap<>();
+        expected.put(new Response(404, Map.of(), ""), MavenArtifactFetcher.LookupStatus.NOT_FOUND);
+        expected.put(Response.ok("<metadata><versioning><versions><version>1.0-SNAPSHOT</version></versions>"
+                + "</versioning></metadata>"), MavenArtifactFetcher.LookupStatus.NOT_FOUND);
+        // An artifact which is gone stays gone; a repository which is busy, or which refuses for now, may answer later
+        expected.put(new Response(410, Map.of(), ""), MavenArtifactFetcher.LookupStatus.PERMANENT_ERROR);
+        expected.put(new Response(503, Map.of(), ""), MavenArtifactFetcher.LookupStatus.HTTP_ERROR);
+        expected.put(new Response(403, Map.of(), ""), MavenArtifactFetcher.LookupStatus.HTTP_ERROR);
+        expected.put(new Response(429, Map.of(), ""), MavenArtifactFetcher.LookupStatus.HTTP_ERROR);
+        expected.put(Response.ok("<metadata><versioning>"), MavenArtifactFetcher.LookupStatus.PARSE_ERROR);
+
+        expected.forEach((response, status) -> {
+            repository.answer(METADATA_PATH, response);
+            var result = fetcher().lookUpLatestRelease(2_000);
+            assertEquals(status, result.status(), response.toString());
+            assertNull(result.downloadUrl(), response.toString());
+            assertNotNull(result.errorMessage(), response.toString());
+        });
+    }
+
+    @Test
+    public void testTheLookupOfTheAuditOfARepositoryWhichIsntThereIsANetworkError() throws Exception {
+        int port;
+        try (var socket = new ServerSocket(0)) {
+            port = socket.getLocalPort();
+        }
+        var fetcher = new MavenArtifactFetcher("com.github.camel-tooling", "camel-lsp-server",
+                "http://127.0.0.1:" + port + "/maven2/");
+
+        var result = fetcher.lookUpLatestRelease(2_000);
+
+        assertEquals(MavenArtifactFetcher.LookupStatus.NETWORK_ERROR, result.status());
+    }
+
+    @Test
+    public void testTheLookupOfTheAuditKeepsNothing() {
+        var fetcher = fetcher();
+        assertEquals(MavenArtifactFetcher.LookupStatus.NOT_FOUND, fetcher.lookUpLatestRelease(2_000).status());
+        repository.answer(METADATA_PATH, Response.ok(CAMEL_METADATA));
+
+        assertEquals(MavenArtifactFetcher.LookupStatus.FOUND, fetcher.lookUpLatestRelease(2_000).status());
     }
 
     private MavenArtifactFetcher fetcher() {
