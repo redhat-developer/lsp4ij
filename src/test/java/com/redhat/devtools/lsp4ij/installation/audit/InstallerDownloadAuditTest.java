@@ -10,6 +10,7 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.installation.audit;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonParser;
 import com.redhat.devtools.lsp4ij.installation.audit.InstallerDescriptorInventory.Inventory;
 import com.redhat.devtools.lsp4ij.installation.audit.InstallerDescriptorInventory.ServerKind;
@@ -18,7 +19,7 @@ import com.redhat.devtools.lsp4ij.installation.audit.InstallerDownloadAudit.Chec
 import com.redhat.devtools.lsp4ij.installation.audit.InstallerDownloadAudit.FailureKind;
 import com.redhat.devtools.lsp4ij.installation.audit.InstallerDownloadAudit.FreshnessStatus;
 import com.redhat.devtools.lsp4ij.installation.audit.InstallerDownloadAudit.Outcome;
-import com.redhat.devtools.lsp4ij.installation.download.GitHubAssetFetcher;
+import com.redhat.devtools.lsp4ij.installation.download.AuditFetcherAdapter;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import org.jetbrains.annotations.NotNull;
@@ -865,6 +866,21 @@ public class InstallerDownloadAuditTest {
         assertEquals(FailureKind.ASSET_NOT_FOUND, behind.failureKind());
         assertEquals(FreshnessStatus.OUTDATED, behind.freshness());
         assertEquals(1, behind.releasesBehind());
+    }
+
+    @Test
+    void releaseWithNullAssetsCountsAsAReleaseWithoutTheAsset() {
+        JsonArray releases = JsonParser.parseString("""
+                [
+                  { "tag_name": "v3.0.0", "prerelease": false, "assets": null },
+                  { "tag_name": "v2.0.0", "prerelease": false, "assets": [ { "name": "srv.zip" } ] },
+                  { "tag_name": "v1.0.0", "prerelease": false, "assets": [ { "name": "srv.zip" } ] }
+                ]
+                """).getAsJsonArray();
+
+        // v3.0.0 has no srv.zip, so the fallback of v1.0.0 is one compatible release behind, rather than a
+        // ClassCastException which fails the target
+        assertEquals(1, AuditFetcherAdapter.countGitHubReleasesBehind(releases, false, "srv.zip", "v1.0.0"));
     }
 
     @Test

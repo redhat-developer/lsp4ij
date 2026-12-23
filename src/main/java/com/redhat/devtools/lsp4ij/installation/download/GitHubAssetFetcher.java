@@ -454,11 +454,15 @@ public class GitHubAssetFetcher implements AssetFetcher {
 
     private static @Nullable Boolean hasMatchingAsset(@NotNull JsonObject release,
                                                       @NotNull Function<JsonObject, Boolean> assetMatcher) {
-        JsonArray assets = release.getAsJsonArray("assets");
-        if (assets == null) {
+        // A release with "assets": null has none, as one without the member: getAsJsonArray would throw for it
+        JsonElement assets = release.get("assets");
+        if (assets == null || assets.isJsonNull()) {
             return false;
         }
-        for (JsonElement assetElem : assets) {
+        if (!assets.isJsonArray()) {
+            return null;
+        }
+        for (JsonElement assetElem : assets.getAsJsonArray()) {
             if (!assetElem.isJsonObject()) {
                 return null;
             }
