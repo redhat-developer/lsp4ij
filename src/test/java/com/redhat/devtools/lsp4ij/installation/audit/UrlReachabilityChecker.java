@@ -17,6 +17,7 @@ import org.jetbrains.annotations.Nullable;
 import javax.net.ssl.SSLException;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InterruptedIOException;
 import java.net.HttpURLConnection;
 import java.net.ProtocolException;
 import java.net.URI;
@@ -25,7 +26,12 @@ import java.net.URLConnection;
 import java.net.UnknownHostException;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * Verifies whether a download URL is reachable without downloading the full archive.
@@ -46,6 +52,19 @@ public class UrlReachabilityChecker {
             307,
             308
     );
+
+    /**
+     * Runs the requests, so that a check can leave one at its deadline: the read timeout applies to each read of the
+     * socket, so a server which sends its answer a little at a time can hold a request for much longer (#2748).
+     */
+    private static final ExecutorService REQUESTS = Executors.newCachedThreadPool(runnable -> {
+        Thread thread = new Thread(runnable, "installer-audit-url-check");
+        thread.setDaemon(true);
+        return thread;
+    });
+
+    private record Response(int code, @Nullable String location) {
+    }
 
     public enum Status {
         REACHABLE,
@@ -97,6 +116,16 @@ public class UrlReachabilityChecker {
 
     private static boolean isPast(long deadlineNanos) {
         return deadlineNanos != Long.MAX_VALUE && System.nanoTime() - deadlineNanos >= 0;
+    }
+
+    private static long remainingMillis(long deadlineNanos) {
+        return deadlineNanos == Long.MAX_VALUE ? Long.MAX_VALUE
+                : TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(1) - 1);
+    }
+
+    private static @NotNull Result budgetExceeded(@NotNull String url, @NotNull String method) {
+        return new Result(Status.INCONCLUSIVE, 0, SecretRedactor.redact(url),
+                "URL check time budget exceeded (" + method + ")");
     }
 
     private @NotNull Result checkOnce(@NotNull String urlString, long deadlineNanos) {
@@ -166,13 +195,21 @@ public class UrlReachabilityChecker {
                     conn.setRequestProperty("Range", "bytes=0-0");
                 }
                 if (timeoutMillis > 0) {
-                    conn.setConnectTimeout(timeoutMillis);
-                    conn.setReadTimeout(timeoutMillis);
+                    // No request gets more time than the check has left, for its connection and for each read
+                    long millis = Math.min(timeoutMillis, remainingMillis(deadlineNanos));
+                    if (millis <= 0) {
+                        return budgetExceeded(currentUrl, method);
+                    }
+                    conn.setConnectTimeout((int) millis);
+                    conn.setReadTimeout((int) millis);
                 }
-                int code = conn.getResponseCode();
-                drainAndClose(conn);
+                Response response = exchange(conn, deadlineNanos);
+                if (response == null) {
+                    return budgetExceeded(currentUrl, method);
+                }
+                int code = response.code();
                 if (REDIRECT_CODES.contains(code)) {
-                    String location = conn.getHeaderField("Location");
+                    String location = response.location();
                     if (location == null || location.isBlank()) {
                         return new Result(Status.INCONCLUSIVE, code, SecretRedactor.redact(currentUrl),
                                 "Redirect HTTP " + code + " without Location header");
@@ -209,6 +246,47 @@ public class UrlReachabilityChecker {
         }
         return new Result(Status.INCONCLUSIVE, 0, SecretRedactor.redact(currentUrl),
                 "Exceeded maximum redirects (" + maxRedirects + ")");
+    }
+
+    /**
+     * Sends the request and reads the status and the {@code Location} of its answer, giving up at the deadline.
+     *
+     * @return the answer, or null if the deadline passed first; the caller's {@code disconnect()}, which takes no
+     * lock, then closes the connection, and the thread of the request ends with it
+     */
+    private static @Nullable Response exchange(@NotNull HttpURLConnection conn, long deadlineNanos) throws IOException {
+        if (deadlineNanos == Long.MAX_VALUE) {
+            return readResponse(conn);
+        }
+        Future<Response> future = REQUESTS.submit(() -> readResponse(conn));
+        try {
+            return future.get(Math.max(0, deadlineNanos - System.nanoTime()), TimeUnit.NANOSECONDS);
+        } catch (TimeoutException e) {
+            future.cancel(true);
+            return null;
+        } catch (InterruptedException e) {
+            future.cancel(true);
+            Thread.currentThread().interrupt();
+            throw new InterruptedIOException("URL check interrupted");
+        } catch (ExecutionException e) {
+            Throwable cause = e.getCause();
+            if (cause instanceof IOException io) {
+                throw io;
+            }
+            if (cause instanceof RuntimeException runtime) {
+                throw runtime;
+            }
+            if (cause instanceof Error error) {
+                throw error;
+            }
+            throw new IOException(cause);
+        }
+    }
+
+    private static @NotNull Response readResponse(@NotNull HttpURLConnection conn) throws IOException {
+        int code = conn.getResponseCode();
+        drainAndClose(conn);
+        return new Response(code, conn.getHeaderField("Location"));
     }
 
     private static void drainAndClose(@NotNull HttpURLConnection conn) {

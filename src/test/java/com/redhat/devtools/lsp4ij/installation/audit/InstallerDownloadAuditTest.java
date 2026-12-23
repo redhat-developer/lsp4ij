@@ -31,8 +31,10 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.io.OutputStream;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
+import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -1892,6 +1894,53 @@ public class InstallerDownloadAuditTest {
             answer.countDown();
             hanging.stop(0);
             executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void aServerWhichSendsItsAnswerSlowlyIsLeftAtTheTimeBudgetOfTheCheck() throws Exception {
+        // One byte every 100 ms: no read waits as long as the timeout of 500 ms, but the whole answer takes 20 s
+        String answer = "HTTP/1.1 200 OK\r\nX-Slow: " + "a".repeat(160) + "\r\nContent-Length: 0\r\n\r\n";
+        List<Socket> clients = new CopyOnWriteArrayList<>();
+        try (ServerSocket slow = new ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))) {
+            Thread sender = new Thread(() -> {
+                while (!slow.isClosed()) {
+                    try {
+                        Socket client = slow.accept();
+                        clients.add(client);
+                        Thread.ofVirtual().start(() -> {
+                            try (client; OutputStream out = client.getOutputStream()) {
+                                for (byte b : answer.getBytes(StandardCharsets.US_ASCII)) {
+                                    out.write(b);
+                                    out.flush();
+                                    Thread.sleep(100);
+                                }
+                            } catch (IOException | InterruptedException ignored) {
+                                // The check closed the connection, or the test ended
+                            }
+                        });
+                    } catch (IOException e) {
+                        return;
+                    }
+                }
+            }, "slow-answer");
+            sender.setDaemon(true);
+            sender.start();
+            String url = "http://127.0.0.1:" + slow.getLocalPort() + "/srv.zip";
+
+            long start = System.nanoTime();
+            var result = new UrlReachabilityChecker(500, 5, 0).check(url);
+            long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+
+            assertEquals(UrlReachabilityChecker.Status.INCONCLUSIVE, result.status(), result.errorMessage());
+            assertNotNull(result.errorMessage());
+            assertTrue(result.errorMessage().contains("time budget"), result.errorMessage());
+            // The budget is three timeouts, 1.5 s; the answer would take 20 s
+            assertTrue(elapsedMillis < 10_000, "took " + elapsedMillis + " ms");
+        } finally {
+            for (Socket client : clients) {
+                client.close();
+            }
         }
     }
 
