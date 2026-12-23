@@ -7,6 +7,7 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.installation.download;
 
+import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.redhat.devtools.lsp4ij.installation.download.LocalHttpServer.Request;
 import com.redhat.devtools.lsp4ij.installation.download.LocalHttpServer.Response;
@@ -25,6 +26,7 @@ import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TimeZone;
@@ -88,6 +90,48 @@ public class GitHubAssetFetcherTest {
         // Unclosed '[' must not throw PatternSyntaxException
         var bracketMatcher = new GitHubAssetFetcher.AssetMatcher("tool[*.zip");
         assertTrue(bracketMatcher.apply(JsonParser.parseString("{\"name\":\"tool[1.zip\"}").getAsJsonObject()));
+    }
+
+    @Test
+    void assetMatcherWithAStarAtTheEndOrAtTheStartMatchesTheWholeName() {
+        // As the asset patterns of docker-language-server, whose names end with a version
+        var trailing = new GitHubAssetFetcher.AssetMatcher("docker-language-server-darwin-amd64-*");
+        assertTrue(trailing.apply(asset("docker-language-server-darwin-amd64-v0.20.0")));
+        assertFalse(trailing.apply(asset("docker-language-server-darwin-arm64-v0.20.0")));
+        var leading = new GitHubAssetFetcher.AssetMatcher("*.vsix");
+        assertTrue(leading.apply(asset("js-debug-1.2.vsix")));
+        assertFalse(leading.apply(asset("js-debug-1.2.vsix.sha256")));
+        // The '.' stands for itself
+        assertFalse(new GitHubAssetFetcher.AssetMatcher("srv-*.zip").apply(asset("srv-1xzip")));
+    }
+
+    @Test
+    void theDownloadIsTheAssetOfTheLatestReleaseWhichIsntAPrereleaseAndNoneForReleasesWhichArentAsExpected() {
+        String url = api.url() + "/download/server.jar";
+        String latest = """
+                {"tag_name": "v1.0", "prerelease": false,
+                 "assets": [{"name": "server.jar", "browser_download_url": "%s"}]}""".formatted(url);
+        // The releases, and the URL of the download, as getDownloadUrl gave it before it was split for the audit
+        Map<String, String> expected = new LinkedHashMap<>();
+        expected.put("[{\"tag_name\": \"v2.0-rc\", \"prerelease\": true, \"assets\": [{\"name\": \"server.jar\", "
+                + "\"browser_download_url\": \"" + api.url() + "/rc/server.jar\"}]}, " + latest + "]", url);
+        // Only the latest release which isn't a prerelease is looked at
+        expected.put("[{\"tag_name\": \"v2.0\", \"prerelease\": false, \"assets\": []}, " + latest + "]", null);
+        expected.put("[{\"tag_name\": \"v2.0\", \"prerelease\": false, \"assets\": null}, " + latest + "]", null);
+        expected.put("[\"v2.0\", " + latest + "]", null);
+        // An asset without a name comes before the one of the server
+        expected.put("[{\"tag_name\": \"v1.0\", \"prerelease\": false, \"assets\": [{\"browser_download_url\": \"x\"}, "
+                + "{\"name\": \"server.jar\", \"browser_download_url\": \"" + url + "\"}]}]", null);
+        // An asset which isn't an object comes after the one of the server
+        expected.put("[{\"tag_name\": \"v1.0\", \"prerelease\": false, \"assets\": [{\"name\": \"server.jar\", "
+                + "\"browser_download_url\": \"" + url + "\"}, 42]}]", url);
+        expected.put("[{\"tag_name\": \"v1.0\", \"prerelease\": false, \"assets\": [{\"name\": \"server.jar\"}]}]", null);
+        expected.put("{\"message\": \"not a list\"}", null);
+
+        expected.forEach((releases, downloadUrl) -> {
+            api.answer(RELEASES_PATH, Response.ok(releases));
+            assertEquals(downloadUrl, fetch(Map.of(), new RecordingReporter()), releases);
+        });
     }
 
     @Test
@@ -857,6 +901,12 @@ public class GitHubAssetFetcherTest {
      * Returns the JSON of the releases of the GitHub API, with one release, whose one asset {@code server.jar} has the
      * given download URL.
      */
+    private static @NotNull JsonObject asset(@NotNull String name) {
+        JsonObject asset = new JsonObject();
+        asset.addProperty("name", name);
+        return asset;
+    }
+
     static @NotNull String releases(@NotNull String downloadUrl) {
         return """
                 [{"tag_name": "v1.0", "prerelease": false,
