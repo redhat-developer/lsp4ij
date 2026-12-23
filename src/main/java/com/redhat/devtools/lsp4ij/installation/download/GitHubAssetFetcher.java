@@ -140,11 +140,17 @@ public class GitHubAssetFetcher implements AssetFetcher {
          * @return the compiled regex {@link Pattern}
          */
         private static Pattern compileGlobToRegex(String glob) {
-            // Escape '.' and replace '*' with '.*' for regex matching
-            String regex = glob
-                    .replace(".", "\\.")    // Escape dot character
-                    .replace("*", ".*");    // Replace '*' with regex wildcard
-            return Pattern.compile(regex);
+            String[] parts = glob.split("\\*", -1);
+            StringBuilder regex = new StringBuilder();
+            for (int i = 0; i < parts.length; i++) {
+                if (i > 0) {
+                    regex.append(".*");
+                }
+                if (!parts[i].isEmpty()) {
+                    regex.append(Pattern.quote(parts[i]));
+                }
+            }
+            return Pattern.compile(regex.toString());
         }
     }
 

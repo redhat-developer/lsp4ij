@@ -7,6 +7,7 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.installation.download;
 
+import com.google.gson.JsonParser;
 import com.redhat.devtools.lsp4ij.installation.download.LocalHttpServer.Request;
 import com.redhat.devtools.lsp4ij.installation.download.LocalHttpServer.Response;
 import org.jetbrains.annotations.NotNull;
@@ -76,6 +77,17 @@ public class GitHubAssetFetcherTest {
     @AfterEach
     void stopApi() {
         api.close();
+    }
+
+    @Test
+    void assetMatcherEscapesRegexMetacharactersExceptStar() {
+        var matcher = new GitHubAssetFetcher.AssetMatcher("tool[1]+(x)?\\*.zip");
+        assertTrue(matcher.apply(JsonParser.parseString("{\"name\":\"tool[1]+(x)?\\\\v1.zip\"}").getAsJsonObject()));
+        assertFalse(matcher.apply(JsonParser.parseString("{\"name\":\"tool1xxxv1.zip\"}").getAsJsonObject()));
+
+        // Unclosed '[' must not throw PatternSyntaxException
+        var bracketMatcher = new GitHubAssetFetcher.AssetMatcher("tool[*.zip");
+        assertTrue(bracketMatcher.apply(JsonParser.parseString("{\"name\":\"tool[1.zip\"}").getAsJsonObject()));
     }
 
     @Test

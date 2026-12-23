@@ -759,7 +759,8 @@ https://api.github.com/repos/clojure-lsp/clojure-lsp/releases?per_page=100. It t
    a prerelease.
  * `asset` (required) is used to select the proper file to download. Without `*`, the name of the asset must contain
    `asset`, ignoring case. With `*`, which stands for any text, the whole name must match, as for an asset whose name
-   has a version or a timestamp.
+   has a version or a timestamp. Every other character stands for itself, also one which means something in a regular
+   expression, such as `[`, `(`, `+` or `?`.
 
 ```json
 {
