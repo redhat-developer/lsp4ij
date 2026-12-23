@@ -20,7 +20,8 @@ jobs:
   audit:
     name: Audit Installer Downloads
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # The build, and the audit's own budget of 15 minutes: a job which times out writes no report and opens no issue
+    timeout-minutes: 30
     steps:
       - name: Fetch Sources
         uses: actions/checkout@v7
@@ -102,7 +103,10 @@ jobs:
               state: 'open',
               per_page: 100,
             });
-            const existing = issues.find(issue => issue.body && issue.body.includes(marker));
+            // Only an issue of this workflow: anyone could copy the marker into another issue or a pull request
+            const existing = issues.find(issue => !issue.pull_request
+              && issue.user && issue.user.login === 'github-actions[bot]'
+              && issue.body && issue.body.includes(marker));
             if (existing) {
               await github.rest.issues.update({
                 owner: context.repo.owner,
