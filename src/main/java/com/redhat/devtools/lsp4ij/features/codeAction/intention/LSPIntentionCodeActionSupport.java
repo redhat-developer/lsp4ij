@@ -18,6 +18,7 @@ import com.redhat.devtools.lsp4ij.LanguageServerItem;
 import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
 import com.redhat.devtools.lsp4ij.features.AbstractLSPDocumentFeatureSupport;
 import com.redhat.devtools.lsp4ij.features.codeAction.CodeActionData;
+import com.redhat.devtools.lsp4ij.features.codeAction.CodeActionInvocation;
 import com.redhat.devtools.lsp4ij.features.codeAction.LSPLazyCodeActionProvider;
 import com.redhat.devtools.lsp4ij.internal.CancellationSupport;
 import com.redhat.devtools.lsp4ij.internal.CancellationUtil;
@@ -38,8 +39,10 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -93,6 +96,21 @@ public class LSPIntentionCodeActionSupport extends AbstractLSPDocumentFeatureSup
     private record Kept(long stamp, @NotNull Map<LanguageServerWrapper, Answer> answers) {
     }
 
+    /**
+     * The answers of the language servers, and the code actions shown, before the user asked for them, for the file's
+     * text that they were given for.
+     */
+    private record Previous(long stamp, @NotNull Map<LanguageServerWrapper, Answer> answers,
+                            @Nullable List<CodeActionData> shown) {
+    }
+
+    // The last time the user asked for the code actions, with Show Context Actions, that a check was made for (#2824)
+    private @Nullable CodeActionInvocation askedFor;
+    // What was there before the user asked, at the same caret: a language server which doesn't answer the request that
+    // the user asks for, or answers it with an error, keeps its previous answer, and a check which gives way before
+    // the answer comes shows the previous code actions. Guarded by the lock of this support.
+    private @Nullable Previous previous;
+
     // The request whose code actions the EDT did not wait for, and the refresh of the file's editors once they load
     private @Nullable CompletableFuture<?> refreshedRequest;
     private @Nullable CompletableFuture<Void> refresh;
@@ -110,6 +128,23 @@ public class LSPIntentionCodeActionSupport extends AbstractLSPDocumentFeatureSup
      * @return a future that will complete with the list of code actions
      */
     public CompletableFuture<List<CodeActionData>> getCodeActions(@NotNull CodeActionParams params) {
+        return getCodeActions(params, null);
+    }
+
+    /**
+     * Get or load code actions for the given parameters, and the given time the user asks for them, if any: the first
+     * time that a check is made for it, the request is sent again, see {@link #askedByTheUser(CodeActionInvocation)}.
+     * Under the lock of this support, so that no other check loads the answer of another request in between (#2824).
+     *
+     * @param params     the code action parameters (range, context, etc.)
+     * @param invocation the time the user asks for the code actions, or null.
+     * @return a future that will complete with the list of code actions
+     */
+    public synchronized CompletableFuture<List<CodeActionData>> getCodeActions(@NotNull CodeActionParams params,
+                                                                               @Nullable CodeActionInvocation invocation) {
+        if (invocation != null) {
+            askedByTheUser(invocation);
+        }
         if (previousParams != null && hasChanged(params)) {
             // The caret or selection has changed, cancel the previous loading of textDocument/codeAction
             // to avoid wasting resources on obsolete results
@@ -122,12 +157,32 @@ public class LSPIntentionCodeActionSupport extends AbstractLSPDocumentFeatureSup
     /**
      * Check if the code action parameters have changed since the last request.
      * Used to determine if we should cancel the previous request and start a new one.
+     * The trigger kind says why a request is sent, not what it asks for: the answer to an automatic request stays for
+     * one that the user asks for at the same place, and the other way round, until {@link #askedByTheUser} forgets it.
      *
      * @param params the new parameters to check
      * @return true if parameters changed (or this is the first request), false otherwise
      */
     public boolean hasChanged(CodeActionParams params) {
-        return previousParams == null || !previousParams.equals(params);
+        return previousParams == null || !previousParams.equals(withTriggerKind(params, previousParams));
+    }
+
+    /**
+     * Returns the given parameters with the trigger kind of the other ones.
+     */
+    private static @NotNull CodeActionParams withTriggerKind(@NotNull CodeActionParams params,
+                                                             @NotNull CodeActionParams other) {
+        var context = params.getContext();
+        var triggerKind = other.getContext() != null ? other.getContext().getTriggerKind() : null;
+        if (context == null || Objects.equals(context.getTriggerKind(), triggerKind)) {
+            return params;
+        }
+        var sameContext = new CodeActionContext(context.getDiagnostics(), context.getOnly());
+        sameContext.setTriggerKind(triggerKind);
+        var same = new CodeActionParams(params.getTextDocument(), params.getRange(), sameContext);
+        same.setWorkDoneToken(params.getWorkDoneToken());
+        same.setPartialResultToken(params.getPartialResultToken());
+        return same;
     }
 
     /**
@@ -142,6 +197,10 @@ public class LSPIntentionCodeActionSupport extends AbstractLSPDocumentFeatureSup
         var future = getFuture();
         if (future != null && future.isDone() && currentLoad != null && currentLoad == unansweredLoad) {
             var answers = currentAnswers;
+            if (previous != null && previous.stamp() == currentStamp && isDoneNormally(future)) {
+                // A check which gives way before the next answer comes shows these code actions
+                previous = new Previous(previous.stamp(), previous.answers(), future.getNow(null));
+            }
             super.cancel();
             kept = new Kept(currentStamp, answers);
         }
@@ -153,7 +212,37 @@ public class LSPIntentionCodeActionSupport extends AbstractLSPDocumentFeatureSup
      */
     private synchronized void cancelForOtherParams() {
         kept = null;
+        previous = null;
         super.cancel();
+    }
+
+    /**
+     * Forgets the cached code actions the first time that a check is made for the given time the user asks for the code
+     * actions, so that the next {@link #getCodeActions(CodeActionParams)} sends the request that the user asks for,
+     * with the trigger kind Invoked, to all the language servers, also when the answer to the same request is there: a
+     * language server can answer an automatic request with less (#2824). The other checks made for it read the answer
+     * of that request. What was there stays: the answer of a language server that doesn't answer the new request, or
+     * answers it with an error, and the code actions that a check shows while it gives way before the answer comes.
+     *
+     * @param invocation the time the user asks for the code actions.
+     */
+    private synchronized void askedByTheUser(@NotNull CodeActionInvocation invocation) {
+        if (askedFor == invocation) {
+            return;
+        }
+        askedFor = invocation;
+        var stillPrevious = previous != null && previous.stamp() == currentStamp ? previous : null;
+        var answers = new HashMap<LanguageServerWrapper, Answer>();
+        if (stillPrevious != null) {
+            answers.putAll(stillPrevious.answers());
+        }
+        answers.putAll(currentAnswers);
+        var future = getFuture();
+        var shown = isDoneNormally(future) ? future.getNow(null) : stillPrevious != null ? stillPrevious.shown() : null;
+        previous = new Previous(currentStamp, Map.copyOf(answers), shown);
+        kept = null;
+        super.cancel();
+        LOGGER.debug("The user asks for the code actions: textDocument/codeAction is sent again with the trigger kind Invoked");
     }
 
     @Override
@@ -163,12 +252,13 @@ public class LSPIntentionCodeActionSupport extends AbstractLSPDocumentFeatureSup
         // Called by load(), which holds the lock of this support, as forgetUnansweredCodeActions() does
         long stamp = file.getModificationStamp();
         var keptAnswers = kept != null && kept.stamp() == stamp ? kept.answers() : Map.<LanguageServerWrapper, Answer>of();
+        var previousAnswers = previous != null && previous.stamp() == stamp ? previous.answers() : Map.<LanguageServerWrapper, Answer>of();
         kept = null;
         var answers = new ConcurrentHashMap<LanguageServerWrapper, Answer>();
         currentLoad = cancellationSupport;
         currentAnswers = answers;
         currentStamp = stamp;
-        return getCodeActions(file, params, cancellationSupport, keptAnswers, answers,
+        return getCodeActions(file, params, cancellationSupport, keptAnswers, previousAnswers, answers,
                 () -> markUnanswered(cancellationSupport));
     }
 
@@ -186,6 +276,7 @@ public class LSPIntentionCodeActionSupport extends AbstractLSPDocumentFeatureSup
                                                                                    @NotNull CodeActionParams params,
                                                                                    @NotNull CancellationSupport cancellationSupport,
                                                                                    @NotNull Map<LanguageServerWrapper, Answer> keptAnswers,
+                                                                                   @NotNull Map<LanguageServerWrapper, Answer> previousAnswers,
                                                                                    @NotNull Map<LanguageServerWrapper, Answer> answers,
                                                                                    @NotNull Runnable onUnanswered) {
 
@@ -203,7 +294,7 @@ public class LSPIntentionCodeActionSupport extends AbstractLSPDocumentFeatureSup
                     List<CompletableFuture<List<CodeActionData>>> codeActionPerServerFutures = languageServers
                             .stream()
                             .map(languageServer -> getCodeActionsFor(params, file, languageServer, cancellationSupport,
-                                    keptAnswers, answers, onUnanswered))
+                                    keptAnswers, previousAnswers, answers, onUnanswered))
                             .toList();
 
                     // Merge list of textDocument/codeAction future in one future which return the list of code actions
@@ -216,6 +307,7 @@ public class LSPIntentionCodeActionSupport extends AbstractLSPDocumentFeatureSup
                                                                              @NotNull LanguageServerItem languageServer,
                                                                              @NotNull CancellationSupport cancellationSupport,
                                                                              @NotNull Map<LanguageServerWrapper, Answer> keptAnswers,
+                                                                             @NotNull Map<LanguageServerWrapper, Answer> previousAnswers,
                                                                              @NotNull Map<LanguageServerWrapper, Answer> answers,
                                                                              @NotNull Runnable onUnanswered) {
         var wrapper = languageServer.getServerWrapper();
@@ -235,8 +327,13 @@ public class LSPIntentionCodeActionSupport extends AbstractLSPDocumentFeatureSup
             return CompletableFuture.completedFuture(Collections.emptyList());
         }
         CodeActionParams request = kinds != null ? withKinds(params, kinds) : params;
+        // The answer that the same start of the language server gave before the user asked, for the same caret and
+        // text, stays when it doesn't answer the request that the user asks for, or fails it (#2824)
+        var previousAnswer = previousAnswers.get(wrapper);
+        var previousCodeActions = previousAnswer != null && previousAnswer.server() == languageServer.getServer() ?
+                previousAnswer.codeActions() : null;
         var sent = languageServer.getTextDocumentService().codeAction(request);
-        return cancellationSupport.execute(sent, languageServer, LSPRequestConstants.TEXT_DOCUMENT_CODE_ACTION)
+        var answered = cancellationSupport.execute(sent, languageServer, LSPRequestConstants.TEXT_DOCUMENT_CODE_ACTION)
                 .thenApplyAsync(codeActions -> {
                     if (codeActions == null) {
                         // textDocument/codeAction may return null, and CancellationSupport gives null for a request
@@ -246,14 +343,19 @@ public class LSPIntentionCodeActionSupport extends AbstractLSPDocumentFeatureSup
                         if (cancellationSupport.isCanceled() || sent.isCancelled()) {
                             return Collections.<CodeActionData>emptyList();
                         }
+                        var kept = previousCodeActions != null ? previousCodeActions : Collections.<CodeActionData>emptyList();
                         if (isUnanswered(sent)) {
-                            LOGGER.debug("Language server '{}' didn't answer textDocument/codeAction: the next check of the intentions sends it again",
-                                    languageServer.getServerDefinition().getDisplayName());
+                            LOGGER.debug("Language server '{}' didn't answer textDocument/codeAction: the next check of the intentions sends it again, and keeps its {} code actions from before until then",
+                                    languageServer.getServerDefinition().getDisplayName(), kept.size());
                             onUnanswered.run();
-                        } else {
-                            answers.put(wrapper, new Answer(languageServer.getServer(), Collections.emptyList()));
+                            return kept;
                         }
-                        return Collections.<CodeActionData>emptyList();
+                        if (!sent.isCompletedExceptionally()) {
+                            // The language server answered null: it has no code actions
+                            kept = Collections.emptyList();
+                        }
+                        answers.put(wrapper, new Answer(languageServer.getServer(), kept));
+                        return kept;
                     }
                     var shown = codeActions.stream()
                             .filter(LSPIntentionCodeActionSupport::isValidCodeAction)
@@ -263,6 +365,24 @@ public class LSPIntentionCodeActionSupport extends AbstractLSPDocumentFeatureSup
                     answers.put(wrapper, new Answer(languageServer.getServer(), withDocumentation));
                     return withDocumentation;
                 });
+        if (previousCodeActions == null) {
+            return answered;
+        }
+        return answered.exceptionally(error -> {
+            if (cancellationSupport.isCanceled() || sent.isCancelled() || isCancellation(error)) {
+                // A newer request replaces it
+                return Collections.emptyList();
+            }
+            // A failure that isn't an answer, as of the connection, which CancellationSupport doesn't report
+            LOGGER.warn("Language server '{}' failed textDocument/codeAction: its {} code actions from before stay",
+                    languageServer.getServerDefinition().getDisplayName(), previousCodeActions.size(), error);
+            answers.put(wrapper, new Answer(languageServer.getServer(), previousCodeActions));
+            return previousCodeActions;
+        });
+    }
+
+    private static boolean isCancellation(@NotNull Throwable error) {
+        return error instanceof CancellationException || error.getCause() instanceof CancellationException;
     }
 
     /**
@@ -307,9 +427,10 @@ public class LSPIntentionCodeActionSupport extends AbstractLSPDocumentFeatureSup
         if (future != null && !future.isDone() && ApplicationManager.getApplication().isDispatchThread()) {
             // The EDT never waits for the language server: IntelliJ asks the intentions for their text there, when
             // the lightbulb and the intention popup sort them, and the IDE would freeze for as long as the server
-            // takes. The code actions are not loaded yet; the intention pass shows them once they are.
+            // takes. The code actions are not loaded yet; the intention pass shows them once they are, and until then
+            // the ones from before the user asked for them, if the user asked.
             refreshWhenLoaded(future);
-            return null;
+            return previousCodeActionAt(index);
         }
         // This method is called from ShowIntentionsPass inside a ReadAction.
         // The wait cooperates with IntelliJ's threading model:
@@ -323,7 +444,7 @@ public class LSPIntentionCodeActionSupport extends AbstractLSPDocumentFeatureSup
                     // A write action waits for the read lock of the pass, which the IDE didn't cancel (#2017): give
                     // way, as the EDT does, and the intention pass shows the code actions once they are loaded
                     refreshWhenLoaded(future);
-                    return null;
+                    return previousCodeActionAt(index);
                 }
             } catch (ProcessCanceledException e) {
                 throw e;
@@ -342,6 +463,18 @@ public class LSPIntentionCodeActionSupport extends AbstractLSPDocumentFeatureSup
             }
         }
         return null;
+    }
+
+    /**
+     * Returns the code action at the given index of the ones shown before the user asked for them, at the same caret and
+     * for the same text, while the answer to the request that the user asks for isn't there, and null otherwise.
+     */
+    private synchronized @Nullable Either<CodeActionData, Boolean> previousCodeActionAt(int index) {
+        var shown = previous != null && previous.stamp() == getFile().getModificationStamp() ? previous.shown() : null;
+        if (shown == null) {
+            return null;
+        }
+        return shown.size() > index ? Either.forLeft(shown.get(index)) : Either.forRight(Boolean.FALSE);
     }
 
     /**

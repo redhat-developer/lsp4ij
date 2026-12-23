@@ -15,6 +15,7 @@ package com.redhat.devtools.lsp4ij.features.codeAction.quickfix;
 
 import com.intellij.codeInsight.intention.IntentionAction;
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.fileEditor.FileDocumentManager;
 import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.redhat.devtools.lsp4ij.LSPIJUtils;
@@ -22,6 +23,7 @@ import com.redhat.devtools.lsp4ij.LSPRequestConstants;
 import com.redhat.devtools.lsp4ij.LanguageServerItem;
 import com.redhat.devtools.lsp4ij.client.features.FileUriSupport;
 import com.redhat.devtools.lsp4ij.features.codeAction.CodeActionData;
+import com.redhat.devtools.lsp4ij.features.codeAction.CodeActionInvocation;
 import com.redhat.devtools.lsp4ij.features.codeAction.LSPLazyCodeActionIntentionAction;
 import com.redhat.devtools.lsp4ij.features.codeAction.LSPLazyCodeActionProvider;
 import com.redhat.devtools.lsp4ij.internal.CancellationSupport;
@@ -43,8 +45,11 @@ import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static com.redhat.devtools.lsp4ij.internal.CompletableFutures.isDoneNormally;
+import static com.redhat.devtools.lsp4ij.internal.CompletableFutures.awaitUnlessWriteActionPending;
 import static com.redhat.devtools.lsp4ij.internal.CompletableFutures.awaitWithCheckCanceled;
 
 /**
@@ -76,6 +81,19 @@ public class LSPLazyCodeActions implements LSPLazyCodeActionProvider {
     // LSP code actions request used to load code action for the diagnostic.
     private volatile CompletableFuture<List<CodeActionData>> lspCodeActionRequest = null;
     private CancellationSupport cancellationSupport;
+    // The time the user asked for the code actions, with Show Context Actions, that the stored request is sent for, or
+    // null when the highlighting asked for it (#2824)
+    private @Nullable CodeActionInvocation askedFor;
+    // The answered request that the request the user asks for replaced: its code actions stay while the new answer
+    // isn't there, and when the language server doesn't answer the new request, or answers it with an error (#2824)
+    private @Nullable CompletableFuture<List<CodeActionData>> previousRequest;
+    // The modification stamps of the document that the stored request, and the previous one, were sent for: the code
+    // actions of the previous one stay only for the same text
+    private long lspCodeActionRequestStamp;
+    private long previousRequestStamp;
+    // The answers that came after a check, which gave way to a write action, showed the code actions from before in
+    // their place: a quick fix whose load overlaps one loads again, from the answer
+    private final AtomicInteger answersAfterGiveWay = new AtomicInteger();
 
     // The request whose code actions the EDT did not wait for, and the refresh of the file's editors once they load
     private @Nullable CompletableFuture<?> refreshedRequest;
@@ -115,15 +133,20 @@ public class LSPLazyCodeActions implements LSPLazyCodeActionProvider {
 
     private @Nullable List<CodeActionData> getOrLoadCodeActions() {
         CompletableFuture<List<CodeActionData>> future;
+        boolean invoked;
         synchronized (this) {
+            // The stored request is the one that the user asks for until cancel(), which forgets that the user asked
+            invoked = askedFor != null;
             future = lspCodeActionRequest;
             if (future == null) {
                 // Create LSP textDocument/codeAction request. Highlighting passes run in parallel: without the lock,
                 // a second load cancels the first request before it is sent, and the stored request can be that
                 // cancelled one. cancel() clears a retired request; other failures are kept, so that availability
                 // checks do not each send a request to a failing server.
-                future = loadCodeActionsFor(diagnostics);
+                long stamp = documentStamp();
+                future = loadCodeActionsFor(diagnostics, invoked, stamp);
                 lspCodeActionRequest = future;
+                lspCodeActionRequestStamp = stamp;
             }
         }
         if (!future.isDone() && ApplicationManager.getApplication().isDispatchThread()) {
@@ -135,7 +158,25 @@ public class LSPLazyCodeActions implements LSPLazyCodeActionProvider {
         // Wait for the LSP response, cooperating with IntelliJ's threading model.
         // See https://github.com/redhat-developer/lsp4ij/issues/1648
         try {
-            awaitWithCheckCanceled(future);
+            if (invoked) {
+                // Show Context Actions checks the quick fixes in a read action under a modal progress, which a write
+                // action doesn't cancel: give way, as the intentions do (#2017), with the code actions from before
+                if (!awaitUnlessWriteActionPending(future)) {
+                    var previous = previousCodeActions();
+                    if (previous == null) {
+                        refreshWhenLoaded(future);
+                    } else {
+                        // Only until the answer comes: the quick fixes then load their code action again, from it
+                        refreshWhenLoaded(future.whenComplete((result, error) -> {
+                            answersAfterGiveWay.incrementAndGet();
+                            forgetLoadedCodeActions();
+                        }));
+                    }
+                    return previous;
+                }
+            } else {
+                awaitWithCheckCanceled(future);
+            }
         } catch (ProcessCanceledException e) {
             throw e;
         } catch (CancellationException e) {
@@ -143,8 +184,9 @@ public class LSPLazyCodeActions implements LSPLazyCodeActionProvider {
         }
         if (future != lspCodeActionRequest) {
             // cancel() retired this request while it was pending. A cancelled request completes without code
-            // actions, which says nothing about the available code actions, so report them as not loaded yet.
-            return null;
+            // actions, which says nothing about the available code actions, so report them as not loaded yet. A
+            // request answered before the user asked for the code actions keeps its answer.
+            return retiredAnswer(future);
         }
         if (isDoneNormally(future)) {
             return future.getNow(null);
@@ -158,7 +200,9 @@ public class LSPLazyCodeActions implements LSPLazyCodeActionProvider {
      * @param diagnostics the LSP diagnostic.
      * @return list of Intellij {@link IntentionAction} which are used to create Intellij QuickFix.
      */
-    private CompletableFuture<List<CodeActionData>> loadCodeActionsFor(@NotNull List<Diagnostic> diagnostics) {
+    private CompletableFuture<List<CodeActionData>> loadCodeActionsFor(@NotNull List<Diagnostic> diagnostics,
+                                                                       boolean invoked,
+                                                                       long stamp) {
         if (cancellationSupport != null) {
             cancellationSupport.cancel();
         }
@@ -169,6 +213,11 @@ public class LSPLazyCodeActions implements LSPLazyCodeActionProvider {
         // has stopped, as for idleness when a moved file left it, the diagnostic is one of an ended start, whose quick
         // fixes the editor shows until it applies the diagnostics of the file again: a start for them would have no
         // document of the file, and nothing would stop it again
+        // Called under the lock of this object. The answer from before the user asked stays, for a language server which
+        // doesn't answer the request that the user asks for, or answers it with an error, which CancellationSupport
+        // reports (#2824)
+        List<CodeActionData> previous = invoked && previousRequest != null && previousRequestStamp == stamp ?
+                previousRequest.getNow(null) : null;
         CompletableFuture<LanguageServer> startedServer = languageServer.getServerWrapper().getStartedServer();
         if (startedServer == null) {
             return CompletableFuture.completedFuture(Collections.emptyList());
@@ -185,10 +234,17 @@ public class LSPLazyCodeActions implements LSPLazyCodeActionProvider {
                             }
 
                             // Collect code action for the given file by using the language server
-                            CodeActionParams params = createCodeActionParams(diagnostics, file, languageServer.getClientFeatures());
-                            return requestCancellation.execute(ls.getTextDocumentService()
-                                    .codeAction(params), languageServer, LSPRequestConstants.TEXT_DOCUMENT_CODE_ACTION)
+                            CodeActionParams params = createCodeActionParams(diagnostics, file, languageServer.getClientFeatures(), invoked);
+                            var sent = ls.getTextDocumentService().codeAction(params);
+                            CompletableFuture<List<CodeActionData>> answered = requestCancellation.execute(sent, languageServer, LSPRequestConstants.TEXT_DOCUMENT_CODE_ACTION)
                                     .thenApply(codeActions -> {
+                                        // Not for a null answer, which says that there are no code actions
+                                        if (codeActions == null && previous != null && sent.isCompletedExceptionally()
+                                                && !requestCancellation.isCanceled() && documentStamp() == stamp) {
+                                            LOGGER.debug("Language server '{}' didn't answer textDocument/codeAction for the quick fixes that the user asks for: its {} code actions from before stay",
+                                                    languageServer.getServerDefinition().getDisplayName(), previous.size());
+                                            return previous;
+                                        }
                                         if (codeActions == null || codeActions.isEmpty()) {
                                             return Collections.emptyList();
                                         }
@@ -208,6 +264,26 @@ public class LSPLazyCodeActions implements LSPLazyCodeActionProvider {
                                         // gives for their kind
                                         return CodeActionData.withDocumentation(shown, languageServer);
                                     });
+                            if (previous == null) {
+                                return answered;
+                            }
+                            return answered.exceptionally(error -> {
+                                if (requestCancellation.isCanceled() || error instanceof CancellationException
+                                        || error.getCause() instanceof CancellationException) {
+                                    // A newer request replaces it
+                                    return Collections.<CodeActionData>emptyList();
+                                }
+                                if (documentStamp() != stamp) {
+                                    // The text changed while the request was pending: the code actions from before
+                                    // were for another text
+                                    throw error instanceof CompletionException completion ? completion : new CompletionException(error);
+                                }
+                                // A failure that isn't an answer, as of the connection, which CancellationSupport
+                                // doesn't report
+                                LOGGER.warn("Language server '{}' failed textDocument/codeAction for the quick fixes that the user asks for: its {} code actions from before stay",
+                                        languageServer.getServerDefinition().getDisplayName(), previous.size(), error);
+                                return previous;
+                            });
                         });
     }
 
@@ -220,7 +296,8 @@ public class LSPLazyCodeActions implements LSPLazyCodeActionProvider {
      */
     private static CodeActionParams createCodeActionParams(@NotNull List<Diagnostic> diagnostics,
                                                            @NotNull VirtualFile file,
-                                                           @NotNull FileUriSupport fileUriSupport) {
+                                                           @NotNull FileUriSupport fileUriSupport,
+                                                           boolean invoked) {
         CodeActionParams params = new CodeActionParams();
         var identifier = new TextDocumentIdentifier(FileUriSupport.toString(file, fileUriSupport));
         params.setTextDocument(identifier);
@@ -231,7 +308,7 @@ public class LSPLazyCodeActions implements LSPLazyCodeActionProvider {
         CodeActionContext context = new CodeActionContext(diagnostics);
         // Collect only 'quickfix' code actions, the other code actions will appear in the Refactoring menu
         context.setOnly(Collections.singletonList(CodeActionKind.QuickFix));
-        context.setTriggerKind(CodeActionTriggerKind.Automatic);
+        context.setTriggerKind(invoked ? CodeActionTriggerKind.Invoked : CodeActionTriggerKind.Automatic);
         params.setContext(context);
         return params;
     }
@@ -255,6 +332,74 @@ public class LSPLazyCodeActions implements LSPLazyCodeActionProvider {
         // The editor can keep the quick fixes that use these code actions, for example when the same diagnostics
         // are published again, so the next use must send a new request.
         lspCodeActionRequest = null;
+        askedFor = null;
+        previousRequest = null;
+    }
+
+    /**
+     * Retires the stored request, unless it is the one sent for the given time the user asks for the code actions, so
+     * that the next load sends the request that the user asks for, with the trigger kind Invoked, also when the answer
+     * to an automatic request is there: a language server can answer that one with less (#2824). The quick fixes of the
+     * diagnostics load their code actions again from it. The answer of the stored request stays while the new answer
+     * isn't there, and when the language server doesn't answer the new request, or answers it with an error.
+     *
+     * @param invocation the time the user asks for the code actions.
+     */
+    public synchronized void askedByTheUser(@NotNull CodeActionInvocation invocation) {
+        if (askedFor == invocation) {
+            return;
+        }
+        if (isDoneNormally(lspCodeActionRequest)) {
+            previousRequest = lspCodeActionRequest;
+            previousRequestStamp = lspCodeActionRequestStamp;
+        }
+        if (cancellationSupport != null) {
+            cancellationSupport.cancel();
+        }
+        lspCodeActionRequest = null;
+        askedFor = invocation;
+        LOGGER.debug("The user asks for the code actions: textDocument/codeAction is sent again for the quick fixes, with the trigger kind Invoked");
+    }
+
+    /**
+     * Returns the code actions of the answered request that the request the user asks for replaced, or null.
+     */
+    private synchronized @Nullable List<CodeActionData> previousCodeActions() {
+        return previousRequest != null && previousRequestStamp == documentStamp() ? previousRequest.getNow(null) : null;
+    }
+
+    /**
+     * Returns the answer of the given request, which a newer one replaced, if the user asked for the code actions after
+     * it was answered, and null otherwise.
+     */
+    private synchronized @Nullable List<CodeActionData> retiredAnswer(@NotNull CompletableFuture<List<CodeActionData>> request) {
+        return request == previousRequest && previousRequestStamp == documentStamp() ? request.getNow(null) : null;
+    }
+
+    /**
+     * Returns the modification stamp of the file's document, or -1 if it has none.
+     */
+    private long documentStamp() {
+        var document = FileDocumentManager.getInstance().getCachedDocument(file);
+        return document != null ? document.getModificationStamp() : -1;
+    }
+
+    /**
+     * Returns the number of answers that came after a check showed the code actions from before in their place.
+     */
+    int answersAfterGiveWay() {
+        return answersAfterGiveWay.get();
+    }
+
+    /**
+     * Makes the quick fixes of the diagnostics load their code action again at their next check.
+     */
+    private void forgetLoadedCodeActions() {
+        for (var codeAction : codeActions) {
+            if (codeAction instanceof LSPQuickFixIntentionAction quickFix) {
+                quickFix.forgetLoadedCodeAction();
+            }
+        }
     }
 
     /**

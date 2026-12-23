@@ -11,6 +11,14 @@
 package com.redhat.devtools.lsp4ij.features.codeAction;
 
 import com.intellij.codeInsight.daemon.impl.ShowIntentionsPass;
+import com.intellij.openapi.actionSystem.ActionManager;
+import com.intellij.openapi.actionSystem.ActionPlaces;
+import com.intellij.openapi.actionSystem.ActionUiKind;
+import com.intellij.openapi.actionSystem.AnActionEvent;
+import com.intellij.openapi.actionSystem.CommonDataKeys;
+import com.intellij.openapi.actionSystem.IdeActions;
+import com.intellij.openapi.actionSystem.ex.AnActionListener;
+import com.intellij.openapi.actionSystem.impl.SimpleDataContext;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.command.WriteCommandAction;
@@ -33,6 +41,7 @@ import com.redhat.devtools.lsp4ij.server.StreamConnectionProvider;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import org.eclipse.lsp4j.CodeAction;
 import org.eclipse.lsp4j.CodeActionKind;
+import org.eclipse.lsp4j.CodeActionTriggerKind;
 import org.eclipse.lsp4j.jsonrpc.messages.Either;
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseError;
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode;
@@ -134,6 +143,30 @@ public class UnansweredIntentionCodeActionsOfTwoServersTest extends UsefulTestCa
 
         assertEquals(1, requests(alpha));
         assertEquals(2, requests(beta));
+    }
+
+    public void testShowContextActionsAsksAllTheServersAgainWithTheTriggerKindInvoked() throws Exception {
+        var alpha = add("test-code-action-alpha", "Alpha");
+        var beta = add("test-code-action-beta", "Beta");
+        var file = configure();
+        answerWith(beta, ResponseErrorCode.ContentModified);
+        assertEquals(List.of("Alpha action"), actionsToShow(file));
+
+        // The user asks for the code actions at the caret (#2824)
+        var action = ActionManager.getInstance().getAction(IdeActions.ACTION_SHOW_INTENTION_ACTIONS);
+        var event = AnActionEvent.createEvent(action,
+                SimpleDataContext.getSimpleContext(CommonDataKeys.EDITOR, myFixture.getEditor()),
+                null, ActionPlaces.KEYBOARD_SHORTCUT, ActionUiKind.NONE, null);
+        ApplicationManager.getApplication().getMessageBus().syncPublisher(AnActionListener.TOPIC)
+                .beforeActionPerformed(action, event);
+
+        assertEquals(List.of("Alpha action", "Beta action"), actionsToShow(file));
+        assertEquals("The answer to the automatic request is there, and the server is asked again", 2, requests(alpha));
+        assertEquals(2, requests(beta));
+        assertEquals(CodeActionTriggerKind.Invoked,
+                alpha.getServer().getTextDocumentService().lastCodeActionParams.getContext().getTriggerKind());
+        assertEquals(CodeActionTriggerKind.Invoked,
+                beta.getServer().getTextDocumentService().lastCodeActionParams.getContext().getTriggerKind());
     }
 
     /**
