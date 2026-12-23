@@ -248,9 +248,15 @@ public class InstallerDownloadAudit {
                 md.append("| Kind | Installer | Platform | Coordinate | Expected Asset | Classification | Fallback Status | Fallback Freshness | Impact | Details |\n");
                 md.append("|---|---|---|---|---|---|---|---|---|---|\n");
                 for (CheckResult r : dynamicFailures) {
-                    String impact = r.hasReachableFallback()
-                            ? "Degraded (fallback reachable)"
-                            : "Broken (no working fallback)";
+                    // From the outcome: a real install doesn't use a fallback once the lookup gave a URL
+                    String impact = switch (r.outcome()) {
+                        case CONFIRMED_FAILURE -> r.hasReachableFallback()
+                                ? "Broken (the found URL fails; installs don't use the fallback)"
+                                : "Broken (no working fallback)";
+                        case DEGRADED -> "Degraded (fallback reachable)";
+                        case INCONCLUSIVE -> "Inconclusive";
+                        case PASS -> "None";
+                    };
                     String freshnessLabel = switch (r.freshness()) {
                         case LATEST_COMPATIBLE -> "Latest compatible asset (" + nullToDash(r.fallbackVersionOrTag()) + ")";
                         case OUTDATED -> "Outdated (" + nullToDash(r.fallbackVersionOrTag()) + ", "
@@ -1089,7 +1095,9 @@ public class InstallerDownloadAudit {
                     appendDetail(lookupMessage, "Fallback URL failed: " + fallbackReachability.errorMessage()));
         }
         if (fallbackReachable) {
-            return new CombinedOutcome(Outcome.DEGRADED, lookupFailureKind, false, lookupMessage);
+            // Not degraded: a real install whose lookup works gets the URL of the lookup, which couldn't be checked
+            return new CombinedOutcome(Outcome.INCONCLUSIVE, lookupFailureKind, false,
+                    appendDetail(lookupMessage, "Fallback URL works"));
         }
         String combinedMsg = lookupMessage;
         if (fallbackInconclusive) {

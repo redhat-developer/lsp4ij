@@ -83,18 +83,24 @@ public class UrlReachabilityChecker {
     public @NotNull Result check(@NotNull String urlString) {
         long startNanos = System.nanoTime();
         long maxBudgetNanos = timeoutMillis > 0 ? TimeUnit.MILLISECONDS.toNanos(timeoutMillis * 3L) : Long.MAX_VALUE;
-        Result result = checkOnce(urlString);
+        // The first attempt too: a chain of redirects, each with its timeouts, could take minutes (#2748)
+        long deadlineNanos = maxBudgetNanos == Long.MAX_VALUE ? Long.MAX_VALUE : startNanos + maxBudgetNanos;
+        Result result = checkOnce(urlString, deadlineNanos);
         for (int attempt = 0; attempt < maxRetries && result.status() == Status.INCONCLUSIVE; attempt++) {
             if (System.nanoTime() - startNanos >= maxBudgetNanos) {
                 break;
             }
-            result = checkOnce(urlString);
+            result = checkOnce(urlString, deadlineNanos);
         }
         return result;
     }
 
-    private @NotNull Result checkOnce(@NotNull String urlString) {
-        Result headResult = checkWithMethod(urlString, "HEAD");
+    private static boolean isPast(long deadlineNanos) {
+        return deadlineNanos != Long.MAX_VALUE && System.nanoTime() - deadlineNanos >= 0;
+    }
+
+    private @NotNull Result checkOnce(@NotNull String urlString, long deadlineNanos) {
+        Result headResult = checkWithMethod(urlString, "HEAD", deadlineNanos);
         if (headResult.status() == Status.REACHABLE) {
             return headResult;
         }
@@ -105,8 +111,17 @@ public class UrlReachabilityChecker {
                 || headResult.httpStatus() == HttpURLConnection.HTTP_FORBIDDEN
                 || headResult.httpStatus() == HttpURLConnection.HTTP_BAD_REQUEST
                 || headResult.status() == Status.INCONCLUSIVE) {
-            Result getResult = checkWithMethod(urlString, "GET");
+            if (isPast(deadlineNanos)) {
+                return headResult.status() == Status.INCONCLUSIVE ? headResult
+                        : new Result(Status.INCONCLUSIVE, 0, headResult.finalUrl(), "URL check time budget exceeded");
+            }
+            Result getResult = checkWithMethod(urlString, "GET", deadlineNanos);
             if (getResult.status() != Status.INCONCLUSIVE) {
+                return getResult;
+            }
+            if (headResult.status() != Status.INCONCLUSIVE) {
+                // HEAD was refused, which says nothing about the download, and GET couldn't tell, as when it timed
+                // out: not a failure of the download (#2748)
                 return getResult;
             }
             // Both HEAD and GET were inconclusive; keep the most informative diagnostic.
@@ -117,10 +132,14 @@ public class UrlReachabilityChecker {
         return headResult;
     }
 
-    private @NotNull Result checkWithMethod(@NotNull String startUrl, @NotNull String method) {
+    private @NotNull Result checkWithMethod(@NotNull String startUrl, @NotNull String method, long deadlineNanos) {
         String currentUrl = startUrl;
         Set<String> visited = new HashSet<>();
         for (int redirect = 0; redirect <= maxRedirects; redirect++) {
+            if (redirect > 0 && isPast(deadlineNanos)) {
+                return new Result(Status.INCONCLUSIVE, 0, SecretRedactor.redact(currentUrl),
+                        "URL check time budget exceeded after " + redirect + " redirect(s)");
+            }
             if (!visited.add(currentUrl)) {
                 return new Result(Status.INCONCLUSIVE, 0, SecretRedactor.redact(currentUrl),
                         "Redirect loop detected");
@@ -164,7 +183,7 @@ public class UrlReachabilityChecker {
                 if (code >= 200 && code < 300) {
                     return new Result(Status.REACHABLE, code, SecretRedactor.redact(currentUrl), null);
                 }
-                if (code >= 500 || code == 429) {
+                if (code >= 500 || code == 429 || code == HttpURLConnection.HTTP_CLIENT_TIMEOUT) {
                     return new Result(Status.INCONCLUSIVE, code, SecretRedactor.redact(currentUrl),
                             "Temporary HTTP " + code + " (" + method + ")");
                 }
