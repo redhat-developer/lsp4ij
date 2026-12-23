@@ -326,8 +326,11 @@ public class GitHubAssetFetcher implements AssetFetcher {
                 return result.downloadUrl();
             }
             reporter.setText("No asset found to download....");
-        }
-        catch(Exception e) {
+        } catch (CancellationException e) {
+            // A cancelled install, as by the progress of the download: not a lookup which found nothing, which would
+            // fall back to the 'url' of the download (#2748)
+            throw e;
+        } catch (Exception e) {
             // Exception swallowed silently (consider logging or reporting)
         }
         return null;
