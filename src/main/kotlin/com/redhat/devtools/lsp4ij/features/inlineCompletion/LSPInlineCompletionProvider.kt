@@ -23,9 +23,11 @@ import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.readAction
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.progress.ProcessCanceledException
+import com.intellij.psi.PsiFile
 import com.redhat.devtools.lsp4ij.LSPFileSupport
 import com.redhat.devtools.lsp4ij.LSPIJUtils
 import com.redhat.devtools.lsp4ij.LanguageServiceAccessor
+import com.redhat.devtools.lsp4ij.ServerStatus
 import com.redhat.devtools.lsp4ij.client.features.LSPCompletionProposal
 import com.redhat.devtools.lsp4ij.internal.CompletableFutures.awaitWithCheckCanceled
 import com.redhat.devtools.lsp4ij.internal.CompletableFutures.isDoneNormally
@@ -71,18 +73,9 @@ class LSPInlineCompletionProvider : DebouncedInlineCompletionProvider() {
     }
 
     override suspend fun getSuggestionDebounced(request: InlineCompletionRequest): InlineCompletionSuggestion {
-        // Check if any language server supports inline completion for this file
+        // Again, as the language server may have stopped since isEnabled
         val file = request.file
-        val project = file.project
-        if (!LanguageServiceAccessor.getInstance(project).hasAny(
-                file,
-                // The inline completion feature must be enabled and supported for the file's language server
-                { ls ->
-                    ls.clientFeatures.inlineCompletionFeature.isEnabled(file) &&
-                            ls.clientFeatures.inlineCompletionFeature.isSupported(file)
-                }
-            )
-        ) {
+        if (!hasInlineCompletionServer(file)) {
             return InlineCompletionSuggestion.Empty
         }
 
@@ -207,10 +200,39 @@ class LSPInlineCompletionProvider : DebouncedInlineCompletionProvider() {
     override fun isEnabled(event: InlineCompletionEvent): Boolean {
         // This runs on EDT — keep it fast, no I/O
         // Accept typing events and direct calls
-        // The real check for language server support happens in getSuggestionDebounced
-        return event is InlineCompletionEvent.DocumentChange ||
-                event is InlineCompletionEvent.DirectCall ||
-                event is InlineCompletionEvent.LookupChange
+        if (event !is InlineCompletionEvent.DocumentChange &&
+            event !is InlineCompletionEvent.DirectCall &&
+            event !is InlineCompletionEvent.LookupChange
+        ) {
+            return false
+        }
+        // The IDE asks only the first provider which is enabled for an event, so a provider which is enabled for a file
+        // that it has nothing for keeps the others, such as Full Line Code Completion, from suggesting anything (#2819).
+        // The request is the one which getSuggestionDebounced gets, for the same file.
+        val file = event.toRequest()?.file ?: return false
+        return hasInlineCompletionServer(file)
+    }
+
+    /**
+     * Tells whether a started language server of the given file has the inline completion feature enabled and
+     * supported for it. It doesn't start a language server, nor wait for one, as a call on the EDT for each typed
+     * character needs.
+     */
+    /**
+     * Returns true if a started language server which has the file open, as an inline completion needs, offers inline
+     * completions for it. A language server has the file open once its mapping, document matcher included, accepted the
+     * file, and the instance of the file is the one which has it open, so this asks neither the mappings nor a workspace
+     * folder strategy: no I/O, as a call on the EDT for each typed character needs.
+     */
+    private fun hasInlineCompletionServer(file: PsiFile): Boolean {
+        val virtualFile = file.virtualFile ?: return false
+        return LanguageServiceAccessor.getInstance(file.project).startedServers.any { ls ->
+            ls.serverStatus == ServerStatus.started &&
+                    ls.isSynchronizing(virtualFile) &&
+                    ls.clientFeatures.isEnabled(virtualFile) &&
+                    ls.clientFeatures.inlineCompletionFeature.isEnabled(file) &&
+                    ls.clientFeatures.inlineCompletionFeature.isSupported(file)
+        }
     }
 
     override fun restartOn(event: InlineCompletionEvent): Boolean {
