@@ -13,6 +13,7 @@ import com.intellij.notification.NotificationType;
 import com.intellij.notification.Notifications;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.io.NioFiles;
 import com.intellij.testFramework.TestApplicationManager;
@@ -52,6 +53,7 @@ import static com.redhat.devtools.lsp4ij.installation.download.GitHubAssetFetche
 import static com.redhat.devtools.lsp4ij.installation.download.GitHubAssetFetcherTest.releases;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -158,6 +160,34 @@ public class GitHubDownloadTaskTest {
                                 + GitHubAssetFetcherTest.RAISE_LIMIT)),
                 "the console must show the rate limit as an error: " + context.output());
         assertTrue(context.output().contains("fallback to the 'url' JSON property"), context.output());
+    }
+
+    @Test
+    public void testADownloadCancelledWhileItLooksUpItsUrlStopsRatherThanFallingBackToItsUrl() throws Exception {
+        server.answer(RELEASES_PATH, Response.ok(releases(server.url() + ASSET_PATH)));
+        server.answer(ASSET_PATH, Response.ok("server"));
+        server.answer("/fixed/server.jar", Response.ok("older server"));
+        // Cancelled once the releases are loaded, as the progress of the installation checks it when the lookup
+        // reports what it does
+        var context = new RecordingContext() {
+            @Override
+            public void print(@Nullable String message,
+                              @NotNull ConsoleViewContentType contentType,
+                              @NotNull Level logLevel) {
+                super.print(message, contentType, logLevel);
+                if (message != null && message.startsWith("> Searching GitHub asset")) {
+                    throw new ProcessCanceledException();
+                }
+            }
+        };
+
+        var task = createTask(Map.of(), server.url() + "/fixed/server.jar");
+
+        // Passed on, for the installer to end the installation as cancelled, as a cancelled lookup of a Maven
+        // download does
+        assertThrows(ProcessCanceledException.class, () -> task.run(context));
+        assertFalse(Files.exists(outputDir.resolve("server.jar")), context.output());
+        assertEquals(List.of(RELEASES_PATH), server.requests().stream().map(Request::path).toList());
     }
 
     @Test
