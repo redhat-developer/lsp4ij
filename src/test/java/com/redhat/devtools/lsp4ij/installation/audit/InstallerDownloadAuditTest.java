@@ -11,6 +11,7 @@
 package com.redhat.devtools.lsp4ij.installation.audit;
 
 import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.redhat.devtools.lsp4ij.installation.audit.InstallerDescriptorInventory.Inventory;
 import com.redhat.devtools.lsp4ij.installation.audit.InstallerDescriptorInventory.ServerKind;
@@ -31,6 +32,7 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
+import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -567,7 +569,8 @@ public class InstallerDownloadAuditTest {
     }
 
     @Test
-    void inconclusiveChecksAloneDoNotFailExitCodeWhileInconclusivePlusBrokenFallbackFails() throws IOException {
+    void inconclusiveChecksDoNotFailExitCodeAndABrokenFallbackOfAnInconclusiveLookupIsReportedWithoutFailing()
+            throws IOException {
         server.answer("/repos/acme/ratelimited/releases", new TestResponse(429,
                 Map.of("Retry-After", "60"), "{\"message\":\"Too many requests\"}"));
         server.answer("/ok-fallback.zip", TestResponse.ok("ok"));
@@ -588,10 +591,14 @@ public class InstallerDownloadAuditTest {
 
         AuditReport brokenReport = createAudit(Map.of()).run(tempDir);
         CheckResult broken = find(brokenReport, "rate-dead-fallback");
-        assertEquals(Outcome.CONFIRMED_FAILURE, broken.outcome());
-        assertEquals(FailureKind.FALLBACK_URL_UNREACHABLE, broken.failureKind());
+        // Whether a real install needs the fallback depends on its own lookup, which this run couldn't check: the
+        // run fails only when it does, rather than in the weeks when the lookup of the audit is rate limited
+        assertEquals(Outcome.INCONCLUSIVE, broken.outcome());
+        assertEquals(FailureKind.RATE_LIMITED, broken.failureKind());
         assertTrue(broken.isFallbackFailure());
-        assertEquals(1, brokenReport.exitCode(false));
+        assertTrue(broken.message().contains("Fallback URL failed"), broken.message());
+        assertEquals(1, brokenReport.fallbackFailureChecks());
+        assertEquals(0, brokenReport.exitCode(false));
     }
 
     @Test
@@ -732,6 +739,8 @@ public class InstallerDownloadAuditTest {
         assertEquals("1.38.0", camel.fallbackVersionOrTag());
         assertEquals(FreshnessStatus.DISCREPANCY, camel.freshness());
         assertTrue(report.toMarkdown().contains("Lookup / Fallback Version Disagreements"));
+        // Only an outdated fallback fails the run with failOnOutdated, not one which is newer than the lookup
+        assertEquals(0, report.exitCode(true));
     }
 
     @Test
@@ -995,6 +1004,8 @@ public class InstallerDownloadAuditTest {
         String md = report.toMarkdown();
         assertTrue(md.contains("Unknown Fallback Freshness"));
         assertFalse(md.contains("All installer download checks passed and all tracked fallbacks are current."));
+        // A fallback whose freshness isn't known isn't an outdated one
+        assertEquals(0, report.exitCode(true));
     }
 
     @Test
@@ -1197,12 +1208,11 @@ public class InstallerDownloadAuditTest {
 
         AuditReport report = createAudit(Map.of()).run(tempDir);
 
-        assertTrue(report.results().stream()
-                .filter(r -> "gh-bad-json".equals(r.installerId()))
-                .allMatch(r -> r.failureKind() == FailureKind.PARSE_ERROR));
-        assertTrue(report.results().stream()
-                .filter(r -> "maven-bad-json".equals(r.installerId()))
-                .allMatch(r -> r.failureKind() == FailureKind.PARSE_ERROR));
+        for (String id : List.of("gh-bad-json", "maven-bad-json")) {
+            List<CheckResult> results = report.results().stream().filter(r -> id.equals(r.installerId())).toList();
+            assertFalse(results.isEmpty(), id);
+            assertTrue(results.stream().allMatch(r -> r.failureKind() == FailureKind.PARSE_ERROR), id);
+        }
         assertEquals(1, server.requestCount("/repos/acme/bad-json/releases"));
         assertEquals(1, server.requestCount("/com/example/bad-json/maven-metadata.xml"));
     }
@@ -1551,7 +1561,7 @@ public class InstallerDownloadAuditTest {
     @Test
     void handlesTimeoutAndNetworkFailureAsInconclusive() throws IOException {
         int unusedPort;
-        try (var sock = new java.net.ServerSocket(0)) {
+        try (var sock = new ServerSocket(0)) {
             unusedPort = sock.getLocalPort();
         }
         writeInstaller("lsp", "unreachable-port", """
@@ -1657,7 +1667,7 @@ public class InstallerDownloadAuditTest {
 
         CheckResult result = find(report, "budget-target");
         assertEquals(Outcome.INCONCLUSIVE, result.outcome());
-        assertEquals(FailureKind.NETWORK_ERROR, result.failureKind());
+        assertEquals(FailureKind.BUDGET_EXCEEDED, result.failureKind());
         assertTrue(result.message() != null && result.message().contains("budget"));
         assertEquals(0, report.exitCode(false));
     }
@@ -1735,6 +1745,114 @@ public class InstallerDownloadAuditTest {
             assertEquals(FreshnessStatus.UNAVAILABLE, r.freshness(), id);
             assertNull(r.releasesBehind(), id);
         }
+    }
+
+    @Test
+    void aFoundDownloadWhichIsDeadFailsAlsoWithAFallbackWhichWorks() throws IOException {
+        // A real install downloads the URL that the lookup found, and never its fallback
+        server.answer("/repos/acme/dead-found/releases", TestResponse.ok("""
+                [ { "tag_name": "v2.0.0", "prerelease": false, "assets": [
+                  { "name": "srv.zip", "browser_download_url": "%s/dl/dead/srv.zip" }
+                ] } ]
+                """.formatted(server.url())));
+        server.answer("/dl/dead/srv.zip", new TestResponse(404, Map.of(), ""));
+        server.answer("/com/example/dead-jar/maven-metadata.xml", mavenMetadata("2.0.0"));
+        server.answer("/com/example/dead-jar/2.0.0/dead-jar-2.0.0.jar", new TestResponse(404, Map.of(), ""));
+        server.answer("/ok-fallback.zip", TestResponse.ok("ok"));
+        writeInstaller("lsp", "dead-github", """
+                { "id": "dead-github", "run": { "download": { "github": { "owner": "acme", "repository": "dead-found", "asset": "srv.zip" }, "url": "%s/ok-fallback.zip" } } }
+                """.formatted(server.url()));
+        writeInstaller("lsp", "dead-maven", """
+                { "id": "dead-maven", "run": { "download": { "maven": { "groupId": "com.example", "artifactId": "dead-jar" }, "url": "%s/ok-fallback.zip" } } }
+                """.formatted(server.url()));
+
+        AuditReport report = createAudit(Map.of()).run(tempDir);
+
+        CheckResult github = find(report, "dead-github");
+        assertEquals(Outcome.CONFIRMED_FAILURE, github.outcome());
+        assertEquals(FailureKind.ASSET_URL_UNREACHABLE, github.failureKind());
+        CheckResult maven = find(report, "dead-maven");
+        assertEquals(Outcome.CONFIRMED_FAILURE, maven.outcome());
+        assertEquals(FailureKind.MAVEN_ARTIFACT_UNREACHABLE, maven.failureKind());
+        assertEquals(0, report.degradedChecks());
+        assertEquals(1, report.exitCode(false));
+    }
+
+    @Test
+    void aFoundDownloadWhoseCheckIsInconclusiveStaysInconclusiveWithAFallbackWhichWorks() throws IOException {
+        server.answer("/repos/acme/busy-found/releases", TestResponse.ok("""
+                [ { "tag_name": "v2.0.0", "prerelease": false, "assets": [
+                  { "name": "srv.zip", "browser_download_url": "%s/dl/busy/srv.zip" }
+                ] } ]
+                """.formatted(server.url())));
+        server.answer("/dl/busy/srv.zip", new TestResponse(503, Map.of(), "busy"));
+        server.answer("/ok-fallback.zip", TestResponse.ok("ok"));
+        writeInstaller("lsp", "busy-github", """
+                { "id": "busy-github", "run": { "download": { "github": { "owner": "acme", "repository": "busy-found", "asset": "srv.zip" }, "url": "%s/ok-fallback.zip" } } }
+                """.formatted(server.url()));
+
+        AuditReport report = createAudit(Map.of()).run(tempDir);
+
+        CheckResult busy = find(report, "busy-github");
+        assertEquals(Outcome.INCONCLUSIVE, busy.outcome());
+        assertEquals(FailureKind.URL_CHECK_INCONCLUSIVE, busy.failureKind());
+        assertEquals(0, report.exitCode(false));
+    }
+
+    @Test
+    void aLookupWhichCantSucceedLaterIsAConfirmedFailureAndA403WithoutReasonIsNot() throws IOException {
+        // As a repository blocked for legal reasons, a Maven artifact which is gone, or a repository name with a
+        // space: not worth trying again next week
+        server.answer("/repos/acme/blocked/releases", new TestResponse(451, Map.of(),
+                "{\"message\":\"Repository access blocked\"}"));
+        server.answer("/com/example/gone/maven-metadata.xml", new TestResponse(410, Map.of(), ""));
+        // As GitHub's secondary rate limit can answer, without the headers of a rate limit
+        server.answer("/repos/acme/forbidden/releases", new TestResponse(403, Map.of(),
+                "{\"message\":\"Forbidden\"}"));
+        writeInstaller("lsp", "blocked", """
+                { "id": "blocked", "run": { "download": { "github": { "owner": "acme", "repository": "blocked", "asset": "srv.zip" } } } }
+                """);
+        writeInstaller("lsp", "gone", """
+                { "id": "gone", "run": { "download": { "maven": { "groupId": "com.example", "artifactId": "gone" } } } }
+                """);
+        writeInstaller("lsp", "spaced", """
+                { "id": "spaced", "run": { "download": { "github": { "owner": "acme", "repository": "has space", "asset": "srv.zip" } } } }
+                """);
+        writeInstaller("lsp", "forbidden", """
+                { "id": "forbidden", "run": { "download": { "github": { "owner": "acme", "repository": "forbidden", "asset": "srv.zip" } } } }
+                """);
+
+        AuditReport report = createAudit(Map.of()).run(tempDir);
+
+        for (String id : List.of("blocked", "gone", "spaced")) {
+            CheckResult result = find(report, id);
+            assertEquals(Outcome.CONFIRMED_FAILURE, result.outcome(), id + ": " + result.message());
+            assertEquals(FailureKind.PERMANENT_ERROR, result.failureKind(), id + ": " + result.message());
+            assertTrue(result.isDynamicLookupFailure(), id);
+        }
+        CheckResult forbidden = find(report, "forbidden");
+        assertEquals(Outcome.INCONCLUSIVE, forbidden.outcome(), forbidden.message());
+        assertEquals(FailureKind.HTTP_ERROR, forbidden.failureKind());
+        assertEquals(1, report.exitCode(false));
+    }
+
+    @Test
+    void theReportHasTheFieldsWhichTheWorkflowReads() throws IOException {
+        // The workflow decides whether to open an issue from these: a renamed field would be undefined there, and
+        // no issue would open
+        server.answer("/fixed.zip", TestResponse.ok("ok"));
+        writeInstaller("lsp", "fixed", """
+                { "id": "fixed", "run": { "download": { "url": "%s/fixed.zip" } } }
+                """.formatted(server.url()));
+
+        AuditReport report = createAudit(Map.of()).run(tempDir);
+        JsonObject json = JsonParser.parseString(report.toJson()).getAsJsonObject();
+
+        assertEquals(report.totalChecks(), json.get("totalChecks").getAsInt());
+        assertEquals(report.downloadInstallers(), json.get("downloadInstallers").getAsInt());
+        assertEquals(report.confirmedFailures(), json.get("confirmedFailures").getAsInt());
+        assertEquals(report.outdatedFallbackChecks(), json.get("outdatedFallbackChecks").getAsInt());
+        assertTrue(report.totalChecks() > 0);
     }
 
     @Test

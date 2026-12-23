@@ -148,6 +148,8 @@ public class MavenArtifactFetcher implements AssetFetcher {
         FOUND,
         NOT_FOUND,
         HTTP_ERROR,
+        // An HTTP error which the same request would get again, as GitHubAssetFetcher.isPermanentHttpError says
+        PERMANENT_ERROR,
         PARSE_ERROR,
         NETWORK_ERROR
     }
@@ -176,7 +178,10 @@ public class MavenArtifactFetcher implements AssetFetcher {
                     ? new LookupResult(LookupStatus.FOUND, version, getJarUrl(version), null)
                     : new LookupResult(LookupStatus.NOT_FOUND, null, null, "No release in " + url);
         } catch (HttpRequests.HttpStatusException e) {
-            var status = e.getStatusCode() == 404 ? LookupStatus.NOT_FOUND : LookupStatus.HTTP_ERROR;
+            int code = e.getStatusCode();
+            var status = code == 404 ? LookupStatus.NOT_FOUND
+                    : GitHubAssetFetcher.isPermanentHttpError(code) ? LookupStatus.PERMANENT_ERROR
+                    : LookupStatus.HTTP_ERROR;
             return new LookupResult(status, null, null, "HTTP " + e.getStatusCode() + " for " + url);
         } catch (JDOMException e) {
             return new LookupResult(LookupStatus.PARSE_ERROR, null, null,

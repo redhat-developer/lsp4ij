@@ -204,6 +204,9 @@ public class GitHubAssetFetcher implements AssetFetcher {
         AUTH_ERROR,
         NOT_FOUND,
         HTTP_ERROR,
+        // A request which can't succeed later either, as one that GitHub refuses for good, as a repository blocked for
+        // legal reasons (HTTP 451), or one for a URL which isn't valid: unlike HTTP_ERROR, not worth trying again
+        PERMANENT_ERROR,
         PARSE_ERROR,
         NETWORK_ERROR
     }
@@ -620,7 +623,7 @@ public class GitHubAssetFetcher implements AssetFetcher {
      * Fetches the raw JSON string of releases from the GitHub API.
      *
      * @param reporter an object to report progress or status messages
-     * @return the JSON string of releases, or null if an error occurred
+     * @return the JSON string of releases, or, without it, why it couldn't be loaded
      */
     private @NotNull FetchResult fetchReleasesJsonLocal(@NotNull Reporter reporter) {
         String urlStr = releasesUrl(apiUrl, owner, repository);
@@ -705,7 +708,9 @@ public class GitHubAssetFetcher implements AssetFetcher {
             throw e;
         } catch (Exception e) {
             if (errorStatus == null) {
-                errorStatus = LookupStatus.NETWORK_ERROR;
+                // Before GitHub answered: the network, or a request which can't be made, as for a repository whose
+                // name has a space
+                errorStatus = e instanceof IOException ? LookupStatus.NETWORK_ERROR : LookupStatus.PERMANENT_ERROR;
             }
             if (auditErrorMessage == null) {
                 auditErrorMessage = e.getClass().getSimpleName() + ": " + e.getMessage();
@@ -760,7 +765,18 @@ public class GitHubAssetFetcher implements AssetFetcher {
         if (responseCode == HttpURLConnection.HTTP_NOT_FOUND) {
             return LookupStatus.NOT_FOUND;
         }
-        return LookupStatus.HTTP_ERROR;
+        return isPermanentHttpError(responseCode) ? LookupStatus.PERMANENT_ERROR : LookupStatus.HTTP_ERROR;
+    }
+
+    /**
+     * Returns true for an HTTP error which the same request would get again later: a 4xx, except 403, which a secondary
+     * rate limit of GitHub answers without saying so, 408 and 429.
+     */
+    static boolean isPermanentHttpError(int responseCode) {
+        return responseCode >= 400 && responseCode < 500
+                && responseCode != HttpURLConnection.HTTP_FORBIDDEN
+                && responseCode != HttpURLConnection.HTTP_CLIENT_TIMEOUT
+                && responseCode != 429;
     }
 
     /**
