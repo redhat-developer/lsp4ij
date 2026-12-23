@@ -42,6 +42,9 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -582,7 +585,7 @@ public class InstallerDownloadAuditTest {
 
         AuditReport usableReport = createAudit(Map.of()).run(tempDir);
         assertEquals(0, usableReport.confirmedFailures());
-        assertEquals(1, usableReport.degradedChecks());
+        assertEquals(1, usableReport.inconclusiveChecks());
         assertEquals(0, usableReport.exitCode(false));
 
         writeInstaller("lsp", "rate-dead-fallback", """
@@ -1157,8 +1160,14 @@ public class InstallerDownloadAuditTest {
 
         AuditReport report = createAudit(Map.of()).run(tempDir);
 
-        assertEquals(6, report.inconclusiveChecks());
-        assertEquals(6, report.degradedChecks());
+        // A lookup which couldn't be checked is inconclusive, also where the fallback works
+        assertEquals(12, report.inconclusiveChecks());
+        assertEquals(0, report.degradedChecks());
+        List<CheckResult> mavenResults = report.results().stream()
+                .filter(r -> "multi-maven-fail".equals(r.installerId()))
+                .toList();
+        assertFalse(mavenResults.isEmpty());
+        assertTrue(mavenResults.stream().allMatch(r -> r.failureKind() == FailureKind.HTTP_ERROR));
         assertEquals(1, server.requestCount("/repos/acme/cached-fail/releases"));
         assertEquals(1, server.requestCount("/com/example/multi-fail/maven-metadata.xml"));
     }
@@ -1577,7 +1586,7 @@ public class InstallerDownloadAuditTest {
     }
 
     @Test
-    void inconclusiveLookupWithReachableFallbackIsDegradedAndExitsZero() throws IOException {
+    void inconclusiveLookupWithReachableFallbackIsInconclusiveAndExitsZero() throws IOException {
         server.answer("/repos/acme/inconc-fb/releases", new TestResponse(503, Map.of(), "busy"));
         server.answer("/acme/inconc-fb/releases/download/v1.0.0/srv.zip", TestResponse.ok("ok"));
         writeInstaller("lsp", "inconc-fb", """
@@ -1595,10 +1604,12 @@ public class InstallerDownloadAuditTest {
         AuditReport report = createAudit(Map.of()).run(tempDir);
 
         CheckResult result = find(report, "inconc-fb");
-        assertEquals(Outcome.DEGRADED, result.outcome());
+        // A real install whose lookup works gets the URL of the lookup, which couldn't be checked
+        assertEquals(Outcome.INCONCLUSIVE, result.outcome());
         assertEquals(FailureKind.HTTP_ERROR, result.failureKind());
         assertFalse(result.fallbackFailed());
-        assertEquals(1, report.degradedChecks());
+        assertEquals(0, report.degradedChecks());
+        assertEquals(1, report.inconclusiveChecks());
         assertEquals(0, report.confirmedFailures());
         assertEquals(0, report.exitCode(false));
         assertFalse(report.toMarkdown().contains("All installer download checks passed"));
@@ -1776,6 +1787,10 @@ public class InstallerDownloadAuditTest {
         assertEquals(FailureKind.MAVEN_ARTIFACT_UNREACHABLE, maven.failureKind());
         assertEquals(0, report.degradedChecks());
         assertEquals(1, report.exitCode(false));
+        // The summary, which the issue of the workflow has, says so too
+        String md = report.toMarkdown();
+        assertTrue(md.contains("Broken (the found URL fails; installs don't use the fallback)"), md);
+        assertFalse(md.contains("Degraded (fallback reachable)"), md);
     }
 
     @Test
@@ -1834,6 +1849,50 @@ public class InstallerDownloadAuditTest {
         assertEquals(Outcome.INCONCLUSIVE, forbidden.outcome(), forbidden.message());
         assertEquals(FailureKind.HTTP_ERROR, forbidden.failureKind());
         assertEquals(1, report.exitCode(false));
+    }
+
+    @Test
+    void aRequestTimeoutOfAUrlIsInconclusiveRatherThanAFailure() {
+        server.answer("/slow.zip", new TestResponse(408, Map.of(), ""));
+
+        var result = new UrlReachabilityChecker(2_000, 5, 0).check(server.url() + "/slow.zip");
+
+        assertEquals(UrlReachabilityChecker.Status.INCONCLUSIVE, result.status(), result.errorMessage());
+    }
+
+    @Test
+    void aGetWhichTimesOutAfterAHeadWhichIsRefusedIsInconclusiveRatherThanAFailure() throws IOException {
+        // HEAD refused, as by many CDNs, then a GET which doesn't answer within the timeout
+        var answer = new CountDownLatch(1);
+        HttpServer hanging = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        var executor = Executors.newCachedThreadPool();
+        hanging.setExecutor(executor);
+        hanging.createContext("/", exchange -> {
+            try {
+                if ("HEAD".equals(exchange.getRequestMethod())) {
+                    exchange.sendResponseHeaders(405, -1);
+                } else {
+                    answer.await(10, TimeUnit.SECONDS);
+                    exchange.sendResponseHeaders(200, -1);
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } finally {
+                exchange.close();
+            }
+        });
+        hanging.start();
+        try {
+            String url = "http://127.0.0.1:" + hanging.getAddress().getPort() + "/srv.zip";
+
+            var result = new UrlReachabilityChecker(500, 5, 0).check(url);
+
+            assertEquals(UrlReachabilityChecker.Status.INCONCLUSIVE, result.status(), result.errorMessage());
+        } finally {
+            answer.countDown();
+            hanging.stop(0);
+            executor.shutdownNow();
+        }
     }
 
     @Test
