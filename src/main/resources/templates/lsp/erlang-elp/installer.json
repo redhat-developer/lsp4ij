@@ -39,14 +39,14 @@
         }
       },
       "url": {
-        "windows": "https://github.com/WhatsApp/erlang-language-platform/releases/download/2026-11-20/elp-windows-x86_64-pc-windows-msvc-otp-27.3.tar.gz",
+        "windows": "https://github.com/WhatsApp/erlang-language-platform/releases/download/2026-12-14/elp-windows-x86_64-pc-windows-msvc-otp-27.3.tar.gz",
         "unix": {
-          "x86_64": "https://github.com/WhatsApp/erlang-language-platform/releases/download/2026-11-20/elp-linux-x86_64-unknown-linux-gnu-otp-27.3.tar.gz",
-          "arm64": "https://github.com/WhatsApp/erlang-language-platform/releases/download/2026-11-20/elp-linux-aarch64-unknown-linux-gnu-otp-27.3.tar.gz"
+          "x86_64": "https://github.com/WhatsApp/erlang-language-platform/releases/download/2026-12-14/elp-linux-x86_64-unknown-linux-gnu-otp-27.3.tar.gz",
+          "arm64": "https://github.com/WhatsApp/erlang-language-platform/releases/download/2026-12-14/elp-linux-aarch64-unknown-linux-gnu-otp-27.3.tar.gz"
         },
         "mac": {
-          "x86_64": "https://github.com/WhatsApp/erlang-language-platform/releases/download/2026-11-20/elp-macos-x86_64-apple-darwin-otp-27.3.tar.gz",
-          "arm64": "https://github.com/WhatsApp/erlang-language-platform/releases/download/2026-11-20/elp-macos-aarch64-apple-darwin-otp-27.3.tar.gz"
+          "x86_64": "https://github.com/WhatsApp/erlang-language-platform/releases/download/2026-12-14/elp-macos-x86_64-apple-darwin-otp-27.3.tar.gz",
+          "arm64": "https://github.com/WhatsApp/erlang-language-platform/releases/download/2026-12-14/elp-macos-aarch64-apple-darwin-otp-27.3.tar.gz"
         }
       },
       "output": {

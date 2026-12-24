@@ -38,7 +38,7 @@ The first time the server starts, the installer of the template downloads the as
 ```
 
 A language server created from the template once ELP is installed there gets that command from the check of the
-installer. If GitHub can't be reached, the installer downloads the release `2026-11-20` instead.
+installer. If GitHub can't be reached, the installer downloads the release `2026-12-14` instead.
 
 The assets which the installer selects are:
 

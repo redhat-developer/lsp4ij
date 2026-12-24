@@ -36,12 +36,12 @@ which the installer selects are:
 | Windows | arm64         | `zls-aarch64-windows.zip`  |
 
 When the GitHub API gives no release, as when its rate limit is reached, the installer downloads the same asset of
-ZLS 0.17.0, see [GitHub API rate limit](../Installer.md#github-api-rate-limit). That download comes from github.com
+ZLS 0.17.1, see [GitHub API rate limit](../Installer.md#github-api-rate-limit). That download comes from github.com
 too: where github.com can't be reached, install ZLS yourself and put `zls` on your PATH.
 
 ## Use the ZLS of your Zig
 
-A ZLS release works with the Zig release of the same version: ZLS 0.17.0 with Zig 0.17.x. The installer can only
+A ZLS release works with the Zig release of the same version: ZLS 0.17.1 with Zig 0.17.x. The installer can only
 take the latest ZLS release, so for another Zig, such as an older release or a nightly build, install the ZLS that
 matches it, as [ZLS's install guide](https://zigtools.org/zls/install/) says. Put it on your PATH, or set its path in
 the command, and the installer keeps it.
