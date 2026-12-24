@@ -17,6 +17,7 @@ import com.intellij.openapi.util.Disposer;
 import com.intellij.testFramework.LightPlatformTestCase;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.util.ui.UIUtil;
+import com.redhat.devtools.lsp4ij.ServerMessageHandler;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
 import com.redhat.devtools.lsp4ij.ui.FormPanelBuilder;
@@ -74,18 +75,32 @@ public class InstallerPanelServerDistTest extends LightPlatformTestCase {
         var installerPanel = new InstallerPanel(builder, true, kind, getProject());
         try {
             installerPanel.getInstallerConfigurationWidget().setText(INSTALLER);
-            installerPanel.processInstall(InstallerContext.InstallerAction.CHECK);
-            // The end of the check, which the notification of its result says
-            PlatformTestUtil.waitWithEventsDispatching("The check must be notified within " + TIMEOUT_SECONDS + " s",
-                    () -> !notifications.isEmpty(), TIMEOUT_SECONDS);
             var console = UIUtil.findComponentOfType(builder.getPanel(), ConsoleViewImpl.class);
             assertNotNull("The Installer tab has a console", console);
-            // The console shows what it got once it flushes it
-            console.flushDeferredText();
+            installerPanel.processInstall(InstallerContext.InstallerAction.CHECK);
+            // The end of the check, which a notification of the installer says, and what it printed, which the console
+            // shows once it flushes it: another notification, as one of the IDE, or a console which hasn't got the
+            // check's line yet, isn't the end
+            PlatformTestUtil.waitWithEventsDispatching(
+                    () -> "The check must be notified and shown within " + TIMEOUT_SECONDS + " s; notifications: "
+                            + notifications.stream().map(n -> n.getGroupId() + ": " + n.getContent()).toList()
+                            + ", console: " + console.getText(),
+                    () -> notifications.stream()
+                            .anyMatch(n -> ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID.equals(n.getGroupId()))
+                            && shows(console, "File not found: "),
+                    TIMEOUT_SECONDS);
             return console.getText().replace('\\', '/');
         } finally {
             // Releases the editor of its console before the test checks that every editor is released
             Disposer.dispose(installerPanel);
         }
+    }
+
+    /**
+     * Whether the console shows the given text, once it has flushed what it got.
+     */
+    private static boolean shows(@NotNull ConsoleViewImpl console, @NotNull String text) {
+        console.flushDeferredText();
+        return console.getText().contains(text);
     }
 }
