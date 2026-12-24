@@ -1935,8 +1935,9 @@ public class InstallerDownloadAuditTest {
             assertEquals(UrlReachabilityChecker.Status.INCONCLUSIVE, result.status(), result.errorMessage());
             assertNotNull(result.errorMessage());
             assertTrue(result.errorMessage().contains("time budget"), result.errorMessage());
-            // The budget is three timeouts, 1.5 s; the answer would take 20 s
-            assertTrue(elapsedMillis < 10_000, "took " + elapsedMillis + " ms");
+            // The budget is three timeouts, 1.5 s, and the check leaves the request at its deadline; the answer would
+            // take 20 s. The bound is twice the budget, for slow runners
+            assertTrue(elapsedMillis < 3_000, "took " + elapsedMillis + " ms");
         } finally {
             for (Socket client : clients) {
                 client.close();
