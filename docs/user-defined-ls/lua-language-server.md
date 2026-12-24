@@ -34,7 +34,7 @@ assets which the installer selects are:
 | Windows | x86           | `lua-language-server-<version>-win32-ia32.zip`      |
 
 LuaLS has no build for Windows on Arm, which runs the x64 one. When the GitHub API gives no release, as when its rate
-limit is reached, the installer downloads the same asset of LuaLS 3.19.2, see
+limit is reached, the installer downloads the same asset of LuaLS 3.19.4, see
 [GitHub API rate limit](../Installer.md#github-api-rate-limit). That download comes from github.com too: where
 github.com can't be reached, install LuaLS yourself and put `lua-language-server` on your PATH.
 

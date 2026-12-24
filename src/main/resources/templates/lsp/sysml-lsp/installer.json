@@ -35,14 +35,14 @@
         }
       },
       "url": {
-        "windows": "https://github.com/Open-MBEE/OpenSysML/releases/download/v0.13.0/sysml-lsp-windows-amd64.zip",
+        "windows": "https://github.com/Open-MBEE/OpenSysML/releases/download/v0.14.1/sysml-lsp-windows-amd64.zip",
         "unix": {
-          "x86_64": "https://github.com/Open-MBEE/OpenSysML/releases/download/v0.13.0/sysml-lsp-linux-amd64.tar.gz",
-          "arm64": "https://github.com/Open-MBEE/OpenSysML/releases/download/v0.13.0/sysml-lsp-linux-arm64.tar.gz"
+          "x86_64": "https://github.com/Open-MBEE/OpenSysML/releases/download/v0.14.1/sysml-lsp-linux-amd64.tar.gz",
+          "arm64": "https://github.com/Open-MBEE/OpenSysML/releases/download/v0.14.1/sysml-lsp-linux-arm64.tar.gz"
         },
         "mac": {
-          "x86_64": "https://github.com/Open-MBEE/OpenSysML/releases/download/v0.13.0/sysml-lsp-darwin-amd64.tar.gz",
-          "arm64": "https://github.com/Open-MBEE/OpenSysML/releases/download/v0.13.0/sysml-lsp-darwin-arm64.tar.gz"
+          "x86_64": "https://github.com/Open-MBEE/OpenSysML/releases/download/v0.14.1/sysml-lsp-darwin-amd64.tar.gz",
+          "arm64": "https://github.com/Open-MBEE/OpenSysML/releases/download/v0.14.1/sysml-lsp-darwin-arm64.tar.gz"
         }
       },
       "output": {

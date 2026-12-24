@@ -54,14 +54,14 @@
         }
       },
       "url": {
-        "windows": "https://github.com/alex09x/rust-intelligence/releases/download/v0.3.29/ridx-x86_64-pc-windows-msvc.zip",
+        "windows": "https://github.com/alex09x/rust-intelligence/releases/download/v0.5.2/ridx-x86_64-pc-windows-msvc.zip",
         "unix": {
-          "x86_64": "https://github.com/alex09x/rust-intelligence/releases/download/v0.3.29/ridx-x86_64-unknown-linux-gnu.tar.gz",
-          "arm64": "https://github.com/alex09x/rust-intelligence/releases/download/v0.3.29/ridx-aarch64-unknown-linux-gnu.tar.gz"
+          "x86_64": "https://github.com/alex09x/rust-intelligence/releases/download/v0.5.2/ridx-x86_64-unknown-linux-gnu.tar.gz",
+          "arm64": "https://github.com/alex09x/rust-intelligence/releases/download/v0.5.2/ridx-aarch64-unknown-linux-gnu.tar.gz"
         },
         "mac": {
-          "x86_64": "https://github.com/alex09x/rust-intelligence/releases/download/v0.3.29/ridx-x86_64-apple-darwin.tar.gz",
-          "arm64": "https://github.com/alex09x/rust-intelligence/releases/download/v0.3.29/ridx-aarch64-apple-darwin.tar.gz"
+          "x86_64": "https://github.com/alex09x/rust-intelligence/releases/download/v0.5.2/ridx-x86_64-apple-darwin.tar.gz",
+          "arm64": "https://github.com/alex09x/rust-intelligence/releases/download/v0.5.2/ridx-aarch64-apple-darwin.tar.gz"
         }
       },
       "output": {
