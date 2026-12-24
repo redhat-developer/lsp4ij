@@ -9,6 +9,13 @@
 
     <change-notes><![CDATA[
 
+    <h3>0.31.2</h3>
+    <ul>
+      <li>The asset pattern of a <a href="https://github.com/redhat-developer/lsp4ij/blob/main/docs/Installer.md#github-asset-download">GitHub download</a> in an installer takes only <code>*</code> as a wildcard, as the installer docs say: another character which means something in a regular expression, such as <code>[</code>, <code>(</code>, <code>+</code> or <code>?</code>, stands for itself, rather than failing the lookup or matching other names. No template of LSP4IJ has such a character</li>
+      <li>An install which is cancelled while it looks up the latest release of a GitHub download ends as cancelled, as a cancelled Maven lookup already did, rather than going on with the <code>url</code> of the download</li>
+    </ul>
+	See the full list of changes in the <a href="https://github.com/redhat-developer/lsp4ij/milestone/38?closed=1">changelog</a>.
+
     <h3>0.31.1</h3>
     <ul>
       <li><strong>Language servers and debug adapters of a project</strong>: a project can share user-defined language servers and debug adapters with everybody who uses it, each in a folder of <code>.lsp4ij/lsp</code> or <code>.lsp4ij/dap</code> which is committed with the project (<a href="https://github.com/redhat-developer/lsp4ij/blob/main/docs/UserDefinedLanguageServer.md#language-servers-of-the-project">language servers</a>, <a href="https://github.com/redhat-developer/lsp4ij/blob/main/docs/dap/UserGuide.md#debug-adapters-of-the-project">debug adapters</a>). Store in: This project, in the New Language Server and New Debug Adapter Server dialogs, creates one. The settings of a project which shares servers list them and those of the IDE in two groups, This project and This IDE, and in its project a server of the project replaces the IDE's server with the same id. Copy to Project, Move to Project and Move to IDE, in the context menu of the list, keep the id, so that settings and run configurations still find the server, and Remove deletes the folder of a server of the project</li>
