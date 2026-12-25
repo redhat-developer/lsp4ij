@@ -135,11 +135,17 @@ doesn't disable it for the others.
 
 The toolbar and context menu provide setup actions alongside the existing LSP console actions:
 
-* `Add Language server` / `Remove selected Language server(s)`: Create or delete user-defined language servers.
+* `New Language Server...` / `Delete Server` (`Delete Servers` when several are selected): Create or delete user-defined
+  language servers. Delete asks first, naming the language servers; a language server of the project asks whether its
+  folder is removed for everybody who uses the project.
 * `Import...`: Import an extracted custom template folder (containing `template.json`) into the New Language Server dialog.
 * `Export Server` / `Export Servers` and `Export All`: Export selected or all user-defined language servers to a `.zip` archive.
 * `Install if Needed` and `Reinstall`: Run or force the server's installer (enabled once pending edits are applied).
 * `Copy Configured Start Command`: Copy the configured start command with configured inputs and path macros resolved, while runtime placeholders (such as `${port}`) remain unresolved until the server starts (while `Copy Start Command` in the LSP console copies the resolved command of an already-running process).
+
+The context menu of a user-defined language server in the LSP console has `New Language Server...`, `Delete Server`,
+`Export Server`, `Install if Needed` and `Reinstall` with the same texts, icons and order, `Delete Servers` and
+`Export Servers` when several are selected, and `Export All` when none is.
 
 The `Mappings` tab shows the file associations with the language server:
 

@@ -516,6 +516,29 @@ public class DebugAdapterListProjectGroupsTest extends ProjectDebugAdaptersTestC
         ProjectServerTestSupport.assertNoReload(getProject());
     }
 
+    public void testRemovingADebugAdapterOfTheIdeAsksFirst() {
+        var ideAdapter = addIdeAdapter(UUID.randomUUID().toString(), "IDE adapter");
+        openSettings();
+        select(ideAdapter);
+        List<String> asked = new ArrayList<>();
+        TestDialogManager.setTestDialog(message -> {
+            asked.add(message);
+            return Messages.CANCEL;
+        });
+
+        perform(toolbarAction("debug.adapter.action.remove"));
+
+        // As a language server of the IDE asks before it is deleted (#2765)
+        assertEquals(List.of(DAPBundle.message("debug.adapter.action.remove.confirm.message", "IDE adapter")), asked);
+        assertSame("cancelled, it stays", ideAdapter,
+                DebugAdapterManager.getInstance().getDebugAdapterServerById(ideAdapter.getId()));
+
+        TestDialogManager.setTestDialog(TestDialog.OK);
+        perform(toolbarAction("debug.adapter.action.remove"));
+
+        assertNull(DebugAdapterManager.getInstance().getDebugAdapterServerById(ideAdapter.getId()));
+    }
+
     public void testRemoveCancelledKeepsTheFolder() {
         String serverId = UUID.randomUUID().toString();
         var projectAdapter = create(serverId, "Project adapter");

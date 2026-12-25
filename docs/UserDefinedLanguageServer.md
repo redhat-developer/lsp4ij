@@ -16,11 +16,8 @@ execute a language server written in JavaScript/TypeScript),
 
 In order to create a new `User-defined language server`, you need to open the `New Language Server` dialog, either:
 
- * from the menu on the right of the LSP console:
-
-![New Language Server From Console](./images/user-defined-ls/NewLanguageServerFromConsole.png)
-
-* or with the `[+]` on the top of the language server settings:
+ * with the `+` (`New Language Server...`) in the title bar of the LSP console, or in its context menu,
+ * or with the `+` on the top of the language server settings:
 
 ![New Language Server From Settings](./images/user-defined-ls/NewLanguageServerFromSettings.png)
 
@@ -513,8 +510,8 @@ configurations still find them:
 
 The environment variables and the values of the inputs go along on this machine, as the folder doesn't have them.
 
-`Remove` of a language server of the project deletes its folder, which the local history keeps, for everybody who uses
-the project once the change is committed.
+`Delete Server` of a language server of the project, in the settings or in the LSP console, deletes its folder, which
+the local history keeps, for everybody who uses the project once the change is committed.
 
 When the project isn't trusted, the list says how many language servers of the project wait for its trust, with a link
 which trusts it.
@@ -648,7 +645,8 @@ Custom templates can be created by [exporting templates](#exporting-templates).
 
 Users can export their own language servers to a zip file, where each language server is a separate directory. 
 This can be done from `Settings | Languages & Frameworks | Language Servers (LSP4IJ)` (`Export Server` / `Export Servers` or `Export All`,
-once pending edits are applied) or from the LSP console by selecting one or more language servers and selecting the export option from the context menu.
+once pending edits are applied) or from the LSP console by selecting one or more language servers and selecting the export option from the context menu,
+or `Export All` in its context menu with no language server selected.
 The save dialog starts in the folder of the project, and suggests a name with the date of the export, as
 `lsp4ij-export-2026-12-17.zip`.
 
