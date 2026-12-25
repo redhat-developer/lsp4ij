@@ -40,6 +40,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 
 import static com.redhat.devtools.lsp4ij.dap.DAPIJUtils.getFilePath;
@@ -77,10 +78,17 @@ public abstract class DebugAdapterDescriptorFactory implements DebuggableFile {
 
     public static final LaunchConfiguration[] DEFAULT_ATTACH_CONFIGURATION_ARRAY = new LaunchConfiguration[]{DEFAULT_ATTACH_CONFIGURATION};
 
-    public static final List<LaunchConfiguration> DEFAULT_LAUNCH_CONFIGURATIONS = Arrays.asList(
-            DEFAULT_LAUNCH_CONFIGURATION,
-            DEFAULT_ATTACH_CONFIGURATION
-    );
+    /**
+     * The launch and attach configurations of a debug adapter which gives none of its own, which
+     * {@link #getLaunchConfigurations()} returns by default.
+     * <p>
+     * Since 0.31.2, the list can't be changed, as the launch configurations of every such debug adapter share it: its
+     * {@code set} throws {@link UnsupportedOperationException}, as its {@code add} and {@code remove} did (#2750). A
+     * factory which gives other configurations overrides {@link #getLaunchConfigurations()}. Its {@code contains(null)}
+     * is false, as before.
+     */
+    public static final List<LaunchConfiguration> DEFAULT_LAUNCH_CONFIGURATIONS = Collections.unmodifiableList(
+            Arrays.asList(DEFAULT_LAUNCH_CONFIGURATION, DEFAULT_ATTACH_CONFIGURATION));
 
     private DebugAdapterServerDefinition serverDefinition;
 
