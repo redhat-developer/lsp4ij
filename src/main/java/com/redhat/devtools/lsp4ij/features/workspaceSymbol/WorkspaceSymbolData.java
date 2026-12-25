@@ -23,6 +23,7 @@ import com.intellij.openapi.project.ProjectUtil;
 import com.intellij.openapi.util.NlsSafe;
 import com.intellij.openapi.util.Ref;
 import com.intellij.openapi.util.TextRange;
+import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.openapi.vfs.VfsUtilCore;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiElement;
@@ -52,6 +53,8 @@ import java.util.Optional;
 public class WorkspaceSymbolData extends LightElement implements NavigationItem, ColoredItemPresentation {
 
     private final String name;
+    // The name of the symbol's container, as the language server gives it, or null if it gives none (#2842)
+    private final @Nullable String containerName;
     private final SymbolKind symbolKind;
     private final String fileUri;
     private final FileUriSupport fileUriSupport;
@@ -93,7 +96,30 @@ public class WorkspaceSymbolData extends LightElement implements NavigationItem,
                                boolean deprecated,
                                FileUriSupport fileUriSupport,
                                Project project) {
-        this(name, symbolKind, location.getUri(), location.getRange().getStart(), fileUriSupport, project, null, null, deprecated);
+        this(name, null, symbolKind, location, deprecated, fileUriSupport, project);
+    }
+
+    /**
+     * Creates the item of a workspace symbol.
+     *
+     * @param name           the name of the symbol.
+     * @param containerName  the name of the symbol's container, as the language server gives it, or null if it gives
+     *                       none.
+     * @param symbolKind     the kind of the symbol.
+     * @param location       the location of the symbol.
+     * @param deprecated     true if the symbol is deprecated, which Go to Symbol strikes out, and false otherwise.
+     * @param fileUriSupport the support of the file URIs.
+     * @param project        the project.
+     */
+    WorkspaceSymbolData(String name,
+                        @Nullable String containerName,
+                        SymbolKind symbolKind,
+                        Location location,
+                        boolean deprecated,
+                        FileUriSupport fileUriSupport,
+                        Project project) {
+        this(name, containerName, symbolKind, location.getUri(), location.getRange().getStart(), fileUriSupport,
+                project, null, null, deprecated);
     }
 
     public WorkspaceSymbolData(String name,
@@ -102,7 +128,7 @@ public class WorkspaceSymbolData extends LightElement implements NavigationItem,
                                Position position,
                                FileUriSupport fileUriSupport,
                                Project project) {
-        this(name, symbolKind, fileUri, position, fileUriSupport, project, null, null, false);
+        this(name, null, symbolKind, fileUri, position, fileUriSupport, project, null, null, false);
     }
 
     /**
@@ -116,12 +142,13 @@ public class WorkspaceSymbolData extends LightElement implements NavigationItem,
     public WorkspaceSymbolData(@NotNull WorkspaceSymbol symbol,
                                @NotNull LanguageServerItem languageServer,
                                Project project) {
-        this(symbol.getName(), symbol.getKind(), symbol.getLocation().getRight().getUri(), null,
+        this(symbol.getName(), symbol.getContainerName(), symbol.getKind(), symbol.getLocation().getRight().getUri(), null,
                 languageServer.getClientFeatures(), project, symbol, languageServer,
                 languageServer.getClientFeatures().getWorkspaceSymbolFeature().isDeprecated(symbol));
     }
 
     private WorkspaceSymbolData(String name,
+                                @Nullable String containerName,
                                 SymbolKind symbolKind,
                                 String fileUri,
                                 @Nullable Position position,
@@ -132,6 +159,7 @@ public class WorkspaceSymbolData extends LightElement implements NavigationItem,
                                 boolean deprecated) {
         super(PsiManager.getInstance(project), Language.ANY);
         this.name = name;
+        this.containerName = containerName;
         this.symbolKind = symbolKind;
         this.fileUri = fileUri;
         this.position = position;
@@ -145,6 +173,16 @@ public class WorkspaceSymbolData extends LightElement implements NavigationItem,
     @Override
     public @Nullable String getName() {
         return name;
+    }
+
+    /**
+     * Returns the name of the symbol's container, as the language server gives it in {@code containerName}, such as
+     * the class of a method, or null if it gives none.
+     *
+     * @return the name of the symbol's container, or null if the language server gives none.
+     */
+    public @Nullable String getContainerName() {
+        return containerName;
     }
 
     @Override
@@ -172,7 +210,11 @@ public class WorkspaceSymbolData extends LightElement implements NavigationItem,
             return locationString;
         }
         var file = getFile();
-        locationString = file != null ? getLocationString(project, file) : fileUri;
+        String location = file != null ? getLocationString(project, file) : fileUri;
+        // The container before the path, as "HashMap (src/HashMap.x)", which tells apart the symbols of one name, as
+        // the specification says of containerName: "to render a qualifier in the user interface if necessary" (#2842)
+        locationString = StringUtil.isEmpty(containerName) ? location
+                : location != null ? containerName + " " + location : containerName;
         return locationString;
     }
 
