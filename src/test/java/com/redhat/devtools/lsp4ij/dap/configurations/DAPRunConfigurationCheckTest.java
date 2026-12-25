@@ -344,7 +344,7 @@ public class DAPRunConfigurationCheckTest extends LightPlatformTestCase {
 
         var error = assertError(DAPBundle.message("dap.settings.editor.configuration.server.ambiguous",
                 DAPBundle.message("dap.settings.editor.server.nameAndId", "Python - Debugpy", OTHER_IDE_ID),
-                "\"Python - Debugpy\" and \"Python - Debugpy (2)\""), configuration);
+                "'Python - Debugpy' and 'Python - Debugpy (2)'"), configuration);
 
         var fix = assertInstanceOf(error.getConfigurationQuickFix(), ChooseDebugAdapterFix.class);
         assertEquals(List.of(first, second), fix.getCandidates());
@@ -365,7 +365,7 @@ public class DAPRunConfigurationCheckTest extends LightPlatformTestCase {
         var warning = assertWarning(DAPBundle.message(
                 "dap.settings.editor.configuration.server.ambiguous.ownCommand",
                 DAPBundle.message("dap.settings.editor.server.nameAndId", "Python - Debugpy", OTHER_IDE_ID),
-                "\"Python - Debugpy\" and \"Python - Debugpy (2)\""), configuration);
+                "'Python - Debugpy' and 'Python - Debugpy (2)'"), configuration);
 
         assertInstanceOf(warning.getConfigurationQuickFix(), ChooseDebugAdapterFix.class).choose(second);
         configuration.checkConfiguration();
@@ -380,7 +380,7 @@ public class DAPRunConfigurationCheckTest extends LightPlatformTestCase {
 
         assertError(DAPBundle.message("dap.settings.editor.configuration.server.ambiguous",
                 DAPBundle.message("dap.settings.editor.server.nameAndId", "Python - Debugpy", OTHER_IDE_ID),
-                "\"Python - Debugpy (" + FIRST_ID + ")\" and \"Python - Debugpy (" + SECOND_ID + ")\""),
+                "'Python - Debugpy (" + FIRST_ID + ")' and 'Python - Debugpy (" + SECOND_ID + ")'"),
                 configuration);
     }
 

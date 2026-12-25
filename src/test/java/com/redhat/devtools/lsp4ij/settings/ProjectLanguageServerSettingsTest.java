@@ -491,7 +491,7 @@ public class ProjectLanguageServerSettingsTest extends BasePlatformTestCase {
         assertSize(1, notifications);
         var notification = notifications.get(0);
         assertEquals(LanguageServerBundle.message("language.server.project.settings.ambiguous.notification",
-                "Luau Language Server", "\"Luau Language Server\" and \"Luau Language Server (nightly)\""),
+                "Luau Language Server", "'Luau Language Server' and 'Luau Language Server (nightly)'"),
                 notification.getContent());
         assertEquals(List.of(
                         LanguageServerBundle.message("language.server.project.settings.ambiguous.choose",
