@@ -54,6 +54,9 @@ abstract class AbstractLSPWorkspaceSymbolContributor implements ChooseByNameCont
                 items.stream()
                         .filter(data -> data.getFile() != null && runCancellableReadAction(() -> scope.accept(data.getFile()), project))
                         .map(NavigationItem::getName)
+                        // Each name once: IntelliJ asks for the items of each name it is given, so that a name given
+                        // twice lists its symbols twice
+                        .distinct()
                         .forEach(processor::process);
             }
         }
