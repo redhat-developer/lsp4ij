@@ -22,6 +22,7 @@ import com.intellij.openapi.vfs.AsyncFileListener;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.openapi.vfs.VirtualFileManager;
+import com.intellij.openapi.vfs.newvfs.events.VFileContentChangeEvent;
 import com.intellij.openapi.vfs.newvfs.events.VFileCreateEvent;
 import com.intellij.openapi.vfs.newvfs.events.VFileEvent;
 import com.intellij.openapi.vfs.newvfs.events.VFileMoveEvent;
@@ -38,6 +39,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -80,6 +82,12 @@ final class ProjectServersWatcher implements AsyncFileListener, Disposable {
      */
     static final int MAX_RETRIES = 3;
 
+    /**
+     * How many of the events of the changes which wait to be loaded, and of those which the last load took, a test can
+     * read ({@link #describePending()}, {@link #describeTaken()}).
+     */
+    private static final int MAX_DESCRIBED_EVENTS = 20;
+
     private static final Logger LOGGER = LoggerFactory.getLogger(ProjectServersWatcher.class);
 
     private static final Object RELOAD = new Object();
@@ -102,6 +110,15 @@ final class ProjectServersWatcher implements AsyncFileListener, Disposable {
     // Loads the pending changes once the first of them was postponed for longest, as no change may come then to load
     // them, or null while none is armed; guarded by this watcher
     private @Nullable ScheduledFuture<?> deadline;
+    // True in tests, which describe a change which a test didn't expect, as one which the IDE tells after a write of
+    // LSP4IJ, with its events: those of the pending changes, how many more there were, and the changes which the last
+    // load took with theirs; guarded by this watcher, but this flag
+    private final boolean describesEvents = ApplicationManager.getApplication().isUnitTestMode();
+    private final List<String> pendingEvents = new ArrayList<>();
+    private int morePendingEvents;
+    private @NotNull ProjectServersLoader.Changes taken = ProjectServersLoader.Changes.NONE;
+    private @NotNull List<String> takenEvents = List.of();
+    private int moreTakenEvents;
 
     /**
      * Creates the watcher of the given folder {@code .lsp4ij} of the project of the given loader, which loads it again.
@@ -138,6 +155,7 @@ final class ProjectServersWatcher implements AsyncFileListener, Disposable {
     public @Nullable ChangeApplier prepareChange(@NotNull List<? extends @NotNull VFileEvent> events) {
         // The folders of the changes, in one set for all the events, as a checkout of many folders has one per file
         Set<String> paths = new HashSet<>();
+        List<String> described = describesEvents ? new ArrayList<>() : List.of();
         for (VFileEvent event : events) {
             String path;
             String newPath;
@@ -168,6 +186,9 @@ final class ProjectServersWatcher implements AsyncFileListener, Disposable {
             if (newInFolder) {
                 paths.add(folderKeyOf(newPath));
             }
+            if (describesEvents && (inFolder || newInFolder)) {
+                described.add(describe(event, path, newPath));
+            }
         }
         if (paths.isEmpty()) {
             return null;
@@ -176,7 +197,7 @@ final class ProjectServersWatcher implements AsyncFileListener, Disposable {
         return new ChangeApplier() {
             @Override
             public void afterVfsChange() {
-                queue(changed);
+                queue(changed, described);
             }
         };
     }
@@ -238,13 +259,52 @@ final class ProjectServersWatcher implements AsyncFileListener, Disposable {
     }
 
     /**
+     * Returns the given event of the given path, and new path, in tests: what it is, with the new path of a move or a
+     * rename, and the property of another change of a property, with its values before and after; of a change of the
+     * content of a file, its length and its time, before and after, as a time which the IDE sets once it wrote the file
+     * changes only that; whether a refresh of the VFS found it, and if not its requestor, as all those of a refresh are
+     * the same; the thread which tells it to this watcher, rather than the one which made it; and whether a write of a
+     * folder by LSP4IJ, which marks its changes, runs then, as {@link ProjectServerFolders#isAWriteRunning()} says.
+     */
+    private @NotNull String describe(@NotNull VFileEvent event, @NotNull String path, @NotNull String newPath) {
+        StringBuilder description = new StringBuilder(event.getClass().getSimpleName()).append(' ')
+                .append(relativePathOf(path));
+        if (!newPath.equals(path)) {
+            description.append(" -> ").append(isInFolder(newPath) ? relativePathOf(newPath) : newPath);
+        } else if (event instanceof VFilePropertyChangeEvent property) {
+            description.append(" (").append(property.getPropertyName()).append(' ')
+                    .append(property.getOldValue()).append(" -> ").append(property.getNewValue()).append(')');
+        }
+        if (event instanceof VFileContentChangeEvent content) {
+            description.append(" (length ").append(content.getOldLength()).append(" -> ")
+                    .append(content.getNewLength()).append(", time ").append(content.getOldTimestamp()).append(" -> ")
+                    .append(content.getNewTimestamp()).append(')');
+        }
+        if (event.isFromRefresh()) {
+            description.append(", from a refresh");
+        } else {
+            Object requestor = event.getRequestor();
+            description.append(", not from a refresh, requestor ")
+                    .append(requestor instanceof String text ? '"' + text + '"'
+                            : requestor != null ? requestor.getClass().getName() : null);
+        }
+        return description.append(", told on ").append(Thread.currentThread().getName())
+                .append(ProjectServerFolders.isAWriteRunning() ? ", during a write of LSP4IJ" : "")
+                .toString();
+    }
+
+    /**
      * Adds the given changes to those which the next load takes, which runs once no change came for
      * {@value #MERGING_TIME_SPAN_MS} ms, or {@value #MAX_POSTPONEMENT_MS} ms after the first of them.
+     *
+     * @param changes the changes.
+     * @param events  the events of the changes, in tests, as {@link #describe} gives them, or none.
      */
-    void queue(@NotNull ProjectServersLoader.Changes changes) {
+    void queue(@NotNull ProjectServersLoader.Changes changes, @NotNull List<String> events) {
         boolean overdue;
         synchronized (this) {
             addPending(changes);
+            describePending(events);
             // A change of its own: those whose load failed are loaded again, as many times as before
             retries = 0;
             overdue = armDeadline();
@@ -286,6 +346,9 @@ final class ProjectServersWatcher implements AsyncFileListener, Disposable {
         boolean again;
         synchronized (this) {
             addPending(changes);
+            if (describesEvents) {
+                describePending(List.of(changes + ", put back by a load which failed or was cancelled"));
+            }
             again = ++retries <= MAX_RETRIES;
         }
         if (again) {
@@ -293,6 +356,20 @@ final class ProjectServersWatcher implements AsyncFileListener, Disposable {
         } else {
             LOGGER.warn("The changes of {} of the project '{}' didn't load {} times in a row: the next change loads "
                     + "them: {}", ProjectServersLoader.FOLDER_NAME, project.getName(), MAX_RETRIES + 1, changes);
+        }
+    }
+
+    /**
+     * Adds the given descriptions of events to those of the pending changes, at most {@value #MAX_DESCRIBED_EVENTS},
+     * and counts the others, under the lock of this watcher.
+     */
+    private void describePending(@NotNull List<String> events) {
+        for (String event : events) {
+            if (pendingEvents.size() < MAX_DESCRIBED_EVENTS) {
+                pendingEvents.add(event);
+            } else {
+                morePendingEvents++;
+            }
         }
     }
 
@@ -335,6 +412,40 @@ final class ProjectServersWatcher implements AsyncFileListener, Disposable {
     }
 
     /**
+     * Returns the changes which wait to be loaded, with their events, as {@link #describe} gives them, and those which
+     * a load which failed, or was cancelled, put back, at most {@value #MAX_DESCRIBED_EVENTS}, with how many more there
+     * were.
+     */
+    @TestOnly
+    @NotNull
+    String describePending() {
+        synchronized (this) {
+            return describeChanges(pending, pendingEvents, morePendingEvents);
+        }
+    }
+
+    /**
+     * Returns the changes which the last load took, with their events, as {@link #describePending()} gives them.
+     */
+    @TestOnly
+    @NotNull
+    String describeTaken() {
+        synchronized (this) {
+            return describeChanges(taken, takenEvents, moreTakenEvents);
+        }
+    }
+
+    private static @NotNull String describeChanges(@NotNull ProjectServersLoader.Changes changes,
+                                                   @NotNull List<String> events,
+                                                   int more) {
+        if (changes.isEmpty()) {
+            return "none";
+        }
+        return changes + (events.isEmpty() ? ", of no event which this watcher told" : ", of the events "
+                + String.join("; ", events)) + (more > 0 ? ", and " + more + " more" : "");
+    }
+
+    /**
      * Returns the changes which no load took yet, which the caller loads: a load which reads the VFS once they are in
      * it has them all.
      *
@@ -345,6 +456,13 @@ final class ProjectServersWatcher implements AsyncFileListener, Disposable {
         synchronized (this) {
             var changes = pending;
             pending = ProjectServersLoader.Changes.NONE;
+            if (describesEvents && !changes.isEmpty()) {
+                taken = changes;
+                takenEvents = List.copyOf(pendingEvents);
+                moreTakenEvents = morePendingEvents;
+                pendingEvents.clear();
+                morePendingEvents = 0;
+            }
             // The deadline of those changes, which the next change arms again for its own
             cancelDeadline();
             return changes;

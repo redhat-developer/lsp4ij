@@ -397,10 +397,13 @@ public final class ProjectServerTestSupport {
         }
         dispatchTheEventsQueuedSoFar();
         if (loader.getLoadGeneration() != generation) {
-            throw new AssertionError("no change of .lsp4ij of " + project.getName() + " must load");
+            throw new AssertionError("no change of .lsp4ij of " + project.getName() + " must load: it loaded "
+                    + loader.describeTakenChanges());
         }
         if (loader.hasPendingChanges()) {
-            throw new AssertionError("no change of .lsp4ij of " + project.getName() + " must wait to be loaded");
+            throw new AssertionError("no change of .lsp4ij of " + project.getName() + " must wait to be loaded; "
+                    + "waiting: " + loader.describePendingChanges() + "; the last load took: "
+                    + loader.describeTakenChanges());
         }
     }
 

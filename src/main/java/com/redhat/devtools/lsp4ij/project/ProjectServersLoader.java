@@ -776,6 +776,34 @@ public final class ProjectServersLoader implements Disposable {
     }
 
     /**
+     * Returns the changes of {@code .lsp4ij} which wait to be loaded, with the events of the VFS which they came from,
+     * as a test which didn't expect them tells them, or none if it isn't watched.
+     */
+    @TestOnly
+    @NotNull
+    String describePendingChanges() {
+        ProjectServersWatcher current;
+        synchronized (lock) {
+            current = watcher;
+        }
+        return current != null ? current.describePending() : "none: " + FOLDER_NAME + " isn't watched";
+    }
+
+    /**
+     * Returns the changes of {@code .lsp4ij} which the last load took, with the events of the VFS which they came
+     * from, as {@link #describePendingChanges()} gives them.
+     */
+    @TestOnly
+    @NotNull
+    String describeTakenChanges() {
+        ProjectServersWatcher current;
+        synchronized (lock) {
+            current = watcher;
+        }
+        return current != null ? current.describeTaken() : "none: " + FOLDER_NAME + " isn't watched";
+    }
+
+    /**
      * Returns the generation of the current load, which each load, and each load of changes, increases.
      */
     @TestOnly
