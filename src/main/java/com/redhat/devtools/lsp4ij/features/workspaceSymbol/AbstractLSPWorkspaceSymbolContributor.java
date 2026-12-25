@@ -12,8 +12,10 @@ package com.redhat.devtools.lsp4ij.features.workspaceSymbol;
 
 import com.intellij.ide.util.gotoByName.ChooseByNamePopup;
 import com.intellij.navigation.ChooseByNameContributorEx;
+import com.intellij.navigation.GotoClassContributor;
 import com.intellij.navigation.NavigationItem;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.psi.search.GlobalSearchScope;
 import com.intellij.util.Processor;
 import com.intellij.util.indexing.FindSymbolParameters;
@@ -29,9 +31,38 @@ import static com.redhat.devtools.lsp4ij.internal.ApplicationUtils.runCancellabl
 import static com.redhat.devtools.lsp4ij.internal.CancellationSupport.awaitWithCheckCanceled;
 
 /**
- * Abstract base class for LSP goto symbol contributors
+ * Abstract base class for LSP goto symbol contributors.
+ * <p>
+ * As a {@link GotoClassContributor}, it gives Go to Symbol and Go to Class the qualified name of a symbol whose
+ * language server gives its container, which IntelliJ matches a qualified query against, as {@code Point.distance}
+ * (#2843). Without it, IntelliJ matches the query against the location string of the item, whose path doesn't name
+ * the container.
  */
-abstract class AbstractLSPWorkspaceSymbolContributor implements ChooseByNameContributorEx {
+abstract class AbstractLSPWorkspaceSymbolContributor implements ChooseByNameContributorEx, GotoClassContributor {
+
+    /**
+     * Returns the qualified name of the given item: the {@code containerName} of its symbol, a dot, and its name, as
+     * {@code Point.distance}, or null for an item without a container, which IntelliJ then qualifies with its location
+     * string, as before. The container is as the language server writes it, which may have other separators, as the
+     * Ecstasy language server's {@code Outline:Point} or {@code ecstasy:maps.Map}: the queries {@code Point.distance}
+     * and {@code Outline:Point.distance} both find {@code distance} in {@code Outline:Point}.
+     *
+     * @param item the item of Go to Symbol or Go to Class.
+     * @return the qualified name of the item, or null if its symbol has no container, or it isn't an item of LSP4IJ.
+     */
+    @Override
+    public @Nullable String getQualifiedName(@NotNull NavigationItem item) {
+        if (item instanceof WorkspaceSymbolData data && !StringUtil.isEmpty(data.getContainerName())
+                && data.getName() != null) {
+            return data.getContainerName() + getQualifiedNameSeparator() + data.getName();
+        }
+        return null;
+    }
+
+    @Override
+    public @NotNull String getQualifiedNameSeparator() {
+        return ".";
+    }
 
     @Override
     public void processNames(@NotNull Processor<? super String> processor,

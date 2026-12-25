@@ -1202,7 +1202,10 @@ out in `Go to Symbol`, `Go to Class` and `Search Everywhere`. The client declare
 `workspace.symbol.tagSupport`.
 
 The `containerName` of a symbol, such as the class of a method, shows before the path of the symbol's file, as
-`put  HashMap (src/HashMap.java)`, so that symbols of one name can be told apart.
+`put  HashMap (src/HashMap.java)`, so that symbols of one name can be told apart. A qualified query, as
+`HashMap.put`, is matched against the container of a symbol, as the language server writes it: `Point.distance` and
+`Outline:Point.distance` both find `distance` in `Outline:Point`. For a symbol without a container, as before, `Go to
+Symbol` matches the query against the path of the symbol's file, and `Go to Class` against its name only.
 
 A language server which supports [workspaceSymbol/resolve](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#workspace_symbolResolve) (`resolveProvider`) can return a symbol whose location has a URI but no range, since the client declares that it resolves `location.range`. The range is then resolved when the symbol is opened.
 
