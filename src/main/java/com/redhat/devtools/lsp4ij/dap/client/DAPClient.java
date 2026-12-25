@@ -877,25 +877,31 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
             var stoppedThread = Arrays.stream(threads)
                     .filter(thread -> threadId.equals(thread.getId()))
                     .findFirst();
-            // A thread which the debug adapter doesn't report doesn't suspend the session
-            stoppedThread.ifPresent(thread -> getStackFrames(server, threadId)
+            // A thread which the debug adapter doesn't report doesn't suspend the session. The first page of frames
+            // only, when the debug adapter supports delayed stack trace loading, as the next ones load in the Frames
+            // view (#2837)
+            stoppedThread.ifPresent(thread -> DAPExecutionStack.requestStackFrames(server, threadId, 0,
+                            supportsDelayedStackTraceLoading())
+                    .exceptionally(error -> {
+                        // The program stopped all the same: the session is suspended, and the Frames view asks for the
+                        // frames again, and shows the error if they fail again (#2836)
+                        LOGGER.warn("The debug adapter gave no stack frames of the thread {} which stopped: {}",
+                                threadId, getCause(error).getMessage());
+                        return null;
+                    })
                     .thenAcceptAsync(frames -> suspend(server, args, stopEpoch, threadRunStatesVersion, continued,
                             threads, thread, frames)));
         });
     }
 
     /**
-     * Returns the stack frames of the given thread, innermost first, and none if the debug adapter returns none.
+     * Returns true if the debug adapter gives the stack frames of a thread page by page, with 'startFrame' and 'levels'
+     * of the 'stackTrace' request (#2837).
      *
-     * @param server   the debug adapter.
-     * @param threadId the DAP thread.
-     * @return the stack frames of the given thread, innermost first.
+     * @return true if the debug adapter supports delayed stack trace loading.
      */
-    private static CompletableFuture<StackFrame[]> getStackFrames(@NotNull IDebugProtocolServer server, int threadId) {
-        StackTraceArguments args = new StackTraceArguments();
-        args.setThreadId(threadId);
-        return server.stackTrace(args)
-                .thenApply(response -> response != null && response.getStackFrames() != null ? response.getStackFrames() : new StackFrame[0]);
+    boolean supportsDelayedStackTraceLoading() {
+        return Boolean.TRUE.equals(getCapabilities().getSupportsDelayedStackTraceLoading());
     }
 
     /**
@@ -915,7 +921,9 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
      *                               stopped.
      * @param threads                the threads the debug adapter reports.
      * @param stoppedThread          the thread which stopped.
-     * @param frames                 the stack frames of the stopped thread, innermost first.
+     * @param frames                 the first stack frames of the stopped thread, innermost first, or null if the
+     *                               debug adapter failed to give them: the session is suspended all the same, at no
+     *                               frame, and at a breakpoint only when the stopped event names it (#2836).
      */
     private void suspend(@NotNull IDebugProtocolServer server,
                          @NotNull StoppedEventArguments args,
@@ -924,19 +932,20 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
                          @NotNull BooleanSupplier continued,
                          org.eclipse.lsp4j.debug.Thread[] threads,
                          org.eclipse.lsp4j.debug.Thread stoppedThread,
-                         StackFrame[] frames) {
-        if (frames.length == 0) {
+                         DAPExecutionStack.@Nullable StackFramesPage frames) {
+        if (frames != null && frames.frames().length == 0) {
             return;
         }
         if (continued.getAsBoolean()) {
             // The thread continued while the threads and its stack frames were asked for
             return;
         }
-        StackFrame topFrame = frames[0];
+        StackFrame topFrame = frames != null ? frames.frames()[0] : null;
         DAPSuspendContext context = createSuspendContext(stopEpoch, threadRunStatesVersion, threads, stoppedThread, frames);
         var breakpointHandler = debugProcess.getBreakpointHandler();
         List<XBreakpoint<?>> reached = getStopBreakpoints(args, id -> debugProcess.findBreakpointsById(server, id),
-                () -> breakpointHandler.findBreakpoints(server, topFrame), this::isLoggedByTheDebugAdapter);
+                () -> topFrame != null ? breakpointHandler.findBreakpoints(server, topFrame) : List.of(),
+                this::isLoggedByTheDebugAdapter);
         if (!reached.isEmpty()) {
             // The breakpoint which decides whether the session suspends
             XBreakpoint<?> breakpoint = reached.get(reached.size() - 1);
@@ -944,7 +953,8 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
             boolean reverse = reverseResumed;
             // Set once the program is resumed at a breakpoint which doesn't suspend
             var resuming = new AtomicReference<@Nullable Resuming>();
-            breakpointsReached(getSession(), sessionChanges, server, reached, context, topFrame.getId(),
+            breakpointsReached(getSession(), sessionChanges, server, reached, context,
+                    topFrame != null ? topFrame.getId() : null,
                     stoppedThread.getId(), singleThread, reverse,
                     () -> {
                         resuming.set(beforeResuming(stoppedThread.getId(), singleThread));
@@ -1158,16 +1168,18 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
      * context too, which replaces the session's: the threads are read again at each stop, and the sessions of a tree
      * ('startDebugging') share the debug session, so the context of another stop may be another client's. The stack
      * of a thread which leaves the stop after the given version of the run states of the threads, as when it continues
-     * alone, shows no frames.
+     * alone, shows no frames. The stopped thread's stack is the active one, also without frames, when the debug
+     * adapter failed to give them (#2836).
      */
     private @NotNull DAPSuspendContext createSuspendContext(int stopEpoch,
                                                            int threadRunStatesVersion,
                                                            org.eclipse.lsp4j.debug.Thread[] threads,
                                                            org.eclipse.lsp4j.debug.Thread stoppedThread,
-                                                           StackFrame[] frames) {
+                                                           DAPExecutionStack.@Nullable StackFramesPage frames) {
         var context = new DAPSuspendContext(this, stopEpoch, stoppedThread.getId(), threadRunStatesVersion);
         for (var thread : threads) {
-            context.addToExecutionStack(thread, thread.equals(stoppedThread) ? frames : null);
+            boolean stopped = thread.equals(stoppedThread);
+            context.addToExecutionStack(thread, stopped ? frames : null, stopped);
         }
         return context;
     }
@@ -1335,7 +1347,8 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
      * @param server         the debug adapter.
      * @param breakpoint     the IntelliJ breakpoint where the program stopped.
      * @param context        the suspend context of the stop.
-     * @param frameId        the DAP frame where the program stopped.
+     * @param frameId        the DAP frame where the program stopped, or null if the debug adapter failed to give the
+     *                       frames of the stop: a log expression is then evaluated in the global scope (#2836).
      * @param threadId       the DAP thread which stopped.
      * @param singleThread   true to resume only the stopped thread, when a step resumed it alone, and null to resume
      *                       every thread.
@@ -1349,7 +1362,7 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
                                                                @NotNull IDebugProtocolServer server,
                                                                @NotNull XBreakpoint<?> breakpoint,
                                                                @NotNull XSuspendContext context,
-                                                               int frameId,
+                                                               @Nullable Integer frameId,
                                                                int threadId,
                                                                @Nullable Boolean singleThread,
                                                                @NotNull Runnable resuming,
@@ -1360,21 +1373,21 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
 
     /**
      * Tells the session that the program stopped at the given breakpoint, as
-     * {@link #breakpointReached(XDebugSession, DAPSessionChanges, IDebugProtocolServer, XBreakpoint, XSuspendContext, int, int, Boolean, Runnable, BooleanSupplier)}
+     * {@link #breakpointReached(XDebugSession, DAPSessionChanges, IDebugProtocolServer, XBreakpoint, XSuspendContext, Integer, int, Boolean, Runnable, BooleanSupplier)}
      * does, and resumes the program in the direction it ran when it stopped there: backwards with 'reverseContinue'
      * when the last request that resumed it ran it backwards, as Reverse Continue does, and forward with 'continue'
      * otherwise.
      *
      * @param reverse true if the last request that resumed the program ran it backwards ('stepBack',
      *                'reverseContinue'), and false otherwise.
-     * @see #breakpointReached(XDebugSession, DAPSessionChanges, IDebugProtocolServer, XBreakpoint, XSuspendContext, int, int, Boolean, Runnable, BooleanSupplier)
+     * @see #breakpointReached(XDebugSession, DAPSessionChanges, IDebugProtocolServer, XBreakpoint, XSuspendContext, Integer, int, Boolean, Runnable, BooleanSupplier)
      */
     static CompletableFuture<@Nullable Void> breakpointReached(@NotNull XDebugSession session,
                                                                @NotNull DAPSessionChanges sessionChanges,
                                                                @NotNull IDebugProtocolServer server,
                                                                @NotNull XBreakpoint<?> breakpoint,
                                                                @NotNull XSuspendContext context,
-                                                               int frameId,
+                                                               @Nullable Integer frameId,
                                                                int threadId,
                                                                @Nullable Boolean singleThread,
                                                                boolean reverse,
@@ -1386,20 +1399,20 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
 
     /**
      * Tells the session that the program stopped at the given breakpoints, those of {@link #getStopBreakpoints}, as
-     * {@link #breakpointReached(XDebugSession, DAPSessionChanges, IDebugProtocolServer, XBreakpoint, XSuspendContext, int, int, Boolean, boolean, Runnable, BooleanSupplier)}
+     * {@link #breakpointReached(XDebugSession, DAPSessionChanges, IDebugProtocolServer, XBreakpoint, XSuspendContext, Integer, int, Boolean, boolean, Runnable, BooleanSupplier)}
      * does for one: each with the value of its "Evaluate and log" expression, in order, until one suspends the session,
      * so that each breakpoint which doesn't suspend logs (#2426). The program is resumed once if none suspends.
      *
      * @param breakpoints the IntelliJ breakpoints where the program stopped, the one which decides whether the session
      *                    suspends last.
-     * @see #breakpointReached(XDebugSession, DAPSessionChanges, IDebugProtocolServer, XBreakpoint, XSuspendContext, int, int, Boolean, boolean, Runnable, BooleanSupplier)
+     * @see #breakpointReached(XDebugSession, DAPSessionChanges, IDebugProtocolServer, XBreakpoint, XSuspendContext, Integer, int, Boolean, boolean, Runnable, BooleanSupplier)
      */
     static CompletableFuture<@Nullable Void> breakpointsReached(@NotNull XDebugSession session,
                                                                 @NotNull DAPSessionChanges sessionChanges,
                                                                 @NotNull IDebugProtocolServer server,
                                                                 @NotNull List<? extends XBreakpoint<?>> breakpoints,
                                                                 @NotNull XSuspendContext context,
-                                                                int frameId,
+                                                                @Nullable Integer frameId,
                                                                 int threadId,
                                                                 @Nullable Boolean singleThread,
                                                                 boolean reverse,
@@ -1435,7 +1448,7 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
 
     private static CompletableFuture<@Nullable String> evaluateLogExpression(@NotNull IDebugProtocolServer server,
                                                                              @NotNull XBreakpoint<?> breakpoint,
-                                                                             int frameId) {
+                                                                             @Nullable Integer frameId) {
         var logExpression = breakpoint.getLogExpressionObject();
         if (logExpression == null || StringUtils.isBlank(logExpression.getExpression())) {
             return CompletableFuture.completedFuture(null);
@@ -1443,6 +1456,7 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
         String expression = logExpression.getExpression();
         EvaluateArguments args = new EvaluateArguments();
         args.setExpression(expression);
+        // Without a frame, the global scope
         args.setFrameId(frameId);
         args.setContext(EvaluateArgumentsContext.WATCH);
         return server.evaluate(args)
