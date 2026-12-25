@@ -19,6 +19,7 @@ import com.redhat.devtools.lsp4ij.internal.adapters.AnnotatedTextEditTypeAdapter
 import com.redhat.devtools.lsp4ij.internal.adapters.CodeLensOptionsAdapter;
 import com.redhat.devtools.lsp4ij.internal.adapters.ConfigurationTypeAdapterFactory;
 import com.redhat.devtools.lsp4ij.internal.adapters.JsonSettingsTypeAdapterFactory;
+import com.redhat.devtools.lsp4ij.internal.adapters.NoActiveParameterTypeAdapterFactory;
 import com.redhat.devtools.lsp4ij.internal.adapters.RelatedDocumentsTypeAdapterFactory;
 import com.redhat.devtools.lsp4ij.internal.adapters.TextDocumentEditTypeAdapterFactory;
 import org.eclipse.lsp4j.CodeLensOptions;
@@ -81,6 +82,9 @@ public class JSONUtils {
 
         // Parse the relatedDocuments of pull diagnostic reports until LSP4J can (eclipse-lsp4j/lsp4j#990)
         builder.registerTypeAdapterFactory(new RelatedDocumentsTypeAdapterFactory());
+
+        // An activeParameter which is null means no active parameter (LSP 3.18), where LSP4J reads an absent one
+        builder.registerTypeAdapterFactory(new NoActiveParameterTypeAdapterFactory());
     }
 
     /**

@@ -547,7 +547,9 @@ describes them:
 
  * The highlighted parameter of a signature is its own `activeParameter` (LSP4IJ declares `activeParameterSupport`),
    or else the `activeParameter` of the signature help, or else the first parameter. A value outside the signature's
-   parameters highlights the first one too.
+   parameters highlights the first one too. An `activeParameter` which is `null`, in the signature or else in the
+   signature help, highlights no parameter, as when the argument at the caret matches none (LSP 3.18, LSP4IJ declares
+   `noActiveParameterSupport`); a row of a single parameter, as beside the completion, then shows all of them.
  * A signature without `parameters` shows its label, with no parameter highlighted.
  * Under the current signature, the popup shows the first paragraph of the current parameter's `documentation`, then
    the first paragraph of the signature's, in Markdown or plain text (LSP4IJ declares both in `documentationFormat`).

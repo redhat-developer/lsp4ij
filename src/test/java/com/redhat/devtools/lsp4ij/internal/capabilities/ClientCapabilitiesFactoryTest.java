@@ -10,12 +10,16 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.internal.capabilities;
 
+import com.redhat.devtools.lsp4ij.JSONUtils;
 import org.eclipse.lsp4j.ClientCapabilities;
 import org.eclipse.lsp4j.CodeActionKind;
 import org.eclipse.lsp4j.CodeActionTag;
 import org.eclipse.lsp4j.CompletionItemKind;
 import org.eclipse.lsp4j.CompletionItemTag;
 import org.eclipse.lsp4j.PrepareSupportDefaultBehavior;
+import org.eclipse.lsp4j.jsonrpc.json.MessageJsonHandler;
+import org.eclipse.lsp4j.jsonrpc.services.ServiceEndpoints;
+import org.eclipse.lsp4j.services.LanguageServer;
 import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;
@@ -32,6 +36,17 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ClientCapabilitiesFactoryTest {
 
     private static final ClientCapabilities CAPABILITIES = ClientCapabilitiesFactory.create(null);
+
+    @Test
+    void noActiveParameterSupportIsSentToTheLanguageServer() {
+        // Fails once LSP4J has the field too (eclipse-lsp4j/lsp4j#977): remove LSPSignatureInformationCapabilities then
+        var json = new MessageJsonHandler(ServiceEndpoints.getSupportedMethods(LanguageServer.class),
+                JSONUtils::configureCompatibilityAdapters).getGson().toJsonTree(CAPABILITIES).getAsJsonObject();
+        var signatureInformation = json.getAsJsonObject("textDocument").getAsJsonObject("signatureHelp")
+                .getAsJsonObject("signatureInformation");
+        assertTrue(signatureInformation.get("noActiveParameterSupport").getAsBoolean());
+        assertTrue(signatureInformation.get("activeParameterSupport").getAsBoolean());
+    }
 
     @Test
     void selectionRangeIsAnnouncedWithItsDynamicRegistration() {

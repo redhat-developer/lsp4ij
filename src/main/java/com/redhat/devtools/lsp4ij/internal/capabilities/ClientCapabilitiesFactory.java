@@ -239,11 +239,13 @@ public class ClientCapabilitiesFactory {
 
         // Signature help support
         SignatureHelpCapabilities signatureHelpCapabilities = new SignatureHelpCapabilities(Boolean.TRUE);
-        SignatureInformationCapabilities signatureInformationCapabilities = new SignatureInformationCapabilities();
+        var signatureInformationCapabilities = new LSPSignatureInformationCapabilities();
         ParameterInformationCapabilities parameterInformationCapabilities = new ParameterInformationCapabilities();
         parameterInformationCapabilities.setLabelOffsetSupport(Boolean.TRUE);
         signatureInformationCapabilities.setParameterInformation(parameterInformationCapabilities);
         signatureInformationCapabilities.setActiveParameterSupport(Boolean.TRUE);
+        // An activeParameter which is null highlights no parameter (LSP 3.18), see NoActiveParameterTypeAdapterFactory
+        signatureInformationCapabilities.setNoActiveParameterSupport(Boolean.TRUE);
         // The documentation of the current signature and parameter shows under the signature, see LSPParameterInfoHandler
         signatureInformationCapabilities.setDocumentationFormat(List.of(MarkupKind.MARKDOWN, MarkupKind.PLAINTEXT));
         signatureHelpCapabilities.setSignatureInformation(signatureInformationCapabilities);

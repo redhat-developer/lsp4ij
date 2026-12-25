@@ -40,6 +40,8 @@ import java.util.concurrent.CompletableFuture;
 import static com.redhat.devtools.lsp4ij.internal.CompletableFutures.isDoneNormally;
 import static com.redhat.devtools.lsp4ij.internal.CompletableFutures.awaitWithCheckCanceled;
 
+import static com.redhat.devtools.lsp4ij.internal.adapters.NoActiveParameterTypeAdapterFactory.NO_ACTIVE_PARAMETER;
+
 /**
  * Provides IntelliJ parameter hints from LSP signature-help replies.
  * Parameter rendering is adapted from IntelliJ's
@@ -158,6 +160,7 @@ public class LSPParameterInfoHandler implements ParameterInfoHandler<LSPSignatur
             context.setUIComponentEnabled(i, activeSignature < 0 || activeSignature >= shown.length || activeSignature == i);
         }
         Integer activeParameter = signatureHelp.getActiveParameter();
+        // NO_ACTIVE_PARAMETER, -1, is no current parameter for IntelliJ too
         context.setCurrentParameter(activeParameter != null ? activeParameter : 0);
     }
 
@@ -258,10 +261,15 @@ public class LSPParameterInfoHandler implements ParameterInfoHandler<LSPSignatur
         int currentParameter = activeParameter != null ? activeParameter : context.getCurrentParameterIndex();
         List<ParameterInformation> parameters = signatureInformation.getParameters();
         int numParams = parameters != null ? parameters.size() : 0;
-        if (currentParameter < 0 || currentParameter >= numParams) {
+        // LSP 3.18: an active parameter which the language server gave as null is none, as when the argument matches no
+        // parameter
+        boolean noActiveParameter = activeParameter != null && activeParameter == NO_ACTIVE_PARAMETER;
+        if (!noActiveParameter && (currentParameter < 0 || currentParameter >= numParams)) {
             // LSP: an active parameter outside the signature's parameters defaults to the first one.
             currentParameter = 0;
         }
+        // A single parameter row shows the current parameter, or all of them, none in bold, when none is active
+        boolean onlyCurrent = context.isSingleParameterInfo() && !noActiveParameter;
 
         StringBuilder html = new StringBuilder(numParams * 8);
         int highlightStartOffset = -1;
@@ -269,16 +277,18 @@ public class LSPParameterInfoHandler implements ParameterInfoHandler<LSPSignatur
         if (numParams > 0) {
 
             for (int j = 0; j < numParams; j++) {
-                if (context.isSingleParameterInfo() && j != currentParameter) {
+                if (onlyCurrent && j != currentParameter) {
                     continue;
                 }
 
                 int startOffset = html.length();
                 String name = getParameterName(signatureInformation, j);
-                if (context.isSingleParameterInfo()) {
+                if (onlyCurrent) {
                     html.append("<b>");
                     html.append(StringUtil.escapeXmlEntities(String.valueOf(name)));
                     html.append("</b>");
+                } else if (context.isSingleParameterInfo()) {
+                    html.append(StringUtil.escapeXmlEntities(String.valueOf(name)));
                 } else {
                     html.append(" ");
                     html.append(name);
@@ -287,7 +297,7 @@ public class LSPParameterInfoHandler implements ParameterInfoHandler<LSPSignatur
                 int endOffset = html.length();
 
                 // A single parameter is shown alone, without the separator that follows it in the list.
-                if (!context.isSingleParameterInfo() && j < numParams - 1) {
+                if (!onlyCurrent && j < numParams - 1) {
                     html.append(", ");
                 }
 
