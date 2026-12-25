@@ -57,6 +57,7 @@ import com.redhat.devtools.lsp4ij.settings.ServerTrace;
 import com.redhat.devtools.lsp4ij.settings.UIConfiguration;
 import com.redhat.devtools.lsp4ij.settings.jsonSchema.LSPClientConfigurationJsonSchemaFileProvider;
 import com.redhat.devtools.lsp4ij.ui.FormPanelBuilder;
+import com.redhat.devtools.lsp4ij.ui.IdeFileChoosers;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -563,7 +564,9 @@ public class LanguageServerPanel implements Disposable {
         // The text field which TextFieldWithBrowseButton creates itself, kept for its placeholder
         workingDirTextField = new ExtendableTextField(10);
         workingDir = new TextFieldWithBrowseButton(workingDirTextField);
-        workingDir.addBrowseFolderListener(new TextBrowseFolderListener(FileChooserDescriptorFactory.createSingleFolderDescriptor(), project));
+        // IntelliJ's own chooser, as the Working directory of a DAP run configuration has it (#2771)
+        workingDir.addBrowseFolderListener(new TextBrowseFolderListener(
+                IdeFileChoosers.inIdeChooser(FileChooserDescriptorFactory.createSingleFolderDescriptor()), project));
         JLabel previewWorkingDirLabel = createPreviewLabelForComponent(workingDir);
         updatePreviewWorkingDir(workingDir, previewWorkingDirLabel, project);
         var workingDirLabel = new JBLabel(LanguageServerBundle.message("language.server.workingDir"));

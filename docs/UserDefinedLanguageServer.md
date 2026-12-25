@@ -63,7 +63,7 @@ Without a working directory, the language server runs in the project's directory
 this as `Project directory` or `Root of each instance`. In a project whose directory isn't on disk, the language server
 runs in the IDE's working directory. Below the field, a line shows the directory with its macros resolved, and says
 when no such directory exists yet: the language server can only start in one that exists, which its installer can still
-create.
+create. The browse button of the field, as `Open file...` of the `Workspace Folders` tab, opens IntelliJ's file chooser.
 
 A language server created from a template with [inputs](./UserDefinedLanguageServerTemplate.md#inputs) shows them
 in an `Inputs` table below the command: what each input is, and its value, which you fill in, and which the command
@@ -632,8 +632,9 @@ The `Server` tab links the page of the template, its [`url`](./UserDefinedLangua
 #### Custom template
 
 The `Import template...` link, next to `Choose template...`, or `Import...` in `Settings | Languages & Frameworks | Language Servers (LSP4IJ)`,
-can be used to select an extracted directory (containing `template.json`) from the file system to load a custom
-language server template.
+can be used to select an extracted directory (containing `template.json`) to load a custom language server template.
+They open IntelliJ's file chooser, the same on every operating system, as for a debug adapter, rather than the native
+dialog of macOS and Windows.
 These templates can be pre-filled with server name, command, mappings and potential configuration.
 
 The selected directory contents should match the [custom template structure](#custom-template-structure).
@@ -650,7 +651,8 @@ Users can export their own language servers to a zip file, where each language s
 This can be done from `Settings | Languages & Frameworks | Language Servers (LSP4IJ)` (`Export Server` / `Export Servers` or `Export All`,
 once pending edits are applied) or from the LSP console by selecting one or more language servers and selecting the export option from the context menu.
 The save dialog starts in the folder of the project, and suggests a name with the date of the export, as
-`lsp4ij-export-2026-12-17.zip`.
+`lsp4ij-export-2026-12-17.zip`. It is IntelliJ's save dialog, the same on every operating system, rather than the
+native dialog of macOS and Windows.
 
 Extract the exported `.zip` archive and select an individual server directory containing `template.json` as a template for a new language server by [importing a custom template](#custom-template).
 

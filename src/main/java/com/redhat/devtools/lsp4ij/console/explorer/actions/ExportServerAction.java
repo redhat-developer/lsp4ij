@@ -29,6 +29,7 @@ import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateManager;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
+import com.redhat.devtools.lsp4ij.ui.IdeFileChoosers;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -164,8 +165,11 @@ public class ExportServerAction extends AnAction implements DumbAware {
             return;
         }
         FileChooserFactory fileChooserFactory = FileChooserFactory.getInstance();
-        FileSaverDescriptor fileSaverDescriptor = new FileSaverDescriptor(
-                LanguageServerBundle.message("action.lsp.console.explorer.export.servers.zip.save.title"), LanguageServerBundle.message("action.lsp.console.explorer.export.servers.zip.save.description"), "zip");
+        // IntelliJ's own save dialog, as the Import... of a template has it, rather than the native dialog of macOS and
+        // Windows (#2771)
+        FileSaverDescriptor fileSaverDescriptor = IdeFileChoosers.inIdeChooser(new FileSaverDescriptor(
+                LanguageServerBundle.message("action.lsp.console.explorer.export.servers.zip.save.title"),
+                LanguageServerBundle.message("action.lsp.console.explorer.export.servers.zip.save.description"), "zip"));
         FileSaverDialog fileSaverDialog = fileChooserFactory.createSaveFileDialog(fileSaverDescriptor, project);
 
         // In the folder of the project, rather than where the save dialog of the system was last, as in another

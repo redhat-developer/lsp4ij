@@ -7,16 +7,21 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.settings;
 
+import com.intellij.openapi.ui.ComponentWithBrowseButton;
 import com.intellij.openapi.ui.TextFieldWithBrowseButton;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
+import com.intellij.ui.HyperlinkLabel;
 import com.intellij.ui.components.JBTabbedPane;
 import com.intellij.ui.components.JBTextField;
+import com.intellij.ui.components.fields.ExtendableTextComponent;
+import com.intellij.ui.components.fields.ExtendableTextField;
 import com.intellij.util.ui.UIUtil;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.settings.ui.WorkspaceFoldersPanel;
+import com.redhat.devtools.lsp4ij.ui.RecordingFileChoosers;
 import org.jetbrains.annotations.NotNull;
 
 import javax.swing.*;
@@ -24,6 +29,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 
 /**
@@ -133,6 +139,40 @@ public class LanguageServerViewWorkingDirectoryTest extends BasePlatformTestCase
         tabs.setSelectedIndex(serverTab);
 
         assertEquals(LanguageServerBundle.message("language.server.workingDir.emptyText.instances"), emptyText());
+    }
+
+    public void testTheBrowseButtonChoosesAFolderInIntelliJsChooser() {
+        var choosers = RecordingFileChoosers.install(getTestRootDisposable());
+        // The browse button is inside the text field, as one of its extensions
+        var text = assertInstanceOf(field().getTextField(), ExtendableTextField.class);
+        var browse = text.getExtensions().stream()
+                .filter(extension -> ComponentWithBrowseButton.getTooltip().equals(extension.getTooltip()))
+                .map(ExtendableTextComponent.Extension::getActionOnClick)
+                .filter(Objects::nonNull)
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("No browse button in " + text.getExtensions()));
+
+        browse.run();
+
+        var descriptor = choosers.theOneOpenedInTheIdeChooser();
+        assertTrue("a folder", descriptor.isChooseFolders());
+        assertFalse("no file", descriptor.isChooseFiles());
+    }
+
+    public void testOpenFileOfTheWorkspaceFoldersTabChoosesAFileInIntelliJsChooser() {
+        var workspaceFolders = UIUtil.findComponentOfType(view.getComponent(), WorkspaceFoldersPanel.class);
+        assertNotNull(workspaceFolders);
+        String link = LanguageServerBundle.message("language.server.workspaceFolders.dropZone")
+                .replaceAll("</?hyperlink>", "");
+        var openFile = UIUtil.findComponentsOfType(workspaceFolders, HyperlinkLabel.class).stream()
+                .filter(label -> link.equals(label.getText()))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("No " + link + " link"));
+        var choosers = RecordingFileChoosers.install(getTestRootDisposable());
+
+        openFile.doClick();
+
+        assertTrue("a file", choosers.theOneOpenedInTheIdeChooser().isChooseFiles());
     }
 
     private @NotNull String emptyText() {
