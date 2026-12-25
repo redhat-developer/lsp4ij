@@ -1459,7 +1459,9 @@ LSP4IJ provides DAP templates that allow to initialize a given DAP server very q
 - [VSCode JS Debug DAP Server](./user-defined-dap/vscode-js-debug.md) which allows you to debug `JavaScript/TypeScript` files, in Node.js and in Chrome.
 
 To create a DAP server from a template, click `Choose template...` in the `New Debug Adapter Server` dialog, which the
-`+` of the [DAP settings](#dap-settings) and `New…` of a [run configuration](#debug-adapter) open.
+`+` of the [DAP settings](#dap-settings) and `New…` of a [run configuration](#debug-adapter) open. Its search finds a
+template by its name, its id, or the languages, file types and file name patterns of its mappings: `rust` finds
+`CodeLLDB`.
 
 ### Custom template
 
