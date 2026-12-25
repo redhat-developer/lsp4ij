@@ -111,6 +111,7 @@ import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.messag
 import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.recordLogs;
 import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.recordStatuses;
 import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.refreshItsFolder;
+import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.waitForTheWritesOfSavedDocuments;
 
 /**
  * The language servers of the folder {@code .lsp4ij} of a project load again once their files change (G16 of #2588),
@@ -1445,6 +1446,39 @@ public class ProjectLanguageServersReloadTest extends ProjectLanguageServersTest
         // And the changes of the checkout, which loads nothing else
         assertEquals(LoadState.LOADED, loadTheChanges(getProject()));
         assertSame(projectServer, servers.getServerDefinition(serverId));
+    }
+
+    public void testAChangeWhichATestDidntExpectIsToldWithTheEventsItCameFrom() throws Exception {
+        var projectServer = registerWrittenServer(newMockServer());
+        var loader = ProjectServersLoader.getInstance(getProject());
+        // Since 2026.3, the IDE sets the time of a file which it wrote once it wrote it, in the background, which a
+        // synchronous refresh waits for: it would otherwise set it over the one which this test sets
+        waitForTheWritesOfSavedDocuments(getProject());
+        // Only the time of a file which LSP4IJ wrote, as the IDE sets it
+        Path template = templateOf(projectServer);
+        long length = Files.size(template);
+        Files.setLastModifiedTime(template, FileTime.fromMillis(Files.getLastModifiedTime(template).toMillis() + 2000));
+        refreshItsFolder(getProject());
+
+        String pending = loader.describePendingChanges();
+        String folder = ProjectServersLoader.FOLDER_NAME + "/lsp/" + projectServer.getFolder().getFileName();
+        assertTrue(pending, pending.startsWith(folder + ", of the events VFileContentChangeEvent lsp/"
+                + projectServer.getFolder().getFileName() + "/" + TEMPLATE_FILE_NAME + " (length " + length + " -> "
+                + length + ", time "));
+        assertTrue(pending, pending.contains(", from a refresh, told on "));
+        assertFalse(pending, pending.contains("during a write of LSP4IJ"));
+
+        try {
+            assertNoReload(getProject());
+            fail("the change must load");
+        } catch (AssertionError failure) {
+            assertTrue(failure.getMessage(), failure.getMessage().endsWith(" must load: it loaded " + pending));
+        }
+        assertEquals("none", loader.describePendingChanges());
+        assertEquals(pending, loader.describeTakenChanges());
+        // The load which the check started, which registers on the event dispatch thread, before the tear down
+        PlatformTestUtil.waitWithEventsDispatching("the load of the change must end",
+                () -> loader.whenLoaded().isDone(), 30);
     }
 
     public void testFilesWrittenAgainAsTheyWereLoadSilently() throws Exception {

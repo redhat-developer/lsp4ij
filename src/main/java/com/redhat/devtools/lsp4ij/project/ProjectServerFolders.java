@@ -127,6 +127,16 @@ final class ProjectServerFolders {
     }
 
     /**
+     * Returns true if a write of a folder runs now, of any requestor and any path, and marks the changes which it
+     * makes, as a test tells of an event which isn't one of it ({@link ProjectServersWatcher}): it is set in the write
+     * action of the write only, and not while the write refreshes the directories above a new folder, whose changes
+     * aren't its own ({@link #outsideOfTheWrite}).
+     */
+    static boolean isAWriteRunning() {
+        return writing != null;
+    }
+
+    /**
      * Adds the files or the directories of the given paths in the given folder to those which the write which runs now
      * changes, before it changes them, as the directories which it creates as it goes.
      *
