@@ -235,7 +235,8 @@ public class DebugAdapterServerListConfigurable extends MasterDetailsComponent i
                 // A debug adapter of the IDE once the user confirmed it, as a language server of the IDE (#2765); one
                 // of the project asks on its own, as its folder is removed for everybody
                 List<DebugAdapterServerDefinition> ofTheIde = selected.stream()
-                        .filter(serverDefinition -> !(serverDefinition instanceof ProjectUserDefinedDebugAdapterServerDefinition))
+                        .filter(serverDefinition ->
+                                !(serverDefinition instanceof ProjectUserDefinedDebugAdapterServerDefinition))
                         .toList();
                 if (!ofTheIde.isEmpty() && !confirmRemoval(ofTheIde)) {
                     return;
@@ -266,7 +267,9 @@ public class DebugAdapterServerListConfigurable extends MasterDetailsComponent i
 
             @Override
             public @NotNull ActionUpdateThread getActionUpdateThread() {
-                return ActionUpdateThread.BGT;
+                // It reads the selection of the tree, which only the event dispatch thread may, as Delete Server of the
+                // language servers does
+                return ActionUpdateThread.EDT;
             }
         };
 

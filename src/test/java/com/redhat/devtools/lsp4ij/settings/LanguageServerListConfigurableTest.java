@@ -220,7 +220,8 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
         assertEquals(popupTexts, nonSeparatorTexts(popupActions));
 
         // Actions that read myTree selection or configurable modified state in update() must run on EDT
-        assertEquals(ActionUpdateThread.EDT, actionByText(toolbarActions, "action.lsp.console.explorer.delete.server.text").getActionUpdateThread());
+        assertEquals(ActionUpdateThread.EDT,
+                actionByText(toolbarActions, "action.lsp.console.explorer.delete.server.text").getActionUpdateThread());
         assertEquals(ActionUpdateThread.EDT, actionByText(toolbarActions, "action.lsp.console.explorer.export.server.text").getActionUpdateThread());
         assertEquals(ActionUpdateThread.EDT, actionByText(toolbarActions, "language.server.action.export.all").getActionUpdateThread());
         assertEquals(ActionUpdateThread.EDT, actionByText(toolbarActions, "action.lsp.console.explorer.install.server.text").getActionUpdateThread());
@@ -237,7 +238,8 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
         assertFalse(consoleCopy.getTemplatePresentation().getDescription().equals(settingsCopy.getTemplatePresentation().getDescription()));
 
         // Actions that do not touch Swing components in update() stay on BGT
-        assertEquals(ActionUpdateThread.BGT, actionByText(toolbarActions, "action.lsp.console.new.language.server.text").getActionUpdateThread());
+        assertEquals(ActionUpdateThread.BGT,
+                actionByText(toolbarActions, "action.lsp.console.new.language.server.text").getActionUpdateThread());
         assertEquals(ActionUpdateThread.BGT, actionByText(toolbarActions, "language.server.action.import").getActionUpdateThread());
     }
 
@@ -1613,8 +1615,8 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
         selectDefinitions(builtIn);
         assertFalse(update(removeAction).isEnabled());
 
-        // Remove enabled for mixed multi-selection and removes all selected user-defined servers while keeping built-in,
-        // once the user confirmed it (#2765)
+        // Remove enabled for mixed multi-selection and removes all selected user-defined servers while keeping
+        // built-in, once the user confirmed it (#2765)
         selectDefinitions(user1, user2, builtIn);
         assertTrue(update(removeAction).isEnabled());
         List<String> confirmations = new ArrayList<>();
