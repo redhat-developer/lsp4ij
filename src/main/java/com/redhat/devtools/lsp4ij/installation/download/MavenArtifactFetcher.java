@@ -15,6 +15,7 @@ import com.intellij.openapi.util.JDOMUtil;
 import com.intellij.util.io.HttpRequests;
 import org.jdom.Element;
 import org.jdom.JDOMException;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
@@ -36,7 +37,8 @@ public class MavenArtifactFetcher implements AssetFetcher {
     private final @NotNull String groupId;
     private final @NotNull String artifactId;
     private final @NotNull String repositoryUrl;
-    private @Nullable String release;
+    // Volatile: the check for a newer release replaces it, for the next download, as a reinstallation (#2835)
+    private volatile @Nullable String release;
 
     public MavenArtifactFetcher(@NotNull String groupId, @NotNull String artifactId) {
         this(groupId, artifactId, REPOSITORY_URL);
@@ -70,22 +72,74 @@ public class MavenArtifactFetcher implements AssetFetcher {
     public @Nullable String getDownloadUrl(@NotNull Function<JsonObject, Boolean> releaseMatcher,
                                            @NotNull Function<JsonObject, Boolean> docMatcher,
                                            @NotNull Reporter reporter) {
+        FoundAsset found = findAsset(releaseMatcher, docMatcher, reporter);
+        return found != null ? found.downloadUrl() : null;
+    }
+
+    /**
+     * Finds the artifact of the latest release, as {@link #getDownloadUrl} does, with its version, which an
+     * installation keeps (#2835).
+     *
+     * @param releaseMatcher unused: Maven has no prereleases.
+     * @param docMatcher     the filter of the artifact.
+     * @param reporter       an object to report progress or status messages.
+     * @return the artifact, or null if none was found, as when the metadata can't be read.
+     */
+    @Override
+    @ApiStatus.Internal
+    public @Nullable FoundAsset findAsset(@NotNull Function<JsonObject, Boolean> releaseMatcher,
+                                          @NotNull Function<JsonObject, Boolean> docMatcher,
+                                          @NotNull Reporter reporter) {
         String version = getOrLoadRelease(reporter);
         if (version == null) {
             return null;
         }
         reporter.setText("> Searching Maven artifact to download....");
+        FoundAsset found = find(version, docMatcher);
+        reporter.setText(found != null ? "Artifact found " + found.downloadUrl() : "No matching artifact found....");
+        return found;
+    }
+
+    /**
+     * Reads the latest release from the metadata again, rather than the one which this fetcher read before in this IDE
+     * session, as the check for a newer release does (#2835). The release which it reads replaces the one of this
+     * fetcher, so that the next download, as a reinstallation, installs it.
+     *
+     * @param releaseMatcher unused: Maven has no prereleases.
+     * @param docMatcher     the filter of the artifact.
+     * @param reporter       unused: the check says nothing.
+     * @return the artifact of the latest release, or null if the metadata can't be read.
+     */
+    @Override
+    @ApiStatus.Internal
+    public @Nullable FoundAsset findLatestAsset(@NotNull Function<JsonObject, Boolean> releaseMatcher,
+                                                @NotNull Function<JsonObject, Boolean> docMatcher,
+                                                @NotNull Reporter reporter) {
+        try {
+            String version = readRelease(0);
+            if (version == null) {
+                return null;
+            }
+            release = version;
+            return find(version, docMatcher);
+        } catch (IOException | JDOMException e) {
+            LOGGER.debug("Cannot read the Maven metadata of the artifact {}:{}", groupId, artifactId, e);
+            return null;
+        }
+    }
+
+    private @Nullable FoundAsset find(@NotNull String version, @NotNull Function<JsonObject, Boolean> docMatcher) {
         var doc = new JsonObject();
         doc.addProperty("g", groupId);
         doc.addProperty("a", artifactId);
         doc.addProperty("latestVersion", version);
-        if (docMatcher.apply(doc)) {
-            String url = getJarUrl(version);
-            reporter.setText("Artifact found " + url);
-            return url;
-        }
-        reporter.setText("No matching artifact found....");
-        return null;
+        return docMatcher.apply(doc) ? new FoundAsset(getJarUrl(version), version, null) : null;
+    }
+
+    @Override
+    @ApiStatus.Internal
+    public @NotNull String getLookup() {
+        return "maven:" + groupId + ":" + artifactId;
     }
 
     @Override

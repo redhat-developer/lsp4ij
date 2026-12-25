@@ -23,7 +23,10 @@ import com.redhat.devtools.lsp4ij.installation.ServerInstallationStatus;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerManager;
+import com.redhat.devtools.lsp4ij.installation.updates.InstalledReleases;
+import com.redhat.devtools.lsp4ij.installation.updates.ReleaseUpdateChecker;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -223,7 +226,26 @@ public abstract class DeclarativeDebugAdapterServerInstaller extends DebugAdapte
         var context = new InstallerContext(getProject(), action);
         context.setProgressIndicator(indicator);
         context.setConsoleProviders(this::getConsoleProviders);
+        // A successful run keeps the releases that it downloaded, for the check of a newer release (#2835)
+        context.setInstalledServerKey(getInstalledServerKey());
         return context;
+    }
+
+    /**
+     * Checks in the background whether a newer release of what this installer downloaded is available, at most once a
+     * day, as the start of a debug session does (#2835).
+     */
+    @ApiStatus.Internal
+    public void checkForNewerRelease() {
+        String serverKey = getInstalledServerKey();
+        if (serverKey != null) {
+            ReleaseUpdateChecker.checkIfDue(serverKey, this::getServerInstallerDescriptor);
+        }
+    }
+
+    private @Nullable String getInstalledServerKey() {
+        var serverDefinition = getServerDefinition();
+        return serverDefinition != null ? InstalledReleases.debugAdapterKey(serverDefinition.getId()) : null;
     }
 
     /**

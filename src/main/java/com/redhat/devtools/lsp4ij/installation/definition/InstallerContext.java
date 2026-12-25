@@ -761,4 +761,77 @@ public class InstallerContext implements Reporter {
          */
         START
     }
+
+    // The releases which the downloads of the run installed, and the server they are kept for, for the check of a
+    // newer release (#2835)
+    private final @NotNull List<DownloadedRelease> downloadedReleases = new ArrayList<>(); // guarded by itself
+    private volatile @Nullable String installedServerKey;
+
+    /**
+     * The release which a download installed, which the check for a newer release compares with the latest (#2835).
+     *
+     * @param lookup  what the download looked up, as {@code github:owner/repo} or {@code maven:groupId:artifactId}, or
+     *                null for a download of its {@code url} only.
+     * @param release the release which it installed, as the tag of a GitHub release or the version of a Maven artifact,
+     *                or null if it isn't known, as when the download fell back to its {@code url}.
+     */
+    @ApiStatus.Internal
+    public record DownloadedRelease(@Nullable String lookup, @Nullable String release) {
+    }
+
+    /**
+     * Adds the release which a download of the run installed.
+     *
+     * @param release the release which a download installed.
+     */
+    @ApiStatus.Internal
+    public void addDownloadedRelease(@NotNull DownloadedRelease release) {
+        synchronized (downloadedReleases) {
+            downloadedReleases.add(release);
+        }
+    }
+
+    /**
+     * Returns the releases which the downloads of the run installed, in the order they were downloaded.
+     *
+     * @return the releases which the downloads of the run installed.
+     */
+    @ApiStatus.Internal
+    public @NotNull List<DownloadedRelease> getDownloadedReleases() {
+        synchronized (downloadedReleases) {
+            return List.copyOf(downloadedReleases);
+        }
+    }
+
+    /**
+     * Forgets the releases of an earlier run, as the start of an installation does.
+     */
+    @ApiStatus.Internal
+    public void clearDownloadedReleases() {
+        synchronized (downloadedReleases) {
+            downloadedReleases.clear();
+        }
+    }
+
+    /**
+     * Returns the key of the server which a successful run keeps the downloaded releases for, as
+     * {@code lsp:<id of the language server>}, or null if the installation isn't one of a server, as a run of the
+     * Installer tab of a new language server.
+     *
+     * @return the key of the installed server, or null.
+     */
+    @ApiStatus.Internal
+    public @Nullable String getInstalledServerKey() {
+        return installedServerKey;
+    }
+
+    /**
+     * Sets the key of the server which a successful run keeps the downloaded releases for.
+     *
+     * @param installedServerKey the key of the installed server, or null for none.
+     */
+    @ApiStatus.Internal
+    public void setInstalledServerKey(@Nullable String installedServerKey) {
+        this.installedServerKey = installedServerKey;
+    }
 }

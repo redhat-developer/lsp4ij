@@ -18,7 +18,10 @@ import com.intellij.openapi.project.Project;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerManager;
+import com.redhat.devtools.lsp4ij.installation.updates.InstalledReleases;
+import com.redhat.devtools.lsp4ij.installation.updates.ReleaseUpdateChecker;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -213,7 +216,27 @@ public abstract class DeclarativeLanguageServerInstaller extends LanguageServerI
             context.setNotificationListener(installationContext.getNotificationListener());
             context.setNotificationPreparer(installationContext.getNotificationPreparer());
         }
+        // A successful run keeps the releases that it downloaded, for the check of a newer release (#2835)
+        context.setInstalledServerKey(getInstalledServerKey());
         return context;
+    }
+
+    /**
+     * Checks in the background whether a newer release of what this installer downloaded is available, at most once a
+     * day, as the start of the language server does (#2835).
+     */
+    @ApiStatus.Internal
+    public void checkForNewerRelease() {
+        String serverKey = getInstalledServerKey();
+        if (serverKey != null) {
+            ReleaseUpdateChecker.checkIfDue(serverKey, this::getServerInstallerDescriptor);
+        }
+    }
+
+    private @Nullable String getInstalledServerKey() {
+        var serverDefinition = getServerDefinition();
+        String id = serverDefinition != null ? serverDefinition.getId() : null;
+        return id != null ? InstalledReleases.languageServerKey(id) : null;
     }
 
     /**

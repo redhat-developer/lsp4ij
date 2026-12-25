@@ -109,6 +109,7 @@ import com.redhat.devtools.lsp4ij.dap.stepping.DAPStepOnlyCurrentThreadAction;
 import com.redhat.devtools.lsp4ij.dap.threads.ThreadsPanel;
 import com.redhat.devtools.lsp4ij.installation.CommandLineUpdater;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
+import com.redhat.devtools.lsp4ij.installation.updates.InstalledReleases;
 import com.redhat.devtools.lsp4ij.internal.CancellationSupport;
 import com.redhat.devtools.lsp4ij.internal.CompletableFutures;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
@@ -1513,10 +1514,16 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
                                                                  @Nullable String installerConfiguration,
                                                                  @NotNull CommandLineUpdater commandLineUpdater,
                                                                  @NotNull Project project,
-                                                                 @Nullable DAPInstallerOutput installerOutput) {
+                                                                 @Nullable DAPInstallerOutput installerOutput,
+                                                                 @Nullable String debugAdapterId) {
                 FormPanelBuilder builder = new FormPanelBuilder();
                 var installerPanel = createInstallerTabPanel(builder, installerConfiguration, commandLineUpdater, project,
                         installerOutput);
+                if (installerPanel != null && debugAdapterId != null) {
+                    // Which shows a newer release of what the installer downloaded, with a link which installs it
+                    // (#2835)
+                    installerPanel.setInstalledServerKey(InstalledReleases.debugAdapterKey(debugAdapterId));
+                }
                 Content customTab = ui.createContent(
                         "dap-installer-tab",
                         builder.getPanel(),
@@ -1555,8 +1562,10 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
                     String installerConfiguration = getInstallerTabConfiguration(DAPDebugProcess.this.dapState);
                     var project = DAPDebugProcess.this.getProject();
                     var commandLineUpdater = createInstallerCommandLineUpdater(DAPDebugProcess.this.dapState);
+                    var serverDefinition = DAPDebugProcess.this.dapState.getServerDescriptor().getServerDefinition();
                     installerContent = resisterInstallerTab(ui, installerConfiguration, commandLineUpdater, project,
-                            DAPInstallerOutput.of(DAPDebugProcess.this.dapState.getEnvironment()));
+                            DAPInstallerOutput.of(DAPDebugProcess.this.dapState.getEnvironment()),
+                            serverDefinition != null ? serverDefinition.getId() : null);
                 }
             }
 

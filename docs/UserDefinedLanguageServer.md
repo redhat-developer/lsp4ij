@@ -44,6 +44,9 @@ or in `Settings | Languages & Frameworks | Language Servers (LSP4IJ)`:
 
 ![Install actions](./images/InstallActions.png)
 
+Since LSP4IJ 0.31.2, the LSP console says when a newer release of a server that a GitHub or Maven download installed is
+available. See [When the installer runs](./Installer.md#when-the-installer-runs).
+
 ### Server tab
 
 The `Server tab` requires the `server name` and `command` fields to be set. A language server which runs already, and

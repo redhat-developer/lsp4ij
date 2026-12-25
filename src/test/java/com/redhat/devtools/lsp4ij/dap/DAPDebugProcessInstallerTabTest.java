@@ -196,8 +196,11 @@ public class DAPDebugProcessInstallerTabTest extends LightPlatformTestCase {
         assertNotNull(installerPanel);
         try {
             var panel = builder.getPanel();
-            // Check Installation, Run Installation, Check / Run Installation
-            assertSize(3, UIUtil.findComponentsOfType(panel, HyperlinkLabel.class));
+            // Check Installation, Run Installation, Check / Run Installation, and Reinstall, which shows once a newer
+            // release is available (#2835)
+            var links = UIUtil.findComponentsOfType(panel, HyperlinkLabel.class);
+            assertSize(3, links.stream().filter(HyperlinkLabel::isVisible).toList());
+            assertSize(4, links);
             assertNotNull(UIUtil.findComponentOfType(panel, ConsoleViewImpl.class));
         } finally {
             // Releases the editor of its console before the test checks that every editor is released

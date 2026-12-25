@@ -47,6 +47,7 @@ import com.redhat.devtools.lsp4ij.features.diagnostics.LSPProjectErrors;
 import com.redhat.devtools.lsp4ij.features.documentContent.DocumentContentFile;
 import com.redhat.devtools.lsp4ij.features.files.AbstractLSPFileListener;
 import com.redhat.devtools.lsp4ij.features.files.operations.FileOperationsManager;
+import com.redhat.devtools.lsp4ij.installation.DeclarativeLanguageServerInstaller;
 import com.redhat.devtools.lsp4ij.installation.ServerInstallationContext;
 import com.redhat.devtools.lsp4ij.installation.ServerInstallationStatus;
 import com.redhat.devtools.lsp4ij.installation.ServerInstaller;
@@ -788,6 +789,11 @@ public class LanguageServerWrapper implements Disposable {
                         this.currentProcessId = null;
                         this.currentProcessCommandLines = null;
                         provider.start();
+                        if (getClientFeatures().getServerInstaller()
+                                instanceof DeclarativeLanguageServerInstaller installer) {
+                            // Once a day at most, in the background (#2835)
+                            installer.checkForNewerRelease();
+                        }
 
                         // As process can be stopped, we loose pid and command lines information
                         // when server is stopped, we store them here.

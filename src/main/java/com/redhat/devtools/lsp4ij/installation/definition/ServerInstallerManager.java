@@ -26,6 +26,7 @@ import com.intellij.openapi.util.text.StringUtil;
 import com.redhat.devtools.lsp4ij.ServerMessageHandler;
 import com.redhat.devtools.lsp4ij.installation.ConsoleProvider;
 import com.redhat.devtools.lsp4ij.installation.PrintableProgressIndicator;
+import com.redhat.devtools.lsp4ij.installation.updates.InstalledReleases;
 import com.redhat.devtools.lsp4ij.internal.NotificationLinks;
 import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
 import kotlinx.coroutines.CoroutineScope;
@@ -341,6 +342,7 @@ public class ServerInstallerManager extends InstallerTaskRegistry implements Dis
         Boolean checkRun = null;
 
         context.clear();
+        context.clearDownloadedReleases();
         context.print(installerDescriptor.getName());
 
         try {
@@ -364,6 +366,12 @@ public class ServerInstallerManager extends InstallerTaskRegistry implements Dis
         }
 
         boolean hasError = (checkResult != null && !checkResult) || (checkRun != null && !checkRun);
+        String installedServerKey = context.getInstalledServerKey();
+        if (checkRun != null && !hasError && installedServerKey != null) {
+            // What the run installed, for the check of a newer release, which then needs no check for a day (#2835)
+            InstalledReleases.getInstance().installed(installedServerKey, context.getDownloadedReleases(),
+                    System.currentTimeMillis());
+        }
         // How the installation ended, as its notification says, for the log
         context.log(Level.INFO, context.getAction() == InstallerContext.InstallerAction.CHECK
                 ? (hasError ? "the check failed" : "the check passed")

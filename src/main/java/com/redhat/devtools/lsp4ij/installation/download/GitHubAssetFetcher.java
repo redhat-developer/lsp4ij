@@ -17,6 +17,7 @@ import com.google.gson.JsonParser;
 import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.util.EnvironmentUtil;
 import com.redhat.devtools.lsp4ij.JSONUtils;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
@@ -198,6 +199,9 @@ public class GitHubAssetFetcher implements AssetFetcher {
      */
     private static final int LATEST_RELEASE_TIMEOUT_MILLIS = 10_000;
 
+    // The timeout of the requests of the check for a newer release, which runs in the background (#2835)
+    private static final int CHECK_TIMEOUT_MILLIS = 30_000;
+
     /**
      * The environment variables which can hold a GitHub token, in order of precedence: {@code GITHUB_TOKEN}, and
      * {@code GH_TOKEN}, which the gh CLI reads. With a token, the GitHub API allows 5,000 requests an hour, instead of
@@ -226,7 +230,8 @@ public class GitHubAssetFetcher implements AssetFetcher {
     private final @NotNull Function<String, String> environment;
     private final @NotNull Supplier<String> settingsToken;
     private final int timeoutMillis;
-    private @Nullable JsonArray releases;
+    // Volatile: the check for a newer release replaces them, for the next download, as a reinstallation (#2835)
+    private volatile @Nullable JsonArray releases;
     // Where the releases come from, for the log: never the token
     private volatile @NotNull String source = "the GitHub API";
 
@@ -353,6 +358,24 @@ public class GitHubAssetFetcher implements AssetFetcher {
     public @Nullable String getDownloadUrl(@NotNull Function<JsonObject, Boolean> releaseMatcher,
                                            @NotNull Function<JsonObject, Boolean> assetMatcher,
                                            @NotNull Reporter reporter) {
+        FoundAsset found = findAsset(releaseMatcher, assetMatcher, reporter);
+        return found != null ? found.downloadUrl() : null;
+    }
+
+    /**
+     * Finds the asset of the latest release which matches the given filters, as {@link #getDownloadUrl} does, with
+     * the tag of its release and when it was published, which an installation keeps (#2835).
+     *
+     * @param releaseMatcher the filter to select the desired release (e.g. prerelease or not)
+     * @param assetMatcher   the filter to select the desired asset within the release
+     * @param reporter       an object to report progress or status messages
+     * @return the asset, or null if none found.
+     */
+    @Override
+    @ApiStatus.Internal
+    public @Nullable FoundAsset findAsset(@NotNull Function<JsonObject, Boolean> releaseMatcher,
+                                          @NotNull Function<JsonObject, Boolean> assetMatcher,
+                                          @NotNull Reporter reporter) {
         try {
             JsonArray releases = getOrLoadReleases(reporter);
             if (releases == null) {
@@ -362,7 +385,7 @@ public class GitHubAssetFetcher implements AssetFetcher {
             LookupResult result = findMatchingAsset(releases, releaseMatcher, assetMatcher);
             if (result.status() == LookupStatus.FOUND && result.downloadUrl() != null) {
                 reporter.setText("Asset found " + result.downloadUrl());
-                return result.downloadUrl();
+                return new FoundAsset(result.downloadUrl(), result.releaseTag(), result.publishedAt());
             }
             reporter.setText("No asset found to download....");
         } catch (CancellationException e) {
@@ -373,6 +396,58 @@ public class GitHubAssetFetcher implements AssetFetcher {
             // Exception swallowed silently (consider logging or reporting)
         }
         return null;
+    }
+
+    /**
+     * Loads the releases again, rather than those which this fetcher loaded before in this IDE session, and finds the
+     * asset of the latest one which matches the given filters, as the check for a newer release does (#2835). Loaded
+     * releases replace those of this fetcher, so that the next download, as a reinstallation, installs the release
+     * which the check found.
+     *
+     * @param releaseMatcher the filter to select the desired release (e.g. prerelease or not)
+     * @param assetMatcher   the filter to select the desired asset within the release
+     * @param reporter       an object to report progress or status messages
+     * @return the asset, or null if the GitHub API gave no releases, as when its rate limit is reached, or the latest
+     * release has no such asset.
+     */
+    @Override
+    @ApiStatus.Internal
+    public @Nullable FoundAsset findLatestAsset(@NotNull Function<JsonObject, Boolean> releaseMatcher,
+                                                @NotNull Function<JsonObject, Boolean> assetMatcher,
+                                                @NotNull Reporter reporter) {
+        try {
+            // In the background, which nothing cancels: a request which hangs mustn't hold its thread
+            FetchResult fetched = fetchReleasesJsonLocal(reporter, timeoutMillis > 0 ? timeoutMillis
+                    : CHECK_TIMEOUT_MILLIS);
+            if (fetched.json() == null) {
+                return null;
+            }
+            JsonElement parsed = JsonParser.parseString(fetched.json());
+            if (!parsed.isJsonArray()) {
+                return null;
+            }
+            JsonArray latest = parsed.getAsJsonArray();
+            LookupResult result = findMatchingAsset(latest, releaseMatcher, assetMatcher);
+            if (result.status() != LookupStatus.FOUND || result.downloadUrl() == null) {
+                // As a release whose assets are still being uploaded: the releases loaded before stay, which the next
+                // download installs from
+                return null;
+            }
+            releases = latest;
+            return new FoundAsset(result.downloadUrl(), result.releaseTag(), result.publishedAt());
+        } catch (CancellationException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            // As a malformed answer: the check says nothing
+            LOGGER.debug("Cannot look up the latest release of {}/{}", owner, repository, e);
+            return null;
+        }
+    }
+
+    @Override
+    @ApiStatus.Internal
+    public @NotNull String getLookup() {
+        return "github:" + owner + "/" + repository;
     }
 
     /**
@@ -714,6 +789,17 @@ public class GitHubAssetFetcher implements AssetFetcher {
      * @return the JSON string of releases, or, without it, why it couldn't be loaded
      */
     private @NotNull FetchResult fetchReleasesJsonLocal(@NotNull Reporter reporter) {
+        return fetchReleasesJsonLocal(reporter, timeoutMillis);
+    }
+
+    /**
+     * Fetches the raw JSON string of releases from the GitHub API, with the given timeout.
+     *
+     * @param reporter an object to report progress or status messages
+     * @param timeout  the timeout of the connection and of each read, in milliseconds, or 0 for none.
+     * @return the JSON string of releases, or, without it, why it couldn't be loaded
+     */
+    private @NotNull FetchResult fetchReleasesJsonLocal(@NotNull Reporter reporter, int timeout) {
         String urlStr = releasesUrl(apiUrl, owner, repository);
         // Read at each request, after the IDE has loaded the environment of the login shell
         Token token = findToken(reporter);
@@ -727,7 +813,7 @@ public class GitHubAssetFetcher implements AssetFetcher {
         try {
             URL url = URI.create(urlStr).toURL();
             long start = System.nanoTime();
-            HttpURLConnection conn = get(url, token, timeoutMillis);
+            HttpURLConnection conn = get(url, token, timeout);
             int responseCode = conn.getResponseCode();
             Token refusedToken = null;
             int refusedCode = 0;
@@ -754,7 +840,7 @@ public class GitHubAssetFetcher implements AssetFetcher {
                 refusedCode = responseCode;
                 token = null;
                 start = System.nanoTime();
-                conn = get(url, null, timeoutMillis);
+                conn = get(url, null, timeout);
                 responseCode = conn.getResponseCode();
             }
             if (responseCode != 200) {

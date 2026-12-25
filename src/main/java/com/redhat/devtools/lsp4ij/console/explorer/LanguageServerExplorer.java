@@ -40,6 +40,8 @@ import com.redhat.devtools.lsp4ij.project.ProjectLanguageServers;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinitionListener;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
+import com.redhat.devtools.lsp4ij.installation.updates.InstalledReleases;
+import com.redhat.devtools.lsp4ij.installation.updates.InstalledReleasesListener;
 import com.redhat.devtools.lsp4ij.settings.LanguageServerEnablement;
 import com.redhat.devtools.lsp4ij.settings.LanguageServerEnablementListener;
 import org.jetbrains.annotations.ApiStatus;
@@ -186,6 +188,14 @@ public class LanguageServerExplorer extends SimpleToolWindowPanel implements Dis
         ApplicationManager.getApplication().getMessageBus().connect(this)
                 .subscribe(LanguageServerEnablementListener.TOPIC, (languageServerId, project, enabled) -> {
                     if (project == null || project == getProject()) {
+                        invokeLaterIfNeeded(() -> refreshServerNode(languageServerId));
+                    }
+                });
+        // A newer release of what the installer of a language server downloaded shows on its node (#2835)
+        ApplicationManager.getApplication().getMessageBus().connect(this)
+                .subscribe(InstalledReleasesListener.TOPIC, serverKey -> {
+                    String languageServerId = InstalledReleases.languageServerId(serverKey);
+                    if (languageServerId != null) {
                         invokeLaterIfNeeded(() -> refreshServerNode(languageServerId));
                     }
                 });

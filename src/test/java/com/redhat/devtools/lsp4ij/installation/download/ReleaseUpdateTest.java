@@ -1,0 +1,362 @@
+/*******************************************************************************
+ * Copyright (c) 2026 Red Hat, Inc.
+ * Distributed under license by Red Hat, Inc. All rights reserved.
+ * This program is made available under the terms of the
+ * Eclipse Public License v2.0 which accompanies this distribution,
+ * and is available at https://www.eclipse.org/legal/epl-v20.html
+ ******************************************************************************/
+package com.redhat.devtools.lsp4ij.installation.download;
+
+import com.google.gson.JsonObject;
+import com.intellij.openapi.util.io.NioFiles;
+import com.intellij.testFramework.TestApplicationManager;
+import com.intellij.util.xmlb.XmlSerializer;
+import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
+import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext.DownloadedRelease;
+import com.redhat.devtools.lsp4ij.installation.definition.InstallerTaskRegistry;
+import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
+import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerManager;
+import com.redhat.devtools.lsp4ij.installation.definition.tasks.DownloadTask;
+import com.redhat.devtools.lsp4ij.installation.download.GitHubDownloadTaskTest.RecordingContext;
+import com.redhat.devtools.lsp4ij.installation.download.LocalHttpServer.Request;
+import com.redhat.devtools.lsp4ij.installation.download.LocalHttpServer.Response;
+import com.redhat.devtools.lsp4ij.installation.updates.InstalledReleases;
+import com.redhat.devtools.lsp4ij.installation.updates.InstalledReleases.Update;
+import com.redhat.devtools.lsp4ij.installation.updates.ReleaseUpdateChecker;
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
+import org.junit.After;
+import org.junit.Before;
+import org.junit.BeforeClass;
+import org.junit.Test;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Function;
+
+import static com.redhat.devtools.lsp4ij.installation.download.GitHubAssetFetcherTest.RELEASES_PATH;
+import static com.redhat.devtools.lsp4ij.installation.download.GitHubAssetFetcherTest.RESET;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * An installation keeps the release which its downloads installed, and the check, at most once a day, says when a
+ * newer release is available, which a reinstallation then installs (#2835).
+ */
+public class ReleaseUpdateTest {
+
+    private static final String GITHUB = "github:owner/repo";
+    private static final String V1_PATH = "/download/v1.0/server.jar";
+    private static final String V2_PATH = "/download/v2.0/server.jar";
+    private static final long DAY = InstalledReleases.CHECK_INTERVAL_MILLIS;
+
+    private static final String MAVEN_PATH = "/maven2/org/example/server/";
+    private static final String MAVEN = "maven:org.example:server";
+
+    private LocalHttpServer server;
+    private Path outputDir;
+    private String serverKey;
+
+    @BeforeClass
+    public static void initPlatform() {
+        TestApplicationManager.getInstance();
+    }
+
+    @Before
+    public void startServer() throws Exception {
+        server = new LocalHttpServer();
+        outputDir = Files.createTempDirectory("lsp4ij-release-update");
+        // The releases are kept for the IDE: a server of its own for each test
+        serverKey = InstalledReleases.languageServerKey("test-" + UUID.randomUUID());
+    }
+
+    @After
+    public void stopServer() throws Exception {
+        server.close();
+        NioFiles.deleteRecursively(outputDir);
+    }
+
+    @Test
+    public void testADownloadOfAGitHubReleaseRecordsItsTag() {
+        server.answer(RELEASES_PATH, Response.ok(releases("v1.0", V1_PATH)));
+        server.answer(V1_PATH, Response.ok("server 1"));
+
+        var context = new RecordingContext();
+        assertTrue(createGitHubTask(null).run(context), context.output());
+
+        assertEquals(List.of(new DownloadedRelease(GITHUB, "v1.0")), context.getDownloadedReleases());
+    }
+
+    @Test
+    public void testADownloadWhichFallsBackToItsUrlRecordsNoRelease() {
+        server.answer(RELEASES_PATH, GitHubAssetFetcherTest.rateLimit(403, 60, RESET));
+        server.answer("/fixed/server.jar", Response.ok("fixed server"));
+
+        var context = new RecordingContext();
+        assertTrue(createGitHubTask(server.url() + "/fixed/server.jar").run(context), context.output());
+
+        // Which release the 'url' is isn't known: nothing to compare
+        assertEquals(List.of(new DownloadedRelease(GITHUB, null)), context.getDownloadedReleases());
+    }
+
+    @Test
+    public void testTheCheckFindsANewerGitHubReleaseWhichAReinstallationInstalls() throws Exception {
+        server.answer(RELEASES_PATH, Response.ok(releases("v1.0", V1_PATH)), Response.ok(releases("v2.0", V2_PATH)));
+        server.answer(V1_PATH, Response.ok("server 1"));
+        server.answer(V2_PATH, Response.ok("server 2"));
+        var installer = createInstaller(createGitHubTask(null));
+        var releases = InstalledReleases.getInstance();
+
+        assertTrue(install(installer));
+        // The installation ended before
+        long installedAt = System.currentTimeMillis();
+        assertEquals("server 1", Files.readString(outputDir.resolve("server.jar")));
+        assertNull(releases.getUpdate(serverKey), "the run installed the latest release");
+        // Not before a day
+        assertEquals(List.of(), releases.claimCheck(serverKey, installedAt + DAY / 2));
+        List<String> lookups = releases.claimCheck(serverKey, installedAt + DAY);
+        assertEquals(List.of(GITHUB), lookups);
+        // Claimed: nothing else checks it for a day
+        assertEquals(List.of(), releases.claimCheck(serverKey, installedAt + DAY));
+
+        ReleaseUpdateChecker.check(serverKey, installer, lookups, installedAt + DAY);
+
+        assertEquals(new Update(GITHUB, "v1.0", "v2.0"), releases.getUpdate(serverKey));
+        // The reinstallation installs the release which the check found, without loading the releases again
+        assertTrue(install(installer));
+        assertEquals("server 2", Files.readString(outputDir.resolve("server.jar")));
+        assertNull(releases.getUpdate(serverKey), "the reinstallation installed the newer release");
+        assertEquals(List.of(RELEASES_PATH, V1_PATH, RELEASES_PATH, V2_PATH),
+                server.requests().stream().map(Request::path).toList());
+    }
+
+    @Test
+    public void testTheCheckSaysNothingWhenTheGitHubApiGivesNoReleases() {
+        server.answer(RELEASES_PATH, Response.ok(releases("v1.0", V1_PATH)),
+                GitHubAssetFetcherTest.rateLimit(403, 60, RESET));
+        server.answer(V1_PATH, Response.ok("server 1"));
+        var installer = createInstaller(createGitHubTask(null));
+
+        assertTrue(install(installer));
+        check(installer);
+
+        assertNull(InstalledReleases.getInstance().getUpdate(serverKey));
+    }
+
+    @Test
+    public void testAFailedRunKeepsNoRelease() {
+        server.answer(RELEASES_PATH, Response.ok(releases("v1.0", V1_PATH)));
+        server.answer(V1_PATH, new Response(404, Map.of(), "Not Found"));
+
+        assertFalse(install(createInstaller(createGitHubTask(null))));
+
+        assertEquals(List.of(), InstalledReleases.getInstance().claimCheck(serverKey,
+                System.currentTimeMillis() + DAY));
+    }
+
+    @Test
+    public void testTheCheckFindsANewerMavenRelease() throws Exception {
+        server.answer(MAVEN_PATH + "maven-metadata.xml", Response.ok(metadata("1.37.0")),
+                Response.ok(metadata("1.38.0")));
+        server.answer(MAVEN_PATH + "1.37.0/server-1.37.0.jar", Response.ok("server 1.37.0"));
+        server.answer(MAVEN_PATH + "1.38.0/server-1.38.0.jar", Response.ok("server 1.38.0"));
+        var fetcher = new MavenArtifactFetcher("org.example", "server", server.url() + "/maven2/");
+        var installer = createInstaller(createTask(fetcher, doc -> true, doc -> true, null, "server.jar"));
+
+        assertTrue(install(installer));
+        check(installer);
+
+        assertEquals(new Update(MAVEN, "1.37.0", "1.38.0"), InstalledReleases.getInstance().getUpdate(serverKey));
+        assertTrue(install(installer));
+        assertEquals("server 1.38.0", Files.readString(outputDir.resolve("server.jar")));
+        assertNull(InstalledReleases.getInstance().getUpdate(serverKey));
+    }
+
+    @Test
+    public void testARunWhichDownloadsNoKnownReleaseForgetsTheOneBeforeAndARunWithoutDownloadsKeepsIt() {
+        var releases = InstalledReleases.getInstance();
+        long now = System.currentTimeMillis();
+        releases.installed(serverKey, List.of(new DownloadedRelease(GITHUB, "v1.0")), now - DAY);
+        assertEquals(List.of(GITHUB), releases.claimCheck(serverKey, now));
+        releases.checked(serverKey, now, Map.of(GITHUB, "v2.0"), Set.of(GITHUB));
+        assertEquals(new Update(GITHUB, "v1.0", "v2.0"), releases.getUpdate(serverKey));
+
+        // As a run which only runs a command
+        releases.installed(serverKey, List.of(), now);
+        assertEquals(new Update(GITHUB, "v1.0", "v2.0"), releases.getUpdate(serverKey));
+
+        // As a download which fell back to its 'url'
+        releases.installed(serverKey, List.of(new DownloadedRelease(GITHUB, null)), now);
+        assertNull(releases.getUpdate(serverKey));
+        assertEquals(List.of(), releases.claimCheck(serverKey, now + DAY));
+    }
+
+    @Test
+    public void testTheReleasesAreSavedAndLoaded() {
+        var state = new InstalledReleases.ReleasesState();
+        var saved = new InstalledReleases();
+        saved.loadState(state);
+        saved.installed(serverKey, List.of(new DownloadedRelease(GITHUB, "v1.0")), 1000L);
+        assertEquals(List.of(GITHUB), saved.claimCheck(serverKey, 1000L + DAY));
+        saved.checked(serverKey, 1000L + DAY, Map.of(GITHUB, "v2.0"), Set.of(GITHUB));
+
+        var loaded = new InstalledReleases();
+        loaded.loadState(XmlSerializer.deserialize(XmlSerializer.serialize(saved.getState()),
+                InstalledReleases.ReleasesState.class));
+
+        assertEquals(new Update(GITHUB, "v1.0", "v2.0"), loaded.getUpdate(serverKey));
+        assertEquals(List.of(), loaded.claimCheck(serverKey, 1000L + DAY + DAY / 2), "checked a day after");
+        assertEquals(List.of(GITHUB), loaded.claimCheck(serverKey, 1000L + 2 * DAY));
+    }
+
+    @Test
+    public void testADownloadOfItsUrlOnlyRecordsNoLookup() {
+        server.answer("/fixed/server.jar", Response.ok("fixed server"));
+
+        var context = new RecordingContext();
+        assertTrue(createUrlTask().run(context), context.output());
+
+        assertEquals(List.of(new DownloadedRelease(null, null)), context.getDownloadedReleases());
+    }
+
+    @Test
+    public void testAReinstallationOfAFixedUrlForgetsTheUpdate() {
+        var releases = InstalledReleases.getInstance();
+        long now = System.currentTimeMillis();
+        releases.installed(serverKey, List.of(new DownloadedRelease(GITHUB, "v1.0")), now - DAY);
+        releases.claimCheck(serverKey, now);
+        releases.checked(serverKey, now, Map.of(GITHUB, "v2.0"), Set.of(GITHUB));
+        server.answer("/fixed/server.jar", Response.ok("fixed server"));
+
+        // As once the installer downloads a fixed version, as after a bad release
+        assertTrue(install(createInstaller(createUrlTask())));
+
+        assertNull(releases.getUpdate(serverKey));
+        assertEquals(List.of(), releases.claimCheck(serverKey, now + 2 * DAY));
+    }
+
+    @Test
+    public void testTheCheckForgetsTheReleaseOfALookupWhichTheInstallerNoLongerHas() {
+        var releases = InstalledReleases.getInstance();
+        long now = System.currentTimeMillis();
+        releases.installed(serverKey, List.of(new DownloadedRelease(GITHUB, "v1.0")), now - 2 * DAY);
+        releases.claimCheck(serverKey, now - DAY);
+        releases.checked(serverKey, now - DAY, Map.of(GITHUB, "v2.0"), Set.of(GITHUB));
+        assertEquals(new Update(GITHUB, "v1.0", "v2.0"), releases.getUpdate(serverKey));
+
+        // The installer downloads a fixed 'url' now, which the server wasn't installed with again
+        List<String> lookups = releases.claimCheck(serverKey, now);
+        ReleaseUpdateChecker.check(serverKey, createInstaller(createUrlTask()), lookups, now);
+
+        assertNull(releases.getUpdate(serverKey));
+        assertTrue(server.requests().isEmpty(), "a download of a fixed 'url' isn't looked up");
+    }
+
+    @Test
+    public void testACheckWhichEndsAfterAnInstallationChangesNothing() {
+        var releases = InstalledReleases.getInstance();
+        long now = System.currentTimeMillis();
+        releases.installed(serverKey, List.of(new DownloadedRelease(GITHUB, "v1.0")), now - DAY);
+        assertEquals(List.of(GITHUB), releases.claimCheck(serverKey, now));
+        // Installed again while the check runs, with the latest release
+        releases.installed(serverKey, List.of(new DownloadedRelease(GITHUB, "v2.0")), now + 1);
+
+        // Which found the release before
+        releases.checked(serverKey, now, Map.of(GITHUB, "v1.5"), Set.of(GITHUB));
+
+        assertNull(releases.getUpdate(serverKey), "the installation installed a newer release than the check found");
+    }
+
+    @Test
+    public void testACheckWhoseLatestReleaseHasNoAssetYetKeepsTheReleasesOfTheInstallation() throws Exception {
+        server.answer(RELEASES_PATH, Response.ok(releases("v1.0", V1_PATH)), Response.ok("""
+                [{"tag_name": "v2.0", "prerelease": false, "assets": []}]"""));
+        server.answer(V1_PATH, Response.ok("server 1"));
+        var installer = createInstaller(createGitHubTask(null));
+
+        assertTrue(install(installer));
+        check(installer);
+
+        assertNull(InstalledReleases.getInstance().getUpdate(serverKey));
+        // As its assets are still being uploaded: a reinstallation installs from the releases loaded before
+        assertTrue(install(installer));
+        assertEquals("server 1", Files.readString(outputDir.resolve("server.jar")));
+        assertEquals(List.of(RELEASES_PATH, V1_PATH, RELEASES_PATH, V1_PATH),
+                server.requests().stream().map(Request::path).toList());
+    }
+
+    /**
+     * Checks the given installer of the server of the test, a day after its installation, as the start of the server
+     * does then.
+     */
+    private void check(@NotNull ServerInstallerDescriptor installer) {
+        long claimedAt = System.currentTimeMillis() + DAY;
+        List<String> lookups = InstalledReleases.getInstance().claimCheck(serverKey, claimedAt);
+        assertFalse(lookups.isEmpty(), "the installation must have kept a release to check");
+        ReleaseUpdateChecker.check(serverKey, installer, lookups, claimedAt);
+    }
+
+    private boolean install(@NotNull ServerInstallerDescriptor installer) {
+        var context = new RecordingContext();
+        context.setShowNotification(false);
+        context.setInstalledServerKey(serverKey);
+        return ServerInstallerManager.getInstance().install(installer, context);
+    }
+
+    private @NotNull DownloadTask createUrlTask() {
+        var outputInfo = new DownloadTask.OutputInfo(outputDir.toString(), null, false, false);
+        var descriptor = new ServerInstallerDescriptor("test", false, new InstallerTaskRegistry());
+        return new DownloadTask(null, "download", null, null, server.url() + "/fixed/server.jar", null, outputInfo,
+                descriptor);
+    }
+
+    private @NotNull DownloadTask createGitHubTask(@Nullable String url) {
+        var fetcher = new GitHubAssetFetcher("owner", "repo", server.url(), name -> null, () -> null);
+        return createTask(fetcher, GitHubAssetFetcher.RELEASE_MATCHER,
+                new GitHubAssetFetcher.AssetMatcher("server.jar"), url, null);
+    }
+
+    private @NotNull DownloadTask createTask(@NotNull AssetFetcher fetcher,
+                                             @NotNull Function<JsonObject, Boolean> releaseMatcher,
+                                             @NotNull Function<JsonObject, Boolean> assetMatcher,
+                                             @Nullable String url,
+                                             @Nullable String fileName) {
+        var assetFetcherInfo = new DownloadTask.AssetFetcherInfo(fetcher, releaseMatcher, assetMatcher);
+        var outputInfo = new DownloadTask.OutputInfo(outputDir.toString(), fileName, false, false);
+        var descriptor = new ServerInstallerDescriptor("test", false, new InstallerTaskRegistry());
+        return new DownloadTask(null, "download", null, null, url, assetFetcherInfo, outputInfo, descriptor);
+    }
+
+    private static @NotNull ServerInstallerDescriptor createInstaller(@NotNull DownloadTask task) {
+        var installer = task.getServerInstallerDeclaration();
+        installer.setRun(task);
+        return installer;
+    }
+
+    private @NotNull String releases(@NotNull String tag, @NotNull String assetPath) {
+        return """
+                [{"tag_name": "%s", "prerelease": false,
+                  "assets": [{"name": "server.jar", "browser_download_url": "%s"}]}]"""
+                .formatted(tag, server.url() + assetPath);
+    }
+
+    private static @NotNull String metadata(@NotNull String release) {
+        return """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <metadata>
+                  <groupId>org.example</groupId>
+                  <artifactId>server</artifactId>
+                  <versioning>
+                    <latest>%1$s</latest>
+                    <release>%1$s</release>
+                  </versioning>
+                </metadata>
+                """.formatted(release);
+    }
+}

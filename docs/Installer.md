@@ -193,6 +193,19 @@ so only `Reinstall`, `Run Installation` and `Check / Run Installation` run its `
 language server with [several instances](./UserDefinedLanguageServer.md#several-language-server-instances) has one
 installer for all of them.
 
+Since LSP4IJ 0.31.2, LSP4IJ keeps the release that a [GitHub](#github-asset-download) or
+[Maven](#maven-artifact-download) download installed, the tag of the GitHub release or the Maven version, and says when
+a newer one is available: at most once a day, when the language server or a debug session starts, it looks up the latest
+release again in the background, without downloading it. A newer release shows as `Update available: 0.17.1` on the
+language server in the Language Servers view of the LSP console, with the installed release in its tooltip, and as
+`Update available: 0.17.1 (installed: 0.17.0)` in the `Installer` tab of the LSP console and of a debug session, with a
+`Reinstall` link, which runs the `run` of the tab, as `Run Installation` does; `Reinstall` in the menus installs it too.
+A download of a fixed `url`, as a version or a snapshot, and one which fell back to its `url` keep no release, and show
+no update. The check uses the GitHub API as the installation does, with the [token](#github-token) when one is set, one
+request a day for each download, and says nothing when the API gives no release, as when its [rate
+limit](#github-api-rate-limit) is reached. The releases are kept for the IDE, in `lsp4ij-installed-releases.xml` of its
+options, and don't roam to another computer.
+
 A debug adapter checks its installation before its first debug session in each IDE session, whatever
 `executeOnStartServer` says: a console, `DAP Debugger (initializing)`, shows the `check`, and the `run` if the check
 fails, and the debug session then starts. When the `run` fails, as when a download fails, the debug session still

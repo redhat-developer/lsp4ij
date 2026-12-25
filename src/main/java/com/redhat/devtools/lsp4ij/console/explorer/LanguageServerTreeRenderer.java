@@ -88,6 +88,10 @@ public class LanguageServerTreeRenderer extends ColoredTreeCellRenderer {
             if (pendingStopText != null) {
                 append(" " + pendingStopText, SimpleTextAttributes.GRAYED_ATTRIBUTES);
             }
+            String updateText = languageServerTreeNode.getUpdateText();
+            if (updateText != null) {
+                append(" " + updateText, SimpleTextAttributes.GRAYED_ATTRIBUTES);
+            }
             setToolTipText(languageServerTreeNode.getToolTipText(p));
             return;
         }
