@@ -168,6 +168,11 @@ public class InstallerContext implements Reporter {
     private @Nullable String installerName;
     // The actions of the notification which says that the installation failed, before the one which shows the log
     private final @NotNull List<AnAction> failureNotificationActions = new ArrayList<>();
+    private final @NotNull List<AnAction> notificationActions = new ArrayList<>();
+    // What the installation printed, for the notification which says how it ended to show it (#2772). Guarded by
+    // itself: the tasks print from the thread of the installation
+    private final @NotNull List<PrintedText> printed = new ArrayList<>();
+    private int printedLength;
     // Why a task of the start of the server failed, for the start to report it
     private volatile @Nullable StartFailure startFailure;
     // Starts the server again, as once an action of the message of a failed start fixed what made it fail
@@ -294,9 +299,13 @@ public class InstallerContext implements Reporter {
     }
 
     /**
-     * Clears the console output if available.
+     * Clears the console output if available, and what {@link #getPrinted()} kept.
      */
     public void clear() {
+        synchronized (printed) {
+            printed.clear();
+            printedLength = 0;
+        }
         if (consoleProviders != null) {
             consoleProviders
                     .get()
@@ -374,6 +383,8 @@ public class InstallerContext implements Reporter {
         if (message == null) {
             return;
         }
+        // As a console shows it, which a ConsoleProvider prints on its own line
+        keepPrinted(message + "\n", contentType);
         if (consoleProviders != null) {
             consoleProviders
                     .get()
@@ -583,6 +594,65 @@ public class InstallerContext implements Reporter {
      */
     public void setCheckAgainAfterWaiting(boolean checkAgainAfterWaiting) {
         this.checkAgainAfterWaiting = checkAgainAfterWaiting;
+    }
+
+    /**
+     * The most that {@link #getPrinted()} keeps of what an installation printed, in characters, as a console keeps a
+     * megabyte: the oldest texts go first.
+     */
+    static final int MAX_PRINTED_LENGTH = 1024 * 1024;
+
+    /**
+     * A text which the installation printed, with its line separator, and its content type.
+     *
+     * @param text        the text.
+     * @param contentType its content type, as {@link ConsoleViewContentType#ERROR_OUTPUT} for an error.
+     */
+    public record PrintedText(@NotNull String text, @NotNull ConsoleViewContentType contentType) {
+    }
+
+    /**
+     * Returns what the installation printed, as its consoles show it, whatever consoles are registered, as when none
+     * is: the LSP Consoles get the output of an installation only once they show its language server (#2772). The
+     * progress of a task, which a console shows in its last line, isn't kept, and {@link #clear()} clears it, as it
+     * clears the consoles.
+     *
+     * @return the texts, in the order the installation printed them.
+     */
+    public @NotNull List<PrintedText> getPrinted() {
+        synchronized (printed) {
+            return List.copyOf(printed);
+        }
+    }
+
+    private void keepPrinted(@NotNull String text, @NotNull ConsoleViewContentType contentType) {
+        synchronized (printed) {
+            printed.add(new PrintedText(text, contentType));
+            printedLength += text.length();
+            while (printedLength > MAX_PRINTED_LENGTH && printed.size() > 1) {
+                printedLength -= printed.remove(0).text().length();
+            }
+        }
+    }
+
+    /**
+     * Adds an action to the notification which says how the installation ended, whether it failed or not, as one which
+     * shows what it printed. The notification has it before the actions of a failure
+     * ({@link #addFailureNotificationAction(AnAction)}).
+     *
+     * @param action the action of the notification.
+     */
+    public void addNotificationAction(@NotNull AnAction action) {
+        notificationActions.add(action);
+    }
+
+    /**
+     * Returns the actions which {@link #addNotificationAction(AnAction)} added, in that order.
+     *
+     * @return the actions of the notification which says how the installation ended.
+     */
+    public @NotNull List<AnAction> getNotificationActions() {
+        return Collections.unmodifiableList(notificationActions);
     }
 
     /**

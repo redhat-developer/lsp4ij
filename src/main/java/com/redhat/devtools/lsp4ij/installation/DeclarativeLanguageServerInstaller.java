@@ -205,6 +205,9 @@ public abstract class DeclarativeLanguageServerInstaller extends LanguageServerI
         var context = new InstallerContext(getProject(), action);
         context.setProgressIndicator(indicator);
         context.setConsoleProviders(this::getConsoleProviders);
+        // What the installation printed, from the notification which says how it ended, failed or not, as the Settings
+        // dialog has it in its balloon, over which the LSP Consoles can't be seen (#2772)
+        context.addNotificationAction(new ShowInstallerOutputAction(context, getServerName()));
         var installationContext = getActiveInstallationContext();
         if (installationContext != null) {
             context.setNotificationListener(installationContext.getNotificationListener());

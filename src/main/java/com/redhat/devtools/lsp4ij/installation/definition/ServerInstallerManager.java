@@ -129,6 +129,9 @@ public class ServerInstallerManager extends InstallerTaskRegistry implements Dis
         // The links of the messages of the tasks, as the documentation of a key of the installer, are actions, before
         // those which show what the installation printed (#2655)
         notification.addActions(message.actions());
+        // Those of an installation however it ended, as Show Installer Output of a language server, which shows the
+        // steps of a success too (#2772)
+        context.getNotificationActions().forEach(notification::addAction);
         if (hasError) {
             // What the installation printed, and the IDE's log, which has each step, as its command, its exit code and
             // the output of a step which failed (#2296)

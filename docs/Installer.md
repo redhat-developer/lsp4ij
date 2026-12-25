@@ -213,6 +213,13 @@ the Dock.
 Since LSP4IJ 0.30.2, the notification which says that an installation failed has *View logs*, which shows the IDE's
 log, with each step of the installation (see below), in the file manager of the system, when it has one. For a debug
 adapter which a debug session installs, it also has `Show Installer Tab`, which shows the `Installer` tab of the session.
+Since LSP4IJ 0.31.2, the notification which says how the installation of a language server ended, whether it failed or
+not, has `Show Installer Output`, first. It shows what the installation printed, as each step and the output of its
+commands, as which version `npm install` installed, in a window over the one it was started from, which stays usable.
+After `Install if Needed` or `Reinstall` in `Settings | Languages & Frameworks | Language Servers (LSP4IJ)`, it is a
+link of the balloon of the page, which still fades after a success, and the window opens over the Settings dialog,
+which hides the LSP console. The LSP
+console has the output of an installation only once it shows the language server, while the window has it in any case.
 
 The IDE's log, `idea.log` (*Help | Show Log in Finder*, *Explorer* or *Files*), has what an installer does, also when no
 console shows it, as when the installer runs at the start of a language server whose console was never opened: the
