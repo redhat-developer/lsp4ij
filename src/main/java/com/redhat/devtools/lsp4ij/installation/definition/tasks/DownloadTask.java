@@ -24,6 +24,7 @@ import com.redhat.devtools.lsp4ij.installation.definition.SecretRedactor;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
 import com.redhat.devtools.lsp4ij.installation.download.AssetFetcher;
 import com.redhat.devtools.lsp4ij.installation.download.DownloadUtils;
+import com.redhat.devtools.lsp4ij.installation.download.GitHubAssetFetcher;
 import com.redhat.devtools.lsp4ij.installation.download.Reporter;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate;
 import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
@@ -253,6 +254,10 @@ public class DownloadTask extends InstallerTask {
                 // Not only a line of the output: the fixed version of the 'url' may be much older than the latest
                 // release, and nothing else would say that it was installed instead (#1961)
                 context.addWarningMessage(getFallbackWarning(found));
+            } else if (found.withoutApi()) {
+                // The latest release, as without the failure: what the GitHub API said, as its rate limit and where a
+                // token raises it, is told all the same (#2834)
+                context.addInfoMessage(getWithoutApiMessage(found));
             }
             return true;
         } catch (ProcessCanceledException e) {
@@ -320,9 +325,24 @@ public class DownloadTask extends InstallerTask {
         return warning.toString();
     }
 
+    /**
+     * Returns the message which says that the asset of the latest release was downloaded from GitHub without the GitHub
+     * API, which gave no releases, with the reasons which the GitHub API gave, as its rate limit.
+     */
+    private static @NotNull String getWithoutApiMessage(@NotNull DownloadUrl found) {
+        // language=html
+        var message = new StringBuilder("<p>The GitHub API gave no releases, so the asset of the latest release was ")
+                .append("downloaded from GitHub without it: <code>")
+                .append(StringUtil.escapeXmlEntities(SecretRedactor.redact(Objects.requireNonNull(found.url()))))
+                .append("</code>.</p>");
+        found.failureReasons().forEach(reason -> message.append("<p>")
+                .append(StringUtil.escapeXmlEntities(reason)).append("</p>"));
+        return message.toString();
+    }
+
     private @NotNull DownloadUrl getDownloadUrl(@NotNull InstallerContext context) {
         if (assetFetcherInfo == null) {
-            return new DownloadUrl(downloadUrl, "its 'url'", List.of(), false, "");
+            return new DownloadUrl(downloadUrl, "its 'url'", List.of(), false, "", false);
         }
         AssetFetcher assetFetcher = assetFetcherInfo.assetFetcher();
         var reporter = new FailureReasonsReporter(context, new ArrayList<>());
@@ -330,7 +350,18 @@ public class DownloadTask extends InstallerTask {
                 assetFetcherInfo.assetMatcher(),
                 reporter);
         if (url != null) {
-            return new DownloadUrl(url, assetFetcher.getSource(), List.of(), false, "");
+            return new DownloadUrl(url, assetFetcher.getSource(), List.of(), false, "", false);
+        }
+        if (assetFetcher instanceof GitHubAssetFetcher github) {
+            // The latest release, which GitHub serves without its API, rather than the fixed 'url', which may be much
+            // older, or nothing, when there's no 'url' (#2834)
+            url = github.getLatestReleaseDownloadUrl(assetFetcherInfo.releaseMatcher(),
+                    assetFetcherInfo.assetMatcher(),
+                    reporter);
+            if (url != null) {
+                return new DownloadUrl(url, github.getSource(), List.copyOf(reporter.failureReasons()), false, "",
+                        true);
+            }
         }
         context.print("Cannot retrieve url from 'github/asset', 'maven', fallback to the 'url' JSON property");
         LOGGER.info("Installer '{}': no download URL from {}; falling back to the 'url' of the download: {}",
@@ -338,7 +369,7 @@ public class DownloadTask extends InstallerTask {
                 assetFetcher.getSource(),
                 downloadUrl != null ? SecretRedactor.redact(downloadUrl) : "none");
         return new DownloadUrl(downloadUrl, "its 'url', since its 'github' or 'maven' gave none",
-                List.copyOf(reporter.failureReasons()), true, assetFetcher.getSource());
+                List.copyOf(reporter.failureReasons()), true, assetFetcher.getSource(), false);
     }
 
     /**
@@ -350,12 +381,15 @@ public class DownloadTask extends InstallerTask {
      *                       GitHub API, for the notification, or an empty list if it gave one or didn't explain.
      * @param fallback       true if the URL is the 'url' of the download, as the asset fetcher gave none.
      * @param lookup         where the asset fetcher which gave no URL looked, for the warning of a fallback.
+     * @param withoutApi     true if the URL is that of the asset of the latest release on GitHub, as the GitHub API
+     *                       gave no releases.
      */
     private record DownloadUrl(@Nullable String url,
                                @NotNull String source,
                                @NotNull List<String> failureReasons,
                                boolean fallback,
-                               @NotNull String lookup) {
+                               @NotNull String lookup,
+                               boolean withoutApi) {
     }
 
     /**

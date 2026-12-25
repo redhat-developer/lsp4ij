@@ -93,7 +93,9 @@ final class LocalHttpServer implements AutoCloseable {
             List<Response> answers = responses.getOrDefault(path, List.of(new Response(404, Map.of(), "")));
             Response response = answers.size() > 1 ? answers.remove(0) : answers.get(0);
             response.headers().forEach((name, value) -> exchange.getResponseHeaders().add(name, value));
-            byte[] body = response.body().getBytes(StandardCharsets.UTF_8);
+            // A HEAD request, as for the asset of the latest release (#2834), gets the headers only
+            byte[] body = "HEAD".equals(exchange.getRequestMethod()) ? new byte[0]
+                    : response.body().getBytes(StandardCharsets.UTF_8);
             exchange.sendResponseHeaders(response.code(), body.length > 0 ? body.length : -1);
             if (body.length > 0) {
                 try (OutputStream out = exchange.getResponseBody()) {

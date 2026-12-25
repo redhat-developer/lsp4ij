@@ -7,6 +7,7 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.installation.download;
 
+import com.google.gson.JsonObject;
 import com.intellij.execution.ui.ConsoleViewContentType;
 import com.intellij.notification.Notification;
 import com.intellij.notification.NotificationType;
@@ -40,6 +41,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.logging.Level;
 import java.util.regex.Pattern;
@@ -65,6 +67,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 public class GitHubDownloadTaskTest {
 
     private static final String ASSET_PATH = "/download/v1.0/server.jar";
+
+    // Where GitHub serves the asset server.jar of the latest release, without the GitHub API (#2834)
+    private static final String LATEST_PATH = "/owner/repo/releases/latest/download/server.jar";
+
+    private static final String FIXED_PATH = "/fixed/server.jar";
 
     private static final int TIMEOUT = 30;
 
@@ -231,6 +238,156 @@ public class GitHubDownloadTaskTest {
 
         assertEquals(NotificationType.INFORMATION, notification.getType());
         assertFalse(notification.getContent().contains("The latest release could not be found"), notification.getContent());
+    }
+
+    @Test
+    public void testADownloadWhoseReleasesTheGitHubApiDoesNotGiveInstallsTheLatestReleaseWithoutTheApi() throws Exception {
+        // At the rate limit, rather than the fixed 'url', an older version (#2834)
+        server.answer(RELEASES_PATH, GitHubAssetFetcherTest.rateLimit(403, 60, RESET));
+        server.answer(LATEST_PATH, Response.ok("latest server"));
+        server.answer(FIXED_PATH, Response.ok("older server"));
+
+        var context = new RecordingContext();
+        boolean installed = createTask(Map.of(), server.url() + FIXED_PATH).run(context);
+
+        assertTrue(installed, context.output());
+        assertEquals("latest server", Files.readString(outputDir.resolve("server.jar")));
+        // The headers first, then the download
+        assertEquals(List.of(new Request(RELEASES_PATH, null), new Request(LATEST_PATH, null),
+                new Request(LATEST_PATH, null)), server.requests());
+        assertTrue(context.output().contains("> Looking for server.jar in the latest release, without the GitHub API: "
+                + server.url() + LATEST_PATH), context.output());
+        assertFalse(context.output().contains("fallback to the 'url' JSON property"), context.output());
+    }
+
+    @Test
+    public void testTheLatestReleaseWithoutTheGitHubApiDoesNotGetTheToken() throws Exception {
+        server.answer(RELEASES_PATH, GitHubAssetFetcherTest.rateLimit(403, 60, RESET));
+        server.answer(LATEST_PATH, Response.ok("latest server"));
+
+        var context = new RecordingContext();
+        boolean installed = createTask(Map.of("GITHUB_TOKEN", TOKEN), null).run(context);
+
+        assertTrue(installed, context.output());
+        // The GitHub API alone gets the token, which its rate limit refuses, and then none
+        assertEquals(List.of(new Request(RELEASES_PATH, "Bearer " + TOKEN), new Request(RELEASES_PATH, null),
+                new Request(LATEST_PATH, null), new Request(LATEST_PATH, null)), server.requests());
+        assertNoToken(context);
+    }
+
+    @Test
+    public void testTheLatestReleaseWithoutTheGitHubApiFollowsTheRedirectToItsAsset() throws Exception {
+        // As GitHub redirects to the host of its release assets
+        server.answer(RELEASES_PATH, GitHubAssetFetcherTest.rateLimit(403, 60, RESET));
+        server.answer(LATEST_PATH, Response.redirect(302, server.url() + "/assets/server.jar"));
+        server.answer("/assets/server.jar", Response.ok("latest server"));
+
+        var context = new RecordingContext();
+        boolean installed = createTask(Map.of(), null).run(context);
+
+        assertTrue(installed, context.output());
+        assertEquals("latest server", Files.readString(outputDir.resolve("server.jar")));
+    }
+
+    @Test
+    public void testTheNotificationOfADownloadOfTheLatestReleaseWithoutTheGitHubApiSaysWhy() throws Exception {
+        server.answer(RELEASES_PATH, GitHubAssetFetcherTest.rateLimit(403, 60, RESET));
+        server.answer(LATEST_PATH, Response.ok("latest server"));
+
+        var notification = install(createTask(Map.of(), server.url() + FIXED_PATH), new RecordingContext());
+
+        // Not a warning: it is the latest release. But what the GitHub API said, as its rate limit and where a token
+        // raises it, is told
+        assertEquals(NotificationType.INFORMATION, notification.getType());
+        String content = notification.getContent();
+        assertTrue(content.contains("The GitHub API gave no releases, so the asset of the latest release was "
+                + "downloaded from GitHub without it: <code>" + server.url() + LATEST_PATH + "</code>."), content);
+        assertTrue(content.contains(HTML_RATE_LIMIT), content);
+        assertFalse(content.contains("The latest release could not be found"), content);
+    }
+
+    @Test
+    public void testADownloadWhoseLatestReleaseHasNoSuchAssetFallsBackToItsUrl() throws Exception {
+        // As the latest release of netcoredbg, which has no asset for macOS on x86_64
+        server.answer(RELEASES_PATH, GitHubAssetFetcherTest.rateLimit(403, 60, RESET));
+        server.answer(FIXED_PATH, Response.ok("older server"));
+
+        var context = new RecordingContext();
+        var notification = install(createTask(Map.of(), server.url() + FIXED_PATH), context);
+
+        assertEquals(NotificationType.WARNING, notification.getType());
+        assertEquals("older server", Files.readString(outputDir.resolve("server.jar")));
+        assertEquals(List.of(new Request(RELEASES_PATH, null), new Request(LATEST_PATH, null),
+                new Request(FIXED_PATH, null)), server.requests());
+        assertTrue(context.output().contains("No asset server.jar in the latest release (HTTP 404)"), context.output());
+        assertTrue(notification.getContent().contains("The latest release could not be found"),
+                notification.getContent());
+    }
+
+    @Test
+    public void testADownloadOfAPrereleaseDoesNotTakeTheLatestRelease() throws Exception {
+        // GitHub's latest release is never a prerelease
+        server.answer(RELEASES_PATH, GitHubAssetFetcherTest.rateLimit(403, 60, RESET));
+        server.answer(LATEST_PATH, Response.ok("latest server"));
+        server.answer(FIXED_PATH, Response.ok("older server"));
+
+        var context = new RecordingContext();
+        boolean installed = createTask(GitHubAssetFetcher.PRERELEASE_MATCHER, "server.jar", server.url() + FIXED_PATH)
+                .run(context);
+
+        assertTrue(installed, context.output());
+        assertEquals("older server", Files.readString(outputDir.resolve("server.jar")));
+        assertEquals(List.of(RELEASES_PATH, FIXED_PATH), server.requests().stream().map(Request::path).toList());
+    }
+
+    @Test
+    public void testADownloadWhoseAssetPatternHasAWildcardDoesNotTakeTheLatestRelease() throws Exception {
+        // The pattern isn't the name of the asset, as for an asset whose name has a version
+        server.answer(RELEASES_PATH, GitHubAssetFetcherTest.rateLimit(403, 60, RESET));
+        server.answer(FIXED_PATH, Response.ok("older server"));
+
+        var context = new RecordingContext();
+        boolean installed = createTask(GitHubAssetFetcher.RELEASE_MATCHER, "server*.jar", server.url() + FIXED_PATH)
+                .run(context);
+
+        assertTrue(installed, context.output());
+        assertEquals(List.of(RELEASES_PATH, FIXED_PATH), server.requests().stream().map(Request::path).toList());
+    }
+
+    @Test
+    public void testADownloadWhoseReleasesHaveNoSuchAssetDoesNotTakeTheLatestRelease() throws Exception {
+        // The GitHub API gave the releases, and the latest has no such asset either
+        server.answer(RELEASES_PATH, Response.ok("""
+                [{"tag_name": "v1.0", "prerelease": false,
+                  "assets": [{"name": "other.jar", "browser_download_url": "%s/download/v1.0/other.jar"}]}]"""
+                .formatted(server.url())));
+        server.answer(LATEST_PATH, Response.ok("latest server"));
+        server.answer(FIXED_PATH, Response.ok("older server"));
+
+        var context = new RecordingContext();
+        boolean installed = createTask(Map.of(), server.url() + FIXED_PATH).run(context);
+
+        assertTrue(installed, context.output());
+        assertEquals(List.of(RELEASES_PATH, FIXED_PATH), server.requests().stream().map(Request::path).toList());
+    }
+
+    @Test
+    public void testTheLogSaysThatTheUrlOfADownloadIsTheLatestReleaseWithoutTheGitHubApi() throws Exception {
+        server.answer(RELEASES_PATH, GitHubAssetFetcherTest.rateLimit(403, 60, RESET));
+        server.answer(LATEST_PATH, Response.ok("server"));
+
+        try (var log = new LogRecorder()) {
+            assertTrue(createTask(Map.of(), null).run(new RecordingContext()));
+
+            var lines = infoAndWarnings(log);
+            assertEquals(2, lines.size(), log.output());
+            assertTrue(lines.get(0).startsWith("WARNING Cannot load the GitHub releases of owner/repo: GitHub API "
+                    + "rate limit reached: 60 requests an hour (HTTP 403)."), lines.get(0));
+            assertTrue(lines.get(1).startsWith("INFO Installer 'test' downloaded " + server.url() + LATEST_PATH
+                    + " (6 bytes) in "), lines.get(1));
+            assertTrue(lines.get(1).contains("; its URL comes from the latest release on GitHub, without the GitHub "
+                    + "API, which gave no releases ("), lines.get(1));
+        }
     }
 
     @Test
@@ -477,10 +634,29 @@ public class GitHubDownloadTaskTest {
     private @NotNull DownloadTask createTask(@NotNull Map<String, String> environment,
                                              @NotNull Supplier<String> settingsToken,
                                              @Nullable String url) {
+        return createTask(environment, settingsToken, GitHubAssetFetcher.RELEASE_MATCHER, "server.jar", url);
+    }
+
+    /**
+     * Returns a download task which downloads the asset of the given pattern of the newest release of
+     * {@code owner/repo} which the given filter accepts, which it finds through the local GitHub API without a token,
+     * or else the given URL, into the output directory.
+     */
+    private @NotNull DownloadTask createTask(@NotNull Function<JsonObject, Boolean> releaseMatcher,
+                                             @NotNull String assetPattern,
+                                             @Nullable String url) {
+        return createTask(Map.of(), () -> null, releaseMatcher, assetPattern, url);
+    }
+
+    private @NotNull DownloadTask createTask(@NotNull Map<String, String> environment,
+                                             @NotNull Supplier<String> settingsToken,
+                                             @NotNull Function<JsonObject, Boolean> releaseMatcher,
+                                             @NotNull String assetPattern,
+                                             @Nullable String url) {
         var fetcher = new GitHubAssetFetcher("owner", "repo", server.url(), environment::get, settingsToken);
         var assetFetcherInfo = new DownloadTask.AssetFetcherInfo(fetcher,
-                GitHubAssetFetcher.RELEASE_MATCHER,
-                new GitHubAssetFetcher.AssetMatcher("server.jar"));
+                releaseMatcher,
+                new GitHubAssetFetcher.AssetMatcher(assetPattern));
         var outputInfo = new DownloadTask.OutputInfo(outputDir.toString(), null, false, false);
         var descriptor = new ServerInstallerDescriptor("test", false, new InstallerTaskRegistry());
         return new DownloadTask(null, "download", null, null, url, assetFetcherInfo, outputInfo, descriptor);
