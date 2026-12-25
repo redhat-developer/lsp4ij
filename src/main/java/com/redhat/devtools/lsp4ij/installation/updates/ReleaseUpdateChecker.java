@@ -112,7 +112,7 @@ public final class ReleaseUpdateChecker {
         Set<String> lookupsOfTheInstaller = new HashSet<>();
         for (DownloadTask download : getDownloads(descriptor.getRun())) {
             var info = download.getAssetFetcherInfo();
-            String lookup = info != null ? info.assetFetcher().getLookup() : null;
+            String lookup = info != null ? info.assetFetcher().getLookup(info.releaseMatcher()) : null;
             if (lookup != null) {
                 lookupsOfTheInstaller.add(lookup);
             }

@@ -95,13 +95,16 @@ public interface AssetFetcher {
     }
 
     /**
-     * Returns what this fetcher looks up, as {@code github:owner/repo} or {@code maven:groupId:artifactId}, which an
-     * installation keeps with the release that it downloaded, or null if the fetcher doesn't say (#2835).
+     * Returns what this fetcher looks up with the given filter of the releases, as {@code github:owner/repo} or
+     * {@code maven:groupId:artifactId}, which an installation keeps with the release that it downloaded, or null if
+     * the fetcher doesn't say (#2835). Two lookups whose latest release can differ, as the prereleases of a
+     * repository and its other releases, differ.
      *
+     * @param releaseMatcher the filter of the releases of the download.
      * @return what this fetcher looks up, or null.
      */
     @ApiStatus.Internal
-    default @Nullable String getLookup() {
+    default @Nullable String getLookup(@NotNull Function<JsonObject, Boolean> releaseMatcher) {
         return null;
     }
 }

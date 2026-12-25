@@ -23,6 +23,7 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
 
 /**
@@ -39,6 +40,13 @@ public class MavenArtifactFetcher implements AssetFetcher {
     private final @NotNull String repositoryUrl;
     // Volatile: the check for a newer release replaces it, for the next download, as a reinstallation (#2835)
     private volatile @Nullable String release;
+    // The reads of the release, numbered as they start: the servers of an artifact share its fetcher, and the release
+    // of a read replaces the one of the fetcher only if no read which started later kept its own, so that a check
+    // which ends late doesn't put back an older release than another check found, which a reinstallation would then
+    // install (#2835)
+    private final AtomicLong reads = new AtomicLong();
+    // Guarded by this
+    private long keptRead;
 
     public MavenArtifactFetcher(@NotNull String groupId, @NotNull String artifactId) {
         this(groupId, artifactId, REPOSITORY_URL);
@@ -116,12 +124,13 @@ public class MavenArtifactFetcher implements AssetFetcher {
                                                 @NotNull Function<JsonObject, Boolean> docMatcher,
                                                 @NotNull Reporter reporter) {
         try {
+            long read = reads.incrementAndGet();
             String version = readRelease(0);
             if (version == null) {
                 return null;
             }
-            release = version;
-            return find(version, docMatcher);
+            // Or the release of a read which started later, which the next download installs
+            return find(keep(read, version), docMatcher);
         } catch (IOException | JDOMException e) {
             LOGGER.debug("Cannot read the Maven metadata of the artifact {}:{}", groupId, artifactId, e);
             return null;
@@ -138,8 +147,26 @@ public class MavenArtifactFetcher implements AssetFetcher {
 
     @Override
     @ApiStatus.Internal
-    public @NotNull String getLookup() {
+    public @NotNull String getLookup(@NotNull Function<JsonObject, Boolean> releaseMatcher) {
         return "maven:" + groupId + ":" + artifactId;
+    }
+
+    /**
+     * Keeps the release of the given read, unless a read which started later kept its own, and returns the release
+     * which this fetcher has then.
+     *
+     * @param read   the number of the read, as {@link #reads} gave it when the read started.
+     * @param loaded the release which the read found.
+     * @return the release of this fetcher: the one of the read, or the one of a read which started later.
+     */
+    private synchronized @NotNull String keep(long read, @NotNull String loaded) {
+        String kept = release;
+        if (kept == null || read > keptRead) {
+            keptRead = read;
+            release = loaded;
+            return loaded;
+        }
+        return kept;
     }
 
     @Override
@@ -160,17 +187,20 @@ public class MavenArtifactFetcher implements AssetFetcher {
     }
 
     private @Nullable String getOrLoadRelease(@NotNull Reporter reporter) {
-        if (release != null) {
-            return release;
+        String kept = release;
+        if (kept != null) {
+            return kept;
         }
         String url = getMetadataUrl();
         reporter.setText("> Loading Maven metadata: " + url);
         try {
-            release = readRelease(0);
-            if (release == null) {
+            long read = reads.incrementAndGet();
+            String version = readRelease(0);
+            if (version == null) {
                 reporter.setText("No release in " + url);
+                return null;
             }
-            return release;
+            return keep(read, version);
         } catch (IOException | JDOMException e) {
             reporter.setText("Error while loading Maven metadata: ", e);
             LOGGER.warn("Cannot load the Maven metadata of the artifact {}:{}", groupId, artifactId, e);

@@ -20,6 +20,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 /**
  * A local HTTP server, on 127.0.0.1, which stands for the GitHub API and for the downloads of the tests: it answers a
@@ -62,13 +66,42 @@ final class LocalHttpServer implements AutoCloseable {
         }
     }
 
+    /**
+     * A request which the server holds, once it took its answer, until the test lets it go.
+     */
+    static final class Hold {
+
+        private final CountDownLatch arrived = new CountDownLatch(1);
+        private final CountDownLatch released = new CountDownLatch(1);
+
+        /**
+         * Waits until the request came, and the server took its answer.
+         */
+        void awaitArrival() throws InterruptedException {
+            if (!arrived.await(30, TimeUnit.SECONDS)) {
+                throw new AssertionError("the held request must come");
+            }
+        }
+
+        /**
+         * Lets the server answer the request.
+         */
+        void release() {
+            released.countDown();
+        }
+    }
+
     private final @NotNull HttpServer server;
+    // A thread for each request: one which is held doesn't hold those which come after it
+    private final @NotNull ExecutorService executor = Executors.newCachedThreadPool();
     private final @NotNull Map<String, List<Response>> responses = new ConcurrentHashMap<>();
+    private final @NotNull Map<String, Hold> holds = new ConcurrentHashMap<>();
     private final @NotNull List<Request> requests = new CopyOnWriteArrayList<>();
 
     LocalHttpServer() throws IOException {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/", this::handle);
+        server.setExecutor(executor);
         server.start();
     }
 
@@ -88,6 +121,16 @@ final class LocalHttpServer implements AutoCloseable {
     }
 
     /**
+     * Holds the next request to the given path, once the server took its answer, until the test lets it go, so that
+     * a request which comes after it is answered first.
+     */
+    @NotNull Hold hold(@NotNull String path) {
+        var hold = new Hold();
+        holds.put(path, hold);
+        return hold;
+    }
+
+    /**
      * Returns the requests that the server got, in order.
      */
     @NotNull List<Request> requests() {
@@ -100,7 +143,22 @@ final class LocalHttpServer implements AutoCloseable {
             requests.add(new Request(path, exchange.getRequestHeaders().getFirst("Authorization"),
                     exchange.getRequestMethod()));
             List<Response> answers = responses.getOrDefault(path, List.of(new Response(404, Map.of(), "")));
-            Response response = answers.size() > 1 ? answers.remove(0) : answers.get(0);
+            Response response;
+            synchronized (answers) {
+                response = answers.size() > 1 ? answers.remove(0) : answers.get(0);
+            }
+            Hold hold = holds.remove(path);
+            if (hold != null) {
+                hold.arrived.countDown();
+                try {
+                    if (!hold.released.await(30, TimeUnit.SECONDS)) {
+                        throw new IOException("the held request of " + path + " wasn't let go");
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException("closed while the request of " + path + " was held", e);
+                }
+            }
             response.headers().forEach((name, value) -> exchange.getResponseHeaders().add(name, value));
             // A HEAD request, as for the asset of the latest release (#2834), gets the headers only
             byte[] body = "HEAD".equals(exchange.getRequestMethod()) ? new byte[0]
@@ -119,5 +177,6 @@ final class LocalHttpServer implements AutoCloseable {
     @Override
     public void close() {
         server.stop(0);
+        executor.shutdownNow();
     }
 }

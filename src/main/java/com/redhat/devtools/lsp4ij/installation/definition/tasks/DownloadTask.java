@@ -253,7 +253,8 @@ public class DownloadTask extends InstallerTask {
             context.addInfoMessage("Server has been downloaded correctly in '" + outputDir.toString() + "'");
             // What was installed, for the check of a newer release (#2835): a download of its 'url' only, and a release
             // which isn't known, as the 'url' of a fallback, leave nothing to compare, and the server shows no update
-            String lookup = assetFetcherInfo != null ? assetFetcherInfo.assetFetcher().getLookup() : null;
+            String lookup = assetFetcherInfo != null
+                    ? assetFetcherInfo.assetFetcher().getLookup(assetFetcherInfo.releaseMatcher()) : null;
             context.addDownloadedRelease(new InstallerContext.DownloadedRelease(lookup,
                     lookup != null ? found.release() : null));
             if (found.fallback()) {
