@@ -38,6 +38,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
@@ -199,7 +200,7 @@ public final class DebugAdapterFolderReader {
         String url = JSONUtils.getString(json, URL_JSON_PROPERTY);
         return new ProjectDebugAdapterModel(identity.id(), template.getName(), identity.templateId(), url, command,
                 transport, template.getConnectTimeout(), template.getDebugServerReadyPattern(), resolvable.get(true),
-                resolvable.get(false), withDefaultsFirst(template.getLaunchConfigurations(), json, folder, problems),
+                resolvable.get(false), template.getLaunchConfigurations(),
                 template.getAttachAddress(),
                 template.getAttachPort(), template.isAttachStartServer(), template.getInstallerConfiguration(), base,
                 JSONUtils.getString(json, IGNORED_TEMPLATE_VERSION_JSON_PROPERTY));
@@ -264,16 +265,22 @@ public final class DebugAdapterFolderReader {
     }
 
     /**
-     * Returns the given debug configurations, in the order of the names of their files, as those of a template, with
-     * the default one of each debug mode which the given {@code template.json} names first of its mode: the first one
-     * by name otherwise. A value which names no debug configuration of that mode is given to the given consumer of the
-     * problems of the folder, which loads with the first one by name as its default.
+     * Returns the given debug configurations, in their order, with the default one of each debug mode which the given
+     * {@code template.json} names, by the name of its file, as {@code "defaultLaunchConfiguration":
+     * "launch.tests.json"}, first of its mode: the first one otherwise. The folder of a debug adapter of a project
+     * names it so when the default isn't the first one by the names of the files, and so does an export of a debug
+     * adapter, which Import... reads as a template (#2858).
+     *
+     * @param configurations the debug configurations, in the order of the names of their files.
+     * @param json           the {@code template.json}.
+     * @param missing        given the key and the value of a default which names no debug configuration of its mode.
+     * @return the debug configurations, with the defaults first of their modes.
      */
-    private static @NotNull List<LaunchConfiguration> withDefaultsFirst(
+    @ApiStatus.Internal
+    public static @NotNull List<LaunchConfiguration> withDefaultsFirst(
             @NotNull List<LaunchConfiguration> configurations,
             @NotNull JsonObject json,
-            @NotNull VirtualFile folder,
-            @NotNull Consumer<@Nls String> problems) {
+            @NotNull BiConsumer<@NotNull String, @NotNull String> missing) {
         List<LaunchConfiguration> ordered = new ArrayList<>(configurations);
         for (DebugMode mode : DebugMode.values()) {
             String key = defaultConfigurationKey(mode);
@@ -299,11 +306,7 @@ public final class DebugAdapterFolderReader {
                 }
             }
             if (!found) {
-                String named = name != null ? name : value.toString();
-                LOGGER.warn("{} of {}: the {} '{}' is no {} configuration of the folder", TEMPLATE_FILE_NAME,
-                        folder.getPath(), key, named, mode);
-                problems.accept(DAPBundle.messageHtmlBody("dap.project.folder.default.configuration.missing", key,
-                        named));
+                missing.accept(key, name != null ? name : value.toString());
             }
         }
         return ordered;

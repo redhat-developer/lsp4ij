@@ -158,7 +158,20 @@ public class DAPTemplateManager extends ServerTemplateManager<DAPTemplate> {
                 // Gson reads an empty text as no value
                 throw new IOException("template.json of " + folderName + " is empty");
             }
-            template.setLaunchConfigurations(launchConfigurations);
+            // With the default of each debug mode which template.json names first, as an export of a debug adapter
+            // names it when it isn't the first by the names of the files (#2858). One which names no file is a problem
+            // of the template, which the New Debug Adapter Server dialog of Import... shows, as the folder of a debug
+            // adapter of a project does
+            JsonElement json = JsonParser.parseString(templateJson);
+            if (json.isJsonObject()) {
+                List<String> problems = new ArrayList<>(template.getProblems());
+                template.setLaunchConfigurations(DebugAdapterFolderReader.withDefaultsFirst(launchConfigurations,
+                        json.getAsJsonObject(), (key, name) -> problems.add(DAPBundle.messageHtmlBody(
+                                "dap.project.folder.default.configuration.missing", key, name))));
+                template.setProblems(problems);
+            } else {
+                template.setLaunchConfigurations(launchConfigurations);
+            }
             template.setInstallerConfiguration(files.get(INSTALLER_FILE_NAME));
             return template;
         } catch (RuntimeException e) {

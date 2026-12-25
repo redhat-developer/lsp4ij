@@ -1506,7 +1506,10 @@ files, of which only `template.json` is required:
   `Debug configuration:`, those of its debug mode, and uses the first one of its debug mode when you choose the debug
   adapter (see [Predefined configurations](#predefined-configurations)), and the `Attach` debug mode for a template with
   attach configurations only (see [Debug Mode](#debug-mode)). The `Configuration` tab of the debug adapter in the
-  settings shows them too, and selects the `Attach` debug mode for such a template as well.
+  settings shows them too, and selects the `Attach` debug mode for such a template as well. They come in the order of
+  the names of their files, except the one which `defaultLaunchConfiguration` or `defaultAttachConfiguration` of
+  `template.json` names by its file, as `"defaultLaunchConfiguration": "launch.tests.json"`, which comes first of its
+  debug mode: an [export](#exporting-debug-adapters) names it so when the default isn't the first by name.
 
 The [Go Delve template](https://github.com/redhat-developer/lsp4ij/tree/main/src/main/resources/templates/dap/go-delve)
 has these fields in its `template.json`:
