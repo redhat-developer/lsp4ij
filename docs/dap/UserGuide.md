@@ -128,7 +128,7 @@ for an attach which starts the debug adapter (see [Attach](#attach)): the run co
 with `Enter its command…`, which opens the debug adapter in the settings, as `Edit…` does.
 
 A run configuration whose user-defined debug adapter has no command, and no installer which sets one, shows a warning
-for a launch, or for an attach which starts the debug adapter: `Debug adapter "<name>" has no command to start it`.
+for a launch, or for an attach which starts the debug adapter: `Debug adapter '<name>' has no command to start it`.
 Enter its command in the [Server tab](#server-tab) of its settings, which `Edit…` opens. A run which has no command to
 start the debug adapter with fails with the same message.
 
@@ -155,7 +155,7 @@ user-defined debug adapter, one which you create again from the same template, o
 
 When several debug adapters of the settings match, the run configuration uses none of them. `Debug adapter` shows
 `Several match: <name> (<id>)`, and the check of the run configuration names them:
-`Debug adapter "<name> (<id>)" is not in Settings | Build, Execution, Deployment | Debugger | Debug Adapter Protocol, and
+`Debug adapter '<name> (<id>)' is not in Settings | Build, Execution, Deployment | Debugger | Debug Adapter Protocol, and
 several debug adapters there match it: "<name>" and "<name> (2)". Choose the one which this run configuration uses in
 this IDE`. Its `Fix` lists them, and so does `Debug adapter`: the one which you choose is kept at once in
 `.idea/workspace.xml`, which IntelliJ keeps out of version control, for every run configuration of the project which
@@ -416,7 +416,7 @@ found, whose hint says so. Then:
   `launch.*` and `attach.*` files are then offered here.
 
 A run configuration whose debug configuration isn't in its debug adapter any more, and which has no DAP parameters of
-its own, doesn't run: its check says, as `Launch configuration "<id>" is not in the debug adapter`, to choose another
+its own, doesn't run: its check says, as `Launch configuration '<id>' is not in the debug adapter`, to choose another
 one, or to give the run configuration its own DAP parameters with `Edit DAP parameters`, which the `DAP parameters`
 option of `Modify options` shows.
 
