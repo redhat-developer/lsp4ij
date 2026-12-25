@@ -148,6 +148,14 @@ public class CheckRuntimeTaskTest extends HeavyPlatformTestCase {
             }
         };
         context.addNotificationAction(showOutput);
+        // As the page of the Settings which started the installation, whose balloon shows the notification
+        List<Notification> prepared = new CopyOnWriteArrayList<>();
+        List<Notification> listened = new CopyOnWriteArrayList<>();
+        context.setNotificationPreparer(n -> {
+            assertFalse("a notification is prepared before it is published", notifications.contains(n));
+            prepared.add(n);
+        });
+        context.setNotificationListener(listened::add);
 
         assertFalse(task(failingJava(), Map.of(), null).run(context));
 
@@ -157,6 +165,8 @@ public class CheckRuntimeTaskTest extends HeavyPlatformTestCase {
                 .findFirst().orElseThrow();
         var actions = notification.getActions();
         assertSame("after the links of the message: " + actions, showOutput, actions.get(actions.size() - 1));
+        assertEquals(List.of(notification), prepared);
+        assertEquals(List.of(notification), listened);
     }
 
     public void testTheOnFailOfTheTaskSaysWhyInsteadOfIt() {
