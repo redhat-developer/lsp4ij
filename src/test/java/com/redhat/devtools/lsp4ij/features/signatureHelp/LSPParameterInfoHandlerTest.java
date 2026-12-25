@@ -19,6 +19,7 @@ import com.intellij.openapi.util.TextRange;
 import com.intellij.psi.PsiElement;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.redhat.devtools.lsp4ij.internal.capabilities.ClientCapabilitiesFactory;
+import com.redhat.devtools.lsp4ij.internal.capabilities.LSPSignatureInformationCapabilities;
 import org.eclipse.lsp4j.MarkupContent;
 import org.eclipse.lsp4j.MarkupKind;
 import org.eclipse.lsp4j.ParameterInformation;
@@ -34,6 +35,7 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 
+import static com.redhat.devtools.lsp4ij.internal.adapters.NoActiveParameterTypeAdapterFactory.NO_ACTIVE_PARAMETER;
 import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.dispatchTheEventsQueuedSoFar;
 
 /** Exercises parameter popup rendering and overload refreshes. */
@@ -113,6 +115,59 @@ public class LSPParameterInfoHandlerTest extends BasePlatformTestCase {
         signature.setActiveParameter(1);
         // LSP: if provided, it is used in place of the signature help's active parameter
         assertEquals(" second", render(signature, 0, false).highlight());
+    }
+
+    // LSP 3.18: an activeParameter which is null, read as NO_ACTIVE_PARAMETER, is no active parameter (#2469)
+
+    public void testTheClientAnnouncesThatThereMayBeNoActiveParameter() {
+        var capabilities = ClientCapabilitiesFactory.create(null).getTextDocument().getSignatureHelp().getSignatureInformation();
+        assertEquals(Boolean.TRUE, ((LSPSignatureInformationCapabilities) capabilities).getNoActiveParameterSupport());
+    }
+
+    public void testASignatureWithoutAnActiveParameterHighlightsNone() {
+        var signature = signature();
+        signature.setActiveParameter(NO_ACTIVE_PARAMETER);
+        var ui = render(signature, 1, false);
+        assertEquals(" first,  second", ui.text);
+        assertEquals(-1, ui.start);
+        assertEquals(-1, ui.end);
+    }
+
+    public void testASingleParameterRowWithoutAnActiveParameterShowsEveryParameterNoneInBold() {
+        var signature = new SignatureInformation("first(items: List<T>, count: Int): T");
+        signature.setParameters(List.of(new ParameterInformation("items: List<T>"), new ParameterInformation("count: Int")));
+        signature.setActiveParameter(NO_ACTIVE_PARAMETER);
+        assertEquals("items: List&lt;T&gt;, count: Int", render(signature, 0, true).text);
+    }
+
+    public void testASignatureHelpWithoutAnActiveParameterHighlightsNone() {
+        // The signature has no active parameter of its own
+        var ui = render(signature(), 0, false, owner(new SignatureHelp(List.of(signature()), 0, NO_ACTIVE_PARAMETER)));
+        assertEquals(" first,  second", ui.text);
+        assertEquals(-1, ui.start);
+    }
+
+    public void testASignaturesOwnActiveParameterIsUsedInPlaceOfNone() {
+        var signature = signature();
+        signature.setActiveParameter(1);
+        var ui = render(signature, 0, false, owner(new SignatureHelp(List.of(signature), 0, NO_ACTIVE_PARAMETER)));
+        assertEquals(" second", ui.highlight());
+    }
+
+    public void testASignaturesOwnNoActiveParameterIsUsedInPlaceOfTheSignatureHelps() {
+        var signature = signature();
+        signature.setActiveParameter(NO_ACTIVE_PARAMETER);
+        var ui = render(signature, 1, false, owner(new SignatureHelp(List.of(signature), 0, 1)));
+        assertEquals(-1, ui.start);
+    }
+
+    public void testASignatureHelpWithoutAnActiveParameterHasNoCurrentParameter() {
+        var popup = new Popup(List.of(signature()));
+        popup.update(new SignatureHelp(List.of(signature()), 0, 1));
+        assertEquals(1, popup.parameter);
+
+        popup.update(new SignatureHelp(List.of(signature()), 0, NO_ACTIVE_PARAMETER));
+        assertEquals(-1, popup.parameter);
     }
 
     public void testTheLatestSignatureHelpDescribesTheShownOverload() {
