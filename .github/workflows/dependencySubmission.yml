@@ -24,7 +24,7 @@ jobs:
       - name: Set up JDK 21
         uses: actions/setup-java@v6
         with:
-          distribution: 'temurin'
+          distribution: 'zulu'
           java-version: 21
 
       # 6.4.1 or later: GHSA-chpw-2mqm-95cc affects dependency-submission up to 6.4.0
