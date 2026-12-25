@@ -1,6 +1,9 @@
 {
   "id": "codelldb",
   "name": "CodeLLDB",
+  "language": "Rust, C, C++, Zig",
+  "type": "CodeLLDB",
+  "description": "A debug adapter based on LLDB, for Rust, C, C++ and Zig programs",
   "lastChanged": "0.31.0",
   "launch": {
     "windows": "\"$USER_HOME$/.lsp4ij/dap/codelldb/extension/adapter/codelldb.exe\"",

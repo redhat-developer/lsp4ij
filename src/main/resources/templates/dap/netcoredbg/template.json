@@ -1,6 +1,8 @@
 {
   "id": "netcoredbg",
   "name": "netcoredbg (.NET)",
+  "language": "C#, F#, VB.NET",
+  "description": "The .NET debugger of Samsung, for C#, F# and Visual Basic",
   "lastChanged": "0.31.0",
   "launch": {
     "windows": "\"$USER_HOME$/.lsp4ij/dap/netcoredbg/netcoredbg.exe\" --interpreter=vscode",

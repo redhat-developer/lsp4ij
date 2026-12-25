@@ -17,12 +17,17 @@ import com.intellij.openapi.ui.popup.IPopupChooserBuilder;
 import com.intellij.openapi.ui.popup.JBPopup;
 import com.intellij.openapi.ui.popup.JBPopupFactory;
 import com.intellij.ui.ColoredListCellRenderer;
+import com.intellij.ui.SimpleColoredComponent;
 import com.intellij.ui.SimpleTextAttributes;
 import com.intellij.ui.speedSearch.SpeedSearchUtil;
+import com.intellij.util.ui.UIUtil;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import javax.swing.*;
+import javax.swing.event.ListDataEvent;
+import javax.swing.event.ListDataListener;
 import java.awt.*;
 import java.util.Collection;
 import java.util.List;
@@ -111,11 +116,8 @@ public class ChooseItemPopupUI<T> {
                 .setRenderer(new ColoredListCellRenderer<>() {
                     @Override
                     protected void customizeCellRenderer(@NotNull JList<? extends T> list, T value, int index, boolean selected, boolean hasFocus) {
-                        append(nameProvider.apply(value), SimpleTextAttributes.REGULAR_ATTRIBUTES);
-                        append(" - ", SimpleTextAttributes.REGULAR_ATTRIBUTES);
-                        append(idProvider.apply(value), SimpleTextAttributes.GRAY_ATTRIBUTES);
-                        // Highlight matching part
-                        SpeedSearchUtil.applySpeedSearchHighlighting(list, this, true, selected);
+                        customizeRow(this, list, value, selected);
+                        setToolTipText(getToolTip(value));
                     }
                 })
                 .setTitle(title)
@@ -130,8 +132,96 @@ public class ChooseItemPopupUI<T> {
                     }
                 });
 
+        String adText = getAdText(items.size(), items.size());
+        if (adText != null) {
+            builder.setAdText(adText);
+        }
         popup = builder.createPopup();
+        if (adText != null) {
+            updateAdTextWhenFiltered(popup);
+        }
         return popup;
+    }
+
+    /**
+     * Shows the given item in its row of the list, with what the search matched highlighted: its name and its id, in
+     * grey, by default, with the matches in its name highlighted.
+     *
+     * @param row      the row, which the item's texts are appended to.
+     * @param list     the list of the popup, whose search the highlighting shows.
+     * @param item     the item of the row.
+     * @param selected whether the row is selected.
+     */
+    protected void customizeRow(@NotNull SimpleColoredComponent row,
+                                @NotNull JList<? extends T> list,
+                                @NotNull T item,
+                                boolean selected) {
+        row.append(nameProvider.apply(item), SimpleTextAttributes.REGULAR_ATTRIBUTES);
+        row.append(" - ", SimpleTextAttributes.REGULAR_ATTRIBUTES);
+        row.append(idProvider.apply(item), SimpleTextAttributes.GRAY_ATTRIBUTES);
+        SpeedSearchUtil.applySpeedSearchHighlighting(list, row, true, selected);
+    }
+
+    /**
+     * Returns the tooltip of the row of the given item, none by default.
+     *
+     * @param item the item of the row.
+     * @return the tooltip, in HTML, or null for none.
+     */
+    protected @Nullable String getToolTip(@NotNull T item) {
+        return null;
+    }
+
+    /**
+     * Returns the text at the bottom of the popup, for the number of items which the search shows, none by default.
+     *
+     * @param shown the number of items which the list shows, as the search finds them.
+     * @param total the number of items.
+     * @return the text, or null for none: the popup then has none, whatever the search.
+     */
+    protected @Nullable String getAdText(int shown, int total) {
+        return null;
+    }
+
+    /**
+     * Returns the items to choose from, in their order in the list.
+     */
+    protected @NotNull List<T> getItems() {
+        return items;
+    }
+
+    /**
+     * Changes the text at the bottom of the given popup as the search changes what its list shows.
+     */
+    private void updateAdTextWhenFiltered(@NotNull JBPopup popup) {
+        JList<?> list = UIUtil.findComponentOfType(popup.getContent(), JList.class);
+        if (list == null) {
+            return;
+        }
+        ListModel<?> model = list.getModel();
+        model.addListDataListener(new ListDataListener() {
+            @Override
+            public void intervalAdded(ListDataEvent e) {
+                update();
+            }
+
+            @Override
+            public void intervalRemoved(ListDataEvent e) {
+                update();
+            }
+
+            @Override
+            public void contentsChanged(ListDataEvent e) {
+                update();
+            }
+
+            private void update() {
+                String adText = getAdText(model.getSize(), items.size());
+                if (adText != null) {
+                    popup.setAdText(adText, SwingConstants.LEFT);
+                }
+            }
+        });
     }
 
     /**

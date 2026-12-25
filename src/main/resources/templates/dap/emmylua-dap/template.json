@@ -1,6 +1,9 @@
 {
   "id": "emmylua-dap",
   "name": "EmmyLua Debug Adapter (Lua)",
+  "language": "Lua",
+  "type": "EmmyLua",
+  "description": "The debug adapter of EmmyLua, for Lua 5.1 to 5.4 and LuaJIT",
   "lastChanged": "0.31.0",
   "launch": {
     "windows": "\"$USER_HOME$/.lsp4ij/dap/emmylua-dap/emmylua_dap.exe\"",

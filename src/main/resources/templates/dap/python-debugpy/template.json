@@ -1,6 +1,9 @@
 {
   "id": "python-debugpy",
   "name": "Python - Debugpy",
+  "language": "Python",
+  "type": "debugpy",
+  "description": "The Python debugger of Microsoft",
   "lastChanged": "0.31.0",
   "launch": {
     "windows": "python -m debugpy.adapter",

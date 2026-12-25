@@ -16,7 +16,7 @@ package com.redhat.devtools.lsp4ij.dap.settings.ui;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplate;
 import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplateManager;
-import com.redhat.devtools.lsp4ij.ui.ChooseItemPopupUI;
+import com.redhat.devtools.lsp4ij.ui.ChooseServerTemplatePopupUI;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.function.Consumer;
@@ -31,7 +31,7 @@ import java.util.function.Consumer;
  * </p>
  *
  */
-public class ChooseDebugServerTemplatePopupUI extends ChooseItemPopupUI<DAPTemplate> {
+public class ChooseDebugServerTemplatePopupUI extends ChooseServerTemplatePopupUI<DAPTemplate> {
 
     /**
      * Creates a new popup UI for choosing a DAP template.
@@ -41,9 +41,6 @@ public class ChooseDebugServerTemplatePopupUI extends ChooseItemPopupUI<DAPTempl
     public ChooseDebugServerTemplatePopupUI(@NotNull Consumer<DAPTemplate> onItemSelected) {
         super(DAPBundle.message("new.debug.adapter.dialog.choose.template.title"),
                 DAPTemplateManager.getInstance().getTemplates(),
-                DAPTemplate::getId,
-                DAPTemplate::getName,
-                DAPTemplate::getMappingSearchTerms,
                 onItemSelected);
     }
 

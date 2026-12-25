@@ -1,6 +1,9 @@
 {
   "id": "harper-ls",
   "name": "Harper Language Server",
+  "language": "English",
+  "type": "Harper",
+  "description": "An English grammar checker for the comments of code, Markdown and other text",
   "lastChanged": "0.31.0",
   "programArgs": {
     "default": "\"$USER_HOME$/.lsp4ij/lsp/harper-ls/harper-ls\" --stdio",

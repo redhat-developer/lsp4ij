@@ -1,6 +1,9 @@
 {
   "id": "ruby-rdbg",
   "name": "Ruby Debug",
+  "language": "Ruby",
+  "type": "rdbg",
+  "description": "The Ruby debugger rdbg, of the debug gem",
   "lastChanged": "0.31.0",
   "minLsp4ijVersion": "0.31.0",
   "launch": {

@@ -1,0 +1,229 @@
+/*******************************************************************************
+ * Copyright (c) 2026 Red Hat, Inc.
+ * Distributed under license by Red Hat, Inc. All rights reserved.
+ * This program is made available under the terms of the
+ * Eclipse Public License v2.0 which accompanies this distribution,
+ * and is available at https://www.eclipse.org/legal/epl-v20.html
+ *
+ * Contributors:
+ *     Red Hat Inc. - initial API and implementation
+ *******************************************************************************/
+package com.redhat.devtools.lsp4ij.ui;
+
+import com.intellij.openapi.util.text.HtmlBuilder;
+import com.intellij.openapi.util.text.HtmlChunk;
+import com.intellij.ui.SimpleColoredComponent;
+import com.intellij.ui.SimpleTextAttributes;
+import com.intellij.ui.speedSearch.SpeedSearchUtil;
+import com.intellij.util.ui.JBUI;
+import com.redhat.devtools.lsp4ij.LanguageServerBundle;
+import com.redhat.devtools.lsp4ij.templates.ServerTemplate;
+import org.jetbrains.annotations.ApiStatus;
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
+
+import javax.swing.*;
+import java.awt.*;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Objects;
+import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
+
+/**
+ * The popup of Choose template..., of a language server or a debug adapter (#2762). Each row shows the languages of a
+ * template, the name of its server and its id, in three columns, sorted by the languages, so that the templates of a
+ * language stand together, rather than the name of the template, which says its language anywhere or not at all.
+ * The tooltip of a row has the name, the description, the files and the documentation of the template, and the bottom
+ * of the popup says that typing searches, and how many templates the search finds.
+ * <p>
+ * A template without {@code language}, as one of a plugin, shows its name and its id, as before, and is sorted by its
+ * name.
+ *
+ * @param <T> the kind of template.
+ */
+@ApiStatus.Internal
+public class ChooseServerTemplatePopupUI<T extends ServerTemplate> extends ChooseItemPopupUI<T> {
+
+    /**
+     * The space between two columns, unscaled.
+     */
+    private static final int COLUMN_GAP = 16;
+
+    /**
+     * The most files which the tooltip names: some templates have dozens of patterns.
+     */
+    private static final int TOOLTIP_FILES = 10;
+
+    /**
+     * Where the columns of the name of the server and of the id start, for the font which they were measured in.
+     */
+    private record Columns(@NotNull Font font, int type, int id) {
+    }
+
+    /**
+     * The columns, measured for the font of the list when a row is first shown in it. Only the UI thread uses them.
+     */
+    private @Nullable Columns columns;
+
+    /**
+     * Creates the popup.
+     *
+     * @param title              the title of the popup.
+     * @param templates          the templates to choose from, in any order.
+     * @param onTemplateSelected called with the template that is chosen.
+     */
+    public ChooseServerTemplatePopupUI(@NotNull String title,
+                                       @NotNull List<T> templates,
+                                       @NotNull Consumer<T> onTemplateSelected) {
+        super(title,
+                sorted(templates),
+                ServerTemplate::getId,
+                ServerTemplate::getName,
+                ChooseServerTemplatePopupUI::getSearchTerms,
+                onTemplateSelected);
+    }
+
+    /**
+     * Returns the given templates sorted by their languages, else their names, ignoring case, then by the names of
+     * their servers and their ids.
+     */
+    private static <T extends ServerTemplate> @NotNull List<T> sorted(@NotNull List<T> templates) {
+        Function<T, String> sortKey = ChooseServerTemplatePopupUI::getSortKey;
+        Function<T, String> type = template -> Objects.requireNonNullElse(template.getType(), "");
+        Function<T, String> id = template -> Objects.requireNonNullElse(template.getId(), "");
+        return templates.stream()
+                .sorted(Comparator.comparing(sortKey, String.CASE_INSENSITIVE_ORDER)
+                        .thenComparing(type, String.CASE_INSENSITIVE_ORDER)
+                        .thenComparing(id))
+                .toList();
+    }
+
+    private static @NotNull String getSortKey(@NotNull ServerTemplate template) {
+        String language = getLanguage(template);
+        return language != null ? language : Objects.requireNonNullElse(template.getName(), "");
+    }
+
+    /**
+     * Returns the terms by which the search finds a template besides its name and its id: its languages, the name of
+     * its server and the terms of its mappings.
+     */
+    private static @NotNull Collection<String> getSearchTerms(@NotNull ServerTemplate template) {
+        return Stream.concat(Stream.of(template.getLanguage(), template.getType()),
+                        template.getMappingSearchTerms().stream())
+                .filter(Objects::nonNull)
+                .toList();
+    }
+
+    private static @Nullable String getLanguage(@NotNull ServerTemplate template) {
+        String language = template.getLanguage();
+        return language == null || language.isBlank() ? null : language;
+    }
+
+    @Override
+    protected void customizeRow(@NotNull SimpleColoredComponent row,
+                                @NotNull JList<? extends T> list,
+                                @NotNull T template,
+                                boolean selected) {
+        String language = getLanguage(template);
+        if (language == null) {
+            super.customizeRow(row, list, template, selected);
+            return;
+        }
+        // Each column is appended with what the search matched in it highlighted, rather than highlighted afterwards,
+        // which splits a fragment and leaves the padding of its column on the first part, so that the rest of the text
+        // would start in the next column
+        Columns columns = getColumns(list);
+        SpeedSearchUtil.appendFragmentsForSpeedSearch(list, language, SimpleTextAttributes.REGULAR_ATTRIBUTES, selected,
+                row);
+        row.appendTextPadding(columns.type());
+        if (template.getType() != null) {
+            SpeedSearchUtil.appendFragmentsForSpeedSearch(list, template.getType(),
+                    SimpleTextAttributes.REGULAR_ATTRIBUTES, selected, row);
+        }
+        row.appendTextPadding(columns.id());
+        SpeedSearchUtil.appendFragmentsForSpeedSearch(list, Objects.requireNonNullElse(template.getId(), ""),
+                SimpleTextAttributes.GRAY_ATTRIBUTES, selected, row);
+    }
+
+    /**
+     * Returns where the columns start: after the widest languages, and after the widest name of a server, for the font
+     * of the given list.
+     */
+    private @NotNull Columns getColumns(@NotNull JList<?> list) {
+        Font font = list.getFont();
+        Columns current = columns;
+        if (current == null || !current.font().equals(font)) {
+            FontMetrics metrics = list.getFontMetrics(font);
+            int gap = JBUI.scale(COLUMN_GAP);
+            int language = getWidth(metrics, ChooseServerTemplatePopupUI::getLanguage);
+            int type = getWidth(metrics, ServerTemplate::getType);
+            int typeColumn = language + gap;
+            current = new Columns(font, typeColumn, type > 0 ? typeColumn + type + gap : typeColumn);
+            columns = current;
+        }
+        return current;
+    }
+
+    private int getWidth(@NotNull FontMetrics metrics, @NotNull Function<ServerTemplate, String> text) {
+        return getItems().stream()
+                .map(text)
+                .filter(Objects::nonNull)
+                .mapToInt(metrics::stringWidth)
+                .max()
+                .orElse(0);
+    }
+
+    @Override
+    protected @Nullable String getToolTip(@NotNull T template) {
+        HtmlBuilder tooltip = new HtmlBuilder()
+                .append(HtmlChunk.text(Objects.requireNonNullElse(template.getName(), "")).bold());
+        String description = template.getShortDescription();
+        if (description != null && !description.isBlank()) {
+            tooltip.br().append(description);
+        }
+        List<String> files = getFiles(template);
+        if (!files.isEmpty()) {
+            String shown = files.stream().limit(TOOLTIP_FILES).collect(Collectors.joining(", "));
+            tooltip.br().append(LanguageServerBundle.message("choose.template.tooltip.files",
+                    files.size() > TOOLTIP_FILES ? shown + ", …" : shown));
+        }
+        // How to install, as the template says it briefly: with an installer, LSP4IJ installs the server; otherwise
+        // the user does, as its page says
+        String installer = template.getInstallerConfiguration();
+        tooltip.br().append(LanguageServerBundle.message(installer != null && !installer.isBlank()
+                ? "choose.template.tooltip.installed"
+                : "choose.template.tooltip.manual"));
+        String url = template.getUrl();
+        if (url != null && !url.isBlank()) {
+            tooltip.br().append(HtmlChunk.text(url).wrapWith("i"));
+        }
+        return tooltip.wrapWithHtmlBody().toString();
+    }
+
+    /**
+     * Returns the files of the mappings of the given template: their file name patterns, else the names of their file
+     * types or their languages, each once.
+     */
+    private static @NotNull List<String> getFiles(@NotNull ServerTemplate template) {
+        return template.getAllMappings().stream()
+                .flatMap(mapping -> mapping.getFileNamePatterns() != null && !mapping.getFileNamePatterns().isEmpty()
+                        ? mapping.getFileNamePatterns().stream()
+                        : Stream.of(mapping.getFileType() != null ? mapping.getFileType() : mapping.getLanguage()))
+                .filter(Objects::nonNull)
+                .map(String::trim)
+                .filter(file -> !file.isEmpty())
+                .distinct()
+                .toList();
+    }
+
+    @Override
+    protected @Nullable String getAdText(int shown, int total) {
+        return shown < total
+                ? LanguageServerBundle.message("choose.template.count", shown, total)
+                : LanguageServerBundle.message("choose.template.search.hint");
+    }
+}

@@ -88,6 +88,7 @@ import com.redhat.devtools.lsp4ij.internal.NotificationLinks;
 import com.redhat.devtools.lsp4ij.internal.RecordingBrowserLauncher;
 import com.redhat.devtools.lsp4ij.launching.UserDefinedInputSettings;
 import com.redhat.devtools.lsp4ij.launching.UserDefinedLanguageServerSettings;
+import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateManager;
 import com.redhat.devtools.lsp4ij.launching.ui.NewLanguageServerDialog;
 import com.redhat.devtools.lsp4ij.launching.ui.UICommandLineUpdater;
@@ -3298,10 +3299,12 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
         try {
             NewLanguageServerDialog emptyCheck = new NewLanguageServerDialog(getProject());
             try {
-                var refusedTemplate = new com.google.gson.Gson().fromJson(
-                        "{\"id\":\"newer-refused\",\"name\":\"Refused Template\",\"minLsp4ijVersion\":\"999.0.0\"}",
-                        com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate.class);
-                assertNotNull(refusedTemplate);
+                // Made with its setters, as the deserializer of a template makes it, rather than by Gson from the
+                // names of its fields
+                var refusedTemplate = new LanguageServerTemplate();
+                refusedTemplate.setId("newer-refused");
+                refusedTemplate.setName("Refused Template");
+                refusedTemplate.setMinLsp4ijVersion("999.0.0");
                 assertFalse("Refused template must return false from tryLoadFromTemplate",
                         emptyCheck.tryLoadFromTemplate(refusedTemplate));
                 assertNull("Refused template must not create/show an empty import dialog",

@@ -1,6 +1,9 @@
 {
   "id": "rust-intelligence",
   "name": "Rust Intelligence",
+  "language": "Rust",
+  "type": "Rust Intelligence",
+  "description": "A language server which indexes a project with the Rust compiler",
   "lastChanged": "0.31.0",
   "programArgs": {
     "default": "ridx lsp",

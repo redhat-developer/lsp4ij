@@ -1,6 +1,8 @@
 {
   "id": "gopls",
   "name": "Go Language Server",
+  "language": "Go",
+  "description": "The language server of the Go team, which go install installs",
   "lastChanged": "0.31.0",
   "programArgs": {
     "default": "gopls -mode=stdio",

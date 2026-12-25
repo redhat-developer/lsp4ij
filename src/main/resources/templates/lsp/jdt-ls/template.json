@@ -1,6 +1,9 @@
 {
   "id": "jdt-ls",
   "name": "JDT Language Server",
+  "language": "Java",
+  "type": "Eclipse JDT LS",
+  "description": "The Java language server of Eclipse, to test the support of Java files by LSP4IJ",
   "lastChanged": "0.31.0",
   "dev": true,
   "programArgs": {

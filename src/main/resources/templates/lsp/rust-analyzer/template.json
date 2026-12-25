@@ -1,6 +1,8 @@
 {
   "id": "rust-analyzer",
   "name": "Rust Language Server",
+  "language": "Rust",
+  "description": "The language server of the Rust project",
   "lastChanged": "0.31.0",
   "programArgs": {
     "default": "rust-analyzer",

@@ -69,6 +69,10 @@ public abstract class ServerTemplateJsonDeserializer<T extends ServerTemplate>  
         serverTemplate.setName(name != null ? name.getAsString() : null);
         serverTemplate.setUrl(getUrl(jsonObject, serverTemplate.getId()));
         serverTemplate.setDev(JSONUtils.getBoolean(jsonObject, DEV_JSON_PROPERTY));
+        // What the Choose template popup shows (#2762)
+        serverTemplate.setLanguage(JSONUtils.getString(jsonObject, LANGUAGE_JSON_PROPERTY));
+        serverTemplate.setType(JSONUtils.getString(jsonObject, TYPE_JSON_PROPERTY));
+        serverTemplate.setShortDescription(JSONUtils.getString(jsonObject, DESCRIPTION_JSON_PROPERTY));
     }
 
     private void fillServerMappings(@NotNull JsonObject jsonObject, @NotNull T serverTemplate) {

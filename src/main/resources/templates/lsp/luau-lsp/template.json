@@ -1,6 +1,8 @@
 {
   "id": "luau-lsp",
   "name": "Luau Language Server",
+  "language": "Luau",
+  "description": "A language server for Luau, the language derived from Lua which Roblox uses",
   "lastChanged": "0.31.0",
   "minLsp4ijVersion": "0.30.3",
   "programArgs": {

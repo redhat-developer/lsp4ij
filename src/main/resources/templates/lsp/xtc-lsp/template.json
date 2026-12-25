@@ -1,6 +1,8 @@
 {
   "id": "xtc-lsp",
   "name": "Ecstasy Language Server",
+  "language": "Ecstasy",
+  "description": "The Ecstasy language server of the XDK, for .x files",
   "lastChanged": "0.31.1",
   "programArgs": {
     "default": "java --enable-native-access=ALL-UNNAMED -Djava.awt.headless=true -jar \"$USER_HOME$/.lsp4ij/lsp/xtc-lsp/lsp-server-all.jar\""

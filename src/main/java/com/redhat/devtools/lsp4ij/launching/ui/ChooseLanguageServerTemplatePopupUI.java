@@ -16,7 +16,7 @@ package com.redhat.devtools.lsp4ij.launching.ui;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateManager;
-import com.redhat.devtools.lsp4ij.ui.ChooseItemPopupUI;
+import com.redhat.devtools.lsp4ij.ui.ChooseServerTemplatePopupUI;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.function.Consumer;
@@ -41,7 +41,7 @@ import java.util.function.Consumer;
  * </p>
  *
  */
-public class ChooseLanguageServerTemplatePopupUI extends ChooseItemPopupUI<LanguageServerTemplate> {
+public class ChooseLanguageServerTemplatePopupUI extends ChooseServerTemplatePopupUI<LanguageServerTemplate> {
 
     /**
      * Creates a new popup UI for choosing a Language Server template.
@@ -51,9 +51,6 @@ public class ChooseLanguageServerTemplatePopupUI extends ChooseItemPopupUI<Langu
     public ChooseLanguageServerTemplatePopupUI(@NotNull Consumer<LanguageServerTemplate> onItemSelected) {
         super(LanguageServerBundle.message("new.language.server.dialog.choose.template.title"),
                 LanguageServerTemplateManager.getInstance().getTemplates(),
-                LanguageServerTemplate::getId,
-                LanguageServerTemplate::getName,
-                LanguageServerTemplate::getMappingSearchTerms,
                 onItemSelected);
     }
 

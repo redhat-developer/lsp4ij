@@ -1,6 +1,9 @@
 {
   "id": "erlang-ls",
   "name": "Erlang Language Server (erlang_ls, discontinued October 2024)",
+  "language": "Erlang",
+  "type": "erlang_ls (discontinued)",
+  "description": "Erlang LS, discontinued in October 2024: its README recommends the Erlang Language Platform (ELP)",
   "lastChanged": "0.31.0",
   "promotable": false,
   "programArgs": {

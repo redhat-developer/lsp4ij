@@ -1,6 +1,9 @@
 {
   "id": "erlang-edb",
   "name": "Erlang - edb",
+  "language": "Erlang",
+  "type": "edb",
+  "description": "The Erlang debugger of WhatsApp",
   "lastChanged": "0.31.0",
   "launch": {
     "default": "edb dap"

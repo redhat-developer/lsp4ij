@@ -1,6 +1,8 @@
 {
   "id": "sourcekit-lsp",
   "name": "SourceKit-LSP",
+  "language": "Swift, C, C++, Objective-C",
+  "description": "The language server of Swift, from the Swift toolchain",
   "lastChanged": "0.31.0",
   "programArgs": {
     "default": "sourcekit-lsp"

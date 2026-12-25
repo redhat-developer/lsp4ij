@@ -1,6 +1,8 @@
 {
   "id": "clangd",
   "name": "Clangd",
+  "language": "C, C++, Objective-C, CUDA",
+  "description": "The language server of LLVM for C, C++, Objective-C and CUDA",
   "lastChanged": "0.31.0",
   "programArgs": {
     "default": "clangd"

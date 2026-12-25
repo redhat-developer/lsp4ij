@@ -1,6 +1,9 @@
 {
   "id": "roslyn-language-server",
   "name": "C# Language Server (Roslyn)",
+  "language": "C#",
+  "type": "Roslyn",
+  "description": "The language server of Roslyn, the .NET compiler platform, for C# files",
   "lastChanged": "0.31.1",
   "programArgs": {
     "default": "\"$USER_HOME$/.lsp4ij/lsp/roslyn-language-server/roslyn-language-server\" --stdio --autoLoadProjects --telemetryLevel off",

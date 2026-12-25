@@ -1,6 +1,9 @@
 {
   "id": "lemminx",
   "name": "XML Language Server",
+  "language": "XML",
+  "type": "LemMinX",
+  "description": "The XML language server of Eclipse, to test the support of XML files by LSP4IJ",
   "lastChanged": "0.31.0",
   "dev": true,
   "programArgs": {

@@ -1,6 +1,8 @@
 {
   "id": "basedpyright",
   "name": "basedpyright",
+  "language": "Python",
+  "description": "A language server for Python, built on Pyright, for Python files and the cells of Jupyter notebooks",
   "lastChanged": "0.31.0",
   "programArgs": {
     "default": "basedpyright-langserver --stdio"

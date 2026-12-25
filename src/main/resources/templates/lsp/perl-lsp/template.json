@@ -1,6 +1,8 @@
 {
   "id": "perl-lsp",
   "name": "Perl Language Server",
+  "language": "Perl",
+  "description": "A Perl language server written in Rust",
   "lastChanged": "0.31.0",
   "programArgs": {
     "default": "\"$USER_HOME$/.lsp4ij/lsp/perl-lsp/perllsp\" --stdio",

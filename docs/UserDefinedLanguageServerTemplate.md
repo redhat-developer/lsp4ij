@@ -36,6 +36,8 @@ and want to share it with others, you can contribute it to the official template
 1. **Edit the `template.json`**  
    After [exporting](./UserDefinedLanguageServer.md#exporting-templates) your language server, a folder will be generated containing `template.json`.
   - Add a unique `id` to identify your language server.
+  - Add its `language`, a `description`, and its `type` when the `id` isn't the name of its server, which the
+    `Choose template...` popup shows (see [Fields](#fields)).
   - Adjust the `programArgs` section to support all relevant operating systems.
   - See the [template descriptor](#template-descriptor) section for more details.
 
@@ -57,6 +59,7 @@ and want to share it with others, you can contribute it to the official template
 ### ✅ Contribution Checklist
 
 - [ ] `template.json` contains a unique `id` and correct `programArgs`
+- [ ] `template.json` has a `language` and a `description`, and a `type` when the `id` isn't the name of its server
 - [ ] Template is placed under `/templates/lsp/<your-language-server-name>`
 - [ ] Documentation is placed under `/docs/user-defined-ls/<your-language-server-name>.md`, named after the `id` of the template or set as its `url`
 - [ ] The template folder has no `README.md`: its instructions are its documentation page only
@@ -167,6 +170,9 @@ This language server talks LSP over its standard input and output only, so the t
 |-----------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------------------------|
 | `id`                  | the id of the template. A language server created from the template keeps it: the banner which suggests the template for a file it supports stays away while such a language server exists, and the settings and the [export](./UserDefinedLanguageServer.md#exporting-templates) of the language server take the `transports` of the bundled template with this id. | none                                                                                                           |
 | `name`                | the name of the language server                                                                                                                                                                                                                                        | none                                                                                                           |
+| `language`            | the languages of the template, as `"C, C++, Objective-C"`, which the first column of the `Choose template...` popup shows, by which the popup sorts the templates, and which its search finds. It is only shown: the files of the language server are those of its mappings | none: the popup shows the `name` and the `id`, and sorts the template by its `name`                            |
+| `type`                | the name of the server of the template, as `"Metals"` for the Scala language server, which the second column of the `Choose template...` popup shows, and which its search finds. Leave it out when the `id` is that name, as `gopls`                                  | none                                                                                                           |
+| `description`         | one sentence about the language server, which the tooltip of its row in the `Choose template...` popup shows, with its `name`, its files, whether it has an installer, and its `url`                                                                                                                 | none                                                                                                           |
 | `url`                 | the page of the instructions, which the `Server` tab links as `Read the instructions`                                                                                                                                                                                  | `https://github.com/redhat-developer/lsp4ij/tree/main/docs/user-defined-ls/<id>.md`                            |
 | `dev`                 | `true` lists the template only when the IDE runs with `idea.plugin.in.sandbox.mode`, as `runIde` does                                                                                                                                                                  | `false`                                                                                                        |
 | `programArgs`         | the command which starts the language server, by OS, see [Command](#command). Required.                                                                                                                                                                                | none                                                                                                           |

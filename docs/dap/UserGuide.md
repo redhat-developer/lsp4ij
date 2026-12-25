@@ -1461,9 +1461,11 @@ LSP4IJ provides DAP templates that allow to initialize a given DAP server very q
 - [VSCode JS Debug DAP Server](./user-defined-dap/vscode-js-debug.md) which allows you to debug `JavaScript/TypeScript` files, in Node.js and in Chrome.
 
 To create a DAP server from a template, click `Choose template...` in the `New Debug Adapter Server` dialog, which the
-`+` of the [DAP settings](#dap-settings) and `New…` of a [run configuration](#debug-adapter) open. Its search finds a
-template by its name, its id, or the languages, file types and file name patterns of its mappings: `rust` finds
-`CodeLLDB`.
+`+` of the [DAP settings](#dap-settings) and `New…` of a [run configuration](#debug-adapter) open. Each row shows the
+languages of a template, the name of its DAP server, as `Delve`, and its id, sorted by the languages, and its tooltip
+has the name of the template, a description, its files, whether LSP4IJ installs the DAP server, and its page. Typing
+searches, as the bottom of the popup says: the search finds a template by its languages, the name of its server, its
+name, its id, or the languages, file types and file name patterns of its mappings: `rust` finds `CodeLLDB`.
 
 ### Custom template
 
@@ -1564,6 +1566,9 @@ has these fields in its `template.json`:
 |---------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------|
 | `id`                      | the id of the template                                                                                                                                                                                      | none                                                                                   |
 | `name`                    | the name of the DAP server                                                                                                                                                                                  | none                                                                                   |
+| `language`                | the languages of the template, as `"Rust, C, C++, Zig"`, which the first column of the `Choose template...` popup shows, by which the popup sorts the templates, and which its search finds. It is only shown: the files of the DAP server are those of its mappings | none: the popup shows the `name` and the `id`, and sorts the template by its `name`    |
+| `type`                    | the name of the DAP server, as `"Delve"` for the Go debugger, which the second column of the `Choose template...` popup shows, and which its search finds. Leave it out when the `id` is that name, as `codelldb` | none                                                                                   |
+| `description`             | one sentence about the DAP server, which the tooltip of its row in the `Choose template...` popup shows, with its `name`, its files, whether it has an installer, and its `url`                                                           | none                                                                                   |
 | `url`                     | the page of the instructions, which the `Server` tab links                                                                                                                                                  | `https://github.com/redhat-developer/lsp4ij/tree/main/docs/dap/user-defined-dap/<id>.md` |
 | `dev`                     | `true` lists the template only when the IDE runs with `idea.plugin.in.sandbox.mode`                                                                                                                         | `false`                                                                                |
 | `launch`                  | the `Command` of the DAP server, by OS: `windows`, `mac`, `unix` (Linux and other Unix systems), and `default` for an OS without one                                                                         | none, as for a DAP server which LSP4IJ only attaches to                                |
