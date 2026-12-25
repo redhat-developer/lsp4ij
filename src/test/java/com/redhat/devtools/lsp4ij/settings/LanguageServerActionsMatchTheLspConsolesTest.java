@@ -120,7 +120,8 @@ public class LanguageServerActionsMatchTheLspConsolesTest extends ProjectLanguag
         select(first, second);
         Presentation several = update(settings);
         assertTrue(several.isEnabled());
-        assertEquals(LanguageServerBundle.message("action.lsp.console.explorer.delete.servers.text"), several.getText());
+        assertEquals(LanguageServerBundle.message("action.lsp.console.explorer.delete.servers.text"),
+                several.getText());
         assertEquals(several.getText(), update(new DeleteServerAction(List.of(first, second))).getText());
     }
 

@@ -532,7 +532,7 @@ preferences stay on each machine. The settings page of a language server of the 
 and says which of these values it has. LSP4IJ keeps the values of the inputs, the environment variables, and the command
 and the installed state of the installer in the workspace file of the project, `.idea/workspace.xml`, which isn't
 committed. So they come back when the project opens again, and when a checkout brings back a folder that another branch
-didn't have. `Remove` forgets them.
+didn't have. `Delete Server` forgets them.
 
 A pull which adds, changes or removes a folder of `.lsp4ij/lsp` loads once the IDE sees the change: a new language
 server starts for the open files which it serves, a removed one stops, and a changed one takes its new values in place,

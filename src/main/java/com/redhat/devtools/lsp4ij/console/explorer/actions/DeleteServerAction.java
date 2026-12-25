@@ -44,7 +44,8 @@ public class DeleteServerAction extends AnAction implements DumbAware {
     private final @NotNull Supplier<? extends @NotNull List<? extends LanguageServerDefinition>> serversSupplier;
     private final @NotNull ActionUpdateThread updateThread;
     private final @Nullable Project project;
-    private final @NotNull BiPredicate<@NotNull Project, @NotNull ProjectUserDefinedLanguageServerDefinition> removeFromProject;
+    private final @NotNull BiPredicate<@NotNull Project, @NotNull ProjectUserDefinedLanguageServerDefinition>
+            removeFromProject;
 
     public DeleteServerAction(LanguageServerDefinition languageServerDefinition) {
         this(List.of(languageServerDefinition));
@@ -72,10 +73,12 @@ public class DeleteServerAction extends AnAction implements DumbAware {
      *                          and returns whether it removed it.
      */
     @ApiStatus.Internal
-    public DeleteServerAction(@NotNull Supplier<? extends @NotNull List<? extends LanguageServerDefinition>> serversSupplier,
-                              @NotNull ActionUpdateThread updateThread,
-                              @Nullable Project project,
-                              @NotNull BiPredicate<@NotNull Project, @NotNull ProjectUserDefinedLanguageServerDefinition> removeFromProject) {
+    public DeleteServerAction(
+            @NotNull Supplier<? extends @NotNull List<? extends LanguageServerDefinition>> serversSupplier,
+            @NotNull ActionUpdateThread updateThread,
+            @Nullable Project project,
+            @NotNull BiPredicate<@NotNull Project, @NotNull ProjectUserDefinedLanguageServerDefinition>
+                    removeFromProject) {
         this.serversSupplier = serversSupplier;
         this.updateThread = updateThread;
         this.project = project;

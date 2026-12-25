@@ -264,7 +264,8 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
     protected @Nullable List<AnAction> createActions(boolean fromPopup) {
         // The actions of the LSP Consoles, with their texts and icons, so that both places match (#2765)
         var addAction = new OpenLanguageServerDialogAction(project, this::takenServerNames);
-        var removeAction = new DeleteServerAction(this::getSelectedUserDefinedDefinitions, ActionUpdateThread.EDT, project,
+        var removeAction = new DeleteServerAction(this::getSelectedUserDefinedDefinitions, ActionUpdateThread.EDT,
+                project,
                 (owner, projectServer) -> {
                     // The user removes the edits of its page too, which the sync of the removal doesn't warn of
                     removedByTheUser.add(projectServer);

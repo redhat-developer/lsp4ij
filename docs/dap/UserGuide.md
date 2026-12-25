@@ -564,10 +564,10 @@ For example:
 The debug adapters are created, edited and removed in the
 `Build, Execution, Deployment | Debugger | Debug Adapter Protocol` settings page: `+` opens the
 `New Debug Adapter Server` dialog, as `New…` of a run configuration does, `-` removes the selected user-defined
-debug adapter, and `Import...` creates one from a [custom template](#custom-template), as `Import…` of a run
-configuration does. `Export selected Debug Adapter Server(s)` and `Export All` write the selected, or all, user-defined
-debug adapters to a zip (see [Exporting debug adapters](#exporting-debug-adapters)). The page of a debug adapter which a
-plugin brings shows its description, and its mappings read only.
+debug adapters once you confirm it, and `Import...` creates one from a [custom template](#custom-template), as
+`Import…` of a run configuration does. `Export selected Debug Adapter Server(s)` and `Export All` write the selected,
+or all, user-defined debug adapters to a zip (see [Exporting debug adapters](#exporting-debug-adapters)). The page of a
+debug adapter which a plugin brings shows its description, and its mappings read only.
 
 ![DAP settings](./images/DAP_settings.png)
 
