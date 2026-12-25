@@ -51,6 +51,19 @@ class InstallerOutputTest {
     }
 
     @Test
+    void onlyTheEndOfATextLongerThanAMegabyteIsKept() {
+        var context = new InstallerContext(null, InstallerContext.InstallerAction.RUN);
+        context.print("before");
+
+        context.print("x".repeat(InstallerOutput.MAX_LENGTH + 10) + "end");
+
+        List<PrintedText> printed = context.getOutput().getPrinted();
+        assertEquals(1, printed.size(), "the text before goes");
+        assertEquals(InstallerOutput.MAX_LENGTH, printed.get(0).text().length());
+        assertTrue(printed.get(0).text().endsWith("end\n"));
+    }
+
+    @Test
     void theOldestTextsGoFirstPastAMegabyte() {
         var context = new InstallerContext(null, InstallerContext.InstallerAction.RUN);
         String line = "x".repeat(1023);

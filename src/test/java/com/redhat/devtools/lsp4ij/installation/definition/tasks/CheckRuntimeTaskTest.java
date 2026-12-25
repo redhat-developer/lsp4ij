@@ -13,6 +13,8 @@ package com.redhat.devtools.lsp4ij.installation.definition.tasks;
 import com.google.gson.Gson;
 import com.intellij.notification.Notification;
 import com.intellij.notification.Notifications;
+import com.intellij.openapi.actionSystem.AnAction;
+import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.project.ProjectUtil;
 import com.intellij.openapi.util.SystemInfo;
 import com.intellij.openapi.util.text.StringUtil;
@@ -136,6 +138,25 @@ public class CheckRuntimeTaskTest extends HeavyPlatformTestCase {
                         .map(action -> action.getTemplateText() + " -> "
                                 + assertInstanceOf(action, NotificationLinks.LinkAction.class).getUrl())
                         .toList());
+    }
+
+    public void testTheFailureWhichEndsAnInstallationHasTheActionsOfItsEnd() {
+        var context = context(InstallerContext.InstallerAction.RUN);
+        AnAction showOutput = new AnAction("Show Installer Output") {
+            @Override
+            public void actionPerformed(@NotNull AnActionEvent e) {
+            }
+        };
+        context.addNotificationAction(showOutput);
+
+        assertFalse(task(failingJava(), Map.of(), null).run(context));
+
+        PlatformTestUtil.waitWithEventsDispatching("a notification shows the message",
+                () -> notifications.stream().anyMatch(n -> "Java doesn&#39;t run".equals(n.getTitle())), BOUND_SECONDS);
+        var notification = notifications.stream().filter(n -> "Java doesn&#39;t run".equals(n.getTitle()))
+                .findFirst().orElseThrow();
+        var actions = notification.getActions();
+        assertSame("after the links of the message: " + actions, showOutput, actions.get(actions.size() - 1));
     }
 
     public void testTheOnFailOfTheTaskSaysWhyInsteadOfIt() {

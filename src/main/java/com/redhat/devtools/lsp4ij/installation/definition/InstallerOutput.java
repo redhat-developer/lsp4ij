@@ -33,7 +33,8 @@ public final class InstallerOutput {
 
     /**
      * The most that it keeps of what an installation printed, in characters, as a console keeps a megabyte: the oldest
-     * texts go first.
+     * texts go first, and of one text longer than that, as the whole output of a command which an ExecTask prints when
+     * it doesn't match, only its end stays.
      */
     static final int MAX_LENGTH = 1024 * 1024;
 
@@ -63,8 +64,9 @@ public final class InstallerOutput {
     }
 
     synchronized void keep(@NotNull String text, @NotNull ConsoleViewContentType contentType) {
-        printed.addLast(new PrintedText(text, contentType));
-        length += text.length();
+        String kept = text.length() > MAX_LENGTH ? text.substring(text.length() - MAX_LENGTH) : text;
+        printed.addLast(new PrintedText(kept, contentType));
+        length += kept.length();
         while (length > MAX_LENGTH && printed.size() > 1) {
             length -= printed.removeFirst().text().length();
         }

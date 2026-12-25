@@ -230,6 +230,9 @@ public class CheckRuntimeTask extends InstallerTask {
                 message.html(), NotificationType.ERROR);
         actions.forEach(notification::addAction);
         notification.addActions(message.actions());
+        // The installation ends with this notification, in place of the one of its end, so it has the actions of that
+        // one, as Show Installer Output (#2772)
+        context.getNotificationActions().forEach(notification::addAction);
         Notifications.Bus.notify(notification, context.getProject());
         // As a showMessage without actions: no second notification says it
         context.setShowNotification(false);

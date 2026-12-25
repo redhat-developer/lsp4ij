@@ -11,6 +11,7 @@ import com.intellij.notification.Notification;
 import com.intellij.notification.NotificationType;
 import com.intellij.notification.Notifications;
 import com.intellij.openapi.actionSystem.AnAction;
+import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.actionSystem.DataContext;
 import com.intellij.openapi.actionSystem.impl.SimpleDataContext;
 import com.intellij.openapi.application.ApplicationManager;
@@ -189,6 +190,44 @@ public class ShowMessageTaskTest extends BasePlatformTestCase {
         assertTrue("The task gives the result of the chosen action", result.get());
         assertTrue(actionRan.get());
         notification.expire();
+    }
+
+    public void testAMessageWithoutActionsWhichEndsTheInstallationHasTheActionsOfItsEnd() throws Exception {
+        var descriptor = new ServerInstallerDescriptor("test", false, new InstallerTaskRegistry());
+        var task = new ShowMessageTask(null, "SDK not found",
+                "Install the <a href=\"https://example.com/sdk\">SDK</a>.", null, null, List.of(), descriptor);
+        var context = new InstallerContext(null, InstallerContext.InstallerAction.RUN);
+        AnAction showOutput = new AnAction("Show Installer Output") {
+            @Override
+            public void actionPerformed(@NotNull AnActionEvent e) {
+            }
+        };
+        context.addNotificationAction(showOutput);
+
+        assertFalse(executor.submit(() -> task.run(context)).get(TIMEOUT, TimeUnit.SECONDS));
+
+        var notification = waitForTheNotification();
+        assertFalse("no second notification says that the installation failed", context.isShowNotification());
+        assertEquals(List.of("SDK", "Show Installer Output"),
+                notification.getActions().stream().map(AnAction::getTemplateText).toList());
+        notification.expire();
+    }
+
+    public void testAPromptHasOnlyTheActionsOfTheTaskAndTheLinksOfItsMessage() throws Exception {
+        var task = createTask("Install <a href=\"https://example.com/tool\">the tool</a>?");
+        var context = new InstallerContext(null, InstallerContext.InstallerAction.RUN);
+        context.addNotificationAction(new AnAction("Show Installer Output") {
+            @Override
+            public void actionPerformed(@NotNull AnActionEvent e) {
+            }
+        });
+        Future<Boolean> result = executor.submit(() -> task.run(context));
+
+        var notification = waitForTheNotification();
+        assertEquals(List.of("Install", "the tool"),
+                notification.getActions().stream().map(AnAction::getTemplateText).toList());
+        notification.expire();
+        PlatformTestUtil.waitWithEventsDispatching("The task must end with its notification", result::isDone, TIMEOUT);
     }
 
     /**
