@@ -23,17 +23,23 @@ import com.intellij.openapi.project.ProjectUtil;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.openapi.vfs.VirtualFileWrapper;
+import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.ui.IdeFileChoosers;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.VisibleForTesting;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.AccessDeniedException;
 import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.function.Function;
@@ -132,15 +138,40 @@ public final class ServerExportZip {
             return notification;
         } catch (IOException ex) {
             LOGGER.warn("Failed to export to '{}'", targetFile.getAbsolutePath(), ex);
-            String reason = ex.getLocalizedMessage();
-            return reason != null && !reason.isBlank()
-                    ? texts.failed().apply(reason)
-                    : texts.createFailed().apply(targetFile.getAbsolutePath());
+            return texts.failed().apply(describe(ex, targetFile));
         } finally {
             if (tempPath != null) {
                 deleteTempExportFile(tempPath);
             }
         }
+    }
+
+    /**
+     * Returns why the export to the given zip failed, with the zip which the user chose, rather than the temporary
+     * file which the error of a file system may name alone, without a reason, as {@link AccessDeniedException} does.
+     *
+     * @param e          the error.
+     * @param targetFile the zip.
+     * @return the zip and the reason.
+     */
+    @VisibleForTesting
+    static @NotNull String describe(@NotNull IOException e, @NotNull File targetFile) {
+        String reason;
+        if (e instanceof FileSystemException fileSystemException
+                && StringUtils.isNotBlank(fileSystemException.getReason())) {
+            reason = fileSystemException.getReason();
+        } else if (e instanceof AccessDeniedException) {
+            reason = "permission denied";
+        } else if (e instanceof FileAlreadyExistsException) {
+            reason = "a file of that name was created meanwhile";
+        } else if (e instanceof NoSuchFileException) {
+            reason = "its folder no longer exists";
+        } else if (e instanceof FileSystemException) {
+            reason = e.getClass().getSimpleName();
+        } else {
+            reason = StringUtils.isNotBlank(e.getLocalizedMessage()) ? e.getLocalizedMessage() : e.toString();
+        }
+        return targetFile.getAbsolutePath() + ": " + reason;
     }
 
     private static void publishExportFile(@NotNull Path tempPath,
