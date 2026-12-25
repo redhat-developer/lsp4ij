@@ -46,7 +46,7 @@ import java.util.function.Function;
 /**
  * The {@code containerName} of a workspace symbol, which the specification gives "for user interface purposes (e.g.
  * to render a qualifier in the user interface if necessary)": Go to Symbol and Go to Class show it before the path of
- * the symbol's file (#2842).
+ * the symbol's file (#2842), and match a qualified query against it (#2843).
  */
 public class WorkspaceSymbolContainerTest extends LSPCodeInsightFixtureTestCase {
 
@@ -93,6 +93,42 @@ public class WorkspaceSymbolContainerTest extends LSPCodeInsightFixtureTestCase 
 
         assertSameElements(gotoSymbol("distance"), "distance in Point", "distance in Line", "distance");
         assertEquals(3, gotoSymbol("dist").size());
+    }
+
+    // A qualified query (#2843)
+
+    public void testAQualifiedQueryIsMatchedAgainstTheContainerOfTheSymbol() throws Exception {
+        answer(uri -> Either.forLeft(List.of(
+                symbolInformation("distance", "Point", uri),
+                symbolInformation("distance", "Line", uri),
+                symbolInformation("distance", null, uri))));
+
+        assertEquals(List.of("distance in Point"), gotoSymbol("Point.distance"));
+        assertEquals(List.of("distance in Line"), gotoSymbol("Line.distance"));
+        // Neither the containers nor the path of the file of the symbols
+        assertEquals(List.of(), gotoSymbol("Outline.distance"));
+    }
+
+    public void testAQualifiedQueryIsMatchedAgainstTheContainerAsTheLanguageServerWritesIt() throws Exception {
+        // As the Ecstasy language server writes a container, with a colon after its module
+        answer(uri -> Either.forRight(List.of(
+                workspaceSymbol("distance", "Outline:Point", Either.forLeft(location(uri))),
+                workspaceSymbol("distance", "ecstasy:maps.Map", Either.forLeft(location(uri))))));
+
+        assertEquals(List.of("distance in Outline:Point"), gotoSymbol("Point.distance"));
+        assertEquals(List.of("distance in Outline:Point"), gotoSymbol("Outline:Point.distance"));
+        assertEquals(List.of("distance in ecstasy:maps.Map"), gotoSymbol("Map.distance"));
+        assertEquals(List.of("distance in ecstasy:maps.Map"), gotoSymbol("maps.Map.distance"));
+        assertEquals(List.of("distance in ecstasy:maps.Map"), gotoSymbol("ecstasy:maps.Map.distance"));
+    }
+
+    public void testAQualifiedQueryIsMatchedAgainstThePathOfASymbolWithoutContainer() throws Exception {
+        // As before: IntelliJ qualifies the name of an item without a qualified name with its location string, while a
+        // symbol with a container is qualified with its container only
+        answer(uri -> Either.forLeft(List.of(symbolInformation("distance", null, uri),
+                symbolInformation("distance", "Point", uri))));
+
+        assertEquals(List.of("distance"), gotoSymbol("main.distance"));
     }
 
     /**
