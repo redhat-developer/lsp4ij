@@ -19,6 +19,7 @@
       <li>Go to Symbol and Go to Class show the <code>containerName</code> of a workspace symbol before the path of its file, as <code>put  HashMap (src/HashMap.java)</code>, rather than only the path, which didn't tell apart symbols of one name (#2842)</li>
       <li>Go to Symbol and Go to Class list each workspace symbol once, rather than once per symbol of its name, as several methods <code>put</code> made each listed as many times</li>
       <li>A qualified Go to Symbol or Go to Class query, as <code>Point.distance</code>, is matched against the <code>containerName</code> of a workspace symbol, rather than against the path of its file, which hid the language server's answer unless the path named the container. For a symbol without a container, as before, Go to Symbol matches the query against its path, and Go to Class against its name only (#2843)</li>
+      <li>DAP: with a debug adapter that supports the clipboard context of <code>evaluate</code> (<code>supportsClipboardContext</code>), Copy Value and Compare Value with Clipboard copy the value which the debug adapter gives for the clipboard, as VS Code does, rather than the value as the Variables view shows it, which may be shortened (#2838)</li>
     </ul>
 	See the full list of changes in the <a href="https://github.com/redhat-developer/lsp4ij/milestone/38?closed=1">changelog</a>.
 
