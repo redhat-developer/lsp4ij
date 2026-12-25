@@ -28,6 +28,8 @@ import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URI;
 import java.net.URL;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -76,6 +78,15 @@ public class GitHubAssetFetcher implements AssetFetcher {
         }
 
         /**
+         * Returns whether this filter accepts only prereleases.
+         *
+         * @return true if this filter accepts only prereleases, and false if it accepts only the other releases.
+         */
+        public boolean isPrerelease() {
+            return prerelease;
+        }
+
+        /**
          * Applies the filter to a given release JSON object.
          *
          * @param release the JSON object representing a release
@@ -111,6 +122,16 @@ public class GitHubAssetFetcher implements AssetFetcher {
                 this.assertPattern = assertPattern;
                 this.globPattern = null;
             }
+        }
+
+        /**
+         * Returns the pattern of this filter when it has no {@code *}, which an asset name contains, ignoring case, and
+         * which is then the whole name of the asset, as for an asset whose name has no version.
+         *
+         * @return the pattern without {@code *}, or null if the pattern has a {@code *}.
+         */
+        public @Nullable String getAssetName() {
+            return assertPattern;
         }
 
         /**
@@ -166,6 +187,18 @@ public class GitHubAssetFetcher implements AssetFetcher {
     private static final String GITHUB_API_URL = "https://api.github.com";
 
     /**
+     * The URL of GitHub, whose releases pages don't go through the GitHub API, nor its rate limit.
+     */
+    private static final String GITHUB_URL = "https://github.com";
+
+    /**
+     * The timeout of the connection and of the answer of GitHub to the request for the asset of the latest release,
+     * without its API, when the fetcher has none: a GitHub which doesn't answer doesn't stop the fallback to the 'url'
+     * of the download.
+     */
+    private static final int LATEST_RELEASE_TIMEOUT_MILLIS = 10_000;
+
+    /**
      * The environment variables which can hold a GitHub token, in order of precedence: {@code GITHUB_TOKEN}, and
      * {@code GH_TOKEN}, which the gh CLI reads. With a token, the GitHub API allows 5,000 requests an hour, instead of
      * 60 an hour by IP address (#2142). They come before the token of the LSP4IJ settings, as the environment comes
@@ -189,6 +222,7 @@ public class GitHubAssetFetcher implements AssetFetcher {
     private final @NotNull String owner;
     private final @NotNull String repository;
     private final @NotNull String apiUrl;
+    private final @NotNull String webUrl;
     private final @NotNull Function<String, String> environment;
     private final @NotNull Supplier<String> settingsToken;
     private final int timeoutMillis;
@@ -287,6 +321,8 @@ public class GitHubAssetFetcher implements AssetFetcher {
         this.owner = owner;
         this.repository = repository;
         this.apiUrl = apiUrl;
+        // A local server of the tests answers as the GitHub API and as GitHub
+        this.webUrl = GITHUB_API_URL.equals(apiUrl) ? GITHUB_URL : apiUrl;
         this.environment = environment;
         this.settingsToken = settingsToken;
         this.timeoutMillis = timeoutMillis;
@@ -335,6 +371,58 @@ public class GitHubAssetFetcher implements AssetFetcher {
             throw e;
         } catch (Exception e) {
             // Exception swallowed silently (consider logging or reporting)
+        }
+        return null;
+    }
+
+    /**
+     * Returns the URL of the asset of the latest release which GitHub serves without its API, at
+     * {@code releases/latest/download/<asset>}, when the GitHub API gave no releases, as when its rate limit is
+     * reached, or a proxy lets only GitHub through (#2834). It serves the asset of that name in the latest release,
+     * the newest which is neither a draft nor a prerelease, and so only for a lookup of the releases that aren't
+     * prereleases, whose asset pattern has no {@code *} and is the name of the asset, as for an asset whose name has no
+     * version. The URL is returned only if GitHub answers it, without the token, which the GitHub API alone gets.
+     *
+     * @param releaseMatcher the filter of the releases of the lookup which gave no URL.
+     * @param assetMatcher   the filter of the assets of the lookup which gave no URL.
+     * @param reporter       an object to report progress or status messages.
+     * @return the URL of the asset, or null if the GitHub API gave releases, the lookup can't use the latest release,
+     * or GitHub doesn't answer the URL, as when the latest release has no asset of that name.
+     */
+    public @Nullable String getLatestReleaseDownloadUrl(@NotNull Function<JsonObject, Boolean> releaseMatcher,
+                                                        @NotNull Function<JsonObject, Boolean> assetMatcher,
+                                                        @NotNull Reporter reporter) {
+        if (releases != null
+                || !(releaseMatcher instanceof ReleaseMatcher releaseFilter) || releaseFilter.isPrerelease()
+                || !(assetMatcher instanceof AssetMatcher assetFilter) || assetFilter.getAssetName() == null) {
+            return null;
+        }
+        String assetName = assetFilter.getAssetName();
+        String urlStr = webUrl + "/" + owner + "/" + repository + "/releases/latest/download/"
+                + URLEncoder.encode(assetName, StandardCharsets.UTF_8).replace("+", "%20");
+        reporter.checkCanceled();
+        reporter.setText("> Looking for " + assetName + " in the latest release, without the GitHub API: " + urlStr);
+        try {
+            long start = System.nanoTime();
+            HttpURLConnection conn = (HttpURLConnection) URI.create(urlStr).toURL().openConnection();
+            // Asks for the headers only: the download gets the asset. GitHub redirects to the asset, and a redirect
+            // keeps the method
+            conn.setRequestMethod("HEAD");
+            int timeout = timeoutMillis > 0 ? timeoutMillis : LATEST_RELEASE_TIMEOUT_MILLIS;
+            conn.setConnectTimeout(timeout);
+            conn.setReadTimeout(timeout);
+            int responseCode = conn.getResponseCode();
+            conn.disconnect();
+            LOGGER.debug("GitHub request HEAD {}: HTTP {} in {} ms", urlStr, responseCode,
+                    TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start));
+            if (responseCode == HttpURLConnection.HTTP_OK) {
+                source = "the latest release on GitHub, without the GitHub API, which gave no releases";
+                reporter.setText("Asset found " + urlStr);
+                return urlStr;
+            }
+            reporter.setText("No asset " + assetName + " in the latest release (HTTP " + responseCode + ")");
+        } catch (IOException | IllegalArgumentException e) {
+            reporter.setText("Cannot look for " + assetName + " in the latest release: " + e.getMessage());
         }
         return null;
     }

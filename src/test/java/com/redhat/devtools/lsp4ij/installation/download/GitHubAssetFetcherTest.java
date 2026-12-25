@@ -21,6 +21,8 @@ import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.io.UncheckedIOException;
+import java.net.InetAddress;
+import java.net.ServerSocket;
 import java.time.Instant;
 import java.time.LocalTime;
 import java.time.ZoneId;
@@ -696,6 +698,23 @@ public class GitHubAssetFetcherTest {
         assertEquals("> Loading GitHub releases: " + api.url() + RELEASES_PATH + "?per_page=100 (with the token of "
                 + "the LSP4IJ settings)", reporter.lines().get(0));
         assertNoToken(reporter, TOKEN);
+    }
+
+    @Test
+    void aGitHubWhichDoesNotAnswerTheLatestReleaseGivesNoUrl() throws IOException {
+        // A server which accepts connections, and never answers: the GitHub API, and then the request for the asset of
+        // the latest release, time out, and the download falls back to its 'url' (#2834)
+        try (var silent = new ServerSocket(0, 50, InetAddress.getLoopbackAddress())) {
+            var fetcher = new GitHubAssetFetcher("owner", "repo", "http://127.0.0.1:" + silent.getLocalPort(),
+                    Map.<String, String>of()::get, () -> null, 300);
+            var assetMatcher = new GitHubAssetFetcher.AssetMatcher("server.jar");
+            var reporter = new RecordingReporter();
+            assertNull(fetcher.getDownloadUrl(assetMatcher, reporter));
+
+            assertNull(fetcher.getLatestReleaseDownloadUrl(GitHubAssetFetcher.RELEASE_MATCHER, assetMatcher, reporter));
+            assertTrue(reporter.output().contains("Cannot look for server.jar in the latest release: "),
+                    reporter.output());
+        }
     }
 
     @Test

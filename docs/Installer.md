@@ -753,6 +753,15 @@ https://api.github.com/repos/clojure-lsp/clojure-lsp/releases?per_page=100. It t
 `url`. It requests the releases of a repository once per IDE session. The rate limit of the GitHub API can stop it: a
 [GitHub token](#github-token) raises it.
 
+When the GitHub API gives no releases, as at its [rate limit](#github-api-rate-limit), or behind a proxy which lets only
+`github.com` through, a download of a release which isn't a prerelease, whose `asset` has no `*`, gets the asset of that
+name from the latest release without the API, at
+`https://github.com/${owner}/${repository}/releases/latest/download/${asset}`: in the previous sample on Linux,
+https://github.com/clojure-lsp/clojure-lsp/releases/latest/download/clojure-lsp-native-linux-amd64.zip. GitHub's latest
+release is the newest which is neither a draft nor a prerelease. This works for an asset whose name has no version, and
+`asset` must then be its whole name, in the same case as on GitHub. When the latest release has no asset of that name, LSP4IJ
+falls back to `url`.
+
  * `owner` (required) the github owner.
  * `repository` (required) the github repository. 
  * `prerelease` (optional): `true` takes the newest prerelease, and `false`, the default, the newest release which isn't
@@ -851,7 +860,8 @@ request once again without the token, since the releases of a public repository 
 so. This is the same for a token of the environment or of the settings.
 
 When a download without `url` fails for one of these reasons, the notification of the failed installation says why
-too, as the console does. At the rate limit, for example:
+too, as the console does, and so does the notification of a download of the latest release without the API (see
+[GitHub asset download](#github-asset-download)). At the rate limit, for example:
 
 > Installation of `rust-analyzer` failed.
 >

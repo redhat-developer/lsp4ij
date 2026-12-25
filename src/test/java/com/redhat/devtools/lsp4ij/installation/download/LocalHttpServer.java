@@ -32,8 +32,16 @@ final class LocalHttpServer implements AutoCloseable {
      *
      * @param path          the path of the request, without its query.
      * @param authorization the {@code Authorization} header of the request, or null if it has none.
+     * @param method        the HTTP method of the request.
      */
-    record Request(@NotNull String path, @Nullable String authorization) {
+    record Request(@NotNull String path, @Nullable String authorization, @NotNull String method) {
+
+        /**
+         * A GET request.
+         */
+        Request(@NotNull String path, @Nullable String authorization) {
+            this(path, authorization, "GET");
+        }
     }
 
     /**
@@ -89,11 +97,14 @@ final class LocalHttpServer implements AutoCloseable {
     private void handle(@NotNull HttpExchange exchange) throws IOException {
         try {
             String path = exchange.getRequestURI().getPath();
-            requests.add(new Request(path, exchange.getRequestHeaders().getFirst("Authorization")));
+            requests.add(new Request(path, exchange.getRequestHeaders().getFirst("Authorization"),
+                    exchange.getRequestMethod()));
             List<Response> answers = responses.getOrDefault(path, List.of(new Response(404, Map.of(), "")));
             Response response = answers.size() > 1 ? answers.remove(0) : answers.get(0);
             response.headers().forEach((name, value) -> exchange.getResponseHeaders().add(name, value));
-            byte[] body = response.body().getBytes(StandardCharsets.UTF_8);
+            // A HEAD request, as for the asset of the latest release (#2834), gets the headers only
+            byte[] body = "HEAD".equals(exchange.getRequestMethod()) ? new byte[0]
+                    : response.body().getBytes(StandardCharsets.UTF_8);
             exchange.sendResponseHeaders(response.code(), body.length > 0 ? body.length : -1);
             if (body.length > 0) {
                 try (OutputStream out = exchange.getResponseBody()) {
