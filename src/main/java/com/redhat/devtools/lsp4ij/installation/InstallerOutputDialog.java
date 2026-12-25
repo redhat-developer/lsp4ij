@@ -22,7 +22,7 @@ import com.intellij.openapi.ui.DialogWrapper;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.util.ui.JBUI;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
-import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext.PrintedText;
+import com.redhat.devtools.lsp4ij.installation.definition.InstallerOutput.PrintedText;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.VisibleForTesting;
@@ -45,6 +45,10 @@ final class InstallerOutputDialog extends DialogWrapper {
                           @NotNull String serverName,
                           @NotNull List<PrintedText> printed) {
         super(project, parent, true, IdeModalityType.MODELESS);
+        // With a parent, as the Settings dialog, DialogWrapper makes a modal dialog whatever the modality it is given,
+        // which would block the Settings dialog and the frame until it is closed. As a child of the Settings dialog,
+        // it isn't blocked by it
+        setModal(false);
         console = TextConsoleBuilderFactory.getInstance().createBuilder(project).getConsole();
         Disposer.register(getDisposable(), console);
         if (printed.isEmpty()) {

@@ -14,7 +14,7 @@
 package com.redhat.devtools.lsp4ij.installation.definition;
 
 import com.intellij.execution.ui.ConsoleViewContentType;
-import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext.PrintedText;
+import com.redhat.devtools.lsp4ij.installation.definition.InstallerOutput.PrintedText;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -25,7 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * An installation keeps what it printed, whatever consoles it has, as Show Installer Output shows it (#2772).
  */
-class InstallerContextPrintedTest {
+class InstallerOutputTest {
 
     @Test
     void whatTheInstallationPrintedIsKeptAsAConsoleShowsIt() {
@@ -36,7 +36,7 @@ class InstallerContextPrintedTest {
         context.printError("failed");
 
         assertEquals(List.of(new PrintedText("- Step: install\n", ConsoleViewContentType.LOG_INFO_OUTPUT),
-                new PrintedText("failed\n", ConsoleViewContentType.ERROR_OUTPUT)), context.getPrinted());
+                new PrintedText("failed\n", ConsoleViewContentType.ERROR_OUTPUT)), context.getOutput().getPrinted());
     }
 
     @Test
@@ -47,22 +47,22 @@ class InstallerContextPrintedTest {
         context.clear();
         context.print("after");
 
-        assertEquals(List.of(new PrintedText("after\n", ConsoleViewContentType.NORMAL_OUTPUT)), context.getPrinted());
+        assertEquals(List.of(new PrintedText("after\n", ConsoleViewContentType.NORMAL_OUTPUT)), context.getOutput().getPrinted());
     }
 
     @Test
     void theOldestTextsGoFirstPastAMegabyte() {
         var context = new InstallerContext(null, InstallerContext.InstallerAction.RUN);
         String line = "x".repeat(1023);
-        int lines = InstallerContext.MAX_PRINTED_LENGTH / 1024 + 10;
+        int lines = InstallerOutput.MAX_LENGTH / 1024 + 10;
         for (int i = 0; i < lines; i++) {
             context.print(line);
         }
         context.print("last");
 
-        List<PrintedText> printed = context.getPrinted();
+        List<PrintedText> printed = context.getOutput().getPrinted();
         int length = printed.stream().mapToInt(text -> text.text().length()).sum();
-        assertTrue(length <= InstallerContext.MAX_PRINTED_LENGTH, "kept " + length);
+        assertTrue(length <= InstallerOutput.MAX_LENGTH, "kept " + length);
         assertEquals("last\n", printed.get(printed.size() - 1).text());
         assertTrue(printed.size() < lines, "the oldest went");
     }

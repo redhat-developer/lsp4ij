@@ -22,6 +22,7 @@ import com.intellij.openapi.actionSystem.CommonDataKeys;
 import com.intellij.openapi.actionSystem.impl.SimpleDataContext;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.util.Disposer;
+import com.intellij.testFramework.LeakHunter;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.TestActionEvent;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
@@ -37,8 +38,13 @@ import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguag
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import org.jetbrains.annotations.NotNull;
 
+import java.lang.ref.WeakReference;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -63,6 +69,8 @@ public class ShowInstallerOutputTest extends BasePlatformTestCase {
 
     private final Map<String, Boolean> results = new ConcurrentHashMap<>();
     private final List<Notification> notifications = new CopyOnWriteArrayList<>();
+    // The contexts of the installations, weakly, so that the test doesn't keep them
+    private final List<WeakReference<InstallerContext>> contexts = new CopyOnWriteArrayList<>();
     private UserDefinedLanguageServerDefinition definition;
 
     @Override
@@ -73,6 +81,7 @@ public class ShowInstallerOutputTest extends BasePlatformTestCase {
             return new InstallerTask(null, name, null, null, descriptor) {
                 @Override
                 public boolean run(@NotNull InstallerContext context) {
+                    contexts.add(new WeakReference<>(context));
                     if (name.equals("run")) {
                         context.print("added 1 package: test-server@1.2.3");
                         context.printProgress("50%");
@@ -126,6 +135,21 @@ public class ShowInstallerOutputTest extends BasePlatformTestCase {
         assertEquals(NotificationType.ERROR, notification.getType());
         List<AnAction> actions = notification.getActions();
         assertSame("before the IDE's log: " + actions, showOutput(notification), actions.get(0));
+    }
+
+    public void testTheNotificationKeepsOnlyWhatTheInstallationPrinted() {
+        results.put("run", false);
+
+        Notification notification = install();
+
+        // The context holds what the installation was started from, as the Settings page, which a notification that
+        // IntelliJ keeps in its history would otherwise keep once it is closed (#2657). LeakHunter also follows the
+        // static fields of the classes it meets, which reach the whole IDE, so only the context of this installation
+        // is looked for, not any other which something else may hold
+        assertFalse("the tasks of the installation ran", contexts.isEmpty());
+        Set<InstallerContext> ofThisInstallation = Collections.newSetFromMap(new IdentityHashMap<>());
+        contexts.stream().map(WeakReference::get).filter(Objects::nonNull).forEach(ofThisInstallation::add);
+        LeakHunter.checkLeak(showOutput(notification), InstallerContext.class, ofThisInstallation::contains);
     }
 
     public void testTheWindowShowsWhatTheInstallationPrinted() {

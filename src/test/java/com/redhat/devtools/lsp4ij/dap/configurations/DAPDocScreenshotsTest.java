@@ -14,7 +14,9 @@ import com.intellij.diff.DiffManager;
 import com.intellij.diff.tools.util.DiffSplitter;
 import com.intellij.execution.RunManager;
 import com.intellij.execution.RunnerAndConfigurationSettings;
+import com.intellij.execution.impl.ConsoleViewImpl;
 import com.intellij.execution.impl.SingleConfigurationConfigurable;
+import com.intellij.execution.ui.ConsoleViewContentType;
 import com.intellij.icons.AllIcons;
 import com.intellij.ide.ui.html.LafCssProviderKt;
 import com.intellij.ide.ui.laf.LookAndFeelThemeAdapter;
@@ -83,6 +85,8 @@ import com.redhat.devtools.lsp4ij.dap.settings.DebugAdapterServerListConfigurabl
 import com.redhat.devtools.lsp4ij.dap.settings.ui.ChooseDebugServerTemplatePopupUI;
 import com.redhat.devtools.lsp4ij.dap.settings.ui.NewDebugAdapterServerDialog;
 import com.redhat.devtools.lsp4ij.dap.settings.ui.NewDebugAdapterServerDialogs;
+import com.redhat.devtools.lsp4ij.installation.InstallerOutputDialogs;
+import com.redhat.devtools.lsp4ij.installation.definition.InstallerOutput.PrintedText;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateBase;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateManager;
@@ -206,6 +210,9 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
     private static final int DIFFERENCES_HEIGHT = 400;
     // The home directory of the examples of the documentation
     private static final String HOME = "/home/user";
+    // The window of Show Installer Output, as large as its console needs to show all of what the installation printed
+    private static final int INSTALLER_OUTPUT_WIDTH = 1080;
+    private static final int INSTALLER_OUTPUT_HEIGHT = 400;
     // The rectangles of the screenshots which the documentation has
     private static final Color CALLOUT_COLOR = new Color(0xE0, 0x1B, 0x24);
     private static final float CALLOUT_WIDTH = 2.5f;
@@ -496,6 +503,8 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
                 .callout(ui -> ui.union(ui.button("This IDE"), ui.textStartingWith("In .lsp4ij/lsp/"))));
         // The notification of a window/showMessage, with the action of the link of its message under it (#2655)
         shots.add(notification("../../images/lsp-support/window_showMessage.png"));
+        // The window of Show Installer Output, with what a Reinstall of a language server printed (#2772)
+        shots.add(installerOutput("../../images/user-defined-ls/InstallerOutput.png"));
         return shots;
     }
 
@@ -610,6 +619,14 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
         return new Shot(path, Kind.NOTIFICATION, null, null, null);
     }
 
+    /**
+     * Returns a screenshot of the window of Show Installer Output, with what a Reinstall of the TypeScript language
+     * server printed.
+     */
+    private static @NotNull Shot installerOutput(@NotNull String path) {
+        return new Shot(path, Kind.INSTALLER_OUTPUT, null, null, null);
+    }
+
     // Rendering
 
     /**
@@ -620,7 +637,7 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
      */
     private enum Kind {
         RUN_CONFIGURATION, DIFFERENCES, SETTINGS, DEBUG_ADAPTERS, LANGUAGE_SERVERS, NEW_LANGUAGE_SERVER, NEW_DEBUG_ADAPTER,
-        NOTIFICATION
+        NOTIFICATION, INSTALLER_OUTPUT
     }
 
     /**
@@ -776,6 +793,7 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
             case DEBUG_ADAPTERS, LANGUAGE_SERVERS -> showSettingsList(shot);
             case NEW_LANGUAGE_SERVER, NEW_DEBUG_ADAPTER -> showNewServer(shot);
             case NOTIFICATION -> showNotification();
+            case INSTALLER_OUTPUT -> showInstallerOutput();
         };
     }
 
@@ -1150,6 +1168,40 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
      * as the IDE shows it at the width of its balloons, and painted as the balloon paints it in its window, which a
      * test can't show.
      */
+    private @NotNull Picture showInstallerOutput() {
+        String serverDist = HOME + "/.lsp4ij/lsp/typescript-language-server";
+        // As the TypeScript Language Server template's installer prints it, with its lines and their content types
+        DialogWrapper dialog = InstallerOutputDialogs.create(getProject(), "TypeScript Language Server", List.of(
+                new PrintedText("TypeScript Language Server\n", ConsoleViewContentType.NORMAL_OUTPUT),
+                new PrintedText("\n- Step: Install TypeScript Language Server\n",
+                        ConsoleViewContentType.LOG_INFO_OUTPUT),
+                new PrintedText("> npm install typescript-language-server typescript@6 --force\n",
+                        ConsoleViewContentType.NORMAL_OUTPUT),
+                new PrintedText("Working directory: " + serverDist + "/node_modules\n",
+                        ConsoleViewContentType.SYSTEM_OUTPUT),
+                new PrintedText("PATH: /usr/local/bin:/usr/bin:/bin\n", ConsoleViewContentType.SYSTEM_OUTPUT),
+                new PrintedText("\n", ConsoleViewContentType.NORMAL_OUTPUT),
+                new PrintedText("added 4 packages in 2s\n", ConsoleViewContentType.NORMAL_OUTPUT),
+                new PrintedText("Exit code: 0\n", ConsoleViewContentType.SYSTEM_OUTPUT),
+                new PrintedText("\n- Step: Configure TypeScript Language Server command\n",
+                        ConsoleViewContentType.LOG_INFO_OUTPUT),
+                new PrintedText("Start server command=\"" + serverDist
+                        + "/node_modules/.bin/typescript-language-server\" --stdio\n",
+                        ConsoleViewContentType.NORMAL_OUTPUT)));
+        cleanups.push(() -> dialog.close(DialogWrapper.CANCEL_EXIT_CODE));
+        var console = (ConsoleViewImpl) InstallerOutputDialogs.getConsole(dialog);
+        console.flushDeferredText();
+        // Without a window, the console is under the topmost parent of the content of the dialog
+        Component content = console.getComponent();
+        while (content.getParent() != null) {
+            content = content.getParent();
+        }
+        JPanel root = show((JComponent) content, INSTALLER_OUTPUT_WIDTH, INSTALLER_OUTPUT_HEIGHT);
+        Ui ui = new Ui(root);
+        assertTrue("the console shows what the installation printed", console.getText().contains("added 4 packages"));
+        return new Picture(root, new Rectangle(0, 0, root.getWidth(), root.getHeight()), List.of(), ui);
+    }
+
     private @NotNull Picture showNotification() throws InterruptedException {
         // The style sheet which the IDE gives the HTML of its components as it starts, which the application of the
         // tests has none of: without it, the code of a message, as Cargo.toml, isn't in the font of the editor
