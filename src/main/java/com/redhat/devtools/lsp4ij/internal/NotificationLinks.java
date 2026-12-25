@@ -203,10 +203,18 @@ public final class NotificationLinks {
     }
 
     /**
+     * An action under a notification which answers nothing: it shows something, as a link opens a page, so that the
+     * balloon of a notification whose only actions are such fades, and one of them leaves the actions which answer
+     * the notification, as those of an installer which waits for a choice, as they were (#2655, #2772).
+     */
+    public interface ShowingAction {
+    }
+
+    /**
      * An action under a notification which opens a URL: a web page in the browser, a mail address in the mail
      * application, a local file in the application of the system.
      */
-    public static final class LinkAction extends BrowseNotificationAction {
+    public static final class LinkAction extends BrowseNotificationAction implements ShowingAction {
 
         private final @NotNull String url;
 

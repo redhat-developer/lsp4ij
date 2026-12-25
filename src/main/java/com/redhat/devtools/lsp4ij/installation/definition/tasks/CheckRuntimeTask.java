@@ -230,7 +230,19 @@ public class CheckRuntimeTask extends InstallerTask {
                 message.html(), NotificationType.ERROR);
         actions.forEach(notification::addAction);
         notification.addActions(message.actions());
+        // The installation ends with this notification, in place of the one of its end, so it has the actions of that
+        // one, as Show Installer Output (#2772), and goes to the page which started it, as the balloon of the Settings
+        // dialog, which hides those of the IDE, as the notification of a showMessage does
+        context.getNotificationActions().forEach(notification::addAction);
+        var preparer = context.getNotificationPreparer();
+        if (preparer != null) {
+            preparer.accept(notification);
+        }
         Notifications.Bus.notify(notification, context.getProject());
+        var listener = context.getNotificationListener();
+        if (listener != null) {
+            listener.accept(notification);
+        }
         // As a showMessage without actions: no second notification says it
         context.setShowNotification(false);
         context.setMessageShown();

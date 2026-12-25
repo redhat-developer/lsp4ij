@@ -682,10 +682,10 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
                     case WARNING -> MessageType.WARNING;
                     default -> MessageType.INFO;
                 };
-                // A link of the message (#2655) waits for no answer, as the link of its text didn't, so a balloon whose
-                // only actions are links fades, as it did before.
+                // A link of the message (#2655) waits for no answer, as the link of its text didn't, nor does Show
+                // Installer Output (#2772), so a balloon whose only actions are such fades, as it did before.
                 boolean hasActions = notification.getActions().stream()
-                        .anyMatch(action -> !(action instanceof NotificationLinks.LinkAction));
+                        .anyMatch(action -> !(action instanceof NotificationLinks.ShowingAction));
                 boolean isWaitingPrompt = ShowMessageTask.isWaitingInstallerPrompt(notification);
                 Balloon[] balloonRef = new Balloon[1];
                 AtomicBoolean actionHandled = new AtomicBoolean();
@@ -802,9 +802,10 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
                 if (StringUtils.isBlank(actionText)) {
                     continue;
                 }
-                // A link of the message opens as the link of its text did (#2655): it doesn't answer the notification,
-                // whose balloon stays with the actions which do, as those of an installer which waits for a choice
-                boolean answers = !(action instanceof NotificationLinks.LinkAction);
+                // A link of the message opens as the link of its text did (#2655), and Show Installer Output shows what
+                // the installation printed (#2772): neither answers the notification, whose balloon stays with the
+                // actions which do, as those of an installer which waits for a choice
+                boolean answers = !(action instanceof NotificationLinks.ShowingAction);
                 ActionLink link = new ActionLink(actionText, actionEvent -> {
                     if (notification.isExpired() || (answers && !actionHandled.compareAndSet(false, true))) {
                         return;

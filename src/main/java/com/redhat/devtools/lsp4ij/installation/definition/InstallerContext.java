@@ -168,6 +168,9 @@ public class InstallerContext implements Reporter {
     private @Nullable String installerName;
     // The actions of the notification which says that the installation failed, before the one which shows the log
     private final @NotNull List<AnAction> failureNotificationActions = new ArrayList<>();
+    private final @NotNull List<AnAction> notificationActions = new ArrayList<>();
+    // What the installation printed, for the notification which says how it ended to show it (#2772)
+    private final @NotNull InstallerOutput output = new InstallerOutput();
     // Why a task of the start of the server failed, for the start to report it
     private volatile @Nullable StartFailure startFailure;
     // Starts the server again, as once an action of the message of a failed start fixed what made it fail
@@ -294,9 +297,10 @@ public class InstallerContext implements Reporter {
     }
 
     /**
-     * Clears the console output if available.
+     * Clears the console output if available, and what {@link #getPrinted()} kept.
      */
     public void clear() {
+        output.clear();
         if (consoleProviders != null) {
             consoleProviders
                     .get()
@@ -374,6 +378,8 @@ public class InstallerContext implements Reporter {
         if (message == null) {
             return;
         }
+        // As a console shows it, which a ConsoleProvider prints on its own line
+        output.keep(message + "\n", contentType);
         if (consoleProviders != null) {
             consoleProviders
                     .get()
@@ -583,6 +589,38 @@ public class InstallerContext implements Reporter {
      */
     public void setCheckAgainAfterWaiting(boolean checkAgainAfterWaiting) {
         this.checkAgainAfterWaiting = checkAgainAfterWaiting;
+    }
+
+    /**
+     * Returns what the installation printed, as its consoles show it, whatever consoles are registered (#2772).
+     *
+     * @return what the installation printed.
+     */
+    @ApiStatus.Internal
+    public @NotNull InstallerOutput getOutput() {
+        return output;
+    }
+
+    /**
+     * Adds an action to the notification which says how the installation ended, whether it failed or not, as one which
+     * shows what it printed. The notification has it before the actions of a failure
+     * ({@link #addFailureNotificationAction(AnAction)}).
+     *
+     * @param action the action of the notification.
+     */
+    @ApiStatus.Internal
+    public void addNotificationAction(@NotNull AnAction action) {
+        notificationActions.add(action);
+    }
+
+    /**
+     * Returns the actions which {@link #addNotificationAction(AnAction)} added, in that order.
+     *
+     * @return the actions of the notification which says how the installation ended.
+     */
+    @ApiStatus.Internal
+    public @NotNull List<AnAction> getNotificationActions() {
+        return Collections.unmodifiableList(notificationActions);
     }
 
     /**

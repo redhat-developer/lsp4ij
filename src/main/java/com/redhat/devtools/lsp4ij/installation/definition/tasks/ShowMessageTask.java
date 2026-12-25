@@ -102,6 +102,11 @@ public class ShowMessageTask extends InstallerTask {
             });
         }
         notification.addActions(message.actions());
+        if (actions.isEmpty()) {
+            // The installation ends with this notification, in place of the one of its end, so it has the actions of
+            // that one, as Show Installer Output (#2772). Not a prompt, whose choice the installation waits for
+            context.getNotificationActions().forEach(notification::addAction);
+        }
         if (!actions.isEmpty()) {
             // Wake the waiting installer thread immediately when the notification is closed or expired.
             notification.whenExpired(() -> {
