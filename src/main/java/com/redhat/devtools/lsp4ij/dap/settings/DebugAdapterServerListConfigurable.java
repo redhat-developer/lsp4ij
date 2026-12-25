@@ -287,7 +287,18 @@ public class DebugAdapterServerListConfigurable extends MasterDetailsComponent i
             }
         };
 
-        List<AnAction> actions = new ArrayList<>(Arrays.asList(addAction, removeAction, Separator.create(), importAction));
+        // To a zip with a folder for each debug adapter, which Import... reads, as the language servers are exported
+        // (#2858)
+        var exportAction = new ExportDebugAdapterAction(project, DAPBundle.message("debug.adapter.action.export"),
+                DAPBundle.message("debug.adapter.action.export.description"), AllIcons.ToolbarDecorator.Export,
+                this::getSelectedUserDefinedDefinitions, this::isAnySelectedUserDefinedNodeModified);
+        var exportAllAction = new ExportDebugAdapterAction(project,
+                LanguageServerBundle.message("language.server.action.export.all"),
+                DAPBundle.message("debug.adapter.action.export.all.description"), AllIcons.Actions.MenuSaveall,
+                this::getAllUserDefinedDefinitions, this::isAnyUserDefinedNodeModified);
+
+        List<AnAction> actions = new ArrayList<>(Arrays.asList(addAction, removeAction, Separator.create(),
+                importAction, exportAction, exportAllAction));
         if (fromPopup) {
             // Between the IDE and the project, which shares a debug adapter in .lsp4ij/dap (G21 of #2588)
             actions.add(Separator.create());
@@ -394,6 +405,48 @@ public class DebugAdapterServerListConfigurable extends MasterDetailsComponent i
         public @NotNull ActionUpdateThread getActionUpdateThread() {
             return ActionUpdateThread.EDT;
         }
+    }
+
+    /**
+     * Returns the user-defined debug adapters which are selected, which Export exports.
+     */
+    private @NotNull List<UserDefinedDebugAdapterServerDefinition> getSelectedUserDefinedDefinitions() {
+        if (myTree == null) {
+            return List.of();
+        }
+        return Stream.of(myTree.getSelectedNodes(MyNode.class, null))
+                .filter(DebugAdapterServerListConfigurable::isUserDefined)
+                .map(node -> (UserDefinedDebugAdapterServerDefinition)
+                        ((DebugAdapterServerConfigurable) node.getConfigurable()).getEditableObject())
+                .toList();
+    }
+
+    /**
+     * Returns the user-defined debug adapters, which Export All exports: those which the project shares, as the list
+     * shows them first (#2588), and those of the IDE, also one which a debug adapter of the project replaces, as for
+     * the language servers. The export has no ids, so that its import makes new ones.
+     */
+    private @NotNull List<UserDefinedDebugAdapterServerDefinition> getAllUserDefinedDefinitions() {
+        if (project.isDisposed()) {
+            return List.of();
+        }
+        return Stream.concat(ProjectDebugAdapters.getSnapshot(project).getDebugAdapterServers().stream(),
+                        DebugAdapterManager.getInstance().getDebugAdapterServers().stream()
+                                .filter(UserDefinedDebugAdapterServerDefinition.class::isInstance)
+                                .map(UserDefinedDebugAdapterServerDefinition.class::cast))
+                .toList();
+    }
+
+    private boolean isAnySelectedUserDefinedNodeModified() {
+        return myTree != null && Stream.of(myTree.getSelectedNodes(MyNode.class, null))
+                .filter(DebugAdapterServerListConfigurable::isUserDefined)
+                .anyMatch(node -> node.getConfigurable().isModified());
+    }
+
+    private boolean isAnyUserDefinedNodeModified() {
+        return serverConfigurables().stream()
+                .anyMatch(configurable -> configurable.isModified()
+                        && configurable.getEditableObject() instanceof UserDefinedDebugAdapterServerDefinition);
     }
 
     /**

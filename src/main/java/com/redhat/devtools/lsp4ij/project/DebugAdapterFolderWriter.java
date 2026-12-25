@@ -20,6 +20,8 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
 import com.intellij.application.options.CodeStyle;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.util.SystemInfo;
+import com.intellij.util.SystemProperties;
 import com.redhat.devtools.lsp4ij.dap.DebugMode;
 import com.redhat.devtools.lsp4ij.dap.LaunchConfiguration;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
@@ -108,6 +110,15 @@ public final class DebugAdapterFolderWriter {
             .create();
 
     private static final String JSON_EXTENSION = ".json";
+    // As the export of a language server: HTML escaped, and without nulls
+    private static final Gson EXPORT_GSON = new GsonBuilder().setPrettyPrinting().create();
+    // The export of a debug adapter of the IDE, with its command as the one of every OS
+    private static final DebugAdapterFolderWriter EXPORT = new DebugAdapterFolderWriter(null, UnaryOperator.identity(),
+            "\n");
+    // The export of the commands by OS of the folder of a debug adapter of a project, of which the command of its model
+    // is the one of this OS
+    private static final DebugAdapterFolderWriter EXPORT_OF_THIS_OS =
+            new DebugAdapterFolderWriter(ServerTemplate.OS_KEY, UnaryOperator.identity(), "\n");
     // Merges a changed socket into that of the file, as for a language server
     private static final TemplateJsonEntries ENTRIES = new TemplateJsonEntries(false);
     private static final Set<String> SOCKET_KEYS = Set.of(SOCKET_MODE_JSON_PROPERTY, SOCKET_HOST_JSON_PROPERTY,
@@ -156,6 +167,71 @@ public final class DebugAdapterFolderWriter {
     public static @NotNull DebugAdapterFolderWriter forProject(@NotNull Project project) {
         return new DebugAdapterFolderWriter(ServerTemplate.OS_KEY, ProjectServerPathCodec.of(project)::collapse,
                 CodeStyle.getProjectOrDefaultSettings(project).getLineSeparator());
+    }
+
+    /**
+     * Returns the files of the given debug adapter in a zip export, which {@code Import...} reads as a custom template
+     * (#2858): a {@code template.json} without the id, the template id and the ignored version of the template, which
+     * the importer chooses, with the command as {@code default}; the debug configurations, in files named as in the
+     * folder of a project, with the default of each debug mode which isn't the first by the names of the files named in
+     * {@code template.json}; and {@code installer.json}, if the debug adapter has an installer. A debug adapter of a
+     * project has its command and its transport as its folder has them, which the team shares, and the commands of the
+     * other OSes which the {@code template.json} which its model was read from has, rather than only the one of this
+     * OS. The paths of the user's home, and of the project for a debug adapter of a project, are written as their
+     * macros in the installer and the debug configurations, which the storage of the IDE expands as it loads them, as
+     * a copy to a project writes them, so that the export is the same on every machine. The base of the template
+     * ({@code base/}) and the environment variables aren't exported, as for a language server.
+     *
+     * @param definition a user-defined debug adapter.
+     * @return the texts of the files of the export, by their names.
+     * @throws IOException             if the {@code template.json} which the model of a debug adapter of a project was
+     *                                 read from isn't known, or isn't a JSON object: the commands of the other OSes
+     *                                 would be lost.
+     * @throws NotAJsonObjectException if a debug configuration isn't a JSON object, which the import would refuse.
+     */
+    public static @NotNull Map<String, String> export(@NotNull UserDefinedDebugAdapterServerDefinition definition)
+            throws IOException {
+        if (definition instanceof ProjectUserDefinedDebugAdapterServerDefinition projectAdapter) {
+            // The template.json which the model was read from, rather than the folder now, which a merge can have
+            // broken while the debug adapter keeps the model it had
+            FolderRevision revision = projectAdapter.getRevision();
+            JsonElement json = revision != null ? JsonFileTexts.parse(revision.files().get(TEMPLATE_FILE_NAME)) : null;
+            if (json == null || !json.isJsonObject()) {
+                throw new IOException("the " + TEMPLATE_FILE_NAME + " of its folder " + projectAdapter.getFolder()
+                        + " can't be read, which has the commands of the other OSes");
+            }
+            return EXPORT.export(ProjectDebugAdapterModel.of(definition)
+                    .withPathMacros(ProjectServerPathCodec.of(projectAdapter.getProject())), json.getAsJsonObject());
+        }
+        var userHome = new ProjectServerPathCodec(null, SystemProperties.getUserHome(),
+                SystemInfo.isFileSystemCaseSensitive);
+        return EXPORT.export(ProjectDebugAdapterModel.of(definition).withPathMacros(userHome), null);
+    }
+
+    private @NotNull Map<String, String> export(@NotNull ProjectDebugAdapterModel model,
+                                                @Nullable JsonObject template) {
+        var configurations = model.launchConfigurations();
+        configurations.forEach(DebugAdapterFolderWriter::requireJsonObject);
+        List<String> names = fileNames(configurations, Set.of());
+        var values = templateValues(model, null, names);
+        values.remove(IGNORED_TEMPLATE_VERSION_JSON_PROPERTY);
+        if (template != null) {
+            // The command of the model is the one of this OS among them, as the folder was read or written
+            values.put(LAUNCH_PROPERTY, EXPORT_OF_THIS_OS.writer.commands(LAUNCH_PROPERTY, model.command(), template));
+            // The socket of the folder, as its write keeps it, which the commands of the other OSes may need though
+            // the one of this OS gives the transport without it, as a wrapper for Windows over the standard input and
+            // output whose arguments have a ${port}
+            values.put(SOCKET_JSON_PROPERTY, socket(model, template));
+        }
+        Map<String, String> files = new LinkedHashMap<>();
+        files.put(TEMPLATE_FILE_NAME, EXPORT_GSON.toJson(JsonFileTexts.merge(null, values)));
+        for (int i = 0; i < configurations.size(); i++) {
+            files.put(names.get(i), text(configurations.get(i)));
+        }
+        if (StringUtils.isNotBlank(model.installerConfiguration())) {
+            files.put(INSTALLER_FILE_NAME, model.installerConfiguration());
+        }
+        return files;
     }
 
     /**
@@ -327,7 +403,8 @@ public final class DebugAdapterFolderWriter {
      * Tells that a debug configuration isn't a JSON object, which a folder can't keep: the user can have typed it,
      * unlike an id which isn't a UUID, which is a bug.
      */
-    static final class NotAJsonObjectException extends IllegalArgumentException {
+    @ApiStatus.Internal
+    public static final class NotAJsonObjectException extends IllegalArgumentException {
 
         NotAJsonObjectException(@NotNull String message) {
             super(message);

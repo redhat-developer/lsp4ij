@@ -18,32 +18,20 @@ import com.intellij.notification.Notifications;
 import com.intellij.openapi.actionSystem.ActionUpdateThread;
 import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
-import com.intellij.openapi.fileChooser.*;
 import com.intellij.openapi.project.DumbAware;
 import com.intellij.openapi.project.Project;
-import com.intellij.openapi.project.ProjectUtil;
-import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
-import com.intellij.openapi.vfs.VirtualFileWrapper;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateManager;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
-import com.redhat.devtools.lsp4ij.ui.IdeFileChoosers;
+import com.redhat.devtools.lsp4ij.templates.ServerExportZip;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.TestOnly;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import javax.swing.Icon;
-import java.io.File;
-import java.io.IOException;
-import java.nio.file.AtomicMoveNotSupportedException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
@@ -164,66 +152,21 @@ public class ExportServerAction extends AnAction implements DumbAware {
         if (exportable.isEmpty()) {
             return;
         }
-        FileChooserFactory fileChooserFactory = FileChooserFactory.getInstance();
-        // IntelliJ's own save dialog, as the Import... of a template has it, rather than the native dialog of macOS and
-        // Windows (#2771)
-        FileSaverDescriptor fileSaverDescriptor = IdeFileChoosers.inIdeChooser(new FileSaverDescriptor(
+        Notification notification = ServerExportZip.save(project, getExportTexts(),
+                zip -> exportToZipWithNotification(zip, exportable));
+        if (notification != null) {
+            notifyResult(e, project, notification);
+        }
+    }
+
+    private static @NotNull ServerExportZip.Texts getExportTexts() {
+        return new ServerExportZip.Texts(
                 LanguageServerBundle.message("action.lsp.console.explorer.export.servers.zip.save.title"),
-                LanguageServerBundle.message("action.lsp.console.explorer.export.servers.zip.save.description"), "zip"));
-        FileSaverDialog fileSaverDialog = fileChooserFactory.createSaveFileDialog(fileSaverDescriptor, project);
-
-        // In the folder of the project, rather than where the save dialog of the system was last, as in another
-        // project; and where the dialog chooses without a project, as in the Settings of the Welcome screen (#2764)
-        VirtualFile projectDir = project != null && !project.isDefault() ? ProjectUtil.guessProjectDir(project) : null;
-        VirtualFileWrapper fileWrapper = fileSaverDialog.save(projectDir, getSuggestedFileName(LocalDate.now()));
-        if (fileWrapper == null) {
-            return;
-        }
-        File targetFile = fileWrapper.getFile();
-        Path targetPath = targetFile.toPath();
-        Path parentDir = targetPath.getParent();
-        if (parentDir == null || !Files.isDirectory(parentDir)) {
-            Notification notification = createErrorNotification(
-                    LanguageServerBundle.message("action.lsp.console.explorer.export.servers.notification.message.create.failed",
-                            targetFile.getAbsolutePath()));
-            notifyResult(e, project, notification);
-            return;
-        }
-
-        boolean existedBefore = Files.exists(targetPath);
-        Path tempPath = null;
-        try {
-            tempPath = Files.createTempFile(parentDir, ".lsp4ij-export-", ".zip.tmp");
-            VirtualFile tempZip = LocalFileSystem.getInstance().refreshAndFindFileByIoFile(tempPath.toFile());
-            if (tempZip == null) {
-                Notification notification = createErrorNotification(
-                        LanguageServerBundle.message("action.lsp.console.explorer.export.servers.notification.message.create.failed",
-                                targetFile.getAbsolutePath()));
-                notifyResult(e, project, notification);
-                return;
-            }
-            Notification notification = exportToZipWithNotification(tempZip, exportable);
-            if (notification.getType() == NotificationType.ERROR) {
-                notifyResult(e, project, notification);
-                return;
-            }
-            publishExportFile(tempPath, targetPath, existedBefore);
-            refreshExportedVirtualFile(targetFile);
-            notifyResult(e, project, notification);
-        } catch (IOException ex) {
-            LOGGER.warn("Failed to export language servers to '{}'", targetFile.getAbsolutePath(), ex);
-            String reason = ex.getLocalizedMessage();
-            Notification notification = (reason != null && !reason.isBlank())
-                    ? getNotification(0, reason)
-                    : createErrorNotification(LanguageServerBundle.message(
-                            "action.lsp.console.explorer.export.servers.notification.message.create.failed",
-                            targetFile.getAbsolutePath()));
-            notifyResult(e, project, notification);
-        } finally {
-            if (tempPath != null) {
-                deleteTempExportFile(tempPath);
-            }
-        }
+                LanguageServerBundle.message("action.lsp.console.explorer.export.servers.zip.save.description"),
+                getSuggestedFileName(LocalDate.now()),
+                path -> createErrorNotification(LanguageServerBundle.message(
+                        "action.lsp.console.explorer.export.servers.notification.message.create.failed", path)),
+                reason -> getNotification(0, reason));
     }
 
     private void notifyResult(@NotNull AnActionEvent e,
@@ -232,42 +175,6 @@ public class ExportServerAction extends AnAction implements DumbAware {
         Notifications.Bus.notify(notification, project);
         if (feedbackHandler != null) {
             feedbackHandler.accept(e, notification);
-        }
-    }
-
-    private static final Logger LOGGER = LoggerFactory.getLogger(ExportServerAction.class);
-
-    private static void publishExportFile(@NotNull Path tempPath,
-                                          @NotNull Path targetPath,
-                                          boolean existedBefore) throws IOException {
-        if (existedBefore) {
-            try {
-                Files.move(tempPath, targetPath, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-            } catch (AtomicMoveNotSupportedException ex) {
-                Files.move(tempPath, targetPath, StandardCopyOption.REPLACE_EXISTING);
-            }
-        } else {
-            // Do not pass REPLACE_EXISTING or ATOMIC_MOVE when destination was initially absent,
-            // so a file created concurrently by another process is never overwritten.
-            Files.move(tempPath, targetPath);
-        }
-    }
-
-    private static void refreshExportedVirtualFile(@NotNull File targetFile) {
-        LocalFileSystem localFileSystem = LocalFileSystem.getInstance();
-        VirtualFile existing = localFileSystem.findFileByIoFile(targetFile);
-        if (existing != null) {
-            existing.refresh(false, false);
-        } else {
-            localFileSystem.refreshAndFindFileByIoFile(targetFile);
-        }
-    }
-
-    private static void deleteTempExportFile(@NotNull Path tempPath) {
-        try {
-            Files.deleteIfExists(tempPath);
-        } catch (IOException ex) {
-            LOGGER.warn("Failed to delete temporary export file '{}'", tempPath, ex);
         }
     }
 

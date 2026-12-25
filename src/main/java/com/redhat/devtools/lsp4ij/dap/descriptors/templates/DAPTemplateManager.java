@@ -15,13 +15,19 @@ import static com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplate.L
 import static com.redhat.devtools.lsp4ij.templates.ServerTemplate.INSTALLER_FILE_NAME;
 import static com.redhat.devtools.lsp4ij.templates.ServerTemplate.TEMPLATE_FILE_NAME;
 
+import java.io.ByteArrayOutputStream;
 import java.io.FileNotFoundException;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.TreeMap;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
@@ -34,12 +40,16 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.application.WriteAction;
 import com.intellij.openapi.vfs.VfsUtilCore;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.dap.DebugMode;
 import com.redhat.devtools.lsp4ij.dap.LaunchConfiguration;
+import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.project.DebugAdapterFolderReader;
+import com.redhat.devtools.lsp4ij.project.DebugAdapterFolderWriter;
+import com.redhat.devtools.lsp4ij.templates.ServerFolderNames;
 import com.redhat.devtools.lsp4ij.templates.ServerTemplateManager;
 
 /**
@@ -260,75 +270,41 @@ public class DAPTemplateManager extends ServerTemplateManager<DAPTemplate> {
     }
 
     /**
-     * Exports one or more DAP templates to a zip file
+     * Writes the given user-defined debug adapters to the given zip, each in a folder named after it, made unique as
+     * the folders of the language servers of an export are, which {@code Import...} reads as a custom template
+     * ({@link DebugAdapterFolderWriter#export}, #2858).
      *
-     * @param exportZip     target zip
-     * @param lsDefinitions to export
+     * @param exportZip   the zip.
+     * @param definitions the debug adapters.
+     * @return the number of debug adapters which were exported.
+     * @throws IOException if the files of a debug adapter can't be read, if a debug configuration isn't a JSON object,
+     *                     which the import would refuse, or if the zip can't be written.
      */
-/*    public int exportDapTemplates(@NotNull VirtualFile exportZip, @NotNull List<DAPDefinition> lsDefinitions) {
-        return ApplicationManager.getApplication().runWriteAction((Computable<Integer>) () -> {
-            try {
-                SimpleEntry<Integer, byte[]> result = createZipFromDAPs(lsDefinitions);
-                exportZip.setBinaryContent(result.getValue());
-                return result.getKey();
-            } catch (IOException ex) {
-                LOGGER.warn(ex.getLocalizedMessage(), ex);
-                return 0;
+    @ApiStatus.Internal
+    public int exportDebugAdapters(@NotNull VirtualFile exportZip,
+                                   @NotNull List<? extends UserDefinedDebugAdapterServerDefinition> definitions)
+            throws IOException {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (ZipOutputStream zip = new ZipOutputStream(bytes)) {
+            Set<String> usedFolderNames = new HashSet<>();
+            for (var definition : definitions) {
+                Map<String, String> files;
+                try {
+                    files = DebugAdapterFolderWriter.export(definition);
+                } catch (DebugAdapterFolderWriter.NotAJsonObjectException | IOException e) {
+                    // Which of the debug adapters of an Export All
+                    throw new IOException(definition.getDisplayName() + ": " + e.getMessage(), e);
+                }
+                String folderName = ServerFolderNames.allocateUniqueFolderName(definition.getDisplayName(),
+                        usedFolderNames);
+                for (var file : files.entrySet()) {
+                    zip.putNextEntry(new ZipEntry(folderName + "/" + file.getKey()));
+                    zip.write(file.getValue().getBytes(StandardCharsets.UTF_8));
+                    zip.closeEntry();
+                }
             }
-        });
-    }
-*/
-    /**
-     * Creates a zip file by handling each user defined DAP definitions
-     *
-     * @return zip file as a byte array
-     * @throws IOException if an IO error occurs when writing to the zip file
-     */
-  /*  private SimpleEntry<Integer, byte[]> createZipFromDAPs(@NotNull List<DAPDefinition> lsDefinitions) throws IOException {
-        Integer count = 0;
-        ByteArrayOutputStream baos = new ByteArrayOutputStream();
-        ZipOutputStream zos = new ZipOutputStream(baos);
-
-        for (DAPDefinition lsDefinition : lsDefinitions) {
-            Gson gson = new GsonBuilder()
-                    .registerTypeAdapter(UserDefinedDAPDefinition.class, new DAPDefinitionSerializer())
-                    .setPrettyPrinting()
-                    .create();
-            String template = gson.toJson(lsDefinition);
-            String initializationOptions = ((UserDefinedDAPDefinition) lsDefinition).getInitializationOptionsContent();
-            String settings = ((UserDefinedDAPDefinition) lsDefinition).getConfigurationContent();
-            String settingsSchema = ((UserDefinedDAPDefinition) lsDefinition).getConfigurationSchemaContent();
-            String clientSettings = ((UserDefinedDAPDefinition) lsDefinition).getClientConfigurationContent();
-            lsName = lsDefinition.getDisplayName();
-
-            writeToZip(TEMPLATE_FILE_NAME, template, zos);
-            writeToZip(INITIALIZATION_OPTIONS_FILE_NAME, initializationOptions, zos);
-            writeToZip(SETTINGS_FILE_NAME, settings, zos);
-            writeToZip(SETTINGS_SCHEMA_FILE_NAME, settingsSchema, zos);
-            writeToZip(CLIENT_SETTINGS_FILE_NAME, clientSettings, zos);
-            zos.closeEntry();
-            count++;
         }
-
-        zos.close();
-        return new SimpleEntry<>(count, baos.toByteArray());
+        WriteAction.runAndWait(() -> exportZip.setBinaryContent(bytes.toByteArray()));
+        return definitions.size();
     }
-*/
-    /**
-     * Writes a file (name + content) to a zip output stream
-     *
-     * @param filename name of the file to write
-     * @param content  file content
-     * @param zos      to write the file to
-     */
-  /*  private void writeToZip(String filename, String content, ZipOutputStream zos) throws IOException {
-        if (StringUtils.isBlank(content)) {
-            content = "{}";
-        }
-
-        ZipEntry entry = new ZipEntry(lsName + "/" + filename);
-        zos.putNextEntry(entry);
-        zos.write(content.getBytes(StandardCharsets.UTF_8));
-        zos.closeEntry();
-    }*/
 }
