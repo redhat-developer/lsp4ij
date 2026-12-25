@@ -48,7 +48,6 @@ import static com.redhat.devtools.lsp4ij.dap.DAPIJUtils.getFilePath;
 /**
  * Debug Adapter Protocol (DAP) server descriptor factory.
  */
-@ApiStatus.Experimental
 public abstract class DebugAdapterDescriptorFactory implements DebuggableFile {
 
     private static final LaunchConfiguration DEFAULT_LAUNCH_CONFIGURATION = new LaunchConfiguration("default_launch", "Launch file",

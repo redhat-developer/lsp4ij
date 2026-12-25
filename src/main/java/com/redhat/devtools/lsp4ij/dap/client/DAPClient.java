@@ -3589,6 +3589,8 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
      *
      * @return true if the debug adapter supports the clipboard context of the 'evaluate' request and false otherwise.
      */
+    // New in 0.31.2: experimental for a release, as new API is, while the API of DAPClient is stable (#2750)
+    @ApiStatus.Experimental
     public boolean isSupportsClipboardContext() {
         return Boolean.TRUE.equals(getCapabilities().getSupportsClipboardContext());
     }

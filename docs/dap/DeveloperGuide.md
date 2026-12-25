@@ -12,7 +12,15 @@ To improve the user experience, it is possible to register a custom DAP server v
 * to [manage its own type of breakpoints](#manage-your-own-type-of-breakpoints) to avoid being polluted by the breakpoints of other DAP servers.
 * to [customize how variables and expressions are shown](#customize-variables-and-expressions).
 
-The API is experimental (`@ApiStatus.Experimental`) and can still change.
+Since LSP4IJ 0.31.2, the API that this guide describes is stable: `DebugAdapterDescriptorFactory` and
+`DefaultDebugAdapterDescriptor` are no longer `@ApiStatus.Experimental`, and LSP4IJ keeps the API compatible. What is
+still experimental is marked `@ApiStatus.Experimental` itself:
+`DebugAdapterDescriptor#createDisassemblyBreakpointHandler`, and `DAPClient#isSupportsClipboardContext`, which is new
+in 0.31.2. The members that only LSP4IJ calls are
+`@ApiStatus.Internal`. The trace of a factory, `getServerTrace()` and `setServerTrace(ServerTrace)` of
+`DebugAdapterDescriptorFactory`, is deprecated for removal: the trace of a debug session is the one of its run
+configuration, which `DebugAdapterDescriptor#getServerTrace()` gives. Since 0.31.2 too,
+`DebugAdapterDescriptorFactory.DEFAULT_LAUNCH_CONFIGURATIONS` can't be changed.
 
 * [Before you start](#before-you-start)
 * [How a debug session starts](#how-a-debug-session-starts)

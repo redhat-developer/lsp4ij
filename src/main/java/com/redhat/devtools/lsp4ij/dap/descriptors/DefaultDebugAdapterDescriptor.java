@@ -49,7 +49,6 @@ import static com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtil
 /**
  * Debug Adapter Protocol (DAP) server descriptor.
  */
-@ApiStatus.Experimental
 public class DefaultDebugAdapterDescriptor extends DebugAdapterDescriptor {
 
     private final @NotNull String id;
