@@ -65,7 +65,11 @@ import static com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtil
  * UI panel to define a Debug Adapter Server: the settings page of a debug adapter, and the dialog of a new one. Its
  * Configuration tab is a {@link DebugSessionPanel}, which the editor of a run configuration has too, to refer to the
  * debug configurations of its debug adapter.
+ * <p>
+ * It is public for LSP4IJ's other packages, as the editor of a run configuration, and not for plugins: a plugin
+ * customizes the debug session through {@code DebugAdapterDescriptorFactory} and its descriptor (#2750).
  */
+@ApiStatus.Internal
 public class DebugAdapterServerPanel implements Disposable {
 
     private static final int COMMAND_LENGTH_MAX = 140;

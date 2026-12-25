@@ -302,10 +302,14 @@ public abstract class DebugAdapterDescriptor implements DebuggableFile {
 
     /**
      * Returns the port used by the DAP server and null otherwise.
+     * <p>
+     * It is public for LSP4IJ's {@code DAPServerReadyTracker}, which waits for the DAP server, and not for plugins: a
+     * descriptor says how to wait for its DAP server with {@link #getServerReadyConfig(DebugMode)} (#2750).
      *
      * @param processHandler the process which starts the DAP sever.
      * @return the port used by the DAP server and null otherwise.
      */
+    @ApiStatus.Internal
     @Nullable
     public static Integer getServerPort(ProcessHandler processHandler) {
         return processHandler.getUserData(DebugAdapterDescriptor.SERVER_PORT);
