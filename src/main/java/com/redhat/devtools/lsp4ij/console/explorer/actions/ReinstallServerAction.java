@@ -49,7 +49,9 @@ public class ReinstallServerAction extends InstallServerActionBase {
     private void initPresentation() {
         getTemplatePresentation().setText(LanguageServerBundle.message("action.lsp.console.explorer.reinstall.server.text"));
         getTemplatePresentation().setDescription(LanguageServerBundle.message("action.lsp.console.explorer.reinstall.server.description"));
-        getTemplatePresentation().setIcon(AllIcons.Actions.Install);
+        // Arrows, as the settings page of the language servers has had: a reinstall replaces what is installed, and
+        // its icon tells it from the one of Install if Needed, next to it (#2765)
+        getTemplatePresentation().setIcon(AllIcons.Actions.ForceRefresh);
     }
 
 }

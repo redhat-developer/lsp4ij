@@ -13,6 +13,7 @@
  *******************************************************************************/
 package com.redhat.devtools.lsp4ij.console.explorer;
 
+import com.intellij.icons.AllIcons;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.actionSystem.*;
 import com.intellij.openapi.application.ApplicationManager;
@@ -25,6 +26,7 @@ import com.intellij.ui.AnimatedIcon;
 import com.intellij.ui.PopupHandler;
 import com.intellij.ui.treeStructure.Tree;
 import com.intellij.util.concurrency.AppExecutorUtil;
+import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
 import com.redhat.devtools.lsp4ij.LanguageServerWrapper.LSPTraceMessage;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
@@ -54,6 +56,7 @@ import javax.swing.tree.TreePath;
 import java.awt.*;
 import java.util.*;
 import java.util.List;
+import java.util.stream.Stream;
 
 import static com.redhat.devtools.lsp4ij.internal.ApplicationUtils.invokeLaterIfNeeded;
 
@@ -276,6 +279,9 @@ public class LanguageServerExplorer extends SimpleToolWindowPanel implements Dis
         DefaultActionGroup group = new DefaultActionGroup();
         if (paths == null || paths.length == 0) {
             group.add(new OpenLanguageServerDialogAction(getProject()));
+            // As the settings page of the language servers has it (#2765)
+            group.addSeparator();
+            group.add(createExportAllAction());
         } else if (paths.length == 1) {
             handleSingleSelection(group);
         } else {
@@ -302,11 +308,14 @@ public class LanguageServerExplorer extends SimpleToolWindowPanel implements Dis
                 }
                 group.addSeparator();
                 if (languageServerDefinition instanceof UserDefinedLanguageServerDefinition) {
+                    // In the order and the groups of the settings page of the language servers (#2765): new, delete |
+                    // export | install if needed, reinstall, with Edit Server, which only the LSP Consoles have, after
+                    // delete
+                    group.add(new OpenLanguageServerDialogAction(getProject()));
                     group.add(new DeleteServerAction(languageServerDefinition));
                     group.add(new EditServerAction(languageServerDefinition));
-                    group.add(new ExportServerAction(Collections.singletonList(languageServerDefinition)));
                     group.addSeparator();
-                    group.add(new OpenLanguageServerDialogAction(getProject()));
+                    group.add(new ExportServerAction(Collections.singletonList(languageServerDefinition)));
                 }
                 if (languageServerDefinition.hasInstaller()) {
                     group.addSeparator();
@@ -384,9 +393,33 @@ public class LanguageServerExplorer extends SimpleToolWindowPanel implements Dis
         if (languageServerDefinitions.isEmpty() || languageServerDefinitions.size() == 1) {
             // Fallback to single selection if no multiple language servers were selected
             handleSingleSelection(group);
+        } else if (languageServerDefinitions.stream().anyMatch(UserDefinedLanguageServerDefinition.class::isInstance)) {
+            // Delete Servers, as the settings page of the language servers deletes several (#2765)
+            group.add(new DeleteServerAction(languageServerDefinitions));
+            group.addSeparator();
         }
         group.add(new ExportServerAction(languageServerDefinitions));
 
+    }
+
+    /**
+     * Creates Export All, which exports the user-defined language servers of the project and of the IDE, as the one of
+     * the settings page of the language servers does (#2765).
+     */
+    private @NotNull ExportServerAction createExportAllAction() {
+        Project project = getProject();
+        return new ExportServerAction(
+                () -> project.isDisposed() ? List.of() : Stream.concat(
+                                ProjectLanguageServers.getSnapshot(project).getServerDefinitions().stream(),
+                                LanguageServersRegistry.getInstance().getServerDefinitions().stream()
+                                        .filter(UserDefinedLanguageServerDefinition.class::isInstance))
+                        .map(LanguageServerDefinition.class::cast)
+                        .toList(),
+                LanguageServerBundle.message("language.server.action.export.all"),
+                LanguageServerBundle.message("language.server.action.export.all.description"),
+                AllIcons.Actions.MenuSaveall,
+                ActionUpdateThread.BGT,
+                null);
     }
 
     public Tree getTree() {

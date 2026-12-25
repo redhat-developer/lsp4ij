@@ -709,7 +709,7 @@ public class LanguageServerListProjectGroupsTest extends ProjectLanguageServersT
         openSettings();
         select(projectServer);
 
-        perform(toolbarAction("language.server.action.remove"));
+        perform(toolbarAction("action.lsp.console.explorer.delete.server.text"));
 
         assertNull(ProjectLanguageServers.getInstance(getProject()).getServerDefinition(serverId));
         assertFalse("the folder is removed", Files.exists(folder));
@@ -726,7 +726,7 @@ public class LanguageServerListProjectGroupsTest extends ProjectLanguageServersT
         select(projectServer);
         TestDialogManager.setTestDialog(TestDialog.NO);
 
-        perform(toolbarAction("language.server.action.remove"));
+        perform(toolbarAction("action.lsp.console.explorer.delete.server.text"));
 
         assertSame(projectServer, ProjectLanguageServers.getInstance(getProject()).getServerDefinition(serverId));
         assertTrue(Files.exists(projectServer.getFolder()));
@@ -1591,7 +1591,7 @@ public class LanguageServerListProjectGroupsTest extends ProjectLanguageServersT
         viewOf(projectServer).setCommandLine("project-server --edited");
         select(projectServer);
 
-        perform(toolbarAction("language.server.action.remove"));
+        perform(toolbarAction("action.lsp.console.explorer.delete.server.text"));
 
         assertNull(ProjectLanguageServers.getInstance(getProject()).getServerDefinition(projectServer.getId()));
         assertNull(MasterDetailsComponent.findNodeByObject(root(), projectServer));

@@ -27,6 +27,7 @@ import com.intellij.openapi.options.SearchableConfigurable;
 import com.intellij.openapi.project.DumbAwareAction;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.MasterDetailsComponent;
+import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.util.NlsContexts;
 import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.ui.EditorNotificationPanel;
@@ -71,6 +72,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /**
@@ -226,21 +228,30 @@ public class DebugAdapterServerListConfigurable extends MasterDetailsComponent i
             @Override
             public void actionPerformed(@NotNull AnActionEvent e) {
                 MyNode[] selectedNodes = myTree.getSelectedNodes(MyNode.class, null);
-                for (var selectedNode : selectedNodes) {
-                    if (isUserDefined(selectedNode)) {
-                        var serverDefinition = ((DebugAdapterServerConfigurable) selectedNode.getConfigurable()).getEditableObject();
-                        if (serverDefinition instanceof ProjectUserDefinedDebugAdapterServerDefinition projectAdapter) {
-                            // With its folder, once the user confirmed that it is removed for everybody (#2588). The
-                            // user removes the edits of its page too, which the sync of the removal doesn't warn of
-                            removedByTheUser.add(projectAdapter);
-                            try {
-                                DebugAdapterStoreActions.removeFromProject(project, projectAdapter);
-                            } finally {
-                                removedByTheUser.remove(projectAdapter);
-                            }
-                        } else {
-                            DebugAdapterManager.getInstance().removeDebugAdapterServer(serverDefinition);
+                List<DebugAdapterServerDefinition> selected = Stream.of(selectedNodes)
+                        .filter(DebugAdapterServerListConfigurable::isUserDefined)
+                        .map(node -> ((DebugAdapterServerConfigurable) node.getConfigurable()).getEditableObject())
+                        .toList();
+                // A debug adapter of the IDE once the user confirmed it, as a language server of the IDE (#2765); one
+                // of the project asks on its own, as its folder is removed for everybody
+                List<DebugAdapterServerDefinition> ofTheIde = selected.stream()
+                        .filter(serverDefinition -> !(serverDefinition instanceof ProjectUserDefinedDebugAdapterServerDefinition))
+                        .toList();
+                if (!ofTheIde.isEmpty() && !confirmRemoval(ofTheIde)) {
+                    return;
+                }
+                for (var serverDefinition : selected) {
+                    if (serverDefinition instanceof ProjectUserDefinedDebugAdapterServerDefinition projectAdapter) {
+                        // With its folder, once the user confirmed that it is removed for everybody (#2588). The
+                        // user removes the edits of its page too, which the sync of the removal doesn't warn of
+                        removedByTheUser.add(projectAdapter);
+                        try {
+                            DebugAdapterStoreActions.removeFromProject(project, projectAdapter);
+                        } finally {
+                            removedByTheUser.remove(projectAdapter);
                         }
+                    } else {
+                        DebugAdapterManager.getInstance().removeDebugAdapterServer(serverDefinition);
                     }
                 }
             }
@@ -308,6 +319,26 @@ public class DebugAdapterServerListConfigurable extends MasterDetailsComponent i
                             (ProjectUserDefinedDebugAdapterServerDefinition) definition)));
         }
         return actions;
+    }
+
+    /**
+     * Asks the user to confirm that the given debug adapters of the IDE are removed, naming the debug adapter, or the
+     * number of them and their names, as the settings of the language servers ask before they delete one (#2765).
+     *
+     * @return true if the user confirmed it.
+     */
+    private boolean confirmRemoval(@NotNull List<DebugAdapterServerDefinition> servers) {
+        boolean single = servers.size() == 1;
+        String message = single
+                ? DAPBundle.message("debug.adapter.action.remove.confirm.message", servers.get(0).getDisplayName())
+                : DAPBundle.message("debug.adapter.action.remove.confirm.message.several", servers.size(),
+                servers.stream().map(DebugAdapterServerDefinition::getDisplayName).collect(Collectors.joining(", ")));
+        return Messages.showOkCancelDialog(project, message,
+                DAPBundle.message(single
+                        ? "debug.adapter.action.remove.confirm.title"
+                        : "debug.adapter.action.remove.confirm.title.several"),
+                DAPBundle.message("debug.adapter.action.remove.confirm.ok"),
+                Messages.getCancelButton(), Messages.getWarningIcon()) == Messages.OK;
     }
 
     /**

@@ -220,7 +220,7 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
         assertEquals(popupTexts, nonSeparatorTexts(popupActions));
 
         // Actions that read myTree selection or configurable modified state in update() must run on EDT
-        assertEquals(ActionUpdateThread.EDT, actionByText(toolbarActions, "language.server.action.remove").getActionUpdateThread());
+        assertEquals(ActionUpdateThread.EDT, actionByText(toolbarActions, "action.lsp.console.explorer.delete.server.text").getActionUpdateThread());
         assertEquals(ActionUpdateThread.EDT, actionByText(toolbarActions, "action.lsp.console.explorer.export.server.text").getActionUpdateThread());
         assertEquals(ActionUpdateThread.EDT, actionByText(toolbarActions, "language.server.action.export.all").getActionUpdateThread());
         assertEquals(ActionUpdateThread.EDT, actionByText(toolbarActions, "action.lsp.console.explorer.install.server.text").getActionUpdateThread());
@@ -237,7 +237,7 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
         assertFalse(consoleCopy.getTemplatePresentation().getDescription().equals(settingsCopy.getTemplatePresentation().getDescription()));
 
         // Actions that do not touch Swing components in update() stay on BGT
-        assertEquals(ActionUpdateThread.BGT, actionByText(toolbarActions, "language.server.action.add").getActionUpdateThread());
+        assertEquals(ActionUpdateThread.BGT, actionByText(toolbarActions, "action.lsp.console.new.language.server.text").getActionUpdateThread());
         assertEquals(ActionUpdateThread.BGT, actionByText(toolbarActions, "language.server.action.import").getActionUpdateThread());
     }
 
@@ -1601,8 +1601,8 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
         var builtIn = addBuiltIn("Keep Built-in", false);
         configurable.reset();
 
-        AnAction addAction = actionByText(toolbarActions, "language.server.action.add");
-        AnAction removeAction = actionByText(toolbarActions, "language.server.action.remove");
+        AnAction addAction = actionByText(toolbarActions, "action.lsp.console.new.language.server.text");
+        AnAction removeAction = actionByText(toolbarActions, "action.lsp.console.explorer.delete.server.text");
 
         // Add is enabled regardless of selection
         clearSelection();
@@ -1613,10 +1613,21 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
         selectDefinitions(builtIn);
         assertFalse(update(removeAction).isEnabled());
 
-        // Remove enabled for mixed multi-selection and removes all selected user-defined servers while keeping built-in
+        // Remove enabled for mixed multi-selection and removes all selected user-defined servers while keeping built-in,
+        // once the user confirmed it (#2765)
         selectDefinitions(user1, user2, builtIn);
         assertTrue(update(removeAction).isEnabled());
-        perform(removeAction);
+        List<String> confirmations = new ArrayList<>();
+        TestDialog previous = TestDialogManager.setTestDialog(message -> {
+            confirmations.add(message);
+            return Messages.OK;
+        });
+        try {
+            perform(removeAction);
+        } finally {
+            TestDialogManager.setTestDialog(previous);
+        }
+        assertEquals(1, confirmations.size());
 
         assertNull(LanguageServersRegistry.getInstance().getServerDefinition(user1.getId()));
         assertNull(LanguageServersRegistry.getInstance().getServerDefinition(user2.getId()));
@@ -3721,8 +3732,8 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
 
     private static @NotNull List<String> expectedActionTexts() {
         return List.of(
-                LanguageServerBundle.message("language.server.action.add"),
-                LanguageServerBundle.message("language.server.action.remove"),
+                LanguageServerBundle.message("action.lsp.console.new.language.server.text"),
+                LanguageServerBundle.message("action.lsp.console.explorer.delete.server.text"),
                 LanguageServerBundle.message("language.server.action.import"),
                 LanguageServerBundle.message("action.lsp.console.explorer.export.server.text"),
                 LanguageServerBundle.message("language.server.action.export.all"),

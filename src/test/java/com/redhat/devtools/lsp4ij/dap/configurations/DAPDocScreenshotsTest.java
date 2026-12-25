@@ -447,7 +447,7 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
                 .callout(ui -> ui.union(ui.label("Error reporting:"), ui.next(ui.label("Error reporting:")))));
         shots.add(languageServers("../../images/user-defined-ls/NewLanguageServerFromSettings.png", "gopls", "Server",
                 "rust-analyzer", "typescript-language-server")
-                .callout(ui -> ui.action(LanguageServerBundle.message("language.server.action.add"))));
+                .callout(ui -> ui.action(LanguageServerBundle.message("action.lsp.console.new.language.server.text"))));
         // The pages of the templates whose command is the program on the PATH until their installer gives them the one
         // it downloads (#2700)
         shots.add(newLanguageServer("../../images/user-defined-ls/rust-analyzer/select_template.png", "rust-analyzer"));

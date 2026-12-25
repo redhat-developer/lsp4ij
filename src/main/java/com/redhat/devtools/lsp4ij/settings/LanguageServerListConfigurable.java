@@ -54,7 +54,6 @@ import com.intellij.ui.components.ActionLink;
 import com.intellij.ui.components.JBLabel;
 import com.intellij.ui.components.JBTabbedPane;
 import com.intellij.ui.speedSearch.SpeedSearchSupply;
-import com.intellij.util.IconUtil;
 import com.intellij.util.ui.JBUI;
 import com.intellij.util.ui.UIUtil;
 import com.intellij.util.ui.tree.TreeUtil;
@@ -62,8 +61,10 @@ import com.redhat.devtools.lsp4ij.LSPNotificationConstants;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.console.explorer.actions.CopyStartServerCommandAction;
+import com.redhat.devtools.lsp4ij.console.explorer.actions.DeleteServerAction;
 import com.redhat.devtools.lsp4ij.console.explorer.actions.ExportServerAction;
 import com.redhat.devtools.lsp4ij.console.explorer.actions.InstallServerAction;
+import com.redhat.devtools.lsp4ij.console.explorer.actions.OpenLanguageServerDialogAction;
 import com.redhat.devtools.lsp4ij.console.explorer.actions.ReinstallServerAction;
 import com.redhat.devtools.lsp4ij.installation.definition.tasks.ShowMessageTask;
 import com.redhat.devtools.lsp4ij.internal.NotificationLinks;
@@ -261,60 +262,18 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
 
     @Override
     protected @Nullable List<AnAction> createActions(boolean fromPopup) {
-        var addAction = new DumbAwareAction(LanguageServerBundle.message("language.server.action.add"), null, IconUtil.getAddIcon()) {
-            @Override
-            public void actionPerformed(@NotNull AnActionEvent e) {
-                if (project.isDisposed()) {
-                    return;
-                }
-                NewLanguageServerDialog dialog = new NewLanguageServerDialog(project);
-                dialog.setTakenNames(() -> takenServerNames());
-                dialog.show();
-            }
-
-            @Override
-            public void update(@NotNull AnActionEvent e) {
-                e.getPresentation().setEnabled(!project.isDisposed());
-            }
-
-            @Override
-            public @NotNull ActionUpdateThread getActionUpdateThread() {
-                return ActionUpdateThread.BGT;
-            }
-        };
-        var removeAction = new DumbAwareAction(LanguageServerBundle.message("language.server.action.remove"), null, IconUtil.getRemoveIcon()) {
-            @Override
-            public void actionPerformed(@NotNull AnActionEvent e) {
-                if (project.isDisposed()) {
-                    return;
-                }
-                for (var serverDefinition : getSelectedUserDefinedDefinitions()) {
-                    if (serverDefinition instanceof ProjectUserDefinedLanguageServerDefinition projectServer) {
-                        // With its folder, once the user confirmed that it is removed for everybody (#2588). The user
-                        // removes the edits of its page too, which the sync of the removal doesn't warn of
-                        removedByTheUser.add(projectServer);
-                        try {
-                            LanguageServerStoreActions.removeFromProject(project, projectServer);
-                        } finally {
-                            removedByTheUser.remove(projectServer);
-                        }
-                    } else {
-                        LanguageServersRegistry.getInstance().removeServerDefinition(project, serverDefinition);
+        // The actions of the LSP Consoles, with their texts and icons, so that both places match (#2765)
+        var addAction = new OpenLanguageServerDialogAction(project, this::takenServerNames);
+        var removeAction = new DeleteServerAction(this::getSelectedUserDefinedDefinitions, ActionUpdateThread.EDT, project,
+                (owner, projectServer) -> {
+                    // The user removes the edits of its page too, which the sync of the removal doesn't warn of
+                    removedByTheUser.add(projectServer);
+                    try {
+                        return LanguageServerStoreActions.removeFromProject(owner, projectServer);
+                    } finally {
+                        removedByTheUser.remove(projectServer);
                     }
-                }
-            }
-
-            @Override
-            public void update(@NotNull AnActionEvent e) {
-                boolean enabled = !project.isDisposed() && !getSelectedUserDefinedDefinitions().isEmpty();
-                e.getPresentation().setEnabled(enabled);
-            }
-
-            @Override
-            public @NotNull ActionUpdateThread getActionUpdateThread() {
-                return ActionUpdateThread.EDT;
-            }
-        };
+                });
         var importAction = new DumbAwareAction(
                 LanguageServerBundle.message("language.server.action.import"),
                 LanguageServerBundle.message("language.server.action.import.description"),
@@ -371,7 +330,6 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
         reinstallAction.setFeedbackHandler(this::showSettingsFeedback);
         reinstallAction.setNotificationPreparer(this::prepareSettingsFeedback);
         reinstallAction.setDisabledReasonSupplier(() -> applyChangesFirstReason(isSingleSelectedNodeModified()));
-        reinstallAction.getTemplatePresentation().setIcon(AllIcons.Actions.ForceRefresh);
         var copyStartCommandAction = new DumbAwareAction(
                 LanguageServerBundle.message("language.server.action.copy.command.text"),
                 LanguageServerBundle.message("language.server.action.copy.command.description"),

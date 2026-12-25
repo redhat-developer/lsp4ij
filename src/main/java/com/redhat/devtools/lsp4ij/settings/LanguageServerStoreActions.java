@@ -33,6 +33,7 @@ import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTranspo
 import com.redhat.devtools.lsp4ij.settings.LanguageServerSettings.LanguageServerDefinitionSettings;
 import com.redhat.devtools.lsp4ij.settings.ui.ServerMappingsPanel;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -50,7 +51,8 @@ import java.util.stream.Stream;
  * project once the change is committed, and a language server of the IDE which is moved is gone from the other
  * projects.
  */
-final class LanguageServerStoreActions {
+@ApiStatus.Internal
+public final class LanguageServerStoreActions {
 
     private LanguageServerStoreActions() {
     }
@@ -286,7 +288,7 @@ final class LanguageServerStoreActions {
      *
      * @return true if it was removed.
      */
-    static boolean removeFromProject(@NotNull Project project,
+    public static boolean removeFromProject(@NotNull Project project,
                                      @NotNull ProjectUserDefinedLanguageServerDefinition projectServer) {
         String name = projectServer.getDisplayName();
         String folder = StoredInRow.folderText(project, projectServer.getFolder());
