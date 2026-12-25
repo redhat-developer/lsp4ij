@@ -192,6 +192,13 @@ public class GitHubAssetFetcher implements AssetFetcher {
     private static final String GITHUB_URL = "https://github.com";
 
     /**
+     * The timeout of the connection and of the answer of GitHub to the request for the asset of the latest release,
+     * without its API, when the fetcher has none: a GitHub which doesn't answer doesn't stop the fallback to the 'url'
+     * of the download.
+     */
+    private static final int LATEST_RELEASE_TIMEOUT_MILLIS = 10_000;
+
+    /**
      * The environment variables which can hold a GitHub token, in order of precedence: {@code GITHUB_TOKEN}, and
      * {@code GH_TOKEN}, which the gh CLI reads. With a token, the GitHub API allows 5,000 requests an hour, instead of
      * 60 an hour by IP address (#2142). They come before the token of the LSP4IJ settings, as the environment comes
@@ -401,10 +408,9 @@ public class GitHubAssetFetcher implements AssetFetcher {
             // Asks for the headers only: the download gets the asset. GitHub redirects to the asset, and a redirect
             // keeps the method
             conn.setRequestMethod("HEAD");
-            if (timeoutMillis > 0) {
-                conn.setConnectTimeout(timeoutMillis);
-                conn.setReadTimeout(timeoutMillis);
-            }
+            int timeout = timeoutMillis > 0 ? timeoutMillis : LATEST_RELEASE_TIMEOUT_MILLIS;
+            conn.setConnectTimeout(timeout);
+            conn.setReadTimeout(timeout);
             int responseCode = conn.getResponseCode();
             conn.disconnect();
             LOGGER.debug("GitHub request HEAD {}: HTTP {} in {} ms", urlStr, responseCode,

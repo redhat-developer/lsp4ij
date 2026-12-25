@@ -253,7 +253,7 @@ public class GitHubDownloadTaskTest {
         assertTrue(installed, context.output());
         assertEquals("latest server", Files.readString(outputDir.resolve("server.jar")));
         // The headers first, then the download
-        assertEquals(List.of(new Request(RELEASES_PATH, null), new Request(LATEST_PATH, null),
+        assertEquals(List.of(new Request(RELEASES_PATH, null), new Request(LATEST_PATH, null, "HEAD"),
                 new Request(LATEST_PATH, null)), server.requests());
         assertTrue(context.output().contains("> Looking for server.jar in the latest release, without the GitHub API: "
                 + server.url() + LATEST_PATH), context.output());
@@ -271,7 +271,7 @@ public class GitHubDownloadTaskTest {
         assertTrue(installed, context.output());
         // The GitHub API alone gets the token, which its rate limit refuses, and then none
         assertEquals(List.of(new Request(RELEASES_PATH, "Bearer " + TOKEN), new Request(RELEASES_PATH, null),
-                new Request(LATEST_PATH, null), new Request(LATEST_PATH, null)), server.requests());
+                new Request(LATEST_PATH, null, "HEAD"), new Request(LATEST_PATH, null)), server.requests());
         assertNoToken(context);
     }
 
@@ -317,7 +317,7 @@ public class GitHubDownloadTaskTest {
 
         assertEquals(NotificationType.WARNING, notification.getType());
         assertEquals("older server", Files.readString(outputDir.resolve("server.jar")));
-        assertEquals(List.of(new Request(RELEASES_PATH, null), new Request(LATEST_PATH, null),
+        assertEquals(List.of(new Request(RELEASES_PATH, null), new Request(LATEST_PATH, null, "HEAD"),
                 new Request(FIXED_PATH, null)), server.requests());
         assertTrue(context.output().contains("No asset server.jar in the latest release (HTTP 404)"), context.output());
         assertTrue(notification.getContent().contains("The latest release could not be found"),
