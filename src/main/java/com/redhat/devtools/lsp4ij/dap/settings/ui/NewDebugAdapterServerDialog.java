@@ -349,6 +349,12 @@ public class NewDebugAdapterServerDialog extends DialogWrapper {
         // None for DAPTemplate.NONE, which has no id
         templateId = StringUtils.isNotBlank(template.getId()) ? template.getId() : null;
         templateBase = templateId != null ? DAPTemplateBase.of(template) : null;
+        if (templateId == null) {
+            // The template whose installer it has, as the settings of the IDE give a debug adapter stored without a
+            // template id as they load it: an imported debug adapter, as an export of one made from a template, is
+            // linked to that template at once, rather than after the next start of the IDE (#2858)
+            templateId = DAPTemplateManager.findTemplateIdOfInstaller(template.getInstallerConfiguration());
+        }
         // Before the name, whose change validates the fields again
         templateProblems = template.getProblems();
         // Update name
