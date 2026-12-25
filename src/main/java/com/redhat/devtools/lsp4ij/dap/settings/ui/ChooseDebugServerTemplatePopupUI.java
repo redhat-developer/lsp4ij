@@ -26,7 +26,8 @@ import java.util.function.Consumer;
  * (Debug Adapter Protocol template) when creating a new debug adapter configuration.
  * <p>
  * This class is a specialization of {@link ChooseItemPopupUI} configured with
- * {@link DAPTemplate} instances, using their ID and name for display and filtering.
+ * {@link DAPTemplate} instances, using their ID and name for display and filtering, and the languages, file types and
+ * file name patterns of their mappings for filtering too ({@link DAPTemplate#getMappingSearchTerms()}).
  * </p>
  *
  */
@@ -42,6 +43,7 @@ public class ChooseDebugServerTemplatePopupUI extends ChooseItemPopupUI<DAPTempl
                 DAPTemplateManager.getInstance().getTemplates(),
                 DAPTemplate::getId,
                 DAPTemplate::getName,
+                DAPTemplate::getMappingSearchTerms,
                 onItemSelected);
     }
 

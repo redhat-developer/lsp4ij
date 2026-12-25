@@ -24,16 +24,20 @@ import org.jetbrains.annotations.NotNull;
 
 import javax.swing.*;
 import java.awt.*;
+import java.util.Collection;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * A reusable popup UI component that displays a searchable list of items of type {@code T}.
  * <p>
  * This component allows customization of how items are identified, displayed, and selected.
  * It provides automatic search/filtering via IntelliJ’s {@link IPopupChooserBuilder}
- * and highlights matching text.
+ * and highlights matching text. The search finds an item by its name, its id or one of its search terms.
  * </p>
  *
  * @param <T> the type of items displayed in the list
@@ -45,6 +49,7 @@ public class ChooseItemPopupUI<T> {
     private final @NotNull List<T> items;
     private final @NotNull Function<T, String> idProvider;
     private final @NotNull Function<T, String> nameProvider;
+    private final @NotNull Function<T, ? extends Collection<String>> searchTermsProvider;
     private final @NotNull Consumer<T> onItemSelected;
     private JBPopup popup;
 
@@ -53,10 +58,31 @@ public class ChooseItemPopupUI<T> {
                              @NotNull Function<T, String> idProvider,
                              @NotNull Function<T, String> nameProvider,
                              @NotNull Consumer<T> onItemSelected) {
+        this(title, items, idProvider, nameProvider, item -> List.of(), onItemSelected);
+    }
+
+    /**
+     * Creates a popup whose search also finds an item by the given terms, which the list doesn't show.
+     *
+     * @param title               the title of the popup.
+     * @param items               the items to choose from.
+     * @param idProvider          gives the id of an item, which the list shows after its name.
+     * @param nameProvider        gives the name of an item.
+     * @param searchTermsProvider gives the other terms by which the search finds an item, as the languages of a
+     *                            template.
+     * @param onItemSelected      called with the item that is chosen.
+     */
+    public ChooseItemPopupUI(@NotNull String title,
+                             @NotNull List<T> items,
+                             @NotNull Function<T, String> idProvider,
+                             @NotNull Function<T, String> nameProvider,
+                             @NotNull Function<T, ? extends Collection<String>> searchTermsProvider,
+                             @NotNull Consumer<T> onItemSelected) {
         this.title = title;
         this.items = items;
         this.idProvider = idProvider;
         this.nameProvider = nameProvider;
+        this.searchTermsProvider = searchTermsProvider;
         this.onItemSelected = onItemSelected;
     }
 
@@ -96,7 +122,7 @@ public class ChooseItemPopupUI<T> {
                 .setMovable(true)
                 .setResizable(true)
                 .setRequestFocus(true)
-                .setNamerForFiltering(nameProvider::apply)
+                .setNamerForFiltering(this::getFilterText)
                 .setItemsChosenCallback(selectedElements -> {
                     if (!selectedElements.isEmpty()) {
                         onItemSelected.accept(selectedElements.iterator().next());
@@ -106,5 +132,17 @@ public class ChooseItemPopupUI<T> {
 
         popup = builder.createPopup();
         return popup;
+    }
+
+    /**
+     * Returns the text which the search matches for the given item: its name, its id and its search terms, joined by
+     * the hard separator of the speed search, which a match doesn't cross, so that each is matched on its own, as the
+     * name was alone, rather than with letters of the next ones.
+     */
+    private @NotNull String getFilterText(@NotNull T item) {
+        return Stream.concat(Stream.of(nameProvider.apply(item), idProvider.apply(item)),
+                        searchTermsProvider.apply(item).stream())
+                .filter(Objects::nonNull)
+                .collect(Collectors.joining(SpeedSearchUtil.getDefaultHardSeparators()));
     }
 }

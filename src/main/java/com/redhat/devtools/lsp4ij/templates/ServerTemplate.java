@@ -29,6 +29,8 @@ import org.jetbrains.annotations.Nullable;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.stream.Stream;
 
 /**
  * Abstract class for LSP/DAP server template.
@@ -327,5 +329,25 @@ public abstract class ServerTemplate {
         allMappings.addAll(getLanguageMappings());
         allMappings.addAll(getFileTypeMappings());
         return allMappings;
+    }
+
+    /**
+     * Returns the terms of the mappings of this template, by which the popup of Choose template... finds it besides
+     * its name and id, as a search for the language of a template whose name doesn't say it (#2761): the languages,
+     * the names of the file types, the file name patterns and the LSP language ids.
+     *
+     * @return the terms, each once, in the order of the mappings.
+     */
+    @ApiStatus.Internal
+    public @NotNull List<String> getMappingSearchTerms() {
+        return getAllMappings().stream()
+                .flatMap(mapping -> Stream.concat(
+                        Stream.of(mapping.getLanguage(), mapping.getFileType(), mapping.getLanguageId()),
+                        mapping.getFileNamePatterns() != null ? mapping.getFileNamePatterns().stream() : Stream.empty()))
+                .filter(Objects::nonNull)
+                .map(String::trim)
+                .filter(term -> !term.isEmpty())
+                .distinct()
+                .toList();
     }
 }

@@ -26,7 +26,8 @@ import java.util.function.Consumer;
  * <p>
  * This class is a specialization of {@link ChooseItemPopupUI} that preconfigures
  * the list of items to show using {@link LanguageServerTemplateManager#getTemplates()},
- * and defines how each {@link LanguageServerTemplate} is displayed and identified.
+ * and defines how each {@link LanguageServerTemplate} is displayed and identified. The search also finds a template by
+ * the languages, file types and file name patterns of its mappings ({@link LanguageServerTemplate#getMappingSearchTerms()}).
  * </p>
  *
  * <p>
@@ -52,6 +53,7 @@ public class ChooseLanguageServerTemplatePopupUI extends ChooseItemPopupUI<Langu
                 LanguageServerTemplateManager.getInstance().getTemplates(),
                 LanguageServerTemplate::getId,
                 LanguageServerTemplate::getName,
+                LanguageServerTemplate::getMappingSearchTerms,
                 onItemSelected);
     }
 

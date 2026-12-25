@@ -581,7 +581,8 @@ the new one gets the name with a number, as `CSS Language Server (2)`.
 #### Default template
 The `Choose template...` link, next to `Template` in the New Language Server dialog, lists the default language server
 templates (located in the `templates/lsp` directory of the classpath), pre-filled with server name, command, mappings
-and potential configuration.
+and potential configuration. Its search finds a template by its name, its id, or the languages, file types and file name
+patterns of its mappings: `swift` finds `SourceKit-LSP`, and `python` finds `basedpyright`.
 
 ![New Language Server with Default Template](./images/user-defined-ls/NewLanguageServerWithDefaultTemplate.png)
 
