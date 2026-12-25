@@ -527,6 +527,15 @@ public abstract class DebugAdapterDescriptor implements DebuggableFile {
         return new DAPDataBreakpointHandler(session, this, project);
     }
 
+    /**
+     * Creates the handler of the breakpoints of the Disassembly view, which the guide doesn't describe as a breakpoint
+     * handler of a plugin: it stays experimental while the other handlers of this descriptor are stable (#2750).
+     *
+     * @param session the debug session.
+     * @param project the project.
+     * @return the handler of the breakpoints of the Disassembly view.
+     */
+    @ApiStatus.Experimental
     public @NotNull DisassemblyBreakpointHandlerBase<?> createDisassemblyBreakpointHandler(@NotNull XDebugSession session, Project project) {
         return new DisassemblyBreakpointHandler(session, this, project);
     }

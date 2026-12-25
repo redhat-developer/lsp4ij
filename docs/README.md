@@ -139,7 +139,7 @@ has none: its instructions are its page above.
   server.
 - [DAP developer guide](./dap/DeveloperGuide.md): the `debugAdapterServer` extension point, how the debug adapter
   starts, launch and attach, a run/debug configuration and breakpoints of a plugin's own, and how variables and
-  expressions are shown. Its API is experimental.
+  expressions are shown. Its API is stable since LSP4IJ 0.31.2.
 
 ## What is supported
 

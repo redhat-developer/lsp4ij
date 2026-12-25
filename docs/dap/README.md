@@ -10,7 +10,7 @@ template, and which a `Debug Adapter Protocol` run/debug configuration uses, or 
   debugged process, Run In Terminal, disassembly, and the templates of debug adapters.
 - [DAP developer guide](./DeveloperGuide.md): the `debugAdapterServer` extension point, how the debug adapter starts,
   launch and attach, a run/debug configuration and breakpoints of a plugin's own, and how variables and expressions
-  are shown. Its API is experimental.
+  are shown. Its API is stable since LSP4IJ 0.31.2.
 - [DAP support](./DAPSupport.md): which DAP events, requests and reverse requests LSP4IJ implements.
 
 The [documentation index](../README.md#debug-adapter-templates) lists the pages of the debug adapter templates, with
