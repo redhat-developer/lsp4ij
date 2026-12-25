@@ -95,7 +95,10 @@ public abstract class DebugAdapterDescriptorFactory implements DebuggableFile {
      * Set the server trace.
      *
      * @param serverTrace the server trace.
+     * @deprecated since 0.31.2: nothing reads the trace of a factory. The trace of a debug session is the one of its
+     * run configuration, which {@link DebugAdapterDescriptor#getServerTrace()} gives (#2750).
      */
+    @Deprecated(since = "0.31.2", forRemoval = true)
     public void setServerTrace(@NotNull ServerTrace serverTrace) {
         this.serverTrace = serverTrace;
     }
@@ -104,7 +107,11 @@ public abstract class DebugAdapterDescriptorFactory implements DebuggableFile {
      * Returns the server trace.
      *
      * @return the server trace.
+     * @deprecated since 0.31.2: it is only what {@link #setServerTrace(ServerTrace)} set, which nothing does. The
+     * trace of a debug session is the one of its run configuration, which
+     * {@link DebugAdapterDescriptor#getServerTrace()} gives (#2750).
      */
+    @Deprecated(since = "0.31.2", forRemoval = true)
     @NotNull
     public ServerTrace getServerTrace() {
         return serverTrace != null ? serverTrace : ServerTrace.off;
