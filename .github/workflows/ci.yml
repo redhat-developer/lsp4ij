@@ -80,7 +80,10 @@ jobs:
       - name: Setup Java
         uses: actions/setup-java@v6
         with:
-          distribution: 'temurin'
+          # Temurin, except on macOS, which gets Azul Zulu: setup-java asks Adoptium's API for Temurin, unless the runner
+          # has it cached, as the Linux and Windows runners have and the macOS runner hasn't, and that API has been
+          # offline since 2026-12-24, after a security incident (adoptium/infrastructure#4634)
+          distribution: ${{ runner.os == 'macOS' && 'zulu' || 'temurin' }}
           java-version: 21
 
       # Setup Gradle
