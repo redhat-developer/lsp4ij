@@ -769,8 +769,7 @@ instance that is started, in the order in which they were created.
 A feature that your plugin implements itself, instead of through LSP4IJ, such as a `FormattingService`, a rename handler
 or an import optimizer, needs the language servers of a file as LSP4IJ's own features get them: started, and with the
 file connected, so that its requests reach a language server that has the current text. `getLanguageServers(PsiFile, …)`
-gives them. It is still `@ApiStatus.Experimental`, as it is new in 0.30.3
-([#2753](https://github.com/redhat-developer/lsp4ij/issues/2753)):
+gives them. It is new in 0.30.3, and stable since 0.31.2:
 
 ```java
 LanguageServerManager.getInstance(project)

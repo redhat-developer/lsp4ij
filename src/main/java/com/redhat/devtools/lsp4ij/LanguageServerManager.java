@@ -603,9 +603,6 @@ public class LanguageServerManager {
      * the file, unless all are: the future then completes exceptionally with the failure of the first.</li>
      * </ul>
      * Unlike {@link #getLanguageServer(String, VirtualFile)}, this connects the file.
-     * <p>
-     * Experimental while it is new: it came with LSP4IJ 0.30.3, and graduates once a release has kept it unchanged, see
-     * <a href="https://github.com/redhat-developer/lsp4ij/issues/2753">#2753</a>.
      *
      * @param file                       the file.
      * @param beforeStartingServerFilter the filter of the client features of each matched language server, before it
@@ -614,7 +611,6 @@ public class LanguageServerManager {
      *                                   initialized, for example on its server capabilities, or null for all.
      * @return the initialized language servers of the file which the filters accept, each with the file connected.
      */
-    @ApiStatus.Experimental
     public CompletableFuture<@NotNull List<LanguageServerItem>> getLanguageServers(@NotNull PsiFile file,
                                                                                    @Nullable Predicate<LSPClientFeatures> beforeStartingServerFilter,
                                                                                    @Nullable Predicate<LSPClientFeatures> afterStartingServerFilter) {
