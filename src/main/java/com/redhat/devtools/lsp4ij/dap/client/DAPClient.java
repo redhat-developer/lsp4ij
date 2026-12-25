@@ -3570,6 +3570,16 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
     }
 
     /**
+     * Returns true if the debug adapter supports the {@code clipboard} context of the 'evaluate' request, which gives
+     * the value of an expression for the clipboard, as "Copy Value" copies it (#2838), and false otherwise.
+     *
+     * @return true if the debug adapter supports the clipboard context of the 'evaluate' request and false otherwise.
+     */
+    public boolean isSupportsClipboardContext() {
+        return Boolean.TRUE.equals(getCapabilities().getSupportsClipboardContext());
+    }
+
+    /**
      * Returns true if the debug adapter supports evaluate request for data hovers and false otherwise.
      *
      * @return true if the debug adapter supports evaluate request for data hovers and false otherwise.

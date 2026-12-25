@@ -20,6 +20,8 @@ import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.dap.client.DAPClient;
 import com.redhat.devtools.lsp4ij.dap.client.DAPStackFrame;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
+import org.eclipse.lsp4j.debug.EvaluateArguments;
+import org.eclipse.lsp4j.debug.EvaluateArgumentsContext;
 import org.eclipse.lsp4j.debug.Variable;
 import org.eclipse.lsp4j.debug.VariablePresentationHintAttributes;
 import org.jetbrains.annotations.Nls;
@@ -129,6 +131,40 @@ public class DAPValue extends XNamedValue {
         }
         Variable shown = getShownVariable();
         node.setPresentation(icon, getPresentation(shown), shown.getVariablesReference() > 0);
+        if (place == XValuePlace.TREE) {
+            // Not in the hint of the editor, which shows a link for any full value evaluator, while "Copy Value" is
+            // an action of the trees
+            var clipboard = getClipboardValue(shown);
+            if (clipboard != null) {
+                node.setFullValueEvaluator(clipboard);
+            }
+        }
+    }
+
+    /**
+     * Returns what "Copy Value" copies from this value, when the debug adapter supports the clipboard context of the
+     * 'evaluate' request and this value has an expression: its expression evaluated for the clipboard in its frame, or
+     * the value shown if the debug adapter gives none, as when the program ran since (#2838). Returns null otherwise:
+     * "Copy Value" then copies the value shown.
+     */
+    private @Nullable DAPClipboardValueEvaluator getClipboardValue(@NotNull Variable shown) {
+        DAPClient client = getClient();
+        String expression = getExpression();
+        var server = client.getDebugProtocolServer();
+        if (server == null || StringUtils.isBlank(expression) || !client.isSupportsClipboardContext()) {
+            return null;
+        }
+        var args = new EvaluateArguments();
+        args.setExpression(expression);
+        args.setFrameId(stackFrame.getFrameId());
+        args.setContext(EvaluateArgumentsContext.CLIPBOARD);
+        args.setFormat(client.getValueFormat());
+        // The frame id is valid only during the stop of the frame: the request is written under the lock of the epoch,
+        // on the calling thread, as LSP4J writes it
+        return new DAPClipboardValueEvaluator(shown.getValue() != null ? shown.getValue() : "",
+                () -> CompletableFuture.supplyAsync(() -> client.sendInExecutionEpoch(stackFrame,
+                                () -> server.evaluate(args), DAPBundle.message("dap.variables.lazy.stale")),
+                        AppExecutorUtil.getAppExecutorService()).thenCompose(Function.identity()));
     }
 
     /**
