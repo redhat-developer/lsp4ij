@@ -129,7 +129,8 @@ public class LSPWorkspaceSymbolSupport extends AbstractLSPWorkspaceFeatureSuppor
                         List<? extends SymbolInformation> s = symbols.getLeft();
                         for (var si : s) {
                             if (params.accept(si)) {
-                                items.add(new WorkspaceSymbolData(si.getName(), si.getKind(), si.getLocation(),
+                                items.add(new WorkspaceSymbolData(si.getName(), si.getContainerName(), si.getKind(),
+                                        si.getLocation(),
                                         languageServer.getClientFeatures().getWorkspaceSymbolFeature().isDeprecated(si),
                                         languageServer.getClientFeatures(), project));
                             }
@@ -179,7 +180,7 @@ public class LSPWorkspaceSymbolSupport extends AbstractLSPWorkspaceFeatureSuppor
         String name = si.getName();
         SymbolKind symbolKind = si.getKind();
         if (si.getLocation().isLeft()) {
-            return new WorkspaceSymbolData(name, symbolKind, si.getLocation().getLeft(),
+            return new WorkspaceSymbolData(name, si.getContainerName(), symbolKind, si.getLocation().getLeft(),
                     languageServer.getClientFeatures().getWorkspaceSymbolFeature().isDeprecated(si),
                     languageServer.getClientFeatures(), project);
         }
