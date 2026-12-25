@@ -23,6 +23,7 @@ import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfigurationOptions;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
+import com.redhat.devtools.lsp4ij.ui.IdeFileChoosers;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -70,7 +71,7 @@ public class DAPPathField extends TextFieldWithBrowseButton {
         this.project = project;
         // IntelliJ's own chooser, which shows the project and starts where the run configuration resolves the path,
         // rather than the native dialog of macOS and Windows
-        descriptor.setForcedToUseIdeaFileChooser(true);
+        IdeFileChoosers.inIdeChooser(descriptor);
         addBrowseFolderListener(new TextBrowseFolderListener(descriptor, project) {
             @Override
             protected @Nullable VirtualFile getInitialFile() {

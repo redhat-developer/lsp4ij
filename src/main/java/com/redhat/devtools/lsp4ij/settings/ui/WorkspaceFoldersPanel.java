@@ -49,6 +49,7 @@ import com.redhat.devtools.lsp4ij.features.workspaceFolder.ProjectWorkspaceFolde
 import com.redhat.devtools.lsp4ij.features.workspaceFolder.RootType;
 import com.redhat.devtools.lsp4ij.features.workspaceFolder.WorkspaceFolderStrategy;
 import com.redhat.devtools.lsp4ij.settings.jsonSchema.LSPWorkspaceFoldersJsonSchemaFileProvider;
+import com.redhat.devtools.lsp4ij.ui.IdeFileChoosers;
 import org.eclipse.lsp4j.WorkspaceFolder;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -486,7 +487,9 @@ public class WorkspaceFoldersPanel extends JPanel implements Disposable {
     }
 
     private void browseFile() {
-        FileChooserDescriptor descriptor = new FileChooserDescriptor(true, true, false, false, false, false);
+        // IntelliJ's own chooser, as the other file choosers of LSP4IJ (#2771)
+        FileChooserDescriptor descriptor = IdeFileChoosers.inIdeChooser(
+                new FileChooserDescriptor(true, true, false, false, false, false));
         VirtualFile file = FileChooser.chooseFile(descriptor, project, null);
         if (file != null) {
             testFile(file);

@@ -46,6 +46,7 @@ import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguag
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
 import com.redhat.devtools.lsp4ij.settings.ui.LanguageServerPanel;
 import com.redhat.devtools.lsp4ij.ui.FormPanelBuilder;
+import com.redhat.devtools.lsp4ij.ui.IdeFileChoosers;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -265,18 +266,18 @@ public class NewLanguageServerDialog extends DialogWrapper {
     }
 
     /**
-     * Prompts the user to choose an extracted template folder containing {@code template.json}.
+     * Prompts the user to choose an extracted template folder containing {@code template.json}, in IntelliJ's own
+     * chooser, as for a debug adapter ({@link IdeFileChoosers#templateFolder}).
      *
      * @param project the project, or null.
      * @return the chosen template folder, or null if cancelled.
      */
     @ApiStatus.Internal
     public static @Nullable VirtualFile chooseTemplateFolder(@Nullable Project project) {
-        FileChooserDescriptor fileChooserDescriptor = new FileChooserDescriptor(false, true,
-                false, false, false, false);
-        fileChooserDescriptor.setTitle(LanguageServerBundle.message("new.language.server.dialog.export.template.title"));
-        fileChooserDescriptor.setDescription(LanguageServerBundle.message("new.language.server.dialog.export.template.description"));
-        return FileChooser.chooseFile(fileChooserDescriptor, project, null);
+        FileChooserDescriptor descriptor = IdeFileChoosers.templateFolder(
+                LanguageServerBundle.message("new.language.server.dialog.export.template.title"),
+                LanguageServerBundle.message("new.language.server.dialog.export.template.description"));
+        return FileChooser.chooseFile(descriptor, project, null);
     }
 
     /**

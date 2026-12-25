@@ -38,6 +38,7 @@ import com.redhat.devtools.lsp4ij.project.ServerStoreChoice;
 import com.redhat.devtools.lsp4ij.project.StoredInRow;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import com.redhat.devtools.lsp4ij.ui.FormPanelBuilder;
+import com.redhat.devtools.lsp4ij.ui.IdeFileChoosers;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -185,20 +186,16 @@ public class NewDebugAdapterServerDialog extends DialogWrapper {
     }
 
     /**
-     * Returns the descriptor of the chooser of a template folder: a single folder, in IntelliJ's own chooser, as the
-     * File and Working directory of a DAP run configuration have it ({@link DAPPathField}), rather than the native
-     * dialog of macOS and Windows, which doesn't show the description.
+     * Returns the descriptor of the chooser of a template folder: a single folder, in IntelliJ's own chooser, as for a
+     * language server ({@link IdeFileChoosers#templateFolder}), rather than the native dialog of macOS and Windows,
+     * which doesn't show the description.
      *
      * @return the descriptor.
      */
     @VisibleForTesting
     static @NotNull FileChooserDescriptor createTemplateFolderDescriptor() {
-        FileChooserDescriptor descriptor = new FileChooserDescriptor(false, true,
-                false, false, false, false);
-        descriptor.setTitle(DAPBundle.message("new.debug.adapter.dialog.import.template.title"));
-        descriptor.setDescription(DAPBundle.message("new.debug.adapter.dialog.import.template.description"));
-        descriptor.setForcedToUseIdeaFileChooser(true);
-        return descriptor;
+        return IdeFileChoosers.templateFolder(DAPBundle.message("new.debug.adapter.dialog.import.template.title"),
+                DAPBundle.message("new.debug.adapter.dialog.import.template.description"));
     }
 
     /**
