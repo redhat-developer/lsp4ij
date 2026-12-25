@@ -1,247 +1,622 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "Installer Step Schema",
+  "title": "LSP4IJ installer",
+  "description": "The installer of a language server or a debug adapter, its installer.json: the tasks which check that the server is installed, install it, and run before each start of it. See https://github.com/redhat-developer/lsp4ij/blob/main/docs/Installer.md",
   "type": "object",
   "properties": {
-    "id": { "type": "string" },
-    "name": { "type": "string" },
+    "id": {
+      "description": "The name of the folder where the installer installs its server, ${serverDist}: $USER_HOME$/.lsp4ij/lsp/<id> for a language server, $USER_HOME$/.lsp4ij/dap/<id> for a debug adapter, unless the installer declares serverDist in its properties. An id which isn't a letter, a digit or _ followed only by letters, digits, _, . and -, gives no ${serverDist}.",
+      "type": "string"
+    },
+    "name": {
+      "description": "The name of the installation, in its console and its notifications. Untitled by default.",
+      "type": "string"
+    },
+    "executeOnStartServer": {
+      "description": "true checks the installation at the first start of the server in each IDE session, not only at its first start ever.",
+      "type": "boolean",
+      "default": false
+    },
+    "minLsp4ijVersion": {
+      "description": "The earliest version of LSP4IJ which runs the installer, as \"0.31.0\": an earlier LSP4IJ, from 0.30.3 on, refuses it. Without it, every version runs the installer; LSP4IJ 0.30.2 and earlier ignore it.",
+      "type": "string",
+      "pattern": "^\\d{1,9}(\\.\\d{1,9})*([^.\\d].*)?$"
+    },
     "scope": {
       "description": "Where the installer installs the server. \"global\" for an installer which installs it into the user's environment outside LSP4IJ, as with go install, gem install or pip install: before it installs the server by itself, as at the first start of the server, LSP4IJ asks the user, with the commands of its run. \"lsp4ij\", the default, for an installer which installs it for LSP4IJ alone, as into ~/.lsp4ij: it installs the server without asking. Since LSP4IJ 0.30.3; an earlier version ignores it, and installs without asking.",
       "type": "string",
-      "enum": ["lsp4ij", "global"],
+      "enum": [
+        "lsp4ij",
+        "global"
+      ],
       "default": "lsp4ij"
     },
-    "steps": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "anyOf": [
-          { "$ref": "#/definitions/fileExists" },
-          { "$ref": "#/definitions/exec" },
-          { "$ref": "#/definitions/initialize" },
-          { "$ref": "#/definitions/showMessage" },
-          { "$ref": "#/definitions/configureServer" },
-          { "$ref": "#/definitions/replaceTemplateCommand" },
-          { "$ref": "#/definitions/setInput" }
-        ]
-      }
-    }
-  },
-  "definitions": {
-    "fileExists": {
+    "properties": {
+      "description": "Values which the tasks take as ${name}, as written: their macros, as $USER_HOME$, are expanded where the value is used.",
       "type": "object",
       "properties": {
+        "serverDist": {
+          "description": "The folder where the installer installs its server, rather than the one of its id.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": {
+        "type": [
+          "string",
+          "number",
+          "boolean"
+        ]
+      }
+    },
+    "check": {
+      "description": "The task which checks that the server is installed. Without it, the server counts as installed when it starts.",
+      "$ref": "#/definitions/task"
+    },
+    "run": {
+      "description": "The task which installs the server.",
+      "$ref": "#/definitions/task"
+    },
+    "start": {
+      "description": "The task which runs before each start of the server, in the directory where it starts. Since LSP4IJ 0.30.3.",
+      "$ref": "#/definitions/task"
+    }
+  },
+  "additionalProperties": false,
+  "definitions": {
+    "task": {
+      "description": "A task: an object with one key, its type, as exec, whose value holds the keys of the task. LSP4IJ takes the first key as the type. A plugin can add a type with the installerTaskFactory extension point; a task of a type which no factory registers is ignored.",
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 1,
+      "properties": {
+        "exec": {
+          "$ref": "#/definitions/exec"
+        },
+        "download": {
+          "$ref": "#/definitions/download"
+        },
+        "checkRuntime": {
+          "$ref": "#/definitions/checkRuntime"
+        },
+        "initialize": {
+          "$ref": "#/definitions/initialize"
+        },
         "fileExists": {
-          "type": "object",
-          "properties": {
-            "name": { "type": "string" },
-            "file": {
-              "description": "The file to look for, by OS. A segment can have the globs * and ?, as clangd* for a folder named after its version. The file found is ${check.file} for the tasks after it, as its onSuccess: the path as written, with the macros as $USER_HOME$ kept, and of several files that a glob matches, the last in natural order, as clangd_19.1.10 after clangd_19.1.2.",
-              "anyOf": [
-                { "type": "string" },
-                {
-                  "type": "object",
-                  "properties": {
-                    "windows": { "type": "string" },
-                    "linux": { "type": "string" },
-                    "mac": { "type": "string" },
-                    "default": { "type": "string" }
-                  },
-                  "additionalProperties": false
-                }
-              ]
-            },
-            "onSuccess": {
-              "anyOf": [
-                { "$ref": "#/definitions/replaceTemplateCommand" },
-                { "$ref": "#/definitions/configureServer" },
-                { "$ref": "#/definitions/setInput" }
-              ]
-            }
-          },
-          "required": ["file"]
+          "$ref": "#/definitions/fileExists"
+        },
+        "configureServer": {
+          "$ref": "#/definitions/configureServer"
+        },
+        "replaceTemplateCommand": {
+          "$ref": "#/definitions/replaceTemplateCommand"
+        },
+        "setInput": {
+          "$ref": "#/definitions/setInput"
+        },
+        "showMessage": {
+          "$ref": "#/definitions/showMessage"
+        }
+      },
+      "additionalProperties": {
+        "$ref": "#/definitions/pluginTask"
+      }
+    },
+    "pluginTask": {
+      "description": "A task of a type which a plugin registers, with the keys which its factory reads.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "$ref": "#/definitions/taskName"
+        },
+        "id": {
+          "$ref": "#/definitions/taskId"
+        },
+        "onSuccess": {
+          "$ref": "#/definitions/onSuccess"
+        },
+        "onFail": {
+          "$ref": "#/definitions/onFail"
         }
       }
     },
-    "exec": {
-      "type": "object",
-      "properties": {
-        "exec": {
+    "taskName": {
+      "description": "The name of the step, which the console of the installation shows as - Step: <name>.",
+      "type": "string"
+    },
+    "taskId": {
+      "description": "Not used by the tasks of LSP4IJ.",
+      "type": "string"
+    },
+    "onSuccess": {
+      "description": "The task which runs when this one succeeds. This task then succeeds or fails as that one does.",
+      "$ref": "#/definitions/task"
+    },
+    "onFail": {
+      "description": "The task which runs when this one fails. This task then succeeds or fails as that one does, so an onFail can make up for what failed.",
+      "$ref": "#/definitions/task"
+    },
+    "osValue": {
+      "description": "A value, or one by OS, \"windows\", \"mac\" or \"unix\", else \"default\", each a value or one by architecture.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
           "type": "object",
           "properties": {
-            "name": { "type": "string" },
-            "command": {
+            "windows": {
+              "$ref": "#/definitions/archValue"
+            },
+            "mac": {
+              "$ref": "#/definitions/archValue"
+            },
+            "unix": {
+              "$ref": "#/definitions/archValue"
+            },
+            "default": {
+              "$ref": "#/definitions/archValue"
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "archValue": {
+      "description": "A value, or one by architecture: the architecture of IntelliJ, as \"x86_64\", \"arm64\", \"x86\" or \"arm32\", else the os.arch of Java, as \"amd64\" or \"aarch64\", else \"default\".",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "x86_64": {
+              "type": "string"
+            },
+            "arm64": {
+              "type": "string"
+            },
+            "x86": {
+              "type": "string"
+            },
+            "arm32": {
+              "type": "string"
+            },
+            "default": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "command": {
+      "description": "A command: a string, which LSP4IJ splits at its spaces outside double quotes, or an array of its arguments, or either by OS, \"windows\", \"mac\" or \"unix\", else \"default\". ${server.command} is the command of the server.",
+      "anyOf": [
+        {
+          "$ref": "#/definitions/commandLine"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "windows": {
+              "$ref": "#/definitions/commandLine"
+            },
+            "mac": {
+              "$ref": "#/definitions/commandLine"
+            },
+            "unix": {
+              "$ref": "#/definitions/commandLine"
+            },
+            "default": {
+              "$ref": "#/definitions/commandLine"
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "commandLine": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "exec": {
+      "description": "Runs a command. The task succeeds when the command exits with 0 and writes nothing on its standard error, and, with outputMatches, when its standard output matches it too.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "$ref": "#/definitions/taskName"
+        },
+        "id": {
+          "$ref": "#/definitions/taskId"
+        },
+        "onSuccess": {
+          "$ref": "#/definitions/onSuccess"
+        },
+        "onFail": {
+          "$ref": "#/definitions/onFail"
+        },
+        "command": {
+          "$ref": "#/definitions/command"
+        },
+        "workingDir": {
+          "description": "The directory in which the command runs, with properties and macros. LSP4IJ creates it if it doesn't exist.",
+          "type": "string"
+        },
+        "timeout": {
+          "description": "The time in milliseconds after which LSP4IJ stops the command. The task then succeeds.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "ignoreStderr": {
+          "description": "true lets the task succeed when the command writes on its standard error, as npm install does with its warnings.",
+          "type": "boolean",
+          "default": false
+        },
+        "outputMatches": {
+          "description": "A Java regular expression that the standard output of the command must match somewhere for the task to succeed, as a version. Use (?m) for ^ and $ at each line. Since LSP4IJ 0.30.2; an earlier version ignores it.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "command"
+      ]
+    },
+    "download": {
+      "description": "Downloads a file, as the server, from a URL, the latest release of a GitHub repository, or a Maven artifact, and extracts it if it is an archive. The download gives ${output.dir} and ${output.file.name} to the tasks after it.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "$ref": "#/definitions/taskName"
+        },
+        "id": {
+          "$ref": "#/definitions/taskId"
+        },
+        "onSuccess": {
+          "$ref": "#/definitions/onSuccess"
+        },
+        "onFail": {
+          "$ref": "#/definitions/onFail"
+        },
+        "url": {
+          "description": "The URL of the file, by OS and architecture. With github or maven, the URL to download when the latest release can't be found.",
+          "$ref": "#/definitions/osValue"
+        },
+        "github": {
+          "description": "Downloads an asset of the latest release of a GitHub repository.",
+          "type": "object",
+          "properties": {
+            "owner": {
+              "description": "The owner of the repository.",
+              "type": "string"
+            },
+            "repository": {
+              "description": "The name of the repository.",
+              "type": "string"
+            },
+            "asset": {
+              "description": "The name of the asset, by OS and architecture, where * is any text.",
+              "$ref": "#/definitions/osValue"
+            },
+            "prerelease": {
+              "description": "true takes the latest release, a prerelease too.",
+              "type": "boolean",
+              "default": false
+            }
+          },
+          "required": [
+            "owner",
+            "repository",
+            "asset"
+          ],
+          "additionalProperties": false
+        },
+        "maven": {
+          "description": "Downloads the latest version of a Maven artifact of Maven Central.",
+          "type": "object",
+          "properties": {
+            "groupId": {
+              "description": "The group id of the artifact.",
+              "type": "string"
+            },
+            "artifactId": {
+              "description": "The artifact id of the artifact.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "groupId",
+            "artifactId"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "description": "Where the downloaded file goes.",
+          "type": "object",
+          "properties": {
+            "dir": {
+              "description": "The folder where the file is saved or extracted, by OS and architecture, with properties and macros: ${output.dir}. Without it, LSP4IJ creates a new folder in $USER_HOME$/.lsp4ij at each download.",
+              "$ref": "#/definitions/osValue"
+            },
+            "file": {
               "type": "object",
               "properties": {
-                "windows": {
-                  "anyOf": [
-                    { "type": "string" },
-                    {
-                      "type": "array",
-                      "items": { "type": "string" }
-                    }
-                  ]
+                "name": {
+                  "description": "The name of the executable file, by OS and architecture: ${output.file.name}. When it is set, the task fails if the file isn't in ${output.dir} after the download.",
+                  "$ref": "#/definitions/osValue"
                 },
-                "default": {
-                  "anyOf": [
-                    { "type": "string" },
-                    {
-                      "type": "array",
-                      "items": { "type": "string" }
-                    }
-                  ]
+                "executable": {
+                  "description": "true makes the file of name executable.",
+                  "type": "boolean",
+                  "default": false
                 }
               },
               "additionalProperties": false
             },
-            "outputMatches": {
-              "type": "string",
-              "description": "A Java regular expression that the standard output of the command must match somewhere for the task to succeed, as a version. Use (?m) for ^ and $ at each line."
-            },
-            "onFail": {
-              "anyOf": [
-                { "$ref": "#/definitions/showMessage" },
-                { "$ref": "#/definitions/exec" },
-                { "$ref": "#/definitions/initialize" }
-              ]
-            },
-            "onSuccess": {
-              "anyOf": [
-                { "$ref": "#/definitions/showMessage" },
-                { "$ref": "#/definitions/exec" },
-                { "$ref": "#/definitions/initialize" }
-              ]
+            "stripRootFolder": {
+              "description": "true extracts the content of the single root folder of the archive into dir itself. Since LSP4IJ 0.30.2; an earlier version ignores it.",
+              "type": "boolean",
+              "default": false
             }
           },
-          "required": ["command"]
+          "additionalProperties": false
         }
-      }
+      },
+      "additionalProperties": false
+    },
+    "checkRuntime": {
+      "description": "Checks that a runtime which the server needs runs, by running it, as node --version. Since LSP4IJ 0.30.3.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "$ref": "#/definitions/taskName"
+        },
+        "id": {
+          "$ref": "#/definitions/taskId"
+        },
+        "onSuccess": {
+          "$ref": "#/definitions/onSuccess"
+        },
+        "onFail": {
+          "$ref": "#/definitions/onFail"
+        },
+        "runtime": {
+          "description": "The name of the runtime, in the message. The program of the command by default.",
+          "type": "string"
+        },
+        "url": {
+          "description": "The page which says how to install the runtime, which an action of the message opens.",
+          "type": "string"
+        },
+        "program": {
+          "description": "The name of the program of the runtime, as \"java\", or an array of its names, as [\"node\", \"nodejs\"]: the command takes ${runtime.program}, the program of the server's command when it is one of them.",
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ]
+        },
+        "command": {
+          "$ref": "#/definitions/command"
+        },
+        "workingDir": {
+          "description": "The directory where the command runs. In a start, the directory where the server starts by default, and otherwise the project's.",
+          "type": "string"
+        },
+        "timeout": {
+          "description": "The time in milliseconds after which LSP4IJ stops the command, and the task fails. 30000 by default.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "versionManagers": {
+          "description": "The name of the tool of the runtime for each version manager, as asdf names Node.js nodejs where mise names it node.",
+          "type": "object",
+          "properties": {
+            "mise": {
+              "type": "string"
+            },
+            "asdf": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "command"
+      ]
     },
     "initialize": {
+      "description": "Starts the language server or debug adapter as LSP4IJ starts it, sends it the initialize request, and succeeds only if it answers within the timeout; then ends it.",
       "type": "object",
       "properties": {
-        "initialize": {
-          "type": "object",
-          "description": "Starts the language server or debug adapter as LSP4IJ starts it, sends it the initialize request, and succeeds only if it answers within the timeout; then ends it.",
-          "properties": {
-            "name": { "type": "string" },
-            "timeout": {
-              "type": "integer",
-              "minimum": 1,
-              "description": "How long to wait for the answer to initialize, from the start of the server, in milliseconds. 30000 by default."
-            },
-            "onFail": {
-              "anyOf": [
-                { "$ref": "#/definitions/showMessage" },
-                { "$ref": "#/definitions/exec" },
-                { "$ref": "#/definitions/initialize" }
-              ]
-            },
-            "onSuccess": {
-              "anyOf": [
-                { "$ref": "#/definitions/showMessage" },
-                { "$ref": "#/definitions/exec" },
-                { "$ref": "#/definitions/initialize" }
-              ]
-            }
-          }
+        "name": {
+          "$ref": "#/definitions/taskName"
+        },
+        "id": {
+          "$ref": "#/definitions/taskId"
+        },
+        "onSuccess": {
+          "$ref": "#/definitions/onSuccess"
+        },
+        "onFail": {
+          "$ref": "#/definitions/onFail"
+        },
+        "timeout": {
+          "description": "How long to wait for the answer to initialize, from the start of the server, in milliseconds. 30000 by default.",
+          "type": "integer",
+          "minimum": 0
         }
-      }
+      },
+      "additionalProperties": false
+    },
+    "fileExists": {
+      "description": "Checks that a file exists, as the installed server.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "$ref": "#/definitions/taskName"
+        },
+        "id": {
+          "$ref": "#/definitions/taskId"
+        },
+        "onSuccess": {
+          "$ref": "#/definitions/onSuccess"
+        },
+        "onFail": {
+          "$ref": "#/definitions/onFail"
+        },
+        "file": {
+          "description": "The file to look for, by OS and architecture. A segment can have the globs * and ?, as clangd* for a folder named after its version. The file found is ${check.file} for the tasks after it, as its onSuccess: the path as written, with the macros as $USER_HOME$ kept, and of several files that a glob matches, the last in natural order, as clangd_19.1.10 after clangd_19.1.2.",
+          "$ref": "#/definitions/osValue"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "file"
+      ]
     },
     "configureServer": {
+      "description": "Sets the command of the server.",
       "type": "object",
       "properties": {
-        "configureServer": {
-          "type": "object",
-          "properties": {
-            "name": { "type": "string" },
-            "command": {
-              "description": "The command of the server, by OS, with the properties of the tasks before it, as ${output.dir} and ${output.file.name} of a download, or ${check.file} of a fileExists.",
-              "anyOf": [
-                { "type": "string" },
-                { "type": "object" }
-              ]
-            },
-            "update": { "type": "boolean" }
-          },
-          "required": ["command"]
+        "name": {
+          "$ref": "#/definitions/taskName"
+        },
+        "id": {
+          "$ref": "#/definitions/taskId"
+        },
+        "onSuccess": {
+          "$ref": "#/definitions/onSuccess"
+        },
+        "onFail": {
+          "$ref": "#/definitions/onFail"
+        },
+        "command": {
+          "description": "The command of the server, by OS and architecture, with the properties of the tasks before it, as ${output.dir} and ${output.file.name} of a download, or ${check.file} of a fileExists.",
+          "$ref": "#/definitions/osValue"
+        },
+        "update": {
+          "description": "Ignored: the task always sets the command. The bundled templates of LSP4IJ still have it.",
+          "type": "boolean"
         }
-      }
+      },
+      "additionalProperties": false,
+      "required": [
+        "command"
+      ]
     },
     "replaceTemplateCommand": {
+      "description": "Replaces the command of the server while it is still the command of its template, as with the file that a fileExists found.",
       "type": "object",
       "properties": {
-        "replaceTemplateCommand": {
-          "type": "object",
-          "properties": {
-            "name": { "type": "string" },
-            "templateCommand": {
-              "description": "The command of the template, by OS, compared as written: the task changes the command of the server only while it is this one, and otherwise leaves it and succeeds.",
-              "anyOf": [
-                { "type": "string" },
-                { "type": "object" }
-              ]
-            },
-            "command": {
-              "description": "The command that replaces the command of the template, by OS, as \"${check.file}\" with the file that a fileExists found.",
-              "anyOf": [
-                { "type": "string" },
-                { "type": "object" }
-              ]
-            }
-          },
-          "required": ["templateCommand", "command"]
+        "name": {
+          "$ref": "#/definitions/taskName"
+        },
+        "id": {
+          "$ref": "#/definitions/taskId"
+        },
+        "onSuccess": {
+          "$ref": "#/definitions/onSuccess"
+        },
+        "onFail": {
+          "$ref": "#/definitions/onFail"
+        },
+        "templateCommand": {
+          "description": "The command of the template, by OS and architecture, compared as written: the task changes the command of the server only while it is this one, and otherwise leaves it and succeeds.",
+          "$ref": "#/definitions/osValue"
+        },
+        "command": {
+          "description": "The command that replaces the command of the template, by OS and architecture, as \"${check.file}\" with the file that a fileExists found.",
+          "$ref": "#/definitions/osValue"
         }
-      }
+      },
+      "additionalProperties": false,
+      "required": [
+        "templateCommand",
+        "command"
+      ]
     },
     "setInput": {
+      "description": "Sets inputs of the command of the server, which the command takes as ${input:id}, instead of the whole command: each key other than name, id, onFail and onSuccess is the id of an input which the template of the server declares, and its value, by OS and architecture, the value of the input, with the properties of the tasks before it, as ${output.dir} and ${output.file.name} of a download. The changes which the user made to the command stay. Since LSP4IJ 0.30.3.",
       "type": "object",
       "properties": {
-        "setInput": {
-          "type": "object",
-          "description": "Sets inputs of the command of the server, which the command takes as ${input:id}, instead of the whole command: each key other than name, id, onFail and onSuccess is the id of an input which the template of the server declares, and its value, by OS, the value of the input, with the properties of the tasks before it, as ${output.dir} and ${output.file.name} of a download. The changes which the user made to the command stay.",
-          "properties": {
-            "name": { "type": "string" }
-          },
-          "additionalProperties": {
-            "anyOf": [
-              { "type": "string" },
-              { "type": "object" }
-            ]
-          }
+        "name": {
+          "$ref": "#/definitions/taskName"
+        },
+        "id": {
+          "$ref": "#/definitions/taskId"
+        },
+        "onSuccess": {
+          "$ref": "#/definitions/onSuccess"
+        },
+        "onFail": {
+          "$ref": "#/definitions/onFail"
         }
+      },
+      "additionalProperties": {
+        "$ref": "#/definitions/osValue"
       }
     },
     "showMessage": {
+      "description": "Shows a notification, as when a tool that the server needs is missing. Without actions, it shows the message as an error and fails; with actions, it waits until the user clicks one, runs that task, and succeeds or fails as it does.",
       "type": "object",
       "properties": {
-        "showMessage": {
-          "type": "object",
-          "properties": {
-            "message": { "type": "string" },
-            "actions": {
+        "name": {
+          "description": "The title of the notification, Error by default.",
+          "type": "string"
+        },
+        "id": {
+          "$ref": "#/definitions/taskId"
+        },
+        "onSuccess": {
+          "$ref": "#/definitions/onSuccess"
+        },
+        "onFail": {
+          "$ref": "#/definitions/onFail"
+        },
+        "content": {
+          "description": "The message, in HTML: a string, or an array of strings, each a paragraph.",
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
               "type": "array",
               "items": {
-                "type": "object",
-                "properties": {
-                  "label": { "type": "string" },
-                  "exec": { "$ref": "#/definitions/exec/properties/exec" },
-                  "openUrl": {
-                    "type": "object",
-                    "properties": {
-                      "name": { "type": "string" },
-                      "url": { "type": "string", "format": "uri" }
-                    },
-                    "required": ["url"]
-                  }
-                },
-                "required": ["label"]
+                "type": "string"
               }
             }
-          },
-          "required": ["message", "actions"]
+          ]
+        },
+        "actions": {
+          "description": "The actions of the notification: tasks, each named by its name.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/task"
+          }
         }
-      }
+      },
+      "additionalProperties": false
     }
   }
 }

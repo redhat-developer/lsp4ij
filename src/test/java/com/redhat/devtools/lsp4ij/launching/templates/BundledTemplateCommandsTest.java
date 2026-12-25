@@ -660,7 +660,7 @@ public class BundledTemplateCommandsTest {
      * Returns the text of the files of the bundled language servers and debug adapters whose name matches the given
      * regular expression, by their path, as {@code lsp/jdt-ls/installer.json}.
      */
-    private static @NotNull Map<String, String> bundledTexts(@NotNull String fileNames)
+    static @NotNull Map<String, String> bundledTexts(@NotNull String fileNames)
             throws IOException, URISyntaxException {
         Map<String, String> texts = new LinkedHashMap<>();
         for (String kind : List.of("templates/lsp", "templates/dap")) {

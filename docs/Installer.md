@@ -17,6 +17,12 @@ See [When the installer runs](#when-the-installer-runs).
 
 You can find a sample in the [rust-analyzer installer tab](./images/user-defined-ls/rust-analyzer/installation_tab.png).
 
+The `Installer` tab, and the editor of any file named `installer.json`, complete and validate the JSON with the
+[schema](../src/main/resources/jsonSchema/installerSettings.schema.json) of this format: its keys, the tasks of LSP4IJ
+and their keys, and the values by OS and architecture. A task of a type which a plugin adds is accepted with any keys.
+Since LSP4IJ 0.31.2: the schema of an earlier version describes an older format, with `steps`, which LSP4IJ doesn't
+read.
+
 It should follow this structure:
 
 ```json5
