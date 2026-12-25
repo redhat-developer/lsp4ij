@@ -59,7 +59,8 @@ public abstract class ServerTemplate {
     public static final String DEFAULT_JSON_PROPERTY = "default";
     // The LSP4IJ release in which the values of the template last changed (#2589)
     public static final String LAST_CHANGED_JSON_PROPERTY = "lastChanged";
-    // What the Choose template popup shows of a template (#2762): its language, the name of its server and a description
+    // What the Choose template popup shows of a template (#2762): its language, the name of its server and a
+    // description
     public static final String TYPE_JSON_PROPERTY = "type";
     public static final String DESCRIPTION_JSON_PROPERTY = "description";
 

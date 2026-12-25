@@ -10,6 +10,10 @@
  *******************************************************************************/
 package com.redhat.devtools.lsp4ij.ui;
 
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParseException;
+import com.google.gson.JsonParser;
 import com.intellij.openapi.util.text.HtmlBuilder;
 import com.intellij.openapi.util.text.HtmlChunk;
 import com.intellij.ui.SimpleColoredComponent;
@@ -22,8 +26,9 @@ import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
-import javax.swing.*;
-import java.awt.*;
+import javax.swing.JList;
+import java.awt.Font;
+import java.awt.FontMetrics;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
@@ -57,6 +62,11 @@ public class ChooseServerTemplatePopupUI<T extends ServerTemplate> extends Choos
      * The most files which the tooltip names: some templates have dozens of patterns.
      */
     private static final int TOOLTIP_FILES = 10;
+
+    private static final String RUN_JSON_PROPERTY = "run";
+    private static final String CONFIGURE_SERVER_JSON_PROPERTY = "configureServer";
+    private static final String ON_SUCCESS_JSON_PROPERTY = "onSuccess";
+    private static final String ON_FAIL_JSON_PROPERTY = "onFail";
 
     /**
      * Where the columns of the name of the server and of the id start, for the font which they were measured in.
@@ -191,17 +201,85 @@ public class ChooseServerTemplatePopupUI<T extends ServerTemplate> extends Choos
             tooltip.br().append(LanguageServerBundle.message("choose.template.tooltip.files",
                     files.size() > TOOLTIP_FILES ? shown + ", …" : shown));
         }
-        // How to install, as the template says it briefly: with an installer, LSP4IJ installs the server; otherwise
-        // the user does, as its page says
-        String installer = template.getInstallerConfiguration();
-        tooltip.br().append(LanguageServerBundle.message(installer != null && !installer.isBlank()
-                ? "choose.template.tooltip.installed"
-                : "choose.template.tooltip.manual"));
+        // How to install, as the template says it briefly: an installer which downloads or runs something installs
+        // the server; one which only sets the command, as those of SourceKit-LSP and GDB, finds the server which the
+        // user installs; without an installer the user does it all, as its page says
+        String installation = switch (getInstallation(template.getInstallerConfiguration())) {
+            case INSTALLED -> "choose.template.tooltip.installed";
+            case CONFIGURED -> "choose.template.tooltip.configured";
+            case MANUAL -> "choose.template.tooltip.manual";
+        };
+        tooltip.br().append(LanguageServerBundle.message(installation));
         String url = template.getUrl();
         if (url != null && !url.isBlank()) {
             tooltip.br().append(HtmlChunk.text(url).wrapWith("i"));
         }
         return tooltip.wrapWithHtmlBody().toString();
+    }
+
+    /**
+     * What the installer of a template does to the server.
+     */
+    enum Installation {
+        /**
+         * It installs the server, with a task which downloads or runs something.
+         */
+        INSTALLED,
+        /**
+         * It only sets the command of the server, which the user installs.
+         */
+        CONFIGURED,
+        /**
+         * The template has no installer.
+         */
+        MANUAL
+    }
+
+    /**
+     * Returns what the given installer does to the server: it installs it if its {@code run}, or the {@code onSuccess}
+     * or {@code onFail} of one of its tasks, has a task other than {@code configureServer}.
+     *
+     * @param installerConfiguration the installer of a template, or null if it has none.
+     * @return what the installer does.
+     */
+    static @NotNull Installation getInstallation(@Nullable String installerConfiguration) {
+        if (installerConfiguration == null || installerConfiguration.isBlank()) {
+            return Installation.MANUAL;
+        }
+        try {
+            JsonElement installer = JsonParser.parseString(installerConfiguration);
+            JsonElement run = installer.isJsonObject() ? installer.getAsJsonObject().get(RUN_JSON_PROPERTY) : null;
+            return run == null || installs(run) ? Installation.INSTALLED : Installation.CONFIGURED;
+        } catch (JsonParseException e) {
+            // A bundled installer is valid JSON, which the tests check
+            return Installation.INSTALLED;
+        }
+    }
+
+    private static boolean installs(@NotNull JsonElement tasks) {
+        if (!tasks.isJsonObject()) {
+            return false;
+        }
+        for (var task : tasks.getAsJsonObject().entrySet()) {
+            JsonElement value = task.getValue();
+            if (ON_SUCCESS_JSON_PROPERTY.equals(task.getKey()) || ON_FAIL_JSON_PROPERTY.equals(task.getKey())) {
+                if (installs(value)) {
+                    return true;
+                }
+            } else if (value.isJsonObject()) {
+                if (!CONFIGURE_SERVER_JSON_PROPERTY.equals(task.getKey())) {
+                    return true;
+                }
+                // The tasks which follow it
+                JsonObject configureServer = value.getAsJsonObject();
+                for (String next : List.of(ON_SUCCESS_JSON_PROPERTY, ON_FAIL_JSON_PROPERTY)) {
+                    if (configureServer.has(next) && installs(configureServer.get(next))) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
     }
 
     /**

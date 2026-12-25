@@ -23,15 +23,20 @@ import com.redhat.devtools.lsp4ij.dap.settings.ui.ChooseDebugServerTemplatePopup
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate;
 import com.redhat.devtools.lsp4ij.launching.ui.ChooseLanguageServerTemplatePopupUI;
 import com.redhat.devtools.lsp4ij.templates.ServerTemplate;
+import com.redhat.devtools.lsp4ij.ui.ChooseServerTemplatePopupUI.Installation;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
-import javax.swing.*;
-import java.awt.*;
+import javax.swing.JLabel;
+import javax.swing.JList;
+import java.awt.Component;
+import java.awt.Dimension;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.stream.IntStream;
+
+import static com.redhat.devtools.lsp4ij.ui.ChooseServerTemplatePopupUI.getInstallation;
 
 /**
  * The popup of Choose template... shows the languages of each template, the name of its server and its id in columns,
@@ -117,9 +122,26 @@ public class ChooseServerTemplatePopupUITest extends BasePlatformTestCase {
         assertTrue("the Julia language server has no installer: " + julia,
                 julia.contains(HtmlChunk.text("LSP4IJ doesn't install it: install it yourself").toString()));
 
+        String sourceKit = row(list, "sourcekit-lsp").tooltip();
+        assertNotNull(sourceKit);
+        assertTrue("the installer of SourceKit-LSP only sets its command: " + sourceKit,
+                sourceKit.contains("LSP4IJ finds and configures it: install it yourself"));
+
         String clangd = row(list, "clangd").tooltip();
         assertNotNull(clangd);
         assertTrue("the many patterns of clangd are cut: " + clangd, clangd.contains(", …"));
+    }
+
+    public void testAnInstallerWhichOnlySetsTheCommandDoesntInstallTheServer() {
+        assertEquals(Installation.MANUAL, getInstallation(null));
+        assertEquals(Installation.MANUAL, getInstallation(" "));
+        assertEquals(Installation.CONFIGURED,
+                getInstallation("{\"run\": {\"configureServer\": {\"command\": \"gdb -i dap\"}}}"));
+        assertEquals("a download which follows the command installs", Installation.INSTALLED,
+                getInstallation("{\"run\": {\"configureServer\": {\"command\": \"x\","
+                        + " \"onFail\": {\"download\": {\"url\": \"https://example.org/x.zip\"}}}}}"));
+        assertEquals(Installation.INSTALLED,
+                getInstallation("{\"run\": {\"download\": {\"url\": \"https://example.org/x.zip\"}}}"));
     }
 
     public void testTheBottomOfThePopupSaysToTypeAndHowManyTemplatesTheSearchFinds() {

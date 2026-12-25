@@ -152,6 +152,7 @@ public class ChooseItemPopupUI<T> {
      * @param item     the item of the row.
      * @param selected whether the row is selected.
      */
+    @ApiStatus.Internal
     protected void customizeRow(@NotNull SimpleColoredComponent row,
                                 @NotNull JList<? extends T> list,
                                 @NotNull T item,
@@ -168,6 +169,7 @@ public class ChooseItemPopupUI<T> {
      * @param item the item of the row.
      * @return the tooltip, in HTML, or null for none.
      */
+    @ApiStatus.Internal
     protected @Nullable String getToolTip(@NotNull T item) {
         return null;
     }
@@ -179,6 +181,7 @@ public class ChooseItemPopupUI<T> {
      * @param total the number of items.
      * @return the text, or null for none: the popup then has none, whatever the search.
      */
+    @ApiStatus.Internal
     protected @Nullable String getAdText(int shown, int total) {
         return null;
     }
@@ -186,6 +189,7 @@ public class ChooseItemPopupUI<T> {
     /**
      * Returns the items to choose from, in their order in the list.
      */
+    @ApiStatus.Internal
     protected @NotNull List<T> getItems() {
         return items;
     }

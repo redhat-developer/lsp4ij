@@ -66,15 +66,18 @@ public class ChooseItemPopupUISearchTest extends BasePlatformTestCase {
                 item -> {});
 
         assertEquals(List.of(go), search(getTestRootDisposable(), popup, "go", Function.identity()));
-        assertEquals("a term is found", List.of(groovy), search(getTestRootDisposable(), popup, "objective", Function.identity()));
+        assertEquals("a term is found", List.of(groovy),
+                search(getTestRootDisposable(), popup, "objective", Function.identity()));
     }
 
     private @NotNull List<String> searchLanguageServers(@NotNull String text) {
-        return search(getTestRootDisposable(), new ChooseLanguageServerTemplatePopupUI(template -> {}), text, LanguageServerTemplate::getId);
+        return search(getTestRootDisposable(), new ChooseLanguageServerTemplatePopupUI(template -> {}), text,
+                LanguageServerTemplate::getId);
     }
 
     private @NotNull List<String> searchDebugAdapters(@NotNull String text) {
-        return search(getTestRootDisposable(), new ChooseDebugServerTemplatePopupUI(template -> {}), text, DAPTemplate::getId);
+        return search(getTestRootDisposable(), new ChooseDebugServerTemplatePopupUI(template -> {}), text,
+                DAPTemplate::getId);
     }
 
     /**
