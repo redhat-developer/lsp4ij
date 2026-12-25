@@ -574,6 +574,33 @@ public class DebugAdapterListProjectGroupsTest extends ProjectDebugAdaptersTestC
                 presentation.getDescription());
     }
 
+    public void testExportAndExportAllWaitForTheEditsOfThePages() {
+        var ideAdapter = addIdeAdapter(UUID.randomUUID().toString(), "IDE adapter");
+        var projectAdapter = create(UUID.randomUUID().toString(), "Project adapter");
+        openSettings();
+        var export = toolbarAction("debug.adapter.action.export");
+        var exportAll = actionIn(configurable.createActions(false),
+                LanguageServerBundle.message("language.server.action.export.all"));
+
+        configurable.getTree().clearSelection();
+        assertFalse("nothing to export is selected", update(export).isEnabled());
+        assertTrue(update(exportAll).isEnabled());
+        select(ideAdapter);
+        assertTrue(update(export).isEnabled());
+
+        var view = openPage(projectAdapter);
+        view.setCommandLine("project-adapter --edited");
+        for (var action : List.of(export, exportAll)) {
+            var presentation = update(action);
+            assertFalse("an edit of the page is applied first", presentation.isEnabled());
+            assertEquals(LanguageServerBundle.message("language.server.action.apply.changes.first"),
+                    presentation.getDescription());
+        }
+        select(ideAdapter);
+        assertTrue("an edit of another page doesn't keep the selected one from its export", update(export).isEnabled());
+        assertFalse(update(exportAll).isEnabled());
+    }
+
     public void testCopyToProjectIsUnavailableInAProjectWhichIsntTrusted() {
         var ideAdapter = addIdeAdapter(UUID.randomUUID().toString(), "IDE adapter");
         openSettings();

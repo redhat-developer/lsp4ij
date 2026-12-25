@@ -565,7 +565,9 @@ The debug adapters are created, edited and removed in the
 `Build, Execution, Deployment | Debugger | Debug Adapter Protocol` settings page: `+` opens the
 `New Debug Adapter Server` dialog, as `New…` of a run configuration does, `-` removes the selected user-defined
 debug adapter, and `Import...` creates one from a [custom template](#custom-template), as `Import…` of a run
-configuration does. The page of a debug adapter which a plugin brings shows its description, and its mappings read only.
+configuration does. `Export selected Debug Adapter Server(s)` and `Export All` write the selected, or all, user-defined
+debug adapters to a zip (see [Exporting debug adapters](#exporting-debug-adapters)). The page of a debug adapter which a
+plugin brings shows its description, and its mappings read only.
 
 ![DAP settings](./images/DAP_settings.png)
 
@@ -1492,6 +1494,36 @@ template had before LSP4IJ 0.30.3: `debugpy` for `python-debugpy`, `vscode-js-de
 [Compare with template](#compare-with-template), in the settings of a DAP server created from a template, shows what
 differs from the template which this LSP4IJ has, and [Template updates](#template-updates) tell when a later LSP4IJ
 improved it.
+
+### Exporting debug adapters
+
+Since LSP4IJ 0.31.2, `Export selected Debug Adapter Server(s)` and `Export All`, in the toolbar of the
+[DAP settings](#dap-settings), write the selected, or all, user-defined debug adapters to a zip, with a folder for each,
+named after the debug adapter, as the [export of the language servers](../UserDefinedLanguageServer.md#exporting-templates)
+does. `Export All` exports those which the project shares and those of the IDE. Apply the changes of their pages first:
+both are disabled until then. The save dialog starts in the folder of the project, and suggests a name with the date of
+the export, as `lsp4ij-dap-export-2026-12-25.zip`.
+
+Extract the zip, and choose the folder of a debug adapter with `Import...` (see [Custom template](#custom-template)):
+the `New Debug Adapter Server` dialog shows its values, and creates a debug adapter with them once you confirm it. A
+folder has:
+
+- `template.json`, with the `name`, the link (`url`), the command as the `default` of `launch`, the `connectTimeout`
+  and the `debugServerReadyPattern`, the `socket` when the command and the log pattern don't give the transport, the
+  `attach` address and port, and the mappings. It has no `id`, so that the import makes a new debug adapter, and no
+  template id: the imported debug adapter is linked to the template whose installer it has, if any, as the IDE links
+  a debug adapter stored without a template id. A debug adapter of the project also has the commands of the other
+  operating systems which its folder has.
+- the debug configurations, in files whose names start with `launch.` or `attach.`. When the default debug
+  configuration of a debug mode, the first one, isn't the first by the names of the files, `template.json` names its
+  file in `defaultLaunchConfiguration` or `defaultAttachConfiguration`, which `Import...` takes, as the folder of a
+  [debug adapter of the project](#debug-adapters-of-the-project) does. If it names no file, the dialog warns of it,
+  and the first one by name is the default.
+- `installer.json`, when the debug adapter has an installer.
+
+The paths of your home directory in the installer and the debug configurations are written as `$USER_HOME$`, and
+those of the project, for a debug adapter of the project, as `$PROJECT_DIR$`, so that the export works on every
+machine. The environment variables of a debug adapter aren't exported, as for a language server.
 
 ### Template descriptor
 

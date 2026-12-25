@@ -190,6 +190,14 @@ public final class ProjectServerTestSupport {
     }
 
     /**
+     * Gives the given debug adapter of a project the given revision of its folder, as its registration does.
+     */
+    public static void setRevision(@NotNull ProjectUserDefinedDebugAdapterServerDefinition debugAdapter,
+                                   @NotNull FolderRevision revision) {
+        debugAdapter.setRevision(revision);
+    }
+
+    /**
      * Asserts that the given revision, which a server of a project took from a write of its folder, is the one which
      * the folder has on disk: the next write, which is made against it, would fail otherwise. Since 2026.3, the IDE
      * writes the file of a document which it saves in the background, after the save: the VFS has the new text at
