@@ -45,7 +45,6 @@ import static com.redhat.devtools.lsp4ij.installation.download.GitHubAssetFetche
 import static com.redhat.devtools.lsp4ij.installation.download.GitHubAssetFetcherTest.RESET;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -497,12 +496,16 @@ public class ReleaseUpdateTest {
                 .run(new RecordingContext()));
         assertEquals("server 2", Files.readString(outputDir.resolve("server.jar")));
         hold.release();
-        assertNotNull(late.get(30, TimeUnit.SECONDS));
+        // The check says what the next download installs: the release which the installation found
+        var found = late.get(30, TimeUnit.SECONDS);
+        assertEquals("v2.0", found != null ? found.release() : null);
 
         // The releases which the installation loaded are newer than those of the check
         assertTrue(createTask(fetcher, GitHubAssetFetcher.RELEASE_MATCHER, assetMatcher, null, null)
                 .run(new RecordingContext()));
         assertEquals("server 2", Files.readString(outputDir.resolve("server.jar")));
+        assertEquals(List.of(RELEASES_PATH, RELEASES_PATH, V2_PATH, V2_PATH),
+                server.requests().stream().map(Request::path).toList());
     }
 
     @Test
