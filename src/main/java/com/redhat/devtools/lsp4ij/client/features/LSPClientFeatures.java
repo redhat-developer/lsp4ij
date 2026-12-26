@@ -746,13 +746,9 @@ public class LSPClientFeatures implements Disposable, FileUriSupport {
 
     /**
      * Returns the LSP inline completion feature.
-     * <p>
-     * Experimental, as {@link LSPInlineCompletionFeature} is: LSP 3.18, which adds {@code textDocument/inlineCompletion},
-     * is still a draft (see <a href="https://github.com/redhat-developer/lsp4ij/issues/2751">#2751</a>).
      *
      * @return the LSP inline completion feature.
      */
-    @ApiStatus.Experimental
     @NotNull
     public final LSPInlineCompletionFeature getInlineCompletionFeature() {
         if (inlineCompletionFeature == null) {
@@ -770,14 +766,10 @@ public class LSPClientFeatures implements Disposable, FileUriSupport {
 
     /**
      * Initialize the LSP inline completion feature.
-     * <p>
-     * Experimental, as {@link LSPInlineCompletionFeature} is: LSP 3.18, which adds {@code textDocument/inlineCompletion},
-     * is still a draft (see <a href="https://github.com/redhat-developer/lsp4ij/issues/2751">#2751</a>).
      *
      * @param inlineCompletionFeature the LSP inline completion feature.
      * @return the LSP client features.
      */
-    @ApiStatus.Experimental
     public final LSPClientFeatures setInlineCompletionFeature(@NotNull LSPInlineCompletionFeature inlineCompletionFeature) {
         inlineCompletionFeature.setClientFeatures(this);
         this.inlineCompletionFeature = inlineCompletionFeature;
