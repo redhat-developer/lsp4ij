@@ -28,21 +28,32 @@
       },
       "onSuccess": {
         "exec": {
-          "name": "Install basedpyright",
-          "workingDir": "${serverDist}/node_modules",
+          "name": "Create the package.json of basedpyright",
+          "workingDir": "${serverDist}",
           "ignoreStderr": true,
           "command": {
-            "windows": "npm.cmd install basedpyright --force",
-            "default": "npm install basedpyright --force"
+            "windows": "npm.cmd init -y",
+            "default": "npm init -y"
           },
           "onSuccess": {
-            "configureServer": {
-              "name": "Configure basedpyright command",
+            "exec": {
+              "name": "Install basedpyright",
+              "workingDir": "${serverDist}",
+              "ignoreStderr": true,
               "command": {
-                "windows": "\"${serverDist}/node_modules/.bin/basedpyright-langserver.cmd\" --stdio",
-                "default": "\"${serverDist}/node_modules/.bin/basedpyright-langserver\" --stdio"
+                "windows": "npm.cmd install basedpyright --force",
+                "default": "npm install basedpyright --force"
               },
-              "update": true
+              "onSuccess": {
+                "configureServer": {
+                  "name": "Configure basedpyright command",
+                  "command": {
+                    "windows": "\"${serverDist}/node_modules/.bin/basedpyright-langserver.cmd\" --stdio",
+                    "default": "\"${serverDist}/node_modules/.bin/basedpyright-langserver\" --stdio"
+                  },
+                  "update": true
+                }
+              }
             }
           }
         }

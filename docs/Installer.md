@@ -379,7 +379,8 @@ environment of its working directory, as a language server does (see
 and LSP4IJ looks the command up in the `PATH` of that environment, so that `npm` is the one of the directory's `node`.
 
 Two `exec` tasks with the same `workingDir` run one after the other, also in two IDEs, as those of the CSS and ESLint
-installers, which install one npm package into `$USER_HOME$/.lsp4ij/lsp/vscode-langservers-extracted/node_modules`.
+installers, which install one npm package into `$USER_HOME$/.lsp4ij/lsp/vscode-langservers-extracted`. A `node_modules`
+folder counts as the folder above it, since `npm install` installs into the same place from both.
 An installation which started because its check failed, and waited, runs the check again once the other task is done,
 and skips the command if the check then passes. `Reinstall` and the links of the `Installer` tab don't skip it.
 
@@ -406,19 +407,30 @@ as the bundled template does:
   },
   "run": {
     "exec": {
-      "name": "Install TypeScript Language Server",
-      "workingDir": "${serverDist}/node_modules",
+      "name": "Create the package.json of TypeScript Language Server",
+      "workingDir": "${serverDist}",
       "ignoreStderr": true,
       "command": {
-        "windows": "npm.cmd install typescript-language-server typescript --force",
-        "default": "npm install typescript-language-server typescript --force"
+        "windows": "npm.cmd init -y",
+        "default": "npm init -y"
       },
       "onSuccess": {
-        "configureServer": {
-          "name": "Configure TypeScript Language Server command",
+        "exec": {
+          "name": "Install TypeScript Language Server",
+          "workingDir": "${serverDist}",
+          "ignoreStderr": true,
           "command": {
-            "windows": "\"${serverDist}/node_modules/.bin/typescript-language-server.cmd\" --stdio",
-            "default": "\"${serverDist}/node_modules/.bin/typescript-language-server\" --stdio"
+            "windows": "npm.cmd install typescript-language-server typescript@6 --force",
+            "default": "npm install typescript-language-server typescript@6 --force"
+          },
+          "onSuccess": {
+            "configureServer": {
+              "name": "Configure TypeScript Language Server command",
+              "command": {
+                "windows": "\"${serverDist}/node_modules/.bin/typescript-language-server.cmd\" --stdio",
+                "default": "\"${serverDist}/node_modules/.bin/typescript-language-server\" --stdio"
+              }
+            }
           }
         }
       }
@@ -427,12 +439,13 @@ as the bundled template does:
 }
 ```
 
-`npm install` runs in the `node_modules` folder of the server, because npm installs into the first folder, from its
-working directory up, which has a `package.json` or a `node_modules` folder. Run in a new, empty folder, it would install
-into a parent folder which has one, such as the home directory. Run in `node_modules`, it installs into its parent,
-`${serverDist}`, `$USER_HOME$/.lsp4ij/lsp/typescript-language-server`, so the command is in
-`${serverDist}/node_modules/.bin`. As the installer doesn't declare `serverDist`, its `minLsp4ijVersion` makes an
-earlier LSP4IJ, which has no default `${serverDist}`, refuse it, see
+`npm init -y` creates a `package.json` in the folder of the server, `${serverDist}`,
+`$USER_HOME$/.lsp4ij/lsp/typescript-language-server`, because npm installs into the first folder, from its working
+directory up, which has a `package.json` or a `node_modules` folder. Run in a new, empty folder, `npm install` alone
+would install into a parent folder which has one, such as the home directory. So the command is in
+`${serverDist}/node_modules/.bin`. Don't use `npm install --prefix .` instead: npm then ignores the global `npmrc` of
+the user, which can have the registry or the proxy of a company. As the installer doesn't declare `serverDist`, its
+`minLsp4ijVersion` makes an earlier LSP4IJ, which has no default `${serverDist}`, refuse it, see
 [A minimum version of LSP4IJ](#a-minimum-version-of-lsp4ij).
 
 An `exec` whose command still runs at its `timeout` succeeds: that's meant for a command which waits, as a language

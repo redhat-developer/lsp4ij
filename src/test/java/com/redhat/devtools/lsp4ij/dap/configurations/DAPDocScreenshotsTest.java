@@ -212,7 +212,7 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
     private static final String HOME = "/home/user";
     // The window of Show Installer Output, as large as its console needs to show all of what the installation printed
     private static final int INSTALLER_OUTPUT_WIDTH = 1080;
-    private static final int INSTALLER_OUTPUT_HEIGHT = 400;
+    private static final int INSTALLER_OUTPUT_HEIGHT = 850;
     // The rectangles of the screenshots which the documentation has
     private static final Color CALLOUT_COLOR = new Color(0xE0, 0x1B, 0x24);
     private static final float CALLOUT_WIDTH = 2.5f;
@@ -1173,12 +1173,35 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
         // As the TypeScript Language Server template's installer prints it, with its lines and their content types
         DialogWrapper dialog = InstallerOutputDialogs.create(getProject(), "TypeScript Language Server", List.of(
                 new PrintedText("TypeScript Language Server\n", ConsoleViewContentType.NORMAL_OUTPUT),
+                new PrintedText("\n- Step: Create the package.json of TypeScript Language Server\n",
+                        ConsoleViewContentType.LOG_INFO_OUTPUT),
+                new PrintedText("> npm init -y\n", ConsoleViewContentType.NORMAL_OUTPUT),
+                new PrintedText("Working directory: " + serverDist + "\n", ConsoleViewContentType.SYSTEM_OUTPUT),
+                new PrintedText("PATH: /usr/local/bin:/usr/bin:/bin\n", ConsoleViewContentType.SYSTEM_OUTPUT),
+                new PrintedText("Wrote to " + serverDist + """
+                        /package.json:
+
+                        {
+                          "name": "typescript-language-server",
+                          "version": "1.0.0",
+                          "description": "",
+                          "main": "index.js",
+                          "scripts": {
+                            "test": "echo \\"Error: no test specified\\" && exit 1"
+                          },
+                          "keywords": [],
+                          "author": "",
+                          "license": "ISC",
+                          "type": "commonjs"
+                        }
+
+                        """, ConsoleViewContentType.NORMAL_OUTPUT),
+                new PrintedText("Exit code: 0\n", ConsoleViewContentType.SYSTEM_OUTPUT),
                 new PrintedText("\n- Step: Install TypeScript Language Server\n",
                         ConsoleViewContentType.LOG_INFO_OUTPUT),
                 new PrintedText("> npm install typescript-language-server typescript@6 --force\n",
                         ConsoleViewContentType.NORMAL_OUTPUT),
-                new PrintedText("Working directory: " + serverDist + "/node_modules\n",
-                        ConsoleViewContentType.SYSTEM_OUTPUT),
+                new PrintedText("Working directory: " + serverDist + "\n", ConsoleViewContentType.SYSTEM_OUTPUT),
                 new PrintedText("PATH: /usr/local/bin:/usr/bin:/bin\n", ConsoleViewContentType.SYSTEM_OUTPUT),
                 new PrintedText("\n", ConsoleViewContentType.NORMAL_OUTPUT),
                 new PrintedText("added 4 packages in 2s\n", ConsoleViewContentType.NORMAL_OUTPUT),

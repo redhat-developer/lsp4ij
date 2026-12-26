@@ -34,6 +34,7 @@ import org.slf4j.LoggerFactory;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.io.Writer;
+import java.nio.file.Path;
 import java.util.*;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -164,6 +165,8 @@ public class InstallerContext implements Reporter {
     // Whether a showMessage task without actions failed, as when a tool that the server needs is missing
     private volatile boolean messageShown;
     private boolean checkAgainAfterWaiting;
+    // The directory in which another installation installed the server while this one waited for it, or null
+    private @Nullable Path installedMeanwhileDir;
     // The name of the installer, which the log puts before each line
     private @Nullable String installerName;
     // The actions of the notification which says that the installation failed, before the one which shows the log
@@ -589,6 +592,27 @@ public class InstallerContext implements Reporter {
      */
     public void setCheckAgainAfterWaiting(boolean checkAgainAfterWaiting) {
         this.checkAgainAfterWaiting = checkAgainAfterWaiting;
+    }
+
+    /**
+     * Returns the directory in which another installation installed the server while an exec task of this one waited for
+     * it: the exec tasks after that one don't run their commands there either, as npm install after npm init.
+     *
+     * @return the directory in which another installation installed the server meanwhile, or null if none did.
+     */
+    @ApiStatus.Internal
+    public @Nullable Path getInstalledMeanwhileDir() {
+        return installedMeanwhileDir;
+    }
+
+    /**
+     * Sets the directory in which another installation installed the server while an exec task of this one waited for it.
+     *
+     * @param installedMeanwhileDir the directory.
+     */
+    @ApiStatus.Internal
+    public void setInstalledMeanwhileDir(@NotNull Path installedMeanwhileDir) {
+        this.installedMeanwhileDir = installedMeanwhileDir;
     }
 
     /**

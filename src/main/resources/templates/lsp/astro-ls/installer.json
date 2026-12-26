@@ -17,21 +17,32 @@
   },
   "run": {
     "exec": {
-      "name": "Install Astro Language Server",
-      "workingDir": "${serverDist}/node_modules",
+      "name": "Create the package.json of Astro Language Server",
+      "workingDir": "${serverDist}",
       "ignoreStderr": true,
       "command": {
-        "windows": "npm.cmd install @astrojs/language-server prettier-plugin-astro typescript --force",
-        "default": "npm install @astrojs/language-server prettier-plugin-astro typescript --force"
+        "windows": "npm.cmd init -y",
+        "default": "npm init -y"
       },
       "onSuccess": {
-        "configureServer": {
-          "name": "Configure Astro Language Server command",
+        "exec": {
+          "name": "Install Astro Language Server",
+          "workingDir": "${serverDist}",
+          "ignoreStderr": true,
           "command": {
-            "windows": "\"${serverDist}/node_modules/.bin/astro-ls.cmd\" --stdio",
-            "default": "\"${serverDist}/node_modules/.bin/astro-ls\" --stdio"
+            "windows": "npm.cmd install @astrojs/language-server prettier-plugin-astro typescript --force",
+            "default": "npm install @astrojs/language-server prettier-plugin-astro typescript --force"
           },
-          "update": true
+          "onSuccess": {
+            "configureServer": {
+              "name": "Configure Astro Language Server command",
+              "command": {
+                "windows": "\"${serverDist}/node_modules/.bin/astro-ls.cmd\" --stdio",
+                "default": "\"${serverDist}/node_modules/.bin/astro-ls\" --stdio"
+              },
+              "update": true
+            }
+          }
         }
       }
     }

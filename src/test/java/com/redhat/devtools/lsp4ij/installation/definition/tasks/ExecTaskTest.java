@@ -82,6 +82,34 @@ public class ExecTaskTest {
     }
 
     @Test
+    public void testAnInstallerWhichRunsInTheNodeModulesFolderAndOneWhichRunsAboveItRunOneAtATime() throws Exception {
+        // As a server which was created from an earlier npm template, whose npm install runs in node_modules, and one
+        // from the template of today, which runs in the folder above: npm installs both into the same node_modules (#2870)
+        try (var workingDir = new WorkingDir()) {
+            var first = workingDir.startInstallation(() -> workingDir.holdFileTask()
+                    .run(new InstallerContext(null, InstallerContext.InstallerAction.RUN)));
+            awaitHolds(first, workingDir.held);
+            // Its command fails if it runs while the command of the first one holds the file
+            var second = workingDir.startInstallation(() -> workingDir.holdFileTask(workingDir.directory.resolve("node_modules"))
+                    .run(new InstallerContext(null, InstallerContext.InstallerAction.RUN)));
+            awaitWaits(second, "the command of the first installation",
+                    () -> !first.result().isDone() && Files.exists(workingDir.held));
+            workingDir.release();
+            List<Boolean> results = List.of(first.result().get(60, TimeUnit.SECONDS), second.result().get(60, TimeUnit.SECONDS));
+            assertEquals(List.of(true, true), results, "the two commands must not run at the same time");
+            // Also in two IDEs
+            assertEquals(ExecTask.getLockFile(workingDir.directory),
+                    ExecTask.getLockFile(workingDir.directory.resolve("node_modules")), "the lock file");
+        }
+    }
+
+    @Test
+    public void testAnInstallationWhichWaitedRunsNoneOfItsCommandsInTheDirectoryIfTheServerIsInstalledThen() throws Exception {
+        // As npm init and then npm install, which run in the same directory (#2870)
+        assertTrue(installAfterAnotherInstallation(true, true), "the commands must not run, since the check passes");
+    }
+
+    @Test
     public void testAnInstallationWhichWaitedForAnotherOneDoesNotRunItsCommandIfTheServerIsInstalledThen() throws Exception {
         assertTrue(installAfterAnotherInstallation(true), "the command must not run, since the check passes");
     }
@@ -136,6 +164,13 @@ public class ExecTaskTest {
      * again, and false if it ran its command.
      */
     private static boolean installAfterAnotherInstallation(boolean checkAgainAfterWaiting) throws Exception {
+        return installAfterAnotherInstallation(checkAgainAfterWaiting, false);
+    }
+
+    /**
+     * Does so too, with a second command after the first one, in the same directory, if there are two.
+     */
+    private static boolean installAfterAnotherInstallation(boolean checkAgainAfterWaiting, boolean twoCommands) throws Exception {
         try (var workingDir = new WorkingDir()) {
             // The command of the other installation holds the file until the test releases it
             var other = workingDir.startInstallation(() -> workingDir.holdFileTask()
@@ -147,8 +182,10 @@ public class ExecTaskTest {
             descriptor.setCheck(new FileExistsTask(null, "check", null, null, installed.toString(), descriptor));
             var context = new InstallerContext(null, InstallerContext.InstallerAction.RUN);
             context.setCheckAgainAfterWaiting(checkAgainAfterWaiting);
-            var installation = workingDir.startInstallation(() -> createTask(java("NoSuchProgram"), workingDir.directory,
-                    descriptor).run(context));
+            var second = twoCommands ? createTask(java("NoSuchProgram"), workingDir.directory, descriptor) : null;
+            var task = new ExecTask(null, "install", null, second, java("NoSuchProgram"), workingDir.directory.toString(),
+                    null, true, descriptor);
+            var installation = workingDir.startInstallation(() -> task.execute(context));
             awaitWaits(installation, "the command of the other installation",
                     () -> !other.result().isDone() && Files.exists(workingDir.held));
             // The other installation ends
@@ -289,7 +326,14 @@ public class ExecTaskTest {
          * test releases it, and fails if another command or IDE holds it.
          */
         @NotNull ExecTask holdFileTask() throws Exception {
-            return createTask(java(HoldFile.class.getName(), held.toString(), release.toString()), directory, descriptor());
+            return holdFileTask(directory);
+        }
+
+        /**
+         * Returns an exec task which does the same in the given directory.
+         */
+        @NotNull ExecTask holdFileTask(@NotNull Path commandDir) throws Exception {
+            return createTask(java(HoldFile.class.getName(), held.toString(), release.toString()), commandDir, descriptor());
         }
 
         /**

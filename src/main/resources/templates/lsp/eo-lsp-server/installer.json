@@ -17,21 +17,32 @@
   },
   "run": {
     "exec": {
-      "name": "Install LSP Server for EOLANG",
-      "workingDir": "${serverDist}/node_modules",
+      "name": "Create the package.json of LSP Server for EOLANG",
+      "workingDir": "${serverDist}",
       "ignoreStderr": true,
       "command": {
-        "windows": "npm.cmd install eo-lsp-server --force",
-        "default": "npm install eo-lsp-server --force"
+        "windows": "npm.cmd init -y",
+        "default": "npm init -y"
       },
       "onSuccess": {
-        "configureServer": {
-          "name": "Configure LSP Server for EOLANG command",
+        "exec": {
+          "name": "Install LSP Server for EOLANG",
+          "workingDir": "${serverDist}",
+          "ignoreStderr": true,
           "command": {
-            "windows": "\"${serverDist}/node_modules/.bin/eo-lsp-server.cmd\" --stdio",
-            "default": "\"${serverDist}/node_modules/.bin/eo-lsp-server\" --stdio"
+            "windows": "npm.cmd install eo-lsp-server --force",
+            "default": "npm install eo-lsp-server --force"
           },
-          "update": true
+          "onSuccess": {
+            "configureServer": {
+              "name": "Configure LSP Server for EOLANG command",
+              "command": {
+                "windows": "\"${serverDist}/node_modules/.bin/eo-lsp-server.cmd\" --stdio",
+                "default": "\"${serverDist}/node_modules/.bin/eo-lsp-server\" --stdio"
+              },
+              "update": true
+            }
+          }
         }
       }
     }

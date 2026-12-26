@@ -3,7 +3,7 @@ You can use [Vue Language Server](https://github.com/vuejs/language-tools/tree/m
  * Select the `Vue.js Language Server` template and click **OK**. The first time the server starts, the installer of the
    template installs [@vue/language-server](https://www.npmjs.com/package/@vue/language-server) and
    [typescript](https://www.npmjs.com/package/typescript) into `$USER_HOME$/.lsp4ij/lsp/vue-js-language-server` with
-   `npm install @vue/language-server typescript --force`, and sets the command to
+   `npm init -y` and `npm install @vue/language-server typescript --force`, and sets the command to
    `"$USER_HOME$/.lsp4ij/lsp/vue-js-language-server/node_modules/.bin/vue-language-server" --stdio`
    (`vue-language-server.cmd` on Windows).
 

@@ -17,21 +17,32 @@
   },
   "run": {
     "exec": {
-      "name": "Install Svelte Language Server",
-      "workingDir": "${serverDist}/node_modules",
+      "name": "Create the package.json of Svelte Language Server",
+      "workingDir": "${serverDist}",
       "ignoreStderr": true,
       "command": {
-        "windows": "npm.cmd install svelte-language-server --force",
-        "default": "npm install svelte-language-server --force"
+        "windows": "npm.cmd init -y",
+        "default": "npm init -y"
       },
       "onSuccess": {
-        "configureServer": {
-          "name": "Configure Svelte Language Server command",
+        "exec": {
+          "name": "Install Svelte Language Server",
+          "workingDir": "${serverDist}",
+          "ignoreStderr": true,
           "command": {
-            "windows": "\"${serverDist}/node_modules/.bin/svelteserver.cmd\" --stdio",
-            "default": "\"${serverDist}/node_modules/.bin/svelteserver\" --stdio"
+            "windows": "npm.cmd install svelte-language-server --force",
+            "default": "npm install svelte-language-server --force"
           },
-          "update": true
+          "onSuccess": {
+            "configureServer": {
+              "name": "Configure Svelte Language Server command",
+              "command": {
+                "windows": "\"${serverDist}/node_modules/.bin/svelteserver.cmd\" --stdio",
+                "default": "\"${serverDist}/node_modules/.bin/svelteserver\" --stdio"
+              },
+              "update": true
+            }
+          }
         }
       }
     }

@@ -33,7 +33,9 @@ public class TypeScriptLanguageServerTemplateTest {
         JsonObject command;
         try (var reader = new InputStreamReader(stream, StandardCharsets.UTF_8)) {
             command = JsonParser.parseReader(reader).getAsJsonObject()
-                    .getAsJsonObject("run").getAsJsonObject("exec").getAsJsonObject("command");
+                    .getAsJsonObject("run").getAsJsonObject("exec")
+                    // After npm init
+                    .getAsJsonObject("onSuccess").getAsJsonObject("exec").getAsJsonObject("command");
         }
         for (var os : command.keySet()) {
             var line = command.get(os).getAsString();

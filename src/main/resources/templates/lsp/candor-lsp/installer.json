@@ -17,21 +17,32 @@
   },
   "run": {
     "exec": {
-      "name": "Install Candor Language Server",
-      "workingDir": "${serverDist}/node_modules",
+      "name": "Create the package.json of Candor Language Server",
+      "workingDir": "${serverDist}",
       "ignoreStderr": true,
       "command": {
-        "windows": "npm.cmd install candor-ts --force",
-        "default": "npm install candor-ts --force"
+        "windows": "npm.cmd init -y",
+        "default": "npm init -y"
       },
       "onSuccess": {
-        "configureServer": {
-          "name": "Configure Candor Language Server command",
+        "exec": {
+          "name": "Install Candor Language Server",
+          "workingDir": "${serverDist}",
+          "ignoreStderr": true,
           "command": {
-            "windows": "\"${serverDist}/node_modules/.bin/candor-lsp.cmd\"",
-            "default": "\"${serverDist}/node_modules/.bin/candor-lsp\""
+            "windows": "npm.cmd install candor-ts --force",
+            "default": "npm install candor-ts --force"
           },
-          "update": true
+          "onSuccess": {
+            "configureServer": {
+              "name": "Configure Candor Language Server command",
+              "command": {
+                "windows": "\"${serverDist}/node_modules/.bin/candor-lsp.cmd\"",
+                "default": "\"${serverDist}/node_modules/.bin/candor-lsp\""
+              },
+              "update": true
+            }
+          }
         }
       }
     }
