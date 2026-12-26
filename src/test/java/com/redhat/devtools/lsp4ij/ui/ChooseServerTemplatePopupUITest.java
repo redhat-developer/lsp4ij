@@ -179,6 +179,50 @@ public class ChooseServerTemplatePopupUITest extends BasePlatformTestCase {
         assertTrue(tooltip, tooltip.contains(">C &amp; &lt;C++&gt;</td>"));
     }
 
+    public void testTheSearchHighlightsTheLanguageWhichItIsRatherThanItsLettersInTwoLanguages() {
+        // Not the C of "C" and the ++ of "C++" (#2887)
+        JList<LanguageServerTemplate> list = searched("c++");
+        assertEquals(List.of("C, ", "C++", ", Objective-C, CUDA", "clangd"),
+                row(list, "clangd").fragments().subList(0, 4));
+        String tooltip = row(list, "clangd").tooltip();
+        assertNotNull(tooltip);
+        assertEquals(tooltip, "C, [C++], Objective-C, CUDA", highlighted(tooltip, "Languages"));
+        // The letters in several words still match, as in the name of OmniSharp, C# Language Server (OmniSharp)
+        String omniSharp = row(searched("css"), "omnisharp-roslyn").tooltip();
+        assertNotNull(omniSharp);
+        assertTrue(omniSharp, marked(omniSharp).contains("[C]# Language [S]erver (Omni[S]harp)"));
+    }
+
+    public void testTheTooltipShowsTheFilesWhichTheSearchMatchedFirst() {
+        // *.swift isn't among the first ten files of Harper (#2887)
+        String all = row(searched(""), "harper-ls").tooltip();
+        assertNotNull(all);
+        assertFalse(all, all.contains("swift"));
+        assertFalse("nothing is highlighted without a search: " + all, all.contains("background-color"));
+
+        String swift = row(searched("swift"), "harper-ls").tooltip();
+        assertNotNull(swift);
+        String files = highlighted(swift, "Files");
+        assertTrue(files, files.startsWith("*.[swift], "));
+        assertEquals("ten files, and that there are more: " + files, 11, files.split(", ").length);
+        assertTrue(files, files.endsWith(", …"));
+    }
+
+    /**
+     * Returns the value of the given label in the given tooltip, with what is highlighted in brackets.
+     */
+    private static @NotNull String highlighted(@NotNull String tooltip, @NotNull String label) {
+        String value = marked(tooltip);
+        value = value.substring(value.indexOf(">" + label + "</font></td>") + label.length());
+        value = value.substring(value.indexOf("<td"));
+        return value.substring(value.indexOf('>') + 1, value.indexOf("</td>"));
+    }
+
+    private static @NotNull String marked(@NotNull String tooltip) {
+        return tooltip.replaceAll("<span style=\"background-color: #[0-9a-f]{6}; color: #[0-9a-f]{6}\">([^<]*)</span>",
+                "[$1]");
+    }
+
     public void testAnInstallerWhichOnlySetsTheCommandDoesntInstallTheServer() {
         assertEquals(Installation.MANUAL, getInstallation(null));
         assertEquals(Installation.MANUAL, getInstallation(" "));

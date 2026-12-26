@@ -594,7 +594,8 @@ languages, file types and file name patterns of its mappings: `swift` finds `Sou
 among their languages, then those of whose languages it finds a part, then those whose server, name or id it finds, and
 last those which it finds only by their mappings. A row whose columns don't show what the search matched shows it after
 the id: the name of the template, as that of OmniSharp for `css`, else a file name pattern, as `harper-ls  *.swift`,
-else a file type or a language, shortened with `…` if the popup is too narrow for it. Enter chooses the first one.
+else a file type or a language, shortened with `…` if the popup is too narrow for it. The tooltip highlights what the
+search matched too, and shows the files which it matched first. Enter chooses the first one.
 
 ![New Language Server with Default Template](./images/user-defined-ls/NewLanguageServerWithDefaultTemplate.png)
 
