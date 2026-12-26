@@ -45,6 +45,7 @@ import static com.redhat.devtools.lsp4ij.installation.download.GitHubAssetFetche
 import static com.redhat.devtools.lsp4ij.installation.download.GitHubAssetFetcherTest.RESET;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -475,6 +476,58 @@ public class ReleaseUpdateTest {
 
         assertTrue(installation.get(30, TimeUnit.SECONDS));
         assertEquals("server 2", Files.readString(outputDir.resolve("server.jar")));
+    }
+
+    @Test
+    public void testACheckWhichEndsAfterALaterFirstLoadDoesntMakeTheReinstallationInstallAnOlderRelease()
+            throws Exception {
+        server.answer(RELEASES_PATH, Response.ok(releases("v1.0", V1_PATH)), Response.ok(releases("v2.0", V2_PATH)));
+        server.answer(V1_PATH, Response.ok("server 1"));
+        server.answer(V2_PATH, Response.ok("server 2"));
+        var fetcher = new GitHubAssetFetcher("owner", "repo", server.url(), name -> null, () -> null);
+        var assetMatcher = new GitHubAssetFetcher.AssetMatcher("server.jar");
+        var hold = server.hold(RELEASES_PATH);
+
+        // The check of one server, whose answer, of before a release, comes late
+        var late = CompletableFuture.supplyAsync(() -> fetcher.findLatestAsset(GitHubAssetFetcher.RELEASE_MATCHER,
+                assetMatcher, new RecordingReporter()));
+        hold.awaitArrival();
+        // The first installation of another server of the repository, which loads the releases after the release
+        assertTrue(createTask(fetcher, GitHubAssetFetcher.RELEASE_MATCHER, assetMatcher, null, null)
+                .run(new RecordingContext()));
+        assertEquals("server 2", Files.readString(outputDir.resolve("server.jar")));
+        hold.release();
+        assertNotNull(late.get(30, TimeUnit.SECONDS));
+
+        // The releases which the installation loaded are newer than those of the check
+        assertTrue(createTask(fetcher, GitHubAssetFetcher.RELEASE_MATCHER, assetMatcher, null, null)
+                .run(new RecordingContext()));
+        assertEquals("server 2", Files.readString(outputDir.resolve("server.jar")));
+    }
+
+    @Test
+    public void testAFirstLoadWhichEndsAfterALaterOneKeepsTheReleasesOfTheLaterOne() throws Exception {
+        server.answer(RELEASES_PATH, Response.ok(releases("v1.0", V1_PATH)), Response.ok(releases("v2.0", V2_PATH)));
+        server.answer(V1_PATH, Response.ok("server 1"));
+        server.answer(V2_PATH, Response.ok("server 2"));
+        var fetcher = new GitHubAssetFetcher("owner", "repo", server.url(), name -> null, () -> null);
+        var assetMatcher = new GitHubAssetFetcher.AssetMatcher("server.jar");
+        var hold = server.hold(RELEASES_PATH);
+
+        // The first installations of two servers of the repository at once: the answer of the first comes late
+        var first = CompletableFuture.supplyAsync(() -> fetcher.findAsset(GitHubAssetFetcher.RELEASE_MATCHER,
+                assetMatcher, new RecordingReporter()));
+        hold.awaitArrival();
+        var found = fetcher.findAsset(GitHubAssetFetcher.RELEASE_MATCHER, assetMatcher, new RecordingReporter());
+        assertEquals("v2.0", found != null ? found.release() : null);
+        hold.release();
+        found = first.get(30, TimeUnit.SECONDS);
+        assertEquals("v2.0", found != null ? found.release() : null);
+
+        // The next download installs from the releases of the later load
+        found = fetcher.findAsset(GitHubAssetFetcher.RELEASE_MATCHER, assetMatcher, new RecordingReporter());
+        assertEquals("v2.0", found != null ? found.release() : null);
+        assertEquals(List.of(RELEASES_PATH, RELEASES_PATH), server.requests().stream().map(Request::path).toList());
     }
 
     @Test

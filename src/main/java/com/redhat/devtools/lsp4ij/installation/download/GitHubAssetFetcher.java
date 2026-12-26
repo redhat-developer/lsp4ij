@@ -245,21 +245,27 @@ public class GitHubAssetFetcher implements AssetFetcher {
     private final @NotNull Function<String, String> environment;
     private final @NotNull Supplier<String> settingsToken;
     private final int timeoutMillis;
-    private @Nullable JsonArray releases;
+    // Written under this, with the number of their load; volatile for getLatestReleaseDownloadUrl, which only asks if
+    // there are some
+    private volatile @Nullable JsonArray releases;
+    // Guarded by this
+    private long releasesLoad;
     // The releases which the check for a newer release found, by lookup ({@link #getLookup}), which the next download
     // of that lookup, as a reinstallation, installs from, and only it: the downloads of the other channel, or of
     // another asset, of the repository, install from those loaded before, whose asset the check of theirs may not
     // have found in the latest release, as one whose assets are still being uploaded (#2835). Guarded by this
     private final Map<String, Checked> checked = new HashMap<>();
-    // The checks, numbered as they start: the servers of a repository share its fetcher, and the releases which a check
-    // found replace those of its lookup only if no check which started later kept its own, so that a check which ends
-    // late doesn't put back older releases than another check found, which a reinstallation would then install
-    private final AtomicLong checks = new AtomicLong();
+    // The loads of the releases and the checks, numbered as they start: the servers of a repository share its
+    // fetcher, and the releases which a load or a check found replace those of this fetcher, or of the lookup, only if
+    // no load or check which started later kept its own, and a download takes the releases of the check of its lookup
+    // only if it started after the load of those of this fetcher. A load or a check which ends late then doesn't put
+    // back older releases than another one found, which a download would then install (#2835)
+    private final AtomicLong loads = new AtomicLong();
     // Where the releases come from, for the log: never the token
     private volatile @NotNull String source = "the GitHub API";
 
     /**
-     * The releases which a check found, and the number of the check, as {@link #checks} gave it when it started.
+     * The releases which a check found, and the number of the check, as {@link #loads} gave it when it started.
      */
     private record Checked(long check, @NotNull JsonArray releases) {
     }
@@ -445,7 +451,7 @@ public class GitHubAssetFetcher implements AssetFetcher {
                                                 @NotNull Function<JsonObject, Boolean> assetMatcher,
                                                 @NotNull Reporter reporter) {
         try {
-            long check = checks.incrementAndGet();
+            long check = loads.incrementAndGet();
             // In the background, which nothing cancels: a request which hangs mustn't hold its thread
             FetchResult fetched = fetchReleasesJsonLocal(reporter, timeoutMillis > 0 ? timeoutMillis
                     : CHECK_TIMEOUT_MILLIS);
@@ -508,7 +514,7 @@ public class GitHubAssetFetcher implements AssetFetcher {
      * own, and returns the releases of the lookup then.
      *
      * @param lookup the lookup.
-     * @param check  the number of the check, as {@link #checks} gave it when the check started.
+     * @param check  the number of the check, as {@link #loads} gave it when the check started.
      * @param found  the releases which the check found.
      * @return the releases of the lookup: those of the check, or those of a check which started later.
      */
@@ -522,8 +528,37 @@ public class GitHubAssetFetcher implements AssetFetcher {
     }
 
     /**
+     * Keeps the releases of the given load as those of this fetcher, unless a load which started later kept its own,
+     * and returns the releases of this fetcher then.
+     *
+     * @param load   the number of the load, as {@link #loads} gave it when the load started.
+     * @param loaded the releases which the load found.
+     * @return the releases of this fetcher: those of the load, or those of a load which started later.
+     */
+    private synchronized @NotNull JsonArray keepLoaded(long load, @NotNull JsonArray loaded) {
+        JsonArray kept = releases;
+        if (kept == null || load > releasesLoad) {
+            releasesLoad = load;
+            releases = loaded;
+            return loaded;
+        }
+        return kept;
+    }
+
+    /**
+     * Returns the releases of the check of the given lookup if it started after the load of those of this fetcher, or
+     * if this fetcher has none, else those of this fetcher, or null if it has none either.
+     */
+    private synchronized @Nullable JsonArray getNewestReleasesOf(@NotNull String lookup) {
+        Checked kept = checked.get(lookup);
+        JsonArray loaded = releases;
+        return kept != null && (loaded == null || kept.check() > releasesLoad) ? kept.releases() : loaded;
+    }
+
+    /**
      * Returns the releases which a download of the given lookup installs from: those which the check of the lookup
-     * found, or else those of this fetcher, which it loads if it has none.
+     * found, if it started after the load of those of this fetcher, or else those of this fetcher, which it loads if
+     * it has none.
      *
      * @param lookup   the lookup of the download, or null if its filters have none, which installs from the releases
      *                 of this fetcher.
@@ -535,19 +570,14 @@ public class GitHubAssetFetcher implements AssetFetcher {
         if (lookup == null) {
             return getOrLoadReleases(reporter);
         }
-        Checked kept;
-        synchronized (this) {
-            kept = checked.get(lookup);
-        }
-        if (kept != null) {
-            return kept.releases();
+        JsonArray newest = getNewestReleasesOf(lookup);
+        if (newest != null) {
+            return newest;
         }
         JsonArray loaded = getOrLoadReleases(reporter);
-        synchronized (this) {
-            // Or those which a check found while they loaded
-            kept = checked.get(lookup);
-        }
-        return kept != null ? kept.releases() : loaded;
+        // Or those which a check which started after the load found meanwhile
+        newest = getNewestReleasesOf(lookup);
+        return newest != null ? newest : loaded;
     }
 
     /**
@@ -603,9 +633,11 @@ public class GitHubAssetFetcher implements AssetFetcher {
     }
 
     @NotNull ReleasesResponse fetchReleasesForAudit(@NotNull Reporter reporter) {
-        if (releases != null) {
-            return new ReleasesResponse(releases, null, null, List.of());
+        JsonArray kept = releases;
+        if (kept != null) {
+            return new ReleasesResponse(kept, null, null, List.of());
         }
+        long load = loads.incrementAndGet();
         FetchResult fetched = fetchReleasesJsonLocal(reporter);
         if (fetched.json() == null) {
             return new ReleasesResponse(null,
@@ -619,9 +651,7 @@ public class GitHubAssetFetcher implements AssetFetcher {
                 return new ReleasesResponse(null, LookupStatus.PARSE_ERROR,
                         "Expected JSON array from GitHub releases API", fetched.failureReasons());
             }
-            JsonArray array = parsed.getAsJsonArray();
-            releases = array;
-            return new ReleasesResponse(array, null, null, List.of());
+            return new ReleasesResponse(keepLoaded(load, parsed.getAsJsonArray()), null, null, List.of());
         } catch (CancellationException e) {
             throw e;
         } catch (Exception e) {
@@ -762,14 +792,16 @@ public class GitHubAssetFetcher implements AssetFetcher {
      * @throws Exception if an error occurs during loading
      */
     private @Nullable JsonArray getOrLoadReleases(@NotNull Reporter reporter) throws Exception {
-        if (releases != null) {
-            return releases;
+        JsonArray kept = releases;
+        if (kept != null) {
+            return kept;
         }
+        long load = loads.incrementAndGet();
         String json = fetchReleasesJsonLocal(reporter).json();
         if (json == null) {
             return null;
         }
-        return releases = JsonParser.parseString(json).getAsJsonArray();
+        return keepLoaded(load, JsonParser.parseString(json).getAsJsonArray());
     }
 
     /**
