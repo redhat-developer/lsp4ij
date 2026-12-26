@@ -305,8 +305,8 @@ installer says so with `"scope": "global"`:
 
 Since LSP4IJ 0.30.3, before an installer with `"scope": "global"` installs its server by itself, once its `check` found
 the server not installed, LSP4IJ asks, with a notification which names the commands of the `exec` tasks of its `run`,
-such as *Ruby LSP needs to be installed. Its installer runs `gem install ruby-lsp`, which installs it outside LSP4IJ, into
-your own environment. Install it?*:
+such as *Install Ruby LSP?*, with *Its installer runs `gem install ruby-lsp`, which installs it outside LSP4IJ, into
+your own environment.*:
 
 * *Install* runs the `run`, as without the question.
 * *Not now*, or closing the notification, doesn't install the server:
