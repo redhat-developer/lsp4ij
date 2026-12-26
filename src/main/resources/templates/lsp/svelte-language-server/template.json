@@ -3,7 +3,7 @@
   "name": "Svelte Language Server",
   "language": "Svelte",
   "description": "The language server of Svelte, for .svelte files",
-  "lastChanged": "0.31.0",
+  "lastChanged": "0.31.2",
   "programArgs": {
     "windows": "svelteserver.cmd --stdio",
     "default": "svelteserver --stdio"

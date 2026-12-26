@@ -30,8 +30,8 @@
           "workingDir": "${serverDist}",
           "ignoreStderr": true,
           "command": {
-            "windows": "npm.cmd install candor-ts --force --workspaces=false",
-            "default": "npm install candor-ts --force --workspaces=false"
+            "windows": "npm.cmd install candor-ts@latest --force --workspaces=false",
+            "default": "npm install candor-ts@latest --force --workspaces=false"
           },
           "onSuccess": {
             "configureServer": {

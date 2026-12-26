@@ -4,7 +4,7 @@
   "language": "CSS, LESS, SCSS",
   "type": "Stylelint",
   "description": "Lints CSS, LESS and SCSS files with Stylelint",
-  "lastChanged": "0.31.0",
+  "lastChanged": "0.31.2",
   "programArgs": {
     "windows": "stylelint-lsp.cmd --stdio",
     "default": "stylelint-lsp --stdio"

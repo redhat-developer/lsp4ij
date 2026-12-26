@@ -30,8 +30,8 @@
           "workingDir": "${serverDist}",
           "ignoreStderr": true,
           "command": {
-            "windows": "npm.cmd install stylelint-lsp --force --workspaces=false",
-            "default": "npm install stylelint-lsp --force --workspaces=false"
+            "windows": "npm.cmd install stylelint-lsp@latest --force --workspaces=false",
+            "default": "npm install stylelint-lsp@latest --force --workspaces=false"
           },
           "onSuccess": {
             "configureServer": {

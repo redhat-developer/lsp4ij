@@ -12,7 +12,7 @@ You can use the [TypeScript language server](https://github.com/typescript-langu
 ![TypeScript server dialog](../images/user-defined-ls/typescript-language-server/select_template.png)
 
 The first time the server starts, the installer of the template installs, with
-`npm init -y` and `npm install typescript-language-server typescript@6 --force`, into
+`npm init -y` and `npm install typescript-language-server@latest typescript@6 --force`, into
 `$USER_HOME$/.lsp4ij/lsp/typescript-language-server`:
 
 * [TypeScript language server](https://github.com/typescript-language-server/typescript-language-server). This project
