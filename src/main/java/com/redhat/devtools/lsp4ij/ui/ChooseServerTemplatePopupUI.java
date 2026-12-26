@@ -14,6 +14,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
+import com.intellij.openapi.util.TextRange;
 import com.intellij.openapi.util.text.HtmlBuilder;
 import com.intellij.openapi.util.text.HtmlChunk;
 import com.intellij.ui.SimpleColoredComponent;
@@ -28,8 +29,11 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import javax.swing.JList;
+import javax.swing.JScrollPane;
+import javax.swing.SwingUtilities;
 import java.awt.Font;
 import java.awt.FontMetrics;
+import java.awt.Insets;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
@@ -41,6 +45,7 @@ import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import java.util.stream.StreamSupport;
 
 /**
  * The popup of Choose template..., of a language server or a debug adapter (#2762). Each row shows the languages of a
@@ -243,34 +248,80 @@ public class ChooseServerTemplatePopupUI<T extends ServerTemplate> extends Choos
     }
 
     /**
-     * Returns the given hint, shortened with an ellipsis to what fits in the list after what the given row shows
-     * already, or null if not even the ellipsis fits. The list shows then no part of the hint out of sight, and no
-     * horizontal scroll bar for it. The hint is whole if the list isn't laid out yet.
+     * A hint as a row shows it: its text, and how many characters of the hint it keeps, before the ellipsis if it is
+     * shortened.
      */
-    private static @Nullable String fitHint(@NotNull SimpleColoredComponent row,
-                                            @NotNull JList<?> list,
-                                            @NotNull String hint) {
+    private record Shortened(@NotNull String text, int kept) {
+    }
+
+    /**
+     * Appends the given hint to the given row, after a gap, with what the search matched in it highlighted, shortened
+     * if it doesn't fit ({@link #fitHint}).
+     */
+    private static void appendHint(@NotNull SimpleColoredComponent row,
+                                   @NotNull JList<?> list,
+                                   @NotNull String hint,
+                                   boolean selected) {
+        Shortened shown = fitHint(row, list, hint);
+        if (shown == null) {
+            return;
+        }
+        row.append(HINT_GAP, SimpleTextAttributes.GRAY_ATTRIBUTES);
+        // The matches in the whole hint, which the search may no longer match once it is shortened, as "css" in
+        // "C# Language Ser…", in the part which the row keeps
+        SpeedSearchSupply search = SpeedSearchSupply.getSupply(list);
+        Iterable<TextRange> matches = search != null ? search.matchingFragments(hint) : null;
+        if (matches == null) {
+            row.append(shown.text(), SimpleTextAttributes.GRAY_ITALIC_ATTRIBUTES);
+            return;
+        }
+        List<TextRange> kept = StreamSupport.stream(matches.spliterator(), false)
+                .filter(match -> match.getStartOffset() < shown.kept())
+                .map(match -> new TextRange(match.getStartOffset(), Math.min(match.getEndOffset(), shown.kept())))
+                .toList();
+        SpeedSearchUtil.appendSpeedSearchColoredFragments(row, shown.text(), kept,
+                SimpleTextAttributes.GRAY_ITALIC_ATTRIBUTES, selected);
+    }
+
+    /**
+     * Returns the given hint, shortened with an ellipsis to what fits in the list after what the given row shows
+     * already, or null if not even the ellipsis fits: no part of it is then out of sight, and the list needs no
+     * horizontal scroll bar for it as the search changes. The hint is whole if the list isn't laid out yet.
+     */
+    private static @Nullable Shortened fitHint(@NotNull SimpleColoredComponent row,
+                                               @NotNull JList<?> list,
+                                               @NotNull String hint) {
         int visible = list.getVisibleRect().width;
         if (visible <= 0) {
-            return hint;
+            return new Shortened(hint, hint.length());
+        }
+        // Without the insets, which have the room of the vertical scroll bar on Windows and Linux, and with that room
+        // if the scroll bar doesn't show yet: it shows once the search finds more templates, after the rows have been
+        // measured
+        Insets insets = list.getInsets();
+        visible -= insets.left + insets.right;
+        if (SwingUtilities.getAncestorOfClass(JScrollPane.class, list) instanceof JScrollPane scrollPane
+                && !scrollPane.getVerticalScrollBar().isVisible()) {
+            visible -= scrollPane.getVerticalScrollBar().getPreferredSize().width;
         }
         Font font = Objects.requireNonNullElse(row.getFont(), list.getFont());
         FontMetrics metrics = row.getFontMetrics(font);
-        int room = visible - row.getPreferredSize().width - metrics.stringWidth(HINT_GAP);
+        // A pixel less, as the row rounds up the width of its fragments, which these widths round each
+        int room = visible - row.getPreferredSize().width - metrics.stringWidth(HINT_GAP) - 1;
         FontMetrics italic = row.getFontMetrics(font.deriveFont(Font.ITALIC));
         if (italic.stringWidth(hint) <= room) {
-            return hint;
+            return new Shortened(hint, hint.length());
         }
         for (int end = hint.length() - 1; end > 0; end--) {
             if (Character.isLowSurrogate(hint.charAt(end))) {
                 continue;
             }
-            String shortened = hint.substring(0, end).stripTrailing() + ELLIPSIS;
-            if (italic.stringWidth(shortened) <= room) {
-                return shortened;
+            String kept = hint.substring(0, end).stripTrailing();
+            if (italic.stringWidth(kept + ELLIPSIS) <= room) {
+                return new Shortened(kept + ELLIPSIS, kept.length());
             }
         }
-        return null;
+        return italic.stringWidth(ELLIPSIS) <= room ? new Shortened(ELLIPSIS, 0) : null;
     }
 
     @Override
@@ -299,11 +350,8 @@ public class ChooseServerTemplatePopupUI<T extends ServerTemplate> extends Choos
                 SimpleTextAttributes.GRAY_ATTRIBUTES, selected, row);
         // Why the search finds a template whose columns it doesn't match, as Harper by "*.swift"
         String hint = getHint(list, template, language);
-        String shown = hint != null ? fitHint(row, list, hint) : null;
-        if (shown != null) {
-            row.append(HINT_GAP, SimpleTextAttributes.GRAY_ATTRIBUTES);
-            SpeedSearchUtil.appendFragmentsForSpeedSearch(list, shown, SimpleTextAttributes.GRAY_ITALIC_ATTRIBUTES,
-                    selected, row);
+        if (hint != null) {
+            appendHint(row, list, hint, selected);
         }
         // Room for a hint, in the width of the list as the popup opens, before there are any
         row.appendTextPadding(columns.end());
@@ -322,12 +370,14 @@ public class ChooseServerTemplatePopupUI<T extends ServerTemplate> extends Choos
             int gap = JBUI.scale(COLUMN_GAP);
             int language = getWidth(metrics, ChooseServerTemplatePopupUI::getLanguage);
             int type = getWidth(metrics, ServerTemplate::getType);
-            // The id of each template with room for its shortest file name pattern, which a hint shows most often
-            int hintGap = metrics.stringWidth(HINT_GAP);
+            // The id of each template with room for its shortest file name pattern, in italic as the hint shows it,
+            // and a pixel more, as the row rounds up the width of its fragments
+            FontMetrics italic = list.getFontMetrics(font.deriveFont(Font.ITALIC));
+            int hintGap = metrics.stringWidth(HINT_GAP) + 1;
             int idAndHint = getItems().stream()
                     .mapToInt(template -> metrics.stringWidth(Objects.requireNonNullElse(template.getId(), ""))
                             + getShortestFileNamePattern(template, term -> true)
-                            .map(pattern -> hintGap + metrics.stringWidth(pattern))
+                            .map(pattern -> hintGap + italic.stringWidth(pattern))
                             .orElse(0))
                     .max()
                     .orElse(0);

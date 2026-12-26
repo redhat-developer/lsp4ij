@@ -36,6 +36,7 @@ import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
+import java.awt.Insets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -215,9 +216,17 @@ public class ChooseServerTemplatePopupUITest extends BasePlatformTestCase {
                 "swift");
         assertEquals("*.swift", hint(row(list(languageServers), "harper-ls"), "harper-ls"));
         assertHintsFit(languageServers, "swift");
-        assertHintsFit(searchedAsItShows(new ChooseLanguageServerTemplatePopupUI(template -> {}), "css"), "css");
-        // The room fits the file name patterns which the hints show, as those of Perl and Python for c, whatever the
-        // font
+        // OmniSharp's name, shortened, with what the search matched in what it keeps highlighted
+        JScrollPane css = searchedAsItShows(new ChooseLanguageServerTemplatePopupUI(template -> {}), "css");
+        assertHintsFit(css, "css");
+        // After the id and the gap, the hint in several fragments: the matches, highlighted, and the rest
+        Row omniSharp = row(list(css), "omnisharp-roslyn");
+        assertTrue("the hint of OmniSharp is highlighted where the search matched it: " + omniSharp.fragments(),
+                omniSharp.fragments().size() > omniSharp.fragments().indexOf("omnisharp-roslyn") + 3);
+        // More templates than the list shows at once, with a vertical scroll bar
+        assertHintsFit(searchedAsItShows(new ChooseLanguageServerTemplatePopupUI(template -> {}), "c"), "c");
+        // The room which the popup opens with, after its widest row, fits these file name patterns of Perl and Python
+        // for c, whatever the font: without it, *.cpy doesn't fit
         List<String> debugAdapters = assertHintsFit(
                 searchedAsItShows(new ChooseDebugServerTemplatePopupUI(template -> {}), "c"), "c");
         assertTrue(debugAdapters.toString(), debugAdapters.containsAll(List.of("*.cgi", "*.cpy")));
@@ -237,11 +246,13 @@ public class ChooseServerTemplatePopupUITest extends BasePlatformTestCase {
         assertFalse(search + " finds templates with hints", hints.isEmpty());
         assertFalse("no horizontal scroll bar for the hints of " + search + ": " + hints,
                 scrollPane.getHorizontalScrollBar().isVisible());
+        // Left of the room of the vertical scroll bar, which the insets have on Windows and Linux
+        Insets insets = list.getInsets();
         for (int i = 0; i < list.getModel().getSize(); i++) {
             Component row = list.getCellRenderer().getListCellRendererComponent(list, list.getModel().getElementAt(i),
                     i, false, false);
             assertTrue("the row of " + list.getModel().getElementAt(i).getId() + " fits in the list",
-                    row.getPreferredSize().width <= list.getVisibleRect().width);
+                    row.getPreferredSize().width <= list.getVisibleRect().width - insets.left - insets.right);
         }
         return hints;
     }
