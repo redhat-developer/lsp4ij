@@ -10,13 +10,17 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.dap.settings;
 
+import com.intellij.openapi.ui.MasterDetailsComponent;
 import com.intellij.testFramework.LightPlatformTestCase;
 import com.intellij.testFramework.PlatformTestUtil;
+import com.intellij.ui.tree.ui.DefaultTreeUI;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport;
 
+import javax.swing.tree.DefaultTreeModel;
+import javax.swing.tree.TreeNode;
 import java.util.List;
 
 /**
@@ -84,6 +88,43 @@ public class DebugAdapterServerListConfigurableTest extends LightPlatformTestCas
             configurable.disposeUIResources();
             manager.removeDebugAdapterServer(first);
             manager.removeDebugAdapterServer(imported);
+        }
+    }
+
+    public void testARowIsMeasuredWithoutAnErrorOnceTheSettingsClosed() {
+        // As the tree does when it loses the focus after the settings closed: it still has the row, whose node has no
+        // page anymore (#2878)
+        var definition = new UserDefinedDebugAdapterServerDefinition("dap-list-configurable-closed", "Closed",
+                "closed-dap-server", List.of(), List.of());
+        var manager = DebugAdapterManager.getInstance();
+        manager.addDebugAdapterServerWithoutNotification(definition);
+        var configurable = new DebugAdapterServerListConfigurable(getProject());
+        boolean closed = false;
+        try {
+            configurable.createComponent();
+            var tree = configurable.getTree();
+            // The UI of the trees in the IDE, which the look and feel of the tests may not have
+            tree.setUI(new DefaultTreeUI());
+            configurable.reset();
+            configurable.selectNodeAndInitializeDetails(definition);
+            var path = tree.getSelectionPath();
+            assertNotNull(path);
+            // The tree forgets the size of the row, as Swing makes it do when the tree leaves its window
+            ((DefaultTreeModel) tree.getModel()).nodeChanged((TreeNode) path.getLastPathComponent());
+
+            configurable.disposeUIResources();
+            closed = true;
+
+            var node = (MasterDetailsComponent.MyNode) path.getLastPathComponent();
+            assertNull(node.getConfigurable());
+            assertNull(node.getLocationString());
+            // The renderer logs an exception rather than throwing it, and a logged error fails the test
+            assertNotNull(tree.getPathBounds(path));
+        } finally {
+            if (!closed) {
+                configurable.disposeUIResources();
+            }
+            manager.removeDebugAdapterServer(definition);
         }
     }
 }

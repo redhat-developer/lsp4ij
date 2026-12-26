@@ -1285,7 +1285,12 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
 
         @Override
         public @Nullable String getLocationString() {
-            var definition = ((LanguageServerConfigurable) getConfigurable()).getEditableObject();
+            if (!(getConfigurable() instanceof LanguageServerConfigurable configurable)) {
+                // The settings closed, which takes the page from the node, and the tree still measures the row as it
+                // loses the focus (#2878)
+                return null;
+            }
+            var definition = configurable.getEditableObject();
             return !project.isDisposed() && !(definition instanceof ProjectUserDefinedLanguageServerDefinition)
                     && ProjectLanguageServers.getSnapshot(project).isShadowed(definition)
                     ? LanguageServerBundle.message("language.servers.group.ide.shadowed")

@@ -38,6 +38,7 @@
       <li>The <code>Installer</code> tab, and the editor of any <code>installer.json</code>, complete and validate the format which LSP4IJ loads: <code>check</code>, <code>run</code> and <code>start</code>, the nine tasks of LSP4IJ and their keys, rather than an older format with <code>steps</code>, which LSP4IJ doesn't read (#2816)</li>
       <li>Installers: an installer without <code>serverDist</code> whose <code>id</code> ends with a period, as <code>my-server.</code>, or is a name which Windows reserves for a device, also with an extension, as <code>con</code> or <code>nul.server</code>, gets no default <code>${serverDist}</code>, on every operating system, rather than a folder which Windows can't make, or makes as the folder of another <code>id</code>, as <code>my-server</code>. No template of LSP4IJ has such an <code>id</code> (#2871)</li>
       <li>The tree of the language servers in the LSP Consoles view scrolls when its rows are higher than the view, as with several language servers expanded, so that the last rows can be reached (#2881)</li>
+      <li>Closing the settings after a click on a server in the list of the language servers or of the debug adapters no longer logs a <code>NullPointerException</code> (#2878)</li>
     </ul>
 	See the full list of changes in the <a href="https://github.com/redhat-developer/lsp4ij/milestone/38?closed=1">changelog</a>.
 

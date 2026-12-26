@@ -688,7 +688,12 @@ public class DebugAdapterServerListConfigurable extends MasterDetailsComponent i
 
         @Override
         public @Nullable String getLocationString() {
-            var definition = ((DebugAdapterServerConfigurable) getConfigurable()).getEditableObject();
+            if (!(getConfigurable() instanceof DebugAdapterServerConfigurable configurable)) {
+                // The settings closed, which takes the page from the node, and the tree still measures the row as it
+                // loses the focus (#2878)
+                return null;
+            }
+            var definition = configurable.getEditableObject();
             return !project.isDisposed() && !(definition instanceof ProjectUserDefinedDebugAdapterServerDefinition)
                     && ProjectDebugAdapters.getSnapshot(project).isShadowed(definition)
                     ? LanguageServerBundle.message("language.servers.group.ide.shadowed")
