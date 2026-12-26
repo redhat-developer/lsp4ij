@@ -18,11 +18,11 @@
   "run": {
     "exec": {
       "name": "Install Candor Language Server",
-      "workingDir": "${serverDist}/node_modules",
+      "workingDir": "${serverDist}",
       "ignoreStderr": true,
       "command": {
-        "windows": "npm.cmd install candor-ts --force",
-        "default": "npm install candor-ts --force"
+        "windows": "npm.cmd install --prefix . candor-ts --force",
+        "default": "npm install --prefix . candor-ts --force"
       },
       "onSuccess": {
         "configureServer": {

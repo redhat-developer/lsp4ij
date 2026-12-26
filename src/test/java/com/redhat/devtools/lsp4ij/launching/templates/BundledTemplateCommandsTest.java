@@ -71,6 +71,9 @@ public class BundledTemplateCommandsTest {
             "lsp/vscode-css-language-server", "vscode-langservers-extracted",
             "lsp/vscode-eslint-language-server", "vscode-langservers-extracted");
 
+    // The folder of a server, not a folder in it, as node_modules
+    private static final Pattern NPM_WORKING_DIR = Pattern.compile("(.*/)?\\.lsp4ij/lsp/[^/]+");
+
     private static final Pattern INSTALL_FOLDER = Pattern.compile("\\.lsp4ij/([^/\"\\\\$]*)(?:/([^/\"\\\\$]*))?");
 
     /**
@@ -410,15 +413,14 @@ public class BundledTemplateCommandsTest {
     }
 
     /**
-     * An {@code npm install} of an installer runs in the {@code node_modules} folder of its server, as
-     * {@code ~/.lsp4ij/lsp/typescript-language-server/node_modules}. npm installs into the first folder, from its
-     * working directory up, that has a {@code package.json} or a {@code node_modules} folder: from a
-     * {@code node_modules} folder, that's the folder of the server. From the folder of the server itself, a
-     * {@code package.json} in the home directory takes the install, and the command that the installer gives the
-     * language server doesn't find it (#1960).
+     * An {@code npm install} of an installer has {@code --prefix .} and runs in the folder of its server, as
+     * {@code ~/.lsp4ij/lsp/typescript-language-server}, so it installs into the {@code node_modules} folder there. Without
+     * {@code --prefix}, npm installs into the first folder, from its working directory up, that has a
+     * {@code package.json} or a {@code node_modules} folder: a {@code package.json} in the home directory would take the
+     * install, and the command that the installer gives the language server wouldn't find it (#1960, #2870).
      */
     @Test
-    void anNpmInstallRunsInTheNodeModulesFolderOfItsServer() throws IOException, URISyntaxException {
+    void anNpmInstallNamesTheFolderOfItsServerAsItsPrefix() throws IOException, URISyntaxException {
         List<String> installs = new ArrayList<>();
         List<String> problems = new ArrayList<>();
         bundledFiles().forEach((file, json) -> {
@@ -429,7 +431,7 @@ public class BundledTemplateCommandsTest {
             collectNpmInstalls(json, file, properties, installs, problems);
         });
         assertTrue(installs.size() > 5, "the npm installs of the installers: " + installs);
-        assertEquals(List.of(), problems, "run npm install in the node_modules folder of the server");
+        assertEquals(List.of(), problems, "run npm install --prefix . in the folder of the server");
     }
 
     private static void collectNpmInstalls(@NotNull JsonElement json, @NotNull String file,
@@ -445,9 +447,12 @@ public class BundledTemplateCommandsTest {
             if (commands.stream().anyMatch(command -> command.matches("npm(\\.cmd)? install .*"))) {
                 String workingDir = resolve(object.get("workingDir").getAsString(), properties);
                 installs.add(file + ": " + workingDir);
-                if (!workingDir.endsWith("/node_modules")) {
+                if (!NPM_WORKING_DIR.matcher(workingDir).matches()) {
                     problems.add(file + ": " + workingDir);
                 }
+                commands.stream()
+                        .filter(command -> !command.matches("npm(\\.cmd)? install --prefix \\. .*"))
+                        .forEach(command -> problems.add(file + ": " + command));
             }
         }
         object.entrySet().forEach(entry -> collectNpmInstalls(entry.getValue(), file, properties, installs, problems));

@@ -18,11 +18,11 @@
   "run": {
     "exec": {
       "name": "Install LSP Server for EOLANG",
-      "workingDir": "${serverDist}/node_modules",
+      "workingDir": "${serverDist}",
       "ignoreStderr": true,
       "command": {
-        "windows": "npm.cmd install eo-lsp-server --force",
-        "default": "npm install eo-lsp-server --force"
+        "windows": "npm.cmd install --prefix . eo-lsp-server --force",
+        "default": "npm install --prefix . eo-lsp-server --force"
       },
       "onSuccess": {
         "configureServer": {

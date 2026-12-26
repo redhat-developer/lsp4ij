@@ -18,11 +18,11 @@
   "run": {
     "exec": {
       "name": "Install Vue.js Language Server",
-      "workingDir": "${serverDist}/node_modules",
+      "workingDir": "${serverDist}",
       "ignoreStderr": true,
       "command": {
-        "windows": "npm.cmd install @vue/language-server typescript --force",
-        "default": "npm install @vue/language-server typescript --force"
+        "windows": "npm.cmd install --prefix . @vue/language-server typescript --force",
+        "default": "npm install --prefix . @vue/language-server typescript --force"
       },
       "onSuccess": {
         "configureServer": {

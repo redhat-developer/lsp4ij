@@ -18,11 +18,11 @@
   "run": {
     "exec": {
       "name": "Install Astro Language Server",
-      "workingDir": "${serverDist}/node_modules",
+      "workingDir": "${serverDist}",
       "ignoreStderr": true,
       "command": {
-        "windows": "npm.cmd install @astrojs/language-server prettier-plugin-astro typescript --force",
-        "default": "npm install @astrojs/language-server prettier-plugin-astro typescript --force"
+        "windows": "npm.cmd install --prefix . @astrojs/language-server prettier-plugin-astro typescript --force",
+        "default": "npm install --prefix . @astrojs/language-server prettier-plugin-astro typescript --force"
       },
       "onSuccess": {
         "configureServer": {
