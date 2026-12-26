@@ -144,6 +144,21 @@ public class ChooseServerTemplatePopupUITest extends BasePlatformTestCase {
                 getInstallation("{\"run\": {\"download\": {\"url\": \"https://example.org/x.zip\"}}}"));
     }
 
+    public void testAnInstallerWhoseTasksInstallNothingDoesntInstallTheServer() {
+        assertEquals("without run, nothing installs it", Installation.MANUAL,
+                getInstallation("{\"check\": {\"exec\": {\"command\": \"x --version\"}}}"));
+        assertEquals(Installation.CONFIGURED,
+                getInstallation("{\"run\": {\"showMessage\": {\"content\": \"Install x\"}}}"));
+        assertEquals("a check of the runtime, which the command follows", Installation.CONFIGURED,
+                getInstallation("{\"run\": {\"checkRuntime\": {\"name\": \"java\","
+                        + " \"onSuccess\": {\"configureServer\": {\"command\": \"java -jar x.jar\"}}}}}"));
+        assertEquals("a command which follows a check of the runtime installs", Installation.INSTALLED,
+                getInstallation("{\"run\": {\"checkRuntime\": {\"name\": \"node\","
+                        + " \"onSuccess\": {\"exec\": {\"command\": \"npm install x\"}}}}}"));
+        assertEquals("a task of another plugin may install it", Installation.INSTALLED,
+                getInstallation("{\"run\": {\"installX\": {}}}"));
+    }
+
     public void testTheBottomOfThePopupSaysToTypeAndHowManyTemplatesTheSearchFinds() {
         JBPopup popup = new ChooseLanguageServerTemplatePopupUI(template -> {}).createPopup();
         Disposer.register(getTestRootDisposable(), popup);

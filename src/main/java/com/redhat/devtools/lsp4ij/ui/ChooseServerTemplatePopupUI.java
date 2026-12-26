@@ -33,6 +33,7 @@ import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -67,6 +68,10 @@ public class ChooseServerTemplatePopupUI<T extends ServerTemplate> extends Choos
     private static final String CONFIGURE_SERVER_JSON_PROPERTY = "configureServer";
     private static final String ON_SUCCESS_JSON_PROPERTY = "onSuccess";
     private static final String ON_FAIL_JSON_PROPERTY = "onFail";
+    // The tasks of LSP4IJ which install nothing: they check what the server needs, set its command or an input, start
+    // it, or tell the user something. The tasks which follow them may install it, as may a task of another plugin
+    private static final Set<String> NOT_INSTALLING_TASKS = Set.of(CONFIGURE_SERVER_JSON_PROPERTY, "showMessage",
+            "checkRuntime", "fileExists", "setInput", "replaceTemplateCommand", "initialize");
 
     /**
      * Where the columns of the name of the server and of the id start, for the font which they were measured in.
@@ -226,18 +231,20 @@ public class ChooseServerTemplatePopupUI<T extends ServerTemplate> extends Choos
          */
         INSTALLED,
         /**
-         * It only sets the command of the server, which the user installs.
+         * It installs nothing: it sets the command of the server, or checks what it needs, and the user installs it.
          */
         CONFIGURED,
         /**
-         * The template has no installer.
+         * The template has no installer, or one which runs nothing.
          */
         MANUAL
     }
 
     /**
      * Returns what the given installer does to the server: it installs it if its {@code run}, or the {@code onSuccess}
-     * or {@code onFail} of one of its tasks, has a task other than {@code configureServer}.
+     * or {@code onFail} of one of its tasks, has a task which may install it, one other than those of LSP4IJ which
+     * install nothing, as {@code configureServer} and {@code checkRuntime}. Without {@code run}, nothing installs it:
+     * its {@code check} only checks, and its {@code start} only waits for it as the server starts.
      *
      * @param installerConfiguration the installer of a template, or null if it has none.
      * @return what the installer does.
@@ -249,7 +256,10 @@ public class ChooseServerTemplatePopupUI<T extends ServerTemplate> extends Choos
         try {
             JsonElement installer = JsonParser.parseString(installerConfiguration);
             JsonElement run = installer.isJsonObject() ? installer.getAsJsonObject().get(RUN_JSON_PROPERTY) : null;
-            return run == null || installs(run) ? Installation.INSTALLED : Installation.CONFIGURED;
+            if (run == null) {
+                return Installation.MANUAL;
+            }
+            return installs(run) ? Installation.INSTALLED : Installation.CONFIGURED;
         } catch (JsonParseException e) {
             // A bundled installer is valid JSON, which the tests check
             return Installation.INSTALLED;
@@ -267,13 +277,13 @@ public class ChooseServerTemplatePopupUI<T extends ServerTemplate> extends Choos
                     return true;
                 }
             } else if (value.isJsonObject()) {
-                if (!CONFIGURE_SERVER_JSON_PROPERTY.equals(task.getKey())) {
+                if (!NOT_INSTALLING_TASKS.contains(task.getKey())) {
                     return true;
                 }
                 // The tasks which follow it
-                JsonObject configureServer = value.getAsJsonObject();
+                JsonObject installsNothing = value.getAsJsonObject();
                 for (String next : List.of(ON_SUCCESS_JSON_PROPERTY, ON_FAIL_JSON_PROPERTY)) {
-                    if (configureServer.has(next) && installs(configureServer.get(next))) {
+                    if (installsNothing.has(next) && installs(installsNothing.get(next))) {
                         return true;
                     }
                 }
